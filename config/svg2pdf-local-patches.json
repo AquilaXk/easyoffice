@@ -1,28 +1,46 @@
 {
   "schemaVersion": 1,
   "files": {
+    "Cargo.toml": {
+      "id": "PD-403",
+      "base": "a6106dbe5b7a1405ed96dfe1830e1fc1ecc30b1c",
+      "patched": "2822fd4b2dccf1105402cacd99791ed841c44e8d",
+      "summary": "rhwp 0.9 links its copy as the package rhwp-svg2pdf; the workspace keeps the package name svg2pdf 0.13.0 so the root [patch.crates-io] entry and the Quick Look workspace keep resolving it"
+    },
+    "README.md": {
+      "id": "PD-403",
+      "base": "622c2d42044983dc2fb5c7e84bb02bb139b692aa",
+      "patched": "3d8db201d994ca1743ce1d15e7348545a5517e84",
+      "summary": "rhwp's notes on the renamed package are not copied; the package here keeps the name svg2pdf"
+    },
+    "RHWP_PATCHES.md": {
+      "id": "PD-165",
+      "base": "6233e356db255905c18ce0f400f8260b46ee7ad7",
+      "patched": "13e27235944ade361d63662663cd20754324767d",
+      "summary": "lists the local compression_level patch after rhwp's own entries"
+    },
     "src/lib.rs": {
       "id": "PD-165",
-      "base": "0b67237751c0a943c3f7d45deb3a191bc73d2ff2",
-      "patched": "bf33a3fadb369ab061bd78ebc9b082a79360a7cf",
+      "base": "b6c2cecf227a21fd886ec0dc6b31daf6b2185fe5",
+      "patched": "a33052b4701da41055a6a03205c71c68dddfcf67",
       "summary": "ConversionOptions::compression_level (default 6) sets the deflate level of the page content streams; the Quick Look extension uses 1"
     },
     "src/render/text.rs": {
       "id": "PD-163",
-      "base": "66cd7dd72fef3fcd662f950f80c9dcc3d9672091",
-      "patched": "ff68b91aaa2d224e4e388dd6b4b25ed843e15b6f",
+      "base": "dc157ebb37d9405985675d5d4c824adea64f7118",
+      "patched": "4be4cf5245b0d45971757bc98345390716edda12",
       "summary": "Font.face_data shares the font database's data (Arc<dyn AsRef<[u8]>>) instead of copying the font file for every page"
     },
     "src/util/context.rs": {
       "id": "PD-165",
-      "base": "9c29ff785db4858be9e1bba3d3258782f29d38f4",
-      "patched": "d96fbe72525b49dfded2c22d8b0662cfa7860756",
+      "base": "833abd3b7363d2e80a90fd8dd669b172b4f8877a",
+      "patched": "948317efdb59f6077d8513e9f31e98d2de948c72",
       "summary": "ConversionOptions::compression_level (default 6) sets the deflate level of the page content streams; the Quick Look extension uses 1"
     },
     "src/util/helper.rs": {
       "id": "PD-165",
-      "base": "ac52e8b18ad9cef02848eeb6973d486e3c8f1ef8",
-      "patched": "eddcf5af81e29b848ede72add52f616edab84cc8",
+      "base": "5d39a13a86fbadda8d89c1eb096b1e6b20ad7e4b",
+      "patched": "84e79b5800d7ea5032d502e18c8815822dae61ad",
       "summary": "ConversionOptions::compression_level (default 6) sets the deflate level of the page content streams; the Quick Look extension uses 1"
     }
   }

@@ -11,7 +11,9 @@ import { applyLocalPatches, blobOid, loadLocalPatches, localTree, patchEntry } f
 import { commitFromLsRemote, parseArgs, runUpdate } from "./update-rhwp.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const OLD_COMMIT = "1a76570e833917d15817415a53c09ad61ab3203f";
+const PINNED = JSON.parse(fs.readFileSync(path.join(REPO, "config/rhwp-upstream.json"), "utf8"));
+const OLD_COMMIT = PINNED.commit;
+const PINNED_VERSION = PINNED.version;
 const NEW_COMMIT = "2b87681f944a28e26928e463026b4c4d4e2d4f40";
 const PEELED = "3c98792fa55b39e37039e5c5e5d5e5d5e5d5e5d5";
 const CONFIG_REL = "config/rhwp-upstream.json";
@@ -259,8 +261,8 @@ test("a pin that is current but a shell requirement that is stale is repaired, n
   const root = makeRoot();
   const pinned = readJson(root, CONFIG_REL);
   const remote = makeRemote({
-    tags: { "v0.8.7": `${NEW_COMMIT}\trefs/tags/v0.8.7` },
-    files: { "Cargo.toml": `[package]\nname = "rhwp"\nversion = "0.8.7"\n\n${PATCH}`, "rust-toolchain.toml": `[toolchain]\nchannel = "${pinned.rustToolchain}"\n` },
+    tags: { [`v${PINNED_VERSION}`]: `${NEW_COMMIT}\trefs/tags/v${PINNED_VERSION}` },
+    files: { "Cargo.toml": `[package]\nname = "rhwp"\nversion = "${PINNED_VERSION}"\n\n${PATCH}`, "rust-toolchain.toml": `[toolchain]\nchannel = "${pinned.rustToolchain}"\n` },
   });
   fs.writeFileSync(path.join(root, CONFIG_REL), stringify({ ...pinned, commit: NEW_COMMIT }));
   const manifest = readJson(root, MANIFEST_REL);
@@ -268,18 +270,18 @@ test("a pin that is current but a shell requirement that is stale is repaired, n
   fs.writeFileSync(path.join(root, MANIFEST_REL), stringify(manifest));
   fs.writeFileSync(path.join(root, SHELL_REL), shellManifest("0.8.6"));
   const env = makeEnv(root, remote);
-  runUpdate(["v0.8.7"], env);
-  assert.equal(fs.readFileSync(path.join(root, SHELL_REL), "utf8"), shellManifest("0.8.7"));
+  runUpdate([`v${PINNED_VERSION}`], env);
+  assert.equal(fs.readFileSync(path.join(root, SHELL_REL), "utf8"), shellManifest(PINNED_VERSION));
   assert.doesNotMatch(env.logs.join("\n"), /already pinned/);
 });
 
 test("the already pinned tag is a no-op", () => {
   const root = makeRoot();
   const files = {
-    "Cargo.toml": `[package]\nname = "rhwp"\nversion = "0.8.7"\n\n${PATCH}`,
+    "Cargo.toml": `[package]\nname = "rhwp"\nversion = "${PINNED_VERSION}"\n\n${PATCH}`,
     "rust-toolchain.toml": '[toolchain]\nchannel = "1.93.1"\n',
   };
-  const remote = makeRemote({ tags: { "v0.8.7": `${NEW_COMMIT}\trefs/tags/v0.8.7` }, files });
+  const remote = makeRemote({ tags: { [`v${PINNED_VERSION}`]: `${NEW_COMMIT}\trefs/tags/v${PINNED_VERSION}` }, files });
   const config = readJson(root, CONFIG_REL);
   fs.writeFileSync(path.join(root, CONFIG_REL), stringify({ ...config, commit: NEW_COMMIT }));
   const manifest = readJson(root, MANIFEST_REL);
@@ -287,7 +289,7 @@ test("the already pinned tag is a no-op", () => {
   fs.writeFileSync(path.join(root, MANIFEST_REL), stringify(manifest));
   const pinned = snapshot(root);
   const env = makeEnv(root, remote);
-  runUpdate(["v0.8.7"], env);
+  runUpdate([`v${PINNED_VERSION}`], env);
   assert.deepEqual(snapshot(root), pinned);
   assert.deepEqual(env.calls, []);
   assert.match(env.logs.join("\n"), /already pinned/);
@@ -325,6 +327,12 @@ test("svg2pdf: a different [patch] entry is refused even with --sync-svg2pdf", (
   const env = makeEnv(root, makeRemote({ files: { "Cargo.toml": cargo } }));
   assert.throws(() => runUpdate(["v0.9.0", "--sync-svg2pdf"], env), /\[patch\.crates-io\] svg2pdf is/);
   assert.deepEqual(env.calls, []);
+});
+
+test("svg2pdf: an upstream without a root [patch] entry keeps our own patch", () => {
+  const root = makeRoot();
+  const cargo = '[package]\nname = "rhwp"\nversion = "0.9.0"\n';
+  runUpdate(["v0.9.0", "--dry-run"], makeEnv(root, makeRemote({ files: { "Cargo.toml": cargo } })));
 });
 
 test("svg2pdf: --sync-svg2pdf copies changed and added files and removes the ones upstream dropped", () => {

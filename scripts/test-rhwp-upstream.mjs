@@ -25,7 +25,9 @@ import { REQUIRED_VENDOR_FILES, checkVendorCore } from "./verify-rhwp-core.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..");
 const URL_OK = "https://github.com/edwardkim/rhwp.git";
-const COMMIT = "1a76570e833917d15817415a53c09ad61ab3203f";
+const PIN = JSON.parse(fs.readFileSync(path.join(REPO, "config/rhwp-upstream.json"), "utf8"));
+const COMMIT = PIN.commit;
+const VERSION = PIN.version;
 const OTHER = "2b87681f944a28e26928e463026b4c4d4e2d4f40";
 
 function git(cwd, ...args) {
@@ -156,13 +158,13 @@ test("a wrong .gitmodules URL fails", () => {
 });
 
 test("a version mismatch with the checked-out sources fails", () => {
-  const dir = makeRepo({ config: { version: "0.9.0" } });
+  const dir = makeRepo({ config: { version: "0.0.9" } });
   // Simulate the checked-out upstream with a nested repository whose HEAD matches the pin.
   const sub = path.join(dir, "third_party/rhwp");
   fs.mkdirSync(sub, { recursive: true });
   git(sub, "init", "-q");
   git(sub, "remote", "add", "origin", URL_OK);
-  fs.writeFileSync(path.join(sub, "Cargo.toml"), '[package]\nname = "rhwp"\nversion = "0.8.7"\n');
+  fs.writeFileSync(path.join(sub, "Cargo.toml"), `[package]\nname = "rhwp"\nversion = "${VERSION}"\n`);
   git(sub, "add", ".");
   git(sub, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x");
   const head = git(sub, "rev-parse", "HEAD").trim();
@@ -179,7 +181,7 @@ test("a version mismatch with the checked-out sources fails", () => {
   try {
     const errs = verifyUpstream(dir);
     assert.ok(errs.some((e) => e.includes("version")), errs.join("\n"));
-    writeCfg({ ...cfg, commit: head, version: "0.8.7" });
+    writeCfg({ ...cfg, commit: head, version: VERSION });
     assert.deepEqual(verifyUpstream(dir), []);
     // A modified work tree fails closed.
     fs.appendFileSync(path.join(sub, "Cargo.toml"), "# edit\n");
@@ -189,7 +191,7 @@ test("a version mismatch with the checked-out sources fails", () => {
     assert.ok(verifyUpstream(dir).some((e) => e.includes("modified")));
     fs.rmSync(path.join(sub, "stray.txt"));
     // HEAD drifting away from the pin fails too.
-    writeCfg({ ...cfg, commit: OTHER, version: "0.8.7" });
+    writeCfg({ ...cfg, commit: OTHER, version: VERSION });
     git(dir, "update-index", "--add", "--cacheinfo", `160000,${OTHER},third_party/rhwp`);
     assert.ok(verifyUpstream(dir).some((e) => e.includes("HEAD")));
   } finally {

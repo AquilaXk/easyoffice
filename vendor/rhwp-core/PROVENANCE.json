@@ -1,36 +1,36 @@
 {
   "schemaVersion": 1,
   "source": "https://github.com/edwardkim/rhwp",
-  "version": "0.8.7",
-  "commit": "1a76570e833917d15817415a53c09ad61ab3203f",
+  "version": "0.9.1",
+  "commit": "981ce66b4183b13c1a3b5907e04a8969c8c42034",
   "rustToolchain": "1.93.1",
   "wasmPackVersion": "0.14.0",
-  "buildCommand": "wasm-pack build --target web --release (cwd: third_party/rhwp, default features, no extra RUSTFLAGS)",
-  "buildHost": "Windows 11 x64 (host toolchain 1.93.1-x86_64-pc-windows-msvc)",
+  "buildCommand": "wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp, no extra RUSTFLAGS)",
+  "buildHost": "macOS 26 arm64 (host toolchain 1.93.1-aarch64-apple-darwin)",
   "artifacts": {
     "rhwp_bg.wasm": {
-      "bytes": 11821975,
-      "sha256": "fd7ce942326865fe6fc8ef77834c3cfbe642e5c06ca6e43ad0f2c9405e35240b"
+      "bytes": 19231093,
+      "sha256": "90de5b51bc2b238a218872af9c63da1d28d1b0718827dd8d984f584ab5e76097"
     },
     "rhwp.js": {
-      "bytes": 454520,
-      "sha256": "70cde06a369fa7fd4fc8bc8f3d6acaee158596ba1a116a2c72159002b0b5654e"
+      "bytes": 577464,
+      "sha256": "63cf2611d98e25247da7acb62b5806d9e1b892aa910618d37f3a0b5823c11b62"
     },
     "rhwp.d.ts": {
-      "bytes": 183636,
-      "sha256": "4742243ad37a992ba3deec56a3e3e7b57f05073e49806027147acc054b5fce85"
+      "bytes": 232915,
+      "sha256": "df283887642d7d93227afa11a56781ec8bed1decc2d3f21521138d78fc326eda"
     },
     "rhwp_bg.wasm.d.ts": {
-      "bytes": 61666,
-      "sha256": "8c9f8bbb336094aa5017fdc03b1059cbe60e8af67086fec1287000a0e322f151"
+      "bytes": 78536,
+      "sha256": "f97c88e1d59af337e6a4fa7e6f4a2b48039fbe688f94db793d43dda87d85ba71"
     },
     "package.json": {
-      "bytes": 414,
-      "sha256": "53d26a44ad282d5a4d8c8f4137fcc14493bbc1e6e45cde9b79051061b73d8ac8"
+      "bytes": 428,
+      "sha256": "91b2580f894c05e048d4c13a08159aa701466094edd52e7314e3cc7af0d8e6ca"
     },
     "LICENSE": {
-      "bytes": 1093,
-      "sha256": "d6ea0e91bf1e6136b606e288e7e22dc44e39b4f087d4bdcde2bd0d8aaf5314dd"
+      "bytes": 1072,
+      "sha256": "1c3a7d5643b163a3ead4965e1bea33b832caee5bfca265efe42afcd7bc696b5b"
     }
   }
 }

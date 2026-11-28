@@ -358,9 +358,19 @@ export class Toolbar {
   private setupHighlightPicker(): HTMLInputElement {
     const picker = setupColorPicker(this.btnHighlight.parentElement!, (color) => {
       this.highlightBar.style.background = color;
-      this.eventBus.emit('format-char', { shadeColor: color } as CharProperties);
+      // A selection is painted at once; without one the editor enters the continuous highlighter mode.
+      this.eventBus.emit('highlight-pick', color);
     }, { clear: true, documentVersion: () => this.documentVersion });
     picker.value = '#ffff00';
+    // While the continuous highlighter mode is on, a click on the button ends it instead of opening the palette.
+    this.btnHighlight.addEventListener('click', (event) => {
+      if (!this.btnHighlight.classList.contains('active')) return;
+      event.stopImmediatePropagation();
+      this.eventBus.emit('highlight-pen-exit');
+    }, true);
+    this.eventBus.on('highlight-pen-changed', (color) => {
+      this.btnHighlight.classList.toggle('active', color != null);
+    });
     return picker;
   }
 

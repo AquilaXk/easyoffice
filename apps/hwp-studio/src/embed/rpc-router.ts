@@ -35,6 +35,9 @@ import type {
   RenderBackendRequest,
 } from '@/view/render-backend.ts';
 
+/** Allowed values of the optional `profile` argument of `getPageSvg` (the same as `LayerRenderProfile`). */
+const SVG_PAGE_PROFILES: readonly LayerRenderProfile[] = ['fastPreview', 'screen', 'print', 'highQuality'];
+
 export interface EmbedNotifySavedResult {
   ok: true;
   wasDirty: boolean;
@@ -80,7 +83,8 @@ export interface EmbedRpcHandlers {
   pageCount(): Promise<number>;
   getRendererDiagnostics(page: number): Promise<EmbedRendererDiagnosticsV1>;
   getFontDecisionTrace(page: number, maxCharacters: number): Promise<EmbedFontDecisionTraceV1>;
-  getPageSvg(page: number): Promise<string>;
+  /** Without `profile` the screen render (`renderPageSvg`); `'print'` leaves out the editing-only elements. */
+  getPageSvg(page: number, profile?: LayerRenderProfile): Promise<string>;
   exportHwp(): Promise<Uint8Array>;
   exportHwpx(): Promise<Uint8Array>;
   exportHml(): Promise<Uint8Array>;
@@ -245,9 +249,16 @@ export async function routeEmbedRequest(
     }
     case 'getRendererDiagnostics': return handlers.getRendererDiagnostics(asPageIndex(params.page ?? 0));
     case 'getFontDecisionTrace': return routeFontDecisionTrace(params, handlers);
-    case 'getPageSvg': return handlers.getPageSvg(
-      typeof params.page === 'number' ? params.page : 0,
-    );
+    case 'getPageSvg': {
+      const profile = params.profile;
+      if (profile !== undefined && !SVG_PAGE_PROFILES.includes(profile as LayerRenderProfile)) {
+        throw new Error(`profile must be one of ${SVG_PAGE_PROFILES.join(', ')}`);
+      }
+      return handlers.getPageSvg(
+        typeof params.page === 'number' ? params.page : 0,
+        profile as LayerRenderProfile | undefined,
+      );
+    }
     case 'exportHwp': return handlers.exportHwp();
     case 'exportHwpx': return handlers.exportHwpx();
     case 'exportHml': return handlers.exportHml();

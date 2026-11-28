@@ -113,7 +113,7 @@ test("bundle check enforces the size budget without counting fonts", () => {
   try {
     assert.deepEqual(checkBundle(dir, { vendorWasm, budget: 4096 }).errors, []);
     assert.ok(checkBundle(dir, { vendorWasm, budget: 50 }).errors.some((e) => e.includes("budget")));
-    assert.ok(BUDGET_BYTES <= 20 * 1024 * 1024);
+    assert.ok(BUDGET_BYTES <= 24 * 1024 * 1024);
   } finally {
     cleanup(dir, vendorWasm);
   }
@@ -658,7 +658,7 @@ const UPSTREAM_BRIDGE = path.join(REPO, "third_party/rhwp/rhwp-studio/src/core/w
 test("upstream bridge: the password open sets the save flag, every other load clears it", { skip: !fs.existsSync(UPSTREAM_BRIDGE) }, () => {
   const bridge = readText(UPSTREAM_BRIDGE);
   assert.match(bridge, /loadDocumentWithPassword\([^)]*\): void \{\s+this\.loadDocumentAtomically\(\s+data,\s+fileName,\s+true,/);
-  assert.match(bridge, /loadDocument\(data: Uint8Array, fileName\?: string\): DocumentInfo \{\s+this\.loadDocumentAtomically\(data, fileName, false,/);
+  assert.match(bridge, /loadDocument\(data: Uint8Array, fileName\?: string\): DocumentInfo \{[^}]*?this\.loadDocumentAtomically\(\s+data,\s+fileName,\s+false,/);
   assert.match(bridge, /releaseDocument\(\): void \{[\s\S]*?this\._requiresPasswordForSave = false;/);
   assert.match(bridge, /createNewDocument\(\): DocumentInfo \{[\s\S]*?this\._requiresPasswordForSave = false;/);
 });

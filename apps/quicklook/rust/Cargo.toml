@@ -22,7 +22,8 @@ rhwp = { path = "../../../third_party/rhwp", default-features = false }
 usvg = { version = "0.45", default-features = false, features = ["text"] }
 resvg = { version = "0.45", default-features = false, features = ["text"] }
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "png-format"] }
-svg2pdf = { version = "0.13", default-features = false, features = ["text"] }
+# `image` and `filters` are named: rhwp 0.9 links its own copy of the crate and no longer turns them on for ours (PD-403).
+svg2pdf = { version = "0.13", default-features = false, features = ["text", "image", "filters"] }
 pdf-writer = "0.12"
 # The check every SVG passes before usvg reads it (document type declarations, bounded gzip). The
 # crate has no dependencies of its own.

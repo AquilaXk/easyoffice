@@ -113,7 +113,9 @@ export function planSvg2pdf({ root, remote, url, commit, sync }) {
   const problems = [];
   const upstreamPatch = patchEntry(remote.readFileAt(url, commit, "Cargo.toml"));
   const localPatch = patchEntry(fs.readFileSync(path.join(root, "Cargo.toml"), "utf8"));
-  if (upstreamPatch !== localPatch) {
+  // rhwp 0.9 links its svg2pdf copy directly (package rhwp-svg2pdf) and carries no root patch, so a
+  // missing upstream entry leaves our own patch of the workspace package svg2pdf alone.
+  if (upstreamPatch !== null && upstreamPatch !== localPatch) {
     problems.push(
       `root Cargo.toml [patch.crates-io] svg2pdf is '${localPatch}' but upstream has '${upstreamPatch}'; update it by hand`,
     );

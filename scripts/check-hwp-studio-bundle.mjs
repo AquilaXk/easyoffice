@@ -18,7 +18,7 @@ const REPO = path.resolve(HERE, "..");
 export const DEFAULT_BUNDLE_DIR = path.join(REPO, "crates/easyoffice-app/ui/hwp-studio");
 export const ASSET_MANIFEST = "asset-manifest.json";
 /** Size budget for everything except fonts/ (the bundled fonts are accounted separately). */
-export const BUDGET_BYTES = 20 * 1024 * 1024;
+export const BUDGET_BYTES = 24 * 1024 * 1024;
 
 const TEXT_EXT = new Set([".html", ".js", ".css", ".json", ".txt"]);
 // Namespace identifiers (not network locations) and one placeholder shown in an input field.

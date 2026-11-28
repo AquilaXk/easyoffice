@@ -30,7 +30,9 @@ tauri-plugin-single-instance = "2"
 zip = { workspace = true }
 # PD-101: searchable PDF export of the Hangul editor's page SVGs (shell only: the engine crates do
 # not render pages).
-svg2pdf = { version = "0.13", default-features = false, features = ["text"] }
+# `image` and `filters` are named here: rhwp up to 0.8 pulled this crate in with its default features, rhwp 0.9 links
+# its own copy (`rhwp-svg2pdf`) and no longer turns them on for ours (PD-403).
+svg2pdf = { version = "0.13", default-features = false, features = ["text", "image", "filters"] }
 usvg = { version = "0.45", default-features = false, features = ["text"] }
 fontdb = "0.23"
 # PD-397: the bundled PDF face is the editor's own Noto Sans KR woff2, decoded in memory (pure Rust; its
@@ -39,8 +41,8 @@ fontdb = "0.23"
 wuff = { version = "=0.2.10", default-features = false, features = ["brotli"] }
 # PD-132: the first page of a saved Hangul document drawn to a small PNG for the file's preview
 # picture. Both crates are already in the graph through svg2pdf (same versions). `raster-images`
-# (gif, image-webp, zune-jpeg) is on: the vendored svg2pdf's `filters` feature, which rhwp's default
-# features turn on, enables it for the whole build, so it is named here instead of left to chance.
+# (gif, image-webp, zune-jpeg) is on: the vendored svg2pdf's `filters` feature, named above, enables it for
+# the whole build, so it is named here too instead of left to chance.
 # Pictures are bounded by `raster_budget` before they are decoded (PD-145).
 resvg = { version = "0.45", default-features = false, features = ["text", "raster-images"] }
 # The picture size in a header, read before a decoder allocates for it; already in the graph through
@@ -64,7 +66,7 @@ hayro = { workspace = true }
 # PD-142: the first page of a recent document without a preview picture. Parser and layout only (no
 # `native-skia`, so no Skia download); the pages come out as SVG that the crates above draw. The
 # workspace `[patch.crates-io]` points this at the pinned checkout `third_party/rhwp`.
-rhwp = { version = "0.8.7", default-features = false }
+rhwp = { version = "0.9.1", default-features = false }
 # Glyph lookup of the PDF fallback-font index (usvg keeps its own lookup private); already in the
 # graph through usvg and svg2pdf.
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }

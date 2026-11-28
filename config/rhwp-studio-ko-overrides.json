@@ -1,4 +1,5 @@
 {
+  "ai.settings.cryptoUnavailable": "IP 주소로 연 http 연결에서는 브라우저가 암호화 기능을 막아 암호 보호를 쓸 수 없습니다. https 나 localhost 로 열거나, 암호 없이 기억하세요.",
   "command.format.levelDecrease.toolbarLabel": "한 수준\n감소",
   "command.format.levelIncrease.toolbarLabel": "한 수준\n증가",
   "command.format.toggleBullet.registryLabel": "글머리표 켜기/끄기",
