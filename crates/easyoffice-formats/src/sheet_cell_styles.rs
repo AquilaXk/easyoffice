@@ -73,7 +73,7 @@ impl NamedCellStyle {
         let bad_font = self
             .font_name
             .as_deref()
-            .is_some_and(|f| clean_font_name(f).as_deref() != Some(f));
+            .is_some_and(|f| clean_font_name(f) != Some(f));
         let own_id = self.style.cell_style != 0 || self.style.num_fmt != 0 || self.style.font != 0;
         if bad_name || bad_parts || bad_builtin || bad_code || bad_font || own_id {
             return Err(EasyOfficeError::InvalidArgument(format!(

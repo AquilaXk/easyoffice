@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use easyoffice_formats::{
-    check_cell_styles, CellStyle, NamedCellStyle, OoxmlCodec, SheetStyling, ZipArchiveCodec,
-    ZipSecurityPolicy, ALL_PARTS, MAX_CELL_STYLES, PART_FILL, PART_FONT,
+    check_cell_styles, CellStyle, NamedCellStyle, OdsUnpacked, OoxmlCodec, SheetStyling,
+    ZipArchiveCodec, ZipSecurityPolicy, ALL_PARTS, MAX_CELL_STYLES, PART_FILL, PART_FONT,
 };
 
 fn named(name: &str, parts: u8, style: CellStyle) -> NamedCellStyle {
@@ -17,7 +17,9 @@ fn named(name: &str, parts: u8, style: CellStyle) -> NamedCellStyle {
     }
 }
 
-fn workbook() -> (Vec<(String, Vec<(u32, u32, String)>)>, Vec<SheetStyling>) {
+type Edit = Box<dyn Fn(String) -> String>;
+
+fn workbook() -> (Vec<OdsUnpacked>, Vec<SheetStyling>) {
     let emphasis = NamedCellStyle {
         builtin_id: None,
         num_fmt_code: Some("#,##0.0".to_string()),
@@ -200,7 +202,7 @@ fn a_list_that_is_not_well_formed_or_a_dangling_cell_refuses_the_save() {
 fn a_hostile_style_sheet_gives_no_cell_a_style_that_is_not_in_the_list() {
     let (sheets, stylings) = workbook();
     let bytes = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &stylings).unwrap();
-    let hostile: [(&str, Box<dyn Fn(String) -> String>); 4] = [
+    let hostile: [(&str, Edit); 4] = [
         (
             "a duplicate name",
             Box::new(|s| s.replace("name=\"좋음\"", "name=\"강조 숫자\"")),
