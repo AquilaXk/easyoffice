@@ -751,8 +751,7 @@
       return runTurn({ prompt }, { clearInput: true });
     }
 
-    // The last answer again, for the same request. An edit it made is taken back first (the undo is gone once the
-    // user edited, and so is this).
+    // 직전 턴과 동일한 요청으로 재생성한다(미리보기·적용 편집 롤백 + 선택 대상 무결성 검증 후 재전송).
     async function regenerateLast() {
       if (running || regenerating) return;
       const last = messages.at(-1);
@@ -762,32 +761,29 @@
         modelUi.openDialog(undefined, undefined, "전송하기 전에 API 키를 입력하거나 로컬 모델을 선택해 주세요.");
         return;
       }
-      // 싫어요를 누르고 다시 생성하면 그 평가가 새 요청에 실린다(지워지는 답변의 평가).
       const feedbackNote = feedback.feedbackNote(last);
       regenerating = true;
       syncMessageActions();
+      let readyToDispatch = false;
       try {
         if (last.change?.state === "pending") copilotActions.clearPreview();
         editMode.settle(last.change);
         if (last.applied && !last.undone) {
-          if (!(await copilotActions.undoLastTurn(last.id))) {
-            renderThread();
-            return;
-          }
+          if (!(await copilotActions.undoLastTurn(last.id))) { renderThread(); return; }
           last.undone = true;
         }
-        // A command is asked again for the blocks or slide field it was asked for. When those changed (an edit moved the
-        // index, or the text is not what the answer was written for), nothing is sent.
         if (last.request.target && copilotActions.snapshotTarget(last.request.mod, last.request.target) !== last.request.targetSnapshot) {
           setStatusFeedback?.("선택한 내용이 바뀌어 다시 생성할 수 없습니다");
           renderThread();
           return;
         }
         messages.splice(-2, 2);
+        readyToDispatch = true;
       } finally {
         regenerating = false;
+        if (!readyToDispatch) { syncCommandRow(); syncMessageActions(); }
       }
-      await runTurn({ ...last.request, feedbackNote });
+      if (readyToDispatch) await runTurn({ ...last.request, feedbackNote });
     }
 
     function stopActiveRun() {

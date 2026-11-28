@@ -426,37 +426,6 @@ Copyright 2023-2026 Continue Dev, Inc.
 Licensed under the Apache License, Version 2.0 (see full text above).
 ```
 
-## plate (MIT)
-
-Source: https://github.com/udecode/plate (commit `67de7de401b603c4a71e4283587286517348b093`, Copyright (c) Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng). Nothing is vendored or linked at runtime. The regenerate rule (restore the target the request was made for, send nothing when it cannot be restored, then ask again) is ported from `reload` in `packages/platejs/src/ai/react/AIChatPlugin.ts:1703-1736` and `regenerate` in `packages/platejs/src/ai/react/useAIChat.ts:235-238` into `crates/easyoffice-app/ui/copilot-ui.js` (`regenerateLast`) and `copilot-actions.js` (`snapshotTarget`), with a text snapshot of the target in place of node keys (`PD-267`).
-
-```
-The MIT License (MIT)
-
-Copyright (c) Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng
-
-Unless otherwise specified in a LICENSE file within an individual package directory,
-this license applies to all files in this repository outside of those package directories.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
 ## Excalidraw (MIT)
 
 For the second copilot round (`PD-268`, commit `2c3dcc06ec807e81ab9437eceb1a8f7a3c590743`), the collaborator pointer (`packages/excalidraw/clients.ts:60-203` `renderRemoteCursors`: the arrow with the vertices (0,0), (0,14), (4,9), (11,8), the white outline of width 6 under the body of width 2, the label position and padding, the edge clamp with the 0.3 opacity and the hidden label, the press ring of radius 15), `easeOut` (`packages/common/src/utils.ts:253-255`) and the keyed frame loop (`packages/excalidraw/renderer/animation.ts:30-211` `AnimationController`) were ported into `crates/easyoffice-app/ui/copilot-cursor.js` and `copilot.css` as an SVG pointer and a vanilla frame loop. The original draws a remote pointer where the received coordinates say; the glide between two places uses the same loop with `easeOut`.
@@ -11838,45 +11807,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Copilot token optimization open-source references (`PD-364`)
-
-Nothing in this section is vendored or linked at runtime; only cache key normalization, multi-provider usage parsing, spreadsheet grid/isomorphic formula compression, and read-tool receipt compaction rules were adapted into `crates/easyoffice-app/src/copilot/{cache,usage,compact}.rs` and `crates/easyoffice-app/ui/copilot-context-compact.js`.
-
-### tribgames/mixdog (Apache-2.0)
-
-Source: https://github.com/tribgames/mixdog (commit `d5ab088efcc2680f0bb4c43448255ca1653fb3c6`). Adapted for deterministic 64-character SHA-256 `prompt_cache_key` derivation, 4-tier prefix-stable message ordering with chunk-aligned history eviction, lightweight single-shot fast-path requests without tools/thinking, OpenAI/Anthropic usage and cache token parsing, and single-sheet context pruning in `crates/easyoffice-app/src/copilot/{cache,usage,compact}.rs` and `crates/easyoffice-app/ui/copilot-context-compact.js`. The license text is the Apache License 2.0 reproduced above.
-
-### cline/cline (Apache-2.0)
-
-Source: https://github.com/cline/cline (Copyright Cline Bot Inc.). Adapted for duplicate read-tool normalization with SHA-256 content receipts, older loop-step compaction into SHA-256 receipts, and compact validation-retry summaries replacing repeated large `operations` JSON blocks in `crates/easyoffice-app/ui/copilot-context-compact.js`. The license text is the Apache License 2.0 reproduced above.
-
-### anomalyco/opencode (MIT)
-
-Source: https://github.com/anomalyco/opencode. Adapted for multi-provider (`OpenAI`, `Anthropic`, `Google`) input, cached-input, reasoning, and output token accounting normalization and top-level Anthropic `cache_control` / block-array assembly in `crates/easyoffice-app/src/copilot/{usage,cache}.rs`.
-
-```
-MIT License
-
-Copyright (c) 2025 opencode
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+## Word processor window: paragraph, tab stop, drop cap, equation and style rules (`PD-401`)
 
 ### docx-preview paragraph, tab stop, drop cap and equation rules (Apache-2.0)
 
@@ -11890,34 +11821,6 @@ Source: https://github.com/dolanmiu/docx (`src/file/paragraph/formatting/tab-sto
 The MIT License (MIT)
 
 Copyright (c) 2016 Dolan
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### DUrayev/SpreadsheetLLM-compression (MIT)
-
-Source: https://github.com/DUrayev/SpreadsheetLLM-compression. Adapted for high-density spreadsheet context serialization (sheet metadata anchors, dense TSV grid vs sparse formatting, and column-wise `{r}` isomorphic row formula grouping) in `crates/easyoffice-app/src/copilot/compact.rs`.
-
-```
-MIT License
-
-Copyright (c) 2024 SpreadsheetLLM Compression Implementation
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

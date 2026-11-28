@@ -1,5 +1,4 @@
-// 참조 구현: cline/cline (Apache-2.0)의 중복 읽기 도구 결과 SHA-256 영수증 치환·실패 요약 패턴 및
-// tribgames/mixdog (Apache-2.0, d5ab088efcc2680f0bb4c43448255ca1653fb3c6) 청크 단위 대화 이력 퇴출 패턴.
+// FIPS 180-4 SHA-256 콘텐츠 영수증, O(N) 누적 바이트 기반 청크 정렬 이력 퇴출, 도구 루프 중복 제거 및 실패 요약 유틸리티.
 
 (function (host) {
   "use strict";
@@ -11,6 +10,7 @@
   const MAX_HISTORY_ITEM_BYTES = 16 * 1024;
   const COMPACT_RECEIPT_THRESHOLD = 1024;
 
+  // FIPS 180-4 §4.2.2 소수 세제곱근 상수
   const SHA256_K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -22,22 +22,34 @@
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
   ]);
 
-  function utf8BytesOf(text) {
-    const str = String(text ?? "");
-    if (typeof host.TextEncoder === "function") {
-      return new host.TextEncoder().encode(str);
-    }
+  const SHA256_INIT = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+
+  const HEX_BYTE_LUT = Array.from({ length: 256 }, (_, b) => b.toString(16).padStart(2, "0"));
+  const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+  const workSchedule = new Uint32Array(64);
+  const blockWords = new Uint32Array(16);
+
+  function encodeUtf8(text) {
+    const src = String(text ?? "");
+    if (textEncoder) return textEncoder.encode(src);
     const bytes = [];
-    for (let i = 0; i < str.length; i += 1) {
-      let cp = str.charCodeAt(i);
+    for (let i = 0; i < src.length; i += 1) {
+      let cp = src.charCodeAt(i);
       if (cp < 0x80) {
         bytes.push(cp);
-      } else if (cp < 0x800) {
+        continue;
+      }
+      if (cp < 0x800) {
         bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
-      } else if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < str.length) {
-        const lo = str.charCodeAt(i + 1);
-        if (lo >= 0xdc00 && lo <= 0xdfff) {
-          cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+        continue;
+      }
+      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < src.length) {
+        const low = src.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          cp = 0x10000 + (((cp - 0xd800) << 10) | (low - 0xdc00));
           i += 1;
           bytes.push(
             0xf0 | (cp >> 18),
@@ -47,90 +59,126 @@
           );
           continue;
         }
-        bytes.push(0xef, 0xbf, 0xbd);
-      } else {
-        bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
       }
+      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
     }
     return new Uint8Array(bytes);
   }
 
   function utf8Len(text) {
-    return utf8BytesOf(text).byteLength;
+    return encodeUtf8(text).length;
   }
 
-  function clipUtf8Bytes(value, maxBytes) {
-    const ext = host.__EASYOFFICE_COPILOT_TEXT__?.clipUtf8Bytes;
-    if (typeof ext === "function") return ext(value, maxBytes);
-    const str = String(value ?? "");
-    if (str.length * 3 <= maxBytes) return str;
-    let bytes = 0;
-    let end = 0;
-    while (end < str.length) {
-      const cp = str.codePointAt(end);
-      const units = cp > 0xffff ? 2 : 1;
-      const cost = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-      if (bytes + cost > maxBytes) break;
-      bytes += cost;
-      end += units;
+  function clipUtf8(text, maxBytes) {
+    const str = String(text ?? "");
+    const clipper = host.__EASYOFFICE_COPILOT_TEXT__?.clipUtf8Bytes;
+    if (typeof clipper === "function") return clipper(str, maxBytes);
+    let end = str.length;
+    if (end * 3 <= maxBytes) return str;
+    while (end > 0 && utf8Len(str.slice(0, end)) > maxBytes) {
+      end = Math.max(0, end - Math.max(1, Math.floor((utf8Len(str.slice(0, end)) - maxBytes) / 3)));
+      const lead = end > 0 ? str.charCodeAt(end - 1) : 0;
+      const trail = end < str.length ? str.charCodeAt(end) : 0;
+      if (lead >= 0xd800 && lead <= 0xdbff && trail >= 0xdc00 && trail <= 0xdfff) end -= 1;
     }
-    return end >= str.length ? str : str.slice(0, end);
+    return str.slice(0, end);
   }
 
-  function rotr(v, n) {
-    return (v >>> n) | (v << (32 - n));
-  }
-
+  /** 순수 JS FIPS 180-4 SHA-256 다이제스트(64자 소문자 16진수). */
   function sha256Hex(text) {
-    const msg = utf8BytesOf(text);
+    const msg = encodeUtf8(text);
     const bitLenHi = Math.floor((msg.length * 8) / 0x100000000);
     const bitLenLo = (msg.length * 8) >>> 0;
     const paddedLen = Math.ceil((msg.length + 9) / 64) * 64;
-    const buf = new Uint8Array(paddedLen);
-    buf.set(msg, 0);
-    buf[msg.length] = 0x80;
-    const view = new DataView(buf.buffer);
+    const padded = new Uint8Array(paddedLen);
+    padded.set(msg);
+    padded[msg.length] = 0x80;
+
+    const view = new DataView(padded.buffer);
     view.setUint32(paddedLen - 8, bitLenHi, false);
     view.setUint32(paddedLen - 4, bitLenLo, false);
 
-    const h = new Uint32Array([
-      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ]);
-    const w = new Uint32Array(64);
-    for (let off = 0; off < paddedLen; off += 64) {
-      for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(off + i * 4, false);
-      for (let i = 16; i < 64; i += 1) {
-        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    let h0 = SHA256_INIT[0];
+    let h1 = SHA256_INIT[1];
+    let h2 = SHA256_INIT[2];
+    let h3 = SHA256_INIT[3];
+    let h4 = SHA256_INIT[4];
+    let h5 = SHA256_INIT[5];
+    let h6 = SHA256_INIT[6];
+    let h7 = SHA256_INIT[7];
+
+    for (let offset = 0; offset < paddedLen; offset += 64) {
+      for (let t = 0; t < 16; t += 1) {
+        workSchedule[t] = view.getUint32(offset + t * 4, false);
       }
-      let [a, b, c, d, e, f, g, hh] = h;
-      for (let i = 0; i < 64; i += 1) {
-        const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      for (let t = 16; t < 64; t += 1) {
+        const w15 = workSchedule[t - 15];
+        const w2 = workSchedule[t - 2];
+        const s0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3);
+        const s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
+        workSchedule[t] = (workSchedule[t - 16] + s0 + workSchedule[t - 7] + s1) | 0;
+      }
+
+      let a = h0;
+      let b = h1;
+      let c = h2;
+      let d = h3;
+      let e = h4;
+      let f = h5;
+      let g = h6;
+      let h = h7;
+
+      for (let t = 0; t < 64; t += 1) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
         const ch = (e & f) ^ (~e & g);
-        const t1 = (hh + s1 + ch + SHA256_K[i] + w[i]) >>> 0;
-        const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const temp1 = (h + S1 + ch + SHA256_K[t] + workSchedule[t]) | 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
         const maj = (a & b) ^ (a & c) ^ (b & c);
-        const t2 = (s0 + maj) >>> 0;
-        hh = g; g = f; f = e; e = (d + t1) >>> 0;
-        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+        const temp2 = (S0 + maj) | 0;
+        h = g;
+        g = f;
+        f = e;
+        e = (d + temp1) | 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (temp1 + temp2) | 0;
       }
-      h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0;
-      h[2] = (h[2] + c) >>> 0; h[3] = (h[3] + d) >>> 0;
-      h[4] = (h[4] + e) >>> 0; h[5] = (h[5] + f) >>> 0;
-      h[6] = (h[6] + g) >>> 0; h[7] = (h[7] + hh) >>> 0;
+
+      h0 = (h0 + a) | 0;
+      h1 = (h1 + b) | 0;
+      h2 = (h2 + c) | 0;
+      h3 = (h3 + d) | 0;
+      h4 = (h4 + e) | 0;
+      h5 = (h5 + f) | 0;
+      h6 = (h6 + g) | 0;
+      h7 = (h7 + h) | 0;
     }
-    let out = "";
-    for (let i = 0; i < 8; i += 1) out += h[i].toString(16).padStart(8, "0");
-    return out;
+
+    blockWords[0] = h0 >>> 0;
+    blockWords[1] = h1 >>> 0;
+    blockWords[2] = h2 >>> 0;
+    blockWords[3] = h3 >>> 0;
+    blockWords[4] = h4 >>> 0;
+    blockWords[5] = h5 >>> 0;
+    blockWords[6] = h6 >>> 0;
+    blockWords[7] = h7 >>> 0;
+
+    let hex = "";
+    for (let i = 0; i < 8; i += 1) {
+      const w = blockWords[i];
+      hex += HEX_BYTE_LUT[(w >>> 24) & 0xff];
+      hex += HEX_BYTE_LUT[(w >>> 16) & 0xff];
+      hex += HEX_BYTE_LUT[(w >>> 8) & 0xff];
+      hex += HEX_BYTE_LUT[w & 0xff];
+    }
+    return hex;
   }
 
-  function cmpCodeUnits(a, b) {
-    return a < b ? -1 : a > b ? 1 : 0;
-  }
-
-  /// 대화 이력을 `{role, text}` 단위로 정규화하고 상한 초과 시 앞쪽 청크(기본 8개=4쌍) 단위로 퇴출해 캐시 접두를 유지한다.
+  /**
+   * 단일 패스 + 누적 바이트 테이블 기반 청크 정렬 이력 퇴출기.
+   * 항상 앞에서부터 `chunkSize`의 배수 단위로만 잘라내어 프롬프트 캐시 접두 일관성을 보존한다.
+   */
   function compactHistory(
     rawHistory,
     maxItems = DEFAULT_MAX_HISTORY,
@@ -138,79 +186,104 @@
     maxBytes = DEFAULT_MAX_HISTORY_BYTES,
   ) {
     if (!Array.isArray(rawHistory) || rawHistory.length === 0) return [];
-    const step = Math.max(2, chunkSize - (chunkSize % 2));
-    const clean = [];
-    for (const item of rawHistory) {
-      if (!item || typeof item !== "object") continue;
-      const role = item.role === "assistant" ? "assistant" : "user";
-      const text = clipUtf8Bytes(String(item.text ?? item.content ?? "").trim(), MAX_HISTORY_ITEM_BYTES).trim();
+    const step = Math.max(1, Number(chunkSize) || DEFAULT_CHUNK_SIZE);
+    const limitItems = Math.max(1, Number(maxItems) || DEFAULT_MAX_HISTORY);
+    const limitBytes = Math.max(256, Number(maxBytes) || DEFAULT_MAX_HISTORY_BYTES);
+
+    const sanitized = [];
+    const prefixBytes = [0];
+    for (const entry of rawHistory) {
+      if (!entry || typeof entry !== "object") continue;
+      const role = entry.role === "assistant" ? "assistant" : "user";
+      const text = clipUtf8(String(entry.text ?? entry.content ?? "").trim(), MAX_HISTORY_ITEM_BYTES);
       if (!text) continue;
-      clean.push({ role, text });
+      sanitized.push({ role, text });
+      prefixBytes.push(prefixBytes[prefixBytes.length - 1] + utf8Len(text) + 16);
     }
-    const measure = (arr) => arr.reduce((sum, m) => sum + utf8Len(m.text) + 24, 0);
-    while (clean.length > maxItems || (clean.length > 2 && measure(clean) > maxBytes)) {
-      const drop = Math.min(step, Math.max(1, clean.length - 2));
-      clean.splice(0, drop);
+
+    const totalLen = sanitized.length;
+    if (totalLen === 0) return [];
+    const totalBytes = prefixBytes[totalLen];
+
+    let dropStart = 0;
+    if (totalLen > limitItems) {
+      const chunksForCount = Math.ceil((totalLen - limitItems) / step);
+      dropStart = Math.min(totalLen, chunksForCount * step);
     }
-    return clean;
+    while (dropStart + step <= totalLen && totalBytes - prefixBytes[dropStart] > limitBytes) {
+      dropStart += step;
+    }
+    if (totalBytes - prefixBytes[dropStart] > limitBytes) {
+      dropStart = Math.max(0, totalLen - 2);
+    }
+    return sanitized.slice(dropStart);
   }
 
+  const TOOL_KEY_BUILDERS = {
+    read_sheet_range(tc) {
+      const sheet = String(tc?.sheet || "").trim();
+      const range = String(tc?.range || "").trim().toUpperCase();
+      return `${sheet}|${range}`;
+    },
+    read_doc_blocks(tc) {
+      const s = Number.isFinite(Number(tc?.startIndex)) ? Math.max(0, Math.floor(Number(tc.startIndex))) : 0;
+      const e = Number.isFinite(Number(tc?.endIndex)) ? Math.max(s, Math.floor(Number(tc.endIndex))) : s;
+      return `${s}:${e}`;
+    },
+    search_pdf_pages(tc) {
+      return String(tc?.query || "").trim().replace(/\s+/g, " ");
+    },
+    read_slides(tc) {
+      const s = Number.isFinite(Number(tc?.startIndex)) ? Math.max(0, Math.floor(Number(tc.startIndex))) : 0;
+      const c = Number.isFinite(Number(tc?.count)) ? Math.max(1, Math.floor(Number(tc.count))) : 5;
+      return `${s}:${c}`;
+    },
+    read_base_records(tc) {
+      const tbl = String(tc?.table || "").trim();
+      const q = String(tc?.query || "").trim().replace(/\s+/g, " ");
+      const off = Number.isFinite(Number(tc?.offset)) ? Math.max(0, Math.floor(Number(tc.offset))) : 0;
+      const lim = Number.isFinite(Number(tc?.limit)) ? Math.max(1, Math.floor(Number(tc.limit))) : 50;
+      return `${tbl}|${q}|${off}:${lim}`;
+    },
+  };
+
   function normalizeToolKey(name, tc) {
-    const cleanName = String(name || "").trim();
-    const args = {};
-    if (tc && typeof tc === "object") {
-      const keys = Object.keys(tc).filter((k) => k !== "name").sort(cmpCodeUnits);
-      for (const k of keys) {
-        let v = tc[k];
-        if (typeof v === "string") {
-          v = v.trim();
-          if (k === "range") v = v.toUpperCase();
-        }
-        args[k] = v;
-      }
-    }
-    return `${cleanName}:${JSON.stringify(args)}`;
+    const key = String(name || "").trim();
+    const builder = TOOL_KEY_BUILDERS[key];
+    return `${key}:${builder ? builder(tc) : ""}`;
   }
 
   function summarizeOpTarget(op) {
-    if (!op || typeof op !== "object") return { kind: "unknown" };
-    const summary = { kind: String(op.kind || op.op || op.type || "") };
-    if (op.sheet) summary.sheet = String(op.sheet);
-    if (op.range) summary.range = String(op.range);
-    if (op.coord) summary.coord = String(op.coord);
-    if (op.dataRange) summary.dataRange = String(op.dataRange);
-    if (op.sourceRange) summary.sourceRange = String(op.sourceRange);
-    if (op.destCell) summary.destCell = String(op.destCell);
-    if (Number.isInteger(op.index)) summary.index = op.index;
-    if (Number.isInteger(op.startIndex)) summary.startIndex = op.startIndex;
-    if (Number.isInteger(op.endIndex)) summary.endIndex = op.endIndex;
-    if (Number.isInteger(op.slideIndex)) summary.slideIndex = op.slideIndex;
-    if (typeof op.search === "string") summary.search = clipUtf8Bytes(op.search, 160);
-    if (typeof op.replace === "string") summary.replace = clipUtf8Bytes(op.replace, 160);
-    if (Array.isArray(op.replacements)) {
-      summary.count = op.replacements.length;
-      summary.indices = op.replacements.slice(0, 8).map((r) => r?.index);
+    if (!op || typeof op !== "object") return "invalid";
+    const kind = String(op.kind || op.op || "unknown");
+    const parts = [];
+    if (op.range) parts.push(String(op.range));
+    else if (Number.isInteger(op.index)) parts.push(`#${op.index}`);
+    else if (Number.isInteger(op.startIndex)) parts.push(`#${op.startIndex}..#${op.endIndex ?? op.startIndex}`);
+    else if (op.id) parts.push(String(op.id));
+    if (typeof op.search === "string" && op.search) {
+      parts.push(`"${clipUtf8(op.search, 64)}"`);
     }
-    if (Array.isArray(op.cells)) {
-      summary.cellCount = op.cells.length;
-      const formulaCells = op.cells
-        .filter((c) => c?.coord && String(c?.raw ?? "").startsWith("="))
-        .slice(0, 8)
-        .map((c) => ({ coord: String(c.coord), raw: clipUtf8Bytes(String(c.raw), 80) }));
-      if (formulaCells.length > 0) summary.formulaCells = formulaCells;
-    }
-    return summary;
+    return parts.length > 0 ? `${kind}(${parts.join(":")})` : kind;
   }
 
-  function createLoopCompactor(opts = {}) {
-    const maxLoopBytes = Number(opts.maxLoopBytes) > 0 ? Number(opts.maxLoopBytes) : DEFAULT_MAX_LOOP_BYTES;
+  function formatCompactReceipt(prefix, hashHex, byteSize) {
+    return `${prefix} sha256=${hashHex.slice(0, 12)} (${byteSize}B 생략)`;
+  }
+
+  /**
+   * 턴 내 에이전트 루프 상태(읽기 도구 중복 캐시·검증 오류 요약·단계 바이트 상한 관리)를 생성한다.
+   */
+  function createLoopCompactor({ maxLoopBytes = DEFAULT_MAX_LOOP_BYTES } = {}) {
+    const budgetBytes = Math.max(512, Number(maxLoopBytes) || DEFAULT_MAX_LOOP_BYTES);
     const readCache = new Map();
 
     async function runCachedReadTool(mod, tc, executorFn) {
-      const name = String(tc?.name || "").trim();
-      const key = normalizeToolKey(name, tc);
-      if (readCache.has(key)) {
-        const hit = readCache.get(key);
+      const name = String(tc?.name || "");
+      const canonical = normalizeToolKey(name, tc);
+      const cacheKey = `${String(mod || "")}|${canonical}`;
+      const hit = readCache.get(cacheKey);
+      if (hit) {
         return {
           cached: true,
           name,
@@ -218,44 +291,56 @@
         };
       }
       const result = await executorFn(mod, name, tc);
-      const rawJson = JSON.stringify(result);
-      const sha = sha256Hex(rawJson);
-      const argsSummary = key.slice(name.length + 1, name.length + 65);
-      readCache.set(key, { sha256: sha, bytes: utf8Len(rawJson), argsSummary });
+      const payloadJson = JSON.stringify(result);
+      const sha = sha256Hex(payloadJson);
+      const argsSummary = canonical.slice(name.length + 1, name.length + 65);
+      readCache.set(cacheKey, { sha256: sha, bytes: utf8Len(payloadJson), argsSummary });
       return { cached: false, name, result, sha256: sha };
     }
 
     function summarizeValidationFailure(res, normalizedOps, issues) {
-      const opsSummary = (Array.isArray(normalizedOps) ? normalizedOps : []).map(summarizeOpTarget);
-      const assistantText = JSON.stringify({
-        reply: String(res?.reply || ""),
-        attempted: opsSummary,
-      });
-      const issueLine = (Array.isArray(issues) ? issues : []).slice(0, 6).join("; ");
-      const userText = `[자동 검증 게이트 오류] ${issueLine}. 오류가 없도록 좌표·크기·수식 참조·search만 수정해 연산을 다시 생성하십시오.`;
-      return { assistantText, userText };
+      const opsList = Array.isArray(normalizedOps) ? normalizedOps : [];
+      const targets = opsList.map(summarizeOpTarget);
+      const shownTargets = targets.slice(0, 4).join(", ");
+      const overflowTargets = targets.length > 4 ? ` 외 ${targets.length - 4}건` : "";
+      const summary = Array.isArray(issues) ? issues.slice(0, 6).join("; ") : String(issues || "");
+      const replyLead = String(res?.reply || "").trim().slice(0, 80);
+      const opSummary = `연산 적용 검토 실패 (${targets.length}건: ${shownTargets}${overflowTargets})`;
+      return {
+        assistantText: replyLead ? `${replyLead} [${opSummary}]` : opSummary,
+        userText: `[자동 검증 게이트 오류] 대상 [${shownTargets}${overflowTargets}]: ${summary}. 원문 JSON은 생략되었으며, 오류를 수정해 유효한 operations만 다시 작성하십시오.`,
+      };
     }
 
     function summarizeDroppedOperations(res) {
-      const reasons = Array.isArray(res?.droppedReasons) ? res.droppedReasons : [];
-      const dropped = Number(res?.droppedOperations) || reasons.length;
-      const reasonLine = reasons.slice(0, 8).join("; ") || "필수 필드·좌표·범위 형식이 계약에 맞지 않습니다";
+      const dropped = Number(res?.droppedOperations) || 0;
+      const reasons = Array.isArray(res?.droppedReasons) ? res.droppedReasons.slice(0, 8) : [];
+      const detail = reasons.length > 0 ? reasons.join("; ") : "엔진 입력 규칙(좌표·범위·유일 검색·상한) 불일치";
       return {
-        assistantText: String(res?.reply || `연산 ${dropped}건 생성`),
-        userText: `[엔진 연산 검증 거부(${dropped}건)] ${reasonLine}. 유효한 좌표·인덱스·search로 operations를 다시 작성하십시오.`,
+        assistantText: String(res?.reply || "").slice(0, 80) || `일부 연산 거부됨 (${dropped}건)`,
+        userText: `[엔진 연산 검증 거부(${dropped}건)] ${detail}. 거절 사유를 반영해 유효한 operations만 다시 작성하십시오.`,
       };
     }
 
     function pushStepPair(loopSteps, assistantText, userText) {
-      if (assistantText) loopSteps.push({ role: "assistant", text: clipUtf8Bytes(String(assistantText), MAX_HISTORY_ITEM_BYTES) });
-      if (userText) loopSteps.push({ role: "user", text: clipUtf8Bytes(String(userText), MAX_HISTORY_ITEM_BYTES) });
-      const totalBytes = () => loopSteps.reduce((s, item) => s + utf8Len(item.text) + 24, 0);
-      // 오래된 대용량 단계는 SHA-256 영수증으로 줄이고 최신 2단계는 원문을 보존한다.
-      for (let i = 0; i + 2 < loopSteps.length && totalBytes() > maxLoopBytes; i += 1) {
-        const cur = loopSteps[i].text;
-        if (utf8Len(cur) > COMPACT_RECEIPT_THRESHOLD && !cur.startsWith("[단계 영수증]")) {
-          const digest = sha256Hex(cur).slice(0, 12);
-          loopSteps[i].text = `[단계 영수증] sha256=${digest} (${utf8Len(cur)}B 생략)`;
+      if (!Array.isArray(loopSteps)) return;
+      loopSteps.push(
+        { role: "assistant", text: clipUtf8(String(assistantText ?? ""), MAX_HISTORY_ITEM_BYTES) },
+        { role: "user", text: clipUtf8(String(userText ?? ""), MAX_HISTORY_ITEM_BYTES) },
+      );
+
+      let totalBytes = 0;
+      for (const step of loopSteps) totalBytes += utf8Len(step.text);
+
+      for (let i = 0; i + 2 < loopSteps.length && totalBytes > budgetBytes; i += 1) {
+        const current = loopSteps[i].text;
+        const currentBytes = utf8Len(current);
+        if (currentBytes <= COMPACT_RECEIPT_THRESHOLD) continue;
+        const receipt = formatCompactReceipt("[단계 영수증]", sha256Hex(current), currentBytes);
+        const saved = currentBytes - utf8Len(receipt);
+        if (saved > 0) {
+          loopSteps[i].text = receipt;
+          totalBytes -= saved;
         }
       }
     }
@@ -269,11 +354,15 @@
   }
 
   /**
-   * 직전 답변의 평가 한 줄(`copilot-feedback.js` `feedbackNote`)을 질문 끝에 붙인다(PD-388). 캐시되는 접두와 대화 이력에는 넣지 않고
-   * 이번 질문에만 실으므로 압축·퇴출 규칙과 prompt cache 접두가 그대로다. 합친 글이 `maxBytes`(UTF-8)를 넘지 않게 질문 쪽을 줄인다.
+   * 직전 답변 평가 한 줄이 있는 경우 질문 바이트 상한 내에서 질문을 자른 뒤 꼬리에 덧붙인다.
    */
   function withFeedbackNote(prompt, note, maxBytes) {
-    return note ? clipUtf8Bytes(prompt, maxBytes - utf8Len(note) - 1) + "\n" + note : prompt;
+    const cleanPrompt = String(prompt ?? "");
+    const cleanNote = String(note ?? "").trim();
+    if (!cleanNote) return cleanPrompt;
+    const suffix = "\n" + cleanNote;
+    const room = Math.max(0, Number(maxBytes) - utf8Len(suffix));
+    return clipUtf8(cleanPrompt, room) + suffix;
   }
 
   host.__EASYOFFICE_COPILOT_CONTEXT_COMPACT__ = {

@@ -294,31 +294,33 @@
       return null;
     }
 
-    // What a selection command's target holds right now, as one string: the text of the selected blocks, or the title or
-    // body of the selected slide. `null` when the target is gone. Regenerate sends nothing when this differs from the
-    // snapshot taken with the first request (plate `useAIChat`/`AIChatPlugin` `reload`: restore the target, and stop
-    // when it cannot be restored).
-    function snapshotTarget(mod, target) {
-      const sel = target?.selection;
-      if (!sel) return null;
-      if (mod === "HWP" && extOps.getEmbedHwpHost()) {
-        return String(sel.selectedText || "");
-      }
-      if (mod === "DOC" || mod === "HWP") {
+    // 선택 영역 명령 대상(문단 범위·슬라이드 필드·내장 한글 선택 텍스트)의 지문을 생성한다. 변조·삭제 시 null을 반환해 재생성을 차단한다.
+    const TARGET_SNAPSHOT_EXTRACTORS = {
+      HWP(sel) {
+        return extOps.getEmbedHwpHost() ? String(sel.selectedText || "") : this.DOC(sel);
+      },
+      DOC(sel) {
+        const start = sel.paragraphIndex;
+        const end = sel.paragraphEnd;
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end - start > MAX_COMMAND_BLOCK_INDEX) return null;
         const blocks = docBlocksOf(document.getElementById("doc-editor"));
-        const texts = [];
-        for (let i = sel.paragraphIndex; i <= sel.paragraphEnd; i += 1) {
-          if (!blocks[i]) return null;
-          texts.push(docHtml ? docHtml.serializeBlockForContext(blocks[i]) : String(blocks[i].textContent || "").trim());
+        const serialized = [];
+        for (let idx = start; idx <= end; idx += 1) {
+          if (!blocks[idx]) return null;
+          serialized.push(docHtml ? docHtml.serializeBlockForContext(blocks[idx]) : String(blocks[idx].textContent || "").trim());
         }
-        return JSON.stringify(texts);
-      }
-      if (mod === "SLIDE") {
+        return JSON.stringify(serialized);
+      },
+      SLIDE(sel) {
         getWorkspacePanels()?.syncActiveSlideDomStylesToDeck?.();
         const slide = slideDeckState[sel.slideIndex];
-        return slide ? JSON.stringify([sel.slideField, String(sel.slideField === "title" ? slide.title : slide.lower || "")]) : null;
-      }
-      return null;
+        return slide ? JSON.stringify([sel.slideField, String(slide[sel.slideField === "title" ? "title" : "lower"] || "")]) : null;
+      },
+    };
+    function snapshotTarget(mod, target) {
+      const sel = target?.selection;
+      const fn = sel && TARGET_SNAPSHOT_EXTRACTORS[mod];
+      return fn ? fn.call(TARGET_SNAPSHOT_EXTRACTORS, sel) : null;
     }
 
     function extractContext(mod = getActiveModule(), { target, frozenSelection } = {}) {

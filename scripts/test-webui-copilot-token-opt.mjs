@@ -38,6 +38,17 @@ test("context compactor computes exact SHA-256, evicts history in cache-aligned 
   assert.equal(trimmed[0].text, "메시지 4");
   assert.equal("content" in trimmed[0], false, "duplicate content field stripped");
 
+  // Pure-JS UTF-8 encoder fallback (without TextEncoder) & byte-ceiling chunk eviction
+  const envNoEnc = { TextEncoder: undefined };
+  loadUiModule(UI("copilot-context-compact.js"), envNoEnc);
+  assert.equal(
+    envNoEnc.__EASYOFFICE_COPILOT_CONTEXT_COMPACT__.sha256Hex("한글 😀"),
+    createHash("sha256").update("한글 😀", "utf8").digest("hex"),
+  );
+  const longHist = Array.from({ length: 8 }, (_, i) => ({ role: i % 2 === 0 ? "user" : "assistant", text: "가".repeat(40) }));
+  const byteTrimmed = compact.compactHistory(longHist, 12, 2, 400);
+  assert.equal(byteTrimmed.length, 2, "byte budget evicts in aligned 2-item chunks");
+
   // Loop compactor deduplicates normalized read tools with SHA-256 receipt and compacts validation retries
   const lc = compact.createLoopCompactor({ maxLoopBytes: 1200 });
   let calls = 0;

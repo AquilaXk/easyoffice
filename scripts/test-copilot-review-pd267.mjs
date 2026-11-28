@@ -127,6 +127,8 @@ test("snapshotTarget tells whether the blocks or the slide field a command was a
   assert.equal(actions.snapshotTarget("SLIDE", title), titleSnap, "the other field does not matter");
   assert.notEqual(actions.snapshotTarget("SLIDE", body), bodySnap);
   assert.equal(actions.snapshotTarget("SLIDE", { selection: { slideIndex: 5, slideField: "title" } }), null);
+  assert.equal(actions.snapshotTarget("DOC", { selection: { paragraphIndex: -1, paragraphEnd: 0 } }), null);
+  assert.equal(actions.snapshotTarget("DOC", { selection: { paragraphIndex: 2, paragraphEnd: 1 } }), null);
 });
 
 test("BASE and BOARD context cut every text at a code point", () => {
