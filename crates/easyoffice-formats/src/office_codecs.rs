@@ -391,6 +391,7 @@ impl OoxmlCodec {
 
         Self::check_sheet_count(active_sheets.len())?;
         Self::validate_xlsx_bounds(active_sheets, stylings)?;
+        crate::sheet_styling::check_style_refs(stylings)?;
         let style_table = XlsxStyleTable::build(stylings);
         // A workbook the reader would cut short is not written (a cell past the limit would lose its format).
         if !style_table.within_read_limits() {
@@ -813,6 +814,7 @@ impl OoxmlCodec {
                 let mut styling = scan.styling;
                 styling.num_fmts = Arc::clone(&xf_styles.num_fmts);
                 styling.fonts = Arc::clone(&xf_styles.fonts);
+                styling.cell_styles = Arc::clone(&xf_styles.cell_styles);
                 state.apply(&mut styling);
                 // The counts belong to the workbook; one sheet carries them.
                 styling.num_fmts_rejected = if idx == 0 { xf_styles.rejected } else { 0 };

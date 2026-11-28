@@ -10,10 +10,14 @@
 //! Elements follow the ECMA-376 `CT_Stylesheet` sequence (`numFmts`, `fonts`, `fills`, `borders`,
 //! `cellStyleXfs`, `cellXfs`, `cellStyles`); spreadsheet programs reject any other order.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::rtf_xml_helpers::{
     extract_attr_from_fragment, extract_tag_bodies, extract_tags_or_self_closing_with_attrs,
+};
+use crate::sheet_styling::sheet_cell_styles::{
+    NamedCellStyle, MAX_BUILTIN_ID, PART_ALIGNMENT, PART_BORDER, PART_FILL, PART_FONT, PART_NUMBER,
+    PART_PROTECTION,
 };
 use crate::sheet_styling::sheet_default_col_width::chars_to_px;
 use crate::sheet_styling::sheet_default_font::{
@@ -25,12 +29,16 @@ use crate::sheet_styling::sheet_look::{
     xlsx_color_rgb, BorderEdge, BorderLine, CellBorders, BORDER_DEFAULT_RGB,
 };
 use crate::sheet_styling::sheet_rules::xlsx_rules::DxfTable;
+use crate::sheet_styling::xlsx_cell_styles::{
+    cell_style_xfs_xml, cell_styles_xml, hyperlink_style_xfs, named_entries, parts_of,
+    read_cell_style_entries, style_ids_by_xf,
+};
 use crate::sheet_styling::xlsx_color::ColorScheme;
 use crate::sheet_styling::xlsx_dxf_border::edge_xml;
 use crate::sheet_styling::xlsx_normal_font::{normal_font_id, written_default_font};
 use crate::sheet_styling::{
-    clean_font_name, format_centipt, resolve_font_name, CellStyle, FontTable, HAlign, IdMemo,
-    NumFmtTable, SheetStyling, StyleKey, VAlign, CUSTOM_BASE, MAX_COLUMN_PX, MIN_COLUMN_PX,
+    clean_font_name, format_centipt, resolve_code, resolve_font_name, CellStyle, FontTable, HAlign,
+    IdMemo, NumFmtTable, SheetStyling, StyleKey, VAlign, CUSTOM_BASE, MAX_COLUMN_PX, MIN_COLUMN_PX,
 };
 use crate::XmlSanitizer;
 use std::sync::Arc;
@@ -69,9 +77,6 @@ const HYPERLINK_COLOR: &str = "FF0563C1";
 const HYPERLINK_RGB: u32 = 0x0563C1;
 /// The font of the "Hyperlink" cell style: the default font, underlined, in [`HYPERLINK_COLOR`] (PD-223).
 const HYPERLINK_STYLE_KEY: StyleKey = StyleKey::LINK_ONLY;
-/// `builtinId` of the "Hyperlink" and "Followed Hyperlink" cell styles (ECMA-376 18.8.7).
-const BUILTIN_HYPERLINK: &str = "8";
-const BUILTIN_FOLLOWED_HYPERLINK: &str = "9";
 /// `cellStyleXfs` index the writer gives the "Hyperlink" style (index 0 is Normal).
 const HYPERLINK_STYLE_XF: usize = 1;
 /// The first fill id of a solid fill: 0 is `none` and 1 is `gray125`, which a spreadsheet program reads
@@ -100,6 +105,11 @@ pub(crate) struct XlsxStyleTable {
     default_font: (String, String),
     /// Differential formats of the conditional formatting rules (PD-171).
     pub(crate) dxf: DxfTable,
+    /// The workbook's named cell styles (PD-404) and the key of each one's format, with workbook-wide ids.
+    cell_styles: Arc<Vec<NamedCellStyle>>,
+    named: Vec<StyleKey>,
+    /// `cellStyleXfs` index of the first named style: after Normal and, when a cell has a link, "Hyperlink".
+    named_base: usize,
 }
 
 impl XlsxStyleTable {
@@ -131,6 +141,12 @@ impl XlsxStyleTable {
                 sheet.chain(tables)
             }))
             .with_table_styles(stylings.iter().flat_map(|st| &st.tables)),
+            cell_styles: stylings
+                .first()
+                .map(|st| Arc::clone(&st.cell_styles))
+                .unwrap_or_default(),
+            named: Vec::new(),
+            named_base: 1,
         };
         for styling in stylings {
             let mut ids = IdMemo::new();
@@ -157,25 +173,25 @@ impl XlsxStyleTable {
                 }
                 table.styles.push(key);
                 table.index.insert(key, table.styles.len());
-                let borders = key.borders();
-                if !borders.is_none() && !table.border_index.contains_key(&borders) {
-                    table.borders.push(borders);
-                    table.border_index.insert(borders, table.borders.len());
-                }
-                if let Some(rgb) = key.fill() {
-                    table.fill_index.entry(rgb).or_insert_with(|| {
-                        table.fills.push(rgb);
-                        table.fills.len() + FIRST_SOLID_FILL - 1
-                    });
-                }
-                let font = key.font_part();
-                if font != StyleKey::default() && !table.font_index.contains_key(&font) {
-                    table.fonts.push(font);
-                    table.font_index.insert(font, table.fonts.len());
-                }
+                table.register_parts(key);
             }
         }
+        // The named styles come after the cells, so the ids a cell format takes do not move.
+        for style in Arc::clone(&table.cell_styles).iter() {
+            let id = style
+                .num_fmt_code
+                .as_deref()
+                .map_or(0, |code| table.num_fmts.intern(code));
+            let fid = style
+                .font_name
+                .as_deref()
+                .map_or(0, |name| table.font_names.intern(name));
+            let key = style.style.key().with_num_fmt(id).with_font(fid);
+            table.register_parts(key);
+            table.named.push(key);
+        }
         if table.styles.iter().any(|key| key.link()) {
+            table.named_base = 2;
             let font = HYPERLINK_STYLE_KEY.font_part();
             if !table.font_index.contains_key(&font) {
                 table.fonts.push(font);
@@ -183,6 +199,26 @@ impl XlsxStyleTable {
             }
         }
         table
+    }
+
+    /// Records the border set, fill colour and font of a format that the format tables must hold.
+    fn register_parts(&mut self, key: StyleKey) {
+        let borders = key.borders();
+        if !borders.is_none() && !self.border_index.contains_key(&borders) {
+            self.borders.push(borders);
+            self.border_index.insert(borders, self.borders.len());
+        }
+        if let Some(rgb) = key.fill() {
+            self.fill_index.entry(rgb).or_insert_with(|| {
+                self.fills.push(rgb);
+                self.fills.len() + FIRST_SOLID_FILL - 1
+            });
+        }
+        let font = key.font_part();
+        if font != StyleKey::default() && !self.font_index.contains_key(&font) {
+            self.fonts.push(font);
+            self.font_index.insert(font, self.fonts.len());
+        }
     }
 
     /// Whether the reader of this crate would read every definition back: it keeps at most [`MAX_XF_DEFS`] formats
@@ -354,7 +390,9 @@ impl XlsxStyleTable {
         }
     }
 
-    fn xf_xml(&self, key: StyleKey) -> String {
+    /// An `xf`: a `cellXfs` entry (`parts` is `None`; `xfId` names the cell style the cell is made from) or the `cellStyleXfs` entry of
+    /// a named style (`parts`: the groups of the format it carries, each written as an explicit `apply*`).
+    fn xf_xml(&self, key: StyleKey, parts: Option<u8>) -> String {
         let font_id = self.font_index.get(&key.font_part()).copied().unwrap_or(0);
         let border_id = self.border_index.get(&key.borders()).copied().unwrap_or(0);
         let fill_id = key
@@ -363,35 +401,38 @@ impl XlsxStyleTable {
             .copied()
             .unwrap_or(0);
         let num_fmt = key.num_fmt();
-        let style_xf = if key.link() { HYPERLINK_STYLE_XF } else { 0 };
         let mut xf = format!(
-            "<xf numFmtId=\"{num_fmt}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"{border_id}\" xfId=\"{style_xf}\""
+            "<xf numFmtId=\"{num_fmt}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"{border_id}\""
         );
-        if num_fmt != 0 {
-            xf.push_str(" applyNumberFormat=\"1\"");
-        }
-        if font_id != 0 {
-            xf.push_str(" applyFont=\"1\"");
-        }
-        if fill_id != 0 {
-            xf.push_str(" applyFill=\"1\"");
-        }
-        if border_id != 0 {
-            xf.push_str(" applyBorder=\"1\"");
+        if parts.is_none() {
+            let style_xf = match key.cell_style() {
+                _ if key.link() => HYPERLINK_STYLE_XF,
+                0 => 0,
+                id => self.named_base + usize::from(id) - 1,
+            };
+            xf.push_str(&format!(" xfId=\"{style_xf}\""));
         }
         let alignment = Self::alignment_xml(key);
         let protection = Self::protection_xml(key);
+        for (name, part, present) in [
+            ("applyNumberFormat", PART_NUMBER, num_fmt != 0),
+            ("applyFont", PART_FONT, font_id != 0),
+            ("applyFill", PART_FILL, fill_id != 0),
+            ("applyBorder", PART_BORDER, border_id != 0),
+            ("applyAlignment", PART_ALIGNMENT, !alignment.is_empty()),
+            ("applyProtection", PART_PROTECTION, !protection.is_empty()),
+        ] {
+            match parts {
+                Some(p) => xf.push_str(&format!(" {name}=\"{}\"", u8::from(p & part != 0))),
+                None if present => xf.push_str(&format!(" {name}=\"1\"")),
+                None => {}
+            }
+        }
         if alignment.is_empty() && protection.is_empty() {
             xf.push_str("/>");
-            return xf;
+        } else {
+            xf.push_str(&format!(">{alignment}{protection}</xf>"));
         }
-        if !alignment.is_empty() {
-            xf.push_str(" applyAlignment=\"1\"");
-        }
-        if !protection.is_empty() {
-            xf.push_str(" applyProtection=\"1\"");
-        }
-        xf.push_str(&format!(">{alignment}{protection}</xf>"));
         xf
     }
 
@@ -414,22 +455,6 @@ impl XlsxStyleTable {
         }
     }
 
-    /// `cellStyleXfs`: Normal and, when a cell carries a link, the "Hyperlink" style with its own font.
-    fn cell_style_xfs_xml(&self, linked: bool) -> String {
-        let normal = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>";
-        if !linked {
-            return format!("<cellStyleXfs count=\"1\">{normal}</cellStyleXfs>");
-        }
-        let font_id = self
-            .font_index
-            .get(&HYPERLINK_STYLE_KEY.font_part())
-            .copied()
-            .unwrap_or(0);
-        format!(
-            "<cellStyleXfs count=\"2\">{normal}<xf numFmtId=\"0\" fontId=\"{font_id}\" fillId=\"0\" borderId=\"0\" applyNumberFormat=\"0\" applyFill=\"0\" applyBorder=\"0\" applyAlignment=\"0\" applyProtection=\"0\"/></cellStyleXfs>"
-        )
-    }
-
     pub(crate) fn to_xml(&self) -> String {
         let mut xml = String::from(concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
@@ -450,27 +475,28 @@ impl XlsxStyleTable {
         }
         xml.push_str("</borders>");
         let linked = self.styles.iter().any(|key| key.link());
-        xml.push_str(&self.cell_style_xfs_xml(linked));
+        let hyperlink_font = linked.then(|| {
+            let font = HYPERLINK_STYLE_KEY.font_part();
+            self.font_index.get(&font).copied().unwrap_or(0)
+        });
+        let named_xfs: Vec<String> = self
+            .named
+            .iter()
+            .zip(self.cell_styles.iter())
+            .map(|(&key, style)| self.xf_xml(key, Some(style.parts)))
+            .collect();
+        xml.push_str(&cell_style_xfs_xml(hyperlink_font, &named_xfs));
         xml.push_str(&format!("<cellXfs count=\"{}\">", self.styles.len() + 1));
         xml.push_str("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>");
         for &key in &self.styles {
-            xml.push_str(&self.xf_xml(key));
+            xml.push_str(&self.xf_xml(key, None));
         }
         xml.push_str("</cellXfs>");
-        xml.push_str(&cell_styles_xml(linked));
+        xml.push_str(&cell_styles_xml(linked, &self.cell_styles, self.named_base));
         xml.push_str(&self.dxf.to_xml());
         xml.push_str(&self.dxf.table_styles_xml());
         xml.push_str("</styleSheet>");
         xml
-    }
-}
-
-/// `cellStyles`: Normal and, when a cell carries a link, "Hyperlink" (`builtinId` 8).
-fn cell_styles_xml(linked: bool) -> String {
-    if linked {
-        format!("<cellStyles count=\"2\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/><cellStyle name=\"Hyperlink\" xfId=\"{HYPERLINK_STYLE_XF}\" builtinId=\"{BUILTIN_HYPERLINK}\"/></cellStyles>")
-    } else {
-        "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>".to_string()
     }
 }
 
@@ -627,6 +653,8 @@ pub(crate) struct XfStyles {
     pub(crate) styles: Vec<CellStyle>,
     /// Per `cellXfs` entry: it points at the "Hyperlink" or "Followed Hyperlink" cell style (PD-223).
     pub(crate) link_xfs: Vec<bool>,
+    /// The workbook's named cell styles, which each `cellXfs` format's `cell_style` counts into (PD-404).
+    pub(crate) cell_styles: Arc<Vec<NamedCellStyle>>,
     pub(crate) num_fmts: Arc<Vec<String>>,
     pub(crate) rejected: u32,
     pub(crate) fonts: Arc<Vec<String>>,
@@ -687,29 +715,6 @@ fn model_num_fmt(id: u32, codes: &HashMap<u32, String>, table: &mut NumFmtTable)
     }
 }
 
-/// The `cellStyleXfs` indexes of the "Hyperlink" and "Followed Hyperlink" cell styles (`builtinId` 8 and 9)
-/// that `cellStyles` names, whatever the style is called.
-/// At most [`MAX_CELL_STYLE_ENTRIES`] entries are read; a style past that is read as an ordinary one.
-fn hyperlink_style_xfs(styles_xml: &str) -> HashSet<u32> {
-    let Some(body) = extract_tag_bodies(styles_xml, "cellStyles")
-        .into_iter()
-        .next()
-    else {
-        return HashSet::new();
-    };
-    extract_tags_or_self_closing_with_attrs(body, "cellStyle")
-        .into_iter()
-        .take(MAX_CELL_STYLE_ENTRIES)
-        .filter(|(attrs, _)| {
-            matches!(
-                extract_attr_from_fragment(attrs, "builtinId"),
-                Some(BUILTIN_HYPERLINK | BUILTIN_FOLLOWED_HYPERLINK)
-            )
-        })
-        .filter_map(|(attrs, _)| extract_attr_from_fragment(attrs, "xfId")?.parse().ok())
-        .collect()
-}
-
 /// Style of every `cellXfs` entry, resolved against `fonts` and `numFmts`. A font size equal to
 /// the default font's (font 0) reads as "no explicit size".
 pub(crate) fn parse_cell_xf_styles(styles_xml: &str, colors: &ColorScheme) -> XfStyles {
@@ -750,7 +755,10 @@ pub(crate) fn parse_cell_xf_styles(styles_xml: &str, colors: &ColorScheme) -> Xf
     };
     let codes = read_num_fmt_codes(styles_xml);
     let borders = parse_borders(styles_xml);
-    let link_styles = hyperlink_style_xfs(styles_xml);
+    let entries = read_cell_style_entries(styles_xml);
+    let link_styles = hyperlink_style_xfs(&entries);
+    let named = named_entries(&entries);
+    let named_by_xf = style_ids_by_xf(&named);
     let mut table = NumFmtTable::default();
     let mut font_table = FontTable::default();
     let mut font_ids = vec![u16::MAX; fonts.len()];
@@ -769,11 +777,8 @@ pub(crate) fn parse_cell_xf_styles(styles_xml: &str, colors: &ColorScheme) -> Xf
             0
         }
     }
-    let mut link_xfs = Vec::new();
-    let styles = extract_tags_or_self_closing_with_attrs(xfs_xml, "xf")
-        .into_iter()
-        .take(MAX_XF_DEFS)
-        .map(|(attrs, body)| {
+    let mut read_xf = |attrs: &str, body: &str| -> CellStyle {
+        {
             let number = |name: &str| {
                 extract_attr_from_fragment(attrs, name).and_then(|v| v.parse::<u32>().ok())
             };
@@ -797,7 +802,6 @@ pub(crate) fn parse_cell_xf_styles(styles_xml: &str, colors: &ColorScheme) -> Xf
                     resolved
                 };
             }
-            link_xfs.push(number("xfId").is_some_and(|id| link_styles.contains(&id)));
             if style
                 .size_pt
                 .is_some_and(|s| (s - default_size).abs() < 0.005)
@@ -835,13 +839,66 @@ pub(crate) fn parse_cell_xf_styles(styles_xml: &str, colors: &ColorScheme) -> Xf
                 style.formula_hidden = truthy(lock, "hidden", false);
             }
             style
+        }
+    };
+    let (mut link_xfs, mut xf_ids) = (Vec::new(), Vec::new());
+    let styles: Vec<CellStyle> = extract_tags_or_self_closing_with_attrs(xfs_xml, "xf")
+        .into_iter()
+        .take(MAX_XF_DEFS)
+        .map(|(attrs, body)| {
+            let xf_id =
+                extract_attr_from_fragment(attrs, "xfId").and_then(|v| v.parse::<u32>().ok());
+            link_xfs.push(xf_id.is_some_and(|id| link_styles.contains(&id)));
+            xf_ids.push(xf_id);
+            read_xf(attrs, body)
+        })
+        .collect();
+    // The formats the named styles stand on, read after the cell formats so the ids of those do not move (PD-404).
+    let style_xfs = extract_tag_bodies(styles_xml, "cellStyleXfs")
+        .into_iter()
+        .next()
+        .map(|xml| extract_tags_or_self_closing_with_attrs(xml, "xf"))
+        .unwrap_or_default();
+    // A style whose format is missing keeps its name with the default format, so the ids of the others stay where `named_by_xf` put them.
+    let named_formats: Vec<(NamedCellStyle, CellStyle)> = named
+        .iter()
+        .map(|e| {
+            let (attrs, body) = style_xfs.get(e.xf_id as usize).copied().unwrap_or(("", ""));
+            let style = NamedCellStyle {
+                name: e.name.clone(),
+                builtin_id: e
+                    .builtin_id
+                    .and_then(|id| u8::try_from(id).ok())
+                    .filter(|&id| id <= MAX_BUILTIN_ID),
+                parts: parts_of(attrs),
+                ..NamedCellStyle::default()
+            };
+            (style, read_xf(attrs, body))
         })
         .collect();
     let (num_fmts, rejected) = table.finish();
     let (fonts, fonts_rejected) = font_table.finish();
+    let cell_styles = named_formats
+        .into_iter()
+        .map(|(mut named, mut format)| {
+            named.num_fmt_code = resolve_code(format.num_fmt, &num_fmts).map(str::to_string);
+            named.font_name = resolve_font_name(format.font, &fonts).map(str::to_string);
+            (format.num_fmt, format.font) = (0, 0);
+            named.style = format;
+            named
+        })
+        .collect();
+    let mut styles = styles;
+    for (style, xf_id) in styles.iter_mut().zip(&xf_ids) {
+        style.cell_style = xf_id
+            .and_then(|id| named_by_xf.get(&id))
+            .copied()
+            .unwrap_or(0);
+    }
     XfStyles {
         styles,
         link_xfs,
+        cell_styles: Arc::new(cell_styles),
         num_fmts,
         rejected,
         fonts,
@@ -878,110 +935,5 @@ pub(crate) fn strip_link_look(
                 styling.cells.remove(at);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{OdfCodec, OoxmlCodec, OoxmlXlsxPayload, ZipArchiveCodec, ZipSecurityPolicy};
-
-    #[test]
-    fn xlsx_escapes_inline_str_iso_date_and_preserve_space() {
-        let payload = OoxmlXlsxPayload {
-            sheet_name: "Sheet1".to_string(),
-            cells: vec![
-                (0, 0, "  leading and trailing  ".to_string()),
-                (0, 1, "line1\nline2".to_string()),
-            ],
-        };
-        let packed = OoxmlCodec::pack_xlsx(&payload).unwrap();
-        let entries = ZipArchiveCodec::unpack(&packed, &ZipSecurityPolicy::default()).unwrap();
-        let sst_entry = entries
-            .iter()
-            .find(|e| e.path == "xl/sharedStrings.xml")
-            .unwrap();
-        let sst_xml = std::str::from_utf8(&sst_entry.data).unwrap();
-        assert!(sst_xml.contains("<t xml:space=\"preserve\">  leading and trailing  </t>"));
-        assert!(sst_xml.contains("<t xml:space=\"preserve\">line1\nline2</t>"));
-        let unpacked = OoxmlCodec::unpack_xlsx(&packed).unwrap();
-        assert_eq!(unpacked.cells, payload.cells);
-
-        let custom_entries: Vec<(String, Vec<u8>)> = entries
-            .into_iter()
-            .map(|e| {
-                if e.path == "xl/sharedStrings.xml" {
-                    (
-                        e.path,
-                        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" count=\"2\" uniqueCount=\"2\"><si><t>Hello_x000A_World</t></si><si><t>_xD83D__xDE00_</t></si></sst>".to_vec(),
-                    )
-                } else if e.path == "xl/worksheets/sheet1.xml" {
-                    (
-                        e.path,
-                        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c><c r=\"C1\"><is><t>Inline_x0020_NoType</t></is></c><c r=\"D1\" t=\"d\"><v> 2026-11-10 </v></c><c r=\"E1\" t=\"d\"><v>2026-11-10T12:00:00</v></c><c r=\"F1\" t=\"d\"><v>1900-01-01</v></c><c r=\"G1\" t=\"d\"><v>1900-03-01</v></c><c r=\"H1\" t=\"d\"><v>12:00:00</v></c><c r=\"I1\" t=\"d\"><v>not a date</v></c></row></sheetData></worksheet>".to_vec(),
-                    )
-                } else {
-                    (e.path, e.data)
-                }
-            })
-            .collect();
-        let custom_xlsx = ZipArchiveCodec::pack_compressed(&custom_entries).unwrap();
-        let parsed = OoxmlCodec::unpack_xlsx(&custom_xlsx).unwrap();
-        assert_eq!(
-            parsed.cells,
-            vec![
-                (0, 0, "Hello\nWorld".to_string()),
-                (0, 1, "😀".to_string()),
-                (0, 2, "Inline NoType".to_string()),
-                (0, 3, "46336".to_string()),
-                (0, 4, "46336.5".to_string()),
-                (0, 5, "1".to_string()),
-                (0, 6, "61".to_string()),
-                (0, 7, "0.5".to_string()),
-                (0, 8, "not a date".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn ods_boolean_and_date_value_fallback_when_text_p_is_empty() {
-        let base_ods = OdfCodec::pack_ods("Sheet1", &[(0, 0, "1".to_string())]).unwrap();
-        let entries = ZipArchiveCodec::unpack(&base_ods, &ZipSecurityPolicy::default()).unwrap();
-        let custom_entries: Vec<(String, Vec<u8>)> = entries
-            .into_iter()
-            .map(|e| {
-                if e.path == "content.xml" {
-                    (
-                        e.path,
-                        concat!(
-                            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
-                            "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
-                            "xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" ",
-                            "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">",
-                            "<office:body><office:spreadsheet><table:table table:name=\"Sheet1\">",
-                            "<table:table-row>",
-                            "<table:table-cell office:value-type=\"boolean\" office:boolean-value=\"true\"><text:p></text:p></table:table-cell>",
-                            "<table:table-cell office:value-type=\"boolean\" office:boolean-value=\"false\"/>",
-                            "<table:table-cell office:value-type=\"date\" office:date-value=\"2026-11-10\"><text:p></text:p></table:table-cell>",
-                            "</table:table-row>",
-                            "</table:table></office:spreadsheet></office:body></office:document-content>"
-                        )
-                        .as_bytes()
-                        .to_vec(),
-                    )
-                } else {
-                    (e.path, e.data)
-                }
-            })
-            .collect();
-        let custom_ods = ZipArchiveCodec::pack_compressed(&custom_entries).unwrap();
-        let (_, cells) = OdfCodec::unpack_ods(&custom_ods).unwrap();
-        assert_eq!(
-            cells,
-            vec![
-                (0, 0, "TRUE".to_string()),
-                (0, 1, "FALSE".to_string()),
-                (0, 2, "46336".to_string()),
-            ]
-        );
     }
 }

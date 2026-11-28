@@ -34,6 +34,8 @@ pub(crate) mod ods_view;
 pub(crate) mod sheet_anchor_edit;
 #[path = "sheet_calc_options.rs"]
 pub(crate) mod sheet_calc_options;
+#[path = "sheet_cell_styles.rs"]
+pub(crate) mod sheet_cell_styles;
 #[path = "sheet_chart.rs"]
 pub(crate) mod sheet_chart;
 #[path = "sheet_default_col_width.rs"]
@@ -86,6 +88,8 @@ pub(crate) mod table_style;
 pub(crate) mod xlsx_array_kind;
 #[path = "xlsx_bounds.rs"]
 pub(crate) mod xlsx_bounds;
+#[path = "xlsx_cell_styles.rs"]
+pub(crate) mod xlsx_cell_styles;
 #[path = "xlsx_charts.rs"]
 pub(crate) mod xlsx_charts;
 #[path = "xlsx_color.rs"]
@@ -130,6 +134,9 @@ pub(crate) mod xlsx_single_operator;
 pub(crate) mod xlsx_slicers;
 #[path = "xlsx_styles.rs"]
 pub(crate) mod xlsx_styles;
+#[cfg(test)]
+#[path = "xlsx_styles_tests.rs"]
+mod xlsx_styles_tests;
 #[path = "xlsx_view.rs"]
 pub(crate) mod xlsx_view;
 
@@ -138,6 +145,7 @@ pub use sheet_calc_options::{
     CalcMode, CalcOptions, DEFAULT_ITERATE_COUNT, DEFAULT_ITERATE_DELTA, MAX_ITERATE_COUNT,
     MAX_ITERATE_DELTA,
 };
+pub use sheet_cell_styles::*;
 pub use sheet_chart::*;
 pub use sheet_default_col_width::{
     default_col_px, DefaultColWidth, DEFAULT_COL_PX, MAX_BASE_COL_WIDTH, MAX_COL_WIDTH_CHARS,
@@ -228,10 +236,13 @@ const SIZE_MASK: u64 = 0xFFFF;
 const ROT_SHIFT: u32 = 56;
 const ROT_MASK: u64 = 0xFF;
 /// A colour word of [`StyleKey::colors`]: the colour is set (bit 24) and its RGB (bits 0..=23). The
-/// fill takes the low word and the font colour the high one, so each compares as one masked word.
+/// fill takes bits 0..=24 and the font colour bits 25..=49, so each compares as one masked word; the id of the cell style the cell
+/// is made from (PD-404) takes the 14 bits above, so a key keeps its two words.
 const COLOR_SET: u64 = 1 << 24;
 const COLOR_WORD_MASK: u64 = (1 << 25) - 1;
-const FONT_COLOR_SHIFT: u32 = 32;
+const FONT_COLOR_SHIFT: u32 = 25;
+const NAMED_SHIFT: u32 = 50;
+const NAMED_MASK: u64 = 0x3FFF;
 
 const NO_BORDERS: CellBorders = CellBorders {
     top: BorderEdge::NONE,
@@ -291,6 +302,9 @@ pub struct CellStyle {
     pub font: u16,
     /// Text rotation angle in degrees (`-90..=90`, `0` horizontal; PD-356).
     pub text_rotation: i16,
+    /// The named cell style the cell is made from: `0` none, `1..=MAX_CELL_STYLES` the 1-based entry of
+    /// [`SheetStyling::cell_styles`] (PD-404).
+    pub cell_style: u16,
 }
 
 /// Style identity for $O(1)$ word comparison and hashing: one packed 64-bit word
@@ -459,6 +473,12 @@ impl StyleKey {
     pub(crate) const fn text_rotation(self) -> i16 {
         (((self.bits >> ROT_SHIFT) & ROT_MASK) as u8 as i8) as i16
     }
+
+    /// The cell style the cell is made from (`0` none).
+    #[inline]
+    pub(crate) const fn cell_style(self) -> u16 {
+        ((self.colors >> NAMED_SHIFT) & NAMED_MASK) as u16
+    }
 }
 
 impl CellStyle {
@@ -487,6 +507,7 @@ impl CellStyle {
             && self.font_color.is_none()
             && self.font == 0
             && self.text_rotation == 0
+            && self.cell_style == 0
     }
 
     #[inline]
@@ -509,7 +530,9 @@ impl CellStyle {
                 | ((self.v_align as u64) << V_ALIGN_SHIFT)
                 | ((self.h_align as u64) << H_ALIGN_SHIFT)
                 | u64::from(self.flags()),
-            colors: color_word(self.fill) | (color_word(self.font_color) << FONT_COLOR_SHIFT),
+            colors: color_word(self.fill)
+                | (color_word(self.font_color) << FONT_COLOR_SHIFT)
+                | ((u64::from(self.cell_style) & NAMED_MASK) << NAMED_SHIFT),
             borders: self.borders,
         }
     }
@@ -538,6 +561,8 @@ pub struct SheetStyling {
     /// Custom number format codes: the cell id `CUSTOM_BASE + n` names entry `n` (PD-193). A
     /// workbook's sheets share one table.
     pub num_fmts: Arc<Vec<String>>,
+    /// The workbook's named cell styles, the same list on every sheet; a cell's `cell_style` names an entry (PD-404).
+    pub cell_styles: Arc<Vec<NamedCellStyle>>,
     /// Number formats a reader replaced with General because they broke a bound (PD-193).
     pub num_fmts_rejected: u32,
     /// Non-default font family names: the cell id `1..=n` names entry `0..n` (PD-244).
