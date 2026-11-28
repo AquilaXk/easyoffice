@@ -4,11 +4,11 @@
 //! `loext:table-protection`. The cell side (`style:cell-protect`) is in `ods_styles`. The model is
 //! `sheet_protect`.
 //!
-//! 동작 참고: the behaviour of a widely used open-source office suite (MPL-2.0; behaviour only, no code is
-//! copied): the key is the base64 of a digest of the UTF-8 password (SHA-256 under the `xmldsig#sha256` URI
-//! when written, SHA-1 under `xmldsig#sha1` or no URI when read, and a UTF-16LE SHA-1 from older files), an
-//! allowed action is a `true` attribute of `loext:table-protection` and an absent attribute is a locked
-//! action, a table protected without that element allows selecting cells only.
+//! Implemented per ODF 1.2 table protection semantics and `loext:table-protection`: the key is the
+//! base64 digest of the UTF-8 password (SHA-256 under `xmldsig#sha256` when written, SHA-1 under
+//! `xmldsig#sha1` or absent URI when read, plus UTF-16LE SHA-1 for legacy files); an allowed action
+//! appears as a `true` attribute of `loext:table-protection` and an absent attribute stays locked,
+//! so a protected table without `loext:table-protection` allows selecting cells only.
 //!
 //! Modifications: ODS has no flags for formatting, sorting, hyperlinks, objects or scenarios, so they read as
 //! locked and are not written. A digest that is not an ODS key (the agile or legacy digest of an XLSX file read

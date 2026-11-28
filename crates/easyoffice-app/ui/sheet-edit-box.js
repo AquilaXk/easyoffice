@@ -5,9 +5,6 @@
 //   `EDITOR_BORDER_SIZE`), 203-262 (`_predictingSize`: wrapped cells keep the cell width, other cells widen to the text
 //   plus a gap), 264-316 (`_getEditorMaxSize`: the room to the right edge of the view minus the borders, never under
 //   the cell width) and 110-185 (`fitTextSize`: the editor is the larger of the cell and the content).
-// x-spreadsheet `src/component/editor.js` lines 10-36 (`resetTextareaSize`, MIT, commit
-// 0c55f3ee1e708002eaef280432d6efeaeabdc886) was read and compared: it has the same rule (the text and 5px, the room to
-// the right, then lines of the row height). Nothing of it is taken.
 // Modifications: the reference reads the text size from an embedded document; this grid edits in the cell's own `td`,
 // so the text is measured by the browser (the cell as a block as wide as its text, `offsetWidth` and `offsetHeight`)
 // and the box is the `td` itself switched to a block (class `edit-grow`) that lies over the cells beside and below it.

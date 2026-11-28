@@ -1,16 +1,12 @@
 //! The sheet-wide column width of a worksheet (PD-303): XLSX `<sheetFormatPr defaultColWidth baseColWidth>`, kept in
 //! [`SheetStyling::default_col_width`](crate::SheetStyling) so a file that is read and written again keeps it.
 //!
-//! 참조 구현: IronCalc `xlsx/src/import/worksheets.rs` lines 255-270 (`get_default_column_width`: the one `sheetFormatPr`
-//! of the sheet, an attribute that is not a number falls back to the program's own default), Apache-2.0 or MIT, Copyright
-//! (c) IronCalc contributors, commit 87b684bb04a87c63bdd6343c29036450b1cfd358. The reference reads the width only and
-//! writes none. Here both attributes are kept as the file gave them and a value outside the bounds is read as missing
-//! (never clamped), following ECMA-376 18.3.1.81 (`baseColWidth`: characters of the maximum digit width, without padding;
-//! `defaultColWidth`: characters including the padding, as `<col width>`) and the 255 characters a column may have. No line
-//! is copied. The reference's own default of 8.43 characters is the 8 characters of `baseColWidth` below plus the padding
-//! (8 * 7 + 5 = 61 px, 64 px once rounded up to 8 px, which is 8.43 characters of a 7 px digit: (64 - 5) / 7). With the 8 px
-//! digit of the standard default font (PD-306) the same 8 characters are 8 * 8 + 5 = 69 px, 72 px once rounded up: 8.38
-//! characters, what the Korean edition shows.
+//! Implemented directly per ECMA-376 18.3.1.81 (`baseColWidth`: whole-digit character count
+//! without padding, default `8`; `defaultColWidth`: character count including padding matching
+//! `<col width>`). Attributes are preserved verbatim and values outside `0..=255` are treated as
+//! missing rather than clamped. In standard 7 px Calibri metrics, 8 chars + 5 px padding yields
+//! `61` px, rounded up to a 64 px (`8`-px aligned) band = `(64 - 5) / 7 = 8.43` chars; with an
+//! 8 px default font (PD-306), `8 * 8 + 5 = 69` px rounded up to 72 px yields `8.38` chars.
 //!
 //! The width of a column without a width of its own is worked out here (PD-305), the rule of the spreadsheet programs:
 //! - `defaultColWidth` first, in characters including the padding, as pixels by the `<col width>` formula of ECMA-376

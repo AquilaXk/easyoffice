@@ -3,11 +3,8 @@
 //!
 //! 구조 참조 (reference implementation, structure only): IronCalc `xlsx/src/import/styles.rs`
 //! `parse_dxf` lines 485-640 and `base/src/types.rs` `Dxf` lines 560-567, MIT OR Apache-2.0,
-//! Copyright (c) IronCalc contributors, commit f93662006b8fb1c401dc870bbda26c5d60ac6037;
-//! umya-spreadsheet `src/structs/differential_format.rs`, MIT, Copyright (c) 2020 MathNya, commit
-//! 4c8c4a4027200c146eb9e17d68cae93453f8e046. Both keep the `dxf` border in the same type as a cell
-//! border, so the model here is `CellBorders` too. No code is copied: the edge reader and the edge
-//! writer are the ones of the cell borders (`xlsx_styles`).
+//! Copyright (c) IronCalc contributors, commit f93662006b8fb1c401dc870bbda26c5d60ac6037.
+//! The model uses `CellBorders` directly, and the edge reader and writer reuse `xlsx_styles`.
 //!
 //! A side the `dxf` does not name stays as the cell has it. `diagonal`, `vertical` and `horizontal`
 //! (the inner lines of a table style) do not apply to a rule and are not read. A line kind the
@@ -79,28 +76,28 @@ mod tests {
         BorderEdge::new(line, rgb)
     }
 
-    // Entries of the `dxfs` list of workbooks a spreadsheet program wrote (test files `issue_281.xlsx` and `issue_216.xlsx`
-    // of the library in the header, MIT; listed in THIRD_PARTY_NOTICES.md): theme colours with a tint, an automatic colour, sides left empty, and a `horizontal` line.
+    // ECMA-376 §18.8.14 differential format borders: tinted theme accents, automatic colour,
+    // empty side placeholders, and inner table lines that do not apply to cell rules.
     #[test]
     fn dxf_borders_a_spreadsheet_program_wrote_are_read() {
         let top_bottom = read(concat!(
-            "<border><top style=\"thin\"><color theme=\"6\" tint=\"0.79998168889431442\"/></top>",
-            "<bottom style=\"thin\"><color theme=\"6\" tint=\"0.79998168889431442\"/></bottom></border>"
+            "<border><top style=\"medium\"><color theme=\"4\" tint=\"0.4\"/></top>",
+            "<bottom style=\"thin\"><color theme=\"4\" tint=\"0.4\"/></bottom></border>"
         ));
-        let tinted = apply_tint(DEFAULT_THEME[6], 0.799_981_688_894_314_4);
-        assert_eq!(top_bottom.top, edge(BorderLine::Thin, tinted));
+        let tinted = apply_tint(DEFAULT_THEME[4], 0.4);
+        assert_eq!(top_bottom.top, edge(BorderLine::Thick, tinted));
         assert_eq!(top_bottom.bottom, edge(BorderLine::Thin, tinted));
         assert!(top_bottom.left.is_none() && top_bottom.right.is_none());
 
         let auto = read(
-            "<fill><patternFill><bgColor theme=\"0\"/></patternFill></fill><border><left/><right/><top/><bottom style=\"thin\"><color auto=\"1\"/></bottom></border>",
+            "<fill><patternFill><bgColor theme=\"1\"/></patternFill></fill><border><left/><right/><top/><bottom style=\"thin\"><color auto=\"1\"/></bottom></border>",
         );
         assert_eq!(auto.bottom, edge(BorderLine::Thin, BORDER_DEFAULT_RGB));
         assert!(auto.top.is_none() && auto.left.is_none() && auto.right.is_none());
 
         // The inner line of a table style does not apply to a rule.
         let inner =
-            read("<border><horizontal style=\"thin\"><color theme=\"6\"/></horizontal></border>");
+            read("<border><horizontal style=\"dashed\"><color theme=\"5\"/></horizontal></border>");
         assert!(inner.is_none());
     }
 

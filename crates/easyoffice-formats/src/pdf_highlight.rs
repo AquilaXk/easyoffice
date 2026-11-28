@@ -5,10 +5,9 @@
 //! bottom-left, bottom-right as viewers write them), `/C`, `/Contents` and `/F 4`, plus an
 //! appearance stream `/AP /N` so a viewer that does not draw its own shows the same marks.
 //!
-//! The dictionaries are written with the PDF writing crate the engine links (PD-269). The highlight
-//! appearance is that of a browser PDF viewer's editor (structure only, no code copied; see
-//! THIRD_PARTY_NOTICES.md): a rectangle filled with the color under `/BM /Multiply` so the text
-//! stays readable.
+//! The dictionaries and `/AP /N` appearance streams are built directly through the linked PDF
+//! writer crate (PD-269) as filled rectangles under `/BM /Multiply` (ISO 32000-1 §11.3.5) so
+//! underlying glyphs remain legible.
 //!
 //! The phrase is searched in the source lines (before the lines are broken), so an occurrence
 //! that crosses a line or page break is found; each output line it touches gets its own quad,

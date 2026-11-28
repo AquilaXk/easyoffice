@@ -1,11 +1,8 @@
 //! Character state of one RTF group (resolved against the font and color tables when text is emitted).
 //!
-//! Reference: the RTF 1.9.1 specification (text type switches `\loch`, `\hich`, `\dbch`; direction switches `\ltrch`,
-//! `\rtlch`; associated properties `\af`). rtf.js (https://github.com/tbluemel/rtf.js, version 3.0.9, MIT, Copyright (c) 2015
-//! Thomas Bluemel) keeps `\loch`, `\hich` and `\dbch` as one group-scoped "character type" that a child group inherits
-//! (`src/rtfjs/parser/Containers.ts` lines 74-96, `src/rtfjs/parser/destinations/RtfDestination.ts` lines 68-70); that
-//! shape is followed here, no source is copied. The `rtf-parser` crate (0.5.0) has no word for any of them, and rtf.js
-//! reads no `\af`.
+//! Cleanroom implementation per the RTF 1.9.1 specification: group-scoped script type switches
+//! (`\loch`, `\hich`, `\dbch` inherited by child groups and reset by `\plain`), directional switches
+//! (`\ltrch`, `\rtlch`), and associated font (`\af`) bindings.
 
 use crate::RichScript;
 

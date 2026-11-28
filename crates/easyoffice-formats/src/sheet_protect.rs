@@ -16,9 +16,9 @@
 //! select protected and unprotected cells, hyperlink, extra objects, pivot table); Fortune-sheet
 //! (`packages/core/src/modules/protection.ts`, commit 94346608877db4747406707a177c4b8f3bacdbf9, MIT) keeps
 //! them as a sheet `authority` with `selectLockedCells`, `selectunLockedCells`, `formatCells` and so on and
-//! treats a cell as locked unless it carries its own flag; IronCalc has no protection. The LibreOffice
-//! behaviour for `table:protected`, `table:protection-key` and `loext:table-protection` (MPL-2.0; no code
-//! taken) guided the ODS side in `ods_protect.rs`.
+//! treats a cell as locked unless it carries its own flag; IronCalc has no protection. ODF table
+//! protection elements (`table:protected`, `table:protection-key`, `loext:table-protection`) are
+//! handled on the ODS side in `ods_protect.rs`.
 //!
 //! Every size is bounded. A digest with a `spinCount` over [`MAX_SPIN_COUNT`], an unknown algorithm or text
 //! that is not base64 stays in the model so a save writes it back, but no password opens it.

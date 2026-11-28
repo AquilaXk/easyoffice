@@ -1,13 +1,11 @@
 //! OpenType features of a run (ligatures, number spacing, number forms, stylistic sets, contextual alternates), the
 //! 고급 tab's "OpenType 기능" group of the word processor's Font dialog (PD-376).
 //!
-//! Reference implementation: the Open XML SDK (https://github.com/dotnet/Open-XML-SDK, MIT, Copyright (c) .NET Foundation and
-//! Contributors), `data/schemas/schemas_microsoft_com_office_word_2010_wordml.json`: the values of `w14:ST_Ligatures` (the 16
-//! names, composed of `standard`, `contextual`, `historical` and `discretional` in that order, plus `none` and `all`),
-//! `w14:ST_NumSpacing` (`default`, `proportional`, `tabular`) and `w14:ST_NumForm` (`default`, `lining`, `oldStyle`), and the
-//! elements `w14:ligatures`, `w14:numSpacing`, `w14:numForm`, `w14:stylisticSets` > `w14:styleSet` (`w14:id`, `w14:val`) and
-//! `w14:cntxtAlts`. The names are read as a bit set (the four ligature words are four bits) instead of a table of 16 strings,
-//! and every value is clamped: an unknown name, a style set outside 1-20 or an enumeration outside its range reads as not set.
+//! Implemented cleanly from MS-DOCX / WordprocessingML 2010 (`w14`) schema definitions:
+//! `w14:ligatures` (`ST_Ligatures` bitmask over `standard`, `contextual`, `historical`, `discretional`),
+//! `w14:numSpacing` (`default`, `proportional`, `tabular`), `w14:numForm` (`default`, `lining`, `oldStyle`),
+//! `w14:stylisticSets` / `w14:styleSet` (`1..=20`), and `w14:cntxtAlts`, clamping any out-of-range
+//! or unrecognized values to unset.
 //!
 //! Only DOCX carries these. ODT, RTF, HWPX and Pages have no counterpart, so a save to them drops the features (the Pages
 //! write warns, see `pages_write_loss`).

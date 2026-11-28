@@ -6,8 +6,6 @@
 //   Ctrl+Arrow over a run of values and across a gap), 423-465 (`getEdgeOfRange`), 470-490 (`rangeHasValue`);
 //   packages/sheets-ui/src/commands/commands/set-selection.command.ts lines 184-357 (`MoveSelectionEnterAndTabCommand`:
 //   Enter and Tab inside a range, the first Tab of a row remembered for the Enter after it).
-// x-spreadsheet `src/component/sheet.js` lines 92-127 (`selectorMove`) was read and compared: it moves one cell or to the
-// sheet edge and has none of these rules. Nothing of it is taken.
 // Modifications: the reference reads a worksheet object and moves ranges with merged-cell alignment; these are pure
 // functions of a small sheet view (`hasValue`, `mergeAt`, `rowHidden`, `colHidden`, sheet and data extent) that move
 // one cell, a merged range counts as one cell of its top-left value and is left past its far edge. A walk that starts

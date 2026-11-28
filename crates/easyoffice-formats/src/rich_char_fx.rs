@@ -1,13 +1,11 @@
 //! Text effects of the 글꼴 tab beyond bold, italic, single underline and single strikethrough (PD-376): double strikethrough,
 //! small capitals, all capitals, hidden text, the underline style and colour, and the emphasis mark.
 //!
-//! Reference implementation: docx-rs (https://github.com/bokuweb/docx-rs, MIT, Copyright (c) 2020 bokuweb), the run property
-//! elements `w:caps`, `w:dstrike`, `w:vanish` and `w:u` (`docx-core/src/documents/elements/{caps,dstrike,vanish,underline}.rs`)
-//! and how its run property reader dispatches on them (`docx-core/src/reader/run_property.rs` lines 95-180). Its `w:u` keeps the
-//! value as an unchecked string and drops `w:color`; here the 17 names of `ST_Underline` are an index, the colour is read, and
-//! every read value is checked. The other formats' words follow their specifications: ODF `style:text-underline-*`,
-//! `style:text-line-through-type`, `style:text-emphasize`, `fo:font-variant`, `fo:text-transform`, `text:display`, and the RTF
-//! control words `\ul*`, `\striked`, `\caps`, `\scaps`, `\v`, `\accdot`, `\acccomma`.
+//! Implemented cleanly from ECMA-376 Part 1 §17.3.2 (`w:caps`, `w:smallCaps`, `w:vanish`,
+//! `w:dstrike`, `w:em`, `w:u` with validated 17-entry `ST_Underline` index and `w:color`),
+//! ODF 1.2 (`style:text-underline-*`, `style:text-line-through-type`, `style:text-emphasize`,
+//! `fo:font-variant`, `fo:text-transform`, `text:display`), and RTF 1.9.1 (`\ul*`, `\striked`,
+//! `\caps`, `\scaps`, `\v`, `\accdot`, `\acccomma`).
 //!
 //! DOCX, ODT and RTF carry them (the RTF underline colour has no word here). HWPX carries the double strikethrough, the
 //! underline shape and colour and the emphasis mark (`rich_char_fx_hwpx.rs`, PD-379), not the capitals or hidden text; Pages

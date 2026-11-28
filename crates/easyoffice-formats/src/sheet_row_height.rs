@@ -9,12 +9,8 @@
 //! and ODF 1.2 section 17.17, and the 409 pt ceiling is the one the spreadsheet programs keep.
 //!
 //! The default row height of a sheet (PD-286: `<sheetFormatPr defaultRowHeight customHeight>`, the row style of the band
-//! that ends an ODS table) is kept in `SheetStyling::default_row_height`. 참조 구현: IronCalc
-//! `xlsx/src/import/worksheets.rs` lines 255-270 (`get_default_column_width`: the one `sheetFormatPr` of the sheet, an
-//! attribute that is not a number falls back to the program's default), Apache-2.0 or MIT, Copyright (c) IronCalc
-//! contributors, commit 87b684bb04a87c63bdd6343c29036450b1cfd358. The reference reads the column width only; the row
-//! side (`customHeight`, the range check, the ODS band) follows ECMA-376 18.3.1.81 and ODF 1.2 section 17.17. No line is
-//! copied.
+//! that ends an ODS table) is kept in `SheetStyling::default_row_height`, following ECMA-376
+//! 18.3.1.81 (`sheetFormatPr`) and ODF 1.2 section 17.17 with explicit range validation.
 
 use crate::sheet_styling::format_centipt;
 use crate::xml_stream::Attrs;

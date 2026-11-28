@@ -97,37 +97,39 @@ pub(super) struct Resolver<'a> {
 
 impl Resolver<'_> {
     pub(super) fn resolve_style_chain(&self, start_id: &str) -> (u8, Option<RichListKind>) {
-        let mut heading = 0u8;
+        let mut heading = heading_level_from_name(start_id);
         let mut list_from_style = None;
-        let mut cur_id = Some(start_id);
+        let mut cursor = Some(start_id);
         for _ in 0..MAX_STYLE_INHERIT_DEPTH {
-            let Some(id) = cur_id else {
+            let Some(style_id) = cursor else {
                 break;
             };
             if heading == 0 {
-                heading = heading_level_from_name(id);
+                heading = heading_level_from_name(style_id);
             }
-            let Some(st) = self.styles.get(id) else {
+            let Some(style) = self.styles.get(style_id) else {
                 break;
             };
-            if let Some(name) = st.name.as_deref() {
+            if let Some(style_name) = style.name.as_deref() {
                 if heading == 0 {
-                    heading = heading_level_from_name(name);
+                    heading = heading_level_from_name(style_name);
                 }
-                if list_from_style.is_none() {
-                    if starts_with_ignore_ascii_case(name, "list bullet") {
-                        list_from_style = Some(RichListKind::Bullet);
-                    } else if starts_with_ignore_ascii_case(name, "list number") {
-                        list_from_style = Some(RichListKind::Ordered);
+                list_from_style = list_from_style.or_else(|| {
+                    if starts_with_ignore_ascii_case(style_name, "list bullet") {
+                        Some(RichListKind::Bullet)
+                    } else if starts_with_ignore_ascii_case(style_name, "list number") {
+                        Some(RichListKind::Ordered)
+                    } else {
+                        None
                     }
-                }
+                });
             }
             if heading == 0 {
-                if let Some(lvl) = st.outline_lvl.filter(|&l| l < 9) {
+                if let Some(lvl) = style.outline_lvl.filter(|&l| l < 9) {
                     heading = (lvl + 1).min(6);
                 }
             }
-            cur_id = st.based_on.as_deref();
+            cursor = style.based_on.as_deref();
         }
         (heading, list_from_style)
     }
@@ -304,8 +306,8 @@ pub(crate) struct DocxStyle {
     pub(crate) custom: Option<(usize, crate::rich_word_blocks::RichStyleDef)>,
 }
 
-/// styleId -> style metadata (`w:name`, `w:basedOn`, `w:outlineLvl`).
-/// Adapted from BSD-2-Clause and MIT reference implementations (see `THIRD_PARTY_NOTICES.md`).
+/// Maps OOXML `w:style/@w:styleId` to its metadata (`w:name`, `w:basedOn`, `w:outlineLvl`, custom style)
+/// per ECMA-376 Part 1 §17.7.4.17.
 #[cfg(test)]
 pub(crate) fn read_styles(xml: &str) -> Result<HashMap<String, DocxStyle>, EasyOfficeError> {
     read_styles_with_notes(xml).map(|(styles, _)| styles)
@@ -323,9 +325,9 @@ pub(super) struct StyleNotes {
 pub(super) fn read_styles_with_notes(
     xml: &str,
 ) -> Result<(HashMap<String, DocxStyle>, StyleNotes), EasyOfficeError> {
-    let mut out: HashMap<String, DocxStyle> = HashMap::new();
+    let mut styles: HashMap<String, DocxStyle> = HashMap::new();
     let mut notes = StyleNotes::default();
-    let mut current: Option<String> = None;
+    let mut active: Option<(String, DocxStyle)> = None;
     let mut builder: Option<super::word_blocks::StyleBuilder> = None;
     let (mut seen, mut custom_seen) = (0usize, 0usize);
     for ev in XmlReader::new(xml) {
@@ -348,6 +350,9 @@ pub(super) fn read_styles_with_notes(
                 name: "w:style",
                 attrs,
             } => {
+                if let Some((prev_id, prev_style)) = active.take() {
+                    styles.insert(prev_id, prev_style);
+                }
                 seen += 1;
                 builder = super::word_blocks::StyleBuilder::start(&attrs);
                 if builder.is_some() {
@@ -358,35 +363,34 @@ pub(super) fn read_styles_with_notes(
                     }
                 }
                 if let Some(id) = attr(&attrs, "w:styleId") {
-                    out.entry(id.to_string()).or_default();
-                    current = Some(id.into_owned());
-                } else {
-                    current = None;
+                    let key = id.into_owned();
+                    let base = styles.remove(&key).unwrap_or_default();
+                    active = Some((key, base));
                 }
             }
             XmlEvent::Start {
                 name: "w:name",
                 attrs,
             } => {
-                if let (Some(id), Some(val)) = (current.as_ref(), attr(&attrs, "w:val")) {
-                    out.entry(id.clone()).or_default().name = Some(val.to_string());
+                if let (Some((_, st)), Some(val)) = (active.as_mut(), attr(&attrs, "w:val")) {
+                    st.name = Some(val.into_owned());
                 }
             }
             XmlEvent::Start {
                 name: "w:basedOn",
                 attrs,
             } => {
-                if let (Some(id), Some(val)) = (current.as_ref(), attr(&attrs, "w:val")) {
-                    out.entry(id.clone()).or_default().based_on = Some(val.to_string());
+                if let (Some((_, st)), Some(val)) = (active.as_mut(), attr(&attrs, "w:val")) {
+                    st.based_on = Some(val.into_owned());
                 }
             }
             XmlEvent::Start {
                 name: "w:outlineLvl",
                 attrs,
             } => {
-                if let (Some(id), Some(val)) = (current.as_ref(), attr(&attrs, "w:val")) {
+                if let (Some((_, st)), Some(val)) = (active.as_mut(), attr(&attrs, "w:val")) {
                     if let Ok(lvl) = val.parse::<u8>() {
-                        out.entry(id.clone()).or_default().outline_lvl = Some(lvl);
+                        st.outline_lvl = Some(lvl);
                     }
                 }
             }
@@ -394,12 +398,18 @@ pub(super) fn read_styles_with_notes(
                 let built = builder.take();
                 notes.lossy |= built.as_ref().is_some_and(|b| b.lossy);
                 let def = built.and_then(super::word_blocks::StyleBuilder::finish);
-                if let (Some(id), Some(def)) = (current.take(), def) {
-                    out.entry(id).or_default().custom = Some((seen, def));
+                if let Some((id, mut st)) = active.take() {
+                    if let Some(def) = def {
+                        st.custom = Some((seen, def));
+                    }
+                    styles.insert(id, st);
                 }
             }
             _ => {}
         }
     }
-    Ok((out, notes))
+    if let Some((id, st)) = active {
+        styles.insert(id, st);
+    }
+    Ok((styles, notes))
 }

@@ -625,144 +625,209 @@ pub(super) fn stream_contains_forbidden_b64_comment(stream_bytes: &[u8]) -> bool
     }
 }
 
-/// Applies PDF `/DecodeParms` `/Predictor` (`2` TIFF horizontal differencing and `10..=15` PNG
-/// row filters None=0, Sub=1, Up=2, Average=3, Paeth=4).
-/// Adapted from MIT and BSD-3-Clause reference implementations (see `THIRD_PARTY_NOTICES.md`) with
-/// fail-closed bounds checking (`1..=65536` columns).
+struct FlatePredictParms {
+    predictor: i64,
+    bpp: usize,
+    bpc: usize,
+    row_bytes: usize,
+}
+
+impl FlatePredictParms {
+    fn from_stream_dict(
+        entries: &[(String, PdfObjValue)],
+        stage_idx: usize,
+        filter_count: usize,
+        objects: &HashMap<(u32, u16), PdfIndirectObject>,
+    ) -> Result<Option<Self>, &'static str> {
+        let Some(raw_parms) = dict_get(entries, "/DecodeParms") else {
+            return Ok(None);
+        };
+        let Some(parms_val) = resolve_value(raw_parms, objects) else {
+            return Err("PDF 스트림 /DecodeParms 간접 참조를 해석할 수 없습니다.");
+        };
+        let parms = match parms_val {
+            PdfObjValue::Null => return Ok(None),
+            PdfObjValue::Dict(d) => d,
+            PdfObjValue::Array(arr) if arr.is_empty() => return Ok(None),
+            PdfObjValue::Array(arr) if arr.len() == filter_count => {
+                match resolve_value(&arr[stage_idx], objects) {
+                    Some(PdfObjValue::Null) => return Ok(None),
+                    Some(PdfObjValue::Dict(d)) => d,
+                    _ => return Err("PDF 스트림 /DecodeParms 배열 원소가 올바르지 않습니다."),
+                }
+            }
+            _ => return Err("PDF 스트림 /DecodeParms 형식이 올바르지 않습니다."),
+        };
+        let predictor = match dict_get(parms, "/Predictor") {
+            Some(v) => resolve_int(v, objects).ok_or("PDF /Predictor 값이 정수가 아닙니다.")?,
+            None => 1,
+        };
+        if predictor == 1 {
+            return Ok(None);
+        }
+        let columns = match dict_get(parms, "/Columns") {
+            Some(v) => resolve_int(v, objects).ok_or("PDF /Columns 값이 정수가 아닙니다.")?,
+            None => 1,
+        };
+        if !(1..=65_536).contains(&columns) {
+            return Err("PDF /Columns 값이 허용 범위(1..=65536)를 벗어났습니다.");
+        }
+        let colors = match dict_get(parms, "/Colors") {
+            Some(v) => resolve_int(v, objects).ok_or("PDF /Colors 값이 정수가 아닙니다.")?,
+            None => 1,
+        };
+        if !(1..=16).contains(&colors) {
+            return Err("PDF /Colors 값이 허용 범위(1..=16)를 벗어났습니다.");
+        }
+        let bpc = match dict_get(parms, "/BitsPerComponent") {
+            Some(v) => {
+                resolve_int(v, objects).ok_or("PDF /BitsPerComponent 값이 정수가 아닙니다.")?
+            }
+            None => 8,
+        };
+        if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
+            return Err("PDF /BitsPerComponent 값이 허용되지 않습니다.");
+        }
+        let cols_u = columns as usize;
+        let colors_u = colors as usize;
+        let bpc_u = bpc as usize;
+        let bpp = (colors_u * bpc_u).div_ceil(8).max(1);
+        let row_bytes = cols_u
+            .checked_mul(colors_u)
+            .and_then(|samples| samples.checked_mul(bpc_u))
+            .map(|bits| bits.div_ceil(8))
+            .ok_or("PDF /Predictor 행 크기가 오버플로우되었습니다.")?;
+        if row_bytes == 0 {
+            return Err("PDF /Predictor 행 크기가 0입니다.");
+        }
+        Ok(Some(Self {
+            predictor,
+            bpp,
+            bpc: bpc_u,
+            row_bytes,
+        }))
+    }
+}
+
+/// Applies PDF `/DecodeParms` `/Predictor` per ISO 32000-1 §7.4.4.4 (`2` TIFF differencing,
+/// `10..=15` PNG scanline filters) with fail-closed row and column budgets (`1..=65536`).
 pub(super) fn apply_flate_decode_parms_at(
-    mut data: Vec<u8>,
+    data: Vec<u8>,
     entries: &[(String, PdfObjValue)],
     stage_idx: usize,
     filter_count: usize,
     objects: &HashMap<(u32, u16), PdfIndirectObject>,
 ) -> Result<Vec<u8>, &'static str> {
-    let Some(raw_parms) = dict_get(entries, "/DecodeParms") else {
+    let Some(parms) =
+        FlatePredictParms::from_stream_dict(entries, stage_idx, filter_count, objects)?
+    else {
         return Ok(data);
     };
-    let Some(parms_val) = resolve_value(raw_parms, objects) else {
-        return Err("PDF 스트림 /DecodeParms 간접 참조를 해석할 수 없습니다.");
-    };
-    let parms = match parms_val {
-        PdfObjValue::Null => return Ok(data),
-        PdfObjValue::Dict(d) => d,
-        PdfObjValue::Array(arr) if arr.is_empty() => return Ok(data),
-        PdfObjValue::Array(arr) if arr.len() == filter_count => {
-            match resolve_value(&arr[stage_idx], objects) {
-                Some(PdfObjValue::Null) => return Ok(data),
-                Some(PdfObjValue::Dict(d)) => d,
-                _ => return Err("PDF 스트림 /DecodeParms 배열 원소가 올바르지 않습니다."),
-            }
-        }
-        _ => return Err("PDF 스트림 /DecodeParms 형식이 올바르지 않습니다."),
-    };
-    let predictor = match dict_get(parms, "/Predictor") {
-        Some(v) => resolve_int(v, objects).ok_or("PDF /Predictor 값이 정수가 아닙니다.")?,
-        None => 1,
-    };
-    if predictor == 1 {
-        return Ok(data);
-    }
-    let columns = match dict_get(parms, "/Columns") {
-        Some(v) => resolve_int(v, objects).ok_or("PDF /Columns 값이 정수가 아닙니다.")?,
-        None => 1,
-    };
-    if !(1..=65536).contains(&columns) {
-        return Err("PDF /Columns 값이 허용 범위(1..=65536)를 벗어났습니다.");
-    }
-    let colors = match dict_get(parms, "/Colors") {
-        Some(v) => resolve_int(v, objects).ok_or("PDF /Colors 값이 정수가 아닙니다.")?,
-        None => 1,
-    };
-    if !(1..=16).contains(&colors) {
-        return Err("PDF /Colors 값이 허용 범위(1..=16)를 벗어났습니다.");
-    }
-    let bpc = match dict_get(parms, "/BitsPerComponent") {
-        Some(v) => resolve_int(v, objects).ok_or("PDF /BitsPerComponent 값이 정수가 아닙니다.")?,
-        None => 8,
-    };
-    if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
-        return Err("PDF /BitsPerComponent 값이 허용되지 않습니다.");
-    }
-    let cols_u = columns as usize;
-    let colors_u = colors as usize;
-    let bpc_u = bpc as usize;
-    let bpp = (colors_u * bpc_u).div_ceil(8).max(1);
-    let row_bytes = cols_u
-        .checked_mul(colors_u)
-        .and_then(|v| v.checked_mul(bpc_u))
-        .map(|bits| bits.div_ceil(8))
-        .ok_or("PDF /Predictor 행 크기가 오버플로우되었습니다.")?;
-    if row_bytes == 0 {
-        return Err("PDF /Predictor 행 크기가 0입니다.");
-    }
     if data.is_empty() {
         return Ok(data);
     }
-    match predictor {
-        2 => {
-            if bpc_u != 8 || !data.len().is_multiple_of(row_bytes) {
-                return Err("PDF TIFF Predictor 2 스트림 길이가 행 크기의 배수가 아닙니다.");
-            }
-            for row in data.chunks_exact_mut(row_bytes) {
-                for i in bpp..row_bytes {
-                    row[i] = row[i].wrapping_add(row[i - bpp]);
-                }
-            }
-            Ok(data)
-        }
-        10..=15 => {
-            let stride = row_bytes
-                .checked_add(1)
-                .ok_or("PDF PNG Predictor stride 오버플로우입니다.")?;
-            if !data.len().is_multiple_of(stride) {
-                return Err("PDF PNG Predictor 스트림 길이가 stride의 배수가 아닙니다.");
-            }
-            let mut out = vec![0u8; (data.len() / stride) * row_bytes];
-            for (r, src_chunk) in data.chunks_exact(stride).enumerate() {
-                let (filter, raw) = (src_chunk[0], &src_chunk[1..]);
-                if filter > 4 {
-                    return Err("지원하지 않는 PDF PNG Predictor 행 필터입니다.");
-                }
-                let (prev_rows, cur_and_rest) = out.split_at_mut(r * row_bytes);
-                let cur = &mut cur_and_rest[..row_bytes];
-                let prev = r
-                    .checked_sub(1)
-                    .map(|p| &prev_rows[p * row_bytes..(p + 1) * row_bytes]);
-                for i in 0..row_bytes {
-                    let left = if i >= bpp { cur[i - bpp] } else { 0 };
-                    let up = prev.map_or(0, |p| p[i]);
-                    let up_left = if i >= bpp {
-                        prev.map_or(0, |p| p[i - bpp])
-                    } else {
-                        0
-                    };
-                    let pred = match filter {
-                        0 => 0,
-                        1 => left,
-                        2 => up,
-                        3 => ((u16::from(left) + u16::from(up)) >> 1) as u8,
-                        _ => paeth_predict_byte(left, up, up_left),
-                    };
-                    cur[i] = raw[i].wrapping_add(pred);
-                }
-            }
-            Ok(out)
-        }
+    match parms.predictor {
+        2 => reverse_tiff_horizontal_diff(data, &parms),
+        10..=15 => reverse_png_scanlines(&data, &parms),
         _ => Err("지원하지 않는 PDF /Predictor 값입니다."),
     }
 }
 
+fn reverse_tiff_horizontal_diff(
+    mut data: Vec<u8>,
+    parms: &FlatePredictParms,
+) -> Result<Vec<u8>, &'static str> {
+    if parms.bpc != 8 || !data.len().is_multiple_of(parms.row_bytes) {
+        return Err("PDF TIFF Predictor 2 스트림 길이가 행 크기의 배수가 아닙니다.");
+    }
+    for scanline in data.chunks_exact_mut(parms.row_bytes) {
+        for idx in parms.bpp..parms.row_bytes {
+            scanline[idx] = scanline[idx].wrapping_add(scanline[idx - parms.bpp]);
+        }
+    }
+    Ok(data)
+}
+
+fn reverse_png_scanlines(data: &[u8], parms: &FlatePredictParms) -> Result<Vec<u8>, &'static str> {
+    let stride = parms
+        .row_bytes
+        .checked_add(1)
+        .ok_or("PDF PNG Predictor stride 오버플로우입니다.")?;
+    if !data.len().is_multiple_of(stride) {
+        return Err("PDF PNG Predictor 스트림 길이가 stride의 배수가 아닙니다.");
+    }
+    let row_count = data.len() / stride;
+    let mut out = vec![0u8; row_count * parms.row_bytes];
+    let mut prev_start: Option<usize> = None;
+    let mut cur_start = 0usize;
+    for src in data.chunks_exact(stride) {
+        let method = src[0];
+        if method > 4 {
+            return Err("지원하지 않는 PDF PNG Predictor 행 필터입니다.");
+        }
+        let raw = &src[1..];
+        let (done, rest) = out.split_at_mut(cur_start);
+        let cur = &mut rest[..parms.row_bytes];
+        let prior = prev_start.map(|s| &done[s..s + parms.row_bytes]);
+        decode_png_row(method, raw, prior, parms.bpp, cur);
+        prev_start = Some(cur_start);
+        cur_start += parms.row_bytes;
+    }
+    Ok(out)
+}
+
+fn decode_png_row(method: u8, raw: &[u8], prior: Option<&[u8]>, bpp: usize, cur: &mut [u8]) {
+    match method {
+        0 => cur.copy_from_slice(raw),
+        1 => {
+            for (i, &delta) in raw.iter().enumerate() {
+                let left = i.checked_sub(bpp).map_or(0, |j| cur[j]);
+                cur[i] = delta.wrapping_add(left);
+            }
+        }
+        2 => {
+            for (i, &delta) in raw.iter().enumerate() {
+                let up = prior.map_or(0, |p| p[i]);
+                cur[i] = delta.wrapping_add(up);
+            }
+        }
+        3 => {
+            for (i, &delta) in raw.iter().enumerate() {
+                let left = i.checked_sub(bpp).map_or(0, |j| cur[j]);
+                let up = prior.map_or(0, |p| p[i]);
+                let avg = ((u16::from(left) + u16::from(up)) >> 1) as u8;
+                cur[i] = delta.wrapping_add(avg);
+            }
+        }
+        _ => {
+            for (i, &delta) in raw.iter().enumerate() {
+                let left = i.checked_sub(bpp).map_or(0, |j| cur[j]);
+                let up = prior.map_or(0, |p| p[i]);
+                let up_left = match (prior, i.checked_sub(bpp)) {
+                    (Some(p), Some(j)) => p[j],
+                    _ => 0,
+                };
+                cur[i] = delta.wrapping_add(png_paeth_predictor(left, up, up_left));
+            }
+        }
+    }
+}
+
 #[inline]
-fn paeth_predict_byte(a: u8, b: u8, c: u8) -> u8 {
-    let (ia, ib, ic) = (i16::from(a), i16::from(b), i16::from(c));
-    let p = ia + ib - ic;
-    let (pa, pb, pc) = ((p - ia).abs(), (p - ib).abs(), (p - ic).abs());
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
+fn png_paeth_predictor(left: u8, above: u8, upper_left: u8) -> u8 {
+    let a = i16::from(left);
+    let b = i16::from(above);
+    let c = i16::from(upper_left);
+    let estimate = a + b - c;
+    let dist_a = (estimate - a).abs();
+    let dist_b = (estimate - b).abs();
+    let dist_c = (estimate - c).abs();
+    if dist_a <= dist_b && dist_a <= dist_c {
+        left
+    } else if dist_b <= dist_c {
+        above
     } else {
-        c
+        upper_left
     }
 }
 

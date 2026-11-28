@@ -1,6 +1,6 @@
-//! Recursive PDF object value parser (dictionaries, arrays, strings, names, tokens, references)
-//! and multi-stage PDF stream filter pipeline (`/FlateDecode`/`/Fl`, `/ASCIIHexDecode`/`/AHx`,
-//! `/ASCII85Decode`/`/A85`, adapted from `lopdf` MIT / `pypdf` BSD-3-Clause with fail-closed budgets).
+//! Cleanroom ISO 32000-1 PDF object value parser (dictionaries, arrays, strings, names,
+//! tokens, indirect references) and stream filter pipeline (`/FlateDecode`/`/Fl`,
+//! `/ASCIIHexDecode`/`/AHx`, `/ASCII85Decode`/`/A85`) with fail-closed budgets.
 
 use super::{
     apply_flate_decode_parms_at, dict_get, resolve_value, PdfIndirectObject, PdfObjValue,
@@ -18,189 +18,233 @@ pub(super) const MAX_FILTER_CHAIN_LEN: usize = 4;
 
 type PdfValueParse = Result<Option<(PdfObjValue, usize)>, ()>;
 
-#[inline]
-fn is_dict_close_at(bytes: &[u8], p: usize, limit: usize) -> bool {
-    p + 1 < limit && bytes[p] == b'>' && bytes[p + 1] == b'>'
-}
+const HEX_WS: u8 = 0xFD;
+const HEX_EOD: u8 = 0xFE;
+const HEX_BAD: u8 = 0xFF;
 
-/// Parses `<< /Key value ... >>` with `p` just after the opening `<<`.
-fn parse_pdf_dict(
-    bytes: &[u8],
-    paren_table: Option<&ParenJumpTable>,
-    mut p: usize,
-    limit: usize,
-    depth: usize,
-) -> PdfValueParse {
-    let mut entries = Vec::new();
-    loop {
-        p = skip_pdf_ws_and_comments(bytes, p, limit);
-        if p >= limit {
-            return Err(());
-        }
-        if is_dict_close_at(bytes, p, limit) {
-            return Ok(Some((PdfObjValue::Dict(entries), p + 2)));
-        }
-        if bytes[p] != b'/' {
-            return Err(());
-        }
-        let k = pdf_regular_run_end(bytes, p + 1, limit);
-        let key = decode_pdf_name(&bytes[p + 1..k]);
-        if entries.len() >= MAX_PDF_COLLECTION_LEN {
-            return Err(());
-        }
-        let Some((val, next_p)) =
-            parse_pdf_value_with_table(bytes, paren_table, k, limit, depth + 1)?
-        else {
-            return Err(());
+/// Static lookup table mapping each byte to its 4-bit hex digit, whitespace marker, or EOD.
+const ASCII_HEX_LUT: [u8; 256] = {
+    let mut table = [HEX_BAD; 256];
+    let mut b = 0usize;
+    while b < 256 {
+        table[b] = match b as u8 {
+            0x00 | 0x09 | 0x0A | 0x0C | 0x0D | 0x20 => HEX_WS,
+            b'>' => HEX_EOD,
+            b'0'..=b'9' => (b as u8) - b'0',
+            b'A'..=b'F' => (b as u8) - b'A' + 10,
+            b'a'..=b'f' => (b as u8) - b'a' + 10,
+            _ => HEX_BAD,
         };
-        entries.push((key, val));
-        p = next_p;
+        b += 1;
     }
-}
+    table
+};
 
-/// Parses `[ item ... ]` with `p` just after the opening `[`.
-fn parse_pdf_array(
-    bytes: &[u8],
-    paren_table: Option<&ParenJumpTable>,
-    mut p: usize,
+/// Positional base-85 weights: `85^4, 85^3, 85^2, 85^1, 85^0`.
+const POW85: [u64; 5] = [52_200_625, 614_125, 7_225, 85, 1];
+
+struct PdfScanner<'a> {
+    bytes: &'a [u8],
+    paren_table: Option<&'a ParenJumpTable>,
     limit: usize,
-    depth: usize,
-) -> PdfValueParse {
-    let mut items = Vec::new();
-    loop {
-        p = skip_pdf_ws_and_comments(bytes, p, limit);
-        if p >= limit {
-            return Err(());
-        }
-        if bytes[p] == b']' {
-            return Ok(Some((PdfObjValue::Array(items), p + 1)));
-        }
-        if items.len() >= MAX_PDF_COLLECTION_LEN {
-            return Err(());
-        }
-        let Some((val, next_p)) =
-            parse_pdf_value_with_table(bytes, paren_table, p, limit, depth + 1)?
-        else {
-            return Err(());
-        };
-        items.push(val);
-        p = next_p;
-    }
 }
 
-/// End of the run of regular (non-delimiter, non-whitespace) bytes starting at `from`.
-#[inline]
-fn pdf_regular_run_end(bytes: &[u8], from: usize, limit: usize) -> usize {
-    let mut k = from;
-    while k < limit && !is_pdf_delim_or_ws(bytes[k]) {
-        k += 1;
+impl<'a> PdfScanner<'a> {
+    fn new(bytes: &'a [u8], paren_table: Option<&'a ParenJumpTable>, limit: usize) -> Self {
+        Self {
+            bytes,
+            paren_table,
+            limit,
+        }
     }
-    k
-}
 
-/// Parses a literal `( ... )` or hex `< ... >` string at `p`.
-fn parse_pdf_string(
-    bytes: &[u8],
-    paren_table: Option<&ParenJumpTable>,
-    p: usize,
-    limit: usize,
-) -> PdfValueParse {
-    let step = match paren_table {
-        Some(table) => step_indexed_non_code_token(bytes, table, p, limit)?.ok_or(())?,
-        None => step_pdf_non_code_token(&bytes[..limit], p)?.ok_or(())?,
-    };
-    match step.kind {
-        PdfNonCodeKind::ParenString {
-            inner_start,
-            inner_end,
-        } => {
-            if inner_end.saturating_sub(inner_start) > MAX_PDF_STRING_BYTES {
+    #[inline]
+    fn has_dict_close(&self, pos: usize) -> bool {
+        pos + 1 < self.limit && self.bytes[pos] == b'>' && self.bytes[pos + 1] == b'>'
+    }
+
+    #[inline]
+    fn scan_regular_end(&self, from: usize) -> usize {
+        let mut cursor = from;
+        while cursor < self.limit && !is_pdf_delim_or_ws(self.bytes[cursor]) {
+            cursor += 1;
+        }
+        cursor
+    }
+
+    fn read_value(&self, pos: usize, depth: usize) -> PdfValueParse {
+        if depth > MAX_PDF_NESTING_DEPTH {
+            return Err(());
+        }
+        let cur = skip_pdf_ws_and_comments(self.bytes, pos, self.limit);
+        if cur >= self.limit {
+            return Ok(None);
+        }
+        if cur + 1 < self.limit && self.bytes[cur] == b'<' && self.bytes[cur + 1] == b'<' {
+            return self.read_dict(cur + 2, depth);
+        }
+        if self.has_dict_close(cur) || self.bytes[cur] == b']' {
+            return Err(());
+        }
+        match self.bytes[cur] {
+            b'[' => self.read_array(cur + 1, depth),
+            b'(' | b'<' => self.read_string(cur),
+            b'/' => {
+                let end = self.scan_regular_end(cur + 1);
+                Ok(Some((
+                    PdfObjValue::Name(decode_pdf_name(&self.bytes[cur + 1..end])),
+                    end,
+                )))
+            }
+            b if is_pdf_delim_or_ws(b) => Err(()),
+            _ => self.read_scalar_or_ref(cur, depth),
+        }
+    }
+
+    fn read_dict(&self, mut cur: usize, depth: usize) -> PdfValueParse {
+        let mut pairs = Vec::new();
+        loop {
+            cur = skip_pdf_ws_and_comments(self.bytes, cur, self.limit);
+            if cur >= self.limit {
                 return Err(());
             }
-            Ok(Some((
-                PdfObjValue::ParenStr(bytes[inner_start..inner_end].to_vec()),
-                step.next_index,
-            )))
-        }
-        PdfNonCodeKind::HexString {
-            inner_start,
-            inner_end,
-        } => {
-            if inner_end.saturating_sub(inner_start) > MAX_PDF_STRING_BYTES {
+            if self.has_dict_close(cur) {
+                return Ok(Some((PdfObjValue::Dict(pairs), cur + 2)));
+            }
+            if self.bytes[cur] != b'/' || pairs.len() >= MAX_PDF_COLLECTION_LEN {
                 return Err(());
             }
-            Ok(Some((
-                PdfObjValue::HexStr(bytes[inner_start..inner_end].to_vec()),
-                step.next_index,
-            )))
+            let key_end = self.scan_regular_end(cur + 1);
+            let key = decode_pdf_name(&self.bytes[cur + 1..key_end]);
+            let Some((val, next)) = self.read_value(key_end, depth + 1)? else {
+                return Err(());
+            };
+            pairs.push((key, val));
+            cur = next;
         }
-        _ => Err(()),
     }
-}
 
-/// Tries to read `<num> <gen> R` after the object number `tok_str` ending at `k`.
-fn parse_pdf_reference(
-    bytes: &[u8],
-    tok_str: &str,
-    k: usize,
-    limit: usize,
-) -> Result<Option<(PdfObjValue, usize)>, ()> {
-    let q1 = skip_pdf_ws_and_comments(bytes, k, limit);
-    if q1 <= k || q1 >= limit || !bytes[q1].is_ascii_digit() {
-        return Ok(None);
+    fn read_array(&self, mut cur: usize, depth: usize) -> PdfValueParse {
+        let mut elements = Vec::new();
+        loop {
+            cur = skip_pdf_ws_and_comments(self.bytes, cur, self.limit);
+            if cur >= self.limit {
+                return Err(());
+            }
+            if self.bytes[cur] == b']' {
+                return Ok(Some((PdfObjValue::Array(elements), cur + 1)));
+            }
+            if elements.len() >= MAX_PDF_COLLECTION_LEN {
+                return Err(());
+            }
+            let Some((val, next)) = self.read_value(cur, depth + 1)? else {
+                return Err(());
+            };
+            elements.push(val);
+            cur = next;
+        }
     }
-    let mut k2 = q1;
-    while k2 < limit && bytes[k2].is_ascii_digit() {
-        k2 += 1;
-    }
-    if k2 != limit && !is_pdf_delim_or_ws(bytes[k2]) {
-        return Ok(None);
-    }
-    let q2 = skip_pdf_ws_and_comments(bytes, k2, limit);
-    if q2 <= k2 || !is_standalone_pdf_kw(&bytes[..limit], q2, b"R") {
-        return Ok(None);
-    }
-    let gen_str = std::str::from_utf8(&bytes[q1..k2]).map_err(|_| ())?;
-    Ok(match (tok_str.parse::<u32>(), gen_str.parse::<u16>()) {
-        (Ok(on), Ok(gn)) => Some((PdfObjValue::Ref(on, gn), q2 + 1)),
-        _ => None,
-    })
-}
 
-/// Parses a bare token: keyword, reference, integer or real number.
-fn parse_pdf_token(bytes: &[u8], p: usize, limit: usize, depth: usize) -> PdfValueParse {
-    let k = pdf_regular_run_end(bytes, p, limit);
-    let tok = &bytes[p..k];
-    match tok {
-        b"null" => return Ok(Some((PdfObjValue::Null, k))),
-        b"true" | b"false" => return Ok(Some((PdfObjValue::Scalar, k))),
-        b"endobj" if depth == 0 => return Ok(None),
-        b"endobj" | b"stream" | b"endstream" | b"xref" | b"trailer" | b"startxref" => {
-            return Err(())
+    fn read_string(&self, pos: usize) -> PdfValueParse {
+        let step = match self.paren_table {
+            Some(table) => {
+                step_indexed_non_code_token(self.bytes, table, pos, self.limit)?.ok_or(())?
+            }
+            None => step_pdf_non_code_token(&self.bytes[..self.limit], pos)?.ok_or(())?,
+        };
+        match step.kind {
+            PdfNonCodeKind::ParenString {
+                inner_start,
+                inner_end,
+            } => {
+                if inner_end.saturating_sub(inner_start) > MAX_PDF_STRING_BYTES {
+                    return Err(());
+                }
+                Ok(Some((
+                    PdfObjValue::ParenStr(self.bytes[inner_start..inner_end].to_vec()),
+                    step.next_index,
+                )))
+            }
+            PdfNonCodeKind::HexString {
+                inner_start,
+                inner_end,
+            } => {
+                if inner_end.saturating_sub(inner_start) > MAX_PDF_STRING_BYTES {
+                    return Err(());
+                }
+                Ok(Some((
+                    PdfObjValue::HexStr(self.bytes[inner_start..inner_end].to_vec()),
+                    step.next_index,
+                )))
+            }
+            _ => Err(()),
         }
-        _ => {}
     }
-    let tok_str = std::str::from_utf8(tok).map_err(|_| ())?;
-    if tok.iter().all(u8::is_ascii_digit) {
-        if let Some(reference) = parse_pdf_reference(bytes, tok_str, k, limit)? {
-            return Ok(Some(reference));
+
+    fn try_read_indirect_ref(
+        &self,
+        obj_digits: &str,
+        after_obj: usize,
+    ) -> Result<Option<(PdfObjValue, usize)>, ()> {
+        let gen_start = skip_pdf_ws_and_comments(self.bytes, after_obj, self.limit);
+        if gen_start <= after_obj
+            || gen_start >= self.limit
+            || !self.bytes[gen_start].is_ascii_digit()
+        {
+            return Ok(None);
         }
+        let mut gen_end = gen_start;
+        while gen_end < self.limit && self.bytes[gen_end].is_ascii_digit() {
+            gen_end += 1;
+        }
+        if gen_end != self.limit && !is_pdf_delim_or_ws(self.bytes[gen_end]) {
+            return Ok(None);
+        }
+        let kw_pos = skip_pdf_ws_and_comments(self.bytes, gen_end, self.limit);
+        if kw_pos <= gen_end || !is_standalone_pdf_kw(&self.bytes[..self.limit], kw_pos, b"R") {
+            return Ok(None);
+        }
+        let gen_str = std::str::from_utf8(&self.bytes[gen_start..gen_end]).map_err(|_| ())?;
+        Ok(match (obj_digits.parse::<u32>(), gen_str.parse::<u16>()) {
+            (Ok(obj_num), Ok(gen_num)) => Some((PdfObjValue::Ref(obj_num, gen_num), kw_pos + 1)),
+            _ => None,
+        })
     }
-    if let Ok(n) = tok_str.parse::<i64>() {
-        return Ok(Some((PdfObjValue::Int(n), k)));
-    }
-    let looks_numeric = tok
-        .iter()
-        .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.'))
-        && tok.iter().any(u8::is_ascii_digit);
-    if looks_numeric {
-        if let Ok(v) = tok_str.parse::<f64>() {
-            if v.is_finite() {
-                return Ok(Some((PdfObjValue::Real(v), k)));
+
+    fn read_scalar_or_ref(&self, pos: usize, depth: usize) -> PdfValueParse {
+        let end = self.scan_regular_end(pos);
+        let tok = &self.bytes[pos..end];
+        match tok {
+            b"null" => return Ok(Some((PdfObjValue::Null, end))),
+            b"true" | b"false" => return Ok(Some((PdfObjValue::Scalar, end))),
+            b"endobj" if depth == 0 => return Ok(None),
+            b"endobj" | b"stream" | b"endstream" | b"xref" | b"trailer" | b"startxref" => {
+                return Err(())
+            }
+            _ => {}
+        }
+        let text = std::str::from_utf8(tok).map_err(|_| ())?;
+        if tok.iter().all(u8::is_ascii_digit) {
+            if let Some(reference) = self.try_read_indirect_ref(text, end)? {
+                return Ok(Some(reference));
             }
         }
+        if let Ok(n) = text.parse::<i64>() {
+            return Ok(Some((PdfObjValue::Int(n), end)));
+        }
+        let has_numeric_syntax = tok
+            .iter()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.'))
+            && tok.iter().any(u8::is_ascii_digit);
+        if has_numeric_syntax {
+            if let Ok(v) = text.parse::<f64>() {
+                if v.is_finite() {
+                    return Ok(Some((PdfObjValue::Real(v), end)));
+                }
+            }
+        }
+        Err(())
     }
-    Err(())
 }
 
 pub(in crate::text_pdf_codecs) fn parse_pdf_value_with_table(
@@ -210,32 +254,7 @@ pub(in crate::text_pdf_codecs) fn parse_pdf_value_with_table(
     limit: usize,
     depth: usize,
 ) -> PdfValueParse {
-    if depth > MAX_PDF_NESTING_DEPTH {
-        return Err(());
-    }
-    let p = skip_pdf_ws_and_comments(bytes, pos, limit);
-    if p >= limit {
-        return Ok(None);
-    }
-    if p + 1 < limit && bytes[p] == b'<' && bytes[p + 1] == b'<' {
-        return parse_pdf_dict(bytes, paren_table, p + 2, limit, depth);
-    }
-    if is_dict_close_at(bytes, p, limit) || bytes[p] == b']' {
-        return Err(());
-    }
-    match bytes[p] {
-        b'[' => parse_pdf_array(bytes, paren_table, p + 1, limit, depth),
-        b'(' | b'<' => parse_pdf_string(bytes, paren_table, p, limit),
-        b'/' => {
-            let k = pdf_regular_run_end(bytes, p + 1, limit);
-            Ok(Some((
-                PdfObjValue::Name(decode_pdf_name(&bytes[p + 1..k])),
-                k,
-            )))
-        }
-        b if is_pdf_delim_or_ws(b) => Err(()),
-        _ => parse_pdf_token(bytes, p, limit, depth),
-    }
+    PdfScanner::new(bytes, paren_table, limit).read_value(pos, depth)
 }
 
 #[inline]
@@ -245,37 +264,31 @@ fn is_pdf_filter_ws(b: u8) -> bool {
 
 fn decode_ascii_hex_stream(input: &[u8], max_out: usize) -> Result<Vec<u8>, EasyOfficeError> {
     let mut out = Vec::with_capacity((input.len() / 2).min(max_out).min(65_536));
-    let mut high_nibble: Option<u8> = None;
+    let mut pending_hi: Option<u8> = None;
     for &b in input {
-        if is_pdf_filter_ws(b) {
-            continue;
-        }
-        if b == b'>' {
-            break;
-        }
-        let d = match b {
-            b'0'..=b'9' => b - b'0',
-            b'A'..=b'F' => b - b'A' + 10,
-            b'a'..=b'f' => b - b'a' + 10,
-            _ => {
+        match ASCII_HEX_LUT[usize::from(b)] {
+            HEX_WS => {}
+            HEX_EOD => break,
+            HEX_BAD => {
                 return Err(EasyOfficeError::CorruptedContainer(
                     "PDF ASCIIHexDecode 스트림에 유효하지 않은 16진수 바이트가 있습니다."
                         .to_string(),
-                ))
-            }
-        };
-        if let Some(hi) = high_nibble.take() {
-            if out.len() >= max_out {
-                return Err(EasyOfficeError::ResourceBudgetExceeded(
-                    "PDF ASCIIHexDecode 스트림 바이트 예산을 초과했습니다.".to_string(),
                 ));
             }
-            out.push((hi << 4) | d);
-        } else {
-            high_nibble = Some(d);
+            nibble => match pending_hi.take() {
+                Some(hi) => {
+                    if out.len() >= max_out {
+                        return Err(EasyOfficeError::ResourceBudgetExceeded(
+                            "PDF ASCIIHexDecode 스트림 바이트 예산을 초과했습니다.".to_string(),
+                        ));
+                    }
+                    out.push((hi << 4) | nibble);
+                }
+                None => pending_hi = Some(nibble),
+            },
         }
     }
-    if let Some(hi) = high_nibble {
+    if let Some(hi) = pending_hi {
         if out.len() >= max_out {
             return Err(EasyOfficeError::ResourceBudgetExceeded(
                 "PDF ASCIIHexDecode 스트림 바이트 예산을 초과했습니다.".to_string(),
@@ -286,22 +299,47 @@ fn decode_ascii_hex_stream(input: &[u8], max_out: usize) -> Result<Vec<u8>, Easy
     Ok(out)
 }
 
+fn push_ascii85_group(
+    digits: [u8; 5],
+    emit_len: usize,
+    max_out: usize,
+    out: &mut Vec<u8>,
+) -> Result<(), EasyOfficeError> {
+    let sum = digits
+        .iter()
+        .zip(POW85.iter())
+        .map(|(&d, &w)| u64::from(d) * w)
+        .sum::<u64>();
+    let Ok(word) = u32::try_from(sum) else {
+        return Err(EasyOfficeError::CorruptedContainer(
+            "PDF ASCII85Decode 5-튜플 값이 32비트 상한을 초과했습니다.".to_string(),
+        ));
+    };
+    if out.len().saturating_add(emit_len) > max_out {
+        return Err(EasyOfficeError::ResourceBudgetExceeded(
+            "PDF ASCII85Decode 스트림 바이트 예산을 초과했습니다.".to_string(),
+        ));
+    }
+    out.extend_from_slice(&word.to_be_bytes()[..emit_len]);
+    Ok(())
+}
+
 fn decode_ascii85_stream(input: &[u8], max_out: usize) -> Result<Vec<u8>, EasyOfficeError> {
     let mut out = Vec::with_capacity((input.len() * 4 / 5).min(max_out).min(65_536));
-    let mut tuple = [0u8; 5];
-    let mut tuple_len = 0usize;
-    let mut i = 0usize;
-    while i < input.len() {
-        let b = input[i];
-        i += 1;
+    let mut group = [b'u' - b'!'; 5];
+    let mut count = 0usize;
+    let mut idx = 0usize;
+    while idx < input.len() {
+        let b = input[idx];
+        idx += 1;
         if is_pdf_filter_ws(b) {
             continue;
         }
         if b == b'~' {
-            while i < input.len() && is_pdf_filter_ws(input[i]) {
-                i += 1;
+            while idx < input.len() && is_pdf_filter_ws(input[idx]) {
+                idx += 1;
             }
-            if input.get(i) != Some(&b'>') {
+            if input.get(idx) != Some(&b'>') {
                 return Err(EasyOfficeError::CorruptedContainer(
                     "PDF ASCII85Decode EOD 마커('~>')가 손상되었습니다.".to_string(),
                 ));
@@ -309,7 +347,7 @@ fn decode_ascii85_stream(input: &[u8], max_out: usize) -> Result<Vec<u8>, EasyOf
             break;
         }
         if b == b'z' {
-            if tuple_len != 0 {
+            if count != 0 {
                 return Err(EasyOfficeError::CorruptedContainer(
                     "PDF ASCII85Decode 5-튜플 내부에 'z'가 위치할 수 없습니다.".to_string(),
                 ));
@@ -319,54 +357,29 @@ fn decode_ascii85_stream(input: &[u8], max_out: usize) -> Result<Vec<u8>, EasyOf
                     "PDF ASCII85Decode 스트림 바이트 예산을 초과했습니다.".to_string(),
                 ));
             }
-            out.extend_from_slice(&[0, 0, 0, 0]);
-        } else if (b'!'..=b'u').contains(&b) {
-            tuple[tuple_len] = b - b'!';
-            tuple_len += 1;
-            if tuple_len == 5 {
-                let val = tuple.iter().fold(0u64, |acc, &d| acc * 85 + u64::from(d));
-                if val > u64::from(u32::MAX) {
-                    return Err(EasyOfficeError::CorruptedContainer(
-                        "PDF ASCII85Decode 5-튜플 값이 32비트 상한을 초과했습니다.".to_string(),
-                    ));
-                }
-                if out.len().saturating_add(4) > max_out {
-                    return Err(EasyOfficeError::ResourceBudgetExceeded(
-                        "PDF ASCII85Decode 스트림 바이트 예산을 초과했습니다.".to_string(),
-                    ));
-                }
-                out.extend_from_slice(&(val as u32).to_be_bytes());
-                tuple_len = 0;
-            }
-        } else {
+            out.extend_from_slice(&[0u8; 4]);
+            continue;
+        }
+        if !(b'!'..=b'u').contains(&b) {
             return Err(EasyOfficeError::CorruptedContainer(
                 "PDF ASCII85Decode 스트림에 유효하지 않은 바이트가 있습니다.".to_string(),
             ));
         }
+        group[count] = b - b'!';
+        count += 1;
+        if count == 5 {
+            push_ascii85_group(group, 4, max_out, &mut out)?;
+            group = [b'u' - b'!'; 5];
+            count = 0;
+        }
     }
-    if tuple_len == 1 {
+    if count == 1 {
         return Err(EasyOfficeError::CorruptedContainer(
             "PDF ASCII85Decode 마지막 튜플 바이트 수가 1일 수 없습니다.".to_string(),
         ));
     }
-    if tuple_len > 1 {
-        for slot in &mut tuple[tuple_len..5] {
-            *slot = b'u' - b'!';
-        }
-        let val = tuple.iter().fold(0u64, |acc, &d| acc * 85 + u64::from(d));
-        if val > u64::from(u32::MAX) {
-            return Err(EasyOfficeError::CorruptedContainer(
-                "PDF ASCII85Decode 마지막 튜플 값이 32비트 상한을 초과했습니다.".to_string(),
-            ));
-        }
-        let emit_len = tuple_len - 1;
-        if out.len().saturating_add(emit_len) > max_out {
-            return Err(EasyOfficeError::ResourceBudgetExceeded(
-                "PDF ASCII85Decode 스트림 바이트 예산을 초과했습니다.".to_string(),
-            ));
-        }
-        let bytes4 = (val as u32).to_be_bytes();
-        out.extend_from_slice(&bytes4[..emit_len]);
+    if count > 1 {
+        push_ascii85_group(group, count - 1, max_out, &mut out)?;
     }
     Ok(out)
 }

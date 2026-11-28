@@ -7,8 +7,8 @@ import { openDemoWorkbook } from "./test-support/demo-fixtures.mjs";
 import { loadUiModule } from "./test-support/load-ui-module.mjs";
 
 // The edit box of a cell grows with its text (PD-280): right over the cells beside it, down once the view's edge is
-// reached, down for a wrapped cell, and it goes back to the cell when the edit ends. The cases of the pure rule follow the
-// reference's own sizing (`cell-editor-resize.service.ts`, `editor.js`).
+// reached, down for a wrapped cell, and it goes back to the cell when the edit ends. The cases of the pure rule follow
+// `cell-editor-resize.service.ts` sizing bounds.
 
 const env = {};
 loadUiModule(fileURLToPath(new URL("../crates/easyoffice-app/ui/sheet-edit-box.js", import.meta.url)), env);
@@ -26,7 +26,7 @@ test("text longer than the cell widens the box to the text and a gap, up to the 
   assert.deepEqual(fitEditBox({ ...base, naturalW: 595 - BORDER * 2 - GAP }), { grow: true, wrap: false, w: 595 - BORDER * 2, h: 24 });
 });
 
-test("text past the room to the right wraps and the box grows down by the lines (x-spreadsheet resetTextareaSize)", () => {
+test("text past the room to the right wraps and the box grows down by the lines", () => {
   const box = fitEditBox({ ...base, naturalW: 1500, heightAt: (w) => Math.ceil(1500 / (w - 12)) * 23 + 1 });
   assert.equal(box.grow && box.wrap, true);
   assert.equal(box.w, 600 - BORDER * 2);
