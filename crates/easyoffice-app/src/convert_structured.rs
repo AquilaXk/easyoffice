@@ -271,8 +271,13 @@ pub(crate) fn parse_structured_content(
             Some(v) => crate::sheet_default_font_json::parse_default_font(v)?,
             None => None,
         };
-        let (sheets, mut stylings) =
-            parse_sheets(as_array(v, "sheets")?, &mut budget, default_font.as_ref())?;
+        let cell_styles = crate::sheet_cell_styles_json::parse_cell_styles(entries)?;
+        let (sheets, mut stylings) = parse_sheets(
+            as_array(v, "sheets")?,
+            &mut budget,
+            default_font.as_ref(),
+            &cell_styles,
+        )?;
         if let (Some(names), Some(first)) = (field(entries, "names"), stylings.first_mut()) {
             first.defined_names = crate::sheet_names_json::parse_names_for_save(names)?;
         }
@@ -856,6 +861,7 @@ fn parse_sheets(
     items: &[StrictJsonValue],
     budget: &mut Budget,
     default_font: Option<&DefaultFont>,
+    cell_styles: &std::sync::Arc<Vec<easyoffice_formats::NamedCellStyle>>,
 ) -> Result<ParsedSheets, EasyOfficeError> {
     if items.len() > MAX_SHEETS {
         return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
@@ -881,6 +887,7 @@ fn parse_sheets(
         let mut cells: BTreeMap<(u32, u32), String> = BTreeMap::new();
         let mut styling = SheetStyling {
             default_font: default_font.cloned(),
+            cell_styles: std::sync::Arc::clone(cell_styles),
             ..SheetStyling::default()
         };
         let (num_fmts, num_fmt_ids) = match field(obj, "numFmts") {
@@ -901,11 +908,12 @@ fn parse_sheets(
                     .map_err(|_| invalid(format!("구조화 저장: 잘못된 셀 주소 '{a1}'")))?;
                 let key = (coord.row(), coord.col());
                 if let Some(style_v) = field(cell, "style") {
-                    let style = parse_cell_style(
-                        as_object(style_v, "style")?,
-                        &num_fmt_ids,
-                        &font_ids,
-                        &mut font_table,
+                    let style_obj = as_object(style_v, "style")?;
+                    let mut style =
+                        parse_cell_style(style_obj, &num_fmt_ids, &font_ids, &mut font_table)?;
+                    style.cell_style = crate::sheet_cell_styles_json::parse_cell_style_ref(
+                        style_obj,
+                        cell_styles.len(),
                     )?;
                     if !style.is_plain() {
                         styling.cells.insert(key, style);

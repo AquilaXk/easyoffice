@@ -150,7 +150,7 @@
         sheetDataStore[getActiveSheetName()] = sheetController.snapshotDomSheetCells();
         sheetController.captureView();
         const keys = host.__EASYOFFICE_SHEET_TAB_STRIP__.reconcile(Object.keys(sheetDataStore));
-        return { sheets: savePayload.buildSheetsPayload(keys, sheetDataStore, sheetController.getColumnWidths(), sheetController.getSheetRules(), host.__EASYOFFICE_SHEET_LAYOUT__.getAll()), names: host.__EASYOFFICE_SHEET_NAMES__.getAll(), ...workbookProtectField() };
+        return { sheets: savePayload.buildSheetsPayload(keys, sheetDataStore, sheetController.getColumnWidths(), sheetController.getSheetRules(), host.__EASYOFFICE_SHEET_LAYOUT__.getAll()), names: host.__EASYOFFICE_SHEET_NAMES__.getAll(), ...host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__?.payloadField(), ...workbookProtectField() };
       }
       if (scope === "SLIDE") {
         if (getActiveModule() === "SLIDE" && typeof syncActiveSlideDomStylesToDeck === "function") {

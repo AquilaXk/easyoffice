@@ -186,6 +186,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "sheet-adv-filter.js",
     "sheet-calc-options.js",
     "sheet-cell-edit.js",
+    "sheet-cell-style-list.js",
     "sheet-cell-styles.js",
     "sheet-cell-write.js",
     "sheet-cf-bar-ui.js",

@@ -82,9 +82,11 @@
   const MIN_SIZE_PT = 1;
   const MAX_SIZE_PT = 409;
 
-  function styleToPayload(style, internNf, internFn) {
+  function styleToPayload(style, internNf, internFn, internCs) {
     if (!style) return null;
     const out = {};
+    const cs = style.cellStyle && internCs ? internCs(style.cellStyle) : 0;
+    if (cs > 0) out.cs = cs;
     if (style.numFmt && internNf) {
       const nf = internNf(style.numFmt);
       if (nf > 0) out.nf = nf;
@@ -150,6 +152,8 @@
     if (fill) style.fill = fill;
     const fontColor = look.normalizeColor(payload.fc);
     if (fontColor) style.fontColor = fontColor;
+    const named = Number.isInteger(payload.cs) ? host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__?.nameAt(payload.cs) : "";
+    if (named) style.cellStyle = named;
     return Object.values(style).some(Boolean) ? internStyle(style) : null;
   }
 
@@ -165,7 +169,7 @@
 
   function internStyle(style) {
     look.noteRowFit(style);
-    const key = `${style.fontWeight}|${style.fontStyle}|${style.textDecoration}|${style.fontSize}|${style.fontFamily || ""}|${style.numFmt || ""}|${look.lookKey(style)}`;
+    const key = `${style.fontWeight}|${style.fontStyle}|${style.textDecoration}|${style.fontSize}|${style.fontFamily || ""}|${style.numFmt || ""}|${style.cellStyle || ""}|${look.lookKey(style)}`;
     let shared = internedStyles.get(key);
     if (!shared) {
       shared = Object.freeze(style);

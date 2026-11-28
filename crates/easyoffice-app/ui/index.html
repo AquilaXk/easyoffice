@@ -3051,7 +3051,30 @@
           <p id="sheet-cellstyle-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
+          <button id="btn-sheet-cellstyle-new" type="button" class="dialog-btn">새 셀 스타일…</button>
+          <button id="btn-sheet-cellstyle-edit" type="button" class="dialog-btn">수정…</button>
+          <button id="btn-sheet-cellstyle-delete" type="button" class="dialog-btn">삭제</button>
           <button id="btn-sheet-cellstyle-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-newcellstyle-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-newcellstyle-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-newcellstyle-title">스타일</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-newcellstyle-name">스타일 이름</label><input id="sheet-newcellstyle-name" type="text" class="dialog-text-input" maxlength="255" autocomplete="off" spellcheck="false" /><button id="btn-sheet-newcellstyle-format" type="button" class="dialog-btn">서식…</button></div>
+          <fieldset class="dialog-group">
+            <legend class="dialog-label">스타일 포함(예제별)</legend>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-newcellstyle-part-number" type="checkbox" checked /> 표시 형식</label><label class="dialog-checkbox"><input id="sheet-newcellstyle-part-alignment" type="checkbox" checked /> 맞춤</label></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-newcellstyle-part-font" type="checkbox" checked /> 글꼴</label><label class="dialog-checkbox"><input id="sheet-newcellstyle-part-border" type="checkbox" checked /> 테두리</label></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-newcellstyle-part-fill" type="checkbox" checked /> 채우기</label><label class="dialog-checkbox"><input id="sheet-newcellstyle-part-protection" type="checkbox" checked /> 보호</label></div>
+          </fieldset>
+          <p id="sheet-newcellstyle-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-newcellstyle-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -4460,6 +4483,7 @@
     <script src="./sheet-format-painter.js"></script>
     <script src="./sheet-adv-filter.js"></script>
     <script src="./sheet-goal-seek.js"></script>
+    <script src="./sheet-cell-style-list.js"></script>
     <script src="./sheet-cell-styles.js"></script>
     <script src="./sheet-structure.js"></script>
     <script src="./sheet-cell-write.js"></script>

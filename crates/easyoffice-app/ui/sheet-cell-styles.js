@@ -5,13 +5,14 @@
 // RGB of the Office theme that those indexes give (text 2 `44546A`, accents `4472C4 ED7D31 A5A5A5 FFC000 5B9BD5 70AD47`, the tint
 // as the standard's `tint` rule: the color moves toward white by that fraction), the font size is left to the workbook's default
 // font unless the style sets it (title, headings), the border kind `medium` is the sheet's `thick`, and the Korean names are the
-// program's. See THIRD_PARTY_NOTICES.md (PD-400).
+// program's. See THIRD_PARTY_NOTICES.md (PD-400). The named styles a workbook keeps (PD-404) follow `openpyxl/styles/named_styles.py`
+// 31-70 and 191-282, in `sheet-cell-style-list.js`.
 (function (host) {
   "use strict";
 
-  // 서식 > 셀 스타일 of the sheet window (PD-400): the official default list of cell styles, applied to the selection as the cell format
-  // they stand for (number format, font, fill, borders: the parts a style has replace those of the cell, the others stay). A style
-  // is not kept by name in the file: the XLSX writer writes the formats of the cells (see PD-400: 새 셀 스타일 and `cellStyles` are open).
+  // 서식 > 셀 스타일 of the sheet window (PD-400, PD-404): the official default list of cell styles and the workbook's own, applied to the
+  // selection as the cell format they stand for (number format, font, fill, borders: the parts a style has replace those of the cell, the
+  // others stay) and kept by name: the cell remembers its style, and a workbook lists the styles it uses (`cellStyles` of the file).
   const ACCENTS = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47"];
   const mix = (rgb, tint) => {
     const part = (i) => Math.round(parseInt(rgb.slice(i, i + 2), 16) + (255 - parseInt(rgb.slice(i, i + 2), 16)) * tint);
@@ -68,9 +69,11 @@
     { title: "주제 셀 스타일", styles: THEMED },
     { title: "숫자 서식", styles: NUMBERS },
   ]);
+  const CUSTOM_TITLE = "사용자 지정";
   const BY_NAME = new Map(GROUPS.flatMap((group) => group.styles).map((style) => [style.name, style]));
   const PT_PER_PX = 0.75;
   const MAX_CELLS = 500000;
+  const DEFAULT_NAME = "스타일 ";
 
   // The style keys of a cell style: what `format.editStyles` writes over a cell (`null` clears the key).
   function keysOf(style) {
@@ -94,30 +97,52 @@
     if (style.italic) row.style.fontStyle = "italic";
   }
 
+  const CLEARED = ["fontWeight", "fontStyle", "textDecoration", "fontSize", "numFmt", "fill", "fontColor", "border", "cellStyle"];
+  const PART_BOXES = ["number", "alignment", "font", "border", "fill", "protection"];
+
   function createSheetCellStyles(deps) {
-    const { document, kit, say, format, gridUtils, getActiveSheetName } = deps;
+    const { document, kit, say, format, gridUtils, getActiveSheetName, sheetDataStore, getSelection } = deps;
+    const styles = host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__;
     const $ = (id) => document.getElementById(id);
     let bound = false;
     let chosen = null;
+    // The style being made or changed in the 스타일 dialog: its name, its format as an editor style object and the groups it carries.
+    let draft = null;
+
+    const isBuiltinName = (name) => BY_NAME.has(name);
+    // The custom styles of the workbook: the entries of the list that are not the gallery's own.
+    const customEntries = () => styles.names().filter((name) => !isBuiltinName(name)).map((name) => styles.get(name));
 
     function render() {
       const list = $("sheet-cellstyle-list");
       list.replaceChildren();
-      for (const group of GROUPS) {
-        const heading = document.createElement("li");
-        heading.className = "dialog-label";
-        heading.setAttribute("role", "presentation");
-        heading.textContent = group.title;
-        list.appendChild(heading);
-        for (const style of group.styles) {
-          const row = document.createElement("li");
-          row.setAttribute("role", "option");
-          row.dataset.cellStyle = style.name;
-          row.setAttribute("aria-selected", "false");
-          row.textContent = style.name;
-          preview(row, style);
-          list.appendChild(row);
+      const heading = (title) => {
+        const li = document.createElement("li");
+        li.className = "dialog-label";
+        li.setAttribute("role", "presentation");
+        li.textContent = title;
+        list.appendChild(li);
+      };
+      const row = (name, look) => {
+        const li = document.createElement("li");
+        li.setAttribute("role", "option");
+        li.dataset.cellStyle = name;
+        li.setAttribute("aria-selected", "false");
+        li.textContent = name;
+        preview(li, look);
+        list.appendChild(li);
+      };
+      const custom = customEntries();
+      if (custom.length > 0) {
+        heading(CUSTOM_TITLE);
+        for (const entry of custom) {
+          const st = styles.fromWire(entry.style);
+          row(entry.name, { color: st.fontColor, fill: st.fill, bold: st.fontWeight === "600", italic: st.fontStyle === "italic" });
         }
+      }
+      for (const group of GROUPS) {
+        heading(group.title);
+        for (const style of group.styles) row(style.name, style);
       }
     }
 
@@ -137,6 +162,62 @@
       return true;
     }
 
+    // The editor style object of the cell the selection starts at (a blank one when the cell has none).
+    function activeCellStyle() {
+      const sel = getSelection();
+      const entry = sheetDataStore?.[getActiveSheetName()]?.[gridUtils.refOf(sel.ar, sel.ac)];
+      const { cellStyle: _name, ...style } = entry?.style || {};
+      return style;
+    }
+
+    // What the dialog keeps of a style: the editor style object limited to the groups it carries.
+    function limitToParts(style, parts) {
+      const kept = {};
+      for (const [part, bit] of Object.entries(styles.PARTS)) {
+        if ((parts & bit) !== 0) for (const key of styles.PART_KEYS[part]) if (style[key]) kept[key] = style[key];
+      }
+      return kept;
+    }
+
+    // 새 셀 스타일 and 수정 (the 스타일 dialog): the name, 서식… (the 셀 서식 dialog, whose format the style then takes from the cell it formats)
+    // and the groups the style carries.
+    function openEditor(entry) {
+      const used = new Set(styles.names().concat([...BY_NAME.keys()]).map((n) => n.toLowerCase()));
+      let name = entry?.name;
+      for (let n = 1; !name; n += 1) if (!used.has((DEFAULT_NAME + n).toLowerCase())) name = DEFAULT_NAME + n;
+      draft = { editing: entry ? entry.name : "", builtin: entry?.builtin, style: entry ? styles.fromWire(entry.style) : activeCellStyle() };
+      kit.setVal("sheet-newcellstyle-name", name);
+      const parts = entry ? entry.parts : styles.ALL_PARTS;
+      PART_BOXES.forEach((part) => kit.setChecked("sheet-newcellstyle-part-" + part, (parts & styles.PARTS[part]) !== 0));
+      kit.note("sheet-newcellstyle-status", "");
+      kit.openDialog("sheet-newcellstyle-dialog");
+      $("sheet-newcellstyle-name")?.focus?.();
+    }
+
+    function readParts() {
+      return PART_BOXES.reduce((bits, part) => (kit.checked("sheet-newcellstyle-part-" + part) ? bits | styles.PARTS[part] : bits), 0);
+    }
+
+    // 확인 of the 스타일 dialog: the style is defined (or changed) and applied to the selection; a name that is taken refuses it.
+    async function applyEditor() {
+      const name = kit.val("sheet-newcellstyle-name");
+      const same = (n) => n.toLowerCase() === name.toLowerCase();
+      if (!styles.cleanName(name)) return kit.note("sheet-newcellstyle-status", "스타일 이름이 올바르지 않습니다. 앞뒤 공백과 특수 문자는 쓸 수 없습니다.");
+      const renaming = !draft.editing || !same(draft.editing);
+      if (renaming && (styles.names().some(same) || [...BY_NAME.keys()].some(same))) return kit.note("sheet-newcellstyle-status", "같은 이름의 스타일이 이미 있습니다.");
+      const parts = readParts();
+      const style = limitToParts(draft.style, parts);
+      const made = styles.define({ name, builtin: draft.editing && !renaming ? draft.builtin : undefined, parts, style: styles.toWire(style) });
+      if (!made.ok) return kit.note("sheet-newcellstyle-status", made.error);
+      const old = draft.editing;
+      if (old && renaming) styles.remove(old);
+      kit.closeDialog("sheet-newcellstyle-dialog");
+      kit.closeDialog("sheet-cellstyle-dialog");
+      draft = null;
+      // A changed style is written again over the cells of this sheet that are made from it; a new one over the selection.
+      return apply(name, old ? { restyle: old } : {});
+    }
+
     function bind() {
       $("sheet-cellstyle-list").addEventListener("click", (ev) => {
         const row = ev.target?.closest?.("[data-cell-style]");
@@ -147,35 +228,90 @@
         if (row) void apply(row.dataset.cellStyle);
       });
       $("btn-sheet-cellstyle-ok").addEventListener("click", () => void apply(chosen));
+      $("btn-sheet-cellstyle-new").addEventListener("click", () => openEditor(null));
+      $("btn-sheet-cellstyle-edit").addEventListener("click", () => {
+        const entry = chosen && styles.get(chosen);
+        if (entry) openEditor(entry);
+        else kit.note("sheet-cellstyle-status", chosen ? "수정은 사용 중인 스타일만 할 수 있습니다. 먼저 적용하세요" : "수정할 스타일을 고르세요");
+      });
+      $("btn-sheet-cellstyle-delete").addEventListener("click", () => void remove(chosen));
+      $("btn-sheet-newcellstyle-ok").addEventListener("click", () => void applyEditor());
+      // 서식…: the 셀 서식 dialog formats the selected cell; the style takes that cell's format when the dialog closes.
+      $("btn-sheet-newcellstyle-format").addEventListener("click", () => {
+        const dialog = $("sheet-numfmt-dialog");
+        dialog?.addEventListener("close", () => { if (draft) draft.style = activeCellStyle(); }, { once: true });
+        document.querySelector('[data-sheet-numfmt="dialog"]')?.click();
+      });
       return true;
     }
 
-    // One undo step over the selection: the parts of the style replace those of each cell; 표준 takes the format off.
-    async function apply(name) {
+    // 삭제: the style leaves the list and the cells of this sheet keep their format without the name; the standard styles stay.
+    async function remove(name) {
+      if (!name || !styles.get(name)) return kit.note("sheet-cellstyle-status", name ? "삭제할 수 있는 스타일은 사용자 지정 스타일입니다" : "삭제할 스타일을 고르세요");
+      styles.remove(name);
+      await format.editStyles("셀 스타일 삭제", (ctx) => {
+        let cells = 0;
+        for (const ref of Object.keys(ctx.map)) {
+          if (ctx.map[ref]?.style?.cellStyle !== name) continue;
+          ctx.patch(ref, (st) => { st.cellStyle = ""; });
+          cells += 1;
+        }
+        return cells;
+      });
+      render();
+      choose(null);
+      say("셀 스타일 삭제: " + name);
+      return true;
+    }
+
+    // The keys a style writes over a cell and the entry the workbook keeps for it: a custom style's are its groups, a gallery style's
+    // are the parts it has (which the workbook lists, with its `builtinId`, from the first time it is used).
+    function plan(name) {
+      const entry = styles.get(name);
+      if (entry) return { keys: styles.keysOf(entry) };
       const style = BY_NAME.get(name);
-      if (!style) {
+      if (!style) return null;
+      if (style === NORMAL) return { keys: null };
+      const keys = keysOf(style);
+      return { keys: styles.keysOf({ parts: styles.partsOfKeys(keys), style: styles.toWire(keys) }), define: { name, builtin: style.id, parts: styles.partsOfKeys(keys), style: styles.toWire(keys) } };
+    }
+
+    // One undo step over the selection: the parts of the style replace those of each cell; 표준 takes the format off.
+    async function apply(name, options = {}) {
+      const todo = name ? plan(name) : null;
+      if (!todo) {
         kit.note("sheet-cellstyle-status", "적용할 스타일을 고르세요");
         return false;
       }
-      const keys = keysOf(style);
+      if (todo.define && !styles.define(todo.define).ok) {
+        kit.note("sheet-cellstyle-status", "셀 스타일을 더 늘릴 수 없습니다");
+        return false;
+      }
+      const { keys } = todo;
       kit.closeDialog("sheet-cellstyle-dialog");
       const done = await format.editStyles("셀 스타일", (ctx) => {
         let cells = 0;
+        const target = (st) => {
+          if (keys === null) {
+            for (const key of CLEARED) if (key in st) st[key] = key === "border" ? null : "";
+            return;
+          }
+          for (const [key, value] of Object.entries(keys)) st[key] = value;
+          st.cellStyle = name;
+        };
+        if (options.restyle) {
+          for (const ref of Object.keys(ctx.map)) {
+            if (ctx.map[ref]?.style?.cellStyle !== options.restyle) continue;
+            ctx.patch(ref, target);
+            cells += 1;
+          }
+          return cells;
+        }
         for (const rg of ctx.ranges || [ctx.rg]) cells += (rg.r2 - rg.r1 + 1) * (rg.c2 - rg.c1 + 1);
         if (cells > MAX_CELLS) return "선택 범위가 너무 큼";
         for (const rg of ctx.ranges || [ctx.rg]) {
           for (let r = rg.r1; r <= rg.r2; r += 1) {
-            for (let c = rg.c1; c <= rg.c2; c += 1) {
-              ctx.patch(gridUtils.refOf(r, c), (st) => {
-                if (keys === null) {
-                  for (const key of ["fontWeight", "fontStyle", "textDecoration", "fontSize", "numFmt", "fill", "fontColor", "border"]) {
-                    if (key in st) st[key] = key === "border" ? null : "";
-                  }
-                  return;
-                }
-                for (const [key, value] of Object.entries(keys)) st[key] = value;
-              });
-            }
+            for (let c = rg.c1; c <= rg.c2; c += 1) ctx.patch(gridUtils.refOf(r, c), target);
           }
         }
         return cells;
@@ -184,7 +320,7 @@
       return Boolean(done);
     }
 
-    return { open, apply, actions: { "cell-styles": () => Promise.resolve(open()) } };
+    return { open, apply, openEditor, applyEditor, remove, actions: { "cell-styles": () => Promise.resolve(open()) } };
   }
 
   host.__EASYOFFICE_SHEET_CELL_STYLES__ = Object.freeze({ GROUPS, BY_NAME, keysOf, mix });

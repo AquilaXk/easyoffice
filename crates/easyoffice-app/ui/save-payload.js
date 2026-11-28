@@ -860,7 +860,7 @@
       for (const ref of Object.keys(store)) {
         const entry = store[ref];
         const raw = String(entry?.formula || entry?.value || "");
-        const style = codec ? codec.styleToPayload(entry?.style, numFmts.intern, fonts.intern) : null;
+        const style = codec ? codec.styleToPayload(entry?.style, numFmts.intern, fonts.intern, host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__?.refOf) : null;
         if (!raw && !style) continue;
         const t = entry?.formula ? undefined : cellTypeApi?.wireTag(raw, entry?.t);
         const cell = { ref, raw };

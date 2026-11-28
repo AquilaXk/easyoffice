@@ -683,6 +683,7 @@
         };
       } else if (mod === "SHEET") {
         const sheets = Array.isArray(res.sheets) && res.sheets.length > 0 ? res.sheets : [{ name: "Sheet1", cells: [] }];
+        host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__?.hydrate(res);
         const { store, rowCounts, columnWidths, rulesBySheet, layoutBySheet, viewBySheet } = buildSheetStore(sheets);
         host.__EASYOFFICE_SHEET_VIEW_STATE__.replaceAll(viewBySheet);
         host.__EASYOFFICE_SHEET_LAYOUT__.replaceAll(layoutBySheet);
