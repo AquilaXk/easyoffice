@@ -87,6 +87,9 @@
     // A picture padded by its file (a negative `a:srcRect` side) keeps that rect as it is unless it is cut in the editor.
     const pad = kind === "image" && !crop ? normalizeSrcPad(raw.srcPad) : null;
     if (pad) out.srcPad = pad;
+    // The clip a picture plays (PD-404): its id in the media registry of `slide-media.js`.
+    const clip = kind === "image" ? host.__EASYOFFICE_SLIDE_MEDIA__?.clipOf(raw.mediaId) : null;
+    if (clip) { out.mediaId = clip.id; out.mediaKind = clip.kind; }
     if (kind !== "image") {
       const para = normalizePara(raw.para);
       if (para) out.para = para;
@@ -106,7 +109,7 @@
     return [...face].length > 0 ? [...face].slice(0, MAX_FACE_CHARS).join("") : "";
   }
 
-  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad"];
+  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value

@@ -307,6 +307,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "slide-fx.js",
     "slide-group.js",
     "slide-guides.js",
+    "slide-media.js",
     "slide-overview.js",
     "slide-page.js",
     "slide-painter.js",

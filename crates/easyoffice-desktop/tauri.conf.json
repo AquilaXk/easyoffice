@@ -14,6 +14,7 @@
         "default-src": "'self'",
         "script-src": "'self' 'wasm-unsafe-eval'",
         "img-src": "'self' data: blob:",
+        "media-src": "'self' blob:",
         "frame-src": "'self'",
         "connect-src": "'self' ipc: http://ipc.localhost",
         "base-uri": "'none'",

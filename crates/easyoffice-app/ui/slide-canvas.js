@@ -476,6 +476,7 @@
       }
     }
     fx.applyDom(document, card, el, stage, interactive);
+    host.__EASYOFFICE_SLIDE_MEDIA__?.decorate(document, card, el, options);
     return card;
   }
 

@@ -400,6 +400,7 @@ test("editor frame: the window capability is local-only, global Tauri stays off 
   assert.equal(conf.app.withGlobalTauri, false);
   assert.equal(conf.app.security.csp["frame-src"], "'self'");
   assert.equal(conf.app.security.csp["img-src"], "'self' data: blob:");
+  assert.equal(conf.app.security.csp["media-src"], "'self' blob:");
   assert.equal(conf.app.security.csp["base-uri"], "'none'");
   assert.equal(conf.app.security.csp["object-src"], "'none'");
   const mainCsp = readRel("crates/easyoffice-app/src/http_server.rs").match(/MAIN_CSP:\s*&str\s*=\s*"([^"]+)"/)[1];

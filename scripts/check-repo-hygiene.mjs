@@ -649,6 +649,8 @@ const DESKTOP_SHELL_CSP = {
   "default-src": "'self'",
   "script-src": "'self' 'wasm-unsafe-eval'",
   "img-src": "'self' data: blob:",
+  // PD-404: a slide's audio and video play from `blob:` URLs of the bytes the page holds.
+  "media-src": "'self' blob:",
   "frame-src": "'self'",
   "connect-src": "'self' ipc: http://ipc.localhost",
   // `default-src` does not cover a base URL, and a plug-in object has no use here.

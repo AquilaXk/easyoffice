@@ -1,0 +1,248 @@
+// 참조 구현 (reference implementation): scanny/python-pptx (MIT, Copyright (c) 2013 Steve Canny; see `THIRD_PARTY_NOTICES.md`),
+// commit 278b47b1 `src/pptx/shapes/shapetree.py` 870-990 (`_MoviePicElementCreator`): a movie is a picture of its poster frame that
+// plays a media part. The page keeps the clip bytes beside the picture; the file engine writes the markup (`pptx_media.rs`). Header
+// checks mirror `rich_slide_media.rs` (ISO base media `ftyp`, ID3 or an MPEG frame, RIFF/WAVE) and its limits.
+
+(function (host) {
+  "use strict";
+
+  // 삽입 > 비디오 > 내 PC의 비디오, 삽입 > 오디오 > 내 PC의 오디오 (PD-404): a clip is a picture element (its poster frame) that
+  // plays `mediaId`, a clip of the registry below. The registry holds the file bytes once; undo snapshots only carry the id.
+  const FORMATS = Object.freeze({
+    mp4: { kind: "video", mime: "video/mp4" }, m4v: { kind: "video", mime: "video/x-m4v" }, mov: { kind: "video", mime: "video/quicktime" },
+    mp3: { kind: "audio", mime: "audio/mpeg" }, m4a: { kind: "audio", mime: "audio/mp4" }, wav: { kind: "audio", mime: "audio/wav" },
+  });
+  const MAX_CLIP_BYTES = 8 * 1024 * 1024;
+  const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+  const MIN_BYTES = 12;
+  const POSTER_MAX_PX = 640;
+  const KIND_EXTS = Object.freeze({ video: ["mp4", "m4v", "mov"], audio: ["mp3", "m4a", "wav"] });
+  const KIND_NAMES = Object.freeze({ video: "비디오", audio: "오디오" });
+  // A 1x1 picture for a page that cannot draw a poster (no canvas).
+  const BLANK_POSTER = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+  const u32 = (b, at) => ((b[at] << 24) >>> 0) + (b[at + 1] << 16) + (b[at + 2] << 8) + b[at + 3];
+  const ascii = (b, at, text) => [...text].every((c, i) => b[at + i] === c.charCodeAt(0));
+
+  function headerMatches(ext, b) {
+    if (!(b instanceof Uint8Array) || b.length < MIN_BYTES) return false;
+    const iso = u32(b, 0) >= 16 && u32(b, 0) <= b.length && ascii(b, 4, "ftyp") && b.subarray(8, 12).every((c) => c > 32 && c < 127);
+    if (ext === "mp4" || ext === "m4v" || ext === "m4a") return iso;
+    if (ext === "mov") return iso || (u32(b, 0) >= 8 && ["moov", "mdat", "wide", "free", "skip"].some((t) => ascii(b, 4, t)));
+    if (ext === "mp3") return (ascii(b, 0, "ID3") && b[3] < 0xff) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0 && ((b[1] >> 1) & 3) !== 0 && b[2] >> 4 !== 0xf && ((b[2] >> 2) & 3) !== 3);
+    return ext === "wav" && ascii(b, 0, "RIFF") && ascii(b, 8, "WAVE");
+  }
+
+  const extOf = (name) => {
+    const m = /\.([A-Za-z0-9]+)$/.exec(String(name || ""));
+    const ext = m ? m[1].toLowerCase() : "";
+    return Object.hasOwn(FORMATS, ext) ? ext : "";
+  };
+
+  // The clips of the open deck by id: `{ id, ext, kind, mime, bytes, url }`; `url` is made when a player first asks for it.
+  const clips = new Map();
+  let nextId = 1;
+
+  // The id of the registered clip, or null when the bytes are not an allowed clip (format, header, size).
+  function register(bytes, ext) {
+    if (!Object.hasOwn(FORMATS, ext) || !(bytes instanceof Uint8Array) || bytes.length > MAX_CLIP_BYTES || !headerMatches(ext, bytes)) return null;
+    const id = "m-" + nextId++;
+    clips.set(id, { id, ext, ...FORMATS[ext], bytes, url: "" });
+    return id;
+  }
+
+  function urlOf(clip) {
+    if (!clip.url) {
+      try { clip.url = host.URL.createObjectURL(new host.Blob([clip.bytes], { type: clip.mime })); } catch { clip.url = ""; }
+    }
+    return clip.url;
+  }
+
+  const clipOf = (id) => (typeof id === "string" ? clips.get(id) || null : null);
+
+  // Bytes of the distinct clips the deck's pictures play.
+  function deckBytes(deck) {
+    const ids = new Set();
+    for (const slide of deck || []) for (const el of slide.elements || []) if (el.mediaId) ids.add(el.mediaId);
+    return [...ids].reduce((sum, id) => sum + (clipOf(id)?.bytes.length || 0), 0);
+  }
+
+  // The player of a clip picture: the poster stays the picture, a video plays in its place and an audio clip gets its bar under
+  // the speaker. On a slide being edited the player takes the pointer only while its picture is selected (the first click selects
+  // and drags like any object); in the show a click on it plays and does not move the show on.
+  function decorate(document, card, el, options = {}) {
+    const clip = clipOf(el.mediaId);
+    const url = clip && !options.forPrint ? urlOf(clip) : "";
+    if (!url) return;
+    card.dataset.media = clip.kind;
+    const player = document.createElement(clip.kind === "video" ? "video" : "audio");
+    player.className = "slide-el-media slide-el-media--" + clip.kind;
+    player.controls = true;
+    player.setAttribute("preload", "metadata");
+    player.setAttribute("src", url);
+    player.setAttribute("aria-label", (el.alt || KIND_NAMES[clip.kind]) + " 재생");
+    const poster = card.querySelector(".slide-el-image");
+    if (clip.kind === "video") {
+      if (poster) player.setAttribute("poster", poster.getAttribute("src") || "");
+      if (poster?.parentNode) {
+        poster.parentNode.insertBefore(player, poster);
+        poster.remove();
+      } else card.appendChild(player);
+    } else card.appendChild(player);
+    const editing = options.interactive === true;
+    if (editing && !options.selected) player.classList.add("is-passive");
+    for (const type of editing ? ["mousedown"] : ["click", "dblclick", "mousedown"]) player.addEventListener(type, (ev) => ev.stopPropagation());
+  }
+
+  // The `media` table and `mediaRef`s of a save payload: the save call (it passes the text extractor) carries the bytes, the other
+  // callers (lint, Copilot) only the refs.
+  function wirePayload(payload, withBytes) {
+    const utils = host.__EASYOFFICE_SHEET_UTILS__;
+    const table = new Map();
+    for (const slide of payload?.slides || []) {
+      for (const wire of slide.elements || []) {
+        const clip = wire?.kind === "image" ? clipOf(wire.mediaId) : null;
+        delete wire?.mediaId;
+        delete wire?.mediaKind;
+        if (!clip) continue;
+        if (!table.has(clip.id)) table.set(clip.id, { id: "med-" + (table.size + 1), ext: clip.ext, mime: clip.mime, kind: clip.kind, clip });
+        wire.mediaRef = table.get(clip.id).id;
+      }
+    }
+    if (table.size > 0 && withBytes && utils) {
+      payload.media = [...table.values()].map((e) => ({ id: e.id, ext: e.ext, dataBase64: utils.bytesToBase64(e.clip.bytes) }));
+    }
+    return payload;
+  }
+
+  // The deck read from a file: its `media` table registered and the pictures that name a clip pointed at it.
+  function hydrate(res, slides) {
+    const utils = host.__EASYOFFICE_SHEET_UTILS__;
+    const byRef = new Map();
+    for (const e of Array.isArray(res?.media) ? res.media : []) {
+      let bytes = null;
+      try { bytes = utils?.base64ToBytes(e?.dataBase64); } catch { bytes = null; }
+      const id = bytes && typeof e?.id === "string" ? register(bytes, String(e.ext || "").toLowerCase()) : null;
+      if (id) byRef.set(e.id, id);
+    }
+    (res?.slides || []).forEach((raw, i) => {
+      for (const rawEl of Array.isArray(raw?.elements) ? raw.elements : []) {
+        const id = byRef.get(rawEl?.mediaRef);
+        const el = id ? (slides[i]?.elements || []).find((x) => x.id === String(rawEl.id).trim().slice(0, 64)) : null;
+        if (el) { el.mediaId = id; el.mediaKind = clipOf(id).kind; }
+      }
+    });
+    if (Number(res?.mediaDropped) > 0) {
+      const fb = host.document?.getElementById?.("status-command-feedback");
+      if (fb) fb.textContent = "파일 밖 링크이거나 허용되지 않는 형식의 미디어 " + Number(res.mediaDropped) + "개는 넣지 않았습니다.";
+    }
+    return slides;
+  }
+
+  // The codec's save and open entry points also carry the clips (this file loads after the codec).
+  const codec = host.__EASYOFFICE_SLIDE_CANVAS_CODEC__;
+  if (codec) {
+    const serialize = codec.serializeDeckPayload, hydrateDeck = codec.hydrateDecodedDeck;
+    codec.serializeDeckPayload = (deck, document, extractText) => wirePayload(serialize(deck, document, extractText), typeof extractText === "function");
+    codec.hydrateDecodedDeck = (res, createEmpty) => hydrate(res, hydrateDeck(res, createEmpty));
+  }
+
+  function createSlideMedia(deps, canvas) {
+    const { document } = deps;
+    const say = (msg) => {
+      const fb = document.getElementById("status-command-feedback");
+      if (fb) fb.textContent = msg;
+    };
+    const input = (kind) => document.getElementById("slide-" + kind + "-file-input");
+    const problem = (kind) => "넣지 못했습니다: " + KIND_EXTS[kind].join("·") + " 파일만 넣을 수 있습니다.";
+
+    function drawPoster(kind) {
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = 64;
+      const g = cv.getContext?.("2d");
+      if (!g) return null;
+      g.fillStyle = "#374151";
+      g.fillRect(0, 0, 64, 64);
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      if (kind === "video") { g.moveTo(24, 16); g.lineTo(46, 32); g.lineTo(24, 48); } else { g.rect(16, 24, 12, 16); g.moveTo(28, 24); g.lineTo(44, 14); g.lineTo(44, 50); g.lineTo(28, 40); }
+      g.closePath();
+      g.fill();
+      return cv;
+    }
+
+    const canvasBase64 = (cv) => {
+      try { return cv?.toDataURL?.("image/png")?.split(",")[1] || ""; } catch { return ""; }
+    };
+
+    // The frame of a video near its start, or null when the page cannot decode one (the generated poster stands in).
+    function videoFrame(url) {
+      if (!document.createElement("canvas").getContext?.("2d")) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const video = document.createElement("video");
+        const done = (value) => { clearTimeout(timer); video.removeAttribute("src"); resolve(value); };
+        const timer = setTimeout(() => done(null), 4000);
+        video.muted = true;
+        video.setAttribute("preload", "auto");
+        video.addEventListener("error", () => done(null));
+        video.addEventListener("loadeddata", () => {
+          const cv = document.createElement("canvas");
+          const scale = Math.min(1, POSTER_MAX_PX / Math.max(video.videoWidth || 1, video.videoHeight || 1));
+          cv.width = Math.max(1, Math.round((video.videoWidth || 0) * scale));
+          cv.height = Math.max(1, Math.round((video.videoHeight || 0) * scale));
+          try {
+            cv.getContext("2d").drawImage(video, 0, 0, cv.width, cv.height);
+            const b64 = canvasBase64(cv);
+            done(video.videoWidth > 0 && b64 ? { base64: b64, width: video.videoWidth, height: video.videoHeight } : null);
+          } catch { done(null); }
+        });
+        video.setAttribute("src", url);
+      });
+    }
+
+    async function insertFile(kind, file) {
+      const ext = extOf(file?.name);
+      if (!ext || FORMATS[ext].kind !== kind) return say(KIND_NAMES[kind] + problem(kind));
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > MAX_CLIP_BYTES) return say(KIND_NAMES[kind] + " 넣지 못했습니다: 최대 " + MAX_CLIP_BYTES / 1048576 + " MiB까지 넣을 수 있습니다.");
+      if (!headerMatches(ext, bytes)) return say(KIND_NAMES[kind] + " 넣지 못했습니다: 손상되었거나 " + ext + " 파일이 아닙니다.");
+      if (deckBytes(deps.slideDeckState) + bytes.length > MAX_TOTAL_BYTES) return say("전체 미디어 용량 한도(" + MAX_TOTAL_BYTES / 1048576 + " MiB)를 초과했습니다.");
+      const mediaId = register(bytes, ext);
+      if (!mediaId) return say(KIND_NAMES[kind] + problem(kind));
+      const frame = kind === "video" ? await videoFrame(urlOf(clipOf(mediaId))) : null;
+      const poster = frame?.base64 || canvasBase64(drawPoster(kind)) || BLANK_POSTER;
+      const stage = canvas.stageSize();
+      const [natW, natH] = frame ? [frame.width, frame.height] : kind === "video" ? [16, 9] : [1, 1];
+      const w = kind === "video" ? Math.round(stage.w * 0.5) : 96;
+      const h = Math.max(24, Math.round((w * natH) / natW));
+      const el = canvas.addElement({
+        kind: "image", x: Math.round((stage.w - w) / 2), y: Math.round((stage.h - h) / 2), w, h, mime: "image/png", data: poster,
+        alt: file.name.replace(/\.[^.]+$/, "").slice(0, 256), mediaId,
+      });
+      say(el ? KIND_NAMES[kind] + " 삽입" : KIND_NAMES[kind] + " 넣지 못했습니다.");
+    }
+
+    function bind() {
+      for (const kind of ["video", "audio"]) {
+        const el = input(kind);
+        el?.addEventListener("change", () => {
+          const file = el.files?.[0];
+          el.value = "";
+          if (file) void Promise.resolve(insertFile(kind, file)).catch(() => say(KIND_NAMES[kind] + problem(kind)));
+        });
+      }
+    }
+
+    function run(act) {
+      const kind = act === "insert-video" ? "video" : act === "insert-audio" ? "audio" : "";
+      if (!kind) return false;
+      input(kind)?.click();
+      return true;
+    }
+
+    return { bind, run, closeAll() {}, insertFile };
+  }
+
+  host.__EASYOFFICE_SLIDE_MEDIA__ = { FORMATS, MAX_CLIP_BYTES, MAX_TOTAL_BYTES, headerMatches, extOf, register, clipOf, deckBytes, decorate, wirePayload, hydrate };
+  host.__EASYOFFICE_CREATE_SLIDE_MEDIA__ = createSlideMedia;
+})(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

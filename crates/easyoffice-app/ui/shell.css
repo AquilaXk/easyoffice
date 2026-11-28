@@ -691,6 +691,10 @@
 .slide-el-shape-text { position: absolute; inset: 6px 10px; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.3; pointer-events: none; }
 .slide-el-crop { position: absolute; inset: 0; overflow: hidden; }
 .slide-el-image { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.slide-el-media { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--ui-text); }
+.slide-el-media--audio { position: absolute; left: 0; right: 0; bottom: 0; height: 32px; background: transparent; }
+.slide-el-media.is-passive { pointer-events: none; }
+.slide-el--image[data-media="audio"] .slide-el-image { height: calc(100% - 32px); }
 .slide-el--table { background: var(--doc-paper); overflow: hidden; }
 .slide-el-table { width: 100%; height: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--font-size-sm); color: var(--ui-text); }
 .slide-el-table th, .slide-el-table td { border: 1px solid var(--ui-border); padding: 4px 6px; overflow: hidden; overflow-wrap: anywhere; vertical-align: middle; }
