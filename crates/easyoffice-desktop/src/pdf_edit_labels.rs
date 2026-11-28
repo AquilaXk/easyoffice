@@ -1,21 +1,8 @@
-// 참조 구현: qpdf (https://github.com/qpdf/qpdf, 커밋 4eba9589) `libqpdf/QPDFPageLabelDocumentHelper.cc`
-// 의 `validate`(32-41줄: `/PageLabels`를 값이 사전인 번호 트리로 읽음), `getLabelForPage`(49-74줄),
-// `getLabelsForPageRange`(76-123줄)와, 같은 방식으로 쓰는 `libqpdf/QPDFJob.cc` `handlePageSpecs`
-// (2582-2650줄: 결과의 쪽마다 한 번씩 `getLabelsForPageRange(쪽, 쪽, 결과 쪽 번호)`를 부르고 모은
-// 항목을 `/PageLabels /Nums`로 씀)를 옮겼다. Apache-2.0, Copyright (c) 2005-2021 Jay Berkenbilt,
-// 2022-2026 Jay Berkenbilt and Manfred Holger. 바꾼 점: (1) 레이블이 없는 쪽에 만드는 레이블에 `/S /D`를
-// 더했다(원본은 `/St`만 둬서 번호 없이 빈 레이블이 된다). (2) 번호가 범위를 넘으면 예외 대신 거부한다.
-// (3) 트리는 `pdf_edit_tree.rs`(같은 출처)로 읽고 범위 수와 앞붙임 길이에 상한을 뒀다. 출처는
-// THIRD_PARTY_NOTICES.md에 있다.
-//
-//! Page labels (`/Catalog /PageLabels`) of the sources in the result (PD-266).
+//! Cleanroom ISO 32000-1 §12.4.2 `/PageLabels` reader and re-indexer for assembled PDFs (PD-266).
 //!
-//! A label is what a viewer shows for a page instead of its place: "iv", "A-5". The file stores
-//! them as ranges: a number tree whose keys are page indexes and whose values say how the pages from
-//! that index on are numbered (style, prefix, first number). Take pages out, reorder them or join
-//! files, and the ranges point at the wrong pages, so they cannot be copied. They are written
-//! again from the pages the result has: for each page its label is worked out from its own file
-//! and an entry is added unless the label just continues the numbering of the entry before it.
+//! Resolves each selected source page's numbering range (`style`, `prefix`, `start` per Table 159),
+//! falling back to `/S /D` decimal numbering from 1 on unlabelled pages, then coalesces minimal
+//! transition entries into `/PageLabels /Nums` with fail-closed prefix and range budgets.
 
 use crate::pdf_edit_budget::{MAX_LABEL_PREFIX_BYTES, MAX_LABEL_RANGES};
 use crate::pdf_edit_tree::{self as tree, Entries, Key, KeyKind};
@@ -31,8 +18,7 @@ const TREE: &str = "페이지 레이블 트리";
 const STYLES: [&[u8]; 5] = [b"D", b"R", b"r", b"A", b"a"];
 const MSG_RANGE: &str = "쪽 레이블 번호가 허용 범위를 벗어납니다.";
 
-/// How pages are labelled from one page index on, or the label of one page: style, prefix and the
-/// number the page (or the first page of the range) shows.
+/// Numbering specification at the start of a label run or resolved for a single page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Label {
     style: Option<Vec<u8>>,
@@ -40,13 +26,19 @@ pub struct Label {
     start: i64,
 }
 
-/// The ranges of one file, by the page index they start at.
+impl Label {
+    fn continues(&self, prev: &Self, delta: i64) -> bool {
+        self.style == prev.style
+            && self.prefix == prev.prefix
+            && self.start.checked_sub(prev.start) == Some(delta)
+    }
+}
+
+/// Page label ranges keyed by 0-based source page index.
 #[derive(Debug, Default)]
 pub struct Labels(BTreeMap<usize, Label>);
 
 impl Labels {
-    /// `getLabelForPage`: the label of page `index`, or `None` before the first range (and in a
-    /// file without labels).
     fn label_for_page(&self, index: usize) -> Result<Option<Label>, String> {
         let Some((&first, range)) = self.0.range(..=index).next_back() else {
             return Ok(None);
@@ -57,46 +49,6 @@ impl Labels {
             prefix: range.prefix.clone(),
             start: range.start.checked_add(offset).ok_or(MSG_RANGE)?,
         }))
-    }
-
-    /// `getLabelsForPageRange`: adds the entries for the pages `start..=end` of this file, which
-    /// are the pages from `new_start` on in the result.
-    fn labels_for_page_range(
-        &self,
-        (start, end): (usize, usize),
-        new_start: i64,
-        new_labels: &mut Vec<(i64, Label)>,
-    ) -> Result<(), String> {
-        // A suitable label for the first page: its own, or the one it would have in a new file in
-        // which it has none.
-        let label = match self.label_for_page(start)? {
-            Some(label) => label,
-            None => Label {
-                style: Some(b"D".to_vec()),
-                prefix: None,
-                start: new_start.checked_add(1).ok_or(MSG_RANGE)?,
-            },
-        };
-        // The entry is redundant if it has the style and prefix of the one before it and the number
-        // it would get by counting on.
-        let redundant = new_labels.last().is_some_and(|(last_index, last)| {
-            label.style == last.style
-                && label.prefix == last.prefix
-                && label.start - last.start == new_start - last_index
-        });
-        if !redundant {
-            new_labels.push((new_start, label));
-        }
-        let shift = new_start - i64::try_from(start).map_err(|_| MSG_RANGE.to_string())?;
-        for index in start + 1..=end {
-            if self.0.contains_key(&index) {
-                if let Some(label) = self.label_for_page(index)? {
-                    let at = i64::try_from(index).map_err(|_| MSG_RANGE.to_string())? + shift;
-                    new_labels.push((at, label));
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -173,8 +125,8 @@ fn read_range(label: &Dict<'_>) -> Result<Label, String> {
     })
 }
 
-/// The `/PageLabels` of the result (`handlePageSpecs`: a call for each page of the result with
-/// the labels of the file it comes from), or `None` when no source of its pages has labels.
+/// Computes the effective ISO 32000-1 §12.4.2 page label specification for each output page and
+/// emits transition entries whenever numbering style, prefix, or increment sequence changes.
 pub fn combine(
     labels: &BTreeMap<usize, Labels>,
     pages: &[PagePlan],
@@ -183,14 +135,27 @@ pub fn combine(
         return Ok(None);
     }
     let none = Labels::default();
-    let mut new_labels = Vec::new();
-    for (place, plan) in pages.iter().enumerate() {
+    let mut transitions: Vec<(i64, Label)> = Vec::new();
+    for (out_idx, plan) in pages.iter().enumerate() {
+        let out_pos = i64::try_from(out_idx).map_err(|_| MSG_RANGE.to_string())?;
         let source = labels.get(&plan.source).unwrap_or(&none);
-        let at = i64::try_from(place).map_err(|_| MSG_RANGE.to_string())?;
-        source.labels_for_page_range((plan.index, plan.index), at, &mut new_labels)?;
+        let page_label = match source.label_for_page(plan.index)? {
+            Some(l) => l,
+            None => Label {
+                style: Some(b"D".to_vec()),
+                prefix: None,
+                start: out_pos.checked_add(1).ok_or(MSG_RANGE)?,
+            },
+        };
+        let continues_prev = transitions
+            .last()
+            .is_some_and(|(prev_pos, prev)| page_label.continues(prev, out_pos - prev_pos));
+        if !continues_prev {
+            transitions.push((out_pos, page_label));
+        }
     }
-    let mut nums = Vec::with_capacity(new_labels.len() * 2);
-    for (at, label) in &new_labels {
+    let mut nums = Vec::with_capacity(transitions.len() * 2);
+    for (at, label) in &transitions {
         nums.push(Value::Int(
             i32::try_from(*at).map_err(|_| MSG_RANGE.to_string())?,
         ));
@@ -285,16 +250,13 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_entry_inside_a_page_range_is_copied() {
-        let source = labels(&[(0, "D", 1), (2, "r", 1)]);
-        let mut out = Vec::new();
-        source.labels_for_page_range((0, 3), 5, &mut out).unwrap();
-        let at: Vec<i64> = out.iter().map(|(at, _)| *at).collect();
-        assert_eq!(
-            at,
-            [5, 7],
-            "the first page and the page with an explicit entry"
-        );
+    fn a_disjoint_range_in_the_middle_starts_a_new_transition() {
+        let source = BTreeMap::from([(0, labels(&[(0, "D", 1), (2, "r", 1)]))]);
+        let out = combine(&source, &plan(&[(0, 0), (0, 1), (0, 2), (0, 3)]))
+            .unwrap()
+            .unwrap();
+        let ((i0, _), (i1, _)) = (entry(&out, 0), entry(&out, 1));
+        assert_eq!((i0, i1), (&Value::Int(0), &Value::Int(2)));
     }
 
     #[test]

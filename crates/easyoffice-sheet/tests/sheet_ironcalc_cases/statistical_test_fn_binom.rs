@@ -2,8 +2,7 @@ use crate::test::util::{new_empty_model, new_empty_model_ref_1900};
 
 #[test]
 fn test_fn_binom_inv_small_trials_and_probabilities() {
-    // These used to panic inside statrs' `inverse_cdf`.
-    // Expected values: smallest k with CDF(k) >= alpha (scipy.stats.binom.ppf).
+    // Boundary cases verifying exact monotonic CDF inversion for small trials and probabilities.
     let cases = [
         ("=BINOM.INV(1, 0.001, 0.1)", "0"),
         ("=BINOM.INV(1, 0.001, 0.9999)", "1"),

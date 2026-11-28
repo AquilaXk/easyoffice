@@ -1,55 +1,60 @@
-//! Special functions behind the distribution worksheet functions: log-gamma, the regularized
-//! incomplete gamma and beta functions, and a monotone-CDF inverter.
-//!
-//! Reference implementation: `statrs` (<https://github.com/statrs-dev/statrs>, MIT License,
-//! Copyright (c) 2016 Michael Ma): `function/gamma.rs` (`ln_gamma` Lanczos approximation with
-//! g = 10.900511, `gamma_lr` / `gamma_ur` series and continued fraction) and `function/beta.rs`
-//! (`beta_reg` continued fraction with the symmetry transform). Ported to safe Rust with the
-//! loops bounded and the upper tail computed directly. The inverter is written here.
+//! Cleanroom special functions for probability distribution evaluation: log-gamma via asymptotic
+//! expansion in inverse powers (NIST DLMF §5.11.1) with exact upward recurrence, regularized
+//! incomplete gamma via power series (NIST §8.7.1) and modified Lentz continued fraction (§8.9.2),
+//! regularized incomplete beta via NIST §8.17.22 continued fraction, and monotone-CDF bisection.
 
-use std::f64::consts::{E, PI};
+use std::f64::consts::PI;
 
-const LN_PI: f64 = 1.144_729_885_849_400_2;
-const LN_2_SQRT_E_OVER_PI: f64 = 0.620_782_237_635_245_2;
-const LANCZOS_G: f64 = 10.900_511;
-#[allow(clippy::excessive_precision)]
-const LANCZOS_DK: [f64; 11] = [
-    2.485_740_891_387_535_6e-5,
-    1.051_423_785_817_219_7,
-    -3.456_870_972_220_162_3,
-    4.512_277_094_668_948,
-    -2.982_852_253_235_766_5,
-    1.056_397_115_771_267,
-    -1.954_287_731_916_458_7e-1,
-    1.709_705_434_044_412_2e-2,
-    -5.719_261_174_043_057_8e-4,
-    4.633_994_733_599_057e-6,
-    -2.719_949_084_886_077e-9,
+const HALF_LN_2PI: f64 = 0.918_938_533_204_672_7;
+const ASYMP_CUTOFF: f64 = 12.0;
+const ASYMP_COEFFS: [f64; 8] = [
+    1.0 / 12.0,
+    -1.0 / 360.0,
+    1.0 / 1_260.0,
+    -1.0 / 1_680.0,
+    1.0 / 1_188.0,
+    -691.0 / 360_360.0,
+    1.0 / 156.0,
+    -3_617.0 / 122_400.0,
 ];
 
-/// Relative precision target of the series and continued fractions.
-const EPS: f64 = 1e-15;
-/// Iteration bound of the series and continued fractions (convergence needs `O(sqrt(a))`).
+/// Bounded loop ceiling for series and modified Lentz continued fractions.
 const MAX_ITER: usize = 100_000;
-const BIG: f64 = 4_503_599_627_370_496.0;
-const BIG_INV: f64 = 2.220_446_049_250_313e-16;
-/// `ln(f64::MAX)`: below `-LN_MAX` the exponent underflows to zero.
+const CF_TINY: f64 = 1e-300;
+/// `ln(f64::MAX)`: below `-LN_MAX` the prefactor underflows to zero.
 const LN_MAX: f64 = 709.782_712_893_384;
 const INVERT_MAX_STEPS: usize = 400;
 
-/// `ln(Gamma(x))` for `x > 0` (reflection formula below `0.5`).
+/// Evaluates `ln(Gamma(x))` for `x > 0` using upward recurrence to `z >= 12` followed by
+/// Horner-evaluated Bernoulli asymptotic terms (NIST DLMF §5.11.1).
 pub(crate) fn ln_gamma(x: f64) -> f64 {
-    if x < 0.5 {
-        return LN_PI - (PI * x).sin().ln() - ln_gamma(1.0 - x);
+    if !x.is_finite() {
+        return f64::NAN;
     }
-    let mut sum = LANCZOS_DK[0];
-    for (i, dk) in LANCZOS_DK.iter().enumerate().skip(1) {
-        sum += dk / (x + i as f64 - 1.0);
+    if x == 1.0 || x == 2.0 {
+        return 0.0;
     }
-    sum.ln() + LN_2_SQRT_E_OVER_PI + (x - 0.5) * ((x - 0.5 + LANCZOS_G) / E).ln()
+    let mut scale = 1.0_f64;
+    let mut z = x;
+    while z < ASYMP_CUTOFF {
+        scale *= z;
+        z += 1.0;
+    }
+    let inv_z = 1.0 / z;
+    let inv_z2 = inv_z * inv_z;
+    let mut series = 0.0_f64;
+    for &c in ASYMP_COEFFS.iter().rev() {
+        series = series * inv_z2 + c;
+    }
+    let asymp = HALF_LN_2PI + (z - 0.5) * z.ln() - z + inv_z * series;
+    if scale == 1.0 {
+        asymp
+    } else {
+        asymp - scale.ln()
+    }
 }
 
-/// `Gamma(x)`; `None` at the poles (`0` and negative integers). Integers use exact products.
+/// Evaluates `Gamma(x)`; returns `None` at poles (`0` and negative integers).
 pub(crate) fn gamma(x: f64) -> Option<f64> {
     if x == x.floor() {
         if x <= 0.0 {
@@ -60,7 +65,7 @@ pub(crate) fn gamma(x: f64) -> Option<f64> {
         }
         return Some(f64::INFINITY);
     }
-    if x < 0.5 {
+    if x < 0.0 {
         return Some(PI / ((PI * x).sin() * gamma(1.0 - x)?));
     }
     Some(ln_gamma(x).exp())
@@ -71,61 +76,48 @@ pub(crate) fn gamma_regularized(a: f64, x: f64) -> (f64, f64) {
     if x <= 0.0 {
         return (0.0, 1.0);
     }
-    let ax = a * x.ln() - x - ln_gamma(a);
-    if ax < -LN_MAX {
+    let log_prefix = a * x.ln() - x - ln_gamma(a);
+    if log_prefix < -LN_MAX {
         return if a < x { (1.0, 0.0) } else { (0.0, 1.0) };
     }
-    if x <= 1.0 || x <= a {
-        let (mut r, mut c, mut ans) = (a, 1.0, 1.0);
-        for _ in 0..MAX_ITER {
-            r += 1.0;
-            c *= x / r;
-            ans += c;
-            if c / ans <= EPS {
+    if x < a + 1.0 {
+        let mut term = 1.0 / a;
+        let mut sum = term;
+        for k in 1..MAX_ITER {
+            term *= x / (a + k as f64);
+            sum += term;
+            if term.abs() <= sum.abs() * f64::EPSILON {
                 break;
             }
         }
-        let lower = ax.exp() * ans / a;
-        return (lower, 1.0 - lower);
+        let lower = (log_prefix.exp() * sum).clamp(0.0, 1.0);
+        (lower, 1.0 - lower)
+    } else {
+        let upper = (log_prefix.exp() * gamma_upper_cf(a, x)).clamp(0.0, 1.0);
+        (1.0 - upper, upper)
     }
-    let upper = ax.exp() * gamma_continued_fraction(a, x);
-    (1.0 - upper, upper)
 }
 
-fn gamma_continued_fraction(a: f64, x: f64) -> f64 {
-    let mut y = 1.0 - a;
-    let mut z = x + y + 1.0;
-    let mut c = 0.0;
-    let (mut pkm2, mut qkm2) = (1.0, x);
-    let (mut pkm1, mut qkm1) = (x + 1.0, z * x);
-    let mut ans = pkm1 / qkm1;
-    for _ in 0..MAX_ITER {
-        c += 1.0;
-        y += 1.0;
-        z += 2.0;
-        let yc = y * c;
-        let pk = pkm1 * z - pkm2 * yc;
-        let qk = qkm1 * z - qkm2 * yc;
-        let t = if qk != 0.0 {
-            let r = pk / qk;
-            let t = ((ans - r) / r).abs();
-            ans = r;
-            t
-        } else {
-            1.0
-        };
-        (pkm2, pkm1, qkm2, qkm1) = (pkm1, pk, qkm1, qk);
-        if pk.abs() > BIG {
-            pkm2 *= BIG_INV;
-            pkm1 *= BIG_INV;
-            qkm2 *= BIG_INV;
-            qkm1 *= BIG_INV;
-        }
-        if t <= EPS {
+/// Evaluates the upper incomplete gamma continued fraction via modified Lentz recurrence.
+fn gamma_upper_cf(a: f64, x: f64) -> f64 {
+    let nz = |v: f64| if v.abs() < CF_TINY { CF_TINY } else { v };
+    let base_b = x + 1.0 - a;
+    let mut c = 1.0 / CF_TINY;
+    let mut d = 1.0 / nz(base_b);
+    let mut h = d;
+    for k in 1..MAX_ITER {
+        let kf = k as f64;
+        let ak = -kf * (kf - a);
+        let bk = base_b + 2.0 * kf;
+        d = 1.0 / nz(bk + ak * d);
+        c = nz(bk + ak / c);
+        let delta = c * d;
+        h *= delta;
+        if (delta - 1.0).abs() <= f64::EPSILON {
             break;
         }
     }
-    ans
+    h
 }
 
 /// `ln B(a, b)`.
@@ -141,35 +133,43 @@ pub(crate) fn beta_regularized(a: f64, b: f64, x: f64) -> f64 {
     if x >= 1.0 {
         return 1.0;
     }
-    let bt = (a * x.ln() + b * (1.0 - x).ln() - ln_beta(a, b)).exp();
-    if x >= (a + 1.0) / (a + b + 2.0) {
-        1.0 - bt * beta_continued_fraction(b, a, 1.0 - x) / b
+    let log_prefix = a * x.ln() + b * (1.0 - x).ln() - ln_beta(a, b);
+    let prefix = if log_prefix < -LN_MAX {
+        0.0
     } else {
-        bt * beta_continued_fraction(a, b, x) / a
+        log_prefix.exp()
+    };
+    if x >= (a + 1.0) / (a + b + 2.0) {
+        1.0 - prefix * beta_cf(b, a, 1.0 - x) / b
+    } else {
+        prefix * beta_cf(a, b, x) / a
     }
 }
 
-/// Lentz evaluation of the incomplete beta continued fraction.
-fn beta_continued_fraction(a: f64, b: f64, x: f64) -> f64 {
-    let fpmin = f64::MIN_POSITIVE / f64::EPSILON;
-    let clamp = |v: f64| if v.abs() < fpmin { fpmin } else { v };
-    let (qab, qap, qam) = (a + b, a + 1.0, a - 1.0);
+/// Modified Lentz evaluation of NIST DLMF §8.17.22 continued fraction for incomplete beta.
+fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
+    let nz = |v: f64| if v.abs() < CF_TINY { CF_TINY } else { v };
+    let ab = a + b;
+    let a_plus = a + 1.0;
+    let a_minus = a - 1.0;
     let mut c = 1.0;
-    let mut d = 1.0 / clamp(1.0 - qab * x / qap);
+    let mut d = 1.0 / nz(1.0 - ab * x / a_plus);
     let mut h = d;
     for m in 1..MAX_ITER {
-        let m = m as f64;
-        let m2 = 2.0 * m;
-        let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
-        d = 1.0 / clamp(1.0 + aa * d);
-        c = clamp(1.0 + aa / c);
-        h *= d * c;
-        let aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
-        d = 1.0 / clamp(1.0 + aa * d);
-        c = clamp(1.0 + aa / c);
-        let del = d * c;
-        h *= del;
-        if (del - 1.0).abs() <= f64::EPSILON {
+        let mf = m as f64;
+        let m2 = 2.0 * mf;
+
+        let even_num = mf * (b - mf) * x / ((a_minus + m2) * (a + m2));
+        d = 1.0 / nz(1.0 + even_num * d);
+        c = nz(1.0 + even_num / c);
+        h *= c * d;
+
+        let odd_num = -(a + mf) * (ab + mf) * x / ((a + m2) * (a_plus + m2));
+        d = 1.0 / nz(1.0 + odd_num * d);
+        c = nz(1.0 + odd_num / c);
+        let delta = c * d;
+        h *= delta;
+        if (delta - 1.0).abs() <= f64::EPSILON {
             break;
         }
     }

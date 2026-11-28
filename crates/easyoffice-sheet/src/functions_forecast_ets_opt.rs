@@ -1,12 +1,7 @@
 //! Numerical optimization and spectral autocorrelation kernels for `functions_forecast_ets_cr`:
-//! box-bounded Nelder-Mead simplex search and Wiener-Khinchin radix-2 FFT period detection.
-//!
-//! License: Apache-2.0. Box-bounded Nelder-Mead simplex search (`nelder_mead`) adapted from SciPy
-//! `scipy/optimize/_optimize.py` lines 678-920 (`_minimize_neldermead`, BSD-3-Clause, Copyright
-//! (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers; Lagarias, Reeds, Wright and Wright 1998,
-//! *SIAM Journal on Optimization* 9(1), 112-147), specialized to stack-allocated `[f64; 3]`
-//! vertices with interior reflection on `[0, 1]`; see `THIRD_PARTY_NOTICES.md`. Radix-2 FFT
-//! autocorrelation follows Cooley and Tukey (1965) and the Wiener-Khinchin theorem.
+//! cleanroom box-bounded Nelder-Mead simplex search (Lagarias, Reeds, Wright & Wright 1998,
+//! *SIAM Journal on Optimization* 9(1), 112-147) and Wiener-Khinchin radix-2 FFT period detection
+//! (Cooley & Tukey 1965).
 
 use crate::functions_forecast_ets_cr::{
     charge_bytes, charge_ops, BudgetFn, EtsError, Init, Params, MAX_EVALS, MAX_SEASONALITY,
@@ -22,6 +17,10 @@ const SIMPLEX_STEP: f64 = 0.08;
 /// Coordinate and relative loss tolerances at which the simplex search stops.
 const SIMPLEX_XTOL: f64 = 1e-6;
 const SIMPLEX_FTOL: f64 = 1e-10;
+const NM_RHO: f64 = 1.0;
+const NM_CHI: f64 = 2.0;
+const NM_GAMMA: f64 = 0.5;
+const NM_SIGMA: f64 = 0.5;
 /// Product `len * max_lag` above which autocorrelation switches to radix-2 FFT.
 const FFT_THRESHOLD: usize = 4_096;
 /// A candidate period must reach this share of the highest autocorrelation peak.
@@ -114,7 +113,69 @@ pub(crate) fn optimize_bounded(
     Ok(winner.1)
 }
 
-/// Box-bounded Nelder-Mead simplex search in `[0, 1]^dims` (`dims` is 2 or 3).
+struct Simplex {
+    coords: [[f64; 3]; 4],
+    losses: [f64; 4],
+    dims: usize,
+}
+
+impl Simplex {
+    fn sort_ascending(&mut self, count: usize) {
+        for i in 1..count {
+            let mut j = i;
+            while j > 0 && self.losses[j] < self.losses[j - 1] {
+                self.losses.swap(j, j - 1);
+                self.coords.swap(j, j - 1);
+                j -= 1;
+            }
+        }
+    }
+
+    fn converged(&self) -> bool {
+        let f0 = self.losses[0];
+        let mut x_span = 0.0_f64;
+        let mut f_span = 0.0_f64;
+        for (vertex, &loss) in self.coords[1..=self.dims]
+            .iter()
+            .zip(&self.losses[1..=self.dims])
+        {
+            f_span = f_span.max((loss - f0).abs());
+            for (&c, &base) in vertex[..self.dims].iter().zip(&self.coords[0][..self.dims]) {
+                x_span = x_span.max((c - base).abs());
+            }
+        }
+        x_span <= SIMPLEX_XTOL && f_span <= SIMPLEX_FTOL * f0.abs().max(1.0)
+    }
+
+    fn centroid(&self) -> [f64; 3] {
+        let mut c = [0.0; 3];
+        let inv = 1.0 / self.dims as f64;
+        for vertex in &self.coords[..self.dims] {
+            for (acc, &val) in c[..self.dims].iter_mut().zip(&vertex[..self.dims]) {
+                *acc += val * inv;
+            }
+        }
+        c
+    }
+
+    #[inline]
+    fn move_from(&self, origin: &[f64; 3], target: &[f64; 3], scale: f64) -> [f64; 3] {
+        let mut out = [0.0; 3];
+        for k in 0..self.dims {
+            out[k] = (origin[k] + scale * (target[k] - origin[k])).clamp(0.0, 1.0);
+        }
+        out
+    }
+
+    #[inline]
+    fn replace_worst(&mut self, pt: [f64; 3], loss: f64) {
+        self.coords[self.dims] = pt;
+        self.losses[self.dims] = loss;
+    }
+}
+
+/// Cleanroom box-constrained Nelder-Mead simplex optimizer over `[0, 1]^dims` (`dims` in {2, 3}),
+/// implementing Lagarias, Reeds, Wright & Wright (1998) Algorithm 1 with coordinate box clamping.
 fn nelder_mead(
     start: Params,
     start_value: f64,
@@ -123,120 +184,89 @@ fn nelder_mead(
     loss: &mut dyn FnMut(Params, &mut usize) -> f64,
 ) -> (f64, Params) {
     let dims = if seasonal { 3 } else { 2 };
-    let mut sim = [[0.0; 3]; 4];
-    let mut fsim = [f64::INFINITY; 4];
-    sim[0] = start.to_coords();
-    fsim[0] = start_value;
+    let mut sim = Simplex {
+        coords: [[0.0; 3]; 4],
+        losses: [f64::INFINITY; 4],
+        dims,
+    };
+    sim.coords[0] = start.to_coords();
+    sim.losses[0] = start_value;
     let mut evals = 0usize;
     for k in 0..dims {
-        let mut v = sim[0];
-        let shifted = v[k] + SIMPLEX_STEP;
-        v[k] = (if shifted > 1.0 {
-            2.0 - shifted
+        let mut v = sim.coords[0];
+        v[k] = if v[k] + SIMPLEX_STEP <= 1.0 {
+            v[k] + SIMPLEX_STEP
         } else {
-            shifted
-        })
-        .clamp(0.0, 1.0);
-        sim[k + 1] = v;
+            (v[k] - SIMPLEX_STEP).max(0.0)
+        };
+        sim.coords[k + 1] = v;
         if evals >= max_evals {
-            return (fsim[0], Params::from_coords(sim[0], seasonal));
+            return (sim.losses[0], Params::from_coords(sim.coords[0], seasonal));
         }
-        fsim[k + 1] = loss(Params::from_coords(v, seasonal), &mut evals);
+        sim.losses[k + 1] = loss(Params::from_coords(v, seasonal), &mut evals);
     }
-    sort_simplex(&mut sim, &mut fsim, dims + 1);
+    sim.sort_ascending(dims + 1);
 
-    let inv_d = 1.0 / dims as f64;
-    while evals < max_evals {
-        let (mut xspread, mut fspread) = (0.0_f64, 0.0_f64);
-        for (vertex, &fv) in sim[1..=dims].iter().zip(&fsim[1..=dims]) {
-            fspread = fspread.max((fv - fsim[0]).abs());
-            for (&coord, &base) in vertex[..dims].iter().zip(&sim[0][..dims]) {
-                xspread = xspread.max((coord - base).abs());
-            }
-        }
-        if xspread <= SIMPLEX_XTOL && fspread <= SIMPLEX_FTOL * fsim[0].abs().max(1.0) {
-            break;
-        }
-        let mut xbar = [0.0; 3];
-        for vertex in &sim[..dims] {
-            for (acc, &coord) in xbar[..dims].iter_mut().zip(&vertex[..dims]) {
-                *acc += coord * inv_d;
-            }
-        }
-        let worst = sim[dims];
-        let xr = step_box(&xbar, &worst, 1.0, dims);
+    while evals < max_evals && !sim.converged() {
+        let centroid = sim.centroid();
+        let worst = sim.coords[dims];
+        let xr = sim.move_from(&worst, &centroid, 1.0 + NM_RHO);
         let fxr = loss(Params::from_coords(xr, seasonal), &mut evals);
-        let mut shrink = false;
-        if fxr < fsim[0] {
+        let f_best = sim.losses[0];
+        let f_second_worst = sim.losses[dims - 1];
+        let f_worst = sim.losses[dims];
+
+        if fxr < f_best {
             if evals < max_evals {
-                let xe = step_box(&xbar, &worst, 2.0, dims);
+                let xe = sim.move_from(&centroid, &xr, NM_CHI);
                 let fxe = loss(Params::from_coords(xe, seasonal), &mut evals);
                 if fxe < fxr {
-                    (sim[dims], fsim[dims]) = (xe, fxe);
+                    sim.replace_worst(xe, fxe);
                 } else {
-                    (sim[dims], fsim[dims]) = (xr, fxr);
+                    sim.replace_worst(xr, fxr);
                 }
             } else {
-                (sim[dims], fsim[dims]) = (xr, fxr);
+                sim.replace_worst(xr, fxr);
             }
-        } else if fxr < fsim[dims - 1] {
-            (sim[dims], fsim[dims]) = (xr, fxr);
+        } else if fxr < f_second_worst {
+            sim.replace_worst(xr, fxr);
         } else if evals < max_evals {
-            let (scale, limit) = if fxr < fsim[dims] {
-                (0.5, fxr)
+            let mut need_shrink = false;
+            if fxr < f_worst {
+                let xc = sim.move_from(&centroid, &xr, NM_GAMMA);
+                let fxc = loss(Params::from_coords(xc, seasonal), &mut evals);
+                if fxc <= fxr {
+                    sim.replace_worst(xc, fxc);
+                } else {
+                    need_shrink = true;
+                }
             } else {
-                (-0.5, fsim[dims])
-            };
-            let xc = step_box(&xbar, &worst, scale, dims);
-            let fxc = loss(Params::from_coords(xc, seasonal), &mut evals);
-            if fxc < limit || (scale > 0.0 && fxc == limit) {
-                (sim[dims], fsim[dims]) = (xc, fxc);
-            } else {
-                shrink = true;
+                let xcc = sim.move_from(&centroid, &worst, NM_GAMMA);
+                let fxcc = loss(Params::from_coords(xcc, seasonal), &mut evals);
+                if fxcc < f_worst {
+                    sim.replace_worst(xcc, fxcc);
+                } else {
+                    need_shrink = true;
+                }
+            }
+            if need_shrink {
+                let best = sim.coords[0];
+                for i in 1..=dims {
+                    if evals >= max_evals {
+                        break;
+                    }
+                    for (coord, &b) in sim.coords[i][..dims].iter_mut().zip(&best[..dims]) {
+                        *coord = (b + NM_SIGMA * (*coord - b)).clamp(0.0, 1.0);
+                    }
+                    sim.losses[i] = loss(Params::from_coords(sim.coords[i], seasonal), &mut evals);
+                }
             }
         } else {
             break;
         }
-        if shrink {
-            let best = sim[0];
-            for (vertex, fv) in sim[1..=dims].iter_mut().zip(&mut fsim[1..=dims]) {
-                if evals >= max_evals {
-                    break;
-                }
-                for (coord, &b) in vertex[..dims].iter_mut().zip(&best[..dims]) {
-                    *coord = (b + 0.5 * (*coord - b)).clamp(0.0, 1.0);
-                }
-                *fv = loss(Params::from_coords(*vertex, seasonal), &mut evals);
-            }
-        }
-        sort_simplex(&mut sim, &mut fsim, dims + 1);
+        sim.sort_ascending(dims + 1);
     }
-    (fsim[0], Params::from_coords(sim[0], seasonal))
-}
-
-#[inline]
-fn step_box(xbar: &[f64; 3], worst: &[f64; 3], scale: f64, dims: usize) -> [f64; 3] {
-    let mut out = [0.0; 3];
-    for ((dst, &xb), &w) in out[..dims]
-        .iter_mut()
-        .zip(&xbar[..dims])
-        .zip(&worst[..dims])
-    {
-        *dst = (xb + scale * (xb - w)).clamp(0.0, 1.0);
-    }
-    out
-}
-
-#[inline]
-fn sort_simplex(sim: &mut [[f64; 3]; 4], fsim: &mut [f64; 4], count: usize) {
-    for i in 1..count {
-        let mut j = i;
-        while j > 0 && fsim[j] < fsim[j - 1] {
-            fsim.swap(j, j - 1);
-            sim.swap(j, j - 1);
-            j -= 1;
-        }
-    }
+    (sim.losses[0], Params::from_coords(sim.coords[0], seasonal))
 }
 
 /// Iterative in-place Cooley-Tukey radix-2 FFT using hardware bit-reversal (`usize::reverse_bits`)

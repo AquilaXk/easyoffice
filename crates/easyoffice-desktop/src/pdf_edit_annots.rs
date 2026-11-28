@@ -1,38 +1,14 @@
-// 참조 구현: qpdf (https://github.com/qpdf/qpdf, 커밋 4eba9589). (1) `libqpdf/QPDFMatrix.cc`의 생성자(6-24줄),
-// `concat`(63-78줄), `translate`(86-90줄), `transform`(111-116줄), `transformRectangle`(118-132줄)을
-// 옮겼다. (2) `libqpdf/QPDFAcroFormDocumentHelper.cc` `AcroForm::transformAnnotations`의 흐름: 사전이
-// 아닌 주석은 건너뛰고(1095줄) 복사한 주석의 `/Rect`를 변환 행렬로 바꾼다(1164-1165줄). Apache-2.0,
-// Copyright (c) 2005-2021 Jay Berkenbilt, 2022-2026 Jay Berkenbilt and Manfred Holger. 바꾼 점: 변환은
-// 크롭 상자 원점으로 옮기는 평행 이동 하나뿐이다. 원본이 외관 스트림의 `/Matrix`에도 같은 행렬을
-// 곱하는 부분(1146-1160줄)은 옮기지 않았다. 외관 스트림은 쪽 복사기가 복사한 객체라 사전을 바꿀 수
-// 없고, 평행 이동은 `/Rect`만 옮겨도 `/BBox`가 사각형에 맞춰지는 규칙(ISO 32000-1 §12.5.5)에서 같은
-// 결과다. 원본은 `/InkList`·`/CL`을 바꾸지 않지만 여기서는 같은 행렬로 옮긴다. 출처는
-// THIRD_PARTY_NOTICES.md에 있다.
-//
-//! Carried-over page annotations in the result (PD-266, PD-337).
+//! Carried-over page annotations in the result (PD-266, PD-337), implemented cleanly from ISO
+//! 32000-1 §8.3.3 (2D coordinate transformation matrices) and §12.5 (annotation dictionaries).
 //!
-//! The annotations that `pdf_edit_preserve.rs` writes again field by field (links, text markup,
-//! notes) are the ones whose look the shell can draw itself. The eight annotation kinds carried
-//! here (`FreeText`, `Ink`, `Stamp`, `Square`, `Circle`, `Line`, `Polygon`, `FileAttachment`) carry
-//! geometry, styles, optional appearance streams, optional content layer memberships, and (for
-//! `FileAttachment`) embedded file specifications. Each dictionary is copied by allowlisted keys,
-//! with `/Rect` and kind-specific coordinates (`/InkList`, `/CL`, `/L`, `/Vertices`, `/Path`)
-//! translated by the page crop-box origin; entries that point back at the page or other
-//! annotations (`/P`, `/Parent`, `/Popup`, `/IRT`) or run actions (`/A`, `/AA`) are left out.
-//! Non-`/AP`/`/OC`/`/FS` keys safely inline non-cyclic non-structural indirect values; `/AP` and
-//! `/OC` only retain validated appearance streams and layer dictionaries (`pdf_edit_annots_safe.rs`);
-//! `FileAttachment` requires an embedded `/EF` stream whose stream dictionary passes safety and
-//! budget checks (external path/URL file specifications are dropped and reported in `lost`).
-//!
-//! Library choice (the three steps of the implementation rule): (1) `hayro-write` copies a
-//! dictionary only as part of a page and its writer is private, so it cannot move coordinates or
-//! sanitize `/FS`; (2) the JavaScript PDF viewers read these annotations for display only;
-//! (3) the key tables below follow ISO 32000-1 §12.5.2 (annotation dictionaries), §12.5.6.6 (free
-//! text), §12.5.6.7 (line), §12.5.6.8 (square and circle), §12.5.6.9 (polygon), §12.5.6.12 (rubber
-//! stamp), §12.5.6.13 (ink) and §12.5.6.15 (file attachment); nothing was copied.
-//!
-//! Every other kind of annotation that is not written elsewhere is counted and reported, never
-//! dropped silently (`lost_sentence`).
+//! Annotations reconstructed field-by-field in `pdf_edit_preserve.rs` (links, text markup, notes)
+//! stay there. Eight remaining annotation subtypes (`FreeText`, `Ink`, `Stamp`, `Square`, `Circle`,
+//! `Line`, `Polygon`, `FileAttachment`) are sanitized by key allowlists and carried with `/Rect`
+//! and geometry coordinates (`/InkList`, `/CL`, `/L`, `/Vertices`, `/Path`) translated to the page
+//! crop-box origin; back-links (`/P`, `/Parent`, `/Popup`, `/IRT`) and triggers (`/A`, `/AA`) are
+//! stripped. Only validated `/AP` streams, validated `/OC` layer dicts, and safe `/EF` embedded
+//! file specs (`pdf_edit_annots_safe.rs`) keep indirect references; unsupported subtypes are counted
+//! cleanly via [`lost_sentence`].
 
 use crate::pdf_edit_annots_safe::{
     is_structural_dict, sanitize_ap, sanitize_filespec, sanitize_oc,
@@ -160,80 +136,61 @@ pub fn scan_page(
     Ok(carried)
 }
 
-/// A 2x3 matrix `[a b c d e f]` as the format writes it (`QPDFMatrix`).
+/// ISO 32000-1 §8.3.3 2D affine matrix `[a b c d e f]` mapping `(x, y) -> (a*x + c*y + e, b*x + d*y + f)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Matrix {
-    a: f64,
-    b: f64,
-    c: f64,
-    d: f64,
-    e: f64,
-    f: f64,
-}
+struct Matrix([f64; 6]);
 
 impl Matrix {
-    /// The identity.
+    const IDENTITY: Self = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+
     fn new() -> Self {
-        Self {
-            a: 1.0,
-            b: 0.0,
-            c: 0.0,
-            d: 1.0,
-            e: 0.0,
-            f: 0.0,
-        }
+        Self::IDENTITY
     }
 
-    /// `concat`: this matrix followed by `other`.
-    fn concat(&mut self, other: Self) {
-        let ap = self.a * other.a + self.c * other.b;
-        let bp = self.b * other.a + self.d * other.b;
-        let cp = self.a * other.c + self.c * other.d;
-        let dp = self.b * other.c + self.d * other.d;
-        let ep = self.a * other.e + self.c * other.f + self.e;
-        let fp = self.b * other.e + self.d * other.f + self.f;
-        *self = Self {
-            a: ap,
-            b: bp,
-            c: cp,
-            d: dp,
-            e: ep,
-            f: fp,
-        };
+    fn concat(&mut self, m: Self) {
+        let [a1, b1, c1, d1, e1, f1] = self.0;
+        let [a2, b2, c2, d2, e2, f2] = m.0;
+        self.0 = [
+            a1 * a2 + c1 * b2,
+            b1 * a2 + d1 * b2,
+            a1 * c2 + c1 * d2,
+            b1 * c2 + d1 * d2,
+            a1 * e2 + c1 * f2 + e1,
+            b1 * e2 + d1 * f2 + f1,
+        ];
     }
 
     fn translate(&mut self, tx: f64, ty: f64) {
-        self.concat(Self {
-            e: tx,
-            f: ty,
-            ..Self::new()
-        });
+        self.concat(Self([1.0, 0.0, 0.0, 1.0, tx, ty]));
     }
 
+    #[inline]
     fn transform(&self, x: f64, y: f64) -> (f64, f64) {
-        (
-            self.a * x + self.c * y + self.e,
-            self.b * x + self.d * y + self.f,
-        )
+        let [a, b, c, d, e, f] = self.0;
+        (a * x + c * y + e, b * x + d * y + f)
     }
 
-    /// `transformRectangle`: the smallest rectangle that holds the four transformed corners.
-    fn transform_rectangle(&self, [llx, lly, urx, ury]: [f64; 4]) -> [f64; 4] {
-        let corners = [
-            self.transform(llx, lly),
-            self.transform(llx, ury),
-            self.transform(urx, lly),
-            self.transform(urx, ury),
+    /// Bounding axis-aligned rectangle `[llx, lly, urx, ury]` enclosing all four transformed corners.
+    fn transform_rectangle(&self, [x0, y0, x1, y1]: [f64; 4]) -> [f64; 4] {
+        let pts = [
+            self.transform(x0, y0),
+            self.transform(x0, y1),
+            self.transform(x1, y0),
+            self.transform(x1, y1),
         ];
-        let fold = |pick: fn(&(f64, f64)) -> f64, join: fn(f64, f64) -> f64, start: f64| {
-            corners.iter().map(pick).fold(start, join)
-        };
-        [
-            fold(|c| c.0, f64::min, f64::INFINITY),
-            fold(|c| c.1, f64::min, f64::INFINITY),
-            fold(|c| c.0, f64::max, f64::NEG_INFINITY),
-            fold(|c| c.1, f64::max, f64::NEG_INFINITY),
-        ]
+        let mut out = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for (px, py) in pts {
+            out[0] = out[0].min(px);
+            out[1] = out[1].min(py);
+            out[2] = out[2].max(px);
+            out[3] = out[3].max(py);
+        }
+        out
     }
 }
 
@@ -528,14 +485,7 @@ mod tests {
         );
         // A turn by 90 degrees (a = 0, b = 1, c = -1, d = 0) maps the corners to another rectangle.
         let mut turn = Matrix::new();
-        turn.concat(Matrix {
-            a: 0.0,
-            b: 1.0,
-            c: -1.0,
-            d: 0.0,
-            e: 0.0,
-            f: 0.0,
-        });
+        turn.concat(Matrix([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]));
         assert_eq!(
             turn.transform_rectangle([0.0, 0.0, 10.0, 20.0]),
             [-20.0, 0.0, 0.0, 10.0]

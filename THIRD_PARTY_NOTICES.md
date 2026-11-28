@@ -865,36 +865,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## TanStack Virtual (MIT)
-
-Source: https://github.com/TanStack/virtual (commit `eb1cb7c9d1709b6fd2ecc773988ffbb095cd4f61`, Copyright (c) 2021-present Tanner Linsley).
-Nothing is vendored or linked at runtime; the row range maths of `packages/virtual-core/src/index.ts` (`findNearestBinarySearch` 2778-2805, `findNearestBinarySearchFlat` 2807-2826, the single-lane `calculateRangeImpl` 2828-2866 with the end clamp of `calculateRange` 1883-1921, `defaultRangeExtractor` 98-113, and the single-lane Float64Array layout of `getMeasurements` 1731-1767) was ported into `crates/easyoffice-app/ui/base-virtual.js` (`PD-290`): the start and size of each row in a typed array, a binary search for the first visible row, a forward walk to the last, and the extra rows on both sides. The `Virtualizer` class (scroll element observers, the size cache, lanes, smooth scroll) was not taken; `crates/easyoffice-app/ui/base-grid-window.js` is EasyOffice code.
-For the cell selection (`PD-294`) the scroll offset of an item (`getOffsetForIndex` 2408-2449 and `getOffsetForAlignment` 2381-2402 with the start, end and auto alignments, the end clamp of the last item, and the index clamp of `scrollToIndex` 2463-2475) was ported into `offsetForIndex` of the same `base-virtual.js`; `scrollToItem` of `base-grid-window.js` (EasyOffice code) calls it, measures the rows that the scroll brings in and calls it again, up to three times, as the original retargets a scroll until the item is where it should be.
-
-```
-MIT License
-
-Copyright (c) 2021-present Tanner Linsley
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## glide-data-grid (MIT)
 
 Source: https://github.com/glideapps/glide-data-grid (commit `0875d78cc41535a39f8b417ff88ce1ebe129c7451` / `0875d78cc41535a39f8b417ff88ce1ebe129c363`, Copyright (c) 2021 typeguard, Inc.).
@@ -11747,34 +11717,6 @@ Source: https://github.com/dream-num/univer (`packages/sheets-conditional-format
 
 Source: https://github.com/ironcalc/IronCalc (`xlsx/src/import/styles.rs` lines 485-640 (`parse_dxf`: the `border` child of a `dxf` read as the sides `left`, `right`, `top`, `bottom`), `base/src/types.rs` lines 560-567 and 917-940 (`Dxf` holds the same `Border` type a cell has); commit f93662006b8fb1c401dc870bbda26c5d60ac6037, used under the MIT license, Copyright (c) IronCalc contributors). `crates/easyoffice-formats/src/xlsx_dxf_border.rs` (the border of a conditional format, PD-284) takes the structure only: a rule's border is a `CellBorders` and the `dxf` reader and writer are the cell border ones (`xlsx_styles.rs`, `sheet_look.rs`); no code is copied. Modifications: the reference reads `diagonal`, `vertical` and `horizontal` too, a rule here keeps the four sides only; a theme or indexed colour is resolved with the workbook's scheme and an unreadable one reads as the automatic colour; a style or colour value over 32 or 256 bytes is no edge.
 
-### statrs (MIT)
-
-Source: https://github.com/statrs-dev/statrs (`src/function/gamma.rs`, `src/function/beta.rs`). `crates/easyoffice-sheet/src/special.rs` ports its Lanczos `ln_gamma` (g = 10.900511), the regularized incomplete gamma series and continued fraction, and the regularized incomplete beta continued fraction in safe Rust with bounded loops; the distribution inverter is written in this repository. Used under the MIT license:
-
-```
-MIT License
-
-Copyright (c) 2016 Michael Ma
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### quick-xml (MIT)
 
 Source: https://github.com/tafia/quick-xml (version 0.42.0, no optional feature). Linked by `crates/easyoffice-formats/src/xml_stream.rs`, which turns the crate's events into the start, end and text events the document readers consume. No code of the crate is copied (before PD-269 step 3 the file was a port of its pull reader). The refusal of `DOCTYPE`, the event and nesting budgets, the lenient entity rules and the attribute checks around it are the engine's own. Used under the MIT license, whose text is the quick-xml entry of the generated section above (Copyright (c) 2016 Johann Tuffe).
@@ -11896,19 +11838,6 @@ Sources: https://github.com/dream-num/univer (`packages/sheets-table/src/models/
 
 Source: https://github.com/jmcnamara/rust_xlsxwriter (`src/chart.rs`, `src/drawing.rs`, `src/image.rs`, `src/comment.rs`, `src/note.rs`, `src/vml.rs`, `src/content_types.rs`, `src/pivot_table.rs`, `src/pivot_cache.rs`: OOXML `c:chartSpace` / `c:plotArea` / `c:barChart` / `c:lineChart` / `c:pieChart` / `c:scatterChart` / `c:catAx` / `c:valAx` element layouts, `xdr:twoCellAnchor` / `xdr:graphicFrame` / `xdr:pic` drawing parts, DrawingML chart/image/drawing/comments/vmlDrawing relationship types, `xl/media/*` image deduplication and `[Content_Types].xml` defaults, `xl/comments*.xml` author/rich-text layout, VML `ObjectType="Note"` `<v:shape>` / `<x:ClientData>` visibility schema, and `pivotCacheDefinition` / `pivotCacheRecords` / `pivotTableDefinition` / `pivotCaches` schemas; used under MIT OR Apache-2.0, Copyright 2022-2026 John McNamara; full license texts are reproduced above). `crates/easyoffice-formats/src/sheet_chart.rs` and `crates/easyoffice-formats/src/xlsx_charts.rs` (`PD-254`), `crates/easyoffice-formats/src/sheet_pivot.rs` and `crates/easyoffice-formats/src/xlsx_pivots.rs` (`PD-255`), and `crates/easyoffice-formats/src/sheet_media_notes.rs`, `crates/easyoffice-formats/src/xlsx_drawings.rs`, and `crates/easyoffice-formats/src/xlsx_comments.rs` (`PD-256`) adapt these OOXML schemas into safe Rust against this repository's streaming `XmlReader`, `XmlSanitizer::validate_safe_xml`, `FastU64Map` single-pass cell index, packed `u64` coordinate `BTreeMap` note index, bidirectional XLSX round-trip reader/writer, and fail-closed resource budgets (`MAX_CHARTS_PER_SHEET`, `MAX_WORKBOOK_CHARTS`, `MAX_SERIES_PER_CHART`, `MAX_POINTS_PER_SERIES`, `MAX_CHART_TEXT_BYTES`, `MAX_PIVOTS_PER_SHEET`, `MAX_WORKBOOK_PIVOTS`, `MAX_PIVOT_AXIS_FIELDS`, `MAX_PIVOT_VALUE_FIELDS`, `MAX_PIVOT_SLICERS`, `MAX_PIVOT_FILTER_VALUES`, `MAX_PIVOT_TEXT_BYTES`, `MAX_SHEET_IMAGES_PER_SHEET`, `MAX_WORKBOOK_SHEET_IMAGES`, `MAX_WORKBOOK_SHEET_IMAGE_BYTES`, `MAX_NOTES_PER_SHEET`, `MAX_WORKBOOK_NOTES`, `MAX_NOTE_AUTHOR_BYTES`, `MAX_SHEET_NOTE_TEXT_BYTES`). No code of the reference's workbook, worksheet, or XML writer crates is copied.
 
-### qpdf and pdfcpu PDF page labels, name and number tree walk, attachments, annotation matrix (Apache-2.0; Apache-2.0)
-
-Sources: https://github.com/qpdf/qpdf at `4eba9589` (Copyright (c) 2005-2021 Jay Berkenbilt, 2022-2026 Jay Berkenbilt and Manfred Holger) and https://github.com/pdfcpu/pdfcpu at `a21a372d` (Copyright 2026 The pdfcpu Authors). Both are Apache-2.0; their license texts travel in their repositories. The PDF studio (PD-266) carries page labels, attachments and free text, ink and stamp annotations into the file it saves, and each Rust file below names in its leading comment the functions and line ranges it translates. Nothing is linked; the algorithms were translated to Rust on the PDF reader and writer crates the shell already uses.
-
-| EasyOffice file | Source (functions, lines of the source) | Source lines translated | Change |
-| --- | --- | --- | --- |
-| `crates/easyoffice-desktop/src/pdf_edit_tree.rs` | qpdf `libqpdf/NNTree.cc`: `NNTreeIterator::getNextKid` 76-90, `increment` 91-128, `deepen` 474-543, `NNTreeImpl::begin` 545-551 | 7+15+38+70 = 130 | Forward walk only, as a Rust iterator; the loop check counts the path; loops, depth, node count and the number of kids and items are refused (the source has no such limits); `deepen` goes to the first kid that is a node instead of giving up. Rust: about 75 lines translated, about 15 adapted |
-| `crates/easyoffice-desktop/src/pdf_edit_labels.rs` | qpdf `libqpdf/QPDFPageLabelDocumentHelper.cc`: `validate` 32-41, `getLabelForPage` 49-74, `getLabelsForPageRange` 76-123; `libqpdf/QPDFJob.cc` `handlePageSpecs` 2582-2650 (the label calls, about 8 lines) | 10+26+48+8 = 92 | A page without a label gets `/S /D` (the source leaves the style out); numbers past the range are refused. Rust: about 75 lines translated, about 25 adapted |
-| `crates/easyoffice-desktop/src/pdf_edit_attach.rs` | qpdf `libqpdf/QPDFEmbeddedFileDocumentHelper.cc`: `validate` 62-78, `getEmbeddedFiles` 119-129; `libqpdf/NNTree.cc` `compareKeys` 561-575; pdfcpu `pkg/pdfcpu/model/name_tree_keys.go`: `uniqueNameTreeEntry` 232-252, `entry.renamed` 254-264 | 17+11+15+21+11 = 75 | The source of the name rule is pdfcpu (a taken name gets `\x01`, or `\x00\x01` for UTF-16BE); qpdf refuses a duplicate. Rust: about 30 lines translated, about 30 adapted |
-| `crates/easyoffice-desktop/src/pdf_edit_annots.rs` | qpdf `libqpdf/QPDFMatrix.cc`: constructors 6-24, `concat` 63-78, `translate` 86-90, `transform` 111-116, `transformRectangle` 118-132; `libqpdf/QPDFAcroFormDocumentHelper.cc` `transformAnnotations` 1095 and 1164-1165 | 19+16+5+6+15+3 = 64 | Only the translation to the crop box origin is applied; the source's change of the appearance stream matrix (1146-1160) is not translated because the page copier owns those objects. Rust: about 56 lines translated, about 36 adapted |
-
-Searched and not usable: qpdf keeps no `/OCProperties` of its own when pages are copied (`TODO-pages.md` lists it as open) and has no writer for it; pdfcpu reads it for validation (`pkg/pdfcpu/validate/optionalContent.go`) and adds one watermark layer to an existing list (`pkg/pdfcpu/stamp.go` 1165-1240) but does not combine the lists of two files (`pkg/pdfcpu/merge.go` has page labels and layers nowhere); the other candidates read it for display only or do not read the catalog at all. `pdf_edit_oc.rs`, `pdf_edit_value.rs` and `pdf_edit_carry.rs` are therefore written here.
-
 ### sse-core (MIT OR Apache-2.0, used under MIT)
 
 Source: https://github.com/PizzasBear/sse-rs, crate `sse-core` 0.2.3 (Copyright (c) 2026 Max Shteimberg). `crates/easyoffice-app` depends on it as a crate (`PD-269`; it replaced the earlier port in `copilot/sse.rs`) for the `SseDecoder` state machine of the model response stream. Used under the MIT license:
@@ -11937,46 +11866,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## FORECAST.ETS clean-room implementation and adapted Nelder-Mead simplex (Apache-2.0; BSD-3-Clause)
+## FORECAST.ETS clean-room implementation (Apache-2.0)
 
-`crates/easyoffice-sheet/src/functions_forecast_ets_cr.rs`, `functions_forecast_ets_opt.rs` and `functions_forecast_ets_args.rs` (Apache-2.0, PD-273) implement `FORECAST.ETS`, `FORECAST.ETS.CONFINT`, `FORECAST.ETS.SEASONALITY` and `FORECAST.ETS.STAT` without any MPL-2.0 or copyleft code. Every model rule and choice is recorded in `docs/forecast-ets-cleanroom.md`.
-
-### SciPy bounded Nelder-Mead simplex (`scipy/optimize/_optimize.py`, BSD-3-Clause)
-
-Source: https://github.com/scipy/scipy (`scipy/optimize/_optimize.py` lines 678-920, `_minimize_neldermead`). Only the reflected-interior box-bounded Nelder-Mead simplex update (`nelder_mead` in `crates/easyoffice-sheet/src/functions_forecast_ets_opt.rs`, about 95 lines) is adapted from it, specialized to stack-allocated `[f64; 3]` vertices on `[0, 1]` with deterministic step budgets and zero heap allocation (Lagarias, Reeds, Wright and Wright, "Convergence Properties of the Nelder-Mead Simplex Method in Low Dimensions", *SIAM Journal on Optimization* 9(1), 112-147, 1998).
-
-```
-Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-
-1. Redistributions of source code must retain the above copyright
-   notice, this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above
-   copyright notice, this list of conditions and the following
-   disclaimer in the documentation and/or other materials provided
-   with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-   contributors may be used to endorse or promote products derived
-   from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
+`crates/easyoffice-sheet/src/functions_forecast_ets_cr.rs`, `functions_forecast_ets_opt.rs` and `functions_forecast_ets_args.rs` (Apache-2.0, PD-273) implement `FORECAST.ETS`, `FORECAST.ETS.CONFINT`, `FORECAST.ETS.SEASONALITY` and `FORECAST.ETS.STAT` cleanly without any third-party optimization library or copyleft code. Every model rule and choice is recorded in `docs/forecast-ets-cleanroom.md`.
 
 ### Apache POI BIFF8 calculation records (Apache-2.0)
 

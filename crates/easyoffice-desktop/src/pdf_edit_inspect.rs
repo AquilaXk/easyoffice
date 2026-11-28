@@ -11,7 +11,7 @@
 //! everything the reader may do with a crafted file; what is left is contained by the worker's
 //! memory and time limits, which end the process.
 //!
-//! The content check is exact: `hayro-write` decodes each page's content into memory, so the size
+//! The content check is exact: `pdf_extract.rs` decodes each page's content into memory, so the size
 //! is counted here first with a streaming inflater that allocates nothing.
 
 use crate::pdf_edit_budget::{

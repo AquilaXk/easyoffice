@@ -7,7 +7,7 @@
 //! page (`pdf_edit_wire.rs`, `WARNING`), instead of being left out without a word.
 //!
 //! Library choice (the three steps of the implementation rule): (1) `hayro-syntax` reads the
-//! objects, `hayro-write` copies them, and nothing in the dependency graph lists what a PDF holds
+//! objects, `pdf_extract.rs` copies them, and nothing in the dependency graph lists what a PDF holds
 //! beyond its pages; (2) the JavaScript PDF viewers read the same catalog entries for display
 //! only, so nothing was ported; (3) the checks below are written against ISO 32000-1 §12.5.6.1
 //! (annotation types), §14.7 (structure tree), §12.6.4.17 (JavaScript) and §14.3.2 (metadata

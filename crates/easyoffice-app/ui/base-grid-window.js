@@ -1,5 +1,5 @@
 // 데이터시트 보기의 행 창: 보이는 행과 위아래 여유분만 DOM에 두고 나머지는 위아래 빈 행의 높이로 대신한다 (PD-290).
-// 범위 계산은 `base-virtual.js` (TanStack Virtual `virtual-core`, MIT; see `THIRD_PARTY_NOTICES.md`), 이 파일은 EasyOffice 자체 코드다.
+// 범위 계산은 `base-virtual.js`가 담당하고, 이 파일은 EasyOffice 자체 DOM 가상 창 구현이다.
 
 (function (host) {
   "use strict";

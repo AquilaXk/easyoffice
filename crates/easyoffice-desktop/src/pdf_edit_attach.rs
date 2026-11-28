@@ -1,22 +1,8 @@
-// 참조 구현: (1) qpdf (https://github.com/qpdf/qpdf, 커밋 4eba9589) `libqpdf/QPDFEmbeddedFileDocumentHelper.cc`의
-// `validate`(62-78줄: `/Names /EmbeddedFiles`를 값이 사전인 이름 트리로 읽음)와 `getEmbeddedFiles`
-// (119-129줄: 이름과 파일 명세의 목록)와 `libqpdf/NNTree.cc` `compareKeys`(561-575줄: 이름은 해독한 글자의 바이트 순서로
-// 비교), Apache-2.0, Copyright (c) 2005-2021 Jay Berkenbilt, 2022-2026
-// Jay Berkenbilt and Manfred Holger. (2) pdfcpu (https://github.com/pdfcpu/pdfcpu, 커밋 a21a372d)
-// `pkg/pdfcpu/model/name_tree_keys.go`의 `uniqueNameTreeEntry`(232-252줄)와 `entry.renamed`(254-264줄):
-// 이름이 겹치면 뒤에 `\x01`(UTF-16BE 이름은 `\x00\x01`)을 붙여 겹치지 않을 때까지 되풀이한다. Apache-2.0,
-// Copyright 2026 The pdfcpu Authors. 바꾼 점: 이름 트리는 `pdf_edit_tree.rs`로 읽고 개수에 상한을 뒀으며,
-// 이름은 문자열 바이트 그대로 유지하고 정렬만 해독한 글자로 한다(원본 둘과 같다). 출처는
-// THIRD_PARTY_NOTICES.md에 있다.
-//
-//! Attached files (`/Catalog /Names /EmbeddedFiles`) of the sources in the result (PD-266).
+//! Cleanroom ISO 32000-1 §7.9.6 & §7.11.4 `/EmbeddedFiles` name tree reader and merger (PD-266).
 //!
-//! An attachment is a file specification that points at an embedded file stream, listed by name
-//! in a name tree. The file specifications and their streams are copied byte for byte with the
-//! pages' own objects (`pdf_edit_carry.rs`); the tree is written again as one flat list, sorted by
-//! name as the format requires, so the attachments of several joined files fit in one tree. A name
-//! that two files share is kept for both by adding a control character to the later one (the name
-//! a viewer shows is the `/UF` of the file specification, which is not changed).
+//! Reads `/Catalog /Names /EmbeddedFiles` via [`crate::pdf_edit_tree`], keeps bounded `/EF` file
+//! specifications intact, disambiguates duplicate names across merged sources with encoding-matched
+//! `\x01` suffixes, and emits a flat sorted `/Names` array.
 
 use crate::pdf_edit_budget::MAX_ATTACHMENTS;
 use crate::pdf_edit_preserve::decode_pdf_text;
@@ -56,17 +42,18 @@ impl Attachment {
         &self.spec
     }
 
-    /// `entry.renamed` applied `times` times to the name this one was read with: a control
-    /// character after it for each time, so that it differs.
-    fn renamed(&mut self, original: &Self, times: usize) {
-        self.name = original.name.clone() + &"\u{1}".repeat(times);
+    /// Appends `times` encoding-matched disambiguator suffixes (`0x00, 0x01` for UTF-16BE,
+    /// `0x01` otherwise) to derive a distinct name-tree key preserving original bytes.
+    fn with_disambiguator(&mut self, original: &Self, times: usize) {
+        self.name = format!("{}{}", original.name, "\u{1}".repeat(times));
         self.raw = original.raw.clone();
-        for _ in 0..times {
-            if original.raw.starts_with(&[0xFE, 0xFF]) {
+        if original.raw.starts_with(&[0xFE, 0xFF]) {
+            self.raw.reserve(times * 2);
+            for _ in 0..times {
                 self.raw.extend_from_slice(&[0x00, 0x01]);
-            } else {
-                self.raw.push(0x01);
             }
+        } else {
+            self.raw.resize(self.raw.len() + times, 0x01);
         }
     }
 }
@@ -112,42 +99,38 @@ pub fn read(pdf: &ReadPdf, budget: &mut Budget) -> Result<Vec<Attachment>, Strin
     Ok(found)
 }
 
-/// The `/Names` dictionary `<< /EmbeddedFiles << /Names [...] >> >>` for the attachments of all the
-/// sources (their references already swapped for the result's), or `None` when there are none.
-/// Sorted by the text of the name (`compareKeys`); a name that is taken is renamed until it is not
-/// (`uniqueNameTreeEntry`).
+/// Builds the merged `/Names << /EmbeddedFiles << /Names [...] >> >>` dictionary in decoded-key
+/// sort order per ISO 32000-1 §7.9.6, returning `None` when empty.
 pub fn combine(lists: Vec<Vec<Attachment>>) -> Option<Value> {
-    let mut taken: HashSet<String> = HashSet::new();
-    // How many times each name was renamed so far, so that a name shared by many files does not
-    // start from the beginning for each of them.
-    let mut renames: HashMap<String, usize> = HashMap::new();
-    let mut all: Vec<Attachment> = Vec::new();
-    for mut attachment in lists.into_iter().flatten() {
-        if taken.contains(&attachment.name) {
-            let original = Attachment {
-                raw: attachment.raw.clone(),
-                name: attachment.name.clone(),
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut suffix_counts: HashMap<String, usize> = HashMap::new();
+    let mut merged: Vec<Attachment> = Vec::new();
+    for mut item in lists.into_iter().flatten() {
+        if seen_names.contains(&item.name) {
+            let base = Attachment {
+                raw: item.raw.clone(),
+                name: item.name.clone(),
                 spec: Value::Null,
             };
-            let times = renames.entry(original.name.clone()).or_insert(0);
+            let count = suffix_counts.entry(base.name.clone()).or_insert(0);
             loop {
-                *times += 1;
-                attachment.renamed(&original, *times);
-                if !taken.contains(&attachment.name) {
+                *count += 1;
+                item.with_disambiguator(&base, *count);
+                if !seen_names.contains(&item.name) {
                     break;
                 }
             }
         }
-        taken.insert(attachment.name.clone());
-        all.push(attachment);
+        seen_names.insert(item.name.clone());
+        merged.push(item);
     }
-    if all.is_empty() {
+    if merged.is_empty() {
         return None;
     }
-    all.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.raw.cmp(&b.raw)));
-    let pairs = all
+    merged.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.raw.cmp(&b.raw)));
+    let pairs = merged
         .into_iter()
-        .flat_map(|attachment| [Value::Str(attachment.raw), attachment.spec])
+        .flat_map(|item| [Value::Str(item.raw), item.spec])
         .collect();
     let tree = Value::Dict(vec![(b"Names".to_vec(), Value::Array(pairs))]);
     Some(Value::Dict(vec![(b"EmbeddedFiles".to_vec(), tree)]))

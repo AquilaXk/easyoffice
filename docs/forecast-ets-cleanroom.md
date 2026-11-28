@@ -97,7 +97,7 @@ h걸음 앞(h는 1 이상의 정수): `ŷ_{T+h} = l_T + h b_T + s_{T+h-m(k+1)}` 
 2. **초기 상태**:
    - 계절 없음: 실측 3계열(9.5절)로 확인한 규칙이다. 첫 한 걸음 앞 오차가 0이 되도록 `l_0 = y_1 - b_0`로 두고, `b_0`는 전체 계열의 최소제곱 기울기다.
    - 계절 있음(N ≥ 2m): 앞 K = min(⌊N/m⌋, 4)개 계절의 블록 평균 μ_j를 블록 중심 시각 c_j = jm + (m+1)/2에 직선으로 맞춰 l_0(시각 0의 값), b_0(기울기)를 얻는다. s_i는 `y_{i+jm} - (l_0 + b_0 (i+jm))`의 j 평균이다. 마지막에 s의 평균을 빼고 그만큼 l_0에 더한다(합 0 정규화).
-3. **평활 계수 최적화**: 모든 계수는 [0,1] 상자에서 찾는다. 1단계는 각 계수에 6개 값(0.02, 0.1, 0.25, 0.5, 0.75, 0.95)을 쓰는 격자다. 2단계는 격자 상위 3점에서 출발하는 상자 제약 Nelder-Mead 심플렉스 탐색이다(내부 반사 초기 꼭짓점 보폭 0.08, 좌표 허용 오차 `1e-6`, 상대 손실 허용 오차 `1e-10`, BSD-3-Clause 과학 계산 라이브러리 구조 차용 [S16]). 평가 횟수 상한은 1,500이다. 격자 첫 점에서 SSE가 0이면 즉시 종료한다.
+3. **평활 계수 최적화**: 모든 계수는 [0,1] 상자에서 찾는다. 1단계는 각 계수에 6개 값(0.02, 0.1, 0.25, 0.5, 0.75, 0.95)을 쓰는 격자다. 2단계는 격자 상위 3점에서 출발하는 상자 제약 Nelder-Mead 심플렉스 탐색이다(내부 반사 초기 꼭짓점 보폭 0.08, 좌표 허용 오차 `1e-6`, 상대 손실 허용 오차 `1e-10`, Lagarias 외 1998 [S16]). 평가 횟수 상한은 1,500이다. 격자 첫 점에서 SSE가 0이면 즉시 종료한다.
 4. **STAT의 α, β, γ**: 상태 공간 형태의 α, β = αβ*, γ = γ*(1-α)를 돌려준다(2.2절). 처음에는 성분 형태(β*, γ*)로 정했으나 기준 실측(9.5절, β = 0.499가 CONFINT 식의 상태 공간 β와 같음)으로 고쳤다. 계절성이 없으면 γ는 0이다(기준은 기계 엡실론).
 5. **계절성 탐지 세부**: 4장의 차분 방식, 임계값, 0.9 규칙, 탐지 실패 시 주기 1은 모두 직접 정했다. 근거는 S11, S12의 일반 설명뿐이다.
 6. **오차 분산 σ²**: `σ² = SSE / T`(T는 완성한 점 수). 교과서가 "잔차 분산"이라고만 적어(S7 8.7절) 최대우도 추정량을 골랐다.
@@ -178,7 +178,7 @@ h걸음 앞(h는 1 이상의 정수): `ŷ_{T+h} = l_T + h b_T + s_{T+h-m(k+1)}` 
 | S13 | Hyndman, Koehler, Ord & Snyder, *Forecasting with Exponential Smoothing: The State Space Approach*, Springer 2008, ISBN 978-3-540-71916-8. 2장(초기화), 6장(예측 분산)은 S7이 가리키는 것만 알고 본문은 보지 못했다. 쪽 번호 미확인 | 종이책 |
 | S14 | Kolda, Lewis & Torczon, "Optimization by Direct Search: New Perspectives on Some Classical and Modern Methods", *SIAM Review* 45(3), 385-482, 2003 | doi:10.1137/S0036144502428893 |
 | S15 | Hyndman & Athanasopoulos, 같은 책 5.8 Evaluating point forecast accuracy (MAE, RMSE, sMAPE, MASE) | https://otexts.com/fpp3/accuracy.html |
-| S16 | Lagarias, Reeds, Wright & Wright, "Convergence Properties of the Nelder-Mead Simplex Method in Low Dimensions", *SIAM Journal on Optimization* 9(1), 112-147, 1998; 상자 제약 구현은 BSD-3-Clause 과학 계산 라이브러리 참조 | `THIRD_PARTY_NOTICES.md` |
+| S16 | Lagarias, Reeds, Wright & Wright, "Convergence Properties of the Nelder-Mead Simplex Method in Low Dimensions", *SIAM Journal on Optimization* 9(1), 112-147, 1998 | `functions_forecast_ets_opt.rs` |
 | S17 | Cooley & Tukey, "An algorithm for the machine calculation of complex Fourier series", *Mathematics of Computation* 19(90), 297-301, 1965 | doi:10.1090/S0025-5718-1965-0178586-1 |
 
 제품 이름이 든 자료의 이름과 URL은 저장소 지침에 따라 `THIRD_PARTY_NOTICES.md`에만 둔다. 시험 데이터는 Box, Jenkins & Reinsel의 월별 항공 승객 수 144개(1949-1960, 공개 데이터셋)다. 대조용 수치는 BSD 라이선스의 파이썬 통계 라이브러리 `ETSModel.smooth`에 고정한 초기 상태와 평활 계수를 넣어 얻었다(코드는 가져오지 않았고 결과 숫자만 시험에 적었다).

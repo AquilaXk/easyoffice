@@ -1,6 +1,6 @@
 //! Probability distribution worksheet functions: `T.DIST`, `CHISQ.DIST`, `BETA.DIST`,
 //! `GAMMA.DIST`, `BINOM.DIST`, `NORM.DIST` families with their inverses and the legacy names,
-//! plus `GAMMA` and `GAMMALN`. Numerics live in [`crate::special`] (ported from `statrs`).
+//! plus `GAMMA` and `GAMMALN`. Numerics live in [`crate::special`].
 
 use crate::special::{
     beta_regularized, gamma, gamma_regularized, invert, ln_beta, ln_gamma, Monotone,

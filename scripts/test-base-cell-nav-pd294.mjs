@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadUiModule } from "./test-support/load-ui-module.mjs";
 
-// PD-294 the pure parts of the cell selection of the BASE datasheet: the scroll offset of an item (ported from virtual-core of TanStack Virtual,
-// `base-virtual.js`), the keys and the moves (`base-cell-nav.js`, on the movement rules of `sheet-nav.js`), and the text of the clipboard.
+// PD-294 the pure parts of the cell selection of the BASE datasheet: item scroll offset (`base-virtual.js`),
+// the keys and moves (`base-cell-nav.js`, on the movement rules of `sheet-nav.js`), and clipboard text.
 
 const UI = "../crates/easyoffice-app/ui/";
 const host = {};

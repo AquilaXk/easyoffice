@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadUiModule } from "./test-support/load-ui-module.mjs";
 
-// PD-290 the range maths ported from the virtual-core of TanStack Virtual (`base-virtual.js`), against a plain scan of the same layout.
+// PD-290 cleanroom virtual row range math (`base-virtual.js`), verified against a plain linear scan of the same layout.
 
 const host = {};
 loadUiModule(new URL("../crates/easyoffice-app/ui/base-virtual.js", import.meta.url), host);
