@@ -43,12 +43,12 @@ use crate::pdf_edit_preserve::{markup_key, read_shifted_rect, MarkupKey, PageDes
 use crate::pdf_edit_text_pos::add_page_phrase_markups_in_space;
 use crate::pdf_edit_value::Budget;
 use crate::pdf_edit_wire::{OverlayKind, OverlayMaker, PagePlan};
+use crate::pdf_extract::{extract, ExtractionQuery};
 use hayro::hayro_interpret::InterpreterCache;
 use hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, Stream};
 use hayro_syntax::page::{Page, Rotation};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::{Chunk, Ref};
-use hayro_write::{extract, ChunkSettings, ExtractionQuery};
+use pdf_writer::{Chunk, Ref};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -458,7 +458,6 @@ fn append_overlay_xobject(
     let result = extract(
         &pdf,
         Box::new(|| next.bump()),
-        ChunkSettings::default(),
         &[ExtractionQuery::new_xobject(0)],
     )
     .map_err(|_| "오버레이 PDF를 읽지 못했습니다.".to_string())?;

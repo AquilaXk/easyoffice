@@ -1,12 +1,10 @@
 //! Writes the result of an edit: the chosen pages of the open PDFs, in order, as one new PDF
 //! (PD-170).
 //!
-//! Library choice (the three steps of the implementation rule): (1) `hayro-syntax` reads the files
-//! and `hayro-write` copies a page together with every object it uses (fonts, pictures, shadings,
-//! colour spaces, forms) into a new file; both are MIT OR Apache-2.0 and maintained. (2) Nothing
-//! already in the shell reads a PDF back into objects; the PDF writer crate writes the pages around the
-//! copies. (3) Nothing had to be ported: the one thing the library does not offer, changing a copied
-//! page's `/Rotate`, is solved by writing the page ourselves.
+//! Library choice (the three steps of the implementation rule): (1) `hayro-syntax` reads the
+//! files and `pdf_extract.rs` copies a page and referenced objects cleanly into the linked PDF
+//! writer crate (`Chunk`); (2) nothing in the shell copies arbitrary PDF objects except `pdf_extract.rs`;
+//! (3) changing a copied page's `/Rotate` is solved by writing the page around the Form XObject.
 //!
 //! Every page is copied as a form XObject (`ExtractionQuery::new_xobject`) and placed on a page of
 //! our own, because the library's "copy as page" seals the page dictionary. Our page keeps what the
@@ -39,11 +37,11 @@ use crate::pdf_edit_overlay::{upright_matrix, Overlay};
 use crate::pdf_edit_preserve::{preserve_page_annots, MarkupKey, PageDestMap};
 use crate::pdf_edit_text_pos::add_page_phrase_markups;
 pub use crate::pdf_edit_wire::{Built, OverlayKind, OverlayMaker, PagePlan};
+use crate::pdf_extract::{extract, ExtractionQuery};
 use hayro::hayro_interpret::InterpreterCache;
 use hayro_syntax::page::{Page, Rotation};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
-use hayro_write::{extract, ChunkSettings, ExtractionQuery};
+use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -442,13 +440,8 @@ fn copy_pages(
             .map(|&i| ExtractionQuery::new_xobject(i))
             .chain(roots.iter().map(|&r| ExtractionQuery::new_object(r)))
             .collect();
-        let result = extract(
-            pdf,
-            Box::new(|| next.bump()),
-            ChunkSettings::default(),
-            &queries,
-        )
-        .map_err(|_| "쪽을 복사하지 못했습니다.".to_string())?;
+        let result = extract(pdf, Box::new(|| next.bump()), &queries)
+            .map_err(|_| "쪽을 복사하지 못했습니다.".to_string())?;
         out.extend(&result.chunk);
         let mut answers = result.root_refs.into_iter();
         for &index in &indexes {
@@ -518,7 +511,6 @@ fn copy_overlays(
         let copied = extract(
             &pdf,
             Box::new(|| next.bump()),
-            ChunkSettings::default(),
             &[ExtractionQuery::new_xobject(0)],
         )
         .map_err(|_| "스탬프를 복사하지 못했습니다.".to_string())?;

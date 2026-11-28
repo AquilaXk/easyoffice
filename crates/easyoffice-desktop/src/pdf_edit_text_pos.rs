@@ -20,8 +20,8 @@ use hayro::hayro_interpret::{
 };
 use hayro::kurbo::{Affine, BezPath, Rect as KRect};
 use hayro_syntax::page::Page;
-use hayro_write::pdf_writer::types::{AnnotationFlags, AnnotationType};
-use hayro_write::pdf_writer::{Chunk, Pdf, Ref};
+use pdf_writer::types::{AnnotationFlags, AnnotationType};
+use pdf_writer::{Chunk, Pdf, Ref};
 use std::collections::HashSet;
 
 const DESCENT_RATIO: f64 = 0.22;

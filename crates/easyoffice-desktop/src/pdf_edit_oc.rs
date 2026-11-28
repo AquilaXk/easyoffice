@@ -4,12 +4,12 @@
 //! they are the catalog's `/OCProperties` (`/D /OFF`, `/BaseState`, `/ON`), and the content names
 //! the layers by reference (`/OC /name BDC`, a picture's or a form's `/OC`). The result is a new
 //! file, so a layer list that is not written again leaves every layer on and shows what the file
-//! hid. The page copier keeps the `/OC` references (`vendor/hayro-write/PATCHES.md`); this module
+//! hid. The page copier (`pdf_extract.rs`) preserves `/OC` references cleanly; this module
 //! reads the layer list of each source and writes it into the new catalog, pointing at the same
 //! copied layer objects the content points at.
 //!
 //! Library choice (the three steps of the implementation rule): (1) `hayro-syntax` reads the
-//! dictionary and `hayro-write` copies the layer objects; nothing in them writes a catalog entry;
+//! dictionary and `pdf_extract.rs` copies the layer objects; nothing in them writes a catalog entry;
 //! (2) the JavaScript PDF viewers only read the list for display;
 //! (3) the combination of several lists is written against ISO 32000-1 §8.11.4.3 (optional content
 //! configuration dictionaries): `/BaseState` says what a layer is when the lists do not name it,

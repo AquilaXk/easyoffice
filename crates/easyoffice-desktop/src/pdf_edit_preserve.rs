@@ -16,10 +16,8 @@ use crate::pdf_edit_wire::PagePlan;
 use hayro_syntax::object::{Array, Dict, MaybeRef, Name, Number, ObjRef, Object, ObjectIdentifier};
 use hayro_syntax::page::Page;
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::types::{
-    ActionType, AnnotationFlags, AnnotationIcon, AnnotationType, BlendMode,
-};
-use hayro_write::pdf_writer::{
+use pdf_writer::types::{ActionType, AnnotationFlags, AnnotationIcon, AnnotationType, BlendMode};
+use pdf_writer::{
     Array as WArray, Chunk, Content, Finish, Name as WName, Null, Pdf, Rect, Ref, Str, TextStr,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -756,7 +754,7 @@ pub fn write_markup_annotation(
             form.resources()
                 .ext_g_states()
                 .insert(WName(b"GS"))
-                .start::<hayro_write::pdf_writer::writers::ExtGraphicsState<'_>>()
+                .start::<pdf_writer::writers::ExtGraphicsState<'_>>()
                 .blend_mode(BlendMode::Multiply);
         }
         form.finish();

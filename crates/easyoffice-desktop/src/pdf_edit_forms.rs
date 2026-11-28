@@ -12,13 +12,11 @@ use crate::pdf_edit_inspect::open_pdf;
 use crate::pdf_edit_overlay::upright_matrix;
 use crate::pdf_edit_preserve::{decode_pdf_text, read_shifted_rect};
 use crate::pdf_edit_wire::{OverlayKind, OverlayMaker, PagePlan, WireForm};
+use crate::pdf_extract::{extract, ExtractionQuery};
 use hayro_syntax::object::{Array, Dict, Name, ObjectIdentifier};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::types::{AnnotationFlags, AnnotationType, FieldFlags, FieldType};
-use hayro_write::pdf_writer::{
-    Chunk, Content, Finish, Name as WName, Pdf, Rect, Ref, Str, TextStr,
-};
-use hayro_write::{extract, ChunkSettings, ExtractionQuery};
+use pdf_writer::types::{AnnotationFlags, AnnotationType, FieldFlags, FieldType};
+use pdf_writer::{Chunk, Content, Finish, Name as WName, Pdf, Rect, Ref, Str, TextStr};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -325,7 +323,7 @@ pub fn process_forms(
 
 /// Writes `/Catalog /AcroForm` when `forms.field_refs` is non-empty.
 pub fn write_catalog_acroform(
-    catalog: &mut hayro_write::pdf_writer::writers::Catalog<'_>,
+    catalog: &mut pdf_writer::writers::Catalog<'_>,
     forms: &FormBuildOutput,
 ) {
     if forms.field_refs.is_empty() {
@@ -557,7 +555,6 @@ pub(crate) fn build_widget_ap(
         let copied = extract(
             &pdf,
             Box::new(|| next.bump()),
-            ChunkSettings::default(),
             &[ExtractionQuery::new_xobject(0)],
         )
         .map_err(|_| "양식 필드 모양을 복사하지 못했습니다.".to_string())?;
@@ -685,11 +682,7 @@ pub(crate) fn write_merged_widget(
     widget_ref
 }
 
-fn write_field_value(
-    field: &mut hayro_write::pdf_writer::writers::Field<'_>,
-    key: &[u8],
-    value: &SavedValue,
-) {
+fn write_field_value(field: &mut pdf_writer::writers::Field<'_>, key: &[u8], value: &SavedValue) {
     match value {
         SavedValue::None => {}
         SavedValue::Text(s) => {

@@ -10,7 +10,7 @@
 use crate::pdf_edit_budget::{MAX_VALUE_DEPTH, MAX_VALUE_INLINED_BYTES, MAX_VALUE_NODES};
 use crate::pdf_edit_value::{spend_bytes, spend_node, Budget, Refused};
 use hayro_syntax::object::{Dict, MaybeRef, Number, Object, ObjectIdentifier};
-use hayro_write::pdf_writer::{Chunk, Ref};
+use pdf_writer::{Chunk, Ref};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 

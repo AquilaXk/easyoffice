@@ -219,7 +219,7 @@ test("Repository lockfiles, vendored crates, MPL-2.0 notices, and WASM notices p
   const { errors, summary } = verifyRepositoryLicenses(ROOT, { runCargo: false });
   assert.deepEqual(errors, [], errors.join("\n"));
   assert.ok(summary.npmLockfiles >= 2);
-  assert.ok(summary.vendorDirs >= 3);
+  assert.ok(summary.vendorDirs >= 2);
   assert.ok(summary.wasmRows > 0);
   assert.equal(summary.mplNotices, 5);
 });

@@ -24,7 +24,7 @@ use crate::pdf_edit_tree::{self as tree, Entries, Key, KeyKind};
 use crate::pdf_edit_value::{Budget, Value};
 use hayro_syntax::object::{Dict, ObjRef, Object};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::Ref;
+use pdf_writer::Ref;
 use std::collections::{HashMap, HashSet};
 
 const WHAT: &str = "첨부 파일";

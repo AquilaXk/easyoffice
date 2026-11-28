@@ -7,7 +7,7 @@ use crate::pdf_edit_inspect::open_pdf;
 use crate::pdf_edit_overlay::Overlay;
 use crate::pdf_edit_wire::{OverlayKind, PagePlan, WireForm};
 use hayro_syntax::object::Dict;
-use hayro_write::pdf_writer::{Content, Pdf, Rect, Ref};
+use pdf_writer::{Content, Pdf, Rect, Ref};
 use std::sync::Arc;
 
 fn blank_overlay(w: f32, h: f32, _kind: OverlayKind) -> Result<Vec<u8>, String> {

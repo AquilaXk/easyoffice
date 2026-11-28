@@ -7,7 +7,7 @@ use flate2::Compression;
 use hayro_syntax::object::dict::keys::{FILTER, HEIGHT, SUBTYPE, WIDTH};
 use hayro_syntax::object::{Dict, Name, Object, Stream};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::{Content, Filter, Finish, Name as WName, Pdf, Rect, Ref, Str};
+use pdf_writer::{Content, Filter, Finish, Name as WName, Pdf, Rect, Ref, Str};
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;

@@ -12,7 +12,7 @@ use crate::pdf_edit_incremental_xref::{XRefFormat, XRefMeta};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use hayro_syntax::object::ObjectIdentifier;
-use hayro_write::pdf_writer::{Chunk, Ref};
+use pdf_writer::{Chunk, Ref};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write;

@@ -540,7 +540,7 @@ mod tests {
     use crate::pdf_edit_overlay::Overlay;
     use crate::pdf_edit_wire::{OverlayKind, PagePlan, WireForm};
     use hayro_syntax::object::{Array, Dict, Name, Object, ObjectIdentifier};
-    use hayro_write::pdf_writer::{Content, Pdf, Rect, Ref};
+    use pdf_writer::{Content, Pdf, Rect, Ref};
     use std::sync::Arc;
 
     fn test_overlay(w: f32, h: f32, _kind: OverlayKind) -> Result<Vec<u8>, String> {

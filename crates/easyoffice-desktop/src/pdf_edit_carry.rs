@@ -28,8 +28,8 @@ use crate::pdf_edit_value::{Budget, Value};
 use crate::pdf_edit_wire::{PagePlan, MAX_WARNINGS, MAX_WARNING_BYTES};
 use hayro_syntax::object::{Dict, MaybeRef, ObjRef, Object, Stream};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::writers::Catalog;
-use hayro_write::pdf_writer::{Name as WName, Pdf, Ref};
+use pdf_writer::writers::Catalog;
+use pdf_writer::{Name as WName, Pdf, Ref};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The reference in the result of each object the copier was asked for, by source.

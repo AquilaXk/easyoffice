@@ -549,7 +549,7 @@ fn indirect_line_polygon_and_compressed_file_attachment_merge_and_split() {
 fn compressed_file_attachment_shared_with_catalog_is_copied_once() {
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
-    use hayro_write::pdf_writer::{Filter, Name as WName, Pdf, Rect, Ref, Str};
+    use pdf_writer::{Filter, Name as WName, Pdf, Rect, Ref, Str};
     use std::io::Write;
 
     let payload = b"shared flate attachment payload 1234567890";

@@ -1268,7 +1268,6 @@ dependencies = [
  "getrandom 0.3.4",
  "hayro",
  "hayro-syntax",
- "hayro-write",
  "imagesize 0.13.0",
  "libc",
  "miniz_oxide 0.9.1",
@@ -1277,7 +1276,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "open",
- "pdf-writer 0.12.1",
+ "pdf-writer",
  "resvg 0.45.1",
  "rhwp",
  "roxmltree 0.20.0",
@@ -1308,7 +1307,7 @@ dependencies = [
  "crc32fast",
  "encoding_rs",
  "miniz_oxide 0.9.1",
- "pdf-writer 0.12.1",
+ "pdf-writer",
  "quick-xml",
  "serde",
  "serde_json",
@@ -2207,16 +2206,6 @@ dependencies = [
  "rustc-hash",
  "smallvec",
  "zune-jpeg 0.5.15",
-]
-
-[[package]]
-name = "hayro-write"
-version = "0.9.0"
-dependencies = [
- "flate2",
- "hayro-syntax",
- "pdf-writer 0.15.0",
- "rustc-hash",
 ]
 
 [[package]]
@@ -3590,18 +3579,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pdf-writer"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
-dependencies = [
- "bitflags 2.13.2",
- "itoa",
- "memchr",
- "ryu",
-]
-
-[[package]]
 name = "peniko"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4211,7 +4188,7 @@ dependencies = [
  "paste",
  "pbkdf2",
  "pcx",
- "pdf-writer 0.12.1",
+ "pdf-writer",
  "quick-xml",
  "rand_core",
  "read-fonts 0.47.0",
@@ -4299,7 +4276,7 @@ dependencies = [
  "log",
  "miniz_oxide 0.8.9",
  "once_cell",
- "pdf-writer 0.12.1",
+ "pdf-writer",
  "resvg 0.45.1",
  "siphasher",
  "subsetter",
@@ -5076,7 +5053,7 @@ dependencies = [
  "log",
  "miniz_oxide 0.8.9",
  "once_cell",
- "pdf-writer 0.12.1",
+ "pdf-writer",
  "resvg 0.45.1",
  "siphasher",
  "subsetter",

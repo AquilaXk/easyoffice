@@ -23,8 +23,8 @@ use crate::pdf_edit_value::Budget;
 use crate::pdf_edit_wire::{OverlayKind, OverlayMaker, WireForm};
 use hayro_syntax::object::{Array, Dict, FromBytes, MaybeRef, Name, Object, ObjectIdentifier};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::types::{AnnotationFlags, FieldType};
-use hayro_write::pdf_writer::{Chunk, Ref};
+use pdf_writer::types::{AnnotationFlags, FieldType};
+use pdf_writer::{Chunk, Ref};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) const MAX_FIELD_TREE_DEPTH: usize = 32;
@@ -906,7 +906,7 @@ fn alloc_helv_font(writer: &mut IncWriter) -> Result<ObjectIdentifier, String> {
     let font_ref = next.bump();
     chunk
         .type1_font(font_ref)
-        .base_font(hayro_write::pdf_writer::Name(b"Helvetica"));
+        .base_font(pdf_writer::Name(b"Helvetica"));
     writer.append_chunk(&chunk)?;
     writer.advance_next_to(next)?;
     Ok(ObjectIdentifier::new(

@@ -2,16 +2,16 @@
 //!
 //! What the edit carries over without rewriting it (layer lists, annotation dictionaries, the name
 //! tree of attachments) is read into a [`Value`] first. The references in it are the source file's;
-//! the page copier (`pdf_edit_build.rs`, `hayro-write`) copies the objects they name and says which
-//! new reference each one got, [`Value::translate`] swaps the references, and only then is the value
-//! written out. A reference that has no copy becomes `null`.
+//! the page copier (`pdf_edit_build.rs`, `pdf_extract.rs`) copies the objects they name and says
+//! which new reference each one got, [`Value::translate`] swaps the references, and only then is
+//! the value written out. A reference that has no copy becomes `null`.
 //!
-//! Library choice (the three steps of the implementation rule): (1) `hayro-write` copies objects
-//! but offers no way to change a dictionary on the way (its writer is private), so a dictionary
-//! whose `/Rect` or `/InkList` must move cannot go through it; (2) the JavaScript
+//! Library choice (the three steps of the implementation rule): (1) `pdf_extract.rs` copies
+//! indirect objects directly without mutating an inline annotation dict whose `/Rect` or `/InkList`
+//! must move; (2) the JavaScript
 //! PDF viewers read these entries into script values for display, the same idea, but nothing of
 //! it fits a Rust writer; (3) written here, about 150 lines, on the `hayro-syntax` reader and the
-//! PDF writer crate that `hayro-write` writes with. Nothing was copied.
+//! PDF writer crate. Nothing was copied.
 //!
 //! Reading never follows a reference, so a cycle of references cannot loop here; nesting depth and
 //! the number of nodes are limited (fail closed, [`Refused`]).
@@ -22,7 +22,7 @@ use crate::pdf_edit_budget::{
 };
 use hayro_syntax::object::{Dict, MaybeRef, ObjRef, Object};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::{Name, Null, Obj, Ref, Str};
+use pdf_writer::{Name, Null, Obj, Ref, Str};
 
 /// An object as it is written, minus streams (a stream is always an indirect object, carried as a
 /// [`Value::Ref`]).
@@ -511,7 +511,7 @@ mod tests {
             Some(6)
         );
 
-        let mut pdf = hayro_write::pdf_writer::Pdf::new();
+        let mut pdf = pdf_writer::Pdf::new();
         let map = |r: ObjRef| (r.obj_number == 3).then(|| Ref::new(30));
         value.translate(&map).write(pdf.indirect(Ref::new(9)));
         let text = String::from_utf8_lossy(&pdf.finish()).into_owned();

@@ -212,16 +212,16 @@ fn a_result_opens_again_and_can_be_edited_again() {
 
 #[test]
 fn the_title_of_the_first_file_is_kept() {
-    let mut pdf = hayro_write::pdf_writer::Pdf::new();
-    let mut next = hayro_write::pdf_writer::Ref::new(1);
+    let mut pdf = pdf_writer::Pdf::new();
+    let mut next = pdf_writer::Ref::new(1);
     let (catalog, tree, page, info) = (next.bump(), next.bump(), next.bump(), next.bump());
     pdf.catalog(catalog).pages(tree);
     pdf.pages(tree).count(1).kids([page]);
     pdf.page(page)
-        .media_box(hayro_write::pdf_writer::Rect::new(0.0, 0.0, 50.0, 50.0))
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, 50.0, 50.0))
         .parent(tree);
     pdf.document_info(info)
-        .title(hayro_write::pdf_writer::TextStr("보고서 제목"));
+        .title(pdf_writer::TextStr("보고서 제목"));
     let bytes = pdf.finish();
     let source_title = read(&bytes).metadata().title.clone().expect("source title");
     let out = open(bytes).render(None, &engine()).unwrap().bytes;

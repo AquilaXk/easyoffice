@@ -1,6 +1,6 @@
 //! Deep recursive validation for carried `/AP` appearance Form XObject streams (PD-337).
 //!
-//! `hayro-write` copies a validated `/AP` stream and every object transitively reachable from it
+//! `pdf_extract.rs` copies a validated `/AP` stream and every object transitively reachable from it
 //! via `ExtractionQuery::new_object`. Every key on Form XObjects, Image XObjects, `/Resources`,
 //! `/Group`, `/SMask`, `/Pattern`, `/Shading`, `/Font`, `/ColorSpace`, `/Properties`, `/Metadata`,
 //! and `/OC` is allowlisted or checked recursively with cycle, depth, and node bounds.

@@ -9,10 +9,8 @@ use crate::pdf_edit_session::EditSession;
 use crate::pdf_first_page::first_page_png;
 use easyoffice_formats::{PdfDocumentModel, PdfPageModel, PdfSerializer};
 use hayro_syntax::object::{Array, Dict, MaybeRef, Name, Number, ObjRef, ObjectIdentifier};
-use hayro_write::pdf_writer::types::{
-    ActionType, AnnotationFlags, AnnotationType, CheckBoxState, FieldType,
-};
-use hayro_write::pdf_writer::{Content, Finish, Name as WName, Pdf, Rect, Ref, Str, TextStr};
+use pdf_writer::types::{ActionType, AnnotationFlags, AnnotationType, CheckBoxState, FieldType};
+use pdf_writer::{Content, Finish, Name as WName, Pdf, Rect, Ref, Str, TextStr};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -320,7 +318,7 @@ fn rich_contract_pdf() -> Vec<u8> {
             .parent(ch1_ref)
             .prev(sub11_ref);
         o.insert(WName(b"A"))
-            .start::<hayro_write::pdf_writer::writers::Action<'_>>()
+            .start::<pdf_writer::writers::Action<'_>>()
             .action_type(ActionType::JavaScript)
             .js_string(TextStr("app.alert(1)"));
     }

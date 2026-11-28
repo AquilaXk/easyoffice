@@ -58,6 +58,7 @@ mod pdf_edit_value;
 mod pdf_edit_wire;
 mod pdf_edit_worker;
 mod pdf_export;
+mod pdf_extract;
 mod pdf_first_page;
 mod pdf_font_face;
 mod pdf_font_fallbacks;

@@ -12,8 +12,8 @@ use crate::pdf_edit_preserve::{
 use crate::pdf_edit_wire::PagePlan;
 use hayro_syntax::object::{Dict, ObjectIdentifier};
 use hayro_syntax::Pdf as ReadPdf;
-use hayro_write::pdf_writer::types::{ActionType, OutlineItemFlags};
-use hayro_write::pdf_writer::{Finish, Name as WName, Pdf, Ref, Str, TextStr};
+use pdf_writer::types::{ActionType, OutlineItemFlags};
+use pdf_writer::{Finish, Name as WName, Pdf, Ref, Str, TextStr};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
@@ -202,7 +202,7 @@ fn write_outline_siblings(
             }
             Some(NavTarget::Uri(uri)) => {
                 item.insert(WName(b"A"))
-                    .start::<hayro_write::pdf_writer::writers::Action<'_>>()
+                    .start::<pdf_writer::writers::Action<'_>>()
                     .action_type(ActionType::Uri)
                     .uri(Str(uri.as_bytes()));
             }

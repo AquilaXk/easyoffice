@@ -14,7 +14,7 @@ use crate::pdf_edit_wire::{OverlayKind, PagePlan, WireForm, WireMarkup};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use hayro_syntax::object::{Array, Dict, Name, Object, ObjectIdentifier, Stream};
-use hayro_write::pdf_writer::{Content, Pdf, Rect, Ref};
+use pdf_writer::{Content, Pdf, Rect, Ref};
 use std::io::Write;
 use std::sync::Arc;
 

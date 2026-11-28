@@ -14,24 +14,19 @@ use hayro_syntax::object::{Array, Dict, Name, ObjectIdentifier};
 use std::sync::Arc;
 
 fn edge_make_overlay(w: f32, h: f32, _kind: OverlayKind) -> Result<Vec<u8>, String> {
-    let mut pdf = hayro_write::pdf_writer::Pdf::new();
-    let mut next = hayro_write::pdf_writer::Ref::new(1);
+    let mut pdf = pdf_writer::Pdf::new();
+    let mut next = pdf_writer::Ref::new(1);
     let (catalog, tree, page_ref, content_ref) =
         (next.bump(), next.bump(), next.bump(), next.bump());
     pdf.catalog(catalog).pages(tree);
     pdf.pages(tree).count(1).kids([page_ref]);
-    let mut content = hayro_write::pdf_writer::Content::new();
+    let mut content = pdf_writer::Content::new();
     content
         .rect(1.0, 1.0, (w - 2.0).max(1.0), (h - 2.0).max(1.0))
         .stroke();
     pdf.stream(content_ref, &content.finish());
     pdf.page(page_ref)
-        .media_box(hayro_write::pdf_writer::Rect::new(
-            0.0,
-            0.0,
-            w.max(1.0),
-            h.max(1.0),
-        ))
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, w.max(1.0), h.max(1.0)))
         .parent(tree)
         .contents(content_ref);
     Ok(pdf.finish())
