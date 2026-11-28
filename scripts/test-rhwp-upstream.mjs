@@ -315,6 +315,26 @@ test("provenance must agree with config/rhwp-upstream.json", () => {
   }
 });
 
+// rhwp 0.9 links the ureq 3 HTTP client with rustls and ring for its native web font download. The product works
+// offline, so the crate is replaced by a stand-in whose requests fail (vendor/ureq-offline, PD-403) and no TLS
+// library is in either lock file.
+test("no TLS stack is in the lock files: ureq 3 is the offline stand-in in both workspaces", () => {
+  const root = fs.readFileSync(path.join(REPO, "Cargo.toml"), "utf8");
+  const quicklook = fs.readFileSync(path.join(REPO, "apps/quicklook/rust/Cargo.toml"), "utf8");
+  assert.match(root, /^ureq = \{ path = "vendor\/ureq-offline" \}$/m);
+  assert.match(quicklook, /^ureq = \{ path = "\.\.\/\.\.\/\.\.\/vendor\/ureq-offline" \}$/m);
+  for (const lock of ["Cargo.lock", "apps/quicklook/rust/Cargo.lock"]) {
+    const text = fs.readFileSync(path.join(REPO, lock), "utf8");
+    for (const crate of ["rustls", "rustls-webpki", "webpki-roots", "ring"]) {
+      assert.ok(!text.includes(`name = "${crate}"\n`), `${lock} must not list ${crate}`);
+    }
+    // The stand-in is a path package: no registry source line follows its version.
+    assert.match(text, /name = "ureq"\nversion = "3\.5\.2"\n\n/, `${lock} lists the stand-in`);
+  }
+  const stub = fs.readFileSync(path.join(REPO, "vendor/ureq-offline/src/lib.rs"), "utf8");
+  assert.ok(!/\bTcpStream\b|\bconnect\(/.test(stub), "the stand-in opens no connection");
+});
+
 test("verifyUpstream reports a tampered vendor file", () => {
   const dir = makeRepo();
   try {

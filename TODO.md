@@ -14,7 +14,7 @@
 - [ ] 문서 창: 그림의 임의 위치(`wp:positionH`·`V` 오프셋)와 표 칸 안 그림의 배치·자르기·회전(PD-395)
 - [ ] 문서 창: 새 메뉴 항목의 macOS 네이티브 메뉴 항목. `native_menu/items.rs`와 `layout/bars.rs`가 줄 수 상한이라 한글 창처럼(`items_hwp.rs`·`layout/hwp.rs`, PD-396) 표를 나누고 `scripts/test-support/word-web-only.mjs`를 비운다(PD-395)
 - [ ] 한글 창: `파일 ▸ 문서 정보`(rhwp 0.9에도 문서 요약 API가 없음), 공식 키 `Ctrl+N,P`(쪽 번호 매기기)·`Alt+Shift+Enter`(구역 나누기)를 편집기 chord 표에 넣기(PD-403)
-- [ ] rhwp 0.9의 `ureq`·`rustls`·`ring`이 셸 잠금 파일에 들어왔다. 네이티브 웹폰트 내려받기를 쓰지 않는 것을 확인하고 QA와 허용 여부 결정(PD-403 Trade-offs (b))
+- [ ] rhwp 0.9로 HWP → PDF가 +22%(77쪽 650 → 795 ms)·메모리 +27%, 편집기 문서 열기 +40%(WASM) 느려졌다. 업스트림 SVG(탭 리더 점 `<circle>`, 긴 `font-family` 목록)가 원인이라 우리 쪽에서 되돌릴 수 없다. 받아들일지 0.8.7로 되돌릴지 QA 결정(PD-403 Trade-offs (e)). 업스트림이 글꼴 내려받기를 기능으로 나누면 `vendor/ureq-offline` 패치를 없앤다
 - [ ] 한글 창 보안 메뉴: `문서 암호 해제`(암호 없이 저장하는 항목), `배포용 문서 편집`(`convertToEditable`)(PD-396 Revisit)
 - [ ] 문서 창: 줄 번호를 화면 가장자리에 그리고, 워터마크를 쪽마다 그리며, ODT·HWPX에 필드·책갈피·표 머리글 행을 쓴다(PD-395 Trade-offs)
 - [ ] 문서 창: 하이픈 넣기(`hypher` 패턴 또는 WebKit `hyphens`와 `w:autoHyphenation`), 서식 파일(`.dotx`와 새 문서 목록, 모음 원본 라이선스 확인), 열기 암호(해독은 MIT `office-crypto`, 쓰기는 원본 확인), 버전 기록(클라우드 기능이라 제외 후보, QA 결정). 조사 결과는 PD-401

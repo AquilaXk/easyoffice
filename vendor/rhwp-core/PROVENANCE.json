@@ -5,12 +5,12 @@
   "commit": "981ce66b4183b13c1a3b5907e04a8969c8c42034",
   "rustToolchain": "1.93.1",
   "wasmPackVersion": "0.14.0",
-  "buildCommand": "wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp, no extra RUSTFLAGS)",
+  "buildCommand": "CARGO_PROFILE_RELEASE_OPT_LEVEL=s wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp, no extra RUSTFLAGS)",
   "buildHost": "macOS 26 arm64 (host toolchain 1.93.1-aarch64-apple-darwin)",
   "artifacts": {
     "rhwp_bg.wasm": {
-      "bytes": 19231093,
-      "sha256": "90de5b51bc2b238a218872af9c63da1d28d1b0718827dd8d984f584ab5e76097"
+      "bytes": 15703614,
+      "sha256": "20de39fbc49d15d92c1c3aa3ab7a93c662f0450b68f85779567efc270306db2e"
     },
     "rhwp.js": {
       "bytes": 577464,
@@ -18,11 +18,11 @@
     },
     "rhwp.d.ts": {
       "bytes": 232915,
-      "sha256": "df283887642d7d93227afa11a56781ec8bed1decc2d3f21521138d78fc326eda"
+      "sha256": "b704f4a1fdfb5218c186f6e2751f2c6b8d9f0a5c42e3ca47ff2a7a997f88117c"
     },
     "rhwp_bg.wasm.d.ts": {
       "bytes": 78536,
-      "sha256": "f97c88e1d59af337e6a4fa7e6f4a2b48039fbe688f94db793d43dda87d85ba71"
+      "sha256": "ee8902c0a569757ed47f96c9b4690f1b20fb4ccc7818490e3eec3ae7c366178b"
     },
     "package.json": {
       "bytes": 428,

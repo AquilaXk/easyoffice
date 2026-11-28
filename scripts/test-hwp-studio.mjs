@@ -113,7 +113,7 @@ test("bundle check enforces the size budget without counting fonts", () => {
   try {
     assert.deepEqual(checkBundle(dir, { vendorWasm, budget: 4096 }).errors, []);
     assert.ok(checkBundle(dir, { vendorWasm, budget: 50 }).errors.some((e) => e.includes("budget")));
-    assert.ok(BUDGET_BYTES <= 24 * 1024 * 1024);
+    assert.ok(BUDGET_BYTES <= 20 * 1024 * 1024);
   } finally {
     cleanup(dir, vendorWasm);
   }

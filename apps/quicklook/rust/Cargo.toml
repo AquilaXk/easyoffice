@@ -34,6 +34,9 @@ imagesize = "0.13"
 # Same svg2pdf source as the desktop shell (PD-101).
 [patch.crates-io]
 svg2pdf = { path = "../../../vendor/svg2pdf" }
+# rhwp 0.9 links the `ureq` HTTP client and a TLS stack only for its native web font download; the stand-in fails
+# every request, so none of it is compiled in (PD-403).
+ureq = { path = "../../../vendor/ureq-offline" }
 
 [profile.release]
 opt-level = "s"

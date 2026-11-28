@@ -50,7 +50,7 @@ function main() {
     commit: config.commit,
     rustToolchain: config.rustToolchain,
     wasmPackVersion: config.wasmPackVersion,
-    buildCommand: "wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp, no extra RUSTFLAGS)",
+    buildCommand: "CARGO_PROFILE_RELEASE_OPT_LEVEL=s wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp, no extra RUSTFLAGS)",
     buildHost: opts.host ?? `${process.platform}-${process.arch}`,
     artifacts: describeArtifacts(target),
   };

@@ -3302,7 +3302,6 @@ export interface InitOutput {
     readonly hwpdocument_getDimMasterPages: (a: number) => number;
     readonly hwpdocument_getDocumentFontSelectionPlan: (a: number) => [number, number];
     readonly hwpdocument_getDocumentInfo: (a: number) => [number, number];
-    readonly hwpdocument_getDpi: (a: number) => number;
     readonly hwpdocument_getEndnoteShape: (a: number, b: number) => [number, number, number, number];
     readonly hwpdocument_getEquationProperties: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly hwpdocument_getEventLog: (a: number) => [number, number];
@@ -3692,13 +3691,16 @@ export interface InitOutput {
     readonly hwpdocument_updateStyle: (a: number, b: number, c: number, d: number) => number;
     readonly hwpdocument_updateStyleShapes: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly hwpviewer_new: (a: number) => number;
+    readonly hwpviewer_pageCount: (a: number) => number;
     readonly hwpviewer_pendingTaskCount: (a: number) => number;
     readonly hwpviewer_renderPageHtml: (a: number, b: number) => [number, number, number, number];
     readonly hwpviewer_renderPageSvg: (a: number, b: number) => [number, number, number, number];
     readonly hwpviewer_renderPageSvgWithProfile: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly hwpviewer_setAnnotateMetricFont: (a: number, b: number) => void;
     readonly hwpviewer_setZoom: (a: number, b: number) => void;
     readonly hwpviewer_updateViewport: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly hwpviewer_visiblePages: (a: number) => [number, number];
+    readonly init_panic_hook: () => void;
     readonly isPrintMetafile: (a: number, b: number) => number;
     readonly mapPrintBitmapClip: (a: number, b: number, c: number, d: number) => any;
     readonly mapPrintBitmapImage: (a: number, b: number, c: number, d: number) => any;
@@ -3712,10 +3714,8 @@ export interface InitOutput {
     readonly resamplePrintBitmapRgba: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly resamplePrintFrameRgba: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly version: () => [number, number];
-    readonly init_panic_hook: () => void;
-    readonly hwpviewer_pageCount: (a: number) => number;
+    readonly hwpdocument_getDpi: (a: number) => number;
     readonly hwpdocument_prepareNativeOtfFonts: (a: number, b: any) => [number, number, number];
-    readonly hwpviewer_setAnnotateMetricFont: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

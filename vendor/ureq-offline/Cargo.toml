@@ -1,0 +1,10 @@
+[package]
+name = "ureq"
+version = "3.5.2"
+edition = "2021"
+license = "Apache-2.0"
+description = "Offline stand-in for the ureq HTTP client (the part rhwp's native web font download calls): every request fails, no TLS stack is linked (PD-403)"
+publish = false
+
+[lib]
+doctest = false

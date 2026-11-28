@@ -257,7 +257,7 @@ rhwp 저장소는 **추적 파일 41,624개, 약 5.3 GB**다 `[확인]`(`git ls-
 - **WASM은 커밋된 벤더 산출물을 쓴다(참조 앱 방식).** CI는 `vendor/rhwp-core/*` 크기와 SHA-256을 `PROVENANCE.json`과 대조할 뿐 다시 빌드하지 않는다. 이유는 다음과 같다:
   1. 매 CI에 1.93.1 + wasm-pack + rhwp 릴리스 빌드(의존성에 암호 크레이트 다수, `wasm_api.rs` 9천 줄)를 추가하면 Windows 작업 시간이 크게 는다(§3.5).
   2. 엔진 MSRV 정책과 툴체인이 섞이지 않는다.
-- **재현 검증**: `.github/workflows/rhwp-wasm-rebuild.yml`(수동 실행, ubuntu)이 `RUSTUP_TOOLCHAIN=1.93.1 wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api`로 다시 빌드해 해시를 비교한다(rhwp 0.9의 기본 기능에는 PDF 가져오기 코드가 들어 있어 WASM이 두 배 넘게 커지므로 끈다, PD-403).
+- **재현 검증**: `.github/workflows/rhwp-wasm-rebuild.yml`(수동 실행, ubuntu)이 `RUSTUP_TOOLCHAIN=1.93.1 CARGO_PROFILE_RELEASE_OPT_LEVEL=s wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api`로 다시 빌드해 해시를 비교한다(rhwp 0.9의 기본 기능에는 PDF 가져오기 코드가 들어 있어 WASM이 27.9 MB가 되므로 끄고, 크기 최적화 `s`로 19.2 MB를 15.7 MB로 줄였다. 속도는 같다, PD-403).
   - wasm-bindgen 산출물에는 빌드 경로가 패닉 메시지로 들어갈 수 있다. `RUSTFLAGS=--remap-path-prefix=$PWD=/rhwp`로 고정하지 않으면 해시가 달라질 수 있다 `[추정]`.
   - 재현이 되지 않으면 "CI 빌드 산출물 = 벤더 갱신 PR의 유일한 원천"으로 정책을 정한다(§8 Q10).
 - 주의: 경로 의존(`path = "../../third_party/rhwp"`)으로 빌드하면 툴체인은 **호출 디렉터리**의 것을 쓴다. 서브모듈의 `rust-toolchain.toml`은 적용되지 않으므로 6단계에서는 `cargo +1.93.1`을 명시해야 한다.
