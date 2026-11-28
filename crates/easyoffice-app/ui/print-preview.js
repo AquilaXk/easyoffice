@@ -12,7 +12,7 @@
   const DEFAULT_STAGE_H = 560;
   const STAGE_PAD_PX = 28;
   const SPREAD_GAP_PX = 14;
-  const SUPPORTED_MODULES = new Set(["DOC", "SHEET", "SLIDE", "BASE", "BOARD", "PDF"]);
+  const SUPPORTED_MODULES = new Set(["DOC", "SHEET", "SLIDE", "BASE", "BOARD", "PDF", "HWP_EMBED"]);
 
   const doc = host.document;
   if (!doc) return;
@@ -41,6 +41,11 @@
 
   function isCurrentModuleSupported() {
     return SUPPORTED_MODULES.has(activeModuleCode());
+  }
+
+  // The Hangul editor window builds its pages from the editor's own page batches (`hwp-print.js`); every other window from `office-print.js`.
+  function printProvider() {
+    return activeModuleCode() === "HWP_EMBED" ? host.__EASYOFFICE_HWP_PRINT__ : host.__EASYOFFICE_OFFICE_PRINT__;
   }
 
   function cancelScheduledRefresh() {
@@ -118,7 +123,7 @@
       if (openState) close();
       return false;
     }
-    const officePrint = host.__EASYOFFICE_OFFICE_PRINT__;
+    const officePrint = printProvider();
     if (!officePrint?.buildPreview) return false;
 
     const seq = ++renderSeq;
@@ -292,7 +297,7 @@
     $("btn-pp-prev")?.addEventListener("click", () => goToPage(currentPage - 1));
     $("btn-pp-next")?.addEventListener("click", () => goToPage(currentPage + 1));
     $("btn-pp-print")?.addEventListener("click", () => {
-      const officePrint = host.__EASYOFFICE_OFFICE_PRINT__;
+      const officePrint = printProvider();
       if (!officePrint?.print) return;
       Promise.resolve(officePrint.print()).catch((err) => {
         officePrint.notify?.(err?.message || String(err));

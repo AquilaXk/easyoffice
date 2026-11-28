@@ -133,6 +133,8 @@ const OFFICIAL_EDITOR_COMMANDS = {
   "page:column-break": "page:column-break",
   "page:page-border": "page:page-border",
   "page:new-number": "page:new-page-num",
+  "page:page-number": "page:page-number",
+  "page:section-break": "page:section-break",
   "page:section-settings": "page:section-settings",
   "table:insert-row-col": "table:insert-row-col",
   "table:delete-row-col": "table:delete-row-col",

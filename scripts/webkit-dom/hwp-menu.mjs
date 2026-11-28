@@ -84,6 +84,76 @@ export const hwpMenuSteps = [
     await assert.rejects(editorCall(page, "exportHwpProtected", {}), /암호가 설정되어 있지 않습니다/);
   }],
 
+  ["쪽 ▸ 쪽 번호 매기기: the dialog has the ten positions, the formats, 줄표 and 시작 번호, and reads its state back from the engine (PD-403)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    const pageMenu = studio.locator('#menu-bar .menu-item[data-menu="page"]');
+    assert.deepEqual(await pageMenu.locator(':scope > .menu-dropdown > .md-item > .md-label').filter({ hasText: /쪽 번호 매기기|구역 나누기/ }).allTextContents(), ["쪽 번호 매기기…", "구역 나누기"]);
+    const open = () => void editorCall(page, "automation.execute", { id: "page:page-number", allowDialog: true }).catch(() => {});
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: "쪽 번호 매기기" }) });
+    open();
+    await dialog.waitFor();
+    const radios = dialog.locator('input[type="radio"][name="page-number-position"]');
+    assert.equal(await radios.count(), 10, "the ten positions");
+    assert.deepEqual(await dialog.locator(".dialog-section-title").allTextContents(), ["번호 위치"]);
+    assert.deepEqual(await dialog.locator(".pn-group-title").allTextContents(), ["각 쪽", "홀짝수 쪽"]);
+    assert.equal(await dialog.locator("select.dialog-select option").count(), 17, "the 17 number formats");
+    const box = await radios.first().boundingBox();
+    const second = await radios.nth(1).boundingBox();
+    assert.ok(box && second && Math.abs(box.y - second.y) < 2 && second.x > box.x, "the positions sit in a grid row");
+    // 바깥쪽 위 (7), 로마 대문자, 줄표, 시작 번호 3.
+    await dialog.locator('input[type="radio"][value="7"]').check();
+    await dialog.locator("select.dialog-select").selectOption("2", { force: true }).catch(async () => {
+      await dialog.locator("select.dialog-select").evaluate((select) => { select.value = "2"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    });
+    await dialog.locator('label.dialog-checkbox input[type="checkbox"]').check();
+    await dialog.locator('input.dialog-input[type="number"]').fill("3");
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    open();
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('input[type="radio"][value="7"]').isChecked(), true, "the position is read back");
+    assert.equal(await dialog.locator("select.dialog-select").evaluate((select) => select.value), "2");
+    assert.equal(await dialog.locator('label.dialog-checkbox input[type="checkbox"]').isChecked(), true);
+    assert.equal(await dialog.locator('input.dialog-input[type="number"]').inputValue(), "3");
+    await dialog.locator(".dialog-btn").last().click();
+    await dialog.waitFor({ state: "detached" });
+    // The engine's own text on the first page: - III - at the top (the start number 3 in roman capitals).
+    // The sample numbers its pages from its own 새 번호 (the engine draws that number); the shape is the dialog's: - I - at the top.
+    const batch = await editorCall(page, "getPrintPages", { from: 0, count: 4 });
+    const shaped = batch.pages.some((p) => /<text[^>]*>-<\/text>\s*<text[^>]*>I<\/text>\s*<text[^>]*>-<\/text>/.test(p.svg));
+    assert.ok(shaped, "a page carries the number in roman capitals between two dashes");
+  }],
+
+  ["쪽 ▸ 구역 나누기 adds a section at the caret and one undo takes it back (PD-403)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    const sections = async () => Number(/\/\s*(\d+)/.exec(await studio.locator("#sb-section").textContent())?.[1] ?? 0);
+    const before = await sections();
+    const ran = await editorCall(page, "automation.execute", { id: "page:section-break" });
+    await studio.locator("#sb-section").filter({ hasText: new RegExp(`/\\s*${before + 1}`) }).waitFor({ timeout: 10000 }).catch(async (err) => {
+      throw new Error(`${err.message.split("\n")[0]} (execute answered ${JSON.stringify(ran)}, status "${await studio.locator("#sb-section").textContent()}")`);
+    });
+    assert.equal(await sections(), before + 1);
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    await studio.locator("#sb-section").filter({ hasText: new RegExp(`/\\s*${before}\\b`) }).waitFor({ timeout: 10000 });
+  }],
+
+  ["파일 ▸ 미리 보기 shows the editor's pages in the preview pane (PD-403)", async (page) => {
+    await openSampleWithPanel(page);
+    const pages = await editorCall(page, "pageCount", {});
+    assert.ok(pages > 1, "the sample has several pages");
+    await page.evaluate(() => window.__EASYOFFICE_PRINT_PREVIEW__.open());
+    await page.waitForSelector("#print-preview-stage .print-preview-sheet");
+    assert.equal(await page.locator("#print-preview-stage .print-preview-sheet").count(), pages, "one card per page");
+    assert.equal(await page.locator("#print-preview-stage .print-preview-sheet > .eo-print-page > svg").count(), pages, "each card holds the page's SVG");
+    assert.match(await page.locator("#pp-page-status").textContent(), new RegExp(`1 / ${pages} 쪽`));
+    const sheet = await page.locator("#print-preview-stage .print-preview-sheet").first().boundingBox();
+    const svg = await page.locator("#print-preview-stage .print-preview-sheet svg").first().boundingBox();
+    assert.ok(sheet && svg && svg.width > 100 && Math.abs(svg.width - sheet.width) < 4, "the page fills its card");
+    await page.evaluate(() => window.__EASYOFFICE_PRINT_PREVIEW__.close());
+  }],
+
   ["the editor hides its own menu row when the shell says the native menu bar is drawn (nativeMenu=1) and keeps the toolbar", async (page) => {
     await page.goto(`${page.url().split("/?")[0]}${STUDIO_URL}?nativeMenu=1`);
     await page.waitForSelector("#icon-toolbar");

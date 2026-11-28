@@ -80,6 +80,8 @@ import { createShellFontBridge } from './embed/host-fonts.ts';
 import { initToolbarLabels, onToolbarLabelsToggle, setToolbarLabels, toolbarLabelsCommand } from './ui/toolbar-labels.ts';
 import { cellSelectionEnterCommand } from './command/cell-selection.ts';
 import { createSavePassword } from './embed/save-password.ts';
+import { pageNumberCommand } from './command/page-number.ts';
+import { sectionBreakCommand } from './command/section-break.ts';
 import { showHwpSavePasswordDialog } from '@/ui/hwp-password-dialog';
 import { safeCopyCommand, safeCutCommand } from './command/safe-cut.ts';
 import type { EmbedRendererRuntimeRequestV1 } from '@/embed/rpc-router';
@@ -288,6 +290,8 @@ registry.register(cellSelectionEnterCommand);
 const savePassword = createSavePassword(showHwpSavePasswordDialog, () => eventBus.emit('document-password-set'));
 registry.register(savePassword.command);
 registry.registerAll(pageCommands);
+registry.register(pageNumberCommand);
+registry.register(sectionBreakCommand);
 registry.registerAll(toolCommands);
 // 공식 메뉴의 키: 문자표 Ctrl+F10, 줄/칸 추가하기 Alt+Insert(줄/칸 지우기는 Alt+Delete), chord 표기는 Ctrl+K,H 꼴.
 applyOfficialShortcuts(defaultShortcuts, registry);
@@ -552,6 +556,8 @@ function setupEventListeners(): void {
       documentPageNumber: pageInfo?.pageNumber,
     });
     if (pageInfo) {
+      // 구역 나누기가 구역 수를 바꾸므로 문서를 열 때 센 값을 쓰지 않고 쪽이 바뀔 때마다 읽는다 (PD-403).
+      viewState.totalSections = wasm.getSectionCount();
       sbSection().textContent = t('ui.sbSection.text', { p1: pageInfo.sectionIndex + 1, p2: viewState.totalSections });
     }
   });
@@ -810,9 +816,9 @@ installEmbedRuntime({
         },
       );
     },
-    async getPageSvg(page) {
+    async getPageSvg(page, profile) {
       await initPromise;
-      return wasm.renderPageSvg(page);
+      return profile === undefined ? wasm.renderPageSvg(page) : wasm.renderPageSvgWithProfile(page, profile);
     },
     // EasyOffice extension (print-pages-v1): the shell prints from batches of print-profile pages.
     async getPrintPages(from, count) {

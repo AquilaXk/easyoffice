@@ -1,0 +1,23 @@
+/* 쪽 번호 매기기 대화상자 (PD-403): 번호 위치의 라디오를 세 칸 격자로 둔다. */
+.pn-group {
+  margin-bottom: 8px;
+}
+
+.pn-group:last-child {
+  margin-bottom: 0;
+}
+
+.pn-group-title {
+  text-align: left;
+  margin-bottom: 4px;
+}
+
+.pn-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 12px;
+}
+
+.pn-grid-pairs {
+  grid-template-columns: repeat(2, 1fr);
+}

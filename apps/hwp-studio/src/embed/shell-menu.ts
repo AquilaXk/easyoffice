@@ -14,6 +14,7 @@ export const SHELL_COMMANDS = [
   'save',
   'save-as',
   'export-pdf',
+  'print-preview',
   'print',
   'close',
   'about',

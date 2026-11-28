@@ -455,7 +455,7 @@
     "slide:align-left", "slide:align-center", "slide:align-right", "slide:align-top", "slide:align-middle", "slide:align-bottom",
     "slide:distribute-h", "slide:distribute-v",
   ]);
-  const PRINT_PREVIEW_MODULES = new Set(["DOC", "SHEET", "SLIDE", "BASE", "BOARD", "PDF"]);
+  const PRINT_PREVIEW_MODULES = new Set(["DOC", "SHEET", "SLIDE", "BASE", "BOARD", "PDF", "HWP_EMBED"]);
 
   function nativeMenuModuleApplies(id, commandModule) {
     if (!commandModule) return true;
@@ -658,6 +658,7 @@
         case "save": return report(actions.save?.());
         case "save-as": return report(actions.saveAs?.(request.format));
         case "export-pdf": return report(actions.exportPdf?.());
+        case "print-preview": return report(actions.printPreview?.());
         case "print": return report(actions.print?.());
         case "close": return report(actions.close?.());
         case "about": return openAbout();

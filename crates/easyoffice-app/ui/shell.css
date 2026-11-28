@@ -748,7 +748,7 @@
 
 /* Docked live print preview pane and document layout inspector dialog (PD-258). */
 .print-preview-pane { display: flex; flex-direction: column; width: min(460px, 44vw); min-width: 320px; flex-shrink: 0; border-left: 1px solid var(--ui-border-light); background: var(--doc-workspace); color: var(--ui-text); overflow: hidden; }
-.print-preview-pane[hidden], .app-shell[data-hwp-embed="true"] .print-preview-pane { display: none; }
+.print-preview-pane[hidden] { display: none; }
 .print-preview-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 8px; background: var(--ui-bg-light); border-bottom: 1px solid var(--ui-border-light); flex-shrink: 0; }
 .print-preview-title { font-size: var(--font-size-base); font-weight: 700; color: var(--color-primary-dark); margin-right: 4px; white-space: nowrap; }
 .print-preview-group, .print-preview-actions { display: inline-flex; align-items: center; gap: 2px; }
@@ -763,6 +763,7 @@
 .print-preview-sheet[data-current-page="true"] { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
 .print-preview-empty { padding: 24px 16px; text-align: center; font-size: var(--font-size-base); color: var(--ui-text-muted); }
 .print-preview-pane .eo-print-page, .print-preview-pane .eo-print-flow { width: 100%; height: 100%; margin: 0; box-sizing: border-box; overflow: hidden; background: var(--doc-paper); color: var(--caret-color); }
+.print-preview-pane .eo-print-page > svg { display: block; width: 100%; height: 100%; }
 .print-preview-pane .eo-print-doc-page { position: relative; }
 .print-preview-pane .eo-print-body { position: absolute; overflow: hidden; }
 .print-preview-pane .eo-print-unit { position: absolute; left: 0; right: 0; }

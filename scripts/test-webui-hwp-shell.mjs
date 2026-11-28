@@ -19,7 +19,7 @@ const OVERLAY = new URL("../apps/hwp-studio/", import.meta.url);
 
 const COMMANDS = [
   "new", "open", "recent", "recent-dialog", "save", "save-as", "export-pdf",
-  "print", "close", "about", "theme-system", "theme-light", "theme-dark", "theme-toggle",
+  "print-preview", "print", "close", "about", "theme-system", "theme-light", "theme-dark", "theme-toggle",
 ];
 
 // ---- fake editor (embed protocol) -------------------------------------------------------------
@@ -171,11 +171,11 @@ test("overlay 파일·보기·도움말 menus expose shell commands and omit dup
   const commands = new Set([...block.matchAll(/data-shell-cmd="([^"]+)"/g)].map((m) => m[1]));
   assert.ok(block.includes("data-shell-recent"), "the recent submenu is filled by the shell's list");
   const byName = (a, b) => a.localeCompare(b);
-  assert.deepEqual([...commands].sort(byName), ["close", "export-pdf", "new", "open", "print", "save", "save-as"].sort(byName));
+  assert.deepEqual([...commands].sort(byName), ["close", "export-pdf", "new", "open", "print", "print-preview", "save", "save-as"].sort(byName));
   assert.deepEqual([...block.matchAll(/data-cmd="([^"]+)"/g)].map((m) => m[1]), ["file:page-setup"], "page setup is the only editor-native file command in the 파일 menu");
-  // Hangul order: new, open, recent, save, save as, export, page setup, print, close.
+  // Hangul order: new, open, recent, save, save as, export, page setup, preview, print, close.
   const order = [...block.matchAll(/data-(?:shell-cmd|cmd)="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(order, ["new", "open", "save", "save-as", "save-as", "export-pdf", "file:page-setup", "print", "close"]);
+  assert.deepEqual(order, ["new", "open", "save", "save-as", "save-as", "export-pdf", "file:page-setup", "print-preview", "print", "close"]);
   const helpBlock = html.slice(html.indexOf('data-menu="help"'));
   assert.ok(helpBlock.includes('data-shell-cmd="about"'), "help menu holds about");
   // The official menus have no place for the theme (PD-396): it sits under 환경 설정 in the 도구 menu, not in 보기.

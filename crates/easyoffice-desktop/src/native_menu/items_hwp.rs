@@ -16,6 +16,7 @@ const fn editor(id: &'static str, label: &'static str) -> MenuItemSpec {
 /// (the help pages of the menus), where the shared text is another program's word.
 pub fn label(id: &str) -> Option<&'static str> {
     Some(match id {
+        "file:print-preview" => "미리 보기",
         "edit:undo" => "되돌리기",
         "edit:cut" => "오려 두기",
         "edit:copy" => "복사하기",
@@ -79,9 +80,11 @@ pub const HWP_ITEMS: &[MenuItemSpec] = &[
     editor("format:hwp-line-up", "줄 간격 늘림"),
     editor("format:hwp-line-down", "줄 간격 줄임"),
     editor("page:page-border", "쪽 테두리/배경"),
+    editor("page:page-number", "쪽 번호 매기기…"),
     editor("page:new-number", "새 번호로 시작"),
     editor("page:hide-current", "현재 쪽만 감추기"),
     editor("page:column-break", "단 나누기"),
+    editor("page:section-break", "구역 나누기"),
     editor("page:section-settings", "구역 설정"),
     editor("table:insert-row-col", "줄/칸 추가하기"),
     editor("table:delete-row-col", "줄/칸 지우기"),

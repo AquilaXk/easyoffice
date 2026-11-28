@@ -71,9 +71,11 @@ fn the_hangul_bar_follows_the_official_menu_order_and_names() {
         "page:footer"
     ]));
     assert!(in_order(&[
+        "page:page-number",
         "page:new-number",
         "page:break",
         "page:column-break",
+        "page:section-break",
         "page:columns",
         "page:section-settings",
         "page:manuscript",
@@ -118,8 +120,9 @@ fn the_hangul_bar_follows_the_official_menu_order_and_names() {
 /// actions are the ones its keyboard shortcuts and its own 파일 menu already run. Only that
 /// window's bar has the export; the other windows' bars have no item that is grayed out there.
 /// The official 한글 file menu names the export 'PDF로 저장하기' and lists it before 편집 용지, then 인쇄;
-/// PDF has no key (the official Ctrl+E is 지우기), print keeps the reference key. 미리 보기 and 문서 정보 are not in the bar: the editor has no such command and
-/// the page's preview pane does not read the editor's pages yet.
+/// PDF has no key (the official Ctrl+E is 지우기), print keeps the reference key. 미리 보기 is the page's preview
+/// pane, which reads the editor's pages through `getPrintPages` (PD-403) and sits before 인쇄. 문서 정보 is not in
+/// the bar: the engine has no document summary to show.
 #[test]
 fn the_hangul_file_menu_has_pdf_export_and_print_in_the_official_order() {
     let export = spec("file:export-pdf");
@@ -134,15 +137,20 @@ fn the_hangul_file_menu_has_pdf_export_and_print_in_the_official_order() {
     );
     let file = lines_of(MenuKind::Hwp, "파일");
     assert_eq!(
-        file[file.len() - 6..],
+        file[file.len() - 7..],
         [
             "file:save-as",
             "file:save-as-hwpx",
             "file:export-pdf",
             "-",
             "file:page-setup",
+            "file:print-preview",
             "file:print",
         ],
-        "save as, save as hwpx, PDF, a separator, page setup, print"
+        "save as, save as hwpx, PDF, a separator, page setup, preview, print"
+    );
+    assert_eq!(
+        label_for(MenuKind::Hwp, spec("file:print-preview")),
+        "미리 보기"
     );
 }

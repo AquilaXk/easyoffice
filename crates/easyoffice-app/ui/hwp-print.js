@@ -438,6 +438,31 @@
       }
     }
 
+    // The preview pane's pages (`print-preview.js`): the same batches and sanitizing as the print job, but the pages stay
+    // detached (the pane puts them in its cards) and the sizes are returned instead of `@page` rules.
+    async function buildPreview() {
+      if (job) throw new Error(MSG_BUSY);
+      if (!hwpHost.getCapabilities().includes(CAPABILITY)) throw new Error(MSG_UNSUPPORTED);
+      job = { cancelled: false };
+      const pages = [];
+      const pageSizesMm = [];
+      const sink = {
+        root: { appendChild: (page) => pages.push(page) },
+        rules: { classFor: (widthMm, heightMm) => (pageSizesMm.push({ width: widthMm, height: heightMm }), "") },
+      };
+      document.addEventListener("keydown", onKeydown);
+      showProgress(progressText(0, 0));
+      try {
+        const done = await fetchPagesFrom(sink, 0, null, 0);
+        if (!done || job.cancelled) throw new Error(MSG_CANCELLED);
+        return { module: "HWP_EMBED", pages, pageSizesMm, flowMargin: "0mm", rulesCss: [] };
+      } finally {
+        document.removeEventListener("keydown", onKeydown);
+        hideProgress();
+        job = null;
+      }
+    }
+
     const print = async () => (await runJob(printPrepared)) === true;
     const smoke = async () => {
       const detail = await runJob(inspectPrepared);
@@ -445,7 +470,9 @@
       return detail;
     };
 
-    return { print, smoke, cancel: cancelPrint, isBusy: () => job !== null };
+    const api = { print, smoke, buildPreview, cancel: cancelPrint, isBusy: () => job !== null };
+    host.__EASYOFFICE_HWP_PRINT__ = api;
+    return api;
   }
 
   host.__EASYOFFICE_CREATE_HWP_PRINT__ = createHwpPrint;
