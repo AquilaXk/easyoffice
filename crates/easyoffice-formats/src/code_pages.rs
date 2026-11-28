@@ -1,44 +1,35 @@
 //! Windows code pages for legacy 8-bit text: the single-byte pages 874 and 1250..=1258, and the
 //! double-byte pages 932 (Shift_JIS), 936 (GBK), 949 (UHC, see [`crate::cp949`]) and 950 (Big5).
 //!
-//! 참조 구현: encoding_rs 0.8.44 (`src/single_byte.rs`, `src/shift_jis.rs`, `src/gb18030.rs`,
-//! `src/big5.rs`; (Apache-2.0 OR MIT) AND BSD-3-Clause, Copyright Mozilla Foundation). 표 데이터는
-//! WHATWG Encoding Standard의 `index-windows-*`, `index-jis0208`, `index-gb18030`, `index-big5`
-//! 이며 BSD-3-Clause(`LICENSE-WHATWG`). encoding_rs의 디코더를 이식하지 않고, 두 바이트 조합마다
-//! encoding_rs가 돌려주는 글자를 `u16` 리틀 엔디언으로 평탄화한 표 4장을 `code_page_data/`에
-//! 둔다. 조회는 `(lead - first_lead) * trail_span + trail_index` 직접 인덱싱이며 값 0은 미할당
-//! 칸이다. 출처 고지는 `THIRD_PARTY_NOTICES.md`.
-//!
-//! 표 범위: `sbcs.bin` 10쪽 x 0x80..=0xFF, `sjis.bin` 리드 0x81..=0x9F·0xE0..=0xFC x 트레일
-//! 0x40..=0x7E·0x80..=0xFC (사용자 정의 0xF0..=0xF9 행은 U+E000부터), `gbk.bin` 리드 0x81..=0xFE x
-//! 트레일 0x40..=0x7E·0x80..=0xFE, `big5.bin` 리드 0x81..=0xFE x 트레일 0x40..=0x7E·0xA1..=0xFE.
-//! Big5의 BMP 밖 글자(홍콩 보충 문자 중 U+10000 이상)와 두 글자로 풀리는 네 칸은 비워 두었다(윈도우
-//! 950에 없다). GB18030의 네 바이트 열도 936에 없어 다루지 않는다.
+//! Thin adapter over the workspace dependency `encoding_rs` ((Apache-2.0 OR MIT) AND
+//! BSD-3-Clause WHATWG Encoding Standard table data; see `THIRD_PARTY_NOTICES.md`), matching
+//! the Windows BMP pair space (`<= U+FFFF`) and RTF fallback rules without bundled binary tables.
+
+use encoding_rs::{
+    Encoding, BIG5, GBK, SHIFT_JIS, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252, WINDOWS_1253,
+    WINDOWS_1254, WINDOWS_1255, WINDOWS_1256, WINDOWS_1257, WINDOWS_1258, WINDOWS_874,
+};
 
 use crate::cp949::decode_cp949_pair;
 
-static SBCS: &[u8; SBCS_PAGES * SBCS_HIGH_BYTES * 2] = include_bytes!("code_page_data/sbcs.bin");
-static SJIS: &[u8; SJIS_LEADS * SJIS_TRAILS * 2] = include_bytes!("code_page_data/sjis.bin");
-static GBK: &[u8; GBK_LEADS * GBK_TRAILS * 2] = include_bytes!("code_page_data/gbk.bin");
-static BIG5: &[u8; BIG5_LEADS * BIG5_TRAILS * 2] = include_bytes!("code_page_data/big5.bin");
+/// Single-byte encodings in the order of [`CodePage::from_number`]: 874, then 1250..=1258.
+static SBCS_ENCODINGS: [&Encoding; 10] = [
+    WINDOWS_874,
+    WINDOWS_1250,
+    WINDOWS_1251,
+    WINDOWS_1252,
+    WINDOWS_1253,
+    WINDOWS_1254,
+    WINDOWS_1255,
+    WINDOWS_1256,
+    WINDOWS_1257,
+    WINDOWS_1258,
+];
 
-/// Pages in `sbcs.bin`, in the order of [`CodePage::from_number`]: 874, then 1250..=1258.
-const SBCS_PAGES: usize = 10;
-/// Bytes 0x80..=0xFF of a single-byte page.
-const SBCS_HIGH_BYTES: usize = 128;
-const SJIS_LEADS: usize = 60;
-const SJIS_TRAILS: usize = 188;
-const GBK_LEADS: usize = 126;
-const GBK_TRAILS: usize = 190;
-const BIG5_LEADS: usize = 126;
-const BIG5_TRAILS: usize = 157;
-/// Trail bytes 0x40..=0x7E of Big5 come first in a row, then 0xA1..=0xFE.
-const BIG5_LOW_TRAILS: usize = 63;
-
-/// A code page the engine has a table for.
+/// A code page supported by the reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodePage {
-    /// 874 and 1250..=1258: the page's index in `sbcs.bin`.
+    /// 874 and 1250..=1258: index into [`SBCS_ENCODINGS`].
     SingleByte(u8),
     /// 932
     ShiftJis,
@@ -50,17 +41,16 @@ pub(crate) enum CodePage {
     Big5,
 }
 
-/// The two bytes of a table cell as a character; `0` marks an unassigned cell.
 #[inline]
-fn cell(table: &[u8], index: usize) -> Option<char> {
-    let unit = u16::from_le_bytes([table[2 * index], table[2 * index + 1]]);
-    (unit != 0)
-        .then(|| char::from_u32(u32::from(unit)))
-        .flatten()
+fn decode_exact_bmp(encoding: &'static Encoding, input: &[u8]) -> Option<char> {
+    let text = encoding.decode_without_bom_handling_and_without_replacement(input)?;
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    (chars.next().is_none() && ch <= '\u{FFFF}').then_some(ch)
 }
 
 impl CodePage {
-    /// The page for a Windows code page number (`\ansicpgN`), if the engine has its table.
+    /// The page for a Windows code page number (`\ansicpgN`), if supported.
     pub(crate) fn from_number(number: u32) -> Option<Self> {
         Some(match number {
             874 => Self::SingleByte(0),
@@ -105,18 +95,19 @@ impl CodePage {
         }
     }
 
-    /// The character of a byte that stands alone: ASCII everywhere; 0x80..=0xFF through the
-    /// page's table or, for 932, the half-width katakana 0xA1..=0xDF and for 936 the euro 0x80.
-    /// 949 keeps the Latin-1 reading of a lone high byte that the RTF reader always had.
+    /// The character of a byte that stands alone: ASCII everywhere; 0x80..=0xFF through
+    /// `encoding_rs` for single-byte pages, 0x80 and half-width katakana 0xA1..=0xDF for 932,
+    /// and euro 0x80 for 936. 949 keeps the Latin-1 reading of a lone high byte.
     pub(crate) fn decode_single(self, byte: u8) -> Option<char> {
         if byte < 0x80 {
             return Some(char::from(byte));
         }
         match self {
-            Self::SingleByte(page) => cell(
-                SBCS,
-                usize::from(page) * SBCS_HIGH_BYTES + usize::from(byte - 0x80),
-            ),
+            Self::SingleByte(page) => {
+                let enc = *SBCS_ENCODINGS.get(usize::from(page))?;
+                let input = [byte];
+                decode_exact_bmp(enc, &input)
+            }
             Self::ShiftJis => match byte {
                 0x80 => Some('\u{80}'),
                 0xA1..=0xDF => char::from_u32(0xFF61 + u32::from(byte - 0xA1)),
@@ -135,35 +126,27 @@ impl CodePage {
             Self::SingleByte(_) => None,
             Self::Uhc => decode_cp949_pair(lead, trail),
             Self::ShiftJis => {
-                let row = match lead {
-                    0x81..=0x9F => lead - 0x81,
-                    0xE0..=0xFC => lead - 0xE0 + 31,
-                    _ => return None,
-                };
-                let col = match trail {
-                    0x40..=0x7E => trail - 0x40,
-                    0x80..=0xFC => trail - 0x41,
-                    _ => return None,
-                };
-                cell(SJIS, usize::from(row) * SJIS_TRAILS + usize::from(col))
+                if !matches!(lead, 0x81..=0x9F | 0xE0..=0xFC)
+                    || !matches!(trail, 0x40..=0x7E | 0x80..=0xFC)
+                {
+                    return None;
+                }
+                let input = [lead, trail];
+                decode_exact_bmp(SHIFT_JIS, &input)
             }
             Self::Gbk => {
-                let col = match trail {
-                    0x40..=0x7E => trail - 0x40,
-                    0x80..=0xFE => trail - 0x41,
-                    _ => return None,
-                };
-                let row = lead.checked_sub(0x81).filter(|r| *r < 126)?;
-                cell(GBK, usize::from(row) * GBK_TRAILS + usize::from(col))
+                if !matches!(lead, 0x81..=0xFE) || !matches!(trail, 0x40..=0x7E | 0x80..=0xFE) {
+                    return None;
+                }
+                let input = [lead, trail];
+                decode_exact_bmp(GBK, &input)
             }
             Self::Big5 => {
-                let col = match trail {
-                    0x40..=0x7E => usize::from(trail - 0x40),
-                    0xA1..=0xFE => BIG5_LOW_TRAILS + usize::from(trail - 0xA1),
-                    _ => return None,
-                };
-                let row = lead.checked_sub(0x81).filter(|r| *r < 126)?;
-                cell(BIG5, usize::from(row) * BIG5_TRAILS + col)
+                if !matches!(lead, 0x81..=0xFE) || !matches!(trail, 0x40..=0x7E | 0xA1..=0xFE) {
+                    return None;
+                }
+                let input = [lead, trail];
+                decode_exact_bmp(BIG5, &input)
             }
         }
     }
@@ -197,14 +180,6 @@ mod tests {
 
     fn page(number: u32) -> CodePage {
         CodePage::from_number(number).unwrap()
-    }
-
-    #[test]
-    fn table_sizes_match_their_row_and_column_counts() {
-        assert_eq!(SBCS.len(), 2560);
-        assert_eq!(SJIS.len(), 22_560);
-        assert_eq!(GBK.len(), 47_880);
-        assert_eq!(BIG5.len(), 39_564);
     }
 
     #[test]
@@ -293,18 +268,59 @@ mod tests {
 
     #[test]
     fn assigned_cell_counts_pin_the_tables() {
-        let assigned = |table: &[u8]| {
-            table
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .filter(|c| u16::from_le_bytes(**c) != 0)
-                .count()
-        };
-        assert_eq!(assigned(SJIS), 9_604);
-        assert_eq!(assigned(GBK), 23_940);
-        assert_eq!(assigned(BIG5), 16_877);
-        assert_eq!(SBCS.len() / 2 - assigned(SBCS), 23);
+        let mut fnv_sbcs = 0xcbf2_9ce4_8422_2325u64;
+        let mut sbcs_unassigned = 0usize;
+        for p in 0..SBCS_ENCODINGS.len() as u8 {
+            for b in 0x80u8..=0xFF {
+                let decoded = CodePage::SingleByte(p).decode_single(b);
+                if decoded.is_none() {
+                    sbcs_unassigned += 1;
+                }
+                fnv_sbcs = (fnv_sbcs ^ u64::from(decoded.map_or(0, u32::from)))
+                    .wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        assert_eq!(sbcs_unassigned, 23);
+        assert_eq!(fnv_sbcs, 0xc669_18af_1960_4a15);
+
+        let mut fnv_sjis = 0xcbf2_9ce4_8422_2325u64;
+        let mut sjis_assigned = 0usize;
+        for b1 in (0x81u8..=0x9F).chain(0xE0..=0xFC) {
+            for b2 in (0x40u8..=0x7E).chain(0x80..=0xFC) {
+                let decoded = CodePage::ShiftJis.decode_pair(b1, b2);
+                sjis_assigned += usize::from(decoded.is_some());
+                fnv_sjis = (fnv_sjis ^ u64::from(decoded.map_or(0, u32::from)))
+                    .wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        assert_eq!(sjis_assigned, 9_604);
+        assert_eq!(fnv_sjis, 0xe928_13c5_e7f2_0b79);
+
+        let mut fnv_gbk = 0xcbf2_9ce4_8422_2325u64;
+        let mut gbk_assigned = 0usize;
+        for b1 in 0x81u8..=0xFE {
+            for b2 in (0x40u8..=0x7E).chain(0x80..=0xFE) {
+                let decoded = CodePage::Gbk.decode_pair(b1, b2);
+                gbk_assigned += usize::from(decoded.is_some());
+                fnv_gbk = (fnv_gbk ^ u64::from(decoded.map_or(0, u32::from)))
+                    .wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        assert_eq!(gbk_assigned, 23_940);
+        assert_eq!(fnv_gbk, 0xdc39_08ae_7431_70f1);
+
+        let mut fnv_big5 = 0xcbf2_9ce4_8422_2325u64;
+        let mut big5_assigned = 0usize;
+        for b1 in 0x81u8..=0xFE {
+            for b2 in (0x40u8..=0x7E).chain(0xA1..=0xFE) {
+                let decoded = CodePage::Big5.decode_pair(b1, b2);
+                big5_assigned += usize::from(decoded.is_some());
+                fnv_big5 = (fnv_big5 ^ u64::from(decoded.map_or(0, u32::from)))
+                    .wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        assert_eq!(big5_assigned, 16_877);
+        assert_eq!(fnv_big5, 0x93b2_889c_bbde_d20e);
     }
 
     #[test]

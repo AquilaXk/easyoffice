@@ -11660,12 +11660,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### encoding_rs (EUC-KR decoder and legacy code page tables, (Apache-2.0 OR MIT) AND BSD-3-Clause)
+### encoding_rs (Windows code page decoders and WHATWG table data, (Apache-2.0 OR MIT) AND BSD-3-Clause)
 
 Source: https://github.com/hsivonen/encoding_rs (v0.8.44; code `Apache-2.0 OR MIT`, Copyright Mozilla Foundation, table data BSD-3-Clause from the WHATWG Encoding Standard).
-`crates/easyoffice-formats/src/cp949.rs` links the crate's `EUC_KR` decoder (code page 949) and keeps only the three decode policies of the readers.
-
-`crates/easyoffice-formats/src/code_pages.rs` still reads four tables in `crates/easyoffice-formats/src/code_page_data/` (`sbcs.bin`, `sjis.bin`, `gbk.bin`, `big5.bin`): for the single-byte code pages 874 and 1250..=1258 (the `index-windows-*` tables) and, for every lead and trail byte pair of Shift_JIS, GBK and Big5 (the `index-jis0208`, `index-gb18030` and `index-big5` tables), the character that v0.8.44 of the crate returns, written as little-endian `u16` (cells that are unassigned or lie beyond U+FFFF are 0). Moving these pages onto the crate is the next step of the replacement order of PD-269. The table data notice:
+`crates/easyoffice-formats/src/cp949.rs` links the crate's `EUC_KR` decoder (code page 949) and `crates/easyoffice-formats/src/code_pages.rs` links its `WINDOWS_874`, `WINDOWS_1250`..=`WINDOWS_1258`, `SHIFT_JIS`, `GBK`, and `BIG5` decoders directly (no bundled binary code page tables). The compiled crate includes the WHATWG Encoding Standard table data notice:
 
 ```
 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
