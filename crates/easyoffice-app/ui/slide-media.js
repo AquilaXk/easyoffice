@@ -94,8 +94,13 @@
     for (const type of editing ? ["mousedown"] : ["click", "dblclick", "mousedown"]) player.addEventListener(type, (ev) => ev.stopPropagation());
   }
 
-  // The `media` table and `mediaRef`s of a save payload: the save call (it passes the text extractor) carries the bytes, the other
-  // callers (lint, Copilot) only the refs.
+  // One IPC request holds 16 MiB (`MAX_IPC_HTTP_BODY_BYTES`); the slides' own JSON gets this much of it.
+  const IPC_BODY_BYTES = 16 * 1024 * 1024;
+  const IPC_SLIDE_JSON_BYTES = 1024 * 1024;
+
+  // The `media` table and `mediaRef`s of a save payload. Only the save call (it passes the text extractor) carries clips: the other
+  // callers (layout lint, Copilot) get the pictures alone, since a `mediaRef` without its table is refused by the engine. A save
+  // that would not fit one request is stopped here with a message.
   function wirePayload(payload, withBytes) {
     const utils = host.__EASYOFFICE_SHEET_UTILS__;
     const table = new Map();
@@ -104,21 +109,42 @@
         const clip = wire?.kind === "image" ? clipOf(wire.mediaId) : null;
         delete wire?.mediaId;
         delete wire?.mediaKind;
-        if (!clip) continue;
+        if (!clip || !withBytes) continue;
         if (!table.has(clip.id)) table.set(clip.id, { id: "med-" + (table.size + 1), ext: clip.ext, mime: clip.mime, kind: clip.kind, clip });
         wire.mediaRef = table.get(clip.id).id;
       }
     }
-    if (table.size > 0 && withBytes && utils) {
+    if (table.size > 0 && utils) {
+      const base64Of = (bytes) => Math.ceil(bytes / 3) * 4;
+      const pictures = (payload.images || []).reduce((sum, img) => sum + String(img?.dataBase64 || "").length, 0);
+      const clips = [...table.values()].reduce((sum, e) => sum + base64Of(e.clip.bytes.length), 0);
+      if (pictures + clips + IPC_SLIDE_JSON_BYTES > IPC_BODY_BYTES) {
+        const message = "저장할 수 없습니다: 그림과 미디어가 합쳐 " + Math.floor((IPC_BODY_BYTES - IPC_SLIDE_JSON_BYTES) / 1048576) + " MiB(Base64)를 넘습니다. 미디어나 그림을 줄이세요.";
+        const fb = host.document?.getElementById?.("status-command-feedback");
+        if (fb) fb.textContent = message;
+        throw new Error(message);
+      }
       payload.media = [...table.values()].map((e) => ({ id: e.id, ext: e.ext, dataBase64: utils.bytesToBase64(e.clip.bytes) }));
     }
     return payload;
+  }
+
+  // Frees what the clips of the deck that is closed hold: the blob URLs and the bytes.
+  function reset() {
+    for (const clip of clips.values()) {
+      if (clip.url) {
+        try { host.URL.revokeObjectURL(clip.url); } catch { /* the URL is gone with the page */ }
+      }
+    }
+    clips.clear();
   }
 
   // The deck read from a file: its `media` table registered and the pictures that name a clip pointed at it.
   function hydrate(res, slides) {
     const utils = host.__EASYOFFICE_SHEET_UTILS__;
     const byRef = new Map();
+    // A deck opened replaces the one before it, so the clips of that one are freed first.
+    reset();
     for (const e of Array.isArray(res?.media) ? res.media : []) {
       let bytes = null;
       try { bytes = utils?.base64ToBytes(e?.dataBase64); } catch { bytes = null; }
@@ -243,6 +269,6 @@
     return { bind, run, closeAll() {}, insertFile };
   }
 
-  host.__EASYOFFICE_SLIDE_MEDIA__ = { FORMATS, MAX_CLIP_BYTES, MAX_TOTAL_BYTES, headerMatches, extOf, register, clipOf, deckBytes, decorate, wirePayload, hydrate };
+  host.__EASYOFFICE_SLIDE_MEDIA__ = { FORMATS, MAX_CLIP_BYTES, MAX_TOTAL_BYTES, headerMatches, extOf, register, clipOf, deckBytes, decorate, wirePayload, hydrate, reset };
   host.__EASYOFFICE_CREATE_SLIDE_MEDIA__ = createSlideMedia;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

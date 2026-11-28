@@ -157,6 +157,40 @@ fn a_workbook_without_named_styles_is_written_as_before() {
 }
 
 #[test]
+fn a_name_with_markup_characters_is_escaped_in_the_file_and_read_back_whole() {
+    let (sheets, mut stylings) = workbook();
+    let mut list = (*stylings[0].cell_styles).clone();
+    list[0].name = "<b> & \"q\" 'x'".to_string();
+    stylings[0].cell_styles = Arc::new(list);
+    let bytes = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &stylings).unwrap();
+    let styles = part(&bytes, "xl/styles.xml");
+    assert!(
+        !styles.contains("name=\"<b>"),
+        "the name is escaped in the file"
+    );
+    let back = OoxmlCodec::unpack_xlsx_styling(&bytes).unwrap();
+    assert_eq!(back[0].1.cell_styles[0].name, "<b> & \"q\" 'x'");
+    assert_eq!(back[0].1.cells[&(0, 0)].cell_style, 1);
+}
+
+#[test]
+fn a_style_on_the_first_format_is_the_standard_style_and_not_listed() {
+    let (sheets, stylings) = workbook();
+    let bytes = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &stylings).unwrap();
+    // A localized file names its standard style something else; its `xfId` 0 stays the standard one.
+    let edited = with_styles_xml(&bytes, |s| {
+        s.replace("name=\"강조 숫자\" xfId=\"1\"", "name=\"기본\" xfId=\"0\"")
+    });
+    let back = OoxmlCodec::unpack_xlsx_styling(&edited).unwrap();
+    assert!(back[0].1.cell_styles.iter().all(|s| s.name != "기본"));
+    assert!(back[0]
+        .1
+        .cells
+        .values()
+        .all(|c| usize::from(c.cell_style) <= back[0].1.cell_styles.len()));
+}
+
+#[test]
 fn a_hyperlink_and_named_styles_share_the_style_formats() {
     let (sheets, mut stylings) = workbook();
     stylings[0].links.insert(

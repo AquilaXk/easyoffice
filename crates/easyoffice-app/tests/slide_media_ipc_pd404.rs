@@ -175,3 +175,49 @@ fn a_hostile_media_table_or_ref_refuses_the_save() {
         "a deck total past the limit",
     );
 }
+
+/// The `inspect` request of the layout lint and the Copilot check: the deck payload the page builds, with `"action":"inspect"`.
+fn inspect_req(media: &str, element: &str) -> String {
+    save_req("pptx", media, element).replacen(
+        r#""sourceFormat":"pptx","targetFormat":"pptx""#,
+        r#""action":"inspect","sourceFormat":"pptx""#,
+        1,
+    )
+}
+
+#[test]
+fn a_deck_with_media_is_inspected_by_the_lint_and_the_copilot_check() {
+    // What the page sends them: the picture alone, with no `mediaRef` (the table is for saves).
+    let plain =
+        EasyOfficeIpcRouter::dispatch("convert_document_format", &inspect_req("", &picture("")))
+            .expect("the poster picture is inspected");
+    assert!(plain.contains("layoutLint"), "{plain}");
+    // A request that carries the table and the reference is inspected as well.
+    let with_table = inspect_req(&table("mp4", &mp4(300)), &picture(r#","mediaRef":"med-1""#));
+    let full = EasyOfficeIpcRouter::dispatch("convert_document_format", &with_table)
+        .expect("a deck with its media table is inspected");
+    assert!(full.contains("layoutLint"), "{full}");
+    // A reference without its table is a malformed request, which is why the page does not send one.
+    let dangling = inspect_req("", &picture(r#","mediaRef":"med-1""#));
+    assert!(EasyOfficeIpcRouter::dispatch("convert_document_format", &dangling).is_err());
+}
+
+#[test]
+fn a_file_with_media_is_inspected() {
+    let saved = save_req(
+        "pptx",
+        &table("mp4", &mp4(300)),
+        &picture(r#","mediaRef":"med-1""#),
+    );
+    let json = EasyOfficeIpcRouter::dispatch("convert_document_format", &saved).unwrap();
+    let parsed = StrictJsonValue::parse(&json).unwrap();
+    let b64 = field(parsed.as_object().unwrap(), "convertedBase64")
+        .as_str()
+        .unwrap();
+    let req = format!(r#"{{"action":"inspect","fileName":"m.pptx","sourceBase64":"{b64}"}}"#);
+    let resp = EasyOfficeIpcRouter::dispatch("convert_document_format", &req).unwrap();
+    assert!(
+        resp.contains("layoutLint") && resp.contains("\"slideCount\":1"),
+        "{resp}"
+    );
+}

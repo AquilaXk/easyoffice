@@ -106,8 +106,9 @@ test("the save payload names a clip by mediaRef and carries its bytes once; the 
   assert.equal(save.media[0].ext, "mp4");
   assert.equal(Buffer.from(save.media[0].dataBase64, "base64").length, 200);
   const light = codec.serializeDeckPayload(deck, h.document);
-  assert.equal(light.slides[0].elements[0].mediaRef, "med-1");
-  assert.equal(light.media, undefined, "lint and Copilot payloads leave the bytes out");
+  assert.equal(light.slides[0].elements[0].mediaRef, undefined, "lint and Copilot payloads carry the picture only: a mediaRef without its table is refused");
+  assert.equal(light.slides[0].elements[0].mediaId, undefined);
+  assert.equal(light.media, undefined, "and no bytes");
 });
 
 test("a deck opened from a file registers its media table and points the pictures at it; hostile entries are left out", async () => {
@@ -158,4 +159,22 @@ test("in the show a click on a player plays it and does not move the show on; pr
   const printed = codec.renderStaticElementsLayer(h.document, slide, "16:9", { forPrint: true });
   assert.equal(printed.querySelector("video, audio"), null);
   assert.ok(printed.querySelector(".slide-el-image"));
+});
+
+test("a save that would not fit one request is stopped with a message, and a deck opened frees the clips of the one before", async () => {
+  const { h, canvas, tool, status } = await openSlide();
+  const { MAX_CLIP_BYTES } = h.host.__EASYOFFICE_SLIDE_MEDIA__;
+  await tool.insertFile("video", file("a.mp4", mp4(MAX_CLIP_BYTES)));
+  const el = canvas.getElements()[0];
+  const wire = () => ({ slides: [{ elements: [{ kind: "image", mediaId: el.mediaId }] }], images: [{ dataBase64: "A".repeat(6 * 1024 * 1024) }] });
+  assert.throws(() => h.host.__EASYOFFICE_SLIDE_MEDIA__.wirePayload(wire(), true), /MiB\(Base64\)를 넘습니다/);
+  assert.match(status(), /저장할 수 없습니다/);
+  const small = { ...wire(), images: [{ dataBase64: "A".repeat(1024) }] };
+  assert.equal(h.host.__EASYOFFICE_SLIDE_MEDIA__.wirePayload(small, true).media.length, 1, "a save that fits carries the clip");
+  // The player asked for the clip's blob URL when it was drawn; opening another deck revokes it and forgets the clip.
+  assert.ok(h.document.getElementById("slide-canvas-layer").querySelector("video.slide-el-media"));
+  const before = h.revokedUrls.length;
+  h.host.__EASYOFFICE_SLIDE_CANVAS_CODEC__.hydrateDecodedDeck({ aspect: "16:9", slides: [{ title: "", bullets: [], notes: "" }] }, () => ({}));
+  assert.ok(h.revokedUrls.length > before, "the blob URL is revoked");
+  assert.equal(h.host.__EASYOFFICE_SLIDE_MEDIA__.clipOf(el.mediaId), null);
 });

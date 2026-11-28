@@ -96,7 +96,7 @@ test("a name that is taken, empty or marked up refuses the style, and a style ap
   await start(h);
   await act(h, "cell-styles");
   await click(h, "btn-sheet-cellstyle-new");
-  for (const [name, note] of [["좋음", /이미 있습니다/], ["", /올바르지 않습니다/], ["<b>", /올바르지 않습니다/], [" 앞", /올바르지 않습니다/], ["Normal", /올바르지 않습니다/]]) {
+  for (const [name, note] of [["좋음", /이미 있습니다/], ["", /올바르지 않습니다/], ["a\u0007b", /올바르지 않습니다/], [" 앞", /올바르지 않습니다/], ["Normal", /올바르지 않습니다/]]) {
     get(h, "sheet-newcellstyle-name").value = name;
     await click(h, "btn-sheet-newcellstyle-ok");
     assert.match(get(h, "sheet-newcellstyle-status").textContent, note, JSON.stringify(name));
@@ -117,8 +117,9 @@ test("the save payload names a cell's style by cs and carries the list; an opene
   assert.deepEqual(codec.styleToPayload({ fontWeight: "600", cellStyle: "강조" }, null, null, L.refOf), { cs: 1, bold: true });
   assert.deepEqual(codec.styleToPayload({ fontWeight: "600", cellStyle: "지워진 스타일" }, null, null, L.refOf), { bold: true }, "a name the list lacks is not a reference");
   // An opened file: the list first, then the cells' `cs`.
-  L.hydrate({ cellStyles: [{ name: "파일 스타일", builtin: 26, parts: 20, style: { fill: "c6efce", fc: "006100" } }, { name: "Normal", parts: 63 }, { name: "<x>", parts: 63 }, { name: "파일 스타일", parts: 1 }] });
-  assert.deepEqual(L.names(), ["파일 스타일"], "the standard style's name, markup and a repeat are left out");
+  L.hydrate({ cellStyles: [{ name: "파일 스타일", builtin: 26, parts: 20, style: { fill: "c6efce", fc: "006100" } }, { name: "Normal", parts: 63 }, { name: "a\u0007b", parts: 63 }, { name: "<x> & \"y\"", builtin: 8, parts: 63 }, { name: "파일 스타일", parts: 1 }] });
+  assert.deepEqual(L.names(), ["파일 스타일", "<x> & \"y\""], "the standard style's name, a control character and a repeat are left out; markup characters are text");
+  assert.equal(L.get("<x> & \"y\"").builtin, undefined, "the hyperlink builtin ids belong to the links");
   const style = codec.styleFromPayload({ cs: 1, fill: "c6efce" }, [], []);
   assert.equal(style.cellStyle, "파일 스타일");
   assert.equal(codec.styleFromPayload({ cs: 9, fill: "c6efce" }, [], []).cellStyle, undefined, "a reference past the list is dropped");

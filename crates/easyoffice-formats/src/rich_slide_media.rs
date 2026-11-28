@@ -287,7 +287,8 @@ impl ClipReads {
             let fits = bytes.len() <= MAX_MEDIA_CLIP_BYTES
                 && self.total.saturating_add(bytes.len()) <= MAX_SLIDE_TOTAL_MEDIA_BYTES;
             let format = MediaFormat::of_path(path)?;
-            fits.then(|| MediaClip::new(bytes.to_vec(), format).ok())?
+            // The header is checked before the bytes are copied, so a part that is not its format costs nothing.
+            (fits && format.matches(bytes)).then(|| MediaClip::new(bytes.to_vec(), format).ok())?
         });
         match &clip {
             Some(c) => self.total += c.bytes().len(),

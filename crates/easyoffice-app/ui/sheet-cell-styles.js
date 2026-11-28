@@ -202,7 +202,7 @@
     async function applyEditor() {
       const name = kit.val("sheet-newcellstyle-name");
       const same = (n) => n.toLowerCase() === name.toLowerCase();
-      if (!styles.cleanName(name)) return kit.note("sheet-newcellstyle-status", "스타일 이름이 올바르지 않습니다. 앞뒤 공백과 특수 문자는 쓸 수 없습니다.");
+      if (!styles.cleanName(name)) return kit.note("sheet-newcellstyle-status", "스타일 이름이 올바르지 않습니다. 앞뒤 공백과 제어 문자는 쓸 수 없습니다.");
       const renaming = !draft.editing || !same(draft.editing);
       if (renaming && (styles.names().some(same) || [...BY_NAME.keys()].some(same))) return kit.note("sheet-newcellstyle-status", "같은 이름의 스타일이 이미 있습니다.");
       const parts = readParts();

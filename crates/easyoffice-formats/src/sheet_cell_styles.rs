@@ -45,15 +45,14 @@ pub struct NamedCellStyle {
     pub font_name: Option<String>,
 }
 
-/// A name a style can have: one to 255 characters, trimmed, with no control or markup character, and not the standard style's.
+/// A name a style can have, as the text a user sees (a reader hands it over decoded): one to 255 characters, trimmed, with no
+/// control character, and not the standard style's. `& < > "` are allowed; the file writer and the JSON writer escape them.
 pub fn valid_cell_style_name(name: &str) -> bool {
     let trimmed = name.trim();
     !trimmed.is_empty()
         && trimmed == name
         && name.chars().count() <= MAX_CELL_STYLE_NAME_CHARS
-        && !name
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '&'))
+        && !name.chars().any(char::is_control)
         && !RESERVED_NAMES.contains(&trimmed.to_lowercase().as_str())
 }
 
@@ -65,7 +64,8 @@ impl NamedCellStyle {
         let bad_parts = self.parts & !ALL_PARTS != 0;
         let bad_builtin = self
             .builtin_id
-            .is_some_and(|id| id == 0 || id > MAX_BUILTIN_ID);
+            // 8 and 9 are the hyperlink styles, which the links of a sheet keep and the list does not.
+            .is_some_and(|id| id == 0 || id > MAX_BUILTIN_ID || matches!(id, 8 | 9));
         let bad_code = self
             .num_fmt_code
             .as_deref()
@@ -138,19 +138,21 @@ mod tests {
     #[test]
     fn a_list_needs_distinct_well_formed_names() {
         assert!(check_cell_styles(&[style("강조"), style("제목 5")]).is_ok());
-        for bad in [
-            "",
-            " 앞공백",
-            "<b>",
-            "Normal",
-            "표준",
-            "a\nb",
-            &"가".repeat(256),
-        ] {
+        for bad in ["", " 앞공백", "Normal", "표준", "a\nb", &"가".repeat(256)] {
             assert!(check_cell_styles(&[style(bad)]).is_err(), "{bad:?}");
         }
         assert!(check_cell_styles(&[style("Good"), style("good")]).is_err());
+        // The characters of markup are text of a name; the writers escape them.
+        assert!(check_cell_styles(&[style("<b> & \"q\"")]).is_ok());
         let mut odd = style("x");
+        for hyperlink in [8, 9] {
+            odd.builtin_id = Some(hyperlink);
+            assert!(
+                odd.validate().is_err(),
+                "builtin {hyperlink} is the hyperlink style of the links"
+            );
+        }
+        odd.builtin_id = None;
         odd.parts = 0x40;
         assert!(odd.validate().is_err());
         odd.parts = ALL_PARTS;

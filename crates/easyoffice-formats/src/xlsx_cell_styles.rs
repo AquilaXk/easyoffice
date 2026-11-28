@@ -64,7 +64,7 @@ pub(crate) fn hyperlink_style_xfs(entries: &[CellStyleEntry]) -> HashSet<u32> {
         .collect()
 }
 
-/// The entries that become named styles: not the standard style (`builtinId` 0), not a hyperlink style (the links keep those), with a
+/// The entries that become named styles: not the standard style (`builtinId` 0 or the first format), not a hyperlink style (the links keep those), with a
 /// name a style can have, the first of each name and of each `xfId` (a repeat is read as no style), at most [`MAX_CELL_STYLES`].
 pub(crate) fn named_entries(entries: &[CellStyleEntry]) -> Vec<&CellStyleEntry> {
     let hyperlinks = hyperlink_style_xfs(entries);
@@ -72,7 +72,9 @@ pub(crate) fn named_entries(entries: &[CellStyleEntry]) -> Vec<&CellStyleEntry> 
     entries
         .iter()
         .filter(|e| {
+            // The first format is the standard style's, whatever its name is (a localized file names it `표준` and others).
             e.builtin_id != Some(0)
+                && e.xf_id != 0
                 && !hyperlinks.contains(&e.xf_id)
                 && valid_cell_style_name(&e.name)
                 && names.insert(e.name.to_lowercase())

@@ -54,6 +54,15 @@ fn the_list_and_the_cell_references_round_trip_through_xlsx() {
 }
 
 #[test]
+fn a_name_with_markup_characters_is_text_and_comes_back_whole() {
+    let styles =
+        r#""cellStyles":[{"name":"<b> & \"q\" 'x'","style":{"fill":"ffeb9c"}},{"name":"b"}],"#;
+    let bytes = save(styles, r#"{"cs":1,"fill":"ffeb9c"}"#, "xlsx").unwrap();
+    let opened = open(&bytes);
+    assert!(opened.contains(r#""name":"<b> & \"q\" 'x'""#), "{opened}");
+}
+
+#[test]
 fn a_workbook_without_styles_has_no_list_and_no_cs() {
     let bytes = save("", r#"{"bold":true}"#, "xlsx").ok();
     // `B1` points at style 2 of an empty list: refused.
@@ -83,8 +92,12 @@ fn a_hostile_list_or_reference_refuses_the_save() {
             r#""cellStyles":[{"name":""}],"#.to_string(),
         ),
         (
-            "markup in a name",
-            r#""cellStyles":[{"name":"<b>"}],"#.to_string(),
+            "a hyperlink builtin id",
+            r#""cellStyles":[{"name":"a","builtin":8}],"#.to_string(),
+        ),
+        (
+            "a control character in a name",
+            "\"cellStyles\":[{\"name\":\"a\\u0007b\"}],".to_string(),
         ),
         (
             "parts past the bits",
