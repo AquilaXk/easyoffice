@@ -41,13 +41,20 @@ test("context compactor computes exact SHA-256, evicts history in cache-aligned 
   // Pure-JS UTF-8 encoder fallback (without TextEncoder) & byte-ceiling chunk eviction
   const envNoEnc = { TextEncoder: undefined };
   loadUiModule(UI("copilot-context-compact.js"), envNoEnc);
-  assert.equal(
-    envNoEnc.__EASYOFFICE_COPILOT_CONTEXT_COMPACT__.sha256Hex("한글 😀"),
-    createHash("sha256").update("한글 😀", "utf8").digest("hex"),
-  );
+  for (const sample of ["한글 😀", "\uD800", "\uDC00", "앞\uD83D뒤"]) {
+    assert.equal(
+      envNoEnc.__EASYOFFICE_COPILOT_CONTEXT_COMPACT__.sha256Hex(sample),
+      createHash("sha256").update(sample, "utf8").digest("hex"),
+      `pure-JS SHA-256 matches native UTF-8 for ${JSON.stringify(sample)}`,
+    );
+  }
   const longHist = Array.from({ length: 8 }, (_, i) => ({ role: i % 2 === 0 ? "user" : "assistant", text: "가".repeat(40) }));
   const byteTrimmed = compact.compactHistory(longHist, 12, 2, 400);
   assert.equal(byteTrimmed.length, 2, "byte budget evicts in aligned 2-item chunks");
+  const overSmallHist = Array.from({ length: 6 }, (_, i) => ({ role: i % 2 === 0 ? "user" : "assistant", text: `turn-${i}` }));
+  const keptLatestPair = compact.compactHistory(overSmallHist, 4, 8);
+  assert.equal(keptLatestPair.length, 2, "chunk larger than surplus never wipes entire history");
+  assert.equal(keptLatestPair[0].text, "turn-4");
 
   // Loop compactor deduplicates normalized read tools with SHA-256 receipt and compacts validation retries
   const lc = compact.createLoopCompactor({ maxLoopBytes: 1200 });
@@ -63,10 +70,31 @@ test("context compactor computes exact SHA-256, evicts history in cache-aligned 
   assert.equal(second.cached, true);
   assert.match(second.receipt, /도구 캐시 영수증/);
 
+  // Tool cache keys must distinguish read_slides(start), find_sheet_cells(query), and custom tools
+  assert.notEqual(
+    compact.normalizeToolKey("read_slides", { name: "read_slides", start: 0, count: 5 }),
+    compact.normalizeToolKey("read_slides", { name: "read_slides", start: 10, count: 5 }),
+    "read_slides cache key distinguishes start offset",
+  );
+  assert.notEqual(
+    compact.normalizeToolKey("find_sheet_cells", { name: "find_sheet_cells", sheet: "S1", query: "매출" }),
+    compact.normalizeToolKey("find_sheet_cells", { name: "find_sheet_cells", sheet: "S1", query: "이익" }),
+    "find_sheet_cells cache key distinguishes query",
+  );
+  assert.notEqual(
+    compact.normalizeToolKey("custom_read", { name: "custom_read", id: 1 }),
+    compact.normalizeToolKey("custom_read", { name: "custom_read", id: 2 }),
+    "unknown tool cache key distinguishes arguments",
+  );
+
   const hugeOp = { kind: "sheet.write", sheet: "S1", range: "A1:Z20", cells: Array.from({ length: 20 }, (_, i) => ({ coord: `A${i + 1}`, raw: "길다".repeat(20) })) };
-  const retry = lc.summarizeValidationFailure({ reply: "작성" }, [hugeOp], ["#DIV/0!"]);
+  const surrReply = "가".repeat(79) + "😀";
+  const retry = lc.summarizeValidationFailure({ reply: surrReply }, [hugeOp], ["#DIV/0!"]);
   assert.ok(retry.assistantText.length < 200, `retry summary compacted: ${retry.assistantText.length} bytes`);
   assert.doesNotMatch(retry.assistantText, /길다/);
+  assert.ok(retry.assistantText.isWellFormed(), "validation retry reply keeps surrogate pairs intact");
+  const droppedSum = lc.summarizeDroppedOperations({ reply: surrReply, droppedOperations: 1, droppedReasons: ["bad"] });
+  assert.ok(droppedSum.assistantText.isWellFormed(), "dropped summary keeps surrogate pairs intact");
 
   // Oversized older loop steps become SHA-256 step receipts while latest steps stay intact
   const steps = [];

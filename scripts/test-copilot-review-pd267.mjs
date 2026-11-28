@@ -127,8 +127,60 @@ test("snapshotTarget tells whether the blocks or the slide field a command was a
   assert.equal(actions.snapshotTarget("SLIDE", title), titleSnap, "the other field does not matter");
   assert.notEqual(actions.snapshotTarget("SLIDE", body), bodySnap);
   assert.equal(actions.snapshotTarget("SLIDE", { selection: { slideIndex: 5, slideField: "title" } }), null);
+  assert.equal(actions.snapshotTarget("SLIDE", { selection: { slideIndex: 0, slideField: "notes" } }), null);
   assert.equal(actions.snapshotTarget("DOC", { selection: { paragraphIndex: -1, paragraphEnd: 0 } }), null);
   assert.equal(actions.snapshotTarget("DOC", { selection: { paragraphIndex: 2, paragraphEnd: 1 } }), null);
+
+  // Embedded HWP snapshotTarget tracks live HWP paragraph changes rather than stale request text
+  const hwpParas = new Map([
+    [0, { index: 0, text: "첫 문단" }],
+    [1, { index: 1, text: "대상 문단" }],
+  ]);
+  const hwpSnap = { documentGeneration: 1, totalParagraphs: 2, byIndex: hwpParas };
+  const hwpEnv = {};
+  loadUiModule(UI("copilot-text.js"), hwpEnv);
+  loadUiModule(UI("copilot-diff.js"), hwpEnv);
+  loadUiModule(UI("copilot-typing.js"), hwpEnv);
+  loadUiModule(UI("copilot-cursor.js"), hwpEnv);
+  loadUiModule(UI("copilot-timeline.js"), hwpEnv);
+  loadUiModule(UI("copilot-preview.js"), hwpEnv);
+  loadPerformParts(hwpEnv);
+  loadUiModule(UI("copilot-perform.js"), hwpEnv);
+  loadUiModule(UI("sheet-refs.js"), hwpEnv);
+  loadUiModule(UI("copilot-edit-mode.js"), hwpEnv);
+  loadUiModule(UI("copilot-slide-read.js"), hwpEnv);
+  hwpEnv.__EASYOFFICE_CREATE_COPILOT_EXT_OPS__ = () => ({
+    getEmbedHwpHost: () => ({ usesLegacy: () => false, getStatus: () => "ready" }),
+    getHwpSnapshot: () => hwpSnap,
+    refreshHwpSnapshot: async () => hwpSnap,
+    canUndoHwpSync: () => false,
+    getHwpSelectionLabel: () => "",
+    getHwpCommandTarget: () => null,
+    extractHwpContextAsync: async () => ({ selection: {}, context: {} }),
+    extractPdfContext: () => ({ pageCount: 0, text: "" }),
+  });
+  loadUiModule(UI("copilot-actions.js"), hwpEnv);
+  const hwpActions = hwpEnv.__EASYOFFICE_CREATE_COPILOT_ACTIONS__({
+    document: { getElementById: () => null },
+    sheetDataStore: {},
+    sheetRowCounts: {},
+    slideDeckState: [],
+    getActiveModule: () => "HWP",
+    getActiveSheetName: () => "S",
+    getActiveSlideIndex: () => 0,
+    getSheetController: () => null,
+    getWorkspacePanels: () => ({}),
+    getPdfEdit: () => null,
+    extractEditableDocumentText: () => "",
+  });
+  const hwpTarget = { selection: { paragraphIndex: 1, paragraphEnd: 1, selectedText: "대상 문단" } };
+  const hwpFirst = hwpActions.snapshotTarget("HWP", hwpTarget);
+  assert.ok(hwpFirst);
+  hwpParas.set(1, { index: 1, text: "사용자가 고친 문단" });
+  hwpSnap.documentGeneration = 2;
+  assert.notEqual(hwpActions.snapshotTarget("HWP", hwpTarget), hwpFirst, "embedded HWP snapshot detects live paragraph edit");
+  hwpSnap.totalParagraphs = 1;
+  assert.equal(hwpActions.snapshotTarget("HWP", hwpTarget), null, "deleted HWP target returns null");
 });
 
 test("BASE and BOARD context cut every text at a code point", () => {

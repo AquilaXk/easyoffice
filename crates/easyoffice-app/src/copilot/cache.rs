@@ -59,11 +59,16 @@ fn parse_authority_host(base_url: &str) -> Option<&str> {
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
+    let valid_port = |p: &str| {
+        !p.is_empty()
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && p.parse::<u16>().is_ok_and(|n| n > 0)
+    };
     let raw_host = if let Some(rest) = authority.strip_prefix('[') {
         let end_bracket = rest.find(']')?;
         let after_bracket = &rest[end_bracket + 1..];
         if let Some(port_part) = after_bracket.strip_prefix(':') {
-            if port_part.is_empty() || !port_part.bytes().all(|b| b.is_ascii_digit()) {
+            if !valid_port(port_part) {
                 return None;
             }
         } else if !after_bracket.is_empty() {
@@ -71,7 +76,7 @@ fn parse_authority_host(base_url: &str) -> Option<&str> {
         }
         &rest[..end_bracket]
     } else if let Some((host_part, port_part)) = authority.rsplit_once(':') {
-        if port_part.is_empty() || !port_part.bytes().all(|b| b.is_ascii_digit()) {
+        if !valid_port(port_part) {
             return None;
         }
         host_part
@@ -521,12 +526,16 @@ mod tests {
         assert!(is_official_openrouter_host("https://openrouter.ai/api/v1"));
         assert!(is_official_xai_host("https://api.x.ai:8443/v1"));
 
-        // Spoofing / credential / non-official hosts must fail closed
+        // Spoofing / credential / non-official / invalid-port hosts must fail closed
         assert!(!is_official_openai_host("https://user@api.openai.com/v1"));
         assert!(!is_official_openai_host("https://evil-api.openai.com/v1"));
         assert!(!is_official_openai_host("https://api.openai.com:abc/v1"));
+        assert!(!is_official_openai_host("https://api.openai.com:0/v1"));
+        assert!(!is_official_openai_host("https://api.openai.com:65536/v1"));
+        assert!(!is_official_openai_host("https://api.openai.com:99999/v1"));
         assert!(!is_official_openai_host("ftp://api.openai.com/v1"));
         assert!(!is_official_openai_host("https://[::1]:443/v1"));
+        assert!(!is_official_openai_host("https://[::1]:0/v1"));
         assert!(!is_official_anthropic_host("https://93.184.216.34/v1"));
     }
 

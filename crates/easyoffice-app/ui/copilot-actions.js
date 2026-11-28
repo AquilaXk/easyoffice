@@ -35,8 +35,8 @@
     return p;
   };
   const createFallbackExtOps = () => ({
-    getEmbedHwpHost: () => null, refreshHwpSnapshot: async () => null, canUndoHwpSync: () => false,
-    getHwpSelectionLabel: () => "", getHwpCommandTarget: () => null,
+    getEmbedHwpHost: () => null, getHwpSnapshot: () => null, refreshHwpSnapshot: async () => null,
+    canUndoHwpSync: () => false, getHwpSelectionLabel: () => "", getHwpCommandTarget: () => null,
     extractHwpContextAsync: async () => ({ selection: {}, context: {} }), extractPdfContext: () => ({ pageCount: 0, text: "" }),
   });
 
@@ -97,16 +97,9 @@
     });
     const cursorApi = host.__EASYOFFICE_COPILOT_CURSOR__;
     const performer = host.__EASYOFFICE_CREATE_COPILOT_PERFORMER__({
-      document,
-      win: host,
-      docBlocksOf,
-      getWorkspacePanels,
-      slideDeckState,
-      getActiveSlideIndex,
-      getActiveSheetName,
-      getSheetController,
-      blockText: preview.blockText,
-      isReducedMotion,
+      document, win: host, docBlocksOf, getWorkspacePanels, slideDeckState,
+      getActiveSlideIndex, getActiveSheetName, getSheetController,
+      blockText: preview.blockText, isReducedMotion,
       createCursor: () => cursorApi.createCopilotCursor({ document, win: host }),
       createTypist: host.__EASYOFFICE_COPILOT_TYPING__.createTypist,
       hwpApi: { isEmbed: () => Boolean(extOps.getEmbedHwpHost()), frame: extOps.getHwpFrame, paragraphRect: extOps.hwpParagraphRect },
@@ -294,34 +287,56 @@
       return null;
     }
 
-    // 선택 영역 명령 대상(문단 범위·슬라이드 필드·내장 한글 선택 텍스트)의 지문을 생성한다. 변조·삭제 시 null을 반환해 재생성을 차단한다.
-    const TARGET_SNAPSHOT_EXTRACTORS = {
-      HWP(sel) {
-        return extOps.getEmbedHwpHost() ? String(sel.selectedText || "") : this.DOC(sel);
-      },
-      DOC(sel) {
-        const start = sel.paragraphIndex;
-        const end = sel.paragraphEnd;
-        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end - start > MAX_COMMAND_BLOCK_INDEX) return null;
-        const blocks = docBlocksOf(document.getElementById("doc-editor"));
-        const serialized = [];
-        for (let idx = start; idx <= end; idx += 1) {
-          if (!blocks[idx]) return null;
-          serialized.push(docHtml ? docHtml.serializeBlockForContext(blocks[idx]) : String(blocks[idx].textContent || "").trim());
-        }
-        return JSON.stringify(serialized);
-      },
-      SLIDE(sel) {
-        getWorkspacePanels()?.syncActiveSlideDomStylesToDeck?.();
-        const slide = slideDeckState[sel.slideIndex];
-        return slide ? JSON.stringify([sel.slideField, String(slide[sel.slideField === "title" ? "title" : "lower"] || "")]) : null;
-      },
-    };
-    function snapshotTarget(mod, target) {
-      const sel = target?.selection;
-      const fn = sel && TARGET_SNAPSHOT_EXTRACTORS[mod];
-      return fn ? fn.call(TARGET_SNAPSHOT_EXTRACTORS, sel) : null;
+    // 선택 영역 명령 대상의 길이 프레이밍 기반 무손실 지문(재생성 전 변경/삭제 탐지용)을 조립한다.
+    function frameTargetSegments(scopeTag, descriptor, segments) {
+      let out = `${scopeTag}:${descriptor}|${segments.length}|`;
+      for (const seg of segments) { const s = String(seg); out += `${s.length}:${s}|`; }
+      return out;
     }
+
+    function collectDocTargetSegments(sel) {
+      const [start, end] = [sel?.paragraphIndex, sel?.paragraphEnd];
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end - start > MAX_COMMAND_BLOCK_INDEX) return null;
+      const blocks = docBlocksOf(document.getElementById("doc-editor"));
+      if (end >= blocks.length) return null;
+      const parts = [];
+      for (let idx = start; idx <= end; idx += 1) {
+        if (!blocks[idx]) return null;
+        parts.push(docHtml ? docHtml.serializeBlockForContext(blocks[idx]) : String(blocks[idx].textContent || "").trim());
+      }
+      return frameTargetSegments("DOC", `${start}..${end}`, parts);
+    }
+
+    function collectHwpTargetSegments(sel) {
+      if (!extOps.getEmbedHwpHost()) return collectDocTargetSegments(sel);
+      const [start, end] = [sel?.paragraphIndex, sel?.paragraphEnd];
+      if (Number.isInteger(start) && Number.isInteger(end)) {
+        if (start < 0 || end < start || end - start > MAX_COMMAND_BLOCK_INDEX) return null;
+        const snap = extOps.getHwpSnapshot?.();
+        if (snap) {
+          if (end >= Number(snap.totalParagraphs || 0)) return null;
+          const liveParts = [];
+          for (let idx = start; idx <= end; idx += 1) {
+            const entry = snap.byIndex?.get(idx);
+            if (!entry) return typeof sel?.selectedText === "string" ? frameTargetSegments("HWP-TEXT", "sel", [sel.selectedText]) : null;
+            liveParts.push(String(entry.text ?? ""));
+          }
+          return frameTargetSegments("HWP-EMBED", `${start}..${end}`, liveParts);
+        }
+      }
+      return typeof sel?.selectedText === "string" ? frameTargetSegments("HWP-TEXT", "sel", [sel.selectedText]) : null;
+    }
+
+    function collectSlideTargetSegments(sel) {
+      const [idx, field] = [sel?.slideIndex, sel?.slideField];
+      if (!Number.isInteger(idx) || idx < 0 || idx >= slideDeckState.length || (field !== "title" && field !== "body")) return null;
+      getWorkspacePanels()?.syncActiveSlideDomStylesToDeck?.();
+      const slide = slideDeckState[idx];
+      return slide ? frameTargetSegments("SLIDE", `${idx}:${field}`, [(field === "title" ? slide.title : slide.lower) ?? ""]) : null;
+    }
+
+    const TARGET_FINGERPRINT_READERS = Object.freeze({ DOC: collectDocTargetSegments, HWP: collectHwpTargetSegments, SLIDE: collectSlideTargetSegments });
+    const snapshotTarget = (mod, target) => (target?.selection && TARGET_FINGERPRINT_READERS[mod] ? TARGET_FINGERPRINT_READERS[mod](target.selection) : null);
 
     function extractContext(mod = getActiveModule(), { target, frozenSelection } = {}) {
       const label = getSelectionLabel(mod);
@@ -945,40 +960,18 @@
     const locateTarget = (loc) => extOps.locateTarget?.(loc, { docBlocksOf }) ?? Promise.resolve(false);
 
     return {
-      getSelectionLabel,
-      freezeSheetSelection,
-      extractContext,
-      extractContextAsync,
-      refreshHwpSnapshot: extOps.refreshHwpSnapshot,
-      getCommandTarget,
-      snapshotTarget,
-      applyOperations,
-      applyOperationsAnimated,
-      pointAtPdfPages,
-      dryRunVerifyOperations,
-      executeReadTool,
-      verifyFingerprintAsync,
-      stopPerformance: () => activeRun?.stop(),
+      getSelectionLabel, freezeSheetSelection, extractContext, extractContextAsync,
+      refreshHwpSnapshot: extOps.refreshHwpSnapshot, getCommandTarget, snapshotTarget,
+      applyOperations, applyOperationsAnimated, pointAtPdfPages, dryRunVerifyOperations,
+      executeReadTool, verifyFingerprintAsync,
       // 쓰던 부분도 적용하지 않고 버린다(새 대화).
-      abortPerformance: () => activeRun?.discard(),
-      whenIdle,
+      stopPerformance: () => activeRun?.stop(), abortPerformance: () => activeRun?.discard(), whenIdle,
       // 제안 때 활성 슬라이드를 연산에 고정한다(수락 전에 다른 슬라이드로 옮겨도 제안한 슬라이드에 적용한다).
-      normalizeOperations,
-      editProbe,
-      insertBelowOperations,
-      isPerforming: () => activeRun !== null,
-      buildChanges: preview.buildChanges,
-      fingerprint: preview.fingerprint,
-      renderChangeList: preview.renderList,
-      showDocPreview: preview.showDocOverlays,
-      clearPreview: preview.clear,
-      canUndoTurn,
-      hasUndoEntry,
-      undoLastTurn,
-      locateTarget,
-      clearUndo: () => {
-        lastUndoEntry = null;
-      },
+      normalizeOperations, editProbe, insertBelowOperations, isPerforming: () => activeRun !== null,
+      buildChanges: preview.buildChanges, fingerprint: preview.fingerprint, renderChangeList: preview.renderList,
+      showDocPreview: preview.showDocOverlays, clearPreview: preview.clear,
+      canUndoTurn, hasUndoEntry, undoLastTurn, locateTarget,
+      clearUndo: () => { lastUndoEntry = null; },
     };
   }
 

@@ -57,20 +57,12 @@
     { d: "M5.2 8.2L7.1 10.1L10.9 6.1", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round" },
   ], 14);
 
-  function buildLocationIcon(d, mod) {
-    if (mod === "SHEET") return createSvgIcon(d, [
-      { tag: "rect", x: "2", y: "2.5", width: "12", height: "11", rx: "1.5", stroke: "currentColor", "stroke-width": "1.3" },
-      { d: "M2 6.5H14M6.5 2.5V13.5", stroke: "currentColor", "stroke-width": "1.2" },
-    ], 12);
-    if (mod === "SLIDE") return createSvgIcon(d, [
-      { tag: "rect", x: "1.8", y: "3", width: "12.4", height: "9.5", rx: "1.5", stroke: "currentColor", "stroke-width": "1.3" },
-      { d: "M5 6.5H11M5 9.2H8.8", stroke: "currentColor", "stroke-width": "1.2", "stroke-linecap": "round" },
-    ], 12);
-    return createSvgIcon(d, [
-      { tag: "rect", x: "3", y: "2", width: "10", height: "12", rx: "1.5", stroke: "currentColor", "stroke-width": "1.3" },
-      { d: "M5.2 5.5H10.8M5.2 8H10.8M5.2 10.5H8.5", stroke: "currentColor", "stroke-width": "1.2", "stroke-linecap": "round" },
-    ], 12);
-  }
+  const LOCATION_ICON_SHAPES = {
+    SHEET: [{ tag: "rect", x: "2", y: "2.5", width: "12", height: "11", rx: "1.5", stroke: "currentColor", "stroke-width": "1.3" }, { d: "M2 6.5H14M6.5 2.5V13.5", stroke: "currentColor", "stroke-width": "1.2" }],
+    SLIDE: [{ tag: "rect", x: "1.8", y: "3", width: "12.4", height: "9.5", rx: "1.5", stroke: "currentColor", "stroke-width": "1.3" }, { d: "M5 6.5H11M5 9.2H8.8", stroke: "currentColor", "stroke-width": "1.2", "stroke-linecap": "round" }],
+    DEFAULT: [{ tag: "rect", x: "3", y: "2", width: "10", height: "12", rx: "1.5", stroke: "currentColor", "stroke-width": "1.3" }, { d: "M5.2 5.5H10.8M5.2 8H10.8M5.2 10.5H8.5", stroke: "currentColor", "stroke-width": "1.2", "stroke-linecap": "round" }],
+  };
+  const buildLocationIcon = (d, mod) => createSvgIcon(d, LOCATION_ICON_SHAPES[mod] || LOCATION_ICON_SHAPES.DEFAULT, 12);
 
   const TITLE_MAX_CHARS = 40;
   const MAX_INPUT_ROWS = 5;
@@ -751,39 +743,44 @@
       return runTurn({ prompt }, { clearInput: true });
     }
 
-    // 직전 턴과 동일한 요청으로 재생성한다(미리보기·적용 편집 롤백 + 선택 대상 무결성 검증 후 재전송).
+    // 재생성 상태 파이프라인: 사전 검증 -> 미적용 대상 무결성 확인 -> 편집 롤백/정산 -> 재확인·동시성 검증 후 재전송.
     async function regenerateLast() {
       if (running || regenerating) return;
       const last = messages.at(-1);
       const asked = messages.at(-2);
       if (last?.role !== "assistant" || last.pending || !last.request || asked?.role !== "user") return;
+      if (!isModuleSupported(last.request.mod ?? getActiveModule())) return;
       if (!modelUi.isConfigured()) {
         modelUi.openDialog(undefined, undefined, "전송하기 전에 API 키를 입력하거나 로컬 모델을 선택해 주세요.");
         return;
       }
+      const req = last.request;
       const feedbackNote = feedback.feedbackNote(last);
+      const isTargetIntact = () => !req.target || copilotActions.snapshotTarget(req.mod, req.target) === req.targetSnapshot;
+      const abortWithFeedback = (msg) => { if (msg) setStatusFeedback?.(msg); renderThread(); };
       regenerating = true;
       syncMessageActions();
-      let readyToDispatch = false;
+      let dispatchReq = null;
       try {
-        if (last.change?.state === "pending") copilotActions.clearPreview();
-        editMode.settle(last.change);
         if (last.applied && !last.undone) {
+          if (last.change?.state === "pending") copilotActions.clearPreview();
           if (!(await copilotActions.undoLastTurn(last.id))) { renderThread(); return; }
           last.undone = true;
+          editMode.settle(last.change);
+          if (!isTargetIntact()) { abortWithFeedback("선택한 내용이 바뀌어 다시 생성할 수 없습니다"); return; }
+        } else {
+          if (!isTargetIntact()) { abortWithFeedback("선택한 내용이 바뀌어 다시 생성할 수 없습니다"); return; }
+          if (last.change?.state === "pending") copilotActions.clearPreview();
+          editMode.settle(last.change);
         }
-        if (last.request.target && copilotActions.snapshotTarget(last.request.mod, last.request.target) !== last.request.targetSnapshot) {
-          setStatusFeedback?.("선택한 내용이 바뀌어 다시 생성할 수 없습니다");
-          renderThread();
-          return;
-        }
+        if (messages.at(-1) !== last || messages.at(-2) !== asked) { renderThread(); return; }
         messages.splice(-2, 2);
-        readyToDispatch = true;
+        dispatchReq = { ...req, feedbackNote };
       } finally {
         regenerating = false;
-        if (!readyToDispatch) { syncCommandRow(); syncMessageActions(); }
+        if (!dispatchReq) { syncCommandRow(); syncMessageActions(); }
       }
-      if (readyToDispatch) await runTurn({ ...last.request, feedbackNote });
+      if (dispatchReq) await runTurn(dispatchReq);
     }
 
     function stopActiveRun() {

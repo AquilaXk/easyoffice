@@ -80,7 +80,7 @@ pub(in crate::copilot) fn parse_range_bounds(range: &str) -> Option<((u32, u32),
 fn normalize_row_formula(formula: &str, base_row: u32) -> String {
     let bytes = formula.as_bytes();
     let mut out = String::with_capacity(formula.len() + 8);
-    let (mut i, mut in_q, mut in_sq) = (0usize, false, false);
+    let (mut i, mut in_q, mut in_sq, mut bracket_depth) = (0usize, false, false, 0usize);
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'"' && !in_sq {
@@ -91,7 +91,15 @@ fn normalize_row_formula(formula: &str, base_row: u32) -> String {
             in_sq = !in_sq;
             out.push('\'');
             i += 1;
-        } else if !in_q && !in_sq && b.is_ascii_alphabetic() {
+        } else if !in_q && !in_sq && b == b'[' {
+            bracket_depth += 1;
+            out.push('[');
+            i += 1;
+        } else if !in_q && !in_sq && b == b']' && bracket_depth > 0 {
+            bracket_depth -= 1;
+            out.push(']');
+            i += 1;
+        } else if !in_q && !in_sq && bracket_depth == 0 && b.is_ascii_alphabetic() {
             let prev_ok = i == 0
                 || (bytes[i - 1] == b'$'
                     && (i == 1
@@ -118,7 +126,7 @@ fn normalize_row_formula(formula: &str, base_row: u32) -> String {
                 }
                 let next_ok = i == bytes.len()
                     || !(bytes[i].is_ascii_alphanumeric()
-                        || matches!(bytes[i], b'_' | b'.' | b'!' | b'('));
+                        || matches!(bytes[i], b'_' | b'.' | b'!' | b'(' | b'$'));
                 let col_str = std::str::from_utf8(&bytes[col_start..row_start]).unwrap_or("");
                 let row_val = std::str::from_utf8(&bytes[row_start..i])
                     .ok()
@@ -238,7 +246,9 @@ fn emit_dense_tsv_grid(
         }
         push_col_name(&mut header, col);
     }
-    let _ = push_line_with_limit(out, &header, budget);
+    if !push_line_with_limit(out, &header, budget) {
+        return 0;
+    }
 
     let (mut shown, mut start) = (0usize, 0usize);
     let mut row_line = String::with_capacity(128);
@@ -354,38 +364,34 @@ pub fn write_sheet_context_with_budget(
             (!in_sel, r, c, idx)
         });
     }
-    let capped: Vec<IndexedCell> = parsed
-        .into_iter()
-        .take(MAX_PROMPT_SHEET_CELLS)
-        .enumerate()
-        .map(|(slot_id, (row, col, input_idx))| IndexedCell {
-            row,
-            col,
-            input_idx,
-            slot_id,
-        })
-        .collect();
+    let mut row_major: Vec<(u32, u32, usize)> =
+        parsed.into_iter().take(MAX_PROMPT_SHEET_CELLS).collect();
+    row_major.sort_unstable_by_key(|&(r, c, idx)| (r, c, idx));
+    let mut row_dedup: Vec<IndexedCell> = Vec::with_capacity(row_major.len());
+    for (row, col, input_idx) in row_major {
+        if let Some(last) = row_dedup
+            .last_mut()
+            .filter(|l| l.row == row && l.col == col)
+        {
+            last.input_idx = input_idx;
+        } else {
+            let slot_id = row_dedup.len();
+            row_dedup.push(IndexedCell {
+                row,
+                col,
+                input_idx,
+                slot_id,
+            });
+        }
+    }
 
-    let (iso_notes, collapsed) = detect_isomorphic_runs(sheet, &capped);
+    let (iso_notes, collapsed) = detect_isomorphic_runs(sheet, &row_dedup);
     for note in &iso_notes {
         if !push_line_with_limit(out, note, budget) {
             break;
         }
     }
 
-    let mut row_major = capped.clone();
-    row_major.sort_unstable_by_key(|c| (c.row, c.col, c.input_idx));
-    let mut row_dedup: Vec<IndexedCell> = Vec::with_capacity(row_major.len());
-    for cell in row_major {
-        if let Some(last) = row_dedup
-            .last_mut()
-            .filter(|l| l.row == cell.row && l.col == cell.col)
-        {
-            *last = cell;
-        } else {
-            row_dedup.push(cell);
-        }
-    }
     let mut cols: Vec<u32> = row_dedup.iter().map(|c| c.col).collect();
     cols.sort_unstable();
     cols.dedup();
@@ -394,7 +400,7 @@ pub fn write_sheet_context_with_budget(
     let use_tsv = distinct_rows > 0
         && !cols.is_empty()
         && cols.len() <= MAX_DENSE_TSV_COLS
-        && capped.len() * 100 >= distinct_rows * cols.len() * MIN_DENSE_OCCUPANCY_PCT;
+        && row_dedup.len() * 100 >= distinct_rows * cols.len() * MIN_DENSE_OCCUPANCY_PCT;
 
     let shown = if use_tsv {
         emit_dense_tsv_grid(
@@ -407,8 +413,16 @@ pub fn write_sheet_context_with_budget(
             budget,
         )
     } else {
+        if !separate_volatile {
+            if let Some(((r1, c1), (r2, c2))) = sel_bounds {
+                row_dedup.sort_unstable_by_key(|c| {
+                    let in_sel = (r1..=r2).contains(&c.row) && (c1..=c2).contains(&c.col);
+                    (!in_sel, c.row, c.col, c.input_idx)
+                });
+            }
+        }
         let mut count = 0usize;
-        for item in &capped {
+        for item in &row_dedup {
             let cell = &sheet.cells[item.input_idx];
             let display = cell_text(cell, collapsed[item.slot_id]);
             if !push_line_with_limit(
@@ -502,5 +516,63 @@ mod tests {
             &SelectionContext::default(),
         );
         assert!(!out_wide.contains("열: ") && out_wide.contains("  A1: x"));
+    }
+
+    #[test]
+    fn dedup_before_isomorphic_external_refs_and_header_budget_guard() {
+        assert_eq!(
+            normalize_row_formula("=[Book.xlsx]Sheet1!A2+[B1.xlsx]Sheet1!C2+[B1]Sheet1!D2", 2),
+            "=[Book.xlsx]Sheet1!A{r}+[B1.xlsx]Sheet1!C{r}+[B1]Sheet1!D{r}"
+        );
+        assert_eq!(
+            normalize_row_formula("='Sheet 1'!$A2+$A$2+RATE1(B2)+ATAN2(C2,D2)", 2),
+            "='Sheet 1'!$A{r}+$A$2+RATE1(B{r})+ATAN2(C{r},D{r})"
+        );
+        assert_eq!(normalize_row_formula("=A2$", 2), "=A2$");
+
+        let mut out_dup = String::new();
+        write_sheet_context(
+            &mut out_dup,
+            &sheet_from(&[
+                ("B2", "=A2*2", "20"),
+                ("B3", "=A3*9", "90"),
+                ("B3", "=A3*2", "40"),
+                ("B4", "=A4*2", "60"),
+            ]),
+            &SelectionContext::default(),
+        );
+        assert!(out_dup.contains("동형수식: B2:B4 => =A{r}*2"));
+        assert!(!out_dup.contains("=A3*9"));
+        assert!(out_dup.contains("  [3] 40\n") && !out_dup.contains("40 (="));
+
+        let sheet = sheet_from(&[("A1", "1", "1"), ("B1", "2", "2")]);
+        let cells = vec![
+            IndexedCell {
+                row: 1,
+                col: 1,
+                input_idx: 0,
+                slot_id: 0,
+            },
+            IndexedCell {
+                row: 1,
+                col: 2,
+                input_idx: 1,
+                slot_id: 1,
+            },
+        ];
+        let mut tiny_out = String::new();
+        let mut coords = BTreeSet::new();
+        let shown = emit_dense_tsv_grid(
+            &mut tiny_out,
+            &sheet,
+            &cells,
+            &[1, 2],
+            &[false, false],
+            &mut coords,
+            4,
+        );
+        assert_eq!(shown, 0);
+        assert!(tiny_out.is_empty());
+        assert!(coords.is_empty());
     }
 }

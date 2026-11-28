@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createWorkspaceHarness, flushAsyncTurns } from "./webui-dom-harness.mjs";
 import { createSelection } from "./test-support/doc-run-harness.mjs";
-import { REDUCED_MOTION, acceptProposal } from "./test-support/copilot-accept.mjs";
+import { REDUCED_MOTION, acceptProposal, rejectProposal, reviewButton } from "./test-support/copilot-accept.mjs";
 
 // PD-267: stopping a request for real, asking again for the last answer, the dropped-operation notice and the
 // selection commands in the copilot panel.
@@ -211,6 +211,43 @@ test("regenerate of a command asks again only while its blocks are what they wer
   assert.equal(runs().length, 2, "the target changed, nothing is sent");
   assert.equal(document.getElementById("status-command-feedback").textContent, "선택한 내용이 바뀌어 다시 생성할 수 없습니다");
   assert.equal(assistants().length, 1, "the answer stays");
+});
+
+test("regenerate rejects changed target before settling a pending preview proposal", async () => {
+  const selection = createSelection();
+  Object.defineProperty(selection, "isCollapsed", { get() { return !this._range || this._range.collapsed === true; } });
+  const { document, userClick, runs, assistants, button, accept } = await open({
+    selection,
+    run: (req) => ({
+      status: "ok",
+      mode: "edit",
+      updatedInPlace: true,
+      reply: "초안",
+      operations: [{ op: "doc.replace_paragraphs", replacements: [{ index: req.selection.paragraphIndex, text: "수정안" }] }],
+    }),
+  });
+  const editor = document.getElementById("doc-editor");
+  const target = editor.querySelectorAll("p")[0];
+  selection.addRange(rangeOver(target, "원본 문장"));
+  document.dispatchEvent({ type: "keyup" });
+  await flushAsyncTurns(3);
+  const row = document.getElementById("copilot-command-row");
+  userClick(Array.from(row.querySelectorAll("button")).find((b) => b.textContent.trim() === "요약"));
+  await flushAsyncTurns(16);
+  assert.equal(runs().length, 1);
+
+  target.textContent = target.textContent + " 수동 수정";
+  userClick(button(assistants()[0], "다시 생성"));
+  await flushAsyncTurns(16);
+  assert.equal(runs().length, 1, "target mutation blocks regeneration before settling pending change");
+  assert.equal(document.getElementById("status-command-feedback").textContent, "선택한 내용이 바뀌어 다시 생성할 수 없습니다");
+  assert.equal(assistants().length, 1);
+  const acceptBtn = reviewButton(document, "accept");
+  const rejectBtn = reviewButton(document, "reject");
+  assert.ok(acceptBtn && !acceptBtn.disabled, "pending proposal remains intact when rejected before settle");
+  assert.ok(rejectBtn && !rejectBtn.disabled);
+  assert.equal(await rejectProposal(document, userClick), true);
+  assert.equal(reviewButton(document, "accept"), undefined);
 });
 
 test("BASE and BOARD support both edit and ask modes and send table and board context", async () => {

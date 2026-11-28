@@ -28,7 +28,7 @@
   ]);
 
   const HEX_BYTE_LUT = Array.from({ length: 256 }, (_, b) => b.toString(16).padStart(2, "0"));
-  const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+  const textEncoder = typeof host.TextEncoder === "function" ? new host.TextEncoder() : null;
   const workSchedule = new Uint32Array(64);
   const blockWords = new Uint32Array(16);
 
@@ -46,8 +46,8 @@
         bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
         continue;
       }
-      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < src.length) {
-        const low = src.charCodeAt(i + 1);
+      if (cp >= 0xd800 && cp <= 0xdbff) {
+        const low = i + 1 < src.length ? src.charCodeAt(i + 1) : 0;
         if (low >= 0xdc00 && low <= 0xdfff) {
           cp = 0x10000 + (((cp - 0xd800) << 10) | (low - 0xdc00));
           i += 1;
@@ -59,6 +59,12 @@
           );
           continue;
         }
+        bytes.push(0xef, 0xbf, 0xbd);
+        continue;
+      }
+      if (cp >= 0xdc00 && cp <= 0xdfff) {
+        bytes.push(0xef, 0xbf, 0xbd);
+        continue;
       }
       bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
     }
@@ -71,17 +77,37 @@
 
   function clipUtf8(text, maxBytes) {
     const str = String(text ?? "");
+    const limit = Number(maxBytes);
+    if (!(limit > 0)) return "";
     const clipper = host.__EASYOFFICE_COPILOT_TEXT__?.clipUtf8Bytes;
-    if (typeof clipper === "function") return clipper(str, maxBytes);
-    let end = str.length;
-    if (end * 3 <= maxBytes) return str;
-    while (end > 0 && utf8Len(str.slice(0, end)) > maxBytes) {
-      end = Math.max(0, end - Math.max(1, Math.floor((utf8Len(str.slice(0, end)) - maxBytes) / 3)));
-      const lead = end > 0 ? str.charCodeAt(end - 1) : 0;
-      const trail = end < str.length ? str.charCodeAt(end) : 0;
-      if (lead >= 0xd800 && lead <= 0xdbff && trail >= 0xdc00 && trail <= 0xdfff) end -= 1;
+    if (typeof clipper === "function") return clipper(str, limit);
+    if (str.length * 3 <= limit) return str;
+    let used = 0;
+    let cursor = 0;
+    while (cursor < str.length) {
+      const lead = str.charCodeAt(cursor);
+      let span = 1;
+      let cost;
+      if (lead < 0x80) {
+        cost = 1;
+      } else if (lead < 0x800) {
+        cost = 2;
+      } else if (lead >= 0xd800 && lead <= 0xdbff && cursor + 1 < str.length) {
+        const trail = str.charCodeAt(cursor + 1);
+        if (trail >= 0xdc00 && trail <= 0xdfff) {
+          span = 2;
+          cost = 4;
+        } else {
+          cost = 3;
+        }
+      } else {
+        cost = 3;
+      }
+      if (used + cost > limit) break;
+      used += cost;
+      cursor += span;
     }
-    return str.slice(0, end);
+    return cursor >= str.length ? str : str.slice(0, cursor);
   }
 
   /** 순수 JS FIPS 180-4 SHA-256 다이제스트(64자 소문자 16진수). */
@@ -186,7 +212,8 @@
     maxBytes = DEFAULT_MAX_HISTORY_BYTES,
   ) {
     if (!Array.isArray(rawHistory) || rawHistory.length === 0) return [];
-    const step = Math.max(1, Number(chunkSize) || DEFAULT_CHUNK_SIZE);
+    const rawStep = Math.max(2, Number(chunkSize) || DEFAULT_CHUNK_SIZE);
+    const step = rawStep - (rawStep % 2);
     const limitItems = Math.max(1, Number(maxItems) || DEFAULT_MAX_HISTORY);
     const limitBytes = Math.max(256, Number(maxBytes) || DEFAULT_MAX_HISTORY_BYTES);
 
@@ -204,63 +231,107 @@
     const totalLen = sanitized.length;
     if (totalLen === 0) return [];
     const totalBytes = prefixBytes[totalLen];
+    const minKeep = Math.min(2, totalLen);
+    const maxDrop = totalLen - minKeep;
 
     let dropStart = 0;
-    if (totalLen > limitItems) {
-      const chunksForCount = Math.ceil((totalLen - limitItems) / step);
-      dropStart = Math.min(totalLen, chunksForCount * step);
+    if (totalLen > limitItems && maxDrop > 0) {
+      const surplus = totalLen - limitItems;
+      const alignedDrop = Math.ceil(surplus / step) * step;
+      dropStart = Math.min(maxDrop, alignedDrop);
     }
-    while (dropStart + step <= totalLen && totalBytes - prefixBytes[dropStart] > limitBytes) {
+    while (dropStart + step <= maxDrop && totalBytes - prefixBytes[dropStart] > limitBytes) {
       dropStart += step;
     }
     if (totalBytes - prefixBytes[dropStart] > limitBytes) {
-      dropStart = Math.max(0, totalLen - 2);
+      dropStart = maxDrop;
     }
     return sanitized.slice(dropStart);
+  }
+
+  function cmpCodeUnits(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  function intOr(raw, fallback, minVal = 0) {
+    const num = Number(raw);
+    return Number.isFinite(num) ? Math.max(minVal, Math.floor(num)) : fallback;
+  }
+
+  function canonicalExtraFields(tc, consumedKeys) {
+    if (!tc || typeof tc !== "object") return "";
+    const extraKeys = Object.keys(tc)
+      .filter((k) => k !== "name" && !consumedKeys.has(k) && tc[k] !== undefined)
+      .sort(cmpCodeUnits);
+    if (extraKeys.length === 0) return "";
+    const extraObj = {};
+    for (const k of extraKeys) {
+      const v = tc[k];
+      extraObj[k] = typeof v === "string" ? v.trim() : v;
+    }
+    return JSON.stringify(extraObj);
   }
 
   const TOOL_KEY_BUILDERS = {
     read_sheet_range(tc) {
       const sheet = String(tc?.sheet || "").trim();
       const range = String(tc?.range || "").trim().toUpperCase();
-      return `${sheet}|${range}`;
+      return { base: `${sheet}|${range}`, consumed: new Set(["sheet", "range"]) };
+    },
+    find_sheet_cells(tc) {
+      const sheet = String(tc?.sheet || "").trim();
+      const query = String(tc?.query || "").trim().replace(/\s+/g, " ");
+      return { base: `${sheet}|${query}`, consumed: new Set(["sheet", "query"]) };
     },
     read_doc_blocks(tc) {
-      const s = Number.isFinite(Number(tc?.startIndex)) ? Math.max(0, Math.floor(Number(tc.startIndex))) : 0;
-      const e = Number.isFinite(Number(tc?.endIndex)) ? Math.max(s, Math.floor(Number(tc.endIndex))) : s;
-      return `${s}:${e}`;
+      const s = intOr(tc?.startIndex, 0, 0);
+      const e = intOr(tc?.endIndex, s, s);
+      return { base: `${s}:${e}`, consumed: new Set(["startIndex", "endIndex"]) };
     },
     search_pdf_pages(tc) {
-      return String(tc?.query || "").trim().replace(/\s+/g, " ");
+      return { base: String(tc?.query || "").trim().replace(/\s+/g, " "), consumed: new Set(["query"]) };
     },
     read_slides(tc) {
-      const s = Number.isFinite(Number(tc?.startIndex)) ? Math.max(0, Math.floor(Number(tc.startIndex))) : 0;
-      const c = Number.isFinite(Number(tc?.count)) ? Math.max(1, Math.floor(Number(tc.count))) : 5;
-      return `${s}:${c}`;
+      const rawStart = tc?.start !== undefined ? tc.start : tc?.startIndex;
+      const s = intOr(rawStart, 0, 0);
+      const c = intOr(tc?.count, 5, 1);
+      return { base: `${s}:${c}`, consumed: new Set(["start", "startIndex", "count"]) };
     },
     read_base_records(tc) {
       const tbl = String(tc?.table || "").trim();
       const q = String(tc?.query || "").trim().replace(/\s+/g, " ");
-      const off = Number.isFinite(Number(tc?.offset)) ? Math.max(0, Math.floor(Number(tc.offset))) : 0;
-      const lim = Number.isFinite(Number(tc?.limit)) ? Math.max(1, Math.floor(Number(tc.limit))) : 50;
-      return `${tbl}|${q}|${off}:${lim}`;
+      const off = intOr(tc?.offset, 0, 0);
+      const lim = intOr(tc?.limit, 50, 1);
+      return { base: `${tbl}|${q}|${off}:${lim}`, consumed: new Set(["table", "query", "offset", "limit"]) };
     },
   };
 
   function normalizeToolKey(name, tc) {
     const key = String(name || "").trim();
     const builder = TOOL_KEY_BUILDERS[key];
-    return `${key}:${builder ? builder(tc) : ""}`;
+    if (!builder) {
+      return `${key}:${canonicalExtraFields(tc, new Set())}`;
+    }
+    const { base, consumed } = builder(tc);
+    const extra = canonicalExtraFields(tc, consumed);
+    return extra ? `${key}:${base}|${extra}` : `${key}:${base}`;
   }
 
   function summarizeOpTarget(op) {
     if (!op || typeof op !== "object") return "invalid";
-    const kind = String(op.kind || op.op || "unknown");
+    const kind = String(op.kind || op.op || op.type || "unknown");
     const parts = [];
-    if (op.range) parts.push(String(op.range));
+    if (op.sheet) parts.push(clipUtf8(String(op.sheet), 32));
+    if (op.range) parts.push(clipUtf8(String(op.range), 32));
+    else if (op.coord) parts.push(clipUtf8(String(op.coord), 16));
+    else if (op.dataRange) parts.push(clipUtf8(String(op.dataRange), 32));
+    else if (op.sourceRange) parts.push(`${clipUtf8(String(op.sourceRange), 24)}->${clipUtf8(String(op.destCell || ""), 12)}`);
+    else if (Number.isInteger(op.slideIndex)) parts.push(`slide#${op.slideIndex}`);
     else if (Number.isInteger(op.index)) parts.push(`#${op.index}`);
     else if (Number.isInteger(op.startIndex)) parts.push(`#${op.startIndex}..#${op.endIndex ?? op.startIndex}`);
-    else if (op.id) parts.push(String(op.id));
+    else if (op.id) parts.push(clipUtf8(String(op.id), 24));
+    if (Array.isArray(op.cells)) parts.push(`${op.cells.length}cells`);
+    else if (Array.isArray(op.replacements)) parts.push(`${op.replacements.length}reps`);
     if (typeof op.search === "string" && op.search) {
       parts.push(`"${clipUtf8(op.search, 64)}"`);
     }
@@ -293,7 +364,7 @@
       const result = await executorFn(mod, name, tc);
       const payloadJson = JSON.stringify(result);
       const sha = sha256Hex(payloadJson);
-      const argsSummary = canonical.slice(name.length + 1, name.length + 65);
+      const argsSummary = clipUtf8(canonical.slice(name.length + 1), 64);
       readCache.set(cacheKey, { sha256: sha, bytes: utf8Len(payloadJson), argsSummary });
       return { cached: false, name, result, sha256: sha };
     }
@@ -304,8 +375,8 @@
       const shownTargets = targets.slice(0, 4).join(", ");
       const overflowTargets = targets.length > 4 ? ` 외 ${targets.length - 4}건` : "";
       const summary = Array.isArray(issues) ? issues.slice(0, 6).join("; ") : String(issues || "");
-      const replyLead = String(res?.reply || "").trim().slice(0, 80);
-      const opSummary = `연산 적용 검토 실패 (${targets.length}건: ${shownTargets}${overflowTargets})`;
+      const replyLead = clipUtf8(String(res?.reply || "").trim(), 120);
+      const opSummary = `연산 검증 실패(${targets.length}건: ${clipUtf8(shownTargets + overflowTargets, 80)})`;
       return {
         assistantText: replyLead ? `${replyLead} [${opSummary}]` : opSummary,
         userText: `[자동 검증 게이트 오류] 대상 [${shownTargets}${overflowTargets}]: ${summary}. 원문 JSON은 생략되었으며, 오류를 수정해 유효한 operations만 다시 작성하십시오.`,
@@ -316,8 +387,9 @@
       const dropped = Number(res?.droppedOperations) || 0;
       const reasons = Array.isArray(res?.droppedReasons) ? res.droppedReasons.slice(0, 8) : [];
       const detail = reasons.length > 0 ? reasons.join("; ") : "엔진 입력 규칙(좌표·범위·유일 검색·상한) 불일치";
+      const replyLead = clipUtf8(String(res?.reply || "").trim(), 120);
       return {
-        assistantText: String(res?.reply || "").slice(0, 80) || `일부 연산 거부됨 (${dropped}건)`,
+        assistantText: replyLead || `일부 연산 거부됨 (${dropped}건)`,
         userText: `[엔진 연산 검증 거부(${dropped}건)] ${detail}. 거절 사유를 반영해 유효한 operations만 다시 작성하십시오.`,
       };
     }
