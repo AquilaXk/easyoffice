@@ -16,6 +16,7 @@ use crate::pptx_master::{
     slide_placeholder_specs, slide_placeholder_visibility, two_column_placeholder_specs,
     PlaceholderSpec,
 };
+use crate::pptx_media::{nvpr_xml, relate_clip, PLAY_ON_CLICK};
 pub use crate::pptx_rich_read::unpack_pptx_rich;
 use crate::pptx_transition::transition_xml;
 use crate::rich_image_writers::MediaParts;
@@ -26,6 +27,7 @@ use crate::rich_slide::{
 use crate::rich_slide_ext::{
     hex6, is_valid_src_pad, ElementFx, SlideDash, SlideExt, SlideNode, SlideParaFmt,
 };
+use crate::rich_slide_media::{ClipParts, MediaKind};
 use crate::rich_slide_table::{cover_map, CellCover};
 use crate::{EasyOfficeError, XmlSanitizer};
 
@@ -132,6 +134,9 @@ struct Emit<'a> {
     text_shapes: HashSet<usize>,
     ext: &'a SlideExt,
     media: &'a mut MediaParts,
+    clips: &'a mut ClipParts,
+    /// Shape ids of the pictures that play a clip, for `p:timing`.
+    clip_spids: Vec<(usize, MediaKind)>,
     charts: &'a mut Vec<(usize, String)>,
     rels: &'a mut Vec<(String, &'static str, String)>,
     next_rel: usize,
@@ -272,7 +277,17 @@ impl Emit<'_> {
                 } else {
                     alt.as_str()
                 };
-                let _ = write!(self.xml, "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\" descr=\"{}\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{rid}\"/>{}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>", XmlSanitizer::escape(id), XmlSanitizer::escape(descr), src_rect_xml(fx));
+                let (click, nvpr) = match fx.and_then(|f| f.media.as_ref()) {
+                    Some(clip) => {
+                        let refs = relate_clip(self.clips, clip, self.rels, &mut self.next_rel);
+                        self.clip_spids.push((sid, clip.kind()));
+                        (PLAY_ON_CLICK, nvpr_xml(clip.kind(), &refs))
+                    }
+                    None => ("", "<p:nvPr/>".to_string()),
+                };
+                let cnv_end = if click.is_empty() { "/>" } else { ">" };
+                let cnv_close = if click.is_empty() { "" } else { "</p:cNvPr>" };
+                let _ = write!(self.xml, "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\" descr=\"{}\"{cnv_end}{click}{cnv_close}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr>{nvpr}</p:nvPicPr><p:blipFill><a:blip r:embed=\"{rid}\"/>{}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>", XmlSanitizer::escape(id), XmlSanitizer::escape(descr), src_rect_xml(fx));
                 push_xfrm(&mut self.xml, "a:xfrm", *rect, fx);
                 self.xml
                     .push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>");
@@ -459,6 +474,7 @@ pub fn pack_pptx_rich(
     let slideshow = is_slideshow || deck.is_slideshow;
     let (emu_w, emu_h) = deck.stage_dimensions_emu();
     let mut media = MediaParts::new();
+    let mut clips = ClipParts::new("ppt/media");
     let mut charts: Vec<(usize, String)> = Vec::new();
     let mut slide_entries: Vec<(String, Vec<u8>)> = Vec::with_capacity(deck.slides.len() * 4);
 
@@ -515,6 +531,8 @@ pub fn pack_pptx_rich(
             text_shapes: HashSet::new(),
             ext: &slide.ext,
             media: &mut media,
+            clips: &mut clips,
+            clip_spids: Vec::new(),
             charts: &mut charts,
             rels: &mut s_rels,
             next_rel,
@@ -522,7 +540,8 @@ pub fn pack_pptx_rich(
         em.tree(&slide.elements);
         let used = push_footer(&mut em.xml, &slide.ext, em.sid, emu_w, emu_h);
         em.sid += used;
-        let (mut s_xml, ids, text_shapes, next_rel) = (em.xml, em.ids, em.text_shapes, em.next_rel);
+        let (mut s_xml, ids, text_shapes, next_rel, clip_spids) =
+            (em.xml, em.ids, em.text_shapes, em.next_rel, em.clip_spids);
         s_xml.push_str("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>");
         s_xml.push_str(&transition_xml(
             slide.transition,
@@ -530,7 +549,13 @@ pub fn pack_pptx_rich(
             slide.ext.advance_after_ms,
             slide.ext.no_click_advance,
         ));
-        push_timing(&mut s_xml, &slide.ext.anims, &ids, &text_shapes);
+        push_timing(
+            &mut s_xml,
+            &slide.ext.anims,
+            &ids,
+            &text_shapes,
+            &clip_spids,
+        );
         s_xml.push_str("</p:sld>");
         slide_entries.push((format!("ppt/slides/slide{n}.xml"), s_xml.into_bytes()));
 
@@ -561,5 +586,5 @@ pub fn pack_pptx_rich(
             rels_xml(&s_rels),
         ));
     }
-    finish_pptx_package(deck, slideshow, slide_entries, media, charts)
+    finish_pptx_package(deck, slideshow, slide_entries, media, clips, charts)
 }

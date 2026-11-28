@@ -498,6 +498,7 @@ pub(crate) fn parse_deck_settings(obj: &JsonObject) -> Result<DeckSettings, Easy
                 Ok::<_, EasyOfficeError>(raw.to_string())
             })
             .transpose()?,
+        media_dropped: 0,
     })
 }
 
@@ -515,6 +516,9 @@ pub(crate) fn write_deck_settings(
     }
     if settings.show_guides {
         out.push_str(",\"showGuides\":true");
+    }
+    if settings.media_dropped > 0 {
+        let _ = write!(out, ",\"mediaDropped\":{}", settings.media_dropped);
     }
     if let Some(raw) = &settings.view_props {
         out.push_str(",\"viewProps\":");

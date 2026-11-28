@@ -20,6 +20,7 @@ use crate::rich_slide::{
     MAX_SLIDE_CHART_POINTS, MAX_SLIDE_CHART_SERIES, MAX_SLIDE_SIZE_EMU, MIN_SLIDE_SIZE_EMU,
 };
 use crate::rich_slide_guides::{needs_view_props, view_props_xml, VIEW_PROPS_CT, VIEW_PROPS_PATH};
+use crate::rich_slide_media::ClipParts;
 use crate::rtf_xml_helpers::{
     extract_attr, extract_attr_from_fragment, extract_balanced_elements, extract_tag_bodies,
 };
@@ -223,6 +224,7 @@ pub(crate) fn finish_pptx_package(
     slideshow: bool,
     slide_entries: Vec<(String, Vec<u8>)>,
     media: MediaParts,
+    clips: ClipParts,
     charts: Vec<(usize, String)>,
 ) -> Result<Vec<u8>, EasyOfficeError> {
     let (emu_w, emu_h) = deck.stage_dimensions_emu();
@@ -246,6 +248,7 @@ pub(crate) fn finish_pptx_package(
             );
         }
     }
+    ct.push_str(&clips.content_type_defaults());
     for layout in SlideMasterLayout::ALL {
         let _ = write!(ct, "<Override PartName=\"/ppt/slideLayouts/slideLayout{}.xml\" ContentType=\"{pml}.slideLayout+xml\"/>", layout.layout_index());
     }
@@ -412,6 +415,7 @@ pub(crate) fn finish_pptx_package(
     }
     entries.extend(slide_entries);
     entries.extend(media.into_entries());
+    entries.extend(clips.into_entries());
     for (c, x) in charts {
         entries.push((format!("ppt/charts/chart{c}.xml"), x.into_bytes()));
     }

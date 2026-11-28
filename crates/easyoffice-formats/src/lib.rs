@@ -34,6 +34,7 @@ pub mod odf_hwpx_codecs;
 mod odf_package;
 mod odp_ext_read;
 mod odp_ext_write;
+mod odp_media;
 pub mod odp_rich;
 mod odp_rich_read;
 mod odp_transition;
@@ -69,6 +70,7 @@ mod pptx_deck_settings;
 mod pptx_ext_read;
 mod pptx_ext_write;
 mod pptx_master;
+mod pptx_media;
 pub mod pptx_rich;
 mod pptx_rich_read;
 mod pptx_shape_read;
@@ -113,6 +115,7 @@ pub mod rich_slide;
 pub mod rich_slide_aspect;
 pub mod rich_slide_ext;
 pub mod rich_slide_guides;
+pub mod rich_slide_media;
 pub mod rich_slide_table;
 mod rich_table;
 mod rich_table_cells;
@@ -209,6 +212,7 @@ pub use rich_slide_guides::{
     check_guides, SlideGuide, GUIDE_UNITS_PER_PT, MAX_GUIDE_POS, MAX_SLIDE_GUIDES,
     MAX_VIEW_PROPS_BYTES,
 };
+pub use rich_slide_media::*;
 pub use rich_slide_table::{check_spans, CellCover};
 pub use rich_table::{
     CellMerge, CellSpan, RichTable, SpanMap, TableCellLink, MAX_MERGE_SPAN, MAX_TABLE_LINKS,

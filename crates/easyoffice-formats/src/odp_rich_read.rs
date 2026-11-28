@@ -10,6 +10,7 @@ use crate::odp_ext_read::{
     apply_footer_frame, parse_timeline, parse_transform, place_from_transform, scan_para,
     OdpExtStyles,
 };
+use crate::odp_media::read_plugin;
 use crate::odp_transition::OdpTransition;
 use crate::pptx_ext_read::{finish_ext, ExtAccum, Member, PendingGroup};
 use crate::rich_document::normalize_hex_color;
@@ -21,6 +22,7 @@ use crate::rich_slide::{
     MAX_SLIDE_STROKE_PT, MAX_SLIDE_TABLE_COLS, MAX_SLIDE_TABLE_ROWS, MIN_SLIDE_FONT_PT,
 };
 use crate::rich_slide_ext::{charge_background, ElementFx, SlideOutline};
+use crate::rich_slide_media::{media_poster, ClipReads, MediaClip};
 use crate::rich_slide_table::{scan_spans, ODF};
 use crate::rtf_xml_helpers::{extract_attr, extract_tag_bodies};
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
@@ -190,6 +192,9 @@ struct OdpPageCtx<'a> {
     styles: &'a OdpStyleMaps,
     entry_map: &'a HashMap<&'a str, &'a ZipArchiveEntry>,
     media_cache: &'a mut HashMap<String, RichImage>,
+    clips: &'a mut ClipReads,
+    /// The clip of the picture frame just read, taken by the caller with the element (PD-404).
+    pending_clip: Option<MediaClip>,
     budget: &'a mut DecodeBudget,
 }
 
@@ -285,6 +290,7 @@ fn parse_odp_frame(
 
     let (mut has_tb, mut img_href, mut obj_href, mut has_tbl, mut desc) =
         (false, None, None, false, String::new());
+    let mut plugin_href = None::<String>;
     let (mut in_desc, mut tbl_rows, mut cur_row, mut cur_cell_p, mut cur_p) =
         (false, Vec::new(), Vec::new(), Vec::new(), String::new());
     let (mut header_row, mut in_tc, mut in_p, mut cell_buf_open) = (false, false, false, false);
@@ -295,6 +301,11 @@ fn parse_odp_frame(
                 "text-box" if !has_tbl => has_tb = true,
                 "image" if img_href.is_none() => {
                     img_href = attr(attrs, "xlink:href")
+                        .or_else(|| attr(attrs, "href"))
+                        .map(|s| s.into_owned())
+                }
+                "plugin" if plugin_href.is_none() => {
+                    plugin_href = attr(attrs, "xlink:href")
                         .or_else(|| attr(attrs, "href"))
                         .map(|s| s.into_owned())
                 }
@@ -364,10 +375,28 @@ fn parse_odp_frame(
         }
     }
 
+    let clip = plugin_href
+        .as_deref()
+        .and_then(|h| read_plugin(h, ctx.clips, ctx.entry_map));
+    if plugin_href.is_some() && img_href.is_none() {
+        // A clip with no poster picture shows the generated one; one that was not kept leaves nothing to show.
+        let (Some(rect), Some(clip)) = (rect_opt, clip) else {
+            return Ok(None);
+        };
+        let image = media_poster(clip.kind()).with_alt(&desc);
+        ctx.pending_clip = Some(clip);
+        return Ok(Some(OdpItem::Element(SlideElement::Image {
+            id,
+            rect,
+            image,
+            alt: desc,
+        })));
+    }
     if let Some(href) = img_href {
         let Some(rect) = rect_opt else {
             return Ok(None);
         };
+        ctx.pending_clip = clip;
         let path = safe_package_path(&href).ok_or_else(|| {
             EasyOfficeError::SecurityViolation(format!(
                 "ODP 이미지 경로가 안전하지 않습니다: {href}"
@@ -693,7 +722,10 @@ fn place_shape(
         _ => None,
     };
     if let Some(el) = maybe {
-        let (fx, odf_id) = element_fx(sub, &el, ctx);
+        let (mut fx, odf_id) = element_fx(sub, &el, ctx);
+        if matches!(el, SlideElement::Image { .. }) {
+            fx.media = ctx.pending_clip.take();
+        }
         push_checked_slide_element(el, &mut acc.els, &mut acc.total_el, &mut acc.total_img_b)?;
         let idx = acc.els.len() - 1;
         if !fx.is_default() {
@@ -780,6 +812,7 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
     }
     let mut reader = XmlReader::with_budget(&content_xml, MAX_ODP_XML_EVENTS);
     let (mut media_cache, mut total_el, mut total_img_b) = (HashMap::new(), 0usize, 0usize);
+    let mut clips = ClipReads::default();
     let mut seen_bg = std::collections::HashSet::new();
     let mut slides = Vec::new();
 
@@ -822,6 +855,8 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
                         styles: &style_maps,
                         entry_map: &entry_map,
                         media_cache: &mut media_cache,
+                        clips: &mut clips,
+                        pending_clip: None,
                         budget: &mut budget,
                     };
                     let mut acc = PageAcc {
@@ -889,7 +924,10 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
         orientation,
         slides,
         elements_rejected: 0,
-        settings: Default::default(),
+        settings: crate::DeckSettings {
+            media_dropped: clips.dropped,
+            ..Default::default()
+        },
     };
     deck.validate()?;
     Ok(deck)

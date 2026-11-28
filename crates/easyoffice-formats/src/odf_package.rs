@@ -285,6 +285,7 @@ pub(crate) fn finish_odp_package(
     deck: &RichSlideDeck,
     content_xml: String,
     media: MediaParts,
+    clips: crate::rich_slide_media::ClipParts,
     charts: Vec<(usize, String)>,
     extra_styles: &str,
 ) -> Result<Vec<u8>, EasyOfficeError> {
@@ -359,6 +360,7 @@ pub(crate) fn finish_odp_package(
         ("meta.xml".into(), "text/xml"),
     ];
     manifest_items.extend(media.listing());
+    manifest_items.extend(clips.listing());
     for (c_num, _) in &charts {
         manifest_items.push((
             format!("Object {c_num}/"),
@@ -382,6 +384,7 @@ pub(crate) fn finish_odp_package(
         ("meta.xml".into(), meta.into_bytes()),
     ];
     entries.extend(media.into_entries());
+    entries.extend(clips.into_entries());
     for (c_num, c_xml) in charts {
         entries.push((format!("Object {c_num}/content.xml"), c_xml.into_bytes()));
     }

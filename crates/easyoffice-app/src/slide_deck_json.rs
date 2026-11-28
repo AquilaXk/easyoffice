@@ -16,6 +16,7 @@ use crate::slide_ext_json::{
     parse_element_fx, parse_slide_ext, parse_table_fx, write_element_fx, write_slide_ext,
 };
 use crate::slide_image_table::{image_by_ref, parse_image_table, ImageRefs, ImageTable};
+use crate::slide_media_json::{attach_media, parse_media_table, MediaTable};
 
 fn push_f64(out: &mut String, v: f64) {
     if v.is_finite() {
@@ -308,6 +309,7 @@ pub(crate) fn parse_slide_deck(
     let (mut total_elements, mut total_img_bytes) = (0usize, 0usize);
     let mut bg_cache = crate::slide_ext_json::BackgroundCache::new();
     let images = parse_image_table(entries, budget, &mut total_img_bytes)?;
+    let media = parse_media_table(entries, budget)?;
 
     for item in items {
         budget.take(1)?;
@@ -366,6 +368,7 @@ pub(crate) fn parse_slide_deck(
                                 (f.crop, f.src_pad) = (None, None);
                             }
                         }
+                        let fx = attach_media(as_object(e_item, "elements")?, &el, fx, &media)?;
                         fxs.extend(fx.filter(|f| !f.is_default()));
                     }
                 }
@@ -420,7 +423,7 @@ fn write_element_json(
     out: &mut String,
     el: &SlideElement,
     fx: Option<&ElementFx>,
-    table: &ImageTable,
+    (table, media): (&ImageTable, &MediaTable),
     push_str: fn(&mut String, &str),
 ) {
     let r = el.rect();
@@ -526,6 +529,7 @@ fn write_element_json(
             push_str(out, &table.id_of(image));
             out.push_str(",\"alt\":");
             push_str(out, alt);
+            media.write_ref(out, fx);
         }
         SlideElement::Table {
             id,
@@ -620,6 +624,8 @@ pub(crate) fn write_slide_deck_decode_fields(
 ) {
     let table = ImageTable::from_deck(deck);
     table.write(out);
+    let media = MediaTable::from_deck(deck);
+    media.write(out);
     let _ = write!(
         out,
         "\"aspect\":\"{}\",\"orientation\":\"{}\"",
@@ -655,7 +661,7 @@ pub(crate) fn write_slide_deck_decode_fields(
                 if ei > 0 {
                     out.push(',');
                 }
-                write_element_json(out, el, s.ext.fx_of(el.id()), &table, push_str);
+                write_element_json(out, el, s.ext.fx_of(el.id()), (&table, &media), push_str);
             }
             out.push(']');
         }

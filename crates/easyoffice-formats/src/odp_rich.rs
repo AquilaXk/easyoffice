@@ -8,12 +8,14 @@ use crate::odp_ext_write::{
     dash_attrs, footer_frames, list_style_xml, para_attrs, place_attrs, push_timeline,
     shadow_attrs, OdpFills, FOOTER_TEXT, LOEXT_NS,
 };
+use crate::odp_media::plugin_xml;
 pub use crate::odp_rich_read::unpack_odp_rich;
 use crate::odp_transition::transition_attrs;
 use crate::pptx_master::{odp_layout_boxes_pt, slide_placeholder_visibility};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{RichSlideDeck, SlideBox, SlideElement, SlideMasterLayout, SlideTextAlign};
 use crate::rich_slide_ext::{hex6, ElementFx, SlideBullet, SlideExt, SlideNode, SlideParaFmt};
+use crate::rich_slide_media::ClipParts;
 use crate::rich_slide_table::{cover_map, CellCover};
 use crate::{EasyOfficeError, XmlSanitizer};
 
@@ -166,6 +168,7 @@ struct PageEmit<'a> {
     body: String,
     sg: &'a mut StyleGen,
     media: &'a mut MediaParts,
+    clips: &'a mut ClipParts,
     charts: &'a mut Vec<(usize, String)>,
     ext: &'a SlideExt,
     /// ODF ids of the elements and groups an animation points at.
@@ -299,9 +302,13 @@ impl PageEmit<'_> {
                 } else {
                     String::new()
                 };
+                let plugin = fx
+                    .and_then(|f| f.media.as_ref())
+                    .map(|clip| plugin_xml(self.clips, clip))
+                    .unwrap_or_default();
                 let _ = write!(
                     self.body,
-                    "<draw:frame draw:name=\"{}\"{idx}{style} {}><draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/><svg:desc>{}</svg:desc></draw:frame>",
+                    "<draw:frame draw:name=\"{}\"{idx}{style} {}>{plugin}<draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/><svg:desc>{}</svg:desc></draw:frame>",
                     XmlSanitizer::escape(id), place_attrs(*rect, fx), mref.path, XmlSanitizer::escape(desc)
                 );
             }
@@ -428,6 +435,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
     deck.validate()?;
     let mut sg = StyleGen::new();
     let mut media = MediaParts::new();
+    let mut clips = ClipParts::new("Media");
     let mut fills = OdpFills::default();
     let mut charts: Vec<(usize, String)> = Vec::new();
     let mut body = String::with_capacity(4_096);
@@ -478,6 +486,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
             body,
             sg: &mut sg,
             media: &mut media,
+            clips: &mut clips,
             charts: &mut charts,
             ext: &slide.ext,
             ids: &ids,
@@ -502,7 +511,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content {ODP_CONTENT_NS} xmlns:loext=\"{LOEXT_NS}\" office:version=\"1.2\"><office:font-face-decls><style:font-face style:name=\"맑은 고딕\" svg:font-family=\"&apos;맑은 고딕&apos;\" style:font-family-generic=\"swiss\"/></office:font-face-decls><office:automatic-styles>{}</office:automatic-styles><office:body><office:presentation>{body}</office:presentation></office:body></office:document-content>",
         sg.auto_xml
     );
-    finish_odp_package(deck, content_xml, media, charts, &fills.styles_xml())
+    finish_odp_package(deck, content_xml, media, clips, charts, &fills.styles_xml())
 }
 
 /// Title or body placeholder frame of the page layout, with its lines of text.

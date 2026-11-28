@@ -11,6 +11,7 @@ use crate::rich_slide::{
     SlideBox, SlideElement, MAX_ELEMENTS_PER_SLIDE, MAX_SLIDE_STROKE_PT, MAX_SLIDE_TEXT_BYTES,
 };
 use crate::rich_slide_guides::SlideGuide;
+use crate::rich_slide_media::MediaClip;
 pub use crate::rich_slide_table::TableSpan;
 use crate::{EasyOfficeError, RichImage};
 
@@ -201,6 +202,8 @@ pub struct ElementFx {
     /// frame), as `[l, t, r, b]` thousandths of a percent. The editor does not draw or edit it; it is kept so a save writes
     /// it back, PD-402.
     pub src_pad: Option<[i32; 4]>,
+    /// The audio or video clip this picture plays (the picture is its poster frame), PD-404 (see `rich_slide_media.rs`).
+    pub media: Option<MediaClip>,
 }
 
 /// Furthest a padded `a:srcRect` side may reach out of the picture, in thousandths of a percent.
@@ -251,6 +254,7 @@ impl ElementFx {
             && self.spans.is_empty()
             && self.crop.is_none()
             && self.src_pad.is_none()
+            && self.media.is_none()
     }
 
     fn validate(&self) -> Result<(), EasyOfficeError> {
@@ -442,6 +446,8 @@ pub struct DeckSettings {
     pub show_guides: bool,
     /// The view part a PPTX came with, kept so a save writes its other views back as they were (see `rich_slide_guides.rs`).
     pub view_props: Option<String>,
+    /// Clips a file named but this reader did not keep (a link outside the file, a format or size not allowed), PD-404. Not written.
+    pub media_dropped: u32,
 }
 
 /// Number of colors in a DrawingML color scheme: dk1, lt1, dk2, lt2, accent1 to accent6, hlink, folHlink.

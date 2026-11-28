@@ -10,12 +10,14 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::pptx_master::footer_placeholder_specs;
+use crate::pptx_media::timing_node;
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{pt_to_emu, SlideTextAlign};
 use crate::rich_slide_ext::{
     hex6, AnimClass, AnimDir, AnimEffect, AnimStart, ElementFx, SlideAnim, SlideBackground,
     SlideBullet, SlideDash, SlideDate, SlideExt, SlideParaFmt,
 };
+use crate::rich_slide_media::MediaKind;
 use crate::XmlSanitizer;
 
 /// Marker the reader uses to tell the generated date field from a typed date.
@@ -454,12 +456,13 @@ pub(crate) fn push_timing(
     anims: &[SlideAnim],
     ids: &HashMap<String, usize>,
     text_shapes: &HashSet<usize>,
+    clips: &[(usize, MediaKind)],
 ) {
     let steps: Vec<Step<'_>> = anims
         .iter()
         .filter_map(|a| ids.get(&a.target).map(|&s| (a, s)))
         .collect();
-    if steps.is_empty() {
+    if steps.is_empty() && clips.is_empty() {
         return;
     }
     let mut n = Ids(2);
@@ -491,7 +494,11 @@ pub(crate) fn push_timing(
         }
         out.push_str("</p:childTnLst></p:cTn></p:par>");
     }
-    out.push_str("</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt=\"onPrev\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>");
+    out.push_str("</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt=\"onPrev\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>");
+    for &(spid, kind) in clips {
+        timing_node(out, n.next() as usize, spid, kind);
+    }
+    out.push_str("</p:childTnLst></p:cTn></p:par></p:tnLst>");
     let mut bld: Vec<usize> = steps
         .iter()
         .map(|s| s.1)

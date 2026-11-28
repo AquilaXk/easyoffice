@@ -657,6 +657,7 @@ impl RichSlideDeck {
         crate::rich_slide_guides::check_guides(&self.settings.guides)?;
         let mut total_elements = 0usize;
         let (mut total_image_bytes, mut seen_bg) = (0usize, HashSet::new());
+        let (mut total_media_bytes, mut seen_media) = (0usize, HashSet::new());
         for slide in &self.slides {
             check_text_len(&slide.title, "슬라이드 제목")?;
             check_text_len(&slide.notes, "슬라이드 발표자 노트")?;
@@ -683,6 +684,12 @@ impl RichSlideDeck {
             }
             let ids: HashSet<&str> = slide.elements.iter().map(SlideElement::id).collect();
             slide.ext.validate(&ids)?;
+            crate::rich_slide_media::check_slide_media(
+                &slide.elements,
+                &slide.ext,
+                &mut seen_media,
+                &mut total_media_bytes,
+            )?;
             total_image_bytes =
                 total_image_bytes.saturating_add(slide.ext.new_background_bytes(&mut seen_bg));
             if total_image_bytes > MAX_SLIDE_TOTAL_IMAGE_BYTES {

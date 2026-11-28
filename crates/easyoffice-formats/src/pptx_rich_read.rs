@@ -13,6 +13,7 @@ use crate::pptx_ext_read::{
     apply_footer_ph, finish_ext, parse_bg, parse_timing, scan_fx, transform_group, ExtAccum,
     Member, PendingGroup,
 };
+use crate::pptx_media::read_pic_media;
 use crate::pptx_shape_read::{parse_cxn_sp, parse_sp, ParsedSp};
 use crate::pptx_theme_cache::PptxThemeCache;
 use crate::pptx_theme_color::{ColorSpecBuilder, PptxClrMap, PptxThemePalette};
@@ -23,6 +24,7 @@ use crate::rich_slide::{
 };
 use crate::rich_slide_ext::{charge_background, ElementFx};
 use crate::rich_slide_guides::read_view_part;
+use crate::rich_slide_media::{ClipReads, MediaClip};
 use crate::rich_slide_table::{scan_spans, DRAWINGML};
 use crate::rtf_xml_helpers::{extract_attr, extract_attr_from_fragment, extract_balanced_elements};
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
@@ -118,6 +120,7 @@ pub(crate) struct SlideCtx<'a> {
     pub(crate) rels: &'a HashMap<String, String>,
     pub(crate) map: &'a HashMap<&'a str, &'a ZipArchiveEntry>,
     pub(crate) cache: &'a mut HashMap<String, RichImage>,
+    pub(crate) clips: &'a mut ClipReads,
     pub(crate) budget: &'a mut DecodeBudget,
     pub(crate) palette: &'a PptxThemePalette,
     pub(crate) clr_map: &'a PptxClrMap,
@@ -247,7 +250,7 @@ fn parse_pic(
     fallback_id: &str,
     ctx: &mut SlideCtx<'_>,
     groups: &[GroupFrame],
-) -> Result<Option<SlideElement>, EasyOfficeError> {
+) -> Result<Option<(SlideElement, Option<MediaClip>)>, EasyOfficeError> {
     let (mut id, mut alt, mut rid) = (fallback_id.to_string(), String::new(), None);
     for ev in events {
         if let XmlEvent::Start { name, attrs } = ev {
@@ -273,12 +276,14 @@ fn parse_pic(
         ctx.cache.insert(path.to_string(), built.clone());
         built
     };
-    Ok(Some(SlideElement::Image {
+    let clip = read_pic_media(events, ctx);
+    let image = SlideElement::Image {
         id,
         rect,
         image: base.with_alt(&alt),
         alt,
-    }))
+    };
+    Ok(Some((image, clip)))
 }
 
 fn parse_graphic_frame(
@@ -428,6 +433,7 @@ fn dispatch_shape_subtree(
     acc: &mut SlideAccum,
 ) -> Result<(), EasyOfficeError> {
     let fid = format!("el-{}", acc.els.len() + 1);
+    let mut clip = None;
     let maybe = match kind {
         "sp" => match parse_sp(sub, &fid, ctx, groups)? {
             ParsedSp::Ignore => None,
@@ -458,7 +464,10 @@ fn dispatch_shape_subtree(
             ParsedSp::Element(el) => Some(el),
         },
         "cxnSp" => parse_cxn_sp(sub, &fid, ctx, groups)?,
-        "pic" => parse_pic(sub, &fid, ctx, groups)?,
+        "pic" => parse_pic(sub, &fid, ctx, groups)?.map(|(el, c)| {
+            clip = c;
+            el
+        }),
         "graphicFrame" => parse_graphic_frame(sub, &fid, ctx, groups, &mut acc.loose)?,
         _ => None,
     };
@@ -487,6 +496,7 @@ fn dispatch_shape_subtree(
             FxKind::Picture => {
                 fx.outline = scan.line;
                 fx.para = None;
+                fx.media = clip;
             }
         }
         if !fx.is_default() {
@@ -648,6 +658,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
 
     let mut theme_cache = PptxThemeCache::new(&entry_map, &mut budget)?;
     let mut media_cache = HashMap::new();
+    let mut clips = ClipReads::default();
     let (mut total_el, mut total_img_b) = (0usize, 0usize);
     let mut seen_bg = HashSet::new();
     let mut slides = Vec::with_capacity(ordered_slides.len());
@@ -711,6 +722,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
             rels: &slide_rels,
             map: &entry_map,
             cache: &mut media_cache,
+            clips: &mut clips,
             budget: &mut budget,
             palette: &palette,
             clr_map: &clr_map,
@@ -823,6 +835,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         // A part that is not a well-formed view part gives no guides and is not kept (the deck gets a fresh one).
         (settings.guides, settings.show_guides, settings.view_props) = read_view_part(view)?;
     }
+    settings.media_dropped = clips.dropped;
     let deck = RichSlideDeck {
         title,
         is_slideshow,
