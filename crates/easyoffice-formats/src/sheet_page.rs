@@ -2,10 +2,9 @@
 //! of pages across and down), centring, grid lines and headings, the print area and the rows and columns
 //! repeated on every page (PD-213).
 //!
-//! 참조 구현: none. The open spreadsheet sources compared (IronCalc `xlsx/src/import/worksheets.rs` only names
-//! `pageSetup` in a comment, Fortune-sheet has no print model, Univer `packages/sheets-ui/src/services/
-//! print-interceptor.service.ts` is a hook for a print range and holds no setup; Apache-2.0 and MIT) keep no
-//! print area, margins or scale, so the model follows the standards: ECMA-376 18.3.1.62 `pageSetup`
+//! 참조 구현: none. IronCalc (`xlsx/src/import/worksheets.rs` comment) and Univer
+//! (`packages/sheets-ui/src/services/print-interceptor.service.ts`) do not store page setup fields,
+//! so the model directly follows the standards: ECMA-376 18.3.1.62 `pageSetup`
 //! (`paperSize`, `scale` 10 to 400, `fitToWidth`, `fitToHeight`, `orientation`), 18.3.1.63 `pageMargins`
 //! (inches), 18.3.1.70 `printOptions`, 18.3.1.65 `pageSetUpPr@fitToPage`, and the built-in defined names
 //! `_xlnm.Print_Area` and `_xlnm.Print_Titles` of 18.2.5; ODF 1.2 `style:page-layout-properties` and

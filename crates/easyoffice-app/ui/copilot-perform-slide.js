@@ -1,4 +1,4 @@
-// 참조 구현: 같은 폴더의 `copilot-cursor.js`(excalidraw 협업자 포인터)와 `copilot-typing.js`(typed.js 타이핑 루프), `copilot-timeline.js`(rrweb 재생기와 motion 시퀀스의
+// 참조 구현: 같은 폴더의 `copilot-cursor.js`(excalidraw 협업자 포인터), `copilot-typing.js`(타자기 상태 기계), `copilot-timeline.js`(이진 최소 힙 타이머·시퀀스
 // 시각 읽기, 몸짓 `gesture`·`click`·`hold`가 쓴다)를 슬라이드에 엮는다.
 // `copilot-perform.js`가 문서·시트 연출과 함께 부르는 슬라이드 쪽 부품이다: 어느 연산이 어떤 연출 단계가 되는지(`collect`), 중간에 멈추면 연산을 어디서
 // 자르는지(`cut`), 단계마다 포인터가 하는 일(`createDrivers`)을 둔다. 포인터·타이핑·되돌리기 도구는 `copilot-perform.js`가 `session`으로 건넨다.

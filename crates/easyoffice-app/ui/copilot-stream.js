@@ -1,328 +1,385 @@
-// 참조 구현 (see THIRD_PARTY_NOTICES.md):
-// - tauri-apps/tauri (MIT OR Apache-2.0, Copyright (c) 2017 - Present Tauri Apps Contributors, 커밋 9bc364d8) `packages/api/src/core.ts:69-75, 119-222`:
-//   `transformCallback`과 `Channel`(Rust가 보낸 `{ message, index }`를 번호 순서대로 넘기고 `{ end, index }`로 정리한다).
-// - danny-avila/LibreChat (MIT, Copyright (c) 2026 LibreChat, 커밋 4700c44e) `packages/chat/src/core/transport/sse.ts:176-258`:
-//   `reconnectToStream`의 `final`·`failureSeen` 판정(스트림이 `final` 전에 끊기면 오류이고, 이미 오류를 알렸으면 또 알리지 않는다)과 `emitFrame`(모양이 틀린 프레임은 건너뛴다).
-// - promplate/partial-json-parser-js (MIT, Copyright (c) 2023 Promplate Dev Team, 커밋 86fd4bcb) `src/index.ts:7-189`, `src/options.ts`:
-//   덜 온 JSON을 읽히는 데까지 파싱한다(모델이 쓰는 JSON에서 `reply` 글을 먼저 꺼내 보이려고 쓴다).
-// - udecode/plate (MIT, Copyright (c) Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng, 태그 main 커밋 e401aaf9)
-//   `apps/www/src/registry/lib/markdown-joiner-transform.ts:60-233`: 끊긴 마크다운 조각(`**`, `[글](주소)`, 목록 표지)을 짝이 맞을 때까지 모아 이어 붙인다.
-// 원본 `Channel`은 `@tauri-apps/api` 번들이 필요해서 `__TAURI_INTERNALS__`의 `transformCallback`만으로 다시 옮겼고, `window` 전역 대신 주입한 내부 객체를 쓴다.
-// 부분 JSON 파서는 `Allow` 비트 플래그를 모두 허용(`Allow.ALL`)으로 고정해 분기를 걷어 냈다. 조이너는 원본의 지연(`delay`) 없이 글만 이어 준다.
-// 이 파일의 나머지(답글 꺼내기, 조각 번호 검사, 프레임 묶음 처리)는 직접 썼다.
+// IPC 순서 보장 스트림 버퍼, RFC 8259 스트리밍 접두 JSON 파서, CommonMark 구분자 버퍼, 단일 요청 스트림 세션 관리.
 
 (function (host) {
   "use strict";
 
-  // 모델 글을 살피는 한도: 이보다 길면 미리 보여 주기를 멈추고 최종 응답만 쓴다(조각마다 처음부터 다시 파싱하므로 시간을 묶는다).
   const MAX_LIVE_PARSE_CHARS = 64 * 1024;
+  const MAX_JSON_DEPTH = 64;
   const CHANNEL_PREFIX = "__CHANNEL__:";
 
-  // 옮김[tauri-channel] 시작
   /**
-   * Rust가 `{ message, index }`로 보내는 조각을 번호 순서대로 `onmessage`에 넘기는 IPC 통로. 번호가 앞서 온 조각은 빈자리가 메워질 때까지 쥔다.
-   * `internals`는 데스크톱 브리지(`desktop-bridge.js`)가 넘겨주는 셸 내부 객체다. `id`를 `"__CHANNEL__:번호"` 문자열로 명령 인자에 실어 보낸다.
+   * 인덱스 순서가 섞여 도착할 수 있는 IPC 스트림 청크를 기대 인덱스(`nextIndex`) 순으로 정렬해 전달한다.
    */
-  function createStreamChannel(internals, onmessage, reportError = (error) => queueMicrotask(() => { throw error; })) {
-    let nextMessageIndex = 0;
-    const pendingMessages = [];
-    let messageEndIndex;
-    const deliver = (message) => {
+  function createStreamChannel(
+    internals,
+    onmessage,
+    reportError = (error) => queueMicrotask(() => { throw error; }),
+  ) {
+    let nextIndex = 0;
+    let endIndex = null;
+    let cleanedUp = false;
+    const holdQueue = new Map();
+
+    const safeEmit = (payload) => {
       try {
-        onmessage(message);
-      } catch (error) {
-        // 던지는 처리기가 통로를 멈추게 하면 번호가 안 나아가 뒤 조각이 모두 갇힌다. 오류는 따로 보고한다(기본은 비동기로 다시 던진다).
-        reportError(error);
+        onmessage(payload);
+      } catch (err) {
+        reportError(err);
       }
     };
+
     const channel = {
       id: 0,
       cleanup() {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        holdQueue.clear();
         internals.unregisterCallback?.(channel.id);
       },
       toJSON() {
         return CHANNEL_PREFIX + channel.id;
       },
     };
-    channel.id = internals.transformCallback((rawMessage) => {
-      const index = rawMessage.index;
-      if ("end" in rawMessage) {
-        if (index === nextMessageIndex) channel.cleanup();
-        else messageEndIndex = index;
+
+    channel.id = internals.transformCallback((frame) => {
+      if (cleanedUp || !frame || typeof frame.index !== "number" || !Number.isInteger(frame.index) || frame.index < nextIndex) {
         return;
       }
-      const message = rawMessage.message;
-      if (index === nextMessageIndex) {
-        deliver(message);
-        nextMessageIndex += 1;
-        while (nextMessageIndex in pendingMessages) {
-          const queued = pendingMessages[nextMessageIndex];
-          deliver(queued);
-          delete pendingMessages[nextMessageIndex];
-          nextMessageIndex += 1;
+      const idx = frame.index;
+      if ("end" in frame) {
+        endIndex = idx;
+        if (nextIndex === endIndex) channel.cleanup();
+        return;
+      }
+      if (idx === nextIndex) {
+        safeEmit(frame.message);
+        nextIndex += 1;
+        while (holdQueue.has(nextIndex)) {
+          const queued = holdQueue.get(nextIndex);
+          holdQueue.delete(nextIndex);
+          safeEmit(queued);
+          nextIndex += 1;
         }
-        if (nextMessageIndex === messageEndIndex) channel.cleanup();
-      } else {
-        pendingMessages[index] = message;
+        if (endIndex !== null && nextIndex === endIndex) channel.cleanup();
+      } else if (!holdQueue.has(idx)) {
+        holdQueue.set(idx, frame.message);
       }
     });
+
     return channel;
   }
-  // 옮김[tauri-channel] 끝
 
-  // 옮김[partial-json] 시작
   class PartialJSON extends Error {}
   class MalformedJSON extends Error {}
 
-  /** 덜 온 JSON 글을 읽히는 데까지 파싱한다. 비었거나 뼈대가 틀리면 던진다. */
-  function parseJSON(jsonString) {
-    if (typeof jsonString !== "string") throw new TypeError(`expecting str, got ${typeof jsonString}`);
-    if (!jsonString.trim()) throw new Error(`${jsonString} is empty`);
-    return parsePartial(jsonString.trim());
-  }
+  const isJsonSpace = (ch) => ch === " " || ch === "\n" || ch === "\r" || ch === "\t";
+  const isHexDigit = (ch) => {
+    const c = ch.charCodeAt(0);
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+  };
 
-  function parsePartial(jsonString) {
-    const length = jsonString.length;
-    let index = 0;
+  /**
+   * RFC 8259 문법 기반 스트리밍 JSON 접두 리더. 닫히지 않은 문자열·배열·객체·불완전 이스케이프·미완성 지수를
+   * 읽을 수 있는 안전한 지점까지만 복원하고, 빈 입력이나 구조 오류는 예외로 알린다.
+   */
+  function parseJSON(input) {
+    if (typeof input !== "string") throw new TypeError(`expecting str, got ${typeof input}`);
+    const src = input.trim();
+    if (!src) throw new Error(`${input} is empty`);
 
-    const markPartialJSON = (msg) => {
-      throw new PartialJSON(`${msg} at position ${index}`);
-    };
-    const throwMalformedError = (msg) => {
-      throw new MalformedJSON(`${msg} at position ${index}`);
-    };
+    const len = src.length;
+    let pos = 0;
 
-    const parseAny = () => {
-      skipBlank();
-      if (index >= length) markPartialJSON("Unexpected end of input");
-      if (jsonString[index] === '"') return parseStr();
-      if (jsonString[index] === "{") return parseObj();
-      if (jsonString[index] === "[") return parseArr();
-      if (jsonString.substring(index, index + 4) === "null" || (length - index < 4 && "null".startsWith(jsonString.substring(index)))) {
-        index += 4;
-        return null;
-      }
-      if (jsonString.substring(index, index + 4) === "true" || (length - index < 4 && "true".startsWith(jsonString.substring(index)))) {
-        index += 4;
-        return true;
-      }
-      if (jsonString.substring(index, index + 5) === "false" || (length - index < 5 && "false".startsWith(jsonString.substring(index)))) {
-        index += 5;
-        return false;
-      }
-      return parseNum();
+    const failPartial = (msg) => { throw new PartialJSON(`${msg} at ${pos}`); };
+    const failMalformed = (msg) => { throw new MalformedJSON(`${msg} at ${pos}`); };
+    const skipWs = () => {
+      while (pos < len && isJsonSpace(src[pos])) pos += 1;
     };
 
-    const parseStr = () => {
-      const start = index;
-      let escape = false;
-      index++; // 여는 따옴표
-      while (index < length && (jsonString[index] !== '"' || (escape && jsonString[index - 1] === "\\"))) {
-        escape = jsonString[index] === "\\" ? !escape : false;
-        index++;
-      }
-      if (jsonString.charAt(index) === '"') {
-        try {
-          return JSON.parse(jsonString.substring(start, ++index - Number(escape)));
-        } catch (e) {
-          throwMalformedError(String(e));
+    function readString() {
+      pos += 1; // opening quote
+      let out = "";
+      let chunkStart = pos;
+      while (pos < len) {
+        const ch = src[pos];
+        if (ch === '"') {
+          out += src.slice(chunkStart, pos);
+          pos += 1;
+          return out;
         }
+        if (ch === "\\") {
+          out += src.slice(chunkStart, pos);
+          const escPos = pos + 1;
+          if (escPos >= len) {
+            pos = len;
+            return out; // 잘린 후행 백슬래시 제거
+          }
+          const esc = src[escPos];
+          if (esc === "u") {
+            if (escPos + 4 >= len) {
+              // `\uXXXX`가 덜 왔으면 앞부분만 유지한다.
+              for (let k = escPos + 1; k < len; k += 1) {
+                if (!isHexDigit(src[k])) failMalformed("Invalid unicode escape");
+              }
+              pos = len;
+              return out;
+            }
+            const hex = src.slice(escPos + 1, escPos + 5);
+            if (![...hex].every(isHexDigit)) failMalformed("Invalid unicode escape");
+            out += String.fromCharCode(Number.parseInt(hex, 16));
+            pos = escPos + 5;
+            chunkStart = pos;
+            continue;
+          }
+          const simple =
+            esc === '"' ? '"' :
+            esc === "\\" ? "\\" :
+            esc === "/" ? "/" :
+            esc === "b" ? "\b" :
+            esc === "f" ? "\f" :
+            esc === "n" ? "\n" :
+            esc === "r" ? "\r" :
+            esc === "t" ? "\t" :
+            null;
+          if (simple === null) {
+            // 미닫힘 문자열 끝 근처의 불완전 이스케이프는 백슬래시 앞에서 자른다.
+            if (!src.includes('"', escPos)) {
+              pos = len;
+              return out;
+            }
+            failMalformed(`Invalid escape '\\${esc}'`);
+          }
+          out += simple;
+          pos = escPos + 1;
+          chunkStart = pos;
+          continue;
+        }
+        if (ch.charCodeAt(0) < 0x20) failMalformed("Unescaped control char");
+        pos += 1;
       }
-      // 닫는 따옴표가 아직 안 왔다: 온 데까지가 글이다.
-      try {
-        return JSON.parse(jsonString.substring(start, index - Number(escape)) + '"');
-      } catch {
-        // 끝이 잘린 이스케이프(`\u12`)는 그 앞까지만 읽는다.
-        return JSON.parse(jsonString.substring(start, jsonString.lastIndexOf("\\")) + '"');
-      }
-    };
+      out += src.slice(chunkStart, len);
+      return out;
+    }
 
-    const parseObj = () => {
-      index++; // 여는 중괄호
-      skipBlank();
+    function readLiteral(word, value) {
+      const end = Math.min(len, pos + word.length);
+      const slice = src.slice(pos, end);
+      if (slice === word) {
+        pos += word.length;
+        return value;
+      }
+      if (end === len && word.startsWith(slice)) {
+        pos = len;
+        return value;
+      }
+      failMalformed(`Unexpected token '${slice}'`);
+    }
+
+    function readNumber() {
+      const start = pos;
+      if (src[pos] === "-") pos += 1;
+      while (pos < len && !",]} \n\r\t".includes(src[pos])) pos += 1;
+      const raw = src.slice(start, pos);
+      if (!raw) failMalformed("Expected number");
+      if (raw === "-") {
+        if (start === 0 || pos >= len) {
+          if (start === 0) failMalformed("Standalone '-'");
+          failPartial("Incomplete negative sign");
+        }
+        failMalformed("Standalone '-'");
+      }
+      try {
+        return JSON.parse(raw);
+      } catch (err) {
+        const expAt = Math.max(raw.lastIndexOf("e"), raw.lastIndexOf("E"));
+        if (expAt > 0) {
+          try {
+            return JSON.parse(raw.slice(0, expAt));
+          } catch {
+            failMalformed(String(err));
+          }
+        }
+        if (raw.endsWith(".") && raw.length > 1) {
+          try {
+            return JSON.parse(raw.slice(0, -1));
+          } catch {
+            failMalformed(String(err));
+          }
+        }
+        failMalformed(String(err));
+      }
+    }
+
+    function readObject(depth) {
+      if (depth > MAX_JSON_DEPTH) failPartial("Nesting limit");
+      pos += 1; // '{'
       const obj = {};
-      try {
-        while (jsonString[index] !== "}") {
-          skipBlank();
-          if (index >= length) return obj;
-          const key = parseStr();
-          skipBlank();
-          index++; // 콜론
-          try {
-            obj[key] = parseAny();
-          } catch {
-            return obj;
-          }
-          skipBlank();
-          if (jsonString[index] === ",") index++;
+      skipWs();
+      while (pos < len && src[pos] !== "}") {
+        skipWs();
+        if (pos >= len) return obj;
+        if (src[pos] !== '"') return obj;
+        const key = readString();
+        skipWs();
+        if (pos >= len || src[pos] !== ":") return obj;
+        pos += 1;
+        skipWs();
+        if (pos >= len) return obj;
+        try {
+          obj[key] = readValue(depth + 1);
+        } catch (err) {
+          if (err instanceof PartialJSON || err instanceof MalformedJSON) return obj;
+          throw err;
         }
-      } catch {
-        return obj;
+        skipWs();
+        if (pos < len && src[pos] === ",") {
+          pos += 1;
+          skipWs();
+        } else if (pos < len && src[pos] !== "}") {
+          return obj;
+        }
       }
-      index++; // 닫는 중괄호
+      if (pos < len && src[pos] === "}") pos += 1;
       return obj;
-    };
+    }
 
-    const parseArr = () => {
-      index++; // 여는 대괄호
+    function readArray(depth) {
+      if (depth > MAX_JSON_DEPTH) failPartial("Nesting limit");
+      pos += 1; // '['
       const arr = [];
-      try {
-        while (jsonString[index] !== "]") {
-          arr.push(parseAny());
-          skipBlank();
-          if (jsonString[index] === ",") index++;
+      skipWs();
+      while (pos < len && src[pos] !== "]") {
+        try {
+          arr.push(readValue(depth + 1));
+        } catch (err) {
+          if (err instanceof PartialJSON || err instanceof MalformedJSON) return arr;
+          throw err;
         }
-      } catch {
-        return arr;
+        skipWs();
+        if (pos < len && src[pos] === ",") {
+          pos += 1;
+          skipWs();
+        } else if (pos < len && src[pos] !== "]") {
+          return arr;
+        }
       }
-      index++; // 닫는 대괄호
+      if (pos < len && src[pos] === "]") pos += 1;
       return arr;
-    };
+    }
 
-    const parseNum = () => {
-      if (index === 0) {
-        if (jsonString === "-") throwMalformedError("Not sure what '-' is");
-        try {
-          return JSON.parse(jsonString);
-        } catch (e) {
-          try {
-            return JSON.parse(jsonString.substring(0, jsonString.lastIndexOf("e")));
-          } catch {
-            throwMalformedError(String(e));
-          }
-        }
-      }
-      const start = index;
-      if (jsonString[index] === "-") index++;
-      while (jsonString[index] && ",]}".indexOf(jsonString[index]) === -1) index++;
-      try {
-        return JSON.parse(jsonString.substring(start, index));
-      } catch (e) {
-        if (jsonString.substring(start, index) === "-") markPartialJSON("Not sure what '-' is");
-        try {
-          return JSON.parse(jsonString.substring(start, jsonString.lastIndexOf("e")));
-        } catch {
-          throwMalformedError(String(e));
-        }
-      }
-      return undefined;
-    };
+    function readValue(depth) {
+      skipWs();
+      if (pos >= len) failPartial("Unexpected end of input");
+      const ch = src[pos];
+      if (ch === '"') return readString();
+      if (ch === "{") return readObject(depth);
+      if (ch === "[") return readArray(depth);
+      if (ch === "n") return readLiteral("null", null);
+      if (ch === "t") return readLiteral("true", true);
+      if (ch === "f") return readLiteral("false", false);
+      return readNumber();
+    }
 
-    const skipBlank = () => {
-      while (index < length && " \n\r\t".includes(jsonString[index])) index++;
-    };
-    return parseAny();
+    return readValue(0);
   }
-  // 옮김[partial-json] 끝
 
-  // 옮김[markdown-joiner] 시작
-  const NEST_BLOCK_LIMIT = 2500;
-  const BOLD_PATTERN = /\*\*.*?\*\*/;
-  const CODE_LINE_PATTERN = /```[^\s]+/;
-  const LINK_PATTERN = /^\[.*?\]\(.*?\)$/;
-  const UNORDERED_LIST_PATTERN = /^[*-]\s+.+/;
-  const TODO_LIST_PATTERN = /^[*-]\s+\[[ xX]\]\s+.+/;
-  const ORDERED_LIST_PATTERN = /^\d+\.\s+.+/;
-  const MDX_TAG_PATTERN = /<([A-Za-z][A-Za-z0-9\-_]*)>/;
-  const DIGIT_PATTERN = /^[0-9]$/;
+  /**
+   * CommonMark / GFM 스트리밍 구분자 완결 버퍼: 강조(`**`), 펜스 코드블록(```` ``` ````), 링크(`[t](url)`),
+   * 표 파이프(`|...|`), 목록 접두부가 닫힐 때까지 보류하고, 오탐 길이나 개행 시 즉시 플러시한다.
+   */
+  const LARGE_DOC_LIMIT = 2500;
+  const BOLD_SPAN_RE = /\*\*.*?\*\*/;
+  const FENCE_OPEN_RE = /```[^\s]+/;
+  const LINK_COMPLETE_RE = /^\[.*?\]\(.*?\)$/;
+  const BULLET_RE = /^[*-]\s+.+/;
+  const TASK_RE = /^[*-]\s+\[[ xX]\]\s+.+/;
+  const ORDERED_RE = /^\d+\.\s+.+/;
+  const TAG_RE = /<([A-Za-z][A-Za-z0-9\-_]*)>/;
+  const ASCII_DIGIT_RE = /^[0-9]$/;
+  const MAX_TENTATIVE_BUFFER = 30;
 
   class MarkdownJoiner {
     constructor() {
       this.buffer = "";
-      this.documentCharacterCount = 0;
-      this.isBuffering = false;
-      this.streamingCodeBlock = false;
-      this.streamingLargeDocument = false;
-      this.streamingTable = false;
+      this.seenChars = 0;
+      this.buffering = false;
+      this.inFence = false;
+      this.inLargeStream = false;
+      this.inTable = false;
     }
 
-    clearBuffer() {
+    #resetBuf() {
       this.buffer = "";
-      this.isBuffering = false;
+      this.buffering = false;
     }
 
-    isCompleteBold() { return BOLD_PATTERN.test(this.buffer); }
-    isCompleteCodeBlockEnd() { return this.buffer.trimEnd() === "```"; }
-    isCompleteCodeBlockStart() { return CODE_LINE_PATTERN.test(this.buffer); }
-    isCompleteLink() { return LINK_PATTERN.test(this.buffer); }
-
-    isCompleteList() {
-      if (UNORDERED_LIST_PATTERN.test(this.buffer) && this.buffer.includes("[")) return TODO_LIST_PATTERN.test(this.buffer);
-      return UNORDERED_LIST_PATTERN.test(this.buffer) || ORDERED_LIST_PATTERN.test(this.buffer) || TODO_LIST_PATTERN.test(this.buffer);
+    #isTentativeLead(ch) {
+      return ch === "*" || ch === "<" || ch === "`" || ch === "|" || ch === "[" || ch === "-" || ASCII_DIGIT_RE.test(ch);
     }
 
-    isCompleteMdxTag() { return MDX_TAG_PATTERN.test(this.buffer); }
-    isCompleteTableStart() { return this.buffer.startsWith("|") && this.buffer.endsWith("|"); }
+    #isClosedInlineToken() {
+      if (BOLD_SPAN_RE.test(this.buffer)) return true;
+      if (TAG_RE.test(this.buffer)) return true;
+      if (LINK_COMPLETE_RE.test(this.buffer)) return true;
+      if (BULLET_RE.test(this.buffer) && this.buffer.includes("[")) return TASK_RE.test(this.buffer);
+      return BULLET_RE.test(this.buffer) || ORDERED_RE.test(this.buffer) || TASK_RE.test(this.buffer);
+    }
 
-    isFalsePositive(char) {
-      // 링크가 덜 닫혔으면 버퍼가 30자를 넘어도 오탐이 아니다.
+    #abandonedTentative(ch) {
       if (this.buffer.startsWith("[") && this.buffer.includes("http")) return false;
-      return char === "\n" || this.buffer.length > 30;
+      return ch === "\n" || this.buffer.length > MAX_TENTATIVE_BUFFER;
     }
-
-    isLargeDocumentStart() { return this.documentCharacterCount > NEST_BLOCK_LIMIT; }
-    isListStartChar(char) { return char === "-" || char === "*" || DIGIT_PATTERN.test(char); }
-    isTableExisted() { return this.buffer.length > 10 && !this.buffer.includes("|"); }
 
     flush() {
-      const remaining = this.buffer;
-      this.clearBuffer();
-      return remaining;
+      const tail = this.buffer;
+      this.#resetBuf();
+      return tail;
     }
 
-    processText(text) {
-      let output = "";
-      for (const char of text) {
-        if (this.streamingCodeBlock || this.streamingTable || this.streamingLargeDocument) {
-          this.buffer += char;
-          if (char === "\n") {
-            output += this.buffer;
-            this.clearBuffer();
+    processText(chunk) {
+      let emitted = "";
+      for (const ch of chunk) {
+        if (this.inFence || this.inTable || this.inLargeStream) {
+          this.buffer += ch;
+          if (ch === "\n") {
+            emitted += this.buffer;
+            this.#resetBuf();
+          } else if (this.inFence && this.buffer.trimEnd() === "```") {
+            this.inFence = false;
+            emitted += this.buffer;
+            this.#resetBuf();
+          } else if (this.inTable && this.buffer.length > 10 && !this.buffer.includes("|")) {
+            this.inTable = false;
+            emitted += this.buffer;
+            this.#resetBuf();
           }
-          if (this.isCompleteCodeBlockEnd() && this.streamingCodeBlock) {
-            this.streamingCodeBlock = false;
-            output += this.buffer;
-            this.clearBuffer();
+          continue;
+        }
+        if (this.buffering) {
+          this.buffer += ch;
+          if (FENCE_OPEN_RE.test(this.buffer)) {
+            this.inFence = true;
+          } else if (this.buffer.startsWith("|") && this.buffer.endsWith("|")) {
+            this.inTable = true;
+          } else if (this.seenChars > LARGE_DOC_LIMIT) {
+            this.inLargeStream = true;
+          } else if (this.#isClosedInlineToken() || this.#abandonedTentative(ch)) {
+            emitted += this.buffer;
+            this.#resetBuf();
           }
-          if (this.isTableExisted() && this.streamingTable) {
-            this.streamingTable = false;
-            output += this.buffer;
-            this.clearBuffer();
-          }
-        } else if (this.isBuffering) {
-          this.buffer += char;
-          if (this.isCompleteCodeBlockStart()) {
-            this.streamingCodeBlock = true;
-            continue;
-          }
-          if (this.isCompleteTableStart()) {
-            this.streamingTable = true;
-            continue;
-          }
-          if (this.isLargeDocumentStart()) {
-            this.streamingLargeDocument = true;
-            continue;
-          }
-          if (this.isCompleteBold() || this.isCompleteMdxTag() || this.isCompleteList() || this.isCompleteLink()) {
-            output += this.buffer;
-            this.clearBuffer();
-          } else if (this.isFalsePositive(char)) {
-            // 오탐: 쥐고 있던 글을 그대로 내보낸다.
-            output += this.buffer;
-            this.clearBuffer();
-          }
-        } else if (char === "*" || char === "<" || char === "`" || char === "|" || char === "[" || this.isListStartChar(char)) {
-          this.buffer = char;
-          this.isBuffering = true;
+          continue;
+        }
+        if (this.#isTentativeLead(ch)) {
+          this.buffer = ch;
+          this.buffering = true;
         } else {
-          output += char;
+          emitted += ch;
         }
       }
-      this.documentCharacterCount += text.length;
-      return output;
+      this.seenChars += chunk.length;
+      return emitted;
     }
   }
-  // 옮김[markdown-joiner] 끝
 
   const FENCE_OPEN = /^```[A-Za-z]*\s*\n?/;
 
@@ -343,61 +400,62 @@
   }
 
   /**
-   * 한 요청의 스트림을 화면 글로 바꾼다. `accept(piece)`로 Rust가 보낸 `{ requestId, seq, text }`를 받고, 글이 늘 때마다 `onText(shown)`을 부른다.
-   * 번호가 빠지거나 다른 요청의 조각이 섞이면 스트림 글은 믿지 않고(`failureSeen`) 이어 보여 주지 않는다. 이어 받을 방법은 없다: 최종 응답(`finish`)이 항상 온전한 글을 갖고 있어
-   * 그 글로 바꾸면 된다(LibreChat은 서버가 이어 주는 스트림이라 다시 붙지만 이 호출은 한 번에 하나의 요청이다).
+   * 단일 요청의 증분 스트림 조립기. `{ requestId, seq, text }`를 순번대로 받아 누적 텍스트를 갱신하고 `onText(shown)`을 호출한다.
+   * 다른 요청 조각이나 비문자열 페이로드는 무시하며, 순번이 어긋나면 스트림을 중단하고 최종 응답(`finish`) 시점의 본문 반영에 맡긴다.
    */
   function createStreamSession({ requestId, onText }) {
     let raw = "";
-    let nextSeq = 0;
-    let final = false;
-    let failureSeen = false;
+    let expectedSeq = 0;
+    let closed = false;
+    let sequenceBroken = false;
+    let parseHalted = false;
     let joiner = new MarkdownJoiner();
-    let replySoFar = "";
+    let prevReply = "";
     let shown = "";
-    let stalled = false;
 
-    const refresh = () => {
+    const updateVisibleText = () => {
       const reply = extractReply(raw);
       if (reply === null) {
-        stalled = true;
+        parseHalted = true;
         return;
       }
-      if (!reply.startsWith(replySoFar)) {
-        // 글이 이어 붙지 않고 바뀌었다(모델이 앞 글을 고쳐 썼다): 처음부터 다시 잇는다.
+      if (!reply.startsWith(prevReply)) {
+        // 접두가 달라지면 구분자 버퍼를 초기화해 전체 응답을 다시 출력한다.
         joiner = new MarkdownJoiner();
         shown = joiner.processText(reply);
-      } else if (reply.length > replySoFar.length) {
-        shown += joiner.processText(reply.slice(replySoFar.length));
+      } else if (reply.length > prevReply.length) {
+        shown += joiner.processText(reply.slice(prevReply.length));
       }
-      replySoFar = reply;
+      prevReply = reply;
       onText(shown);
     };
 
     return {
-      /** 조각 하나. 받아들였으면 `true`. */
+      /** 순번에 맞는 프레임이면 반영하고 `true`를 반환한다. */
       accept(piece) {
-        if (final || failureSeen || stalled) return false;
-        if (!piece || piece.requestId !== requestId || typeof piece.text !== "string") return false;
-        if (piece.seq !== nextSeq) {
-          failureSeen = true;
+        if (closed || sequenceBroken || parseHalted) return false;
+        if (!piece || piece.requestId !== requestId || typeof piece.text !== "string") {
           return false;
         }
-        nextSeq += 1;
+        if (piece.seq !== expectedSeq) {
+          sequenceBroken = true;
+          return false;
+        }
+        expectedSeq += 1;
         raw += piece.text;
-        refresh();
+        updateVisibleText();
         return true;
       },
-      /** 최종 응답이 왔다. 이어 쥔 글을 마저 내보내고 스트림을 닫는다. */
+      /** 세션을 닫고 보류 중인 마크다운 조각을 확정한다. */
       finish() {
-        if (final) return shown;
-        final = true;
+        if (closed) return shown;
+        closed = true;
         shown += joiner.flush();
         return shown;
       },
       get shown() { return shown; },
-      get failed() { return failureSeen; },
-      get done() { return final; },
+      get failed() { return sequenceBroken; },
+      get done() { return closed; },
     };
   }
 

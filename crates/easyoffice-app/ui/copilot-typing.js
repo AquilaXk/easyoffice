@@ -1,28 +1,26 @@
-// 참조 구현: mattboldt/typed.js (MIT, Copyright (c) 2023 Matt Boldt, 태그 v2.1.0 커밋 3daa3a47, `src/typed.js`, see THIRD_PARTY_NOTICES.md)
-// `stop`·`start`(30-57: 멈춤 상태에서 글자 위치를 기억했다가 이어 쓴다), `begin`(89-110: 시작 지연 뒤 첫 글자), `typewrite`(112-196: 글자 간격을 흔들어
-// 타이머로 한 걸음씩 나아가는 루프), `keepTyping`(198-217: 지금까지 쓴 글을 대상에 다시 쓴다), `doneTyping`(219-241), `setPauseStatus`(318-325),
-// `toggleBlinking`(329-345: 쉬는 동안 캐럿이 깜박인다), `humanizer`(347-353)를 옮겼다.
-// 원본의 `^숫자` 쉼 문법과 백틱 건너뛰기는 문서 글 안의 `^`·`` ` ``을 먹어 버리므로 옮기지 않았다. 문장 끝 쉼과 글자 수 단위 걸음(원본의 `numChars`)은
-// 총 시간이 상한을 넘지 않도록 직접 정했다. 원본은 한 번에 한 글자를 UTF-16 단위로 자르지만 여기서는 코드 포인트 단위로 걷는다.
+// UTF-16 코드 포인트 단위 타자기 상태 기계: 속도 지터·문장 끝 쉼·일시정지·재개·즉시 완료 지원(PD-268).
 
 (function (host) {
   "use strict";
 
-  // 글자 간격(ms)의 기준과 한 대상의 총 입력 시간 상한. 긴 글은 한 걸음에 여러 글자를 써서 상한 안에 마친다.
   const DEFAULT_TYPE_SPEED = 24;
   const MAX_TOTAL_MS = 6000;
   const SENTENCE_PAUSE_MS = 180;
-  const SENTENCE_END = /[.!?。！？…]$|\n$/;
+  const SENTENCE_BOUNDARY_RE = /[.!?。！？…]$|\n$/;
 
-  // 글을 코드 포인트 경계 인덱스(UTF-16 위치)의 배열로 나눈다. 위치 0은 넣지 않고 끝 위치까지 넣는다.
+  const STATE_IDLE = 0;
+  const STATE_ACTIVE = 1;
+  const STATE_PAUSED = 2;
+
+  /** UTF-16 서로게이트 쌍이 쪼개지지 않도록 코드 포인트별 끝 오프셋 배열을 구한다. */
   function stopsOf(text) {
-    const stops = [];
+    const offsets = [];
     for (let i = 0; i < text.length; ) {
-      const code = text.codePointAt(i);
-      i += code > 0xffff ? 2 : 1;
-      stops.push(i);
+      const cp = text.codePointAt(i);
+      i += cp > 0xffff ? 2 : 1;
+      offsets.push(i);
     }
-    return stops;
+    return offsets;
   }
 
   function createTypist({
@@ -34,116 +32,120 @@
     sentencePauseMs = SENTENCE_PAUSE_MS,
     onBlink = () => {},
   } = {}) {
-    // 옮김[typed-state] 시작
-    let timeout = null;
-    // `pause.status`가 참이면 걸음을 멈추고 위치를 기억한다(원본 `setPauseStatus`).
-    const pause = { status: false, resume: null };
-    // 옮김[typed-state] 끝
-    let current = null;
+    let phase = STATE_IDLE;
+    let timerId = null;
+    let activeJob = null;
 
-    // 옮김[typed-humanizer] 시작
-    const humanizer = (speed) => Math.round((random() * speed) / 2) + speed;
-    // 옮김[typed-humanizer] 끝
+    const jitterDelay = (baseMs) => baseMs + Math.round((random() * baseMs) * 0.5);
 
-    function finishRun(run, completed) {
-      if (current === run) current = null;
-      clearTimeout(timeout);
-      timeout = null;
-      pause.status = false;
-      pause.resume = null;
-      onBlink(true);
-      run.resolve({ typed: run.stops[run.at - 1] ?? 0, completed });
-    }
-
-    // 옮김[typed-typewrite] 시작
-    function typewrite(run) {
-      if (pause.status === true) {
-        pause.resume = () => typewrite(run);
-        return;
+    function clearPendingTimer() {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
       }
-      const delay = humanizer(typeSpeed);
-      timeout = setTimeout(() => {
-        if (run.at >= run.stops.length) return doneTyping(run);
-        onBlink(false);
-        keepTyping(run);
-      }, delay);
     }
 
-    function keepTyping(run) {
-      run.at = Math.min(run.stops.length, run.at + run.step);
-      const typed = run.text.slice(0, run.stops[run.at - 1]);
-      run.onText(typed);
-      // `onText`가 멈추거나 끝냈으면(오류 처리 포함) 이어 쓰지 않는다.
-      if (current !== run) return;
-      // 문장 끝에서 쉬었다 이어 쓴다.
-      const rest = run.at < run.stops.length;
-      if (rest && SENTENCE_END.test(typed)) {
+    function settleJob(job, completed) {
+      if (activeJob === job) {
+        activeJob = null;
+        phase = STATE_IDLE;
+        clearPendingTimer();
         onBlink(true);
-        timeout = setTimeout(() => typewrite(run), sentencePauseMs);
-        return;
       }
-      typewrite(run);
+      const typedLen = job.at > 0 ? (job.stops[job.at - 1] ?? 0) : 0;
+      job.resolve({ typed: typedLen, completed });
     }
 
-    function doneTyping(run) {
-      finishRun(run, true);
+    function enqueueTick(job, delayMs) {
+      if (activeJob !== job) return;
+      if (phase === STATE_PAUSED) {
+        job.pendingDelayMs = delayMs;
+        return;
+      }
+      clearPendingTimer();
+      timerId = setTimeout(() => {
+        timerId = null;
+        if (activeJob !== job || phase !== STATE_ACTIVE) return;
+        if (job.at >= job.stops.length) {
+          settleJob(job, true);
+          return;
+        }
+        onBlink(false);
+        job.at = Math.min(job.stops.length, job.at + job.step);
+        const prefix = job.text.slice(0, job.stops[job.at - 1]);
+        job.onText(prefix);
+        if (activeJob !== job) return;
+        if (job.at >= job.stops.length) {
+          enqueueTick(job, jitterDelay(typeSpeed));
+          return;
+        }
+        const atSentenceEnd = SENTENCE_BOUNDARY_RE.test(prefix);
+        if (atSentenceEnd && sentencePauseMs > 0) {
+          onBlink(true);
+          enqueueTick(job, sentencePauseMs);
+        } else {
+          enqueueTick(job, jitterDelay(typeSpeed));
+        }
+      }, delayMs);
     }
-    // 옮김[typed-typewrite] 끝
 
     /**
-     * `text`를 한 걸음씩 써 나간다. `onText(prefix)`는 걸음마다 지금까지 쓴 글을 받는다.
-     * 끝나면 `{ typed, completed }`로 풀린다(`typed`는 쓴 UTF-16 길이). 한 번에 하나만 돌린다.
+     * `text`를 코드 포인트 경계 단위로 점진 입력한다. 완료 시 `{ typed, completed }`로 귀결된다.
      */
     function type(text, onText) {
-      const value = String(text ?? "");
-      if (current) finishRun(current, false);
-      const stops = stopsOf(value);
-      // 총 시간이 상한을 넘지 않도록 걸음당 글자 수를 정한다.
-      const step = Math.max(1, Math.ceil(stops.length / Math.max(1, Math.floor(maxTotalMs / Math.max(1, typeSpeed * 1.25)))));
+      const source = String(text ?? "");
+      if (activeJob) settleJob(activeJob, false);
+      const stops = stopsOf(source);
+      const minFrames = Math.max(1, Math.floor(maxTotalMs / Math.max(1, typeSpeed * 1.25)));
+      const step = Math.max(1, Math.ceil(stops.length / minFrames));
       return new Promise((resolve) => {
-        const run = { text: value, stops, at: 0, step, onText, resolve };
-        current = run;
-        if (stops.length === 0) return finishRun(run, true);
-        typewrite(run);
+        const job = { text: source, stops, at: 0, step, onText, resolve, pendingDelayMs: null };
+        activeJob = job;
+        phase = STATE_ACTIVE;
+        if (stops.length === 0) {
+          settleJob(job, true);
+          return;
+        }
+        enqueueTick(job, jitterDelay(typeSpeed));
       });
     }
 
-    // 옮김[typed-stop] 시작
-    function stopTyping() {
-      if (!current || pause.status) return;
+    function pause() {
+      if (!activeJob || phase !== STATE_ACTIVE) return;
+      phase = STATE_PAUSED;
+      clearPendingTimer();
+      activeJob.pendingDelayMs ??= jitterDelay(typeSpeed);
       onBlink(true);
-      pause.status = true;
     }
 
-    function startTyping() {
-      if (!current || !pause.status) return;
-      pause.status = false;
-      const resume = pause.resume;
-      pause.resume = null;
-      resume?.();
+    function resume() {
+      if (!activeJob || phase !== STATE_PAUSED) return;
+      phase = STATE_ACTIVE;
+      const delayMs = activeJob.pendingDelayMs ?? jitterDelay(typeSpeed);
+      activeJob.pendingDelayMs = null;
+      enqueueTick(activeJob, delayMs);
     }
-    // 옮김[typed-stop] 끝
 
-    /** 지금까지 쓴 곳에서 멈추고 끝낸다(쓴 글은 남는다). */
     function stop() {
-      if (current) finishRun(current, false);
+      if (activeJob) settleJob(activeJob, false);
     }
 
-    /** 남은 글을 한꺼번에 쓰고 끝낸다. */
     function finish() {
-      const run = current;
-      if (!run) return;
-      run.at = run.stops.length;
-      run.onText(run.text);
-      finishRun(run, true);
+      const job = activeJob;
+      if (!job) return;
+      job.at = job.stops.length;
+      job.onText(job.text);
+      settleJob(job, true);
     }
 
     return {
-      type, stop, finish,
-      pause: stopTyping,
-      resume: startTyping,
-      get running() { return current !== null; },
-      get paused() { return pause.status; },
+      type,
+      stop,
+      finish,
+      pause,
+      resume,
+      get running() { return activeJob !== null; },
+      get paused() { return phase === STATE_PAUSED; },
     };
   }
 

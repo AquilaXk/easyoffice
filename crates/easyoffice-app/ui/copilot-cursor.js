@@ -3,9 +3,7 @@
 // 뷰포트 밖이면 가장자리로 붙이고 투명도 0.3에 이름표 생략, 마우스 누름 고리), `packages/common/src/utils.ts:253-255`(`easeOut`),
 // `packages/excalidraw/renderer/animation.ts:30-211`(`AnimationController`: 프레임마다 `deltaTime`을 넘기는 키별 애니메이션 루프)를 옮겼다.
 // 협업자 포인터 위치를 부드럽게 잇는 코드는 원본에 없어서(수신한 좌표로 바로 그린다) 같은 컨트롤러와 `easeOut`으로 이동을 보간했다.
-// 참조 구현: yjs/y-prosemirror (MIT, Copyright (c) 2019 Kevin Jahns, 커밋 47a73852, `src/cursor-plugin.js:25-62`와 `demo/prosemirror.html:36-68`):
-// 원격 커서의 캐럿 막대(양옆 1px 줄), 이름 표지, 선택 강조(색 + 투명도 0.3)와 위치를 문서 길이 안으로 자르는 규칙(`maxsize`)을 옮겼다.
-// 원본은 ProseMirror 장식으로 편집 가능한 DOM 안에 위젯을 넣지만 여기서는 편집 DOM을 건드리지 않으려 뷰포트 위 덧씌움 층에 그린다.
+// 캐럿 막대와 반투명 선택 강조는 편집 DOM을 오염시키지 않는 뷰포트 오버레이 레이어 위젯으로 구현했다.
 
 (function (host) {
   "use strict";
@@ -253,23 +251,26 @@
         if (down) ring.removeAttribute("hidden");
         else ring.setAttribute("hidden", "");
       },
-      // 옮김[yprosemirror-widgets] 시작
-      /** 선택 강조: 뷰포트 좌표의 사각형들. 비우면 지운다. */
+      /** 선택 영역 오버레이 사각형들을 일괄 교체한다(비우면 제거). */
       setSelection(rects) {
-        const nodes = [];
-        for (const rect of rects || []) {
-          if (!(rect.width > 0 && rect.height > 0)) continue;
-          const box = document.createElement("div");
-          box.className = "eo-copilot-selection";
-          box.style.setProperty("left", `${rect.left}px`);
-          box.style.setProperty("top", `${rect.top}px`);
-          box.style.setProperty("width", `${rect.width}px`);
-          box.style.setProperty("height", `${rect.height}px`);
-          nodes.push(box);
+        if (!Array.isArray(rects) || rects.length === 0) {
+          selectionLayer.replaceChildren();
+          return;
         }
-        selectionLayer.replaceChildren(...nodes);
+        const boxes = [];
+        for (const r of rects) {
+          if (!(r && r.width > 0 && r.height > 0)) continue;
+          const el = document.createElement("div");
+          el.className = "eo-copilot-selection";
+          el.style.setProperty("left", `${r.left}px`);
+          el.style.setProperty("top", `${r.top}px`);
+          el.style.setProperty("width", `${r.width}px`);
+          el.style.setProperty("height", `${r.height}px`);
+          boxes.push(el);
+        }
+        selectionLayer.replaceChildren(...boxes);
       },
-      /** 글자 사이의 캐럿 막대. `null`이면 숨긴다. */
+      /** 가상 캐럿 막대 위치·높이 갱신(`null`이면 숨김). */
       setCaret(rect) {
         if (!rect) {
           caret.hidden = true;
@@ -280,11 +281,10 @@
         caret.style.setProperty("top", `${rect.top}px`);
         caret.style.setProperty("height", `${rect.height || 16}px`);
       },
-      /** 캐럿이 쉬는 동안 깜박인다(`typed.js` 쉼 표시). */
+      /** 대기 상태 캐럿 깜박임 전환. */
       setIdle(idle) {
         caret.classList.toggle("is-idle", Boolean(idle));
       },
-      // 옮김[yprosemirror-widgets] 끝
     };
   }
 

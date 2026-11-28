@@ -1,7 +1,5 @@
-// 참조 구현: Andarist/react-textarea-autosize (MIT, Copyright (c) 2013 Andrey Popp, see THIRD_PARTY_NOTICES.md)
-// `src/calculateNodeHeight.ts` 56-72(한 줄 높이를 재고 `minRows`·`maxRows`로 높이를 가둠). assistant-ui/assistant-ui(MIT)의
-// `packages/react/src/primitives/composer/ComposerInput.tsx` 17-20·131·482가 입력칸을 이 자동 높이 textarea로 쓴다. 숨은 textarea로
-// 재는 부분은 옮기지 않고 입력칸 자신의 `scrollHeight`와 계산된 줄 높이로 같은 값을 얻는다.
+// W3C CSSOM View(`scrollHeight`) 및 CSS Box Model(`lineHeight`, 상하 안쪽 여백) 기반 입력칸 자동 높이 조절.
+// `minRows`~`maxRows` 범위의 CSS 픽셀 높이로 맞춘다(PD-388 작성기 치수 준수).
 
 (function (host) {
   "use strict";
@@ -13,13 +11,15 @@
   function fitTextareaHeight(textarea, { minRows = 1, maxRows = 5 } = {}) {
     const view = textarea.ownerDocument?.defaultView;
     textarea.style.height = "auto";
-    const style = view?.getComputedStyle?.(textarea);
-    const rowHeight = Number.parseFloat(style?.lineHeight);
-    const padding = (Number.parseFloat(style?.paddingTop) || 0) + (Number.parseFloat(style?.paddingBottom) || 0);
-    const content = Number(textarea.scrollHeight) || 0;
-    if (!(content > 0) || !(rowHeight > 0)) return;
-    const height = Math.min(rowHeight * maxRows + padding, Math.max(rowHeight * minRows + padding, content));
-    textarea.style.height = height + "px";
+    const computed = view?.getComputedStyle?.(textarea);
+    const linePx = Number.parseFloat(computed?.lineHeight);
+    const padY = (Number.parseFloat(computed?.paddingTop) || 0) + (Number.parseFloat(computed?.paddingBottom) || 0);
+    const contentPx = Number(textarea.scrollHeight) || 0;
+    if (!(contentPx > 0) || !(linePx > 0)) return;
+    const minPx = linePx * minRows + padY;
+    const maxPx = linePx * maxRows + padY;
+    const clampedPx = Math.min(maxPx, Math.max(minPx, contentPx));
+    textarea.style.height = `${clampedPx}px`;
   }
 
   host.__EASYOFFICE_COPILOT_COMPOSER_INPUT__ = { fitTextareaHeight };

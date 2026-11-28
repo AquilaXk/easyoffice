@@ -1,7 +1,7 @@
 // 참조 구현: continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
 // `gui/src/components/ModeSelect/ModeSelect.tsx` 90-165: 현재 모드를 보이는 단추와 그 아래 선택지 목록(고른 항목에 체크 표시, 127·144·163).
 // 같은 모양을 모드 선택(질문·편집)에 쓰고, 헤드리스 Listbox 대신 `aria-checked` 항목으로 옮겼다. 모델 선택 메뉴는 `copilot-model-ui.js`다.
-// 메뉴 모양 값은 assistant-ui(MIT) `ModelSelector`·`ActionBarMore`의 것이고(`copilot.css`), 자리 뒤집기는 floating-ui(MIT) `flip.ts`·`shift.ts`에서 옮겼다(아래 `placeMenu`).
+// 메뉴 모양 값은 assistant-ui(MIT) `ModelSelector`·`ActionBarMore`의 것이다(`copilot.css`).
 
 (function (host) {
   "use strict";
@@ -11,25 +11,37 @@
   const EDGE_PX = 8;
 
   /**
-   * 메뉴 자리 계산: 원하는 쪽(`preferred`: "down"|"up")이 화면 밖으로 넘치면 반대쪽으로 뒤집고, 양쪽 다 넘치면 덜 넘치는 쪽을 쓴다(처음 쪽이 같으면 처음 쪽).
-   * 가로는 화면 안으로 민다. 참조 구현: floating-ui (MIT, Copyright (c) 2021-present Floating UI contributors) 커밋 c3042f1f
-   * `packages/core/src/middleware/flip.ts` 98-178(기본 대체 자리 = 반대쪽, `bestFit`: 넘친 양의 합이 가장 작은 자리)과 `shift.ts`(교차축을 경계 안으로 민다).
+   * 뷰포트 경계 충돌 계산: 선호 방향(`preferred`: "down"|"up")이 뷰포트 여유 안에 들면 유지하고,
+   * 넘치면 반대 방향 중 여유 공간이 더 큰 쪽을 택한다(넘친 양이 같으면 선호 방향). 가로는 뷰포트 여백 안으로 고정한다.
    */
   function placeMenu({ view, menu, box, preferred, gap = GAP_PX, align }) {
-    const width = menu.offsetWidth || 0;
-    const height = menu.offsetHeight || 0;
+    const menuW = menu.offsetWidth || 0;
+    const menuH = menu.offsetHeight || 0;
     const vw = Number(view.innerWidth) || 0;
     const vh = Number(view.innerHeight) || 0;
-    const overflow = {
-      down: Math.max(0, box.bottom + gap + height + EDGE_PX - vh),
-      up: Math.max(0, height + gap + EDGE_PX - box.top),
-    };
-    const other = preferred === "down" ? "up" : "down";
-    const side = overflow[preferred] <= 0 || overflow[preferred] <= overflow[other] ? preferred : other;
-    const left = align === "end" ? box.right - width : align === "center" ? box.left + box.width / 2 - width / 2 : box.left;
-    menu.style.left = Math.max(EDGE_PX, Math.min(left, vw - width - EDGE_PX)) + "px";
+
+    const availDown = vh - EDGE_PX - (box.bottom + gap);
+    const availUp = box.top - gap - EDGE_PX;
+    const need = menuH;
+    const overflowDown = Math.max(0, need - availDown);
+    const overflowUp = Math.max(0, need - availUp);
+
+    let side = preferred === "up" ? "up" : "down";
+    if (side === "down" && overflowDown > 0 && overflowUp < overflowDown) {
+      side = "up";
+    } else if (side === "up" && overflowUp > 0 && overflowDown < overflowUp) {
+      side = "down";
+    }
+
+    let rawLeft = box.left;
+    if (align === "end") rawLeft = box.right - menuW;
+    else if (align === "center") rawLeft = box.left + (box.width - menuW) * 0.5;
+    const clampedLeft = Math.max(EDGE_PX, Math.min(rawLeft, vw - menuW - EDGE_PX));
+    const topPx = side === "down" ? box.bottom + gap : Math.max(EDGE_PX, box.top - gap - menuH);
+
+    menu.style.left = `${clampedLeft}px`;
     menu.style.bottom = "auto";
-    menu.style.top = (side === "down" ? box.bottom + gap : Math.max(EDGE_PX, box.top - gap - height)) + "px";
+    menu.style.top = `${topPx}px`;
     menu.dataset.side = side === "down" ? "bottom" : "top";
   }
 

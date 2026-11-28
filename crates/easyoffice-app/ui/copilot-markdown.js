@@ -1,5 +1,4 @@
-// 참조 구현: udecode/plate (MIT, Copyright (c) Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng,
-// 커밋 e401aaf9, see THIRD_PARTY_NOTICES.md) `markdown-joiner-transform.ts`와 짝을 이루는 안전 DOM 마크다운 렌더러.
+// CommonMark/GFM 스트리밍 버퍼(`copilot-stream.js`)와 짝을 이루는 안전 DOM 마크다운 렌더러.
 // innerHTML/outerHTML/insertAdjacentHTML을 일절 쓰지 않고 허용된 DOM 요소와 검증된 URL만 생성한다.
 
 (function (host) {

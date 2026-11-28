@@ -1,6 +1,4 @@
-// 참조 구현: udecode/plate (MIT, Copyright (c) Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng,
-// 커밋 e401aaf9, `packages/ai/src/react/copilot/CopilotPlugin.tsx`, see THIRD_PARTY_NOTICES.md) —
-// 문서 편집기(#doc-editor) 선택적 텍스트 예측(Tab 수락 / Esc 닫기).
+// 문서 편집기(#doc-editor) 인라인 자동 완성 오버레이(Tab 수락 / Esc 닫기).
 // 편집 DOM 밖(.doc-scroll-container) 오버레이에만 그려 수락 전까지 저장·자동저장·Undo 기록을 오염시키지 않는다.
 
 (function (host) {

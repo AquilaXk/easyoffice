@@ -1,7 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.), continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc.),
-//! steven-tey/novel (Apache-2.0, Copyright Steven Tey, 커밋 fa95098e) `apps/web/app/api/generate/route.ts:54-102`,
-//! udecode/plate (MIT, Copyright Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng, 커밋 67de7de4) `apps/www/src/registry/components/editor/ai-menu.tsx:516-584`
-//! 와 `apps/www/src/registry/app/api/ai/command/prompt/{common,getEditPrompt,getGeneratePrompt}.ts` (THIRD_PARTY_NOTICES.md)
+//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.), continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc.) (THIRD_PARTY_NOTICES.md)
 //!
 //! 모델에 보내는 시스템 지시문과 문서 문맥. 문서·한글·시트·슬라이드·PDF·BASE·BOARD 내용은 신뢰할 수 없는
 //! 데이터라서 `<document_context>` 태그 안에만 두고, 내용 안의 같은 태그는 이스케이프한다.
@@ -422,25 +419,25 @@ pub fn build_context_summary_with_volatile(
 fn command_directive(command: CopilotCommand) -> &'static str {
     match command {
         CopilotCommand::Rewrite => {
-            "기존 글을 개선하는 AI 글쓰기 도우미로 일한다. 뜻을 바꾸거나 새 정보를 더하지 않고 명확성과 흐름을 다듬는다. 문단 수와 순서를 유지하고, 더 나아질 곳이 없으면 원문을 그대로 돌려준다."
+            "선택한 문단의 사실과 의미를 보존한 채 문장 명료성과 어조를 다듬습니다. 문단 개수와 배열을 유지하며, 고칠 부분이 없으면 원문 그대로 반환합니다."
         }
         CopilotCommand::Summarize => {
-            "선택한 글을 요약한다. 선택한 글만을 원문으로 쓰고 요약문 전체를 첫 대상의 글에 쓰며 나머지 대상의 글은 빈 문자열로 둔다."
+            "선택 영역에 포함된 내용만을 근거로 핵심 요약을 작성합니다. 요약 결과 전체를 첫 번째 대상 문단에 기록하고 나머지 대상 문단은 비워 둡니다."
         }
         CopilotCommand::Shorten => {
-            "기존 글을 줄이는 AI 글쓰기 도우미로 일한다. 문단 안에서 군더더기만 줄이고 뜻과 핵심 정보는 빼지 않는다. 문단 수를 유지한다."
+            "핵심 사실과 논지를 빠뜨리지 않으면서 불필요한 수식과 중복 표현만 덜어 냅니다. 선택된 문단 개수는 그대로 유지합니다."
         }
         CopilotCommand::Lengthen => {
-            "기존 글을 늘리는 AI 글쓰기 도우미로 일한다. 문단 안에서 있는 생각을 풀어 쓰되 뜻을 바꾸거나 새 정보를 더하지 않는다. 문단 수를 유지한다."
+            "원문에 담긴 논지 범위 안에서 설명과 연결 표현을 보강해 분량을 늘립니다. 없는 사실을 지어내지 않고 문단 개수를 유지합니다."
         }
         CopilotCommand::FixSpelling => {
-            "기존 글의 맞춤법·문법·문장부호 오류를 고치는 AI 글쓰기 도우미로 일한다. 뜻과 어조를 바꾸거나 새 정보를 더하지 않는다. 고칠 곳이 없으면 원문을 그대로 돌려준다."
+            "선택 영역의 맞춤법·띄어쓰기·문법·문장부호 오류만 교정합니다. 문체나 사실 관계를 바꾸지 않으며, 이상이 없으면 원문을 그대로 반환합니다."
         }
         CopilotCommand::Translate => {
-            "글이 한국어면 영어로, 한국어가 아니면 한국어로 번역한다. 어조를 유지하고 고유명사와 수치는 그대로 둔다. 문단 수를 유지한다."
+            "원문이 한국어면 영어로, 한국어가 아니면 한국어로 번역합니다. 원문의 어조·고유명사·수치·문단 개수를 그대로 유지합니다."
         }
         CopilotCommand::VisualizeTable => {
-            "선택한 글의 핵심 항목과 값을 구조화해 표로 시각화한다. 원문에 있는 사실과 수치만 담고 첫 줄은 머리글로 구성한다."
+            "선택한 본문의 핵심 항목과 수치를 추출해 구조화된 표로 정리합니다. 원문에 없는 값을 추측하지 않고 첫 행을 열 머리글로 둡니다."
         }
     }
 }
@@ -456,21 +453,21 @@ fn command_instruction(req: &CopilotRunRequest, command: CopilotCommand) -> Stri
                 _ => ("본문", "bullets"),
             };
             format!(
-                "선택 영역 명령: {directive} 대상은 슬라이드 {index}의 {field}이다. operations에는 slide.update 한 개만 넣고 index는 {index}, 담는 필드는 {key} 하나뿐이다(bullets는 문자열 배열이며 한 항목이 한 줄이다). 다른 필드와 슬라이드는 건드리지 않는다. reply에는 한 문장으로 한 일만 쓴다."
+                "선택 영역 명령(글쓰기 도우미): {directive} 대상은 슬라이드 {index}의 {field}이다. operations에는 slide.update 한 개만 넣고 index는 {index}, 담는 필드는 {key} 하나뿐이다(bullets는 문자열 배열이며 한 항목이 한 줄이다). 다른 필드와 슬라이드는 건드리지 않는다. reply에는 한 문장으로 한 일만 쓴다."
             )
         }
         _ if command == CopilotCommand::VisualizeTable => {
             let start = sel.paragraph_index.unwrap_or(0);
             let end = sel.paragraph_end.unwrap_or(start);
             format!(
-                "선택 영역 명령: {directive} 대상은 문단 [{start}]~[{end}] 전체이다. operations에는 {{\"kind\":\"doc.replace_paragraphs\",\"startIndex\":{start},\"endIndex\":{end},\"blocks\":[{{\"table\":{{\"headerRow\":true,\"rows\":[...]}}}}]}} 한 개만 넣는다. reply에는 한 문장으로 한 일만 쓴다."
+                "선택 영역 명령(글쓰기 도우미): {directive} 대상은 문단 [{start}]~[{end}] 전체이다. operations에는 {{\"kind\":\"doc.replace_paragraphs\",\"startIndex\":{start},\"endIndex\":{end},\"blocks\":[{{\"table\":{{\"headerRow\":true,\"rows\":[...]}}}}]}} 한 개만 넣는다. reply에는 한 문장으로 한 일만 쓴다."
             )
         }
         _ => {
             let start = sel.paragraph_index.unwrap_or(0);
             let end = sel.paragraph_end.unwrap_or(start);
             format!(
-                "선택 영역 명령: {directive} 대상은 문단 [{start}]~[{end}] 전체이다. operations에는 doc.replace_paragraphs 한 개만 넣고 대상 문단마다 index와 새 text를 하나씩 담는다. 다른 문단은 건드리지 않고 제목·목록 같은 서식을 새로 만들지 않는다. reply에는 한 문장으로 한 일만 쓴다."
+                "선택 영역 명령(글쓰기 도우미): {directive} 대상은 문단 [{start}]~[{end}] 전체이다. operations에는 doc.replace_paragraphs 한 개만 넣고 대상 문단마다 index와 새 text를 하나씩 담는다. 다른 문단은 건드리지 않고 제목·목록 같은 서식을 새로 만들지 않는다. reply에는 한 문장으로 한 일만 쓴다."
             )
         }
     }

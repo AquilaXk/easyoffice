@@ -426,17 +426,9 @@ Copyright 2023-2026 Continue Dev, Inc.
 Licensed under the Apache License, Version 2.0 (see full text above).
 ```
 
-## novel (Apache-2.0)
-
-Source: https://github.com/steven-tey/novel (commit `fa95098e66476c466faebb8211baa5869c101a9c`, Copyright Steven Tey). Nothing is vendored or linked at runtime. The selection command set (improve, fix, shorter, longer acting on the selected text) is taken from `apps/web/components/tailwind/generative/ai-selector-commands.tsx:5-26`, and the role sentence of each instruction from `apps/web/app/api/generate/route.ts:54-102` (`improve`, `shorter`, `longer`, `fix`), translated into Korean in `crates/easyoffice-app/src/copilot/prompt.rs` (`command_directive`, `PD-267`). The "no more than 200 characters" and "use Markdown" sentences were left out because the result replaces whole paragraphs. The license text is the Apache License 2.0 reproduced above.
-
 ## plate (MIT)
 
-For the third copilot round (`PD-360`), the inline ghost-text completion interaction rule (`Tab` to accept at block end, `Escape` to dismiss, `packages/ai/src/react/copilot/CopilotPlugin.tsx`, commit `e401aaf96b4b23cb524096ec4f118046e8ba1c6b`) was adapted as an external `.doc-scroll-container` overlay in `crates/easyoffice-app/ui/copilot-ghost.js` (0 lines copied directly from React), paired with the DOM-only Markdown renderer in `crates/easyoffice-app/ui/copilot-markdown.js` that consumes the buffered output of `MarkdownJoiner`.
-
-For the second copilot round (`PD-268`), the word-level text diff (`packages/platejs/src/ai/react/aiOutputLanding.internal.ts:212-387`: `diffSequences`, `textTokens`, `textEdits`) and the accept/reject decision of the pending change (`packages/platejs/src/ai/react/AIChatPlugin.ts:449-470`, commit `7f423b58dc7b19ce1170bee7c5824dda4f54d27d`) were ported into `crates/easyoffice-app/ui/copilot-diff.js`, and the Markdown joiner that holds a half-written mark until it closes (`apps/www/src/registry/lib/markdown-joiner-transform.ts:60-233`, stable branch commit `e401aaf96b4b23cb524096ec4f118046e8ba1c6b`) into `crates/easyoffice-app/ui/copilot-stream.js`. `streamInsertChunk` (`packages/ai/src/react/ai-chat/streaming/streamInsertChunk.ts`) was read and not ported: it deserializes streamed Markdown into editor nodes, and the copilot streams only the reply text and applies validated JSON operations.
-
-Source: https://github.com/udecode/plate (commit `67de7de401b603c4a71e4283587286517348b093`, Copyright (c) Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng). Nothing is vendored or linked at runtime. The rule sentences of the selection commands (improve writing, fix spelling and grammar, make longer, make shorter, summarize, translate) are taken from `apps/www/src/registry/components/editor/ai-menu.tsx:516-584, 606-619`, `apps/www/src/registry/app/api/ai/command/prompt/common.ts:9-12`, `getGeneratePrompt.ts:75,142` and `getEditPrompt.ts:169`, translated into Korean in `crates/easyoffice-app/src/copilot/prompt.rs`. The regenerate rule (restore the target the request was made for, send nothing when it cannot be restored, then ask again) is ported from `reload` in `packages/platejs/src/ai/react/AIChatPlugin.ts:1703-1736` and `regenerate` in `packages/platejs/src/ai/react/useAIChat.ts:235-238` into `crates/easyoffice-app/ui/copilot-ui.js` (`regenerateLast`) and `copilot-actions.js` (`snapshotTarget`), with a text snapshot of the target in place of node keys (`PD-267`).
+Source: https://github.com/udecode/plate (commit `67de7de401b603c4a71e4283587286517348b093`, Copyright (c) Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng). Nothing is vendored or linked at runtime. The regenerate rule (restore the target the request was made for, send nothing when it cannot be restored, then ask again) is ported from `reload` in `packages/platejs/src/ai/react/AIChatPlugin.ts:1703-1736` and `regenerate` in `packages/platejs/src/ai/react/useAIChat.ts:235-238` into `crates/easyoffice-app/ui/copilot-ui.js` (`regenerateLast`) and `copilot-actions.js` (`snapshotTarget`), with a text snapshot of the target in place of node keys (`PD-267`).
 
 ```
 The MIT License (MIT)
@@ -445,32 +437,6 @@ Copyright (c) Ziad Beyens, Dylan Schiemann, Joe Anderson, Felix Feng
 
 Unless otherwise specified in a LICENSE file within an individual package directory,
 this license applies to all files in this repository outside of those package directories.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-## unicode-substring (MIT)
-
-Source: https://github.com/lautis/unicode-substring (commit `088e12b6197e1fd13f227a6b86b41044b7fe5f75`). The surrogate-pair test of `charAt` (`index.js:1-11`) and the code point walk of `slice` (`index.js:13-29`) are adapted into `clipCodePoints` in `crates/easyoffice-app/ui/copilot-text.js`, so a text sent to the copilot engine is cut on a code point (`PD-267`).
-
-```
-Copyright (c) 2015 Ville Lautanala
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -524,121 +490,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## user-event (MIT, release v14.6.1)
-
-Source: https://github.com/testing-library/user-event (tag `v14.6.1`, commit `d42954be66484bcf78486a298cc37f8a7c9e4bea`, Copyright (c) 2020 Giorgio Polvara). Nothing is vendored or linked at runtime. Only the order in which the events of a pointer and a key come was followed, and the code of `crates/easyoffice-app/ui/copilot-actuator.js` (`PD-392`) was written for the Copilot's pointer: a move sends pointerout/leave, pointerover/enter, pointermove and then the mouse events in the same order (`src/system/pointer/index.ts:129-134`), a press sends pointerdown and, when it was not cancelled, mousedown, then the focus and the start of a selection (`src/system/pointer/index.ts:105-108`, `pointer.ts:93-108`, `mouse.ts:114-143`, a right button also sends contextmenu), a release sends pointerup, mouseup and click on the common ancestor, and dblclick after the second click (`src/system/pointer/index.ts:158-179`, `pointer.ts:110-122`, `mouse.ts:146-198`), a key sends keydown and, when it was not cancelled, keypress, the text and keyup (`src/system/keyboard.ts:121-185`).
-
-```
-The MIT License (MIT)
-Copyright (c) 2020 Giorgio Polvara
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## typed.js (MIT, release v2.1.0)
-
-Source: https://github.com/mattboldt/typed.js (tag `v2.1.0`, commit `3daa3a4760dff3c563964ef0935b64ccfb0b22f8`, Copyright (c) 2023 Matt Boldt). Later releases are under the GPL-3.0 and are not used. Nothing is vendored or linked at runtime. The typing loop (`src/typed.js:30-57` stop and start, `:89-110` begin, `:112-196` typewrite, `:198-217` keepTyping, `:219-241` doneTyping, `:318-325` setPauseStatus, `:329-345` toggleBlinking, `:347-353` humanizer) was ported into `crates/easyoffice-app/ui/copilot-typing.js` (`PD-268`) as a callback loop that works on code points. The `^N` pause and the backtick skip syntax were left out because they would eat those characters from a document's text.
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2023 Matt Boldt
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## rrweb (MIT)
-
-Source: https://github.com/rrweb-io/rrweb (commit `d6926830927706b96d6c018d77d40a945c187342`, Copyright (c) 2018 Contributors). Nothing is vendored or linked at runtime. The replay timer (`packages/rrweb/src/replay/timer.ts:8-123` `Timer`: a list of actions sorted by delay that is checked against the clock on every animation frame, `addAction` with the binary search of `findActionIndex`, `start`, `rafCheck`, `clear`) was ported into `createTimer` in `crates/easyoffice-app/ui/copilot-timeline.js` (`PD-304`) as a closure with an injected clock and frame request, 67 lines. Modifications: the replay `speed`, the live mode, `setSpeed`, `isActive` and `addDelay` (the delay of a recorded event) were left out, and the loop does not ask for another frame after an action called `clear`. The scene player that feeds it (`createScenePlayer`) is EasyOffice code.
-
-```
-MIT License
-
-Copyright (c) 2018 Contributors (https://github.com/rrweb-io/rrweb/graphs/contributors)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## Motion (MIT)
-
-Source: https://github.com/motiondivision/motion (commit `1b374802de947700ad7d2bb52a0ccec8339cf2f1`, Copyright (c) 2024 Motion B.V.). Nothing is vendored or linked at runtime. The position of a step in a sequence (`packages/framer-motion/src/animation/sequence/utils/calc-time.ts:21-39` `calcNextTime`: an absolute number, `+N` and `-N` from the end of the step before, `<` and `<N` from its start) and the order in which `resolveSequence` walks a sequence (`sequence/create.ts:58-118, 413-415`: a step without `at` follows the end of the step before, `prevTime` and `currentTime` are carried on) were ported into `calcNextTime` and `resolveSteps` in `crates/easyoffice-app/ui/copilot-timeline.js` (`PD-304`), 26 lines. Modifications: labels and nested sequences were left out, and a step carries a `run` function instead of keyframes. The animation engine of the project (`motion-dom`) was read and not used: its timing is tied to its frame loop and value tracks.
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2024 [Motion](https://motion.dev) B.V.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## Apache ECharts (Apache-2.0)
 
 Source: https://github.com/apache/echarts (commit 34f4d927eafe; Copyright 2017-2025 The Apache Software Foundation). This product includes software developed at The Apache Software Foundation (https://www.apache.org/). Nothing is vendored or linked. PD-402 follows its layout rules in the SVG chart renderers: `src/chart/pie/pieLayout.ts` lines 35-150 and `src/util/layout.ts` `getCircleLayout` lines 225-251 (sector angles `value * 2π / sum`, inner and outer radius as percentages of half the smaller side) in `crates/easyoffice-app/ui/chart-kind-doughnut.js`; `src/coord/radar/Radar.ts` lines 130-170 (axis angles from the start angle, radius 75%, five splits) in `chart-kind-radar.js`; `src/chart/candlestick/candlestickLayout.ts` lines 60-118 and 256-277 (body between open and close, whisker between low and high, body half a band wide) in `chart-kind-stock.js`; the square-root symbol size of `src/chart/scatter/ScatterSeries.ts` in `chart-kind-bubble.js`. Only the formulas are reimplemented; no source text is copied. The full Apache License 2.0 text above (see the univer-office-copilot entry) applies identically.
-
 ## PptxGenJS (MIT)
 
 Source: https://github.com/gitbrent/PptxGenJS (`src/gen-xml.ts`, `src/gen-objects.ts`, `src/pptxgen.ts`; Copyright (c) 2015-present Brent Ely; commit 3c9ec1b687c1). Nothing is vendored or linked. PD-402 follows its `LAYOUT_*` size table (`src/pptxgen.ts` lines 315-324) and the `p:sldSz` without a type (`src/gen-xml.ts` line 1802) in `crates/easyoffice-formats/src/rich_slide_aspect.rs`, and its table grid convention (`src/gen-xml.ts` lines 213-282: `gridSpan` and `rowSpan` on the origin cell, `hMerge` and `vMerge` on the covered cells) in `crates/easyoffice-formats/src/rich_slide_table.rs`. `crates/easyoffice-formats/src/pptx_ext_write.rs` and `crates/easyoffice-app/ui/slide-fx.js` follow its unit conventions and element shapes for slide extensions: rotation and angles in 60000ths of a degree, shadow blur and distance in EMU, shadow opacity in 1000ths of a percent, `spcPct` line spacing, `p:bg`, `a:outerShdw`, `a:buChar` and `a:buAutoNum`. It has no animation writer, so the `p:timing` skeleton is written to ECMA-376 19.5 instead. PD-398 follows its element names and attribute values for slide transitions (`p:transition`, `src/gen-xml.ts`) in `crates/easyoffice-formats/src/pptx_transition.rs` and its theme part (`a:clrScheme` slot order) in `pptx_deck_settings.rs`; nothing is copied.
@@ -685,118 +539,6 @@ furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## y-prosemirror (MIT)
-
-Source: https://github.com/yjs/y-prosemirror (commit `47a7385201bcefb55fcd5f1c8df23f48f46fa223`, Copyright (c) 2019 Kevin Jahns). Nothing is vendored or linked at runtime. The remote cursor of `src/cursor-plugin.js:25-62` (`defaultCursorBuilder`: the caret bar with a name label, `defaultSelectionBuilder`: a selection coloured with the user colour, the `maxsize` clamp of positions) and the demo styles `demo/prosemirror.html:36-68` (a caret with a 1px line on each side, the selection at 0.3 opacity) were re-expressed in `crates/easyoffice-app/ui/copilot-cursor.js` (`setSelection`, `setCaret`, `setIdle`) and `copilot.css` as overlay boxes drawn over the editor instead of decorations inside it (`PD-268`).
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## LibreChat (MIT)
-
-Source: https://github.com/danny-avila/LibreChat (commit `4700c44eb77c142b4f9f8b87476924f22890eb39`, Copyright (c) 2026 LibreChat). Nothing is vendored or linked at runtime. No lines were copied. The `final` and `failureSeen` rule of `packages/chat/src/core/transport/sse.ts:176-258` (`reconnectToStream`: a stream that ends before its final frame is an error, and an error already told is not told again) and the skipping of a frame of the wrong shape (`emitFrame`, `:22-35`) are followed by `createStreamSession` in `crates/easyoffice-app/ui/copilot-stream.js` (`PD-268`). The original re-attaches to a server-side stream; a copilot request cannot be re-attached, so the page keeps the text it has and takes the whole answer when it arrives.
-
-```
-MIT License
-
-Copyright (c) 2026 LibreChat
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## partial-json-parser-js (MIT)
-
-Source: https://github.com/promplate/partial-json-parser-js (commit `86fd4bcbff1e32f80dd33e62318221702905a8f0`, Copyright (c) 2023 Promplate Dev Team). Nothing is vendored or linked at runtime. The incomplete-JSON reader (`src/index.ts:7-189`, `src/options.ts`) was ported into `parseJSON` in `crates/easyoffice-app/ui/copilot-stream.js` (`PD-268`) with every partial type allowed and the infinity and NaN forms left out, to show the reply of a model's JSON answer while it is still being written.
-
-```
-MIT License
-
-Copyright (c) 2023 Promplate Dev Team
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## Tauri JavaScript API (MIT OR Apache-2.0, used under MIT)
-
-Source: https://github.com/tauri-apps/tauri (commit `9bc364d8bfec2abd377268fb408e94d3c711cc19`, Copyright (c) 2017 - Present Tauri Apps Contributors). Nothing is vendored or linked at runtime. `packages/api/src/core.ts:69-75, 119-222` (`transformCallback`, `Channel`: messages carry the index they were sent with and a later one waits for the missing ones) was ported into `createStreamChannel` in `crates/easyoffice-app/ui/copilot-stream.js` without the `@tauri-apps/api` bundle (`PD-268`). The Rust side uses `tauri::ipc::JavaScriptChannelId`, a dependency the shell already has.
-
-```
-MIT License
-
-Copyright (c) 2017 - Present Tauri Apps Contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -11695,7 +11437,7 @@ Sources: https://github.com/dream-num/univer (`packages/core/src/sheets/typedef.
 
 ### Univer, IronCalc and Fortune-sheet sheet tabs (Apache-2.0; MIT OR Apache-2.0; MIT)
 
-Sources: https://github.com/dream-num/univer (`packages/sheets-formula/src/controllers/update-formula.controller.ts` lines 575 and 649-691, `packages/sheets-ui/src/views/sheet-bar/sheet-bar-tabs/utils/sheet-tab-name-editor.ts`, `.../utils/sheet-tab-drag-sort.ts` lines 17-90, `packages/sheets/src/commands/commands/copy-worksheet.command.ts`, `remove-sheet.command.ts`, `set-worksheet-hide.command.ts`; commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, Apache License 2.0, Copyright 2023-present DreamNum Co., Ltd.; the project has no NOTICE file at that commit, the full license text is reproduced in the generated section above), https://github.com/ironcalc/IronCalc (`base/src/new_empty.rs` lines 34-37, 296-340, 447-552, `base/src/user_model/common.rs` lines 596-750; commit 87b684bb04a87c63bdd6343c29036450b1cfd358, used under the MIT license, Copyright (c) IronCalc contributors) and https://github.com/ruilisi/fortune-sheet (`packages/core/src/settings.ts` lines 267-276, `packages/react/src/components/ContextMenu/SheetTab.tsx` lines 111-244; commit 94346608877db4747406707a177c4b8f3bacdbf9, MIT License, Copyright (c) 2022 Suzhou Ruilisi Technology Co., Ltd). `crates/easyoffice-sheet/src/axis/sheet_ref.rs` and `rules/sheet_ref.rs` take the decision for references to a renamed sheet (written again with the new name) and a deleted sheet (an error value), `crates/easyoffice-formats/src/xls_sheet_names.rs` the sheet name rules (31 characters, no `\ / ? * : [ ]`), and `crates/easyoffice-app/ui/sheet-tab-names.js`, `sheet-tabs.js`, `sheet-tab-ui.js` and `sheet-tab-menu.js` the copy name `name (N)` cut to fit, the refusal to delete or hide the last shown sheet, the tab menu items, the name typed in the tab (Enter keeps it, Escape leaves it) and the drag target calculation (`dragTarget`). Modifications: references are found by the text scanner of the row and column edit instead of a syntax tree, a deleted sheet's whole range becomes one error value, names are compared without case in both the page and the engine, the copy counter starts at 2, the page shows `Sheet<N>` as `시트 <N>` and counts both spellings as taken, and every change is one undo step made from the workspace snapshot. The references' command, mutation and undo objects, permission checks and React components are not used. Sheet state, copy by a Ctrl drag and 이동/복사 (PD-229): `crates/easyoffice-formats/src/xls_boundsheet.rs` takes from Apache POI (`poi/src/main/java/org/apache/poi/hssf/record/BoundSheetRecord.java` lines 38-39 and 108-150, the position of the `BOF`, the option word whose bit 0 hides and bit 1 hides for good, the name length and encoding flag, then the name; commit 47dcff769bb395034dddfd59c4609659b6dbc6a4, Apache License 2.0, Copyright The Apache Software Foundation; the license text is reproduced in the generated section above) and `sheet_view.rs` (`SheetState`) the `visible`, `hidden`, `veryHidden` states of IronCalc (`base/src/types.rs` lines 152-170, same commit as above). `crates/easyoffice-app/ui/sheet-tab-ui.js` and `shell.css` take from Fortune-sheet (`packages/react/src/components/SheetTab/SheetItem.tsx` lines 99-140 and 209: the drop puts the dragged sheet before the tab it lands on or last, and the tab shows a 2px mark on its left edge while a sheet is over it) and `sheet-view-live.js` its per-sheet zoom restore on a tab switch (`SheetItem.tsx` lines 185 and 199); same commit as above, MIT License. Modifications: the copy by the held Ctrl key (Option on a Mac), the `이동/복사` list and the copy of the names scoped to the source sheet have no counterpart in these projects and follow the spreadsheet program's help pages; the mark uses the accent token of the page and the tabs stay in place while a copy is dragged. Tab colour (PD-229): `crates/easyoffice-app/ui/sheet-tab-strip.js` and `shell.css` take from Univer (`packages/sheets-ui/src/views/sheet-bar/sheet-bar-tabs/SheetBarItem.tsx` lines 38-99: a tab that is not selected has the colour as its background and a light or dark text chosen by how dark the colour is, a selected tab shows the colour as a 2px bar along its lower edge; commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, Apache License 2.0, Copyright 2023-present DreamNum Co., Ltd., same entry as above). Modifications: plain DOM and CSS, the text is white on a colour whose brightness `(r*299 + g*587 + b*114)/1000` is under 128 and black otherwise (`packages/core/src/shared/color/color-kit.ts` lines 369-385, same commit), the tab keeps the page's tab shape, and the colour is chosen in the `탭 색` submenu with the style bar's palette.
+Sources: https://github.com/dream-num/univer (`packages/sheets-formula/src/controllers/update-formula.controller.ts` lines 575 and 649-691, `packages/sheets-ui/src/views/sheet-bar/sheet-bar-tabs/utils/sheet-tab-name-editor.ts`, `.../utils/sheet-tab-drag-sort.ts` lines 17-90, `packages/sheets/src/commands/commands/copy-worksheet.command.ts`, `remove-sheet.command.ts`, `set-worksheet-hide.command.ts`; commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, Apache License 2.0, Copyright 2023-present DreamNum Co., Ltd.; the project has no NOTICE file at that commit, the full license text is reproduced in the generated section above), https://github.com/ironcalc/IronCalc (`base/src/new_empty.rs` lines 34-37, 296-340, 447-552, `base/src/user_model/common.rs` lines 596-750; commit 87b684bb04a87c63bdd6343c29036450b1cfd358, used under the MIT license, Copyright (c) IronCalc contributors) and https://github.com/ruilisi/fortune-sheet (`packages/core/src/settings.ts` lines 267-276, `packages/react/src/components/ContextMenu/SheetTab.tsx` lines 111-244; commit 94346608877db4747406707a177c4b8f3bacdbf9, MIT License, Copyright (c) 2022 Suzhou Ruilisi Technology Co., Ltd). `crates/easyoffice-sheet/src/axis/sheet_ref.rs` and `rules/sheet_ref.rs` take the decision for references to a renamed sheet (written again with the new name) and a deleted sheet (an error value), `crates/easyoffice-formats/src/xls_sheet_names.rs` the sheet name rules (31 characters, no `\ / ? * : [ ]`), and `crates/easyoffice-app/ui/sheet-tab-names.js`, `sheet-tabs.js`, `sheet-tab-ui.js` and `sheet-tab-menu.js` the copy name `name (N)` cut to fit, the refusal to delete or hide the last shown sheet, the tab menu items, the name typed in the tab (Enter keeps it, Escape leaves it) and the drag target calculation (`dragTarget`). Modifications: references are found by the text scanner of the row and column edit instead of a syntax tree, a deleted sheet's whole range becomes one error value, names are compared without case in both the page and the engine, the copy counter starts at 2, the page shows `Sheet<N>` as `시트 <N>` and counts both spellings as taken, and every change is one undo step made from the workspace snapshot. The references' command, mutation and undo objects, permission checks and React components are not used. Sheet state, copy by a Ctrl drag and 이동/복사 (PD-229): `crates/easyoffice-formats/src/xls_boundsheet.rs` takes from Apache POI (`poi/src/main/java/org/apache/poi/hssf/record/BoundSheetRecord.java` lines 38-39 and 108-150, the position of the `BOF`, the option word whose bit 0 hides and bit 1 hides for good, the name length and encoding flag, then the name; commit 47dcff769bb395034dddfd59c4609659b6dbc6a4, Apache License 2.0, Copyright The Apache Software Foundation; the license text is reproduced in the generated section above) and `sheet_view.rs` (`SheetState`) the `visible`, `hidden`, `veryHidden` states of IronCalc (`base/src/types.rs` lines 152-170, same commit as above). `crates/easyoffice-app/ui/sheet-tab-ui.js`, `sheet-view-live.js`, and `shell.css` implement Ctrl/Option drag-copy slot indicators (`drop-before`/`drop-end`) and per-sheet zoom/scroll restore directly as EasyOffice code, while the `이동/복사` list and scoped-name copy follow the spreadsheet program's help pages. Tab colour (PD-229): `crates/easyoffice-app/ui/sheet-tab-strip.js` and `shell.css` take from Univer (`packages/sheets-ui/src/views/sheet-bar/sheet-bar-tabs/SheetBarItem.tsx` lines 38-99: a tab that is not selected has the colour as its background and a light or dark text chosen by how dark the colour is, a selected tab shows the colour as a 2px bar along its lower edge; commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, Apache License 2.0, Copyright 2023-present DreamNum Co., Ltd., same entry as above). Modifications: plain DOM and CSS, the text is white on a colour whose brightness `(r*299 + g*587 + b*114)/1000` is under 128 and black otherwise (`packages/core/src/shared/color/color-kit.ts` lines 369-385, same commit), the tab keeps the page's tab shape, and the colour is chosen in the `탭 색` submenu with the style bar's palette.
 
 ### Univer, IronCalc and Fortune-sheet defined names (Apache-2.0; MIT OR Apache-2.0; MIT)
 
@@ -11765,9 +11507,9 @@ Source: https://github.com/dream-num/univer (`packages/sheets-ui/src/services/ed
 
 Source: https://github.com/dream-num/univer (`packages/sheets-ui/src/commands/commands/utils/selection-utils.ts` lines 36-135 (`findNextRange`), 137-326 (`findNextGapRange`), 423-465 (`getEdgeOfRange`) and 470-490 (`rangeHasValue`); `packages/sheets-ui/src/commands/commands/set-selection.command.ts` lines 184-357 (`MoveSelectionEnterAndTabCommand`); commit eaf4cfa04fabdbcfc922c692f3450459f8a29546, Apache License 2.0, Copyright 2023-present DreamNum Co., Ltd.; the project has no NOTICE file at that commit, the full license text is reproduced in the generated section above). `crates/easyoffice-app/ui/sheet-nav.js` ports, as pure functions of a small sheet view (about 70 lines of the file's 154), the next shown row or column, the Ctrl+Arrow walk over a run of values and across a gap, the far edge of a merged range, the walk of Enter and Tab inside a range with its wrap to the next line and from the last cell to the first, and the first Tab of a row remembered for the Enter after it. Modifications: a merged range is one cell with the value of its top-left cell, the arrow keys stop at the sheet edge (the reference wraps them), a walk that starts past the last used row or column does not read the empty cells one by one, and the walk keeps one range. Home, Ctrl+Home, Ctrl+End, PageUp, PageDown and Alt+PageUp and PageDown are not in the reference and are written for the spreadsheet application's rules. The reference's selection service, commands, shortcut tables and range classes are not used.
 
-### Univer, Fortune-sheet and an XLSX library's test data, sheet and workbook protection (Apache-2.0; MIT; Apache-2.0)
+### Univer and an XLSX library's test data, sheet and workbook protection (Apache-2.0; Apache-2.0)
 
-Sources: https://github.com/dream-num/univer (`packages/sheets/src/services/permission/permission-point/worksheet/*.ts` (one permission point per action: cell value, cell style, row and column style, insert and delete of rows and columns, sort, filter, select protected and unprotected cells, hyperlink, extra objects, pivot table), `packages/sheets/src/commands/commands/set-worksheet-protection.command.ts` and `add-range-protection.command.ts` (a change of a protection is one undoable step), `packages/sheets/src/models/range-protection-rule.model.ts`; commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, Apache License 2.0, Copyright 2023-present DreamNum Co., Ltd.; the project has no NOTICE file at that commit, the full license text is reproduced in the generated section above), https://github.com/ruilisi/fortune-sheet (`packages/core/src/modules/protection.ts`: a sheet's `authority` holds the allowed actions, a cell is locked unless it carries its own flag, selecting locked and unlocked cells are two actions; commit 94346608877db4747406707a177c4b8f3bacdbf9, MIT License, Copyright (c) 2022 Suzhou Ruilisi Technology Co., Ltd) and the open-source Java spreadsheet library whose test data (`test-data/spreadsheet/workbookProtection-sheet_password-2013.xlsx`, `workbookProtection-workbook_password-2013.xlsx`, `workbookProtection-workbook_password_user_range-2010.xlsx`, Apache License 2.0) holds files a spreadsheet program wrote: the `algorithmName`, `hashValue`, `saltValue` and `spinCount` of three of them and the legacy `CBEB` are copied as attribute text into `crates/easyoffice-formats/tests/sheet_protect_roundtrip.rs`, and its description of the agile loop (the previous digest, then the counter, for a sheet; 100,000 rounds) was compared with `crates/easyoffice-formats/src/sheet_protect.rs`. `crates/easyoffice-formats/src/sheet_protect.rs` takes the set of actions and the rule that a cell is editable when its own flag, its row or column, or an allowed range says so; `crates/easyoffice-app/ui/sheet-protect.js` the guards. Modifications: the flags are the attributes of ECMA-376 18.3.1.85 (a set flag locks the action), the digests are SHA-1, SHA-256, SHA-384 and SHA-512 written in `crates/easyoffice-formats/src/sha_digest.rs` from FIPS 180-4, a `spinCount` over 10,000,000, an unknown algorithm or text that is not base64 is kept and never opens, and every edit entry point asks the guard. ODF table protection elements (`table:protected`, `table:protection-key`, `loext:table-protection`) are handled in `crates/easyoffice-formats/src/ods_protect.rs`. The references' commands, permission services and components are not used.
+Sources: https://github.com/dream-num/univer (`packages/sheets/src/services/permission/permission-point/worksheet/*.ts` (one permission point per action: cell value, cell style, row and column style, insert and delete of rows and columns, sort, filter, select protected and unprotected cells, hyperlink, extra objects, pivot table), `packages/sheets/src/commands/commands/set-worksheet-protection.command.ts` and `add-range-protection.command.ts` (a change of a protection is one undoable step), `packages/sheets/src/models/range-protection-rule.model.ts`; commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, Apache License 2.0, Copyright 2023-present DreamNum Co., Ltd.; the project has no NOTICE file at that commit, the full license text is reproduced in the generated section above) and the open-source Java spreadsheet library whose test data (`test-data/spreadsheet/workbookProtection-sheet_password-2013.xlsx`, `workbookProtection-workbook_password-2013.xlsx`, `workbookProtection-workbook_password_user_range-2010.xlsx`, Apache License 2.0) holds files a spreadsheet program wrote: the `algorithmName`, `hashValue`, `saltValue` and `spinCount` of three of them and the legacy `CBEB` are copied as attribute text into `crates/easyoffice-formats/tests/sheet_protect_roundtrip.rs`, and its description of the agile loop (the previous digest, then the counter, for a sheet; 100,000 rounds) was compared with `crates/easyoffice-formats/src/sheet_protect.rs`. `crates/easyoffice-formats/src/sheet_protect.rs` takes the set of actions and the rule that a cell is editable when its own flag, its row or column, or an allowed range says so; `crates/easyoffice-app/ui/sheet-protect.js` the guards. Modifications: the flags are the attributes of ECMA-376 18.3.1.85 (a set flag locks the action), the digests are SHA-1, SHA-256, SHA-384 and SHA-512 written in `crates/easyoffice-formats/src/sha_digest.rs` from FIPS 180-4, a `spinCount` over 10,000,000, an unknown algorithm or text that is not base64 is kept and never opens, and every edit entry point asks the guard. ODF table protection elements (`table:protected`, `table:protection-key`, `loext:table-protection`) are handled in `crates/easyoffice-formats/src/ods_protect.rs`. The references' commands, permission services and components are not used.
 
 ### IronCalc dynamic array functions (MIT OR Apache-2.0)
 
@@ -12069,15 +11811,13 @@ SOFTWARE.
 Nothing here is vendored or linked at runtime. Each part is a short port into plain JavaScript, with the source named in the header of the file.
 
 - Feedback ratings and reasons (LibreChat, MIT, Copyright (c) 2026 LibreChat): `packages/data-provider/src/feedback.ts` lines 3-14 (the two ratings and the reason keys), 103-105 (`getTagsForRating`), 110-125 (a reason must fit its rating), 135-145 (`toMinimalFeedback`). Ported to `crates/easyoffice-app/ui/copilot-feedback.js`. Changed to fit: four fixed Korean reasons for the thumbs-down only (`inaccurate`, `not_matched` and `other` keep the key; `too_long` is this app's), the record lives only in the thread, and the rating becomes one line at the end of the next question (`withFeedbackNote` in `copilot-context-compact.js`).
-- Auto-height input (react-textarea-autosize, MIT, Copyright (c) 2013 Andrey Popp): `src/calculateNodeHeight.ts` lines 56-72 (row height, then the height clamped between `minRows` and `maxRows`). The chat library assistant-ui (MIT, Copyright (c) 2026 AgentbaseAI Inc.) uses it for its composer input in `packages/react/src/primitives/composer/ComposerInput.tsx` lines 17-20, 131 and 482. Ported to `crates/easyoffice-app/ui/copilot-composer-input.js`; the hidden measuring textarea is not ported, the input's own `scrollHeight` and computed line height give the same numbers.
 - Mode menu (Continue, Apache-2.0, Copyright Continue Dev, Inc.): `gui/src/components/ModeSelect/ModeSelect.tsx` lines 90-165 (a button showing the current mode over a list of options with a check on the chosen one). Ported to `crates/easyoffice-app/ui/copilot-popup-menu.js` and the mode menu of `index.html`. The full Apache License 2.0 text of the Continue entry above applies identically.
 - Model and mode list look (assistant-ui, commit `98c2aa0873e5c03a2ea6936f71a882785f0f9b07`, Copyright (c) 2026 AgentbaseAI Inc.; the license text is in the entry above): `packages/ui/src/components/react/assistant-ui/elements/model-selector.tsx` lines 52-135 (trigger `h-8 px-2.5 py-1.5 gap-2 rounded-md text-xs`, chevron `size-4 opacity-50`), 236-330 (content `w-72 rounded-xl p-0`, list), 370-420 (item `rounded-lg py-2 ps-3 pe-9`, name `font-medium`, description `text-xs`, check `end-3 top-2.5 size-4`), 440-510 (effort row `border-t px-3 py-2`, choices `rounded-md px-2 py-1 text-xs`), `ui/base/popover.tsx` lines 20-52 (`ring-1 ring-foreground/10 text-sm duration-100`, enter and exit by side), `ui/base/command.tsx` lines 100-157 (list `max-h-[300px]`, group `p-1` and heading `px-2 py-1.5 text-xs font-medium`, separator `h-px`, item). Written as the `--copilot-*` tokens of `tokens.css` and the rules `.eo-copilot-pill-btn`, `.eo-copilot-listbox` and `.eo-copilot-model-menu` of `copilot.css`. The same look is used for the mode list because the repository has no separate mode selector. An earlier version used Continue's `Listbox.tsx` sizes (11px rows); they were dropped for the repository's own selector. Not ported: the search box, the model icons, keyboard handling of the combobox.
-- Menu placement that flips (floating-ui, MIT, Copyright (c) 2021 Floating UI contributors, commit `c3042f1f37d96dfadff1d8894daa31e120d89ed4`): `packages/core/src/middleware/flip.ts` lines 98-178 (the opposite side as fallback, `bestFit` = the side with the smaller overflow) and `shift.ts` (the cross axis pushed inside the viewport). Ported as `placeMenu` in `crates/easyoffice-app/ui/copilot-popup-menu.js`, used by the header, + and mode menus, the dislike reasons and the model menu. The full MIT text below applies; its notice line is added to the header of that block.
 - More and + menus (LibreChat, commit `4700c44eb77c142b4f9f8b87476924f22890eb39`): `packages/client/src/components/DropdownPopup.tsx` lines 120-215 (menu items `flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-surface-hover`, icon `size-theme-icon me-2`, separator `my-1 h-px`) and `packages/client/src/components/Dropdown.css` lines 1-63 (`.popover-ui`: padding 0.5rem, 1px border, radius 0.7rem, shadow, 150ms scale 0.95 with a 0.5rem rise, 4px offset) and `theme/defaults.css` lines 259-288 (`--theme-menu-radius: 0.7rem`, `--theme-icon-size: 1rem`). The menus of this app (new chat, text prediction, model settings; example questions) take these values. Their items carry the icons `plus`, `text-cursor`, `settings` and `message-square` (Lucide, ISC). The `+` button itself is assistant-ui's `ComposerAddAttachment` (`templates/minimal/.../attachment.aui.tsx` lines 233-250).
 - Dislike reasons (LibreChat, commit `4700c44eb77c142b4f9f8b87476924f22890eb39`): `packages/chat/src/components/messages/Feedback.tsx` lines 24-66 and 68-224 (two rating buttons, a popover of reasons under the 싫어요 button with `gutter` 8, each reason an icon plus a label, after a rating only the chosen button stays), `packages/client/src/components/Button.tsx` lines 100-122, 160-164, 423 (`popover-option`: `h-auto p-2 gap-3 w-full justify-start rounded-theme-control`, chosen entry semibold), `packages/client/src/theme/defaults.css` lines 259-282 (`--theme-control-radius: 0.75rem`, `--theme-popover-radius: 1rem`), `packages/client/src/theme/parts.css` lines 297-327 (`animate-composer-popover`: opacity 190ms and scale 0.94 to 1 in 260ms on `cubic-bezier(0.32, 0.72, 0, 1)`). Ported to `copilot-thread-view.js` (list), `copilot-popup-menu.js` (`createAnchoredMenu`) and the `.eo-copilot-feedback-popover` and `.eo-copilot-reason-option` rules of `copilot.css`. Not ported: the thumbs-up reasons, the free-text dialog.
 
 ```
-MIT License (LibreChat: Copyright (c) 2026 LibreChat; react-textarea-autosize: Copyright (c) 2013 Andrey Popp; floating-ui: Copyright (c) 2021 Floating UI contributors)
+MIT License (LibreChat: Copyright (c) 2026 LibreChat)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

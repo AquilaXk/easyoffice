@@ -13,10 +13,7 @@
 //! 14.7.1. Univer (`packages/sheets/src/services/permission/permission-point/worksheet/*.ts`, commit
 //! 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, Apache-2.0) names the same set as one permission point per
 //! action (cell value, cell, row and column style, insert and delete of rows and columns, sort, filter,
-//! select protected and unprotected cells, hyperlink, extra objects, pivot table); Fortune-sheet
-//! (`packages/core/src/modules/protection.ts`, commit 94346608877db4747406707a177c4b8f3bacdbf9, MIT) keeps
-//! them as a sheet `authority` with `selectLockedCells`, `selectunLockedCells`, `formatCells` and so on and
-//! treats a cell as locked unless it carries its own flag; IronCalc has no protection. ODF table
+//! select protected and unprotected cells, hyperlink, extra objects, pivot table); IronCalc has no protection. ODF table
 //! protection elements (`table:protected`, `table:protection-key`, `loext:table-protection`) are
 //! handled on the ODS side in `ods_protect.rs`.
 //!

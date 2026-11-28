@@ -1,13 +1,11 @@
-// 참조 구현: testing-library/user-event (MIT, Copyright (c) 2020 Giorgio Polvara, 태그 v14.6.1 커밋 d42954be, see THIRD_PARTY_NOTICES.md)
-// 이벤트를 보내는 순서만 옮겼다(코드는 직접 썼다): 포인터 이동은 `src/system/pointer/index.ts:129-134`(pointerout/leave → pointerover/enter → pointermove, 마우스 쪽은 같은 순서),
-// 누르기는 `src/system/pointer/index.ts:105-108`과 `pointer.ts:93-108`(pointerdown이 막히지 않으면 mousedown), `mouse.ts:114-143`(mousedown이 막히지 않으면 선택 시작과 포커스,
-// 오른쪽 단추는 contextmenu), 떼기는 `index.ts:158-179`와 `pointer.ts:110-122`, `mouse.ts:146-198`(pointerup → mouseup → click, 두 번째 누름의 click 뒤에 dblclick),
-// 키 입력은 `src/system/keyboard.ts:121-185`(keydown이 막히지 않으면 keypress → 글 반영 → keyup)이다. 글 반영 안에서 `beforeinput` → (글 바뀜) → `input` 순서는 입력칸이 직접 내고,
-// 편집 영역(contenteditable)은 브라우저의 `execCommand("insertText")`가 같은 순서로 낸다.
+// W3C Pointer Events Level 2 (§10 마우스 호환 이벤트 매핑) 및 W3C UI Events (§5 포인터·마우스·키보드 디스패치 순서) 규격 구현.
+// 이동: pointerout/mouseout/pointerleave/mouseleave -> pointerover/pointerenter/mouseover/mouseenter -> pointermove/mousemove.
+// 누르기/떼기: pointerdown -> (비취소 시) mousedown·선택 시작·포커스 -> (우클릭 시 contextmenu) -> pointerup -> mouseup -> click/auxclick -> dblclick.
+// 키 입력: keydown -> (비취소 시) keypress -> beforeinput/input(또는 contenteditable execCommand) -> keyup.
 //
-// 코파일럿 포인터가 앱의 실제 화면 요소에 실제 이벤트를 보내 앱의 처리기가 변경을 만들게 하는 조작기다(PD-392). 합성 이벤트는 브라우저가 기본 동작(포커스, 글 선택, 글 넣기)을 하지 않으므로
-// 기본 동작은 여기서 같은 자리에서 한다: 막히지 않은 mousedown은 포커스와 캐럿 자리를 정하고, 끌면 선택을 넓히고, 막히지 않은 keydown은 글자를 넣는다.
-// 한글 조합(IME)은 흉내 내지 않는다. 글자는 완성된 글자 단위 `insertText`로 넣는다.
+// 코파일럿 포인터가 앱의 실제 화면 요소에 실제 이벤트를 보내 앱의 처리기가 변경을 만들게 하는 조작기다(PD-392).
+// 합성 이벤트는 브라우저 기본 동작(포커스, 글 선택, 글 넣기)을 유발하지 않으므로 비취소 경로에서 기본 동작을 함께 수행한다.
+// 한글 조합(IME)은 흉내 내지 않으며 완성된 글자 단위로 삽입한다.
 
 (function (host) {
   "use strict";

@@ -6,7 +6,7 @@
    값은 모두 tokens.css의 `--copilot-*` 토큰이다(패널은 앱 크기표의 예외, PD-388). 이 파일에는 길이·색 리터럴을 두지 않는다(패널 폭 한계·포인터 연출 층처럼 이전부터 있던 배치 값은 예외).
    모델·모드 단추와 목록(`.eo-copilot-pill-btn`, `-listbox`, `-model-menu`)도 같은 저장소의 `packages/ui/src/components/react/assistant-ui/elements/model-selector.tsx` 52-135, 236-330, 370-510과
    `ui/base/popover.tsx` 20-52, `ui/base/command.tsx` 143-157(항목)·114-130(그룹)·131-142(구분선) 값이다. 모드 목록의 동작(현재 값을 보이는 단추와 체크가 있는 선택지)은 Continue(Apache-2.0)
-   `gui/src/components/ModeSelect/ModeSelect.tsx` 89-172에서 옮겼다. 메뉴가 화면 밖으로 넘칠 때 뒤집는 계산(`placeMenu`)은 floating-ui(MIT) `packages/core/src/middleware/flip.ts`·`shift.ts`에서 옮겼다.
+   `gui/src/components/ModeSelect/ModeSelect.tsx` 89-172에서 옮겼다.
    참조 구현: LibreChat (MIT) 커밋 4700c44e `packages/chat/src/components/messages/Feedback.tsx`, `packages/client/src/components/Button.tsx`(popover-option) = 싫어요 이유 목록(`.eo-copilot-feedback-popover`, `-reason-option`).
    인사말과 제안 줄은 assistant-ui Welcome·Suggestion(thread.aui.tsx 159-201)이고, 부제는 원본에 없다. 머리글은 같은 저장소의 AssistantModalHeader(`elements/assistant-modal.aui.tsx` 126-166),
    더보기·+ 메뉴는 LibreChat(MIT) 커밋 4700c44e `packages/client/src/components/DropdownPopup.tsx` 120-215와 `Dropdown.css` 1-63(.popover-ui)의 값이다.
@@ -1327,10 +1327,9 @@
   flex-shrink: 0;
 }
 
-/* 옮김[excalidraw-yprosemirror-css] 시작 */
 /* ── 코파일럿 포인터·캐럿·선택 강조 (PD-268) ──────────────────────────────────────────
-   포인터 모양과 이름표 자리는 excalidraw 협업자 포인터(`clients.ts:60-203`), 캐럿과 선택 강조는 y-prosemirror의 원격 커서
-   (`demo/prosemirror.html:36-68`: 양옆 1px 줄, 색 + 투명도 0.3)를 옮겼다. 참조 앱에 없는 부품이라 모서리는 직각이고 그림자·그러데이션이 없다. */
+   포인터 모양과 이름표 자리는 excalidraw 협업자 포인터(`clients.ts:60-203`) 기준이며, 캐럿과 반투명 선택 강조는
+   편집 DOM 외부 뷰포트 오버레이 레이어로 그린다. 참조 앱에 없는 부품이라 모서리는 직각이고 그림자·그러데이션이 없다. */
 .doc-scroll-container {
   position: relative;
 }
@@ -1442,8 +1441,6 @@
     animation: none;
   }
 }
-
-/* 옮김[excalidraw-yprosemirror-css] 끝 */
 
 /* 연출이 임시로 가린 요소(옛 범위의 문단, 움직이는 개체의 원래 모양). 연출이 끝나면 클래스를 돌려 놓는다. */
 .eo-copilot-ghost {

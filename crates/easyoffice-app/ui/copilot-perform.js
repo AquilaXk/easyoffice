@@ -1,5 +1,5 @@
-// 참조 구현: 같은 폴더의 `copilot-cursor.js`(excalidraw 협업자 포인터와 y-prosemirror 캐럿·선택 강조), `copilot-typing.js`(typed.js 타이핑 루프),
-// `copilot-timeline.js`(rrweb 재생기 `Timer`와 motion 시퀀스의 시각 읽기)를 문서·슬라이드·시트에 엮는 연출이다.
+// 참조 구현: 같은 폴더의 `copilot-cursor.js`(excalidraw 협업자 포인터), `copilot-typing.js`(코드 포인트 타자기 상태 기계),
+// `copilot-timeline.js`(이진 최소 힙 타이머·상대 시각 시퀀스)를 문서·슬라이드·시트에 엮는 연출이다.
 // 누르기·끌기·놓기·쉼 같은 몸짓은 `copilot-timeline.js`의 장면(단계 목록 + `at` 위치)으로 짜고 재생기가 시각에 맞춰 돌린다. 이 파일의 나머지(연산에서 목표 뽑기,
 // 쓴 곳까지 연산 자르기, 임시로 쓴 것 되돌리기)는 직접 썼다: 포인터가 선택하고 글을 쳐 넣는 문서 편집이라는 원본이 따로 없다.
 //

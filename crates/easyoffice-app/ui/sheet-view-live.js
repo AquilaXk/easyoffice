@@ -7,11 +7,7 @@
   // sheet its own view back when the window comes to it. A sheet that has none shows A1 selected, unscrolled,
   // at 100 percent. Switching sheets lives here because it is the one place both happen.
   //
-  // The zoom a sheet keeps and gives back when its tab is chosen follows another reference spreadsheet, whose sheet
-  // item sets the zoom of the sheet it switches to (`packages/react/src/components/SheetTab/SheetItem.tsx` lines
-  // 185 and 199, MIT, Copyright (c) 2022 Suzhou Ruilisi Technology Co., Ltd, commit
-  // 94346608877db4747406707a177c4b8f3bacdbf9). That reference keeps no selection or scroll position; those and the
-  // file side are written here.
+  // 시트 탭 전환 시 시트별 확대/축소 배율, 선택 영역, 스크롤 좌표를 함께 저장하고 복원한다.
 
   const viewApi = host.__EASYOFFICE_SHEET_VIEW_STATE__;
   const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;

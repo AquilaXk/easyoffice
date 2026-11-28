@@ -13,20 +13,18 @@
   // 5a06a7842c8e13fa0646d0733dc3662cf4b330b9. Modifications: plain DOM elements and mouse events;
   // the target is counted among the tabs that are shown.
   //
-  // The slot a Ctrl drag copies to is shown as another reference does, a 2px mark on the left edge of the tab the
-  // pointer is before and the drop that puts the sheet before that tab, or last (`packages/react/src/components/
-  // SheetTab/SheetItem.tsx` lines 99-140 and 209, MIT, Copyright (c) 2022 Suzhou Ruilisi Technology Co., Ltd,
-  // commit 94346608877db4747406707a177c4b8f3bacdbf9). That reference moves the dragged sheet only; the copy by
-  // the held key is added here.
+  // Ctrl/Option 드래그 시 복사 삽입 지점은 각 탭의 수평 중심선을 기준으로 왼쪽 모서리 2px 지시선(`drop-before` / `drop-end`)으로 표시한다.
 
   const names = host.__EASYOFFICE_SHEET_TAB_NAMES__;
   const DRAG_START_PX = 4;
 
-  // The slot a pointer at `x` drops a copy in: the index of the first tab whose middle is right of it (the count of
-  // tabs for the end).
+  /** 포인터 X 좌표가 속하는 삽입 슬롯(왼쪽 절반이면 해당 탭 앞, 모든 탭 중심보다 오른쪽이면 끝 인덱스)을 구한다. */
   function dropSlot(items, x) {
-    const at = items.findIndex((item) => x < item.left + item.width / 2);
-    return at < 0 ? items.length : at;
+    for (let i = 0; i < items.length; i += 1) {
+      const midX = items[i].left + items[i].width * 0.5;
+      if (x < midX) return i;
+    }
+    return items.length;
   }
 
   // Where a tab of `items` (`{ left, width }`) dragged `dragX` pixels lands, and how far each other

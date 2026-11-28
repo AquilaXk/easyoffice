@@ -1,6 +1,6 @@
 // 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd., 커밋 3dfa757d, see THIRD_PARTY_NOTICES.md)
 // `web/src/features/copilot/turn-changes.tsx:84-141`(`ChangeDetails`의 변경 목록: 항목마다 위치 이름표와 종류 표지(추가·삭제·변경), 필드별 이전·이후 두 칸, "더 보기" 상한)와
-// `:309-318`(위치로 가기 단추)를 바닐라 DOM으로 옮겼다. 이전·이후 칸 글에는 udecode/plate (MIT)의 단어 diff(`copilot-diff.js`)로 삭제·삽입 표시를 얹고,
+// `:309-318`(위치로 가기 단추)를 바닐라 DOM으로 옮겼다. 이전·이후 칸 글에는 단어 diff(`copilot-diff.js`)로 삭제·삽입 표시를 얹고,
 // 표시 색은 문서의 변경 추적 표시(`ins.eo-rev-ins`, `del.eo-rev-del`)의 토큰을 그대로 쓴다(`copilot.css`).
 // 원본은 저장된 파일 버전 둘을 비교한 결과를 그리지만 여기서는 모델 연산에서 바뀔 곳을 읽는다. 그 읽기, 문서 위 삭제·삽입 덧씌움, 적용 전 문서 상태 지문은 직접 썼다.
 //
