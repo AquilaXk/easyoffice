@@ -21,6 +21,8 @@ use std::io::Write;
 const MAX_EXTRACTED_OBJECTS: usize = 250_000;
 /// Upper bound on direct container (`Dict` / `Array`) nesting depth inside a single object.
 const MAX_INLINE_DEPTH: usize = 256;
+/// Upper bound on items inside a single direct `Dict` or `Array`.
+const MAX_INLINE_ITEMS: usize = 65_536;
 /// Upper bound on page `/Parent` hops when searching for inherited `/Resources`.
 const MAX_PARENT_CHAIN: usize = 64;
 /// Upper bound on stream byte length (`i32::MAX`-safe and capped at 256 MiB).
@@ -187,7 +189,12 @@ impl<'a, F: FnMut() -> Ref> CopyContext<'a, F> {
             }
             Object::Array(arr) => {
                 let mut writer = out.array();
+                let mut count = 0usize;
                 for item in arr.raw_iter() {
+                    count += 1;
+                    if count > MAX_INLINE_ITEMS {
+                        return Err(ExtractionError::BudgetExceeded);
+                    }
                     self.write_maybe_ref(writer.push(), &item, depth + 1)?;
                 }
                 Ok(())
@@ -214,7 +221,12 @@ impl<'a, F: FnMut() -> Ref> CopyContext<'a, F> {
                 .or_else(|| dict.get_raw::<Array<'_>>(FILTER))
                 .is_none();
 
+        let mut entry_count = 0usize;
         for (key, value) in dict.entries() {
+            entry_count += 1;
+            if entry_count > MAX_INLINE_ITEMS {
+                return Err(ExtractionError::BudgetExceeded);
+            }
             let k = key.as_ref();
             if is_stream && k == LENGTH {
                 continue;
@@ -249,7 +261,12 @@ impl<'a, F: FnMut() -> Ref> CopyContext<'a, F> {
             return Err(ExtractionError::BudgetExceeded);
         }
         let mut writer = out.array();
+        let mut count = 0usize;
         for item in arr.raw_iter().skip(1) {
+            count += 1;
+            if count > MAX_INLINE_ITEMS {
+                return Err(ExtractionError::BudgetExceeded);
+            }
             self.write_maybe_ref(writer.push(), &item, depth + 1)?;
         }
         Ok(())
@@ -575,6 +592,41 @@ mod tests {
         ctx.max_objects = 1;
         let mut chunk = Chunk::new();
         let err = ctx.extract_page_xobject(&mut chunk, 0).unwrap_err();
+        assert_eq!(err, ExtractionError::BudgetExceeded);
+    }
+
+    #[test]
+    fn extract_rejects_oversized_inline_array_fail_closed() {
+        let mut pdf = Pdf::new();
+        let cat = Ref::new(1);
+        let pg_tree = Ref::new(2);
+        let pg = Ref::new(3);
+        let big_arr_ref = Ref::new(4);
+        let cs = Ref::new(5);
+        pdf.catalog(cat).pages(pg_tree);
+        pdf.pages(pg_tree).kids([pg]).count(1);
+        let mut arr = pdf.indirect(big_arr_ref).array();
+        for i in 0..=(MAX_INLINE_ITEMS as i32) {
+            arr.item(i);
+        }
+        arr.finish();
+        pdf.stream(cs, b"q Q");
+        let mut p = pdf.page(pg);
+        p.parent(pg_tree)
+            .media_box(Rect::new(0.0, 0.0, 100.0, 100.0))
+            .contents(cs);
+        p.finish();
+        let src = Arc::new(pdf.finish());
+        let parsed = ReadPdf::new(src).unwrap();
+        let mut next = Ref::new(10);
+        let err = match extract(
+            &parsed,
+            || next.bump(),
+            &[ExtractionQuery::new_object(ObjRef::new(4, 0))],
+        ) {
+            Ok(_) => panic!("oversized inline array must fail closed"),
+            Err(e) => e,
+        };
         assert_eq!(err, ExtractionError::BudgetExceeded);
     }
 }
