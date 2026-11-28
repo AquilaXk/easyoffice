@@ -11050,3 +11050,59 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Slide audio and video, named cell styles (`PD-404`)
+
+### python-pptx (MIT)
+
+Source: https://github.com/scanny/python-pptx (commit 278b47b1dedd; Copyright (c) 2013 Steve Canny). Nothing is vendored or linked. `crates/easyoffice-formats/src/pptx_media.rs` and `rich_slide_media.rs` follow its movie picture markup: `src/pptx/oxml/shapes/picture.py` lines 74-90 and 215-250 (`new_video_pic`: `p:pic` with `a:hlinkClick action="ppaction://media"`, `a:videoFile r:link`, the `p14:media r:embed` extension and the poster `a:blip`), `src/pptx/shapes/shapetree.py` lines 870-990 (`_MoviePicElementCreator`), `src/pptx/parts/slide.py` lines 191-203 (one media part with a `media` and a `video` relationship) and `src/pptx/opc/constants.py` lines 198, 262 and 320 (the relationship types). The `p:video` and `p:audio` timing nodes, the audio markup and the reader are written to ECMA-376 and ODF 1.3 (`draw:plugin`) since it has none. Only the element structure is followed; no source text is copied.
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2013 Steve Canny, https://github.com/scanny
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### openpyxl 3.1.5 (MIT)
+
+Source: https://foss.heptapod.net/openpyxl/openpyxl (sdist 3.1.5; Copyright (c) 2010 openpyxl). Nothing is vendored or linked. PD-404 follows its named style convention in `crates/easyoffice-formats/src/sheet_cell_styles.rs`, `xlsx_cell_styles.rs` and `crates/easyoffice-app/ui/sheet-cell-style-list.js`: `openpyxl/styles/named_styles.py` lines 31-70 (`NamedStyle`: a name, a `builtinId`, one style), 97-145 (`as_xf`, `as_name`), 146-190 (an `xfId` for each named style) and 191-282 (`_NamedCellStyle` and its list, which skips a repeated `xfId` or name), and `openpyxl/styles/stylesheet.py` lines 108-165 (`_merge_named_styles` and `_split_named_styles`: `cellStyles` and `cellStyleXfs` are joined by name and `xfId`, and written apart). Only the convention and the meaning of the `apply*` flags are followed; no source text is copied. The cell style list of PD-400 comes from the same library (`openpyxl/styles/builtins.py`).
+
+```
+Copyright (c) 2010 openpyxl
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
