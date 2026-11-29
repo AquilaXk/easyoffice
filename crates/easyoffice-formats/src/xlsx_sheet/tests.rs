@@ -559,3 +559,25 @@ fn hostile_giant_spill_merge_and_excess_spills_do_not_oom() {
     );
     assert!(err.is_err());
 }
+
+#[test]
+fn hostile_repeated_collapsed_columns_stay_bounded_and_deduplicated() {
+    let table = SharedStrings::from_strings(&[]);
+    let repeated_cols = "<col min=\"1\" max=\"16384\" collapsed=\"1\"/>".repeat(2_000);
+    let xml = format!("<worksheet><cols>{repeated_cols}</cols><sheetData/></worksheet>");
+    let started = std::time::Instant::now();
+    let scan = scan_worksheet(
+        &xml,
+        &table,
+        &XfStyles::default(),
+        true,
+        &mut DecodeBudget::new(),
+    )
+    .unwrap();
+    assert!(scan.styling.outline.cols.is_empty());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "repeated collapsed columns took {:?}",
+        started.elapsed()
+    );
+}

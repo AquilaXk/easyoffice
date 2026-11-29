@@ -6,9 +6,10 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt::Write;
 
 use crate::decode_budget::DecodeBudget;
-use crate::rtf_xml_helpers::{format_col_letters, parse_a1_zero_based};
+use crate::rtf_xml_helpers::parse_a1_zero_based;
 use crate::sheet_styling::sheet_view::{push_level, Outline, MAX_OUTLINE_ROWS};
 use crate::sheet_styling::xlsx_filter::FilterScan;
 use crate::sheet_styling::xlsx_layout::{add_run, parse_merge, MAX_MERGES};
@@ -138,6 +139,7 @@ struct WorksheetBuilder<'s> {
     outline_cols: u64,
     marks_rows: Vec<u32>,
     marks_cols: Vec<u32>,
+    marks_col_seen: [u64; (LAST_COL as usize >> 6) + 1],
 }
 
 impl<'s> WorksheetBuilder<'s> {
@@ -371,8 +373,16 @@ impl<'s> WorksheetBuilder<'s> {
                 span,
                 level_attr(attrs),
             );
-            if attrs_flag(attrs, "collapsed") {
-                self.marks_cols.extend(span.0..=span.1);
+            if attrs_flag(attrs, "collapsed") && self.marks_cols.len() <= LAST_COL as usize {
+                for col in span.0..=span.1 {
+                    let idx = col as usize;
+                    let word = &mut self.marks_col_seen[idx >> 6];
+                    let bit = 1u64 << (idx & 63);
+                    if (*word & bit) == 0 {
+                        *word |= bit;
+                        self.marks_cols.push(col);
+                    }
+                }
             }
         }
         if matches!(custom.as_deref(), None | Some("0" | "false")) {
@@ -730,6 +740,7 @@ pub(crate) fn scan_worksheet(
         outline_cols: 0,
         marks_rows: Vec::new(),
         marks_cols: Vec::new(),
+        marks_col_seen: [0u64; (LAST_COL as usize >> 6) + 1],
     };
     builder.styling.default_font = xf.default_font.clone();
     let mut reader = XmlReader::unbounded(sheet_xml);
@@ -807,6 +818,22 @@ fn find_quoted_end(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
+#[inline]
+fn push_col_letters(out: &mut String, col0: u32) {
+    let mut buf = [0u8; 3];
+    let mut len = 0usize;
+    let mut n = col0 + 1;
+    while n > 0 && len < buf.len() {
+        n -= 1;
+        buf[len] = b'A' + (n % 26) as u8;
+        len += 1;
+        n /= 26;
+    }
+    for &b in buf[..len].iter().rev() {
+        out.push(b as char);
+    }
+}
+
 /// Translates relative A1 cell references in a shared master formula by `(dr, dc)`.
 pub(super) fn shift_shared_formula(formula: &str, dr: i64, dc: i64) -> Option<String> {
     let bytes = formula.as_bytes();
@@ -845,11 +872,11 @@ pub(super) fn shift_shared_formula(formula: &str, dr: i64, dc: i64) -> Option<St
                 if abs_col {
                     out.push('$');
                 }
-                out.push_str(&format_col_letters(new_col as u32));
+                push_col_letters(&mut out, new_col as u32);
                 if abs_row {
                     out.push('$');
                 }
-                out.push_str(&(new_row + 1).to_string());
+                let _ = write!(out, "{}", new_row + 1);
                 i = end_idx;
                 continue;
             }

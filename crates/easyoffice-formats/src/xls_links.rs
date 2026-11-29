@@ -167,17 +167,17 @@ fn parse_url_moniker(cursor: &mut BiffCursor) -> Option<String> {
         return None;
     }
     let moniker = cursor.take(byte_len)?;
-    let url_end_with_nul = moniker
+    let url_len = moniker
         .as_chunks::<2>()
         .0
         .iter()
         .position(|&unit| unit == [0, 0])
-        .map(|idx| (idx + 1) * 2)?;
-    let tail_len = moniker.len() - url_end_with_nul;
+        .map(|idx| idx * 2)?;
+    let tail_len = moniker.len() - (url_len + 2);
     if tail_len != 0 && tail_len != URL_MONIKER_TAIL.len() {
         return None;
     }
-    decode_nul_terminated_utf16(&moniker[..url_end_with_nul])
+    decode_utf16le_swar(&moniker[..url_len]).ok()
 }
 
 /// Collects worksheet hyperlinks across BIFF8 worksheet substreams, pairing each `HLink`

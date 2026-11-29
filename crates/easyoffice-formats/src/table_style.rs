@@ -627,6 +627,15 @@ mod tests {
             (StyleElement::Header, Some(0xFF0000))
         );
         assert_eq!(styles["Red"].elements.len(), 1);
+        let rule = crate::sheet_styling::sheet_rules::xlsx_rules::parse_dxf_styles(
+            &list,
+            &ColorScheme::default(),
+        );
+        assert_eq!(
+            rule[1].bg,
+            Some(0xFF0000),
+            "a conditional format that names entry 1"
+        );
 
         let mut flood = String::from("<styleSheet><dxfs><dxf><fill><patternFill><bgColor rgb=\"FF010203\"/></patternFill></fill></dxf></dxfs><tableStyles>");
         for n in 0..(MAX_TABLE_STYLES + 500) {
@@ -640,7 +649,37 @@ mod tests {
     }
 
     #[test]
-    fn shared_dxf_memoizes_and_within_bounds_rejects_duplicates_or_bad_stripe() {
+    fn one_big_dxf_named_by_every_element_of_a_thousand_styles_is_read_once() {
+        let filler =
+            "<border><top style=\"thin\"><color rgb=\"FF000000\"/></top></border>".repeat(16_000);
+        let mut xml =
+            format!("<styleSheet><dxfs><dxf><font><b/></font>{filler}</dxf></dxfs><tableStyles>");
+        for n in 0..MAX_TABLE_STYLES {
+            let _ = write!(xml, "<tableStyle name=\"S{n}\">");
+            for e in StyleElement::ALL {
+                let _ = write!(
+                    xml,
+                    "<tableStyleElement type=\"{}\" dxfId=\"0\"/>",
+                    e.xlsx()
+                );
+            }
+            xml.push_str("</tableStyle>");
+        }
+        xml.push_str("</tableStyles></styleSheet>");
+        assert!(xml.len() > 1_000_000);
+        let started = std::time::Instant::now();
+        let styles = parse_table_styles(&xml, &dxf_bodies(&xml), &ColorScheme::default());
+        assert_eq!(styles.len(), MAX_TABLE_STYLES);
+        assert!(styles["S999"].elements.iter().all(|(_, f)| f.bold));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn within_bounds_rejects_duplicates_and_oversized_stripe() {
         let mut dup = TableStyleDef::default();
         dup.elements
             .push((StyleElement::Header, StyleFormat::default()));

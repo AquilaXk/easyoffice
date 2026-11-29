@@ -451,14 +451,13 @@ impl XlsColorPlan {
         let mut dropped = 0u32;
         for st in stylings {
             for (&(row, col), style) in &st.cells {
-                if cell_color_pair(style).is_some() {
-                    if in_biff8_grid(row, col) {
-                        if let Some(pair) = cell_color_pair(style) {
-                            distinct_looks.insert(pair);
-                        }
-                    } else {
-                        dropped = dropped.saturating_add(1);
-                    }
+                let Some(pair) = cell_color_pair(style) else {
+                    continue;
+                };
+                if in_biff8_grid(row, col) {
+                    distinct_looks.insert(pair);
+                } else {
+                    dropped = dropped.saturating_add(1);
                 }
             }
         }

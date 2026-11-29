@@ -302,7 +302,7 @@
 
     const resolveSeam = (adjRow, adjCol, ownPicker, adjPicker) => {
       let best = highestEdgeIn(regScratchMain, null, ownPicker);
-      if (adjRow !== 0) {
+      if (adjRow >= 0) {
         collectMatchingRegions(regScratchAdj, table, box, compiled, adjRow, adjCol);
         best = highestEdgeIn(regScratchAdj, best, adjPicker);
       }
@@ -310,19 +310,19 @@
     };
 
     if (row === box.r1) {
-      out.edges[0] = resolveSeam(0, 0, (bd, regs, i) => bd[row === regs[i + 2] ? EDGE_TOP : EDGE_HORIZ], null);
+      out.edges[0] = resolveSeam(-1, -1, (bd, regs, i) => bd[row === regs[i + 2] ? EDGE_TOP : EDGE_HORIZ], null);
     }
     if (col === box.c1) {
-      out.edges[2] = resolveSeam(0, 0, (bd, regs, i) => bd[col === regs[i + 4] ? EDGE_LEFT : EDGE_VERT], null);
+      out.edges[2] = resolveSeam(-1, -1, (bd, regs, i) => bd[col === regs[i + 4] ? EDGE_LEFT : EDGE_VERT], null);
     }
     out.edges[1] = resolveSeam(
-      row < box.r2 ? row + 1 : 0,
+      row < box.r2 ? row + 1 : -1,
       col,
       (bd, regs, i) => bd[row === regs[i + 3] ? EDGE_BOT : EDGE_HORIZ],
       (bd, regs, i) => bd[row + 1 === regs[i + 2] ? EDGE_TOP : EDGE_HORIZ],
     );
     out.edges[3] = resolveSeam(
-      col < box.c2 ? row : 0,
+      col < box.c2 ? row : -1,
       col + 1,
       (bd, regs, i) => bd[col === regs[i + 5] ? EDGE_RIGHT : EDGE_VERT],
       (bd, regs, i) => bd[col + 1 === regs[i + 4] ? EDGE_LEFT : EDGE_VERT],
