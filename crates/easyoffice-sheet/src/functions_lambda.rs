@@ -13,27 +13,42 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 #[inline]
-fn require_lambda(
+fn require_lambda_with_arity(
     engine: &SheetEngine,
     expr: &Expr,
+    arity: usize,
     env: &Env,
     ctx: &mut EvalContext<'_>,
     depth: usize,
 ) -> Result<Val, FormulaError> {
-    let val = engine.eval_val(expr, env, ctx, depth + 1)?;
+    let val = match expr.peeled() {
+        Expr::Name(n) => engine
+            .eval_name_for_eta(n, Some(arity), ctx, depth)
+            .unwrap_or_else(|| Val::error(FormulaError::Name)),
+        _ => engine.eval_val(expr, env, ctx, depth + 1)?,
+    };
     match val {
         Val::Lambda(_) => Ok(val),
+        Val::Grid(g) => match g.data.as_slice() {
+            [V::Error(e)] => Err(*e),
+            _ => Err(FormulaError::Value),
+        },
         _ => Err(FormulaError::Value),
     }
 }
 
 #[inline]
-fn unwrap_scalar(val: Val) -> Result<V, FormulaError> {
+fn unwrap_scalar_with_link(val: Val) -> Result<(V, u32), FormulaError> {
     match val {
-        Val::Grid(g) if g.data.len() == 1 => Ok(g.top_left()),
+        Val::Grid(g) if g.data.len() == 1 => Ok((g.top_left(), g.link_id_flat(0))),
         Val::Grid(_) => Err(FormulaError::Calc),
-        other => single(other),
+        other => Ok((single(other)?, 0)),
     }
+}
+
+#[inline]
+fn unwrap_scalar(val: Val) -> Result<V, FormulaError> {
+    unwrap_scalar_with_link(val).map(|(v, _)| v)
 }
 
 impl SheetEngine {
@@ -132,25 +147,50 @@ impl SheetEngine {
         if args.len() < 2 {
             return Err(FormulaError::Value);
         }
-        let lambda = require_lambda(self, &args[args.len() - 1], env, ctx, depth)?;
-        let mut grids = Vec::with_capacity(args.len() - 1);
-        for arg in &args[..args.len() - 1] {
+        let (array_exprs, fn_exprs) = args.split_at(args.len() - 1);
+        let lambda =
+            require_lambda_with_arity(self, &fn_exprs[0], array_exprs.len(), env, ctx, depth)?;
+        let mut grids = Vec::with_capacity(array_exprs.len());
+        for arg in array_exprs {
             grids.push(self.eval_val(arg, env, ctx, depth + 1)?.into_grid()?);
         }
         let refs: Vec<&Grid> = grids.iter().map(Arc::as_ref).collect();
         let (rows, cols) = broadcast_dims(&refs);
-        crate::array::check_cells(rows, cols)?;
+        ctx.charge_array_cells(rows, cols)?;
         let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
         let mut out = Vec::with_capacity(total);
+        let mut links: Option<Vec<u32>> = None;
+        let pick_link = |g: &Grid, r: usize, c: usize| -> u32 {
+            let rr = if g.rows == 1 { 0 } else { r };
+            let cc = if g.cols == 1 { 0 } else { c };
+            if rr < g.rows && cc < g.cols {
+                g.link_id(rr, cc)
+            } else {
+                0
+            }
+        };
 
         for r in 0..rows {
             for c in 0..cols {
                 let mut call_args = Vec::with_capacity(refs.len());
                 for g in &refs {
-                    call_args.push(Val::scalar(broadcast_at(g, r, c)));
+                    let lid = pick_link(g, r, c);
+                    call_args.push(Val::grid(Grid::scalar_with_link(
+                        broadcast_at(g, r, c),
+                        lid,
+                    )));
                 }
                 let mapped = self.apply_val(&lambda, call_args, ctx, depth + 1)?;
-                out.push(unwrap_scalar(mapped)?);
+                let (cell, lid) = unwrap_scalar_with_link(mapped)?;
+                let hb = cell.heap_bytes();
+                if hb > 0 {
+                    ctx.charge_array_extra_bytes(hb)?;
+                }
+                let idx = out.len();
+                out.push(cell);
+                if lid != 0 {
+                    links.get_or_insert_with(|| vec![0; total])[idx] = lid;
+                }
                 if (out.len() & 1023) == 0 {
                     ctx.charge_steps(1)?;
                     ctx.poll_deadline();
@@ -160,7 +200,9 @@ impl SheetEngine {
                 }
             }
         }
-        Ok(Val::grid(Grid::from_rows_checked(ctx, rows, cols, out)?))
+        Ok(Val::grid(Grid::from_rows_with_links(
+            rows, cols, out, links,
+        )))
     }
 
     /// `REDUCE([initial_value], array, lambda)`: left fold over array elements in row-major order.
@@ -179,7 +221,7 @@ impl SheetEngine {
             [_, arr, lam] => (None, arr, lam),
             _ => return Err(FormulaError::Value),
         };
-        let lambda = require_lambda(self, fn_expr, env, ctx, depth)?;
+        let lambda = require_lambda_with_arity(self, fn_expr, 2, env, ctx, depth)?;
         let grid = self.eval_val(arr_expr, env, ctx, depth + 1)?.into_grid()?;
         let (mut acc, start_idx) = match init {
             Some(expr) => (self.eval_val(expr, env, ctx, depth + 1)?, 0usize),
@@ -225,16 +267,21 @@ impl SheetEngine {
             [_, arr, lam] => (None, arr, lam),
             _ => return Err(FormulaError::Value),
         };
-        let lambda = require_lambda(self, fn_expr, env, ctx, depth)?;
+        let lambda = require_lambda_with_arity(self, fn_expr, 2, env, ctx, depth)?;
         let grid = self.eval_val(arr_expr, env, ctx, depth + 1)?.into_grid()?;
         if grid.data.is_empty() {
             return Err(FormulaError::Value);
         }
+        ctx.charge_array_cells(grid.rows, grid.cols)?;
         let mut results = Vec::with_capacity(grid.data.len());
         let (mut acc, start_idx) = match init {
             Some(expr) => (self.eval_val(expr, env, ctx, depth + 1)?, 0usize),
             None => {
                 let first = grid.data[0].clone();
+                let hb = first.heap_bytes();
+                if hb > 0 {
+                    ctx.charge_array_extra_bytes(hb)?;
+                }
                 results.push(first.clone());
                 (Val::scalar(first), 1usize)
             }
@@ -247,6 +294,10 @@ impl SheetEngine {
                 depth + 1,
             )?;
             let scalar = unwrap_scalar(acc.clone())?;
+            let hb = scalar.heap_bytes();
+            if hb > 0 {
+                ctx.charge_array_extra_bytes(hb)?;
+            }
             results.push(scalar);
             if (offset & 1023) == 1023 {
                 ctx.charge_steps(1)?;
@@ -256,9 +307,7 @@ impl SheetEngine {
                 }
             }
         }
-        Ok(Val::grid(Grid::from_rows_checked(
-            ctx, grid.rows, grid.cols, results,
-        )?))
+        Ok(Val::grid(Grid::from_rows(grid.rows, grid.cols, results)))
     }
 
     /// `BYROW(array, lambda)` / `BYCOL(array, lambda)`: maps each 1-D slice to a scalar output.
@@ -273,11 +322,18 @@ impl SheetEngine {
         if args.len() != 2 {
             return Err(FormulaError::Value);
         }
-        let lambda = require_lambda(self, &args[1], env, ctx, depth)?;
+        let lambda = require_lambda_with_arity(self, &args[1], 1, env, ctx, depth)?;
         let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
         let line_count = if by_row { grid.rows } else { grid.cols };
         let line_len = if by_row { grid.cols } else { grid.rows };
+        let (out_rows, out_cols) = if by_row {
+            (line_count, 1)
+        } else {
+            (1, line_count)
+        };
+        ctx.charge_array_cells(out_rows, out_cols)?;
         let mut out = Vec::with_capacity(line_count);
+        let mut links: Option<Vec<u32>> = None;
 
         for line_idx in 0..line_count {
             let mut slice_data = Vec::with_capacity(line_len);
@@ -297,7 +353,15 @@ impl SheetEngine {
             let (sr, sc) = if by_row { (1, line_len) } else { (line_len, 1) };
             let slice_val = Val::grid(Grid::from_rows_with_links(sr, sc, slice_data, slice_links));
             let res = self.apply_val(&lambda, vec![slice_val], ctx, depth + 1)?;
-            out.push(unwrap_scalar(res)?);
+            let (cell, lid) = unwrap_scalar_with_link(res)?;
+            let hb = cell.heap_bytes();
+            if hb > 0 {
+                ctx.charge_array_extra_bytes(hb)?;
+            }
+            out.push(cell);
+            if lid != 0 {
+                links.get_or_insert_with(|| vec![0; line_count])[line_idx] = lid;
+            }
             if (line_idx & 255) == 255 {
                 ctx.charge_steps(1)?;
                 ctx.poll_deadline();
@@ -306,14 +370,9 @@ impl SheetEngine {
                 }
             }
         }
-        let (out_rows, out_cols) = if by_row {
-            (line_count, 1)
-        } else {
-            (1, line_count)
-        };
-        Ok(Val::grid(Grid::from_rows_checked(
-            ctx, out_rows, out_cols, out,
-        )?))
+        Ok(Val::grid(Grid::from_rows_with_links(
+            out_rows, out_cols, out, links,
+        )))
     }
 
     /// `MAKEARRAY(rows, cols, lambda)`: builds a `rows x cols` grid using 1-based `(r, c)`.
@@ -327,7 +386,6 @@ impl SheetEngine {
         if args.len() != 3 {
             return Err(FormulaError::Value);
         }
-        let lambda = require_lambda(self, &args[2], env, ctx, depth)?;
         let rows_f = self.arg_number(args, 0, 1.0, env, ctx, depth)?.floor();
         let cols_f = self.arg_number(args, 1, 1.0, env, ctx, depth)?.floor();
         if rows_f < 1.0 || cols_f < 1.0 {
@@ -340,13 +398,15 @@ impl SheetEngine {
         }
         let rows = rows_f as usize;
         let cols = cols_f as usize;
-        crate::array::check_cells(rows, cols)?;
+        ctx.charge_array_cells(rows, cols)?;
+        let lambda = require_lambda_with_arity(self, &args[2], 2, env, ctx, depth)?;
         let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
         let mut out = Vec::with_capacity(total);
+        let mut links: Option<Vec<u32>> = None;
 
         for r in 1..=rows {
             for c in 1..=cols {
-                let cell = self.apply_val(
+                let res = self.apply_val(
                     &lambda,
                     vec![
                         Val::scalar(V::Number(r as f64)),
@@ -355,7 +415,16 @@ impl SheetEngine {
                     ctx,
                     depth + 1,
                 )?;
-                out.push(unwrap_scalar(cell)?);
+                let (cell, lid) = unwrap_scalar_with_link(res)?;
+                let hb = cell.heap_bytes();
+                if hb > 0 {
+                    ctx.charge_array_extra_bytes(hb)?;
+                }
+                let idx = out.len();
+                out.push(cell);
+                if lid != 0 {
+                    links.get_or_insert_with(|| vec![0; total])[idx] = lid;
+                }
                 if (out.len() & 1023) == 0 {
                     ctx.charge_steps(1)?;
                     ctx.poll_deadline();
@@ -365,6 +434,8 @@ impl SheetEngine {
                 }
             }
         }
-        Ok(Val::grid(Grid::from_rows_checked(ctx, rows, cols, out)?))
+        Ok(Val::grid(Grid::from_rows_with_links(
+            rows, cols, out, links,
+        )))
     }
 }

@@ -105,7 +105,7 @@ impl SheetEngine {
         let cols = self.extent_arg(args, 1, PackedCellCoordinate::MAX_COLS, env, ctx, depth)?;
         let start = self.arg_number(args, 2, 1.0, env, ctx, depth)?;
         let step = self.arg_number(args, 3, 1.0, env, ctx, depth)?;
-        crate::array::check_cells(rows, cols)?;
+        ctx.charge_array_cells(rows, cols)?;
         let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
         let mut data = Vec::with_capacity(total);
         for idx in 0..total {
@@ -118,7 +118,7 @@ impl SheetEngine {
                 }
             }
         }
-        Ok(Val::grid(Grid::from_rows_checked(ctx, rows, cols, data)?))
+        Ok(Val::grid(Grid::from_rows(rows, cols, data)))
     }
 
     /// `RANDARRAY([rows=1], [columns=1], [min=0], [max=1], [whole_number=FALSE])`.
@@ -143,7 +143,7 @@ impl SheetEngine {
         if whole && (min.fract() != 0.0 || max.fract() != 0.0) {
             return Err(FormulaError::Value);
         }
-        crate::array::check_cells(rows, cols)?;
+        ctx.charge_array_cells(rows, cols)?;
         let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
         let mut rng = SplitMix64::from_entropy();
         let mut data = Vec::with_capacity(total);
@@ -175,7 +175,7 @@ impl SheetEngine {
                 }
             }
         }
-        Ok(Val::grid(Grid::from_rows_checked(ctx, rows, cols, data)?))
+        Ok(Val::grid(Grid::from_rows(rows, cols, data)))
     }
 
     /// Lazy-branch `IF(condition, then_expr, [else_expr])`.

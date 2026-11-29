@@ -242,6 +242,13 @@ impl SheetEngine {
                     {
                         continue;
                     }
+                    if data.len() >= crate::array::MAX_ARRAY_CELLS {
+                        return Err(FormulaError::Spill);
+                    }
+                    let hb = cell.heap_bytes();
+                    if hb > 0 {
+                        ctx.charge_array_extra_bytes(hb)?;
+                    }
                     let idx = data.len();
                     data.push(cell.clone());
                     let lid = grid.link_id(r, c);
@@ -262,9 +269,10 @@ impl SheetEngine {
         } else {
             (1, data.len())
         };
-        Ok(Val::grid(Grid::from_rows_with_links_checked(
-            ctx, rows, cols, data, links,
-        )?))
+        ctx.charge_array_cells(rows, cols)?;
+        Ok(Val::grid(Grid::from_rows_with_links(
+            rows, cols, data, links,
+        )))
     }
 
     /// `VSTACK(array1, ...)` and `HSTACK(array1, ...)`: stacks grids or function/label vectors
@@ -313,6 +321,9 @@ impl SheetEngine {
         let mut cols = 0usize;
         for v in vals {
             let g = v.into_grid()?;
+            if let [V::Error(e)] = g.data.as_slice() {
+                return Err(*e);
+            }
             if vertical {
                 rows = rows.checked_add(g.rows).ok_or(FormulaError::Spill)?;
                 cols = cols.max(g.cols);
@@ -322,7 +333,7 @@ impl SheetEngine {
             }
             inputs.push(g);
         }
-        crate::array::check_cells(rows, cols)?;
+        ctx.charge_array_cells(rows, cols)?;
         let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
         let mut data = Vec::with_capacity(total);
         let mut links: Option<Vec<u32>> = None;
@@ -337,6 +348,10 @@ impl SheetEngine {
                         } else {
                             (V::Error(FormulaError::Na), 0)
                         };
+                        let hb = cell.heap_bytes();
+                        if hb > 0 {
+                            ctx.charge_array_extra_bytes(hb)?;
+                        }
                         data.push(cell);
                         if lid != 0 {
                             links.get_or_insert_with(|| vec![0; total])[out_idx] = lid;
@@ -362,6 +377,10 @@ impl SheetEngine {
                         } else {
                             (V::Error(FormulaError::Na), 0)
                         };
+                        let hb = cell.heap_bytes();
+                        if hb > 0 {
+                            ctx.charge_array_extra_bytes(hb)?;
+                        }
                         data.push(cell);
                         if lid != 0 {
                             links.get_or_insert_with(|| vec![0; total])[out_idx] = lid;

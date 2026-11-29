@@ -199,6 +199,20 @@ impl Hash for LineView<'_> {
 }
 
 impl SheetEngine {
+    fn eval_grid_or_error(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        ctx: &mut EvalContext<'_>,
+        depth: usize,
+    ) -> Result<std::sync::Arc<Grid>, FormulaError> {
+        let grid = self.eval_val(expr, env, ctx, depth + 1)?.into_grid()?;
+        match grid.data.as_slice() {
+            [V::Error(e)] => Err(*e),
+            _ => Ok(grid),
+        }
+    }
+
     pub(crate) fn arg_single(
         &self,
         args: &[Expr],
@@ -255,7 +269,7 @@ impl SheetEngine {
         if args.is_empty() || args.len() > 4 {
             return Err(FormulaError::Value);
         }
-        let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
+        let grid = self.eval_grid_or_error(&args[0], env, ctx, depth)?;
         let sort_index = self.arg_number(args, 1, 1.0, env, ctx, depth)?.trunc() as i64;
         let sort_order = self.arg_number(args, 2, 1.0, env, ctx, depth)?.trunc() as i64;
         if !matches!(sort_order, -1 | 1) {
@@ -301,13 +315,13 @@ impl SheetEngine {
         if args.len() < 2 {
             return Err(FormulaError::Value);
         }
-        let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
+        let grid = self.eval_grid_or_error(&args[0], env, ctx, depth)?;
         let rest = &args[1..];
         let mut key_specs = Vec::with_capacity(rest.len().div_ceil(2));
         let mut i = 0usize;
         let mut horizontal: Option<bool> = None;
         while i < rest.len() {
-            let key_grid = self.eval_val(&rest[i], env, ctx, depth + 1)?.into_grid()?;
+            let key_grid = self.eval_grid_or_error(&rest[i], env, ctx, depth)?;
             let order_val = if i + 1 < rest.len() {
                 self.arg_number(rest, i + 1, 1.0, env, ctx, depth)?.trunc() as i64
             } else {
@@ -363,7 +377,7 @@ impl SheetEngine {
         if args.is_empty() || args.len() > 3 {
             return Err(FormulaError::Value);
         }
-        let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
+        let grid = self.eval_grid_or_error(&args[0], env, ctx, depth)?;
         let by_col = self.arg_bool(args, 1, env, ctx, depth)?;
         let exactly_once = self.arg_bool(args, 2, env, ctx, depth)?;
         let count = if by_col { grid.cols } else { grid.rows };
@@ -404,8 +418,11 @@ impl SheetEngine {
         if args.len() < 2 || args.len() > 3 {
             return Err(FormulaError::Value);
         }
-        let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
+        let grid = self.eval_grid_or_error(&args[0], env, ctx, depth)?;
         let inc = self.eval_val(&args[1], env, ctx, depth + 1)?.into_grid()?;
+        if let [V::Error(e)] = inc.data.as_slice() {
+            return Err(*e);
+        }
 
         let (by_col, count) = if inc.cols == 1 && inc.rows == grid.rows {
             (false, grid.rows)

@@ -270,3 +270,56 @@ fn bahttext_at_1e15_and_above_fails_closed() {
         EvaluatedCellValue::Error(FormulaError::Value)
     );
 }
+
+#[test]
+fn spill_functions_propagate_scalar_errors_before_shape_checks() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=FILTER(A1:XFD1048576,A1:A1048576>0)"),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+    assert_eq!(
+        eng.evaluate_formula_str("=FILTER({1,2;3,4},1/0)"),
+        EvaluatedCellValue::Error(FormulaError::DivByZero)
+    );
+    assert_eq!(
+        eng.evaluate_formula_str("=SORT(A1:XFD1048576,5)"),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+    assert_eq!(
+        eng.evaluate_formula_str("=SORTBY(A1:XFD1048576,A1:A5)"),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+}
+
+#[test]
+fn map_and_scan_enforcing_incremental_heap_byte_budget_fail_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=ROWS(MAP(SEQUENCE(100,100),LAMBDA(x,REPT(\"A\",32767))))"),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+    assert_eq!(
+        eng.evaluate_formula_str("=ROWS(SCAN(REPT(\"A\",32767),SEQUENCE(5000),LAMBDA(a,v,a)))"),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+}
+
+#[test]
+fn vstack_enforcing_incremental_heap_byte_budget_fails_closed() {
+    let eng = SheetEngine::new("L");
+    let formula = "=LET(s,REPT(\"A\",32767),x_1,VSTACK(s,s),x_2,VSTACK(x_1,x_1),x_3,VSTACK(x_2,x_2),x_4,VSTACK(x_3,x_3),x_5,VSTACK(x_4,x_4),x_6,VSTACK(x_5,x_5),x_7,VSTACK(x_6,x_6),x_8,VSTACK(x_7,x_7),x_9,VSTACK(x_8,x_8),x_10,VSTACK(x_9,x_9),x_11,VSTACK(x_10,x_10),x_12,VSTACK(x_11,x_11),x_13,VSTACK(x_12,x_12),ROWS(VSTACK(x_13,x_13)))";
+    assert_eq!(
+        eng.evaluate_formula_str(formula),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+}
+
+#[test]
+fn makearray_small_dim_large_string_budget_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=ROWS(MAKEARRAY(1000,100,LAMBDA(r,c,REPT(\"A\",32767))))"),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+}
