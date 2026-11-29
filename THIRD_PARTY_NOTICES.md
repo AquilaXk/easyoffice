@@ -11877,6 +11877,24 @@ Source: https://github.com/VolodymyrBaydalka/docxjs (`src/html-renderer.ts` line
 
 Source: https://github.com/dolanmiu/docx (`src/file/textbox/textbox.ts`, `src/file/textbox/shape/shape.ts`; commit d15c565e). `crates/easyoffice-formats/src/rich_word_blocks.rs` writes the outline and the text flow of a text box on the shape and text box elements it already writes (`strokecolor`, `strokeweight`, `v:stroke dashstyle`, `layout-flow`, ECMA-376 Part 4 14.1.2). `rich_read_ooxml/word_blocks.rs` reads the same and the DrawingML `a:ln`, `a:prstDash` and `bodyPr vert`. No code is copied.
 
+## Slide window: equation, WordArt, motion path and trigger, outline view, rehearsal, handouts (`PD-407`)
+
+### ECMA-376 preset text warp definitions (Ecma International)
+
+Source: ECMA-376, 5th edition (December 2016), Part 1, `OfficeOpenXML-DrawingMLGeometries.zip`, `presetTextWarpDefinitions.xml` (51,599 bytes, the 40 `ST_TextShapeType` presets from `textPlain` to `textCascadeDown`; Copyright (c) Ecma International). The standard is published at https://ecma-international.org/publications-and-standards/standards/ecma-376/ and its text may be copied and used to implement it under the Ecma copyright license that goes with it. `crates/easyoffice-app/ui/slide-textwarp-data.js` holds the adjust values (`avLst`), guides (`gdLst`) and path lists (`pathLst`) of those 40 presets as one table, converted from XML to JSON without changing a formula, a name or an order (the converter is not kept; the table is checked against the preset names by `scripts/test-webui-slide-parity-pd407.mjs`). `crates/easyoffice-app/ui/slide-textwarp.js` evaluates the guides with the operators of ECMA-376 20.1.9.11 (`*/`, `+-`, `+/`, `?:`, `abs`, `at2`, `cat2`, `cos`, `max`, `min`, `mod`, `pin`, `sat2`, `sin`, `sqrt`, `tan`, `val`) and the built-in guides (`wd2`, `hd2`, `cd2`, ...), turns the path commands (`moveTo`, `lnTo`, `cubicBezTo`, `quadBezTo`, `arcTo`, `close`) into SVG paths (an `arcTo` is the visual-angle arc of 20.1.9.2 written as an SVG arc), and sets the text of each line along the curve between the first and the last path (the preset boundaries). How several lines are set between the boundaries is this editor's own rule, not the specification's.
+
+### PptxGenJS (MIT, further use)
+
+Source: https://github.com/gitbrent/PptxGenJS (`src/gen-xml.ts`; Copyright (c) 2015-present Brent Ely; commit 3c9ec1b687c1; license text under "PptxGenJS (MIT)" above). Nothing is vendored or linked. `crates/easyoffice-formats/src/pptx_ext_write/text_fx.rs` and `crates/easyoffice-app/ui/slide-wordart.js` follow its text run properties: `a:ln` for the text outline with `w` in EMU, `a:effectLst` with `a:outerShdw`, and the order of the children of `a:rPr` (`a:ln`, the fill, `a:effectLst`, then the typefaces). It has no `a:glow`, `a:reflection`, `a:prstTxWarp`, motion path or trigger writer, so those are written to ECMA-376 20.1.2.2, 20.1.8 and 19.5 instead.
+
+### Equation: MS-ODRAWXML `a14:m`, ECMA-376 22.1 OMML (no code)
+
+`crates/easyoffice-formats/src/pptx_rich_read/math.rs` and `pptx_ext_write/text_fx.rs` read and write the `mc:AlternateContent` whose `mc:Choice Requires="a14"` holds a `p:sp` with `a14:m` (Open Specifications MS-ODRAWXML 2.3) and whose `mc:Fallback` holds the picture a reader without equations shows. The OMML itself passes the word processor's reader (`checked_omml`, PD-401, PD-405), and the equation field is the MathLive library of PD-405 above. Nothing is copied.
+
+### reveal.js (MIT, further use)
+
+No new code. The rehearsal (`slide-rehearse.js`) sets the wait of a slide (`advanceAfterMs`), which the show's timer already plays by the rule of reveal.js `cueAutoSlide` (PD-398, license text above).
+
 ## Slide audio and video, named cell styles (`PD-404`)
 
 ### python-pptx (MIT)
