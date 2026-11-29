@@ -12339,6 +12339,42 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Word processor window: equation field, text box format, columns, drop cap, cross references (`PD-405`)
+
+### MathLive 0.111.4 (MIT)
+
+Source: https://github.com/arnog/mathlive (npm package `mathlive` 0.111.4, integrity `sha512-1E5EOQnUHWn+KfEXaDTmuyxRWZrZw4WlQFyZLzJmjKEPdaX4WAnFqVfZb36mhulykcIl7/W7gKkTmutP2/9wjQ==`; Copyright (c) 2017 - present Arno Gourdol). Vendored unmodified as `crates/easyoffice-app/ui/vendor/mathlive/mathlive.min.js` (847,547 bytes, SHA-256 `9967efce1bf98421748a8f3541739d700bf1c0beb6eb7f4c0765bd512ba65388`, pinned in `PROVENANCE.json` and checked by `scripts/verify-ui-vendor.mjs`) with its license text next to it. The page loads it when the equation dialog first opens (`ui/doc-math-edit.js`) and uses the `MathfieldElement` input field and `convertLatexToMathMl`. Fonts and sounds of the package are not shipped (`fontsDirectory` and `soundsDirectory` are `null`), the virtual keyboard and the field's own menu are off. The conversion from its MathML to OMML and from OMML to LaTeX (`ui/doc-math-convert.js`) is written for this project and runs the element map of `ui/doc-word-math.js` backwards; no MathLive code is copied into it.
+
+```
+Copyright (c) 2017 - present Arno Gourdol. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### docx-preview columns and drop cap (Apache-2.0, license text above)
+
+Source: https://github.com/VolodymyrBaydalka/docxjs (`src/html-renderer.ts` lines 313-319, the section's `column-count`, `column-gap` and `column-rule`; `src/document-parser.ts` `parseFrame` lines 582-587, `dropCap="drop"` as `float: left`; commit 28682e30). The renderer has no rule for the widths of unequal columns, for the font of a drop cap or for its distance from the text: the distance (`w:framePr w:hSpace`, twips) follows ECMA-376 17.3.1.11 and the font is the font of the letter's own run. No code is copied.
+
+### docx (MIT, license text above)
+
+Source: https://github.com/dolanmiu/docx (`src/file/textbox/textbox.ts`, `src/file/textbox/shape/shape.ts`; commit d15c565e). `crates/easyoffice-formats/src/rich_word_blocks.rs` writes the outline and the text flow of a text box on the shape and text box elements it already writes (`strokecolor`, `strokeweight`, `v:stroke dashstyle`, `layout-flow`, ECMA-376 Part 4 14.1.2). `rich_read_ooxml/word_blocks.rs` reads the same and the DrawingML `a:ln`, `a:prstDash` and `bodyPr vert`. No code is copied.
+
 ## Slide audio and video, named cell styles (`PD-404`)
 
 ### python-pptx (MIT)
@@ -12394,3 +12430,4 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
