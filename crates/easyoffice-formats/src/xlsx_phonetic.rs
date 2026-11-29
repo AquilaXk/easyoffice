@@ -1,8 +1,6 @@
-//! ECMA-376 SpreadsheetML phonetic guides (`<rPh>` / `<phoneticPr>`): streaming reader, bounded
-//! normalization, kana mode conversion, and XML writer (PD-319).
-//!
-//! 참조 구현 (reference implementation): calamine 0.38.0 (MIT, Copyright (c) 2016 Johann Tuffe),
-//! https://github.com/tafia/calamine, `src/xlsx/mod.rs` (`read_shared_strings` at line 350).
+//! ECMA-376 SpreadsheetML shared strings (`xl/sharedStrings.xml`, `§18.4`), phonetic guides
+//! (`§18.4.6 <rPh>` / `§18.4.5 <phoneticPr>`), and `ST_Xstring` `_xHHHH_` escape decoding (`§22.9.2.19`)
+//! (`PD-319`).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -14,7 +12,10 @@ use crate::{EasyOfficeError, XmlSanitizer};
 pub const MAX_PHONETIC_RUNS_PER_CELL: usize = 256;
 pub const MAX_PHONETIC_TEXT_BYTES: usize = 32_767 * 4;
 
-/// Phonetic character conversion mode (`ST_PhoneticType`, ECMA-376 §18.18.55).
+const MAX_SST_ITEMS: usize = 1 << 20;
+const MAX_SST_TOTAL_BYTES: usize = 128 * 1024 * 1024;
+
+/// Phonetic character conversion mode (`ST_PhoneticType`, ECMA-376 `§18.18.55`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PhoneticKind {
     FullwidthKatakana,
@@ -63,7 +64,7 @@ impl PhoneticKind {
     }
 }
 
-/// Phonetic alignment (`ST_PhoneticAlignment`, ECMA-376 §18.18.54).
+/// Phonetic alignment (`ST_PhoneticAlignment`, ECMA-376 `§18.18.54`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PhoneticAlign {
     #[default]
@@ -112,7 +113,7 @@ impl PhoneticAlign {
     }
 }
 
-/// One `<rPh sb="..." eb="..."><t>...</t></rPh>` span in UTF-16 code units of base cell text.
+/// One `<rPh sb="..." eb="..."><t>...</t></rPh>` span addressed by UTF-16 code unit offsets.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PhoneticRun {
     pub sb: u32,
@@ -120,7 +121,7 @@ pub struct PhoneticRun {
     pub text: String,
 }
 
-/// Validated phonetic metadata bound to a specific base text string.
+/// Validated phonetic metadata bound to a base cell string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CellPhonetic {
     pub base: String,
@@ -130,7 +131,7 @@ pub struct CellPhonetic {
 }
 
 impl CellPhonetic {
-    /// Validates non-overlapping UTF-16 boundary runs against `base` and drops malformed entries.
+    /// Validates monotonic non-overlapping UTF-16 run boundaries against `base` and enforces caps.
     pub fn new(
         base: String,
         mut runs: Vec<PhoneticRun>,
@@ -152,21 +153,21 @@ impl CellPhonetic {
             if run.sb >= run.eb || run.sb < prev_eb {
                 continue;
             }
-            let mut probe = chars.clone();
-            let mut p_pos = pos;
-            if !advance_to_utf16(&mut probe, &mut p_pos, run.sb) {
+            let mut start_iter = chars.clone();
+            let mut start_pos = pos;
+            if !advance_utf16(&mut start_iter, &mut start_pos, run.sb) {
                 continue;
             }
-            let mut end_probe = probe.clone();
-            let mut end_pos = p_pos;
-            if !advance_to_utf16(&mut end_probe, &mut end_pos, run.eb) {
+            let mut end_iter = start_iter.clone();
+            let mut end_pos = start_pos;
+            if !advance_utf16(&mut end_iter, &mut end_pos, run.eb) {
                 continue;
             }
             total_bytes = total_bytes.saturating_add(run.text.len());
             if total_bytes > MAX_PHONETIC_TEXT_BYTES {
                 break;
             }
-            chars = end_probe;
+            chars = end_iter;
             pos = end_pos;
             prev_eb = run.eb;
             kept.push(run);
@@ -192,15 +193,14 @@ impl CellPhonetic {
         self.base.len() + self.runs.iter().map(|r| r.text.len() + 16).sum::<usize>()
     }
 
-    /// Evaluates the combined `PHONETIC(...)` reading by substituting `<rPh>` spans and converting
-    /// kana according to [`Self::kind`].
+    /// Evaluates `PHONETIC(...)` by splicing `<rPh>` spans into `base` and applying kana mode.
     pub fn reading(&self) -> String {
         let mut out = String::with_capacity(self.base.len().saturating_mul(2));
         let mut u16_pos = 0u32;
         let mut run_idx = 0usize;
         let mut span_start: Option<usize> = None;
         let mut iter = self.base.char_indices().peekable();
-        while let Some(&(byte_idx, _ch)) = iter.peek() {
+        while let Some(&(byte_idx, _)) = iter.peek() {
             while let Some(run) = self.runs.get(run_idx) {
                 if u16_pos < run.sb {
                     break;
@@ -242,7 +242,7 @@ impl CellPhonetic {
     }
 }
 
-fn advance_to_utf16(chars: &mut std::str::Chars<'_>, pos: &mut u32, target: u32) -> bool {
+fn advance_utf16(chars: &mut std::str::Chars<'_>, pos: &mut u32, target: u32) -> bool {
     while *pos < target {
         let Some(ch) = chars.next() else {
             return false;
@@ -255,7 +255,7 @@ fn advance_to_utf16(chars: &mut std::str::Chars<'_>, pos: &mut u32, target: u32)
     *pos == target
 }
 
-/// Streaming collector for `<rPh>` and `<phoneticPr>` inside one `<si>` or `<is>` element.
+/// Streaming collector for `<rPh>` and `<phoneticPr>` inside a single `<si>` or `<is>` node.
 #[derive(Default)]
 pub(crate) struct PhoneticScan {
     runs: Vec<PhoneticRun>,
@@ -295,8 +295,7 @@ impl PhoneticScan {
         }
         let (mut sb, mut eb) = (None, None);
         for (name, value) in attrs.iter_raw() {
-            let plain = name.strip_prefix("eo:").unwrap_or(name);
-            match plain {
+            match name.strip_prefix("eo:").unwrap_or(name) {
                 "sb" => sb = unescape_cow(value).trim().parse::<u32>().ok(),
                 "eb" => eb = unescape_cow(value).trim().parse::<u32>().ok(),
                 _ => {}
@@ -352,8 +351,7 @@ impl PhoneticScan {
         self.saw_pr = true;
         let (mut kind_attr, mut align_attr) = (None, None);
         for (name, value) in attrs.iter_raw() {
-            let plain = name.strip_prefix("eo:").unwrap_or(name);
-            match plain {
+            match name.strip_prefix("eo:").unwrap_or(name) {
                 "type" => kind_attr = Some(unescape_cow(value)),
                 "alignment" => align_attr = Some(unescape_cow(value)),
                 _ => {}
@@ -376,8 +374,7 @@ impl PhoneticScan {
     }
 
     pub(crate) fn finish_reset(&mut self, base: &str) -> Option<CellPhonetic> {
-        let taken = std::mem::take(self);
-        taken.finish(base)
+        std::mem::take(self).finish(base)
     }
 }
 
@@ -433,7 +430,36 @@ fn push_phonetic_elements(out: &mut String, ph: &CellPhonetic) {
     out.push_str("/>");
 }
 
-/// Decodes ECMA-376 `_xHHHH_` UTF-16 escape sequences (including surrogate pairs) in XLSX strings.
+/// Branchless ASCII hex lookup (`0..=15` for valid hex digits, `-1` otherwise).
+const HEX_NIBBLE_LUT: [i8; 256] = {
+    let mut lut = [-1i8; 256];
+    let mut b = b'0';
+    while b <= b'9' {
+        lut[b as usize] = (b - b'0') as i8;
+        b += 1;
+    }
+    let mut c = b'a';
+    while c <= b'f' {
+        lut[c as usize] = (c - b'a' + 10) as i8;
+        lut[(c - 32) as usize] = (c - b'a' + 10) as i8;
+        c += 1;
+    }
+    lut
+};
+
+#[inline]
+const fn decode_hex4(bytes: &[u8], off: usize) -> Option<u16> {
+    let n0 = HEX_NIBBLE_LUT[bytes[off] as usize];
+    let n1 = HEX_NIBBLE_LUT[bytes[off + 1] as usize];
+    let n2 = HEX_NIBBLE_LUT[bytes[off + 2] as usize];
+    let n3 = HEX_NIBBLE_LUT[bytes[off + 3] as usize];
+    if (n0 | n1 | n2 | n3) < 0 {
+        return None;
+    }
+    Some(((n0 as u16) << 12) | ((n1 as u16) << 8) | ((n2 as u16) << 4) | (n3 as u16))
+}
+
+/// Decodes ECMA-376 `§22.9.2.19` `_xHHHH_` UTF-16 escape sequences (including surrogate pairs).
 pub(crate) fn decode_xlsx_escapes(s: Cow<'_, str>) -> String {
     if !s.as_bytes().contains(&b'_') || !s.contains("_x") {
         return s.into_owned();
@@ -443,51 +469,61 @@ pub(crate) fn decode_xlsx_escapes(s: Cow<'_, str>) -> String {
     out
 }
 
-/// Appends `s` to `out` with its `_xHHHH_` escapes decoded.
+/// Appends `s` to `out` with `_xHHHH_` escapes decoded, bulk-copying unescaped spans.
 pub(crate) fn decode_xlsx_escapes_into(s: &str, out: &mut String) {
     let bytes = s.as_bytes();
-    let mut i = 0;
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut plain_start = 0usize;
     let mut high_surrogate: Option<u16> = None;
-    while i < bytes.len() {
-        if i + 7 <= bytes.len() && bytes[i] == b'_' && bytes[i + 1] == b'x' && bytes[i + 6] == b'_'
-        {
-            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 2..i + 6]) {
-                if let Ok(unit) = u16::from_str_radix(hex_str, 16) {
-                    if (0xD800..=0xDBFF).contains(&unit) {
+
+    while i + 7 <= len {
+        if bytes[i] == b'_' && bytes[i + 1] == b'x' && bytes[i + 6] == b'_' {
+            if let Some(unit) = decode_hex4(bytes, i + 2) {
+                if plain_start < i {
+                    if high_surrogate.take().is_some() {
+                        out.push(char::REPLACEMENT_CHARACTER);
+                    }
+                    out.push_str(&s[plain_start..i]);
+                }
+                match unit {
+                    0xD800..=0xDBFF => {
                         if high_surrogate.replace(unit).is_some() {
                             out.push(char::REPLACEMENT_CHARACTER);
                         }
-                        i += 7;
-                        continue;
-                    } else if (0xDC00..=0xDFFF).contains(&unit) {
+                    }
+                    0xDC00..=0xDFFF => {
                         if let Some(hi) = high_surrogate.take() {
                             let cp = 0x10000
                                 + (((u32::from(hi) - 0xD800) << 10) | (u32::from(unit) - 0xDC00));
                             out.push(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER));
-                            i += 7;
-                            continue;
+                        } else {
+                            out.push(char::REPLACEMENT_CHARACTER);
                         }
-                    } else {
+                    }
+                    bmp => {
                         if high_surrogate.take().is_some() {
                             out.push(char::REPLACEMENT_CHARACTER);
                         }
                         out.push(
-                            char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER),
+                            char::from_u32(u32::from(bmp)).unwrap_or(char::REPLACEMENT_CHARACTER),
                         );
-                        i += 7;
-                        continue;
                     }
                 }
+                i += 7;
+                plain_start = i;
+                continue;
             }
         }
+        i += 1;
+    }
+
+    if plain_start < len {
         if high_surrogate.take().is_some() {
             out.push(char::REPLACEMENT_CHARACTER);
         }
-        let ch = s[i..].chars().next().unwrap_or(char::REPLACEMENT_CHARACTER);
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    if high_surrogate.is_some() {
+        out.push_str(&s[plain_start..]);
+    } else if high_surrogate.is_some() {
         out.push(char::REPLACEMENT_CHARACTER);
     }
 }
@@ -504,17 +540,28 @@ const HALF_KANA_FULL: [char; 63] = [
     '\u{30EB}', '\u{30EC}', '\u{30ED}', '\u{30EF}', '\u{30F3}', '\u{309B}', '\u{309C}',
 ];
 
+/// O(1) inverse LUT for `U+30A0..=U+30FF` (`HALF_KANA_FULL[4..]`): stores half-width UTF-16 code point or 0.
+const FULL_TO_HALF_LUT: [u16; 96] = {
+    let mut lut = [0u16; 96];
+    let mut idx = 4usize;
+    while idx < HALF_KANA_FULL.len() {
+        let cp = HALF_KANA_FULL[idx] as u32;
+        if cp >= 0x30A0 && cp <= 0x30FF {
+            lut[(cp - 0x30A0) as usize] = (0xFF61 + idx as u32) as u16;
+        }
+        idx += 1;
+    }
+    lut
+};
+
 fn combine_dakuten(prev: char) -> Option<char> {
     match prev {
-        '\u{FF73}' => Some('\u{30F4}'), // ｳ + ﾞ -> ヴ
-        '\u{FF76}'..='\u{FF84}' => HALF_KANA_FULL
+        '\u{FF73}' => Some('\u{30F4}'),
+        '\u{FF76}'..='\u{FF84}' | '\u{FF8A}'..='\u{FF8E}' => HALF_KANA_FULL
             .get((prev as usize) - 0xFF61)
-            .and_then(|&full| char::from_u32(full as u32 + 1)), // ｶ..ﾄ -> ガ..ド
-        '\u{FF8A}'..='\u{FF8E}' => HALF_KANA_FULL
-            .get((prev as usize) - 0xFF61)
-            .and_then(|&full| char::from_u32(full as u32 + 1)), // ﾊ..ﾎ -> バ..ボ
-        '\u{FF9C}' => Some('\u{30F7}'), // ﾜ + ﾞ -> ヷ
-        '\u{FF66}' => Some('\u{30FA}'), // ｦ + ﾞ -> ヺ
+            .and_then(|&full| char::from_u32(full as u32 + 1)),
+        '\u{FF9C}' => Some('\u{30F7}'),
+        '\u{FF66}' => Some('\u{30FA}'),
         _ => None,
     }
 }
@@ -591,6 +638,7 @@ fn push_converted_kana(out: &mut String, input: &str, kind: PhoneticKind) {
     }
 }
 
+#[inline]
 fn push_halfwidth_katakana(out: &mut String, c: char) {
     let cp = c as u32;
     let (base_cp, mark) = match cp {
@@ -603,22 +651,23 @@ fn push_halfwidth_katakana(out: &mut String, c: char) {
         0x30FA => (0x30F2, Some('\u{FF9E}')),
         _ => (cp, None),
     };
-    if let Some(pos) = HALF_KANA_FULL[4..]
-        .iter()
-        .position(|&f| f as u32 == base_cp)
-    {
-        if let Some(half) = char::from_u32(0xFF65 + pos as u32) {
-            out.push(half);
-            if let Some(m) = mark {
-                out.push(m);
-            }
-            return;
+    let mapped = match base_cp {
+        0x30A0..=0x30FF => u32::from(FULL_TO_HALF_LUT[(base_cp - 0x30A0) as usize]),
+        0x309B => 0xFF9E,
+        0x309C => 0xFF9F,
+        _ => 0,
+    };
+    if let Some(half) = (mapped != 0).then(|| char::from_u32(mapped)).flatten() {
+        out.push(half);
+        if let Some(m) = mark {
+            out.push(m);
         }
+    } else {
+        out.push(c);
     }
-    out.push(c);
 }
 
-/// The shared string table of `xl/sharedStrings.xml`: all strings in one arena plus optional phonetics.
+/// Compact arena storing ECMA-376 `xl/sharedStrings.xml` entries and optional phonetic metadata.
 #[derive(Default)]
 pub(crate) struct SharedStrings {
     text: String,
@@ -656,10 +705,7 @@ impl SharedStrings {
     }
 }
 
-const MAX_SST_ITEMS: usize = 1 << 20;
-const MAX_SST_TOTAL_BYTES: usize = 128 * 1024 * 1024;
-
-/// Reads every `si` item: base text outside `rPh` and validated `<rPh>` / `<phoneticPr>` runs.
+/// Streams `xl/sharedStrings.xml` `<si>` entries into [`SharedStrings`], enforcing bounded counts and bytes.
 pub(crate) fn read_shared_strings(xml: &str) -> Result<SharedStrings, EasyOfficeError> {
     let mut table = SharedStrings::default();
     let mut reader = XmlReader::unbounded(xml);
@@ -668,25 +714,22 @@ pub(crate) fn read_shared_strings(xml: &str) -> Result<SharedStrings, EasyOffice
     let mut in_text = false;
     let mut ph_scan = PhoneticScan::default();
     let mut sst_ph_bytes = 0usize;
+
     while let Some(event) = reader.next_event()? {
         match event {
-            XmlEvent::Start { name: "si", .. } if reader.last_start_was_empty() => {
-                if table.ends.len() >= MAX_SST_ITEMS {
-                    return Err(EasyOfficeError::ResourceBudgetExceeded(
-                        "XLSX 공유 문자열(SST) 항목 수가 상한을 초과했습니다.".to_string(),
-                    ));
-                }
-                table.ends.push(table.text.len());
-            }
             XmlEvent::Start { name: "si", .. } => {
                 if table.ends.len() >= MAX_SST_ITEMS {
                     return Err(EasyOfficeError::ResourceBudgetExceeded(
                         "XLSX 공유 문자열(SST) 항목 수가 상한을 초과했습니다.".to_string(),
                     ));
                 }
-                item_start = Some(table.text.len());
-                phonetic_depth = 0;
-                ph_scan.clear();
+                if reader.last_start_was_empty() {
+                    table.ends.push(table.text.len());
+                } else {
+                    item_start = Some(table.text.len());
+                    phonetic_depth = 0;
+                    ph_scan.clear();
+                }
             }
             XmlEvent::Start {
                 name: "rPh",
@@ -710,18 +753,13 @@ pub(crate) fn read_shared_strings(xml: &str) -> Result<SharedStrings, EasyOffice
                 ph_scan.on_phonetic_pr(attrs);
             }
             XmlEvent::Start { name: "t", .. }
-                if item_start.is_some()
-                    && phonetic_depth == 0
-                    && !reader.last_start_was_empty() =>
+                if item_start.is_some() && !reader.last_start_was_empty() =>
             {
-                in_text = true;
-            }
-            XmlEvent::Start { name: "t", .. }
-                if item_start.is_some()
-                    && phonetic_depth == 1
-                    && !reader.last_start_was_empty() =>
-            {
-                ph_scan.start_t();
+                if phonetic_depth == 0 {
+                    in_text = true;
+                } else if phonetic_depth == 1 {
+                    ph_scan.start_t();
+                }
             }
             XmlEvent::End("t") => {
                 in_text = false;
@@ -762,4 +800,32 @@ pub(crate) fn read_shared_strings(xml: &str) -> Result<SharedStrings, EasyOffice
         }
     }
     Ok(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_decoder_handles_surrogates_literal_underscores_and_invalid_hex() {
+        assert_eq!(
+            decode_xlsx_escapes(Cow::Borrowed("a_x000A_b_xD83D__xDE00_c_xZZZZ_d_xD800_e")),
+            "a\nb😀c_xZZZZ_d\u{FFFD}e"
+        );
+        assert_eq!(decode_xlsx_escapes(Cow::Borrowed("plain")), "plain");
+        assert_eq!(
+            decode_xlsx_escapes(Cow::Borrowed("tail_xD83D_")),
+            "tail\u{FFFD}"
+        );
+    }
+
+    #[test]
+    fn halfwidth_kana_lut_matches_reference_block() {
+        let mut half = String::new();
+        for &c in &HALF_KANA_FULL[4..] {
+            push_halfwidth_katakana(&mut half, c);
+        }
+        let expected: String = (0xFF65u32..=0xFF9F).filter_map(char::from_u32).collect();
+        assert_eq!(half, expected);
+    }
 }

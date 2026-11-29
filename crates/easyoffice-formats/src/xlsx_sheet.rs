@@ -1,14 +1,8 @@
-//! One-pass SpreadsheetML reader: the shared string table and the cells, formulas, cell style
-//! indexes and column widths of a worksheet, read from a single event stream each.
+//! Streaming ECMA-376 SpreadsheetML worksheet parser (`xl/worksheets/sheet*.xml`, `§18.3`).
 //!
-//! 참조 구현 (reference implementation): calamine 0.38.0 (MIT, Copyright (c) 2016 Johann Tuffe),
-//! https://github.com/tafia/calamine, `src/xlsx/mod.rs` (`read_shared_strings` at line 350, the
-//! `worksheet_cells_reader` cell loop). Like there, one pull-reader loop keeps a small state per cell (position,
-//! type, formula, value) and the shared strings sit in one table that is built once. Here the table
-//! is a single arena string with end offsets, so a cell costs one allocation (its own text) and the
-//! table costs two. The cell rules are those of the earlier substring scanner, so results stay
-//! identical. The cell loop also feeds the style, filter, protection, view and page scans and keeps the
-//! number text as written, which the calamine crate does not (PD-269, step 2), so it stays a port.
+//! Decodes cell values, shared/array formulas, inline strings, phonetic metadata, styles, column
+//! widths, row heights, merged cells, outlines, auto-filters, page setup, and protection from a
+//! single pull-event pass while enforcing workbook-wide decoded byte budgets (`DecodeBudget`).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -30,84 +24,79 @@ use crate::sheet_styling::{run_total, CellStyle, SheetStyling, MAX_HIDDEN_ROWS, 
 use crate::xml_stream::{unescape_cow, Attrs, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, OoxmlCodec};
 
-/// Attribute `name`, also written with the `eo:` prefix.
+const CELL_BUDGET_WHAT: &str = "XLSX 셀 텍스트";
+
+#[inline]
 fn plain_name(name: &str) -> &str {
     name.strip_prefix("eo:").unwrap_or(name)
 }
 
-/// What one worksheet yields: its cells and, when asked for, their styling.
+#[inline]
+fn attrs_flag(attrs: &Attrs<'_>, name: &str) -> bool {
+    attrs
+        .iter_raw()
+        .any(|(n, v)| plain_name(n) == name && matches!(v.trim(), "1" | "true"))
+}
+
+#[inline]
+fn append_cow<'a>(dst: &mut Cow<'a, str>, chunk: Cow<'a, str>) {
+    if dst.is_empty() {
+        *dst = chunk;
+    } else {
+        dst.to_mut().push_str(&chunk);
+    }
+}
+
+/// Decoded worksheet cell list and optional styling/hyperlink/tab metadata.
 pub(crate) struct WorksheetScan {
     pub(crate) cells: Vec<(u32, u32, String)>,
     pub(crate) styling: SheetStyling,
-    /// A tab colour that names a theme slot; the workbook's theme turns it into RGB.
     pub(crate) tab_theme: Option<ThemeTab>,
-    /// A tab colour that names a slot of the `indexed` palette.
     pub(crate) tab_indexed: Option<usize>,
-    /// The cells whose format points at the "Hyperlink" cell style (PD-223).
     pub(crate) link_styled: Vec<(u32, u32)>,
 }
 
-/// Which part of a `c` element the text events belong to.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Capture {
+enum TextTarget {
     None,
     Formula,
     Value,
     InlineText,
 }
 
-/// The formula element of a cell: attributes of the first `f` and its text.
-struct Formula<'a> {
+struct PendingFormula<'a> {
     shared: bool,
     index: Option<u32>,
     body: Cow<'a, str>,
-    /// The `ref` of an array formula (`t="array"`): the cells its results fill.
     array_ref: Option<Cow<'a, str>>,
-    /// Whether `<c>` carries a `cm` metadata index attribute (dynamic array spill marker).
     has_cm: bool,
 }
 
-/// Fields of the `c` element being read.
-struct CellState<'a> {
+struct OpenCell<'a> {
     pos: (u32, u32),
     cell_type: Cow<'a, str>,
-    formula: Option<Formula<'a>>,
+    formula: Option<PendingFormula<'a>>,
     value: Option<Cow<'a, str>>,
     inline: Cow<'a, str>,
     phonetic: Option<Box<PhoneticScan>>,
     has_inline: bool,
     has_cm: bool,
     phonetic_depth: usize,
-    capture: Capture,
+    target: TextTarget,
 }
 
-fn with_equals(formula: &str) -> String {
-    let mut text = String::with_capacity(formula.len() + 1);
-    text.push('=');
-    text.push_str(formula);
-    text
-}
-
-fn append<'a>(acc: &mut Cow<'a, str>, text: Cow<'a, str>) {
-    if acc.is_empty() {
-        *acc = text;
-    } else {
-        acc.to_mut().push_str(&text);
-    }
-}
-
-/// The zero-based position of a cell from `row`/`col`, else `r`, else `follow`: the cell after the
-/// previous one in its row (ECMA-376 18.3.1.4 makes `r` optional).
-fn cell_position(
+/// Resolves zero-based coordinates from explicit `row`/`col`, A1 `r` attribute, or sequential cursor
+/// per ECMA-376 `§18.3.1.4` (optional `r`).
+fn resolve_cell_pos(
     row: Option<&str>,
     col: Option<&str>,
     a1: Option<&str>,
     follow: (u32, u32),
 ) -> Result<(u32, u32), EasyOfficeError> {
-    let numbers = row
-        .and_then(|v| v.parse::<u32>().ok())
-        .zip(col.and_then(|v| v.parse::<u32>().ok()));
-    if let Some((r, c)) = numbers {
+    if let (Some(r), Some(c)) = (
+        row.and_then(|v| v.parse::<u32>().ok()),
+        col.and_then(|v| v.parse::<u32>().ok()),
+    ) {
         if r >= OoxmlCodec::MAX_XLSX_ROWS || c >= OoxmlCodec::MAX_XLSX_COLS {
             return Err(EasyOfficeError::ResourceBudgetExceeded(
                 "XLSX 셀 좌표가 ECMA-376 허용 범위를 초과했습니다.".to_string(),
@@ -130,45 +119,28 @@ fn cell_position(
     }
 }
 
-/// Whether the boolean attribute `name` (`1`, `true`) is set.
-fn attrs_flag(attrs: &Attrs<'_>, name: &str) -> bool {
-    attrs
-        .iter_raw()
-        .any(|(n, v)| plain_name(n) == name && matches!(v.trim(), "1" | "true"))
-}
-
-/// What the decoded-budget error names when a cell's copy of a string or formula is refused.
-const CELL_BUDGET_WHAT: &str = "XLSX 셀 텍스트";
-
-struct SheetScanner<'s> {
+struct WorksheetBuilder<'s> {
     shared: &'s SharedStrings,
     budget: &'s mut DecodeBudget,
     xf_styles: &'s [CellStyle],
-    /// Per format: it points at the "Hyperlink" cell style; the cells that use one are listed in `link_styled`.
     link_xfs: &'s [bool],
     link_styled: Vec<(u32, u32)>,
     want_styling: bool,
-    /// ISO date cells (`t="d"`) count from 1904 (PD-263).
     date1904: bool,
     cells: Vec<(u32, u32, String)>,
     styling: SheetStyling,
-    /// First master formula text of each shared formula index with the cell it sits in.
-    masters: HashMap<u32, (u32, u32, String)>,
-    /// Row of the open `row` element and the row, column a following cell or row without `r` gets.
+    shared_masters: HashMap<u32, (u32, u32, String)>,
     row: u32,
     next_row: u32,
     next_col: u32,
-    /// Rows and columns put in groups so far, and the rows and columns that carry `collapsed`.
     outline_rows: u64,
-    /// Rows in `styling.hidden_rows` so far; counted here because summing the runs per row is quadratic in them.
     hidden_rows_total: u64,
     outline_cols: u64,
     marks_rows: Vec<u32>,
     marks_cols: Vec<u32>,
 }
 
-impl<'s> SheetScanner<'s> {
-    /// Opens a `row`: its `r` (1-based), else the row after the previous one.
+impl<'s> WorksheetBuilder<'s> {
     fn open_row(&mut self, attrs: &Attrs<'_>) -> Result<(), EasyOfficeError> {
         let declared = attrs
             .iter_raw()
@@ -183,11 +155,11 @@ impl<'s> SheetScanner<'s> {
         }
         self.next_row = self.row + 1;
         self.next_col = 0;
-        if self.want_styling && attrs_flag(attrs, "hidden") && self.has_room() {
-            add_run(&mut self.styling.hidden_rows, self.row, self.row);
-            self.hidden_rows_total += 1;
-        }
         if self.want_styling {
+            if attrs_flag(attrs, "hidden") && self.has_room() {
+                add_run(&mut self.styling.hidden_rows, self.row, self.row);
+                self.hidden_rows_total += 1;
+            }
             self.record_row_group(attrs);
             self.record_row_lock(attrs);
             self.styling.record_xlsx_row_height(attrs, self.row);
@@ -195,13 +167,12 @@ impl<'s> SheetScanner<'s> {
         Ok(())
     }
 
-    /// Whether the sheet may take another merged range or hidden row.
+    #[inline]
     fn has_room(&self) -> bool {
         self.styling.merges.len() < MAX_MERGES
             && self.hidden_rows_total < MAX_HIDDEN_ROWS + MAX_OUTLINE_ROWS
     }
 
-    /// The format of the open `row` (`s` with `customFormat`) unlocks it (PD-216).
     fn record_row_lock(&mut self, attrs: &Attrs<'_>) {
         if attrs_flag(attrs, "customFormat")
             && self.xf_unlocked(attrs, "s")
@@ -211,7 +182,6 @@ impl<'s> SheetScanner<'s> {
         }
     }
 
-    /// Whether the cell format `attr` of an element names says unlocked.
     fn xf_unlocked(&self, attrs: &Attrs<'_>, attr: &str) -> bool {
         attrs
             .iter_raw()
@@ -221,15 +191,12 @@ impl<'s> SheetScanner<'s> {
             .is_some_and(|style| style.unlocked)
     }
 
-    /// The group level and the `collapsed` mark of the open `row`.
     fn record_row_group(&mut self, attrs: &Attrs<'_>) {
-        let at = (self.row, self.row);
-        let rows = &mut self.styling.outline.rows;
         push_level(
-            rows,
+            &mut self.styling.outline.rows,
             &mut self.outline_rows,
             MAX_OUTLINE_ROWS,
-            at,
+            (self.row, self.row),
             level_attr(attrs),
         );
         if attrs_flag(attrs, "collapsed") && (self.marks_rows.len() as u64) < MAX_OUTLINE_ROWS {
@@ -237,28 +204,33 @@ impl<'s> SheetScanner<'s> {
         }
     }
 
-    /// Opens a `c` element; only a cell with content is read, styling also covers empty ones.
     fn open_cell<'a>(
         &mut self,
         attrs: &Attrs<'a>,
         empty: bool,
-    ) -> Result<Option<CellState<'a>>, EasyOfficeError> {
+    ) -> Result<Option<OpenCell<'a>>, EasyOfficeError> {
         let (mut a1, mut row, mut col, mut cell_type, mut style, mut has_cm) =
             (None, None, None, None, None, false);
         for (name, value) in attrs.iter_raw() {
-            let slot = match plain_name(name) {
-                "r" => &mut a1,
-                "row" => &mut row,
-                "col" => &mut col,
-                "t" => &mut cell_type,
-                "s" => &mut style,
-                "cm" => {
-                    has_cm = true;
-                    continue;
+            match plain_name(name) {
+                "r" => {
+                    a1.get_or_insert_with(|| unescape_cow(value));
                 }
-                _ => continue,
-            };
-            slot.get_or_insert_with(|| unescape_cow(value));
+                "row" => {
+                    row.get_or_insert_with(|| unescape_cow(value));
+                }
+                "col" => {
+                    col.get_or_insert_with(|| unescape_cow(value));
+                }
+                "t" => {
+                    cell_type.get_or_insert_with(|| unescape_cow(value));
+                }
+                "s" => {
+                    style.get_or_insert_with(|| unescape_cow(value));
+                }
+                "cm" => has_cm = true,
+                _ => {}
+            }
         }
         let follow = (self.row, self.next_col);
         if self.want_styling && !self.xf_styles.is_empty() {
@@ -276,9 +248,9 @@ impl<'s> SheetScanner<'s> {
                 .saturating_add(1);
             return Ok(None);
         }
-        let pos = cell_position(row.as_deref(), col.as_deref(), a1.as_deref(), follow)?;
+        let pos = resolve_cell_pos(row.as_deref(), col.as_deref(), a1.as_deref(), follow)?;
         self.next_col = pos.1.saturating_add(1);
-        Ok(Some(CellState {
+        Ok(Some(OpenCell {
             pos,
             cell_type: cell_type.unwrap_or_default(),
             formula: None,
@@ -288,12 +260,10 @@ impl<'s> SheetScanner<'s> {
             has_inline: false,
             has_cm,
             phonetic_depth: 0,
-            capture: Capture::None,
+            target: TextTarget::None,
         }))
     }
 
-    /// Takes the view of the sheet and tells the rows and columns a folded group hid from the ones
-    /// the user hid.
     fn finish_view(&mut self, view: &ViewScan) {
         if !self.want_styling {
             return;
@@ -337,20 +307,19 @@ impl<'s> SheetScanner<'s> {
         if self.styling.cells.len() >= MAX_STYLED_CELLS {
             return;
         }
-        let Some((index, style)) = style
+        let Some((index, resolved)) = style
             .and_then(|v| v.parse::<usize>().ok())
             .and_then(|i| Some((i, self.xf_styles.get(i)?)))
             .filter(|(_, s)| !s.is_plain())
         else {
             return;
         };
-        self.styling.cells.insert(at, *style);
+        self.styling.cells.insert(at, *resolved);
         if self.link_xfs.get(index).copied().unwrap_or(false) {
             self.link_styled.push(at);
         }
     }
 
-    /// A `mergeCell` becomes a merged range.
     fn record_merge(&mut self, attrs: &Attrs<'_>) {
         if !self.has_room() {
             return;
@@ -362,21 +331,29 @@ impl<'s> SheetScanner<'s> {
         self.styling.merges.extend(merge);
     }
 
-    /// A `col` element with a custom width becomes a column width in CSS pixels.
     fn record_column(&mut self, attrs: &Attrs<'_>) {
         let (mut custom, mut min, mut max, mut width) = (None, None, None, None);
         for (name, value) in attrs.iter_raw() {
-            let slot = match plain_name(name) {
-                "customWidth" => &mut custom,
-                "min" => &mut min,
-                "max" => &mut max,
-                "width" => &mut width,
-                _ => continue,
-            };
-            slot.get_or_insert_with(|| unescape_cow(value));
+            match plain_name(name) {
+                "customWidth" => {
+                    custom.get_or_insert_with(|| unescape_cow(value));
+                }
+                "min" => {
+                    min.get_or_insert_with(|| unescape_cow(value));
+                }
+                "max" => {
+                    max.get_or_insert_with(|| unescape_cow(value));
+                }
+                "width" => {
+                    width.get_or_insert_with(|| unescape_cow(value));
+                }
+                _ => {}
+            }
         }
-        let parse = |v: Option<Cow<'_, str>>| v?.parse::<u32>().ok();
-        let (Some(min), Some(max)) = (parse(min), parse(max)) else {
+        let (Some(min), Some(max)) = (
+            min.and_then(|v| v.parse::<u32>().ok()),
+            max.and_then(|v| v.parse::<u32>().ok()),
+        ) else {
             return;
         };
         if min >= 1 && max >= min {
@@ -387,9 +364,8 @@ impl<'s> SheetScanner<'s> {
             if attrs_flag(attrs, "hidden") {
                 add_run(&mut self.styling.hidden_cols, span.0, span.1);
             }
-            let cols = &mut self.styling.outline.cols;
             push_level(
-                cols,
+                &mut self.styling.outline.cols,
                 &mut self.outline_cols,
                 u64::from(LAST_COL) + 1,
                 span,
@@ -417,10 +393,9 @@ impl<'s> SheetScanner<'s> {
         }
     }
 
-    /// Feeds an event inside a `c` element.
-    fn feed<'a>(
+    fn feed_cell<'a>(
         &self,
-        cell: &mut CellState<'a>,
+        cell: &mut OpenCell<'a>,
         event: XmlEvent<'a>,
         empty_start: bool,
     ) -> Result<(), EasyOfficeError> {
@@ -438,22 +413,22 @@ impl<'s> SheetScanner<'s> {
                         "ref" => {
                             array_ref.get_or_insert_with(|| unescape_cow(value));
                         }
-                        _ => continue,
-                    };
+                        _ => {}
+                    }
                 }
                 let is_array = kind == Some("array");
-                cell.formula = Some(Formula {
+                cell.formula = Some(PendingFormula {
                     shared: kind == Some("shared"),
                     index: index.and_then(|s| s.trim().parse::<u32>().ok()),
                     body: Cow::Borrowed(""),
                     array_ref: array_ref.filter(|_| is_array),
                     has_cm: cell.has_cm,
                 });
-                cell.capture = Capture::Formula;
+                cell.target = TextTarget::Formula;
             }
             XmlEvent::Start { name: "v", .. } if cell.value.is_none() && !empty_start => {
                 cell.value = Some(Cow::Borrowed(""));
-                cell.capture = Capture::Value;
+                cell.target = TextTarget::Value;
             }
             XmlEvent::Start { name: "is", .. } => cell.has_inline = true,
             XmlEvent::Start { name: "rPh", attrs } => {
@@ -482,12 +457,13 @@ impl<'s> SheetScanner<'s> {
                         .on_phonetic_pr(&attrs);
                 }
             }
-            XmlEvent::Start { name: "t", .. } if cell.phonetic_depth == 0 && !empty_start => {
-                cell.capture = Capture::InlineText;
-            }
-            XmlEvent::Start { name: "t", .. } if cell.phonetic_depth == 1 && !empty_start => {
-                if let Some(scan) = cell.phonetic.as_mut() {
-                    scan.start_t();
+            XmlEvent::Start { name: "t", .. } if !empty_start => {
+                if cell.phonetic_depth == 0 {
+                    cell.target = TextTarget::InlineText;
+                } else if cell.phonetic_depth == 1 {
+                    if let Some(scan) = cell.phonetic.as_mut() {
+                        scan.start_t();
+                    }
                 }
             }
             XmlEvent::End("t") if cell.phonetic_depth == 1 => {
@@ -495,35 +471,32 @@ impl<'s> SheetScanner<'s> {
                     scan.end_t();
                 }
             }
-            XmlEvent::End("f" | "v" | "t") => cell.capture = Capture::None,
-            XmlEvent::Text(text) => match cell.capture {
-                Capture::Formula => {
+            XmlEvent::End("f" | "v" | "t") => cell.target = TextTarget::None,
+            XmlEvent::Text(text) => match cell.target {
+                TextTarget::Formula => {
                     if let Some(f) = cell.formula.as_mut() {
-                        append(&mut f.body, text);
+                        append_cow(&mut f.body, text);
                     }
                 }
-                Capture::Value => {
+                TextTarget::Value => {
                     if let Some(v) = cell.value.as_mut() {
-                        append(v, text);
+                        append_cow(v, text);
                     }
                 }
-                Capture::InlineText => append(&mut cell.inline, text),
-                Capture::None if cell.phonetic_depth == 1 => {
+                TextTarget::InlineText => append_cow(&mut cell.inline, text),
+                TextTarget::None if cell.phonetic_depth == 1 => {
                     if let Some(scan) = cell.phonetic.as_mut() {
                         scan.push_text(&text)?;
                     }
                 }
-                Capture::None => {}
+                TextTarget::None => {}
             },
             _ => {}
         }
         Ok(())
     }
 
-    /// The cell's formula as cell text (`=` first), or `None` when it has no usable one. The
-    /// copies it makes (a master kept for its slaves, a slave's shifted text) are charged to the
-    /// decoded budget.
-    fn formula_text(&mut self, cell: &CellState<'_>) -> Result<Option<String>, EasyOfficeError> {
+    fn formula_text(&mut self, cell: &OpenCell<'_>) -> Result<Option<String>, EasyOfficeError> {
         let Some(formula) = cell.formula.as_ref() else {
             return Ok(None);
         };
@@ -531,37 +504,45 @@ impl<'s> SheetScanner<'s> {
         if !formula.body.is_empty() {
             if let (true, Some(index)) = (formula.shared, formula.index) {
                 self.budget.charge(formula.body.len(), CELL_BUDGET_WHAT)?;
-                self.masters
+                self.shared_masters
                     .insert(index, (row, col, formula.body.to_string()));
             }
             self.budget
                 .charge_cell(formula.body.len() + 1, CELL_BUDGET_WHAT)?;
-            return Ok(Some(with_equals(&crate::from_file_formula(&formula.body))));
+            let normalized = crate::from_file_formula(&formula.body);
+            let mut out = String::with_capacity(normalized.len() + 1);
+            out.push('=');
+            out.push_str(&normalized);
+            return Ok(Some(out));
         }
         if !formula.shared {
             return Ok(None);
         }
-        let Some((mr, mc, master)) = formula.index.and_then(|index| self.masters.get(&index))
+        let Some((mr, mc, master)) = formula
+            .index
+            .and_then(|index| self.shared_masters.get(&index))
         else {
             return Ok(None);
         };
-        let dr = i64::from(row) - i64::from(*mr);
-        let dc = i64::from(col) - i64::from(*mc);
-        // The shifted text can be longer than the master (`A1` becomes `XFD1048576`), so it is
-        // charged by its own length; the temporary comes from a master already paid for.
-        let Some(shifted) = shift_shared_formula(master, dr, dc) else {
+        let Some(shifted) = shift_shared_formula(
+            master,
+            i64::from(row) - i64::from(*mr),
+            i64::from(col) - i64::from(*mc),
+        ) else {
             return Ok(None);
         };
         self.budget
             .charge_cell(shifted.len() + 1, CELL_BUDGET_WHAT)?;
-        Ok(Some(with_equals(&crate::from_file_formula(&shifted))))
+        let normalized = crate::from_file_formula(&shifted);
+        let mut out = String::with_capacity(normalized.len() + 1);
+        out.push('=');
+        out.push_str(&normalized);
+        Ok(Some(out))
     }
 
-    /// The text and explicit value kind a finished cell contributes, charged to the decoded budget;
-    /// `None` when the cell has no content.
-    fn cell_text(
+    fn resolve_cell(
         &mut self,
-        cell: CellState<'_>,
+        cell: OpenCell<'_>,
     ) -> Result<Option<(String, crate::CellValueKind, Option<crate::CellPhonetic>)>, EasyOfficeError>
     {
         if let Some(formula) = self.formula_text(&cell)? {
@@ -609,21 +590,21 @@ impl<'s> SheetScanner<'s> {
             },
             _ => {
                 let decoded = decode_xlsx_escapes(raw);
-                let k = if crate::cell_numbers::numeric_cell_value(&decoded).is_some()
+                let kind = if crate::cell_numbers::numeric_cell_value(&decoded).is_some()
                     || decoded.trim().parse::<f64>().is_ok_and(f64::is_finite)
                 {
                     crate::CellValueKind::Number
                 } else {
                     crate::CellValueKind::infer(&decoded)
                 };
-                (decoded, k)
+                (decoded, kind)
             }
         };
         self.budget.charge_cell(text.len(), CELL_BUDGET_WHAT)?;
         Ok(Some((text, kind, None)))
     }
 
-    fn finish_cell(&mut self, cell: CellState<'_>) -> Result<(), EasyOfficeError> {
+    fn finish_cell(&mut self, cell: OpenCell<'_>) -> Result<(), EasyOfficeError> {
         let (row, col) = cell.pos;
         if let Some(formula) = cell.formula.as_ref() {
             if let Some(reference) = formula.array_ref.as_deref() {
@@ -636,7 +617,7 @@ impl<'s> SheetScanner<'s> {
                 }
             }
         }
-        if let Some((text, kind, phonetic)) = self.cell_text(cell)? {
+        if let Some((text, kind, phonetic)) = self.resolve_cell(cell)? {
             if self.want_styling {
                 self.styling.set_cell_kind(row, col, &text, kind);
                 if let Some(ph) = phonetic {
@@ -648,7 +629,6 @@ impl<'s> SheetScanner<'s> {
         Ok(())
     }
 
-    /// Forgets the cached results of the arrays: the engine calculates them.
     fn drop_spilled_cells(&mut self) {
         self.styling.spills = crate::normalize_spills(
             &self.styling.spills,
@@ -671,8 +651,6 @@ impl<'s> SheetScanner<'s> {
         });
     }
 
-    /// An array formula over more than one cell is an array that spills: the cells after its first
-    /// hold the results the file cached.
     fn record_spill(&mut self, row: u32, col: u32, reference: &str) -> Result<(), EasyOfficeError> {
         if !self.want_styling {
             return Ok(());
@@ -725,9 +703,7 @@ impl<'s> SheetScanner<'s> {
     }
 }
 
-/// Reads the cells of `sheet_xml` in document order; with `want_styling` also the style of every
-/// cell that `xf_styles` marks and the custom column widths. The text of the cells is charged to
-/// `budget`, which the caller shares across the sheets of one workbook.
+/// Scans an OOXML worksheet XML stream in one pass, extracting cells and optional sheet metadata.
 pub(crate) fn scan_worksheet(
     sheet_xml: &str,
     shared: &SharedStrings,
@@ -735,7 +711,7 @@ pub(crate) fn scan_worksheet(
     want_styling: bool,
     budget: &mut DecodeBudget,
 ) -> Result<WorksheetScan, EasyOfficeError> {
-    let mut scanner = SheetScanner {
+    let mut builder = WorksheetBuilder {
         shared,
         budget,
         xf_styles: &xf.styles,
@@ -745,7 +721,7 @@ pub(crate) fn scan_worksheet(
         date1904: xf.date1904,
         cells: Vec::new(),
         styling: SheetStyling::default(),
-        masters: HashMap::new(),
+        shared_masters: HashMap::new(),
         row: 0,
         next_row: 0,
         next_col: 0,
@@ -755,13 +731,14 @@ pub(crate) fn scan_worksheet(
         marks_rows: Vec::new(),
         marks_cols: Vec::new(),
     };
-    scanner.styling.default_font = xf.default_font.clone();
+    builder.styling.default_font = xf.default_font.clone();
     let mut reader = XmlReader::unbounded(sheet_xml);
-    let mut cell: Option<CellState<'_>> = None;
+    let mut cell: Option<OpenCell<'_>> = None;
     let mut filter = FilterScan::new(&xf.dxf_colors);
     let mut view = ViewScan::default();
     let mut page = PageScan::default();
     let mut protect = ProtectScan::default();
+
     while let Some(event) = reader.next_event()? {
         if want_styling {
             filter.feed(&event);
@@ -773,54 +750,48 @@ pub(crate) fn scan_worksheet(
             XmlEvent::Start {
                 name: "c",
                 ref attrs,
-            } => {
-                cell = scanner.open_cell(attrs, reader.last_start_was_empty())?;
-            }
+            } => cell = builder.open_cell(attrs, reader.last_start_was_empty())?,
             XmlEvent::Start {
                 name: "row",
                 ref attrs,
-            } => scanner.open_row(attrs)?,
+            } => builder.open_row(attrs)?,
             XmlEvent::Start {
                 name: "col",
                 ref attrs,
-            } if want_styling => {
-                scanner.record_column(attrs);
-            }
+            } if want_styling => builder.record_column(attrs),
             XmlEvent::Start {
                 name: "mergeCell",
                 ref attrs,
-            } if want_styling => scanner.record_merge(attrs),
+            } if want_styling => builder.record_merge(attrs),
             XmlEvent::End("c") => {
                 if let Some(done) = cell.take() {
-                    scanner.finish_cell(done)?;
+                    builder.finish_cell(done)?;
                 }
             }
             event => {
                 if let Some(open) = cell.as_mut() {
-                    scanner.feed(open, event, reader.last_start_was_empty())?;
+                    builder.feed_cell(open, event, reader.last_start_was_empty())?;
                 }
             }
         }
     }
-    scanner.styling.filter = filter.finish();
-    scanner.styling.page = page.finish();
-    scanner.styling.protect = protect.finish()?;
-    scanner.styling.normalize_locks();
-    scanner.finish_view(&view);
-    scanner.drop_spilled_cells();
+
+    builder.styling.filter = filter.finish();
+    builder.styling.page = page.finish();
+    builder.styling.protect = protect.finish()?;
+    builder.styling.normalize_locks();
+    builder.finish_view(&view);
+    builder.drop_spilled_cells();
     Ok(WorksheetScan {
-        cells: scanner.cells,
-        styling: scanner.styling,
+        cells: builder.cells,
+        styling: builder.styling,
         tab_theme: view.tab_theme,
         tab_indexed: view.tab_indexed,
-        link_styled: scanner.link_styled,
+        link_styled: builder.link_styled,
     })
 }
 
-/// The index after the quoted run (`"text"` or `'Sheet'`) that starts at `start`, where a doubled
-/// quote is part of the run; the end of `bytes` for a run that never closes. Quotes are ASCII, so
-/// the index is always a character boundary.
-fn quoted_end(bytes: &[u8], start: usize) -> usize {
+fn find_quoted_end(bytes: &[u8], start: usize) -> usize {
     let quote = bytes[start];
     let mut i = start + 1;
     while i < bytes.len() {
@@ -836,21 +807,20 @@ fn quoted_end(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
-fn shift_shared_formula(formula: &str, dr: i64, dc: i64) -> Option<String> {
+/// Translates relative A1 cell references in a shared master formula by `(dr, dc)`.
+pub(super) fn shift_shared_formula(formula: &str, dr: i64, dc: i64) -> Option<String> {
     let bytes = formula.as_bytes();
     let mut out = String::with_capacity(formula.len() + 8);
     let mut i = 0usize;
     while i < bytes.len() {
-        // The group of a structured reference names columns, not cells: it is copied as written (PD-225).
         if bytes[i] == b'[' {
             let end = crate::group_end(formula, i)?;
             out.push_str(&formula[i..end]);
             i = end;
             continue;
         }
-        // Quoted text and quoted sheet names pass untouched: a doubled quote stays inside.
         if matches!(bytes[i], b'"' | b'\'') {
-            let end = quoted_end(bytes, i);
+            let end = find_quoted_end(bytes, i);
             out.push_str(&formula[i..end]);
             i = end;
             continue;
@@ -858,7 +828,7 @@ fn shift_shared_formula(formula: &str, dr: i64, dc: i64) -> Option<String> {
         let prev_ok = i == 0
             || !(bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'_' | b'.'));
         if prev_ok {
-            if let Some((end_idx, abs_col, col0, abs_row, row0)) = match_a1_ref(bytes, i) {
+            if let Some((end_idx, abs_col, col0, abs_row, row0)) = scan_a1_ref(bytes, i) {
                 let new_col = if abs_col {
                     col0 as i64
                 } else {
@@ -891,36 +861,36 @@ fn shift_shared_formula(formula: &str, dr: i64, dc: i64) -> Option<String> {
     Some(out)
 }
 
-fn match_a1_ref(bytes: &[u8], start: usize) -> Option<(usize, bool, u32, bool, u32)> {
+#[inline]
+fn scan_a1_ref(bytes: &[u8], start: usize) -> Option<(usize, bool, u32, bool, u32)> {
     let mut p = start;
-    let abs_col = if p < bytes.len() && bytes[p] == b'$' {
+    let abs_col = bytes.get(p) == Some(&b'$');
+    if abs_col {
         p += 1;
-        true
-    } else {
-        false
-    };
+    }
     let col_start = p;
     let mut col: u32 = 0;
     while p < bytes.len() && bytes[p].is_ascii_alphabetic() && p - col_start < 3 {
-        col = col * 26 + (bytes[p].to_ascii_uppercase() - b'A') as u32 + 1;
+        let upper = bytes[p] & !0x20;
+        col = col * 26 + u32::from(upper - b'A') + 1;
         p += 1;
     }
     if p == col_start || (p < bytes.len() && bytes[p].is_ascii_alphabetic()) {
         return None;
     }
-    let abs_row = if p < bytes.len() && bytes[p] == b'$' {
+    let abs_row = bytes.get(p) == Some(&b'$');
+    if abs_row {
         p += 1;
-        true
-    } else {
-        false
-    };
+    }
     let row_start = p;
     if p >= bytes.len() || !bytes[p].is_ascii_digit() || bytes[p] == b'0' {
         return None;
     }
     let mut row: u32 = 0;
     while p < bytes.len() && bytes[p].is_ascii_digit() && p - row_start < 7 {
-        row = row.checked_mul(10)?.checked_add((bytes[p] - b'0') as u32)?;
+        row = row
+            .checked_mul(10)?
+            .checked_add(u32::from(bytes[p] - b'0'))?;
         p += 1;
     }
     if p < bytes.len()

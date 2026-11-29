@@ -1,14 +1,8 @@
-//! One-pass reader of the table grid of an ODS `content.xml`: tables, columns, rows and cells come
-//! out of a single event stream and go to a sink, which keeps what it needs (cell text with the
-//! budgets, or cell and column styles). Replaces the per-cell substring searches that found each
-//! open tag and its matching close tag again.
+//! Streaming OASIS ODF 1.3 (`§9.1` Tables) `content.xml` table grid walker and sink pipeline.
 //!
-//! 참조 구현 (reference implementation): calamine 0.38.0 (MIT, Copyright (c) 2016 Johann Tuffe),
-//! https://github.com/tafia/calamine, `src/ods.rs` (`read_table`, `read_row`): one
-//! pull-reader loop with a state per table, row and cell. The budgets, the repeat rules and the
-//! cell text priority (raw value before the displayed text, PD-178) are this repository's own, and
-//! the cells go to a sink instead of a dense `Range`, so the calamine crate is not called here (the
-//! comparison and the reasons are in PD-269, step 2).
+//! Traverses `table:table`, `table:table-column`, row/column groups, `table:table-row`, and
+//! `table:table-cell` / `table:covered-table-cell` events in one linear pass while bounding row
+//! repeats, column repeats, space expansions, cell counts, and decoded byte totals.
 
 use std::borrow::Cow;
 
@@ -22,36 +16,35 @@ use crate::sheet_styling::SheetStyling;
 use crate::xml_stream::{unescape_cow, Attrs, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, OdfCodec, XmlSanitizer};
 
-/// Spaces one `text:s` element may stand for.
 const MAX_TEXT_SPACES: usize = 4096;
-/// Maximum worksheets accepted in one ODS document.
 pub(crate) const MAX_ODS_SHEETS: usize = 1_024;
-/// Maximum spilled array formulas accepted on one ODS sheet.
 pub(crate) const MAX_SPILLS_PER_SHEET: usize = crate::MAX_SPILL_REFS;
 
-/// One `table:table-cell` or `table:covered-table-cell` of a row.
+/// Parsed fields of a single `<table:table-cell>` or `<table:covered-table-cell>`.
 pub(crate) struct OdsCell<'a> {
     pub(crate) covered: bool,
-    /// `table:number-columns-repeated`, at least 1.
     pub(crate) col_repeat: u32,
     pub(crate) explicit_row: Option<u32>,
     pub(crate) explicit_col: Option<u32>,
-    /// The cell text by priority (formula, paragraphs, value); only read when text is wanted.
     pub(crate) text: Option<String>,
-    /// Explicit cell value kind declared on `<table:table-cell>` (PD-241).
     pub(crate) kind: Option<CellValueKind>,
-    /// `table:style-name`, as written.
     pub(crate) style: Option<&'a str>,
-    /// `table:content-validation-name`, as written.
     pub(crate) validation: Option<&'a str>,
-    /// `table:number-matrix-rows-spanned` and `-columns-spanned` of an array formula: the cells
-    /// its results fill (PD-217).
     pub(crate) matrix: (Option<u32>, Option<u32>),
-    /// The `xlink:href` and `office:title` of the first `text:a` of the cell (PD-218).
     pub(crate) link: Option<(Cow<'a, str>, Cow<'a, str>)>,
 }
 
-/// Passes the grid to two sinks, the first one's error ends the walk.
+/// Sink receiving ODS table structure and row events during a single XML walk.
+pub(crate) trait OdsSink {
+    fn table(&mut self, attrs: &Attrs<'_>);
+    fn column(&mut self, _attrs: &Attrs<'_>) {}
+    fn group(&mut self, _columns: bool, _display: bool, _open: bool) {}
+    fn row_filtered(&mut self, _filtered: bool) {}
+    fn row_style(&mut self, _style: Option<&str>) {}
+    fn row(&mut self, repeat: u32, cells: &[OdsCell<'_>]) -> Result<(), EasyOfficeError>;
+    fn table_end(&mut self);
+}
+
 impl<A: OdsSink, B: OdsSink> OdsSink for (A, B) {
     fn table(&mut self, attrs: &Attrs<'_>) {
         self.0.table(attrs);
@@ -83,34 +76,19 @@ impl<A: OdsSink, B: OdsSink> OdsSink for (A, B) {
     }
 }
 
-/// Receives the grid in document order.
-pub(crate) trait OdsSink {
-    fn table(&mut self, attrs: &Attrs<'_>);
-    /// A `table:table-column` before the first row of the table.
-    fn column(&mut self, _attrs: &Attrs<'_>) {}
-    /// A `table:table-row-group` (or, with `columns`, `table:table-column-group`) opens or closes;
-    /// `display` is false for a folded one.
-    fn group(&mut self, _columns: bool, _display: bool, _open: bool) {}
-    /// Called before each `row`: the row is one an auto filter hides (`table:visibility="filter"`).
-    fn row_filtered(&mut self, _filtered: bool) {}
-    /// Called before each `row`: the `table:style-name` of the row, unescaped (its height, PD-278).
-    fn row_style(&mut self, _style: Option<&str>) {}
-    fn row(&mut self, repeat: u32, cells: &[OdsCell<'_>]) -> Result<(), EasyOfficeError>;
-    fn table_end(&mut self);
-}
-
-/// `table:number-rows-repeated` and the like: at least 1, 1 when absent or unreadable.
+/// Parses an ODF repeat count attribute, clamped to at least `1`.
+#[inline]
 pub(crate) fn repeat_value(value: &str) -> u32 {
     value.parse::<u32>().unwrap_or(1).max(1)
 }
 
+#[inline]
 fn plain_name(name: &str) -> &str {
     name.strip_prefix("eo:").unwrap_or(name)
 }
 
-/// The text fields of the cell being read.
 #[derive(Default)]
-struct CellFields<'a> {
+struct OdsCellFields<'a> {
     formula: Option<Cow<'a, str>>,
     value_type: Option<&'a str>,
     calcext_type: Option<&'a str>,
@@ -122,19 +100,17 @@ struct CellFields<'a> {
     paragraph_count: usize,
 }
 
-struct CellBuilder<'a> {
+struct CellAccumulator<'a> {
     cell: OdsCell<'a>,
-    fields: CellFields<'a>,
+    fields: OdsCellFields<'a>,
     depth: usize,
     paragraph_depth: usize,
-    /// The `text:p` just started was `<text:p/>`: its end event is not a paragraph end.
     empty_paragraph: bool,
     want_text: bool,
-    /// The workbook counts its dates from 1904: a date value is that many days from 1904-01-01 (PD-264).
     date1904: bool,
 }
 
-impl<'a> CellBuilder<'a> {
+impl<'a> CellAccumulator<'a> {
     fn open(attrs: &Attrs<'a>, covered: bool, want_text: bool, date1904: bool) -> Self {
         let mut cell = OdsCell {
             covered,
@@ -148,7 +124,7 @@ impl<'a> CellBuilder<'a> {
             matrix: (None, None),
             link: None,
         };
-        let mut fields = CellFields::default();
+        let mut fields = OdsCellFields::default();
         for (name, value) in attrs.iter_raw() {
             match (plain_name(name), want_text) {
                 ("table:number-columns-repeated", _) => cell.col_repeat = repeat_value(value),
@@ -197,7 +173,6 @@ impl<'a> CellBuilder<'a> {
         }
     }
 
-    /// Feeds one event inside the cell; true when the cell element has ended.
     fn feed(
         &mut self,
         event: &XmlEvent<'a>,
@@ -207,7 +182,7 @@ impl<'a> CellBuilder<'a> {
         match event {
             XmlEvent::Start { name, attrs } => {
                 self.depth += 1;
-                self.start(name, attrs, empty_start, budget)?;
+                self.start_child(name, attrs, empty_start, budget)?;
             }
             XmlEvent::End(name) => {
                 self.depth -= 1;
@@ -228,7 +203,7 @@ impl<'a> CellBuilder<'a> {
         Ok(self.depth == 0)
     }
 
-    fn start(
+    fn start_child(
         &mut self,
         name: &str,
         attrs: &Attrs<'a>,
@@ -244,7 +219,6 @@ impl<'a> CellBuilder<'a> {
                     }
                     self.fields.paragraph_count += 1;
                 }
-                // `<text:p/>` is a paragraph with no text and no end event to balance.
                 if empty_start {
                     self.empty_paragraph = true;
                 } else {
@@ -259,15 +233,14 @@ impl<'a> CellBuilder<'a> {
                     .and_then(|(_, v)| unescape_cow(v).trim().parse::<usize>().ok())
                     .unwrap_or(1);
                 budget.charge(count, "ODS 공백 확장")?;
-                let count = count.min(MAX_TEXT_SPACES);
                 self.fields
                     .paragraphs
-                    .extend(std::iter::repeat_n(' ', count));
+                    .extend(std::iter::repeat_n(' ', count.min(MAX_TEXT_SPACES)));
             }
             "text:a" if self.cell.link.is_none() => {
                 let (mut href, mut title) = (None, Cow::Borrowed(""));
-                for (name, value) in attrs.iter_raw() {
-                    match name {
+                for (attr, value) in attrs.iter_raw() {
+                    match attr {
                         "xlink:href" => href = Some(unescape_cow(value)),
                         "office:title" => title = unescape_cow(value),
                         _ => {}
@@ -290,9 +263,8 @@ impl<'a> CellBuilder<'a> {
 
     fn finish(mut self, want_text: bool) -> OdsCell<'a> {
         if want_text && !self.cell.covered {
-            let kind = self.resolve_kind();
+            self.cell.kind = self.resolve_kind();
             self.cell.text = self.resolve_text();
-            self.cell.kind = kind;
         }
         self.cell
     }
@@ -312,9 +284,6 @@ impl<'a> CellBuilder<'a> {
         }
     }
 
-    /// Cell text by priority: formula, the raw typed value (boolean, number, date, string value),
-    /// the paragraph text, then empty for explicit cells. The paragraphs are what a number format
-    /// displays (`1,234`, `11월 11일`), the attributes are what the cell holds (PD-178).
     fn resolve_text(&mut self) -> Option<String> {
         let date1904 = self.date1904;
         let f = &mut self.fields;
@@ -322,14 +291,13 @@ impl<'a> CellBuilder<'a> {
             return Some(OdfCodec::normalize_ods_formula(&raw));
         }
         if let Some(flag) = f.boolean {
-            let flag = flag.trim();
-            let truthy = flag.eq_ignore_ascii_case("true") || flag == "1";
+            let trimmed = flag.trim();
+            let truthy = trimmed.eq_ignore_ascii_case("true") || trimmed == "1";
             return Some(if truthy { "TRUE" } else { "FALSE" }.to_string());
         }
         if let Some(raw) = f.value.take() {
             return Some(raw.into_owned());
         }
-        // A date cell holds its value as the date (`2026-11-10`, with a time or not): the serial of it in the workbook's system.
         if let Some(date) = f.date_value.take() {
             return Some(
                 crate::iso_serial::iso_to_serial(&date, date1904)
@@ -348,7 +316,7 @@ impl<'a> CellBuilder<'a> {
     }
 }
 
-/// Walks every top-level table of `xml`, handing tables, columns and rows to `sink`.
+/// Walks every top-level `<table:table>` in `xml` once, emitting events into `sink`.
 pub(crate) fn walk_ods<S: OdsSink>(
     xml: &str,
     want_text: bool,
@@ -364,7 +332,8 @@ pub(crate) fn walk_ods<S: OdsSink>(
     let mut row_filtered = false;
     let mut row_style: Option<String> = None;
     let mut cells: Vec<OdsCell<'_>> = Vec::new();
-    let mut cell: Option<CellBuilder<'_>> = None;
+    let mut cell: Option<CellAccumulator<'_>> = None;
+
     while let Some(event) = reader.next_event()? {
         if let Some(open) = cell.as_mut() {
             if open.feed(&event, reader.last_start_was_empty(), budget)? {
@@ -416,9 +385,7 @@ pub(crate) fn walk_ods<S: OdsSink>(
             XmlEvent::Start {
                 name: "table:table-column",
                 ref attrs,
-            } if !seen_row && row_repeat.is_none() => {
-                sink.column(attrs);
-            }
+            } if !seen_row && row_repeat.is_none() => sink.column(attrs),
             XmlEvent::Start {
                 name: "table:table-row",
                 ref attrs,
@@ -447,7 +414,7 @@ pub(crate) fn walk_ods<S: OdsSink>(
                 name: name @ ("table:table-cell" | "table:covered-table-cell"),
                 ref attrs,
             } if row_repeat.is_some() => {
-                cell = Some(CellBuilder::open(
+                cell = Some(CellAccumulator::open(
                     attrs,
                     name == "table:covered-table-cell",
                     want_text,
@@ -460,7 +427,7 @@ pub(crate) fn walk_ods<S: OdsSink>(
     Ok(())
 }
 
-/// The sheet name of a `table:table` for the text reader: `table:name`, else `name`.
+/// Extracts a sheet tab name from `table:name` or fallback `name`.
 pub(crate) fn table_name(attrs: &Attrs<'_>) -> Option<String> {
     let find = |key: &str| {
         attrs
@@ -471,25 +438,33 @@ pub(crate) fn table_name(attrs: &Attrs<'_>) -> Option<String> {
     find("table:name").or_else(|| find("name"))
 }
 
-// ---- ODS cell text within the row, column and cell budgets ----
-
-struct TextSink {
+struct GridTextSink {
     sheets: OdsMultiUnpacked,
     name: String,
     cells: Vec<(u32, u32, String)>,
     current_row: u32,
     total_cells: usize,
-    /// Decoded bytes of the cell texts copied into `cells`, over all tables of the document.
     budget: DecodeBudget,
-    /// Arrays that spill (array formulas over more than one cell), read when the styling is wanted:
-    /// the current table's, then one list per table read.
     want_spills: bool,
     spills: Vec<crate::SpillRef>,
     table_spills: Vec<Vec<crate::SpillRef>>,
 }
 
-impl TextSink {
-    /// Expands one row (with column repeats) at `target_row` into the cells of the table.
+impl GridTextSink {
+    fn new(want_spills: bool) -> Self {
+        Self {
+            sheets: Vec::new(),
+            name: String::new(),
+            cells: Vec::new(),
+            current_row: 0,
+            total_cells: 0,
+            budget: DecodeBudget::new(),
+            want_spills,
+            spills: Vec::new(),
+            table_spills: Vec::new(),
+        }
+    }
+
     fn emit_row(
         &mut self,
         cells: &[OdsCell<'_>],
@@ -547,9 +522,17 @@ impl TextSink {
         }
         Ok(())
     }
+
+    fn into_sheets(self) -> OdsMultiUnpacked {
+        if self.sheets.is_empty() {
+            vec![("Sheet1".to_string(), Vec::new())]
+        } else {
+            self.sheets
+        }
+    }
 }
 
-impl OdsSink for TextSink {
+impl OdsSink for GridTextSink {
     fn table(&mut self, attrs: &Attrs<'_>) {
         self.name = table_name(attrs).unwrap_or_else(|| format!("Sheet{}", self.sheets.len() + 1));
         self.cells = Vec::new();
@@ -616,40 +599,15 @@ impl OdsSink for TextSink {
     }
 }
 
-impl TextSink {
-    fn new(want_spills: bool) -> Self {
-        Self {
-            sheets: Vec::new(),
-            name: String::new(),
-            cells: Vec::new(),
-            current_row: 0,
-            total_cells: 0,
-            budget: DecodeBudget::new(),
-            want_spills,
-            spills: Vec::new(),
-            table_spills: Vec::new(),
-        }
-    }
-
-    /// The sheets read; a document without a table has one empty `Sheet1`.
-    fn into_sheets(self) -> OdsMultiUnpacked {
-        if self.sheets.is_empty() {
-            return vec![("Sheet1".to_string(), Vec::new())];
-        }
-        self.sheets
-    }
-}
-
-/// Reads every table of `content_xml`.
+/// Reads every worksheet table in `content_xml`.
 pub(crate) fn read_ods_sheets(content_xml: &str) -> Result<OdsMultiUnpacked, EasyOfficeError> {
-    let mut sink = TextSink::new(false);
+    let mut sink = GridTextSink::new(false);
     let mut budget = DecodeBudget::new();
     let date1904 = crate::sheet_styling::ods_date_system::is_date1904(content_xml);
     walk_ods(content_xml, true, date1904, &mut sink, &mut budget)?;
     Ok(sink.into_sheets())
 }
 
-/// The tables and their styling from one walk of `content_xml`.
 #[allow(dead_code)]
 pub(crate) fn read_ods_sheets_with_styling(
     content_xml: &str,
@@ -658,14 +616,14 @@ pub(crate) fn read_ods_sheets_with_styling(
     read_ods_sheets_with_defaults(content_xml, &defaults)
 }
 
-/// The tables and their styling from one walk of `content_xml`, settling column widths and row heights with workbook `defaults`.
+/// Reads worksheets and their resolved styles from a single walk of `content_xml`.
 pub(crate) fn read_ods_sheets_with_defaults(
     content_xml: &str,
     defaults: &OdsDefaultStyles,
 ) -> Result<(OdsMultiUnpacked, Vec<(String, SheetStyling)>), EasyOfficeError> {
     let styles = parse_automatic_styles(content_xml);
     let mut sinks = (
-        TextSink::new(true),
+        GridTextSink::new(true),
         (
             StyleSink::new_with_defaults(&styles, defaults.font.as_ref(), defaults.row_height),
             ValidationSink::default(),

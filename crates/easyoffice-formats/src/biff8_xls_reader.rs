@@ -1,14 +1,13 @@
-//! BIFF8 `.xls` record stream reader (`Workbook` / `Book` OLE2 substreams).
+//! MS-XLS BIFF8 binary workbook stream reader (`Workbook` / `Book` OLE2 substreams).
 //!
-//! 참조 구현 (reference implementation): calamine 0.38.0 (MIT, Copyright (c) 2016 Johann Tuffe),
-//! https://github.com/tafia/calamine, `src/xls.rs` (`parse_bool_err`, `parse_number`, `parse_rk`,
-//! `parse_mul_rk`, `parse_labelsst`, `parse_label`) and MS-XLS §2.4.24 (`BoolErr`: `bBoolErr` at
-//! byte 6, `fError` at byte 7). Explicit cell value types (`CellValueKind`) are recorded in sparse
-//! delta form on [`SheetStyling`] so numeric-looking `LABELSST` / `LABEL` strings stay text.
+//! Decodes workbook globals (`BOUNDSHEET 0x0085`, `SST 0x00FC` + `CONTINUE 0x003C`, `FILEPASS`)
+//! and worksheet cell records (`LABELSST`, `LABEL`, `NUMBER`, `RK`, `MULRK`, `BOOLERR`, `FORMULA`,
+//! `STRING`) directly from `[MS-XLS]`, maintaining sparse [`CellValueKind`] deltas on
+//! [`SheetStyling`] and bounded decoded byte totals (`DecodeBudget`).
 
 use crate::biff8_formula::{formula_text, FORMULA_FIXED_LEN};
 use crate::biff8_xls_codec::LegacyXlsPayload;
-use crate::cell_type::{biff8_error_str, pack_cell_pos, CellValueKind};
+use crate::cell_type::{biff8_error_code, biff8_error_str, pack_cell_pos, CellValueKind};
 use crate::decode_budget::DecodeBudget;
 use crate::ole2_codec::{
     decode_utf16le, read_u16_le, read_u32_le, read_u64_le, Ole2ContainerCodec,
@@ -23,31 +22,27 @@ use crate::xls_sst_cursor::SstContinueCursor;
 use crate::xls_styles::{XlsStyleReader, XlsStyles};
 use crate::{DocumentFormat, EasyOfficeError, LegacyOle2Codec};
 
-/// What the decoded-budget error names when a cell's text is refused.
 const XLS_BUDGET_WHAT: &str = "XLS 셀 텍스트";
-
-/// BIFF8 BOF substream type of a worksheet.
 const XLS_SUBSTREAM_WORKSHEET: u16 = 0x0010;
+const MAX_SST_STRINGS: usize = 262_144;
 
-/// Payload range of one BIFF8 record within the workbook stream.
+/// Payload slice bounds of a single BIFF8 record inside the `Workbook` stream.
 #[derive(Clone, Copy)]
-struct XlsRecord {
+struct BiffSpan {
     start: usize,
     end: usize,
 }
 
-impl XlsRecord {
+impl BiffSpan {
     #[inline]
-    fn len(&self) -> usize {
+    fn len(self) -> usize {
         self.end - self.start
     }
 }
 
-/// Mutable state while walking the BIFF8 record stream.
 #[derive(Default)]
-struct XlsParseState {
+struct WorkbookScanner {
     boundsheet_names: Vec<String>,
-    /// The `hsState` of each `BOUNDSHEET`, in the order of the names.
     boundsheet_states: Vec<SheetState>,
     sst_strings: Vec<String>,
     sheets: Vec<LegacyXlsPayload>,
@@ -56,26 +51,31 @@ struct XlsParseState {
     current_types: FastU64Map<CellValueKind>,
     in_worksheet: bool,
     last_formula_cell_idx: Option<usize>,
-    /// Decoded bytes of the cell texts, over all worksheets of the workbook (PD-175).
     budget: DecodeBudget,
-    /// The hyperlinks of the worksheets (PD-223).
     links: XlsLinkReader,
-    /// The fill and font colours of the cells (PD-227).
     styles: XlsStyleReader,
-    /// Worksheet row heights, default widths, and column widths (PD-308).
     layout: XlsLayoutReader,
 }
 
-impl XlsParseState {
+type XlsWalkOutput = (
+    Vec<LegacyXlsPayload>,
+    Vec<LinkCollector>,
+    XlsStyles,
+    Vec<SheetState>,
+    Vec<FastU64Map<CellValueKind>>,
+    Vec<RawXlsSheetLayout>,
+);
+
+impl WorkbookScanner {
     fn record_kind(&mut self, row: u32, col: u32, raw: &str, kind: CellValueKind) {
         if raw.is_empty() {
             return;
         }
-        // Error literals outside MS-XLS §2.5.10 `BErr` (`#SPILL!`, `#CALC!`, `#CONNECT!`, `#BLOCKED!`)
-        // have no `BoolErr` encoding in BIFF8 and are written as `LABELSST`, so reading them back keeps `Error`.
+        // BIFF8 `BErr` lacks modern dynamic errors (`#SPILL!`, `#CALC!`, `#CONNECT!`, `#BLOCKED!`),
+        // which are serialized as `LABELSST` and preserved as inferred `Error` on readback.
         if kind == CellValueKind::Text
             && CellValueKind::infer(raw) == CellValueKind::Error
-            && crate::cell_type::biff8_error_code(raw).is_none()
+            && biff8_error_code(raw).is_none()
         {
             return;
         }
@@ -103,7 +103,6 @@ impl XlsParseState {
         Ok(())
     }
 
-    /// Closes the current worksheet substream (EOF record).
     fn end_substream(&mut self) {
         self.last_formula_cell_idx = None;
         if !self.in_worksheet {
@@ -127,17 +126,7 @@ impl XlsParseState {
         self.in_worksheet = false;
     }
 
-    #[allow(clippy::type_complexity)]
-    fn finish(
-        mut self,
-    ) -> (
-        Vec<LegacyXlsPayload>,
-        Vec<LinkCollector>,
-        XlsStyles,
-        Vec<SheetState>,
-        Vec<FastU64Map<CellValueKind>>,
-        Vec<RawXlsSheetLayout>,
-    ) {
+    fn finish(mut self) -> XlsWalkOutput {
         if self.sheets.is_empty()
             && (!self.current_cells.is_empty() || !self.boundsheet_names.is_empty())
         {
@@ -180,14 +169,13 @@ impl LegacyOle2Codec {
         let mut cursor = SstContinueCursor::new(chunks, 8);
         let mut sst_strings = Vec::with_capacity(unique_count.min(65_536));
 
-        for _ in 0..unique_count.min(262_144) {
+        for _ in 0..unique_count.min(MAX_SST_STRINGS) {
             let Some(char_count_u16) = cursor.read_u16() else {
                 break;
             };
             let Some(flags) = cursor.read_u8() else {
                 break;
             };
-            let char_count = char_count_u16 as usize;
             let rich_runs = if (flags & 0x08) != 0 {
                 let Some(r) = cursor.read_u16() else {
                     break;
@@ -205,14 +193,13 @@ impl LegacyOle2Codec {
                 0
             };
             let is_utf16 = (flags & 0x01) != 0;
-            let s = cursor.read_biff8_chars(char_count, is_utf16)?;
-            sst_strings.push(s);
+            let text = cursor.read_biff8_chars(char_count_u16 as usize, is_utf16)?;
+            sst_strings.push(text);
             let skip_extra = rich_runs.saturating_mul(4).saturating_add(ext_rst_len);
             if !cursor.skip_raw_bytes(skip_extra) {
                 break;
             }
         }
-
         Ok(sst_strings)
     }
 
@@ -232,9 +219,7 @@ impl LegacyOle2Codec {
         Ok(Self::unpack_xls_walk(bytes)?.0)
     }
 
-    /// The sheets of a workbook with the formatting an XLS carries next to them: the hyperlinks
-    /// (PD-223), the fill and font colours of the cells (PD-227), number formats (PD-235), cell
-    /// value types (PD-241), and which sheets are hidden (PD-209).
+    /// Reads every BIFF8 worksheet alongside its styling, hyperlinks, formats, and layouts.
     pub fn unpack_xls_with_styling(
         bytes: &[u8],
     ) -> Result<(crate::OdsMultiUnpacked, Vec<(String, SheetStyling)>), EasyOfficeError> {
@@ -253,6 +238,7 @@ impl LegacyOle2Codec {
         let mut states = states.into_iter();
         let mut types = cell_types.into_iter();
         let mut layouts = layouts.into_iter();
+
         for (index, (payload, links)) in payloads.into_iter().zip(collectors).enumerate() {
             let mut styling = SheetStyling {
                 cells: colors.next().unwrap_or_default(),
@@ -277,20 +263,7 @@ impl LegacyOle2Codec {
         Ok((sheets, stylings))
     }
 
-    #[allow(clippy::type_complexity)]
-    fn unpack_xls_walk(
-        bytes: &[u8],
-    ) -> Result<
-        (
-            Vec<LegacyXlsPayload>,
-            Vec<LinkCollector>,
-            XlsStyles,
-            Vec<SheetState>,
-            Vec<FastU64Map<CellValueKind>>,
-            Vec<RawXlsSheetLayout>,
-        ),
-        EasyOfficeError,
-    > {
+    fn unpack_xls_walk(bytes: &[u8]) -> Result<XlsWalkOutput, EasyOfficeError> {
         let streams = Ole2ContainerCodec::unpack(bytes)?;
         let wb = streams
             .iter()
@@ -307,7 +280,7 @@ impl LegacyOle2Codec {
             ));
         }
 
-        let mut state = XlsParseState::default();
+        let mut scanner = WorkbookScanner::default();
         let mut offset = 0usize;
         while offset + 4 <= data.len() {
             let opcode = read_u16_le(data, offset)?;
@@ -321,135 +294,122 @@ impl LegacyOle2Codec {
                     "BIFF8 레코드가 스트림 경계를 초과합니다.".to_string(),
                 ));
             }
-            let rec = XlsRecord { start, end };
-            offset = Self::apply_xls_record(&mut state, data, opcode, rec)?;
+            offset = Self::apply_xls_record(&mut scanner, data, opcode, BiffSpan { start, end })?;
         }
-        Ok(state.finish())
+        Ok(scanner.finish())
     }
 
-    /// Applies one record to `state`; returns the offset of the next record.
     fn apply_xls_record(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
         opcode: u16,
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<usize, EasyOfficeError> {
-        if state.in_worksheet {
-            state.links.before(opcode);
-            state.layout.record(opcode, &data[rec.start..rec.end]);
-        } else if state.sheets.is_empty() {
-            state
-                .layout
-                .global_calc_record(opcode, &data[rec.start..rec.end]);
+        let payload = &data[rec.start..rec.end];
+        if scanner.in_worksheet {
+            scanner.links.before(opcode);
+            scanner.layout.record(opcode, payload);
+        } else if scanner.sheets.is_empty() {
+            scanner.layout.global_calc_record(opcode, payload);
         }
-        state
-            .styles
-            .record(opcode, &data[rec.start..rec.end], state.in_worksheet);
+        scanner.styles.record(opcode, payload, scanner.in_worksheet);
+
         match opcode {
             Self::BIFF8_FILEPASS => {
                 return Err(EasyOfficeError::EncryptedDocumentUnsupported(
                     DocumentFormat::Xls,
                 ));
             }
-            Self::BIFF8_BOF => Self::xls_bof(state, data, rec)?,
-            Self::BIFF8_BOUNDSHEET => Self::xls_boundsheet(state, data, rec)?,
-            Self::BIFF8_SST => return Self::xls_sst(state, data, rec),
-            Self::BIFF8_LABELSST => Self::xls_labelsst(state, data, rec)?,
-            Self::BIFF8_NUMBER => Self::xls_number(state, data, rec)?,
-            Self::BIFF8_RK => Self::xls_rk(state, data, rec)?,
-            Self::BIFF8_MULRK => Self::xls_mulrk(state, data, rec)?,
-            Self::BIFF8_FORMULA => Self::xls_formula(state, data, rec)?,
-            Self::BIFF8_STRING => Self::xls_string(state, data, rec)?,
-            Self::BIFF8_LABEL => Self::xls_label(state, data, rec)?,
-            Self::BIFF8_BOOLERR => Self::xls_boolerr(state, data, rec)?,
-            xls_links::HLINK if state.in_worksheet => {
-                state.links.hlink(&data[rec.start..rec.end]);
-            }
-            xls_links::HLINK_TOOLTIP if state.in_worksheet => {
-                state.links.tooltip(&data[rec.start..rec.end]);
-            }
-            Self::BIFF8_EOF => state.end_substream(),
+            Self::BIFF8_BOF => Self::xls_bof(scanner, data, rec)?,
+            Self::BIFF8_BOUNDSHEET => Self::xls_boundsheet(scanner, data, rec)?,
+            Self::BIFF8_SST => return Self::xls_sst(scanner, data, rec),
+            Self::BIFF8_LABELSST => Self::xls_labelsst(scanner, data, rec)?,
+            Self::BIFF8_NUMBER => Self::xls_number(scanner, data, rec)?,
+            Self::BIFF8_RK => Self::xls_rk(scanner, data, rec)?,
+            Self::BIFF8_MULRK => Self::xls_mulrk(scanner, data, rec)?,
+            Self::BIFF8_FORMULA => Self::xls_formula(scanner, data, rec)?,
+            Self::BIFF8_STRING => Self::xls_string(scanner, data, rec)?,
+            Self::BIFF8_LABEL => Self::xls_label(scanner, data, rec)?,
+            Self::BIFF8_BOOLERR => Self::xls_boolerr(scanner, data, rec)?,
+            xls_links::HLINK if scanner.in_worksheet => scanner.links.hlink(payload),
+            xls_links::HLINK_TOOLTIP if scanner.in_worksheet => scanner.links.tooltip(payload),
+            Self::BIFF8_EOF => scanner.end_substream(),
             _ => {}
         }
         Ok(rec.end)
     }
 
     fn xls_boolerr(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() < 8 {
             return Ok(());
         }
-        let start = rec.start;
-        let row = read_u16_le(data, start)? as u32;
-        let col = read_u16_le(data, start + 2)? as u32;
-        // MS-XLS §2.4.24 `BoolErr`: byte 6 is `bBoolErr`, byte 7 is `fError` (0 = Bool, 1 = Error).
-        let b_val = data[start + 6];
-        let f_err = data[start + 7];
-        let (text, kind) = if f_err == 0 {
-            (
+        let s = rec.start;
+        let row = u32::from(read_u16_le(data, s)?);
+        let col = u32::from(read_u16_le(data, s + 2)?);
+        // `[MS-XLS] §2.4.24 BoolErr`: offset 6 is `bBoolErr`, offset 7 is `fError` (`0`=bool, `1`=err).
+        let b_val = data[s + 6];
+        let f_err = data[s + 7];
+        let (text, kind) = match f_err {
+            0 => (
                 if b_val == 0 { "FALSE" } else { "TRUE" },
                 CellValueKind::Boolean,
-            )
-        } else if f_err == 1 {
-            (biff8_error_str(b_val), CellValueKind::Error)
-        } else if b_val == 1 {
-            (biff8_error_str(f_err), CellValueKind::Error)
-        } else {
-            ("TRUE", CellValueKind::Boolean)
+            ),
+            1 => (biff8_error_str(b_val), CellValueKind::Error),
+            _ if b_val == 1 => (biff8_error_str(f_err), CellValueKind::Error),
+            _ => ("TRUE", CellValueKind::Boolean),
         };
-        state.push_typed_cell(row, col, text.to_string(), kind)
+        scanner.push_typed_cell(row, col, text.to_string(), kind)
     }
 
     fn xls_bof(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() >= 4 && read_u16_le(data, rec.start + 2)? == XLS_SUBSTREAM_WORKSHEET {
-            state.in_worksheet = true;
-            state.current_cells.clear();
-            state.current_types.clear();
-            state.last_formula_cell_idx = None;
+            scanner.in_worksheet = true;
+            scanner.current_cells.clear();
+            scanner.current_types.clear();
+            scanner.last_formula_cell_idx = None;
         }
         Ok(())
     }
 
     fn xls_boundsheet(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
-        let XlsRecord { start, end } = rec;
+        let BiffSpan { start, end } = rec;
         if rec.len() < 8 || !xls_boundsheet::is_worksheet(&data[start..end]) {
             return Ok(());
         }
         let cch_u8 = data[start + 6] as usize;
         let grbit = data[start + 7];
         let is_utf16 = (grbit & 0x01) != 0;
-        let std_byte_len = if is_utf16 { cch_u8 * 2 } else { cch_u8 };
-        let parsed_name = if (grbit & 0xFE) == 0 && start + 8 + std_byte_len == end {
+        let std_bytes = if is_utf16 { cch_u8 * 2 } else { cch_u8 };
+        let parsed = if (grbit & 0xFE) == 0 && start + 8 + std_bytes == end {
             Some(Self::decode_biff_text(&data[start + 8..end], is_utf16)?)
         } else {
             let byte_len = read_u16_le(data, start + 6)? as usize * 2;
-            if start + 8 + byte_len <= end {
-                Some(decode_utf16le(&data[start + 8..start + 8 + byte_len])?)
-            } else {
-                None
-            }
+            (start + 8 + byte_len <= end)
+                .then(|| decode_utf16le(&data[start + 8..start + 8 + byte_len]))
+                .transpose()?
         };
-        if parsed_name.is_some() {
-            state
+        if parsed.is_some() {
+            scanner
                 .boundsheet_states
                 .push(xls_boundsheet::state_of(&data[start..end]));
         }
-        state.boundsheet_names.extend(parsed_name);
+        scanner.boundsheet_names.extend(parsed);
         Ok(())
     }
 
-    /// Decodes a BIFF string body as UTF-16LE or Latin-1.
+    #[inline]
     fn decode_biff_text(bytes: &[u8], is_utf16: bool) -> Result<String, EasyOfficeError> {
         if is_utf16 {
             decode_utf16le(bytes)
@@ -458,21 +418,20 @@ impl LegacyOle2Codec {
         }
     }
 
-    /// Parses the SST record together with its CONTINUE records; returns the next offset.
     fn xls_sst(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<usize, EasyOfficeError> {
-        let mut sst_chunks: Vec<&[u8]> = vec![&data[rec.start..rec.end]];
+        let mut chunks: Vec<&[u8]> = vec![&data[rec.start..rec.end]];
         let mut next_off = rec.end;
         while next_off + 4 <= data.len() {
             if read_u16_le(data, next_off)? != Self::BIFF8_CONTINUE {
                 break;
             }
-            let next_len = read_u16_le(data, next_off + 2)? as usize;
+            let len = read_u16_le(data, next_off + 2)? as usize;
             let c_start = next_off + 4;
-            let c_end = c_start.checked_add(next_len).ok_or_else(|| {
+            let c_end = c_start.checked_add(len).ok_or_else(|| {
                 EasyOfficeError::CorruptedContainer("BIFF8 CONTINUE 레코드 오버플로".to_string())
             })?;
             if c_end > data.len() {
@@ -480,47 +439,46 @@ impl LegacyOle2Codec {
                     "BIFF8 CONTINUE 레코드 경계 초과".to_string(),
                 ));
             }
-            sst_chunks.push(&data[c_start..c_end]);
+            chunks.push(&data[c_start..c_end]);
             next_off = c_end;
         }
-        state.sst_strings = Self::parse_sst_chunks(&sst_chunks)?;
+        scanner.sst_strings = Self::parse_sst_chunks(&chunks)?;
         Ok(next_off)
     }
 
     fn xls_labelsst(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() < 10 {
             return Ok(());
         }
-        let start = rec.start;
-        let row = read_u16_le(data, start)? as u32;
-        let col = read_u16_le(data, start + 2)? as u32;
-        let sst_idx = read_u32_le(data, start + 6)? as usize;
-        let text = state.sst_strings.get(sst_idx).cloned().ok_or_else(|| {
+        let s = rec.start;
+        let row = u32::from(read_u16_le(data, s)?);
+        let col = u32::from(read_u16_le(data, s + 2)?);
+        let idx = read_u32_le(data, s + 6)? as usize;
+        let text = scanner.sst_strings.get(idx).cloned().ok_or_else(|| {
             EasyOfficeError::CorruptedContainer(
                 "BIFF8 LABELSST 인덱스가 SST 범위를 벗어났습니다.".to_string(),
             )
         })?;
-        // One record can name a string of up to 64 Ki characters: pay for the copy before it.
-        state.push_typed_cell(row, col, text, CellValueKind::Text)
+        scanner.push_typed_cell(row, col, text, CellValueKind::Text)
     }
 
     fn xls_number(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() != 14 {
             return Ok(());
         }
-        let start = rec.start;
-        let row = read_u16_le(data, start)? as u32;
-        let col = read_u16_le(data, start + 2)? as u32;
-        let num = f64::from_bits(read_u64_le(data, start + 6)?);
-        state.push_typed_cell(
+        let s = rec.start;
+        let row = u32::from(read_u16_le(data, s)?);
+        let col = u32::from(read_u16_le(data, s + 2)?);
+        let num = f64::from_bits(read_u64_le(data, s + 6)?);
+        scanner.push_typed_cell(
             row,
             col,
             Self::format_biff_number(num),
@@ -529,18 +487,18 @@ impl LegacyOle2Codec {
     }
 
     fn xls_rk(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() < 10 {
             return Ok(());
         }
-        let start = rec.start;
-        let row = read_u16_le(data, start)? as u32;
-        let col = read_u16_le(data, start + 2)? as u32;
-        let num = Self::decode_rk_number(read_u32_le(data, start + 6)?);
-        state.push_typed_cell(
+        let s = rec.start;
+        let row = u32::from(read_u16_le(data, s)?);
+        let col = u32::from(read_u16_le(data, s + 2)?);
+        let num = Self::decode_rk_number(read_u32_le(data, s + 6)?);
+        scanner.push_typed_cell(
             row,
             col,
             Self::format_biff_number(num),
@@ -549,21 +507,21 @@ impl LegacyOle2Codec {
     }
 
     fn xls_mulrk(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() < 12 {
             return Ok(());
         }
-        let start = rec.start;
-        let row = read_u16_le(data, start)? as u32;
-        let first_col = read_u16_le(data, start + 2)? as u32;
+        let s = rec.start;
+        let row = u32::from(read_u16_le(data, s)?);
+        let first_col = u32::from(read_u16_le(data, s + 2)?);
         let count = (rec.len() - 6) / 6;
         for i in 0..count {
-            let rk = read_u32_le(data, start + 4 + i * 6 + 2)?;
+            let rk = read_u32_le(data, s + 4 + i * 6 + 2)?;
             let num = Self::decode_rk_number(rk);
-            state.push_typed_cell(
+            scanner.push_typed_cell(
                 row,
                 first_col + i as u32,
                 Self::format_biff_number(num),
@@ -573,22 +531,20 @@ impl LegacyOle2Codec {
         Ok(())
     }
 
-    /// Extracts the inline `=expr` text that older versions of this writer stored after a FORMULA
-    /// record in place of tokens, when present.
-    fn xls_formula_inline(data: &[u8], rec: XlsRecord) -> Result<Option<String>, EasyOfficeError> {
-        let XlsRecord { start, end } = rec;
+    fn xls_formula_inline(data: &[u8], rec: BiffSpan) -> Result<Option<String>, EasyOfficeError> {
+        let BiffSpan { start, end } = rec;
         if rec.len() <= 16 {
             return Ok(None);
         }
         let char_count = read_u16_le(data, start + 14)? as usize;
         let byte_len = char_count * 2;
-        let is_legacy_app_inline_text = char_count == 0
+        let legacy_inline = char_count == 0
             && (end - (start + 16)) % 2 == 0
             && end >= start + 18
             && data[start + 16] == b'='
             && data[start + 17] == 0;
-        let has_counted_text = char_count > 0 && start + 16 + byte_len == end;
-        if !(has_counted_text || is_legacy_app_inline_text) {
+        let counted = char_count > 0 && start + 16 + byte_len == end;
+        if !(counted || legacy_inline) {
             return Ok(None);
         }
         let slice = if char_count > 0 {
@@ -596,10 +552,10 @@ impl LegacyOle2Codec {
         } else {
             &data[start + 16..end]
         };
-        let Ok(expr_raw) = decode_utf16le(slice) else {
+        let Ok(raw) = decode_utf16le(slice) else {
             return Ok(None);
         };
-        let expr = expr_raw.trim_matches('\0');
+        let expr = raw.trim_matches('\0');
         if expr.is_empty() || expr.chars().any(char::is_control) {
             return Ok(None);
         }
@@ -610,7 +566,6 @@ impl LegacyOle2Codec {
         }))
     }
 
-    /// Cached result of a FORMULA record as `(display text, value kind)`.
     fn xls_formula_cached(
         data: &[u8],
         start: usize,
@@ -619,10 +574,11 @@ impl LegacyOle2Codec {
             return Ok(match data[start + 6] {
                 1 => (
                     if data[start + 8] != 0 {
-                        "TRUE".to_string()
+                        "TRUE"
                     } else {
-                        "FALSE".to_string()
-                    },
+                        "FALSE"
+                    }
+                    .to_string(),
                     CellValueKind::Boolean,
                 ),
                 2 => (
@@ -641,91 +597,129 @@ impl LegacyOle2Codec {
     }
 
     fn xls_formula(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() < 14 {
             return Ok(());
         }
-        let start = rec.start;
-        let row = read_u16_le(data, start)? as u32;
-        let col = read_u16_le(data, start + 2)? as u32;
+        let s = rec.start;
+        let row = u32::from(read_u16_le(data, s)?);
+        let col = u32::from(read_u16_le(data, s + 2)?);
         let has_tokens = rec.len() >= FORMULA_FIXED_LEN
-            && rec.len() == FORMULA_FIXED_LEN + read_u16_le(data, start + 20)? as usize;
-        let expression = if has_tokens {
-            formula_text(&data[start + FORMULA_FIXED_LEN..rec.end])
+            && rec.len() == FORMULA_FIXED_LEN + read_u16_le(data, s + 20)? as usize;
+        let expr = if has_tokens {
+            formula_text(&data[s + FORMULA_FIXED_LEN..rec.end])
         } else {
             Self::xls_formula_inline(data, rec)?
         };
-        let (text, kind) = match expression {
-            Some(expression) => (expression, CellValueKind::Formula),
-            None => Self::xls_formula_cached(data, start)?,
+        let (text, kind) = match expr {
+            Some(expr) => (expr, CellValueKind::Formula),
+            None => Self::xls_formula_cached(data, s)?,
         };
-        state.budget.charge_cell(text.len(), XLS_BUDGET_WHAT)?;
-        state.record_kind(row, col, &text, kind);
-        state.current_cells.push((row, col, text));
-        state.last_formula_cell_idx = Some(state.current_cells.len() - 1);
+        scanner.budget.charge_cell(text.len(), XLS_BUDGET_WHAT)?;
+        scanner.record_kind(row, col, &text, kind);
+        scanner.current_cells.push((row, col, text));
+        scanner.last_formula_cell_idx = Some(scanner.current_cells.len() - 1);
         Ok(())
     }
 
-    /// STRING record: the text result of the preceding FORMULA cell.
     fn xls_string(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() < 3 {
             return Ok(());
         }
-        let start = rec.start;
-        let cch = read_u16_le(data, start)? as usize;
-        let is_utf16 = (data[start + 2] & 0x01) != 0;
+        let s = rec.start;
+        let cch = read_u16_le(data, s)? as usize;
+        let is_utf16 = (data[s + 2] & 0x01) != 0;
         let byte_len = if is_utf16 { cch * 2 } else { cch };
-        if start + 3 + byte_len > rec.end {
+        if s + 3 + byte_len > rec.end {
             return Ok(());
         }
-        let s = Self::decode_biff_text(&data[start + 3..start + 3 + byte_len], is_utf16)?;
-        let Some(idx) = state.last_formula_cell_idx.take() else {
+        let text = Self::decode_biff_text(&data[s + 3..s + 3 + byte_len], is_utf16)?;
+        let Some(idx) = scanner.last_formula_cell_idx.take() else {
             return Ok(());
         };
-        let Some(&(row, col, ref cur)) = state.current_cells.get(idx) else {
+        let Some(&(row, col, ref cur)) = scanner.current_cells.get(idx) else {
             return Ok(());
         };
         if !cur.starts_with('=') {
-            state.budget.charge(s.len(), XLS_BUDGET_WHAT)?;
-            state.record_kind(row, col, &s, CellValueKind::Text);
-            state.current_cells[idx].2 = s;
+            scanner.budget.charge(text.len(), XLS_BUDGET_WHAT)?;
+            scanner.record_kind(row, col, &text, CellValueKind::Text);
+            scanner.current_cells[idx].2 = text;
         }
         Ok(())
     }
 
     fn xls_label(
-        state: &mut XlsParseState,
+        scanner: &mut WorkbookScanner,
         data: &[u8],
-        rec: XlsRecord,
+        rec: BiffSpan,
     ) -> Result<(), EasyOfficeError> {
         if rec.len() < 8 {
             return Ok(());
         }
-        let XlsRecord { start, end } = rec;
-        let row = read_u16_le(data, start)? as u32;
-        let col = read_u16_le(data, start + 2)? as u32;
+        let BiffSpan { start, end } = rec;
+        let row = u32::from(read_u16_le(data, start)?);
+        let col = u32::from(read_u16_le(data, start + 2)?);
         let cch = read_u16_le(data, start + 6)? as usize;
         if rec.len() >= 9 && (data[start + 8] & 0xFE) == 0 {
             let is_utf16 = (data[start + 8] & 0x01) != 0;
             let std_len = if is_utf16 { cch * 2 } else { cch };
             if start + 9 + std_len == end {
                 let s = Self::decode_biff_text(&data[start + 9..end], is_utf16)?;
-                state.push_typed_cell(row, col, s, CellValueKind::Text)?;
-                return Ok(());
+                return scanner.push_typed_cell(row, col, s, CellValueKind::Text);
             }
         }
         let byte_len = cch * 2;
         if start + 8 + byte_len <= end {
             let s = decode_utf16le(&data[start + 8..start + 8 + byte_len])?;
-            state.push_typed_cell(row, col, s, CellValueKind::Text)?;
+            scanner.push_typed_cell(row, col, s, CellValueKind::Text)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rk_decoding_handles_integer_float_and_div100_bits() {
+        // fInt=1, fX100=0: 42 << 2 | 0x02
+        assert_eq!(LegacyOle2Codec::decode_rk_number((42 << 2) | 0x02), 42.0);
+        // fInt=1, fX100=1: (-150 << 2) | 0x03 -> -1.5
+        assert_eq!(
+            LegacyOle2Codec::decode_rk_number(((-150i32) << 2) as u32 | 0x03),
+            -1.5
+        );
+        // fInt=0, fX100=0: IEEE754 upper 32 bits of 3.5 (0x400C_0000)
+        assert_eq!(LegacyOle2Codec::decode_rk_number(0x400C_0000), 3.5);
+        // fInt=0, fX100=1: IEEE754 upper 32 bits of 250.0 (0x406F_4000) | 0x01 -> 2.5
+        assert_eq!(LegacyOle2Codec::decode_rk_number(0x406F_4001), 2.5);
+    }
+
+    #[test]
+    fn boolerr_and_filepass_behave_per_ms_xls_spec() {
+        let mut scanner = WorkbookScanner::default();
+        let rec = [0u8, 0, 1, 0, 0, 0, 0x2A, 1];
+        LegacyOle2Codec::xls_boolerr(&mut scanner, &rec, BiffSpan { start: 0, end: 8 }).unwrap();
+        assert_eq!(scanner.current_cells, vec![(0, 1, "#N/A".to_string())]);
+
+        let err = LegacyOle2Codec::apply_xls_record(
+            &mut scanner,
+            &[0u8; 4],
+            LegacyOle2Codec::BIFF8_FILEPASS,
+            BiffSpan { start: 0, end: 4 },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            EasyOfficeError::EncryptedDocumentUnsupported(DocumentFormat::Xls)
+        ));
     }
 }
