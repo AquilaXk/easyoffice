@@ -57,6 +57,9 @@ export const PERMISSIVE_SPDX_IDS = new Set([
   "Unicode-DFS-2016",
   "BSL-1.0",
   "OFL-1.1",
+  // IJG (Independent JPEG Group): BSD-style, only an attribution notice is required. The rhwp JPEG crates carry
+  // `... AND IJG`; the notice is in THIRD_PARTY_NOTICES.md (PD-403).
+  "IJG",
 ]);
 
 function tokenizeSpdx(rawExpr) {

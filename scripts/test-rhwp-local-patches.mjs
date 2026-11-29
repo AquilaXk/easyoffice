@@ -78,6 +78,14 @@ test("the record is read and its structure is checked", () => {
   assert.ok(checkRhwpPatchRecord(root, missing).some((e) => e.includes("is missing")));
 });
 
+test("a diff whose line ends became CRLF (Windows checkout) still applies to the recorded result", () => {
+  const { root, dir } = makeSetup();
+  const diffFile = path.join(root, "patches/rhwp/b.patch");
+  fs.writeFileSync(diffFile, fs.readFileSync(diffFile, "utf8").replace(/\n/g, "\r\n"));
+  applyRhwpPatches(root, dir, loadRhwpPatches(root));
+  assert.equal(fs.readFileSync(path.join(dir, FILE), "utf8"), PATCHED_TEXT);
+});
+
 test("the diffs are applied to the upstream file, again after a reset, and the result must be the recorded one", () => {
   const { root, dir } = makeSetup();
   const patches = loadRhwpPatches(root);

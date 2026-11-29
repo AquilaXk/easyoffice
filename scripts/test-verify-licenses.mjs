@@ -79,6 +79,8 @@ test("SPDX classifier accepts permissive expressions and rejects copyleft or mal
     "Unlicense OR MIT",
     "0BSD OR MIT OR Apache-2.0",
     "Zlib",
+    "(MIT OR Apache-2.0) AND IJG",
+    "(MIT OR Apache-2.0 OR Zlib) AND IJG",
   ]) {
     assert.equal(classifySpdx(expr).kind, "permissive", expr);
   }

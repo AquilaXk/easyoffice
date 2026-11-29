@@ -58,8 +58,8 @@ export function checkRhwpPatchRecord(root, patches) {
   return errors;
 }
 
-function git(cwd, args) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+function git(cwd, args, input) {
+  return execFileSync("git", args, { cwd, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
 }
 
 const blobOf = (dir, rel) => (fs.existsSync(path.join(dir, rel)) ? blobOid(fs.readFileSync(path.join(dir, rel))) : null);
@@ -80,7 +80,9 @@ export function applyRhwpPatches(root, dir, patches) {
       throw new Error(`${rel} is neither the version the patches were made against (${record.base.slice(0, 10)}) nor the patched one; it is ${String(before).slice(0, 10)}`);
     }
     for (const patch of record.patches) {
-      git(dir, ["apply", "--whitespace=nowarn", "--", path.resolve(root, patch.file)]);
+      // A Windows checkout may have turned the diff into CRLF; `git apply` rejects that, so feed it LF-only on stdin.
+      const diff = fs.readFileSync(path.resolve(root, patch.file), "utf8").replace(/\r\n/g, "\n");
+      git(dir, ["apply", "--whitespace=nowarn"], diff);
     }
     const after = blobOf(dir, rel);
     if (after !== record.patched) {
