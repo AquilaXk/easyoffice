@@ -73,6 +73,24 @@ impl IntervalIndex {
             + self.block_cap_sum * std::mem::size_of::<IntervalEntry>()
     }
 
+    #[cfg(test)]
+    pub(crate) fn exact_heap_bytes(&self) -> usize {
+        let block_bytes: usize = self
+            .blocks
+            .iter()
+            .map(|b| b.capacity() * std::mem::size_of::<IntervalEntry>())
+            .sum();
+        self.blocks.capacity() * std::mem::size_of::<Vec<IntervalEntry>>()
+            + self.meta.capacity() * std::mem::size_of::<BlockMeta>()
+            + self.seg.capacity() * std::mem::size_of::<SegNode>()
+            + block_bytes
+    }
+
+    #[cfg(test)]
+    pub(crate) fn force_len_for_test(&mut self, len: usize) {
+        self.len = len;
+    }
+
     /// Inserts inclusive `[low, high]` with tag `id`. Fails closed past [`MAX_INTERVALS`].
     pub(crate) fn try_insert(
         &mut self,
@@ -382,13 +400,16 @@ mod tests {
                 expected.sort_unstable();
                 assert_eq!(got, expected);
             }
+            assert_eq!(idx.heap_bytes(), idx.exact_heap_bytes());
         }
 
         for (lo, hi, id) in live {
             assert!(idx.remove(lo, hi, id));
+            assert_eq!(idx.heap_bytes(), idx.exact_heap_bytes());
         }
         assert!(idx.is_empty());
         assert_eq!(idx.heap_bytes(), 0);
+        assert_eq!(idx.exact_heap_bytes(), 0);
     }
 
     #[test]

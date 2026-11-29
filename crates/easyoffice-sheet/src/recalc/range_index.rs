@@ -414,41 +414,81 @@ impl RangeIndex {
         }
         let row = coord.row();
         let col = coord.col();
-        let tkey = tile_key(sheet, row >> TILE_ROW_SHIFT, col >> TILE_COL_SHIFT);
-        if let Some(bucket) = self.tiles.get(&tkey) {
-            for &rid in bucket {
-                let slot = &self.slots[rid as usize];
-                if slot.live && slot.key.contains(row, col) && self.seen_ranges.mark(rid) {
-                    for &dep in slot.deps.as_slice() {
-                        on_vertex(dep);
+        if !self.tiles.is_empty() {
+            let tkey = tile_key(sheet, row >> TILE_ROW_SHIFT, col >> TILE_COL_SHIFT);
+            if let Some(bucket) = self.tiles.get(&tkey) {
+                for &rid in bucket {
+                    let slot = &self.slots[rid as usize];
+                    if slot.live && slot.key.contains(row, col) && self.seen_ranges.mark(rid) {
+                        for &dep in slot.deps.as_slice() {
+                            on_vertex(dep);
+                        }
                     }
                 }
             }
         }
-        if let Some(iv) = self.col_intervals.get(&col_key(sheet, col)) {
-            iv.stab(row, |rid| {
-                let slot = &self.slots[rid as usize];
-                if slot.live && self.seen_ranges.mark(rid) {
-                    for &dep in slot.deps.as_slice() {
-                        on_vertex(dep);
+        if !self.col_intervals.is_empty() {
+            if let Some(iv) = self.col_intervals.get(&col_key(sheet, col)) {
+                iv.stab(row, |rid| {
+                    let slot = &self.slots[rid as usize];
+                    if slot.live && self.seen_ranges.mark(rid) {
+                        for &dep in slot.deps.as_slice() {
+                            on_vertex(dep);
+                        }
                     }
-                }
-            });
+                });
+            }
         }
-        if let Some(iv) = self.wide_rows.get(&sheet) {
-            iv.stab(row, |rid| {
-                let slot = &self.slots[rid as usize];
-                if slot.live
-                    && slot.key.c0 <= col
-                    && col <= slot.key.c1
-                    && self.seen_ranges.mark(rid)
-                {
-                    for &dep in slot.deps.as_slice() {
-                        on_vertex(dep);
+        if !self.wide_rows.is_empty() {
+            if let Some(iv) = self.wide_rows.get(&sheet) {
+                iv.stab(row, |rid| {
+                    let slot = &self.slots[rid as usize];
+                    if slot.live
+                        && slot.key.c0 <= col
+                        && col <= slot.key.c1
+                        && self.seen_ranges.mark(rid)
+                    {
+                        for &dep in slot.deps.as_slice() {
+                            on_vertex(dep);
+                        }
                     }
-                }
-            });
+                });
+            }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn exact_heap_bytes(&self) -> usize {
+        if self.live_ranges == 0 && self.edge_count == 0 && self.slots.is_empty() {
+            return 0;
+        }
+        let slot_deps: usize = self.slots.iter().map(|s| s.deps.heap_bytes()).sum();
+        let tile_vecs: usize = self
+            .tiles
+            .values()
+            .map(|v| v.capacity() * std::mem::size_of::<u32>())
+            .sum();
+        let col_ivs: usize = self
+            .col_intervals
+            .values()
+            .map(IntervalIndex::exact_heap_bytes)
+            .sum();
+        let wide_ivs: usize = self
+            .wide_rows
+            .values()
+            .map(IntervalIndex::exact_heap_bytes)
+            .sum();
+        self.slots.capacity() * std::mem::size_of::<RangeSlot>()
+            + self.free_slots.capacity() * std::mem::size_of::<u32>()
+            + self.by_key.capacity() * (std::mem::size_of::<RangeKey>() + 4)
+            + self.tiles.capacity() * (8 + std::mem::size_of::<Vec<u32>>())
+            + self.col_intervals.capacity() * (8 + std::mem::size_of::<IntervalIndex>())
+            + self.wide_rows.capacity() * (2 + std::mem::size_of::<IntervalIndex>())
+            + self.seen_ranges.heap_bytes()
+            + slot_deps
+            + tile_vecs
+            + col_ivs
+            + wide_ivs
     }
 
     fn attach_spatial(&mut self, key: RangeKey, rid: u32) -> Result<(), EasyOfficeError> {
@@ -476,12 +516,30 @@ impl RangeIndex {
                 let after = iv.heap_bytes();
                 adjust_bytes(&mut self.interval_bytes, before, after);
                 if let Err(err) = res {
+                    let cur_ck = col_key(key.sheet, col);
+                    if self
+                        .col_intervals
+                        .get(&cur_ck)
+                        .is_some_and(IntervalIndex::is_empty)
+                    {
+                        self.col_intervals.remove(&cur_ck);
+                    }
                     for done in key.c0..col {
-                        if let Some(prev) = self.col_intervals.get_mut(&col_key(key.sheet, done)) {
+                        let prev_ck = col_key(key.sheet, done);
+                        let mut drop_prev = false;
+                        if let Some(prev) = self.col_intervals.get_mut(&prev_ck) {
                             let pb = prev.heap_bytes();
                             prev.remove(key.r0, key.r1, rid);
                             let pa = prev.heap_bytes();
-                            adjust_bytes(&mut self.interval_bytes, pb, pa);
+                            drop_prev = prev.is_empty();
+                            adjust_bytes(
+                                &mut self.interval_bytes,
+                                pb,
+                                if drop_prev { 0 } else { pa },
+                            );
+                        }
+                        if drop_prev {
+                            self.col_intervals.remove(&prev_ck);
                         }
                     }
                     return Err(err);
@@ -493,7 +551,15 @@ impl RangeIndex {
         let before = iv.heap_bytes();
         let res = iv.try_insert(key.r0, key.r1, rid);
         let after = iv.heap_bytes();
-        adjust_bytes(&mut self.interval_bytes, before, after);
+        let drop_wide = iv.is_empty();
+        adjust_bytes(
+            &mut self.interval_bytes,
+            before,
+            if drop_wide { 0 } else { after },
+        );
+        if res.is_err() && drop_wide {
+            self.wide_rows.remove(&key.sheet);
+        }
         res?;
         Ok(())
     }
@@ -594,5 +660,109 @@ mod tests {
         }
         assert!(matches!(bucket, DepBucket::Small(_)));
         assert_eq!(bucket.as_slice().len(), 30);
+    }
+
+    #[test]
+    fn range_index_heap_bytes_and_rollback_match_exact_traversal() {
+        let mut idx = RangeIndex::default();
+        let mut live: Vec<(RangeKey, u32)> = Vec::new();
+        let mut rng = 0x243f_6a88_85a3_08d3u64;
+
+        for step in 0..800u32 {
+            rng = rng
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            if (rng & 3) == 0 && !live.is_empty() {
+                let pick = ((rng >> 32) as usize) % live.len();
+                let (key, v) = live.swap_remove(pick);
+                assert!(idx.remove(&key, v));
+                assert!(!idx.remove(&key, v));
+            } else {
+                let kind = (rng >> 60) % 3;
+                let sheet = ((rng >> 48) as u16) % 3;
+                let r0 = ((rng >> 32) as u32) % 500;
+                let (r1, c0, c1) = match kind {
+                    // Small tiled range
+                    0 => (
+                        r0 + ((rng >> 20) as u32 % 10),
+                        (rng as u32) % 20,
+                        ((rng as u32) % 20) + 2,
+                    ),
+                    // Narrow tall column range -> col_intervals
+                    1 => (r0 + 2_500, (rng as u32) % 8, (rng as u32) % 8 + 2),
+                    // Wide row range -> wide_rows
+                    _ => (r0 + 100, 0, 25),
+                };
+                let key = RangeKey {
+                    sheet,
+                    r0,
+                    r1,
+                    c0,
+                    c1,
+                };
+                let v = step % 90;
+                if idx.try_insert(key, v).unwrap() {
+                    live.push((key, v));
+                }
+            }
+            assert_eq!(idx.heap_bytes(), idx.exact_heap_bytes());
+        }
+
+        // Trigger fail-closed rollback across wide_rows and col_intervals when MAX_INTERVALS is reached.
+        let mut full_wide = IntervalIndex::default();
+        full_wide.force_len_for_test(super::super::interval::MAX_INTERVALS);
+        idx.wide_rows.insert(9, full_wide);
+        idx.interval_bytes += idx.wide_rows[&9].heap_bytes();
+        let wide_fail = RangeKey {
+            sheet: 9,
+            r0: 1,
+            r1: 1_000,
+            c0: 0,
+            c1: 30,
+        };
+        let before_slots = idx.slots.len();
+        let before_ranges = idx.range_count();
+        let before_edges = idx.edge_count();
+        assert!(matches!(
+            idx.try_insert(wide_fail, 500),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ));
+        assert_eq!(idx.slots.len(), before_slots);
+        assert_eq!(idx.range_count(), before_ranges);
+        assert_eq!(idx.edge_count(), before_edges);
+        assert_eq!(idx.heap_bytes(), idx.exact_heap_bytes());
+        idx.interval_bytes -= idx.wide_rows.remove(&9).unwrap().heap_bytes();
+
+        // Rollback mid-way across col_intervals (col 0 succeeds, col 1 overflows).
+        let mut full_col = IntervalIndex::default();
+        full_col.force_len_for_test(super::super::interval::MAX_INTERVALS);
+        idx.col_intervals.insert(col_key(8, 1), full_col);
+        idx.interval_bytes += idx.col_intervals[&col_key(8, 1)].heap_bytes();
+        let col_fail = RangeKey {
+            sheet: 8,
+            r0: 0,
+            r1: 5_000,
+            c0: 0,
+            c1: 2,
+        };
+        assert!(matches!(
+            idx.try_insert(col_fail, 501),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ));
+        assert!(!idx.col_intervals.contains_key(&col_key(8, 0)));
+        assert_eq!(idx.heap_bytes(), idx.exact_heap_bytes());
+        idx.interval_bytes -= idx
+            .col_intervals
+            .remove(&col_key(8, 1))
+            .unwrap()
+            .heap_bytes();
+
+        for (key, v) in live {
+            assert!(idx.remove(&key, v));
+            assert_eq!(idx.heap_bytes(), idx.exact_heap_bytes());
+        }
+        idx.release_if_empty();
+        assert_eq!(idx.heap_bytes(), 0);
+        assert_eq!(idx.exact_heap_bytes(), 0);
     }
 }

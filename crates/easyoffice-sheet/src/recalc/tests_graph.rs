@@ -229,6 +229,118 @@ fn fail_closed_on_vertex_and_edge_graph_limits() {
     assert!(matches!(verr, EasyOfficeError::ResourceBudgetExceeded(_)));
 }
 
+#[test]
+fn cell_metadata_only_and_single_cell_range_collapse_avoid_spurious_edges_and_cycles() {
+    let mut wb = WorkbookEngine::new();
+    wb.add_sheet("S");
+    wb.set_cell("S", "A1", "=B1+1").unwrap();
+    wb.set_cell("S", "B1", "=CELL(\"address\", A1)").unwrap();
+    wb.set_cell("S", "C1", "=SUM(A1:A1)").unwrap();
+
+    let mut g = DepGraph::default();
+    let mut refs = Vec::new();
+    for (idx, coord) in [(0, pcc(0, 0)), (1, pcc(0, 1)), (2, pcc(0, 2))] {
+        let _ = idx;
+        let v = g.add_vertex(0, coord);
+        let ast = wb.sheets()[0]
+            .compiled_asts
+            .get(&coord)
+            .and_then(|r| r.as_ref().ok())
+            .expect("compiled ast");
+        collect_refs(&wb, 0, ast, &mut refs);
+        g.register(v, &refs);
+    }
+
+    assert!(
+        !g.detect_cycle().unwrap(),
+        "CELL(\"address\", A1) reads only metadata and must not form a dependency cycle"
+    );
+    assert_eq!(
+        g.range_count(),
+        0,
+        "1x1 range A1:A1 must collapse to Ref::Cell without allocating RangeIndex entries"
+    );
+}
+
+#[test]
+fn dep_graph_heap_bytes_estimate_matches_exact_traversal_across_random_edits_and_rollbacks() {
+    let mut g = DepGraph::default();
+    let mut active: Vec<(u32, Vec<Ref>)> = Vec::new();
+    let mut rng = 0x517c_c1b7_2722_0a95u64;
+
+    for step in 0..600u32 {
+        rng = rng
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        if (rng & 3) == 0 && !active.is_empty() {
+            let pick = ((rng >> 32) as usize) % active.len();
+            let (v, refs) = active.swap_remove(pick);
+            g.unregister(v, &refs);
+            g.remove_vertex(v);
+        } else {
+            let coord = pcc(step + 1, (step % 50) + 1);
+            let v = g.add_vertex(0, coord);
+            let hub_cell = Ref::Cell {
+                sheet: 0,
+                coord: pcc(0, 0),
+            };
+            let local_cell = Ref::Cell {
+                sheet: 0,
+                coord: pcc((step % 17) + 1, 0),
+            };
+            let rect = if (step % 5) == 0 {
+                Ref::Rect {
+                    sheet: 0,
+                    r0: 10,
+                    r1: 20,
+                    c0: 0,
+                    c1: 24,
+                }
+            } else {
+                Ref::Rect {
+                    sheet: 0,
+                    r0: (step % 40) * 10,
+                    r1: (step % 40) * 10 + 150,
+                    c0: step % 5,
+                    c1: step % 5 + 1,
+                }
+            };
+            let refs = vec![hub_cell, local_cell, rect];
+            if (step % 7) == 0 {
+                let mut pairs = vec![(hub_cell, v), (local_cell, v), (rect, v)];
+                g.register_batch(&mut pairs);
+            } else {
+                g.register(v, &refs);
+            }
+            active.push((v, refs));
+        }
+        assert_eq!(g.heap_bytes_estimate(), g.exact_heap_bytes_estimate());
+    }
+
+    // Fail-closed batch error on fresh cell key must not leak an empty DepBucket.
+    let before_cells = g.cell_deps.len();
+    let mut bad_batch = vec![(
+        Ref::Cell {
+            sheet: 7,
+            coord: pcc(123, 45),
+        },
+        MAX_VERTEX_ID,
+    )];
+    assert!(matches!(
+        g.try_register_batch(&mut bad_batch),
+        Err(EasyOfficeError::ResourceBudgetExceeded(_))
+    ));
+    assert_eq!(g.cell_deps.len(), before_cells);
+    assert_eq!(g.heap_bytes_estimate(), g.exact_heap_bytes_estimate());
+
+    for (v, refs) in active {
+        g.unregister(v, &refs);
+        g.remove_vertex(v);
+        assert_eq!(g.heap_bytes_estimate(), g.exact_heap_bytes_estimate());
+    }
+    assert_eq!(g.heap_bytes_estimate(), 0);
+}
+
 #[ignore]
 #[test]
 fn bench_q3_dep_unregister_release() {

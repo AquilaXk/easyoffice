@@ -52,12 +52,23 @@ impl Ref {
         let ac = range.start.col();
         let br = range.end.row();
         let bc = range.end.col();
-        Self::Rect {
-            sheet,
-            r0: ar.min(br),
-            r1: ar.max(br),
-            c0: ac.min(bc),
-            c1: ac.max(bc),
+        let r0 = ar.min(br);
+        let r1 = ar.max(br);
+        let c0 = ac.min(bc);
+        let c1 = ac.max(bc);
+        if r0 == r1 && c0 == c1 {
+            Self::Cell {
+                sheet,
+                coord: range.start,
+            }
+        } else {
+            Self::Rect {
+                sheet,
+                r0,
+                r1,
+                c0,
+                c1,
+            }
         }
     }
 }
@@ -152,8 +163,12 @@ pub(crate) fn collect_refs(
                 if is_volatile_function(&fc.name) {
                     volatile = true;
                 }
-                for arg in fc.args.iter().rev() {
-                    stack.push(arg);
+                if crate::functions_info_ref::cell_arg_is_metadata_only(fc) {
+                    stack.push(&fc.args[0]);
+                } else {
+                    for arg in fc.args.iter().rev() {
+                        stack.push(arg);
+                    }
                 }
             }
             Expr::Call(call) => {
@@ -247,6 +262,22 @@ impl DepGraph {
             + self.cell_deps.capacity() * (8 + std::mem::size_of::<DepBucket>())
             + self.cell_dep_bytes
             + self.ranges.heap_bytes()
+            + self.volatile.heap_bytes()
+            + self.visited.heap_bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn exact_heap_bytes_estimate(&self) -> usize {
+        if self.live_vertices == 0 && self.edge_count() == 0 && self.vertices.is_empty() {
+            return 0;
+        }
+        let cell_buckets: usize = self.cell_deps.values().map(DepBucket::heap_bytes).sum();
+        self.vertices.capacity() * std::mem::size_of::<VertexSlot>()
+            + self.free_vertices.capacity() * std::mem::size_of::<u32>()
+            + self.vertex_of.capacity() * (8 + 4)
+            + self.cell_deps.capacity() * (8 + std::mem::size_of::<DepBucket>())
+            + cell_buckets
+            + self.ranges.exact_heap_bytes()
             + self.volatile.heap_bytes()
             + self.visited.heap_bytes()
     }
@@ -480,8 +511,12 @@ impl DepGraph {
                     let mut prev_v: Option<u32> = None;
                     for &(_, v) in &pairs[start..idx] {
                         if v >= MAX_VERTEX_ID {
-                            let after = bucket.heap_bytes();
+                            let empty = bucket.is_empty();
+                            let after = if empty { 0 } else { bucket.heap_bytes() };
                             *dep_bytes = dep_bytes.saturating_sub(before).saturating_add(after);
+                            if empty {
+                                cell_deps.remove(&key);
+                            }
                             return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                                 "정점 ID({v})가 허용 상한({MAX_VERTEX_ID})을 초과했습니다."
                             )));
@@ -492,8 +527,12 @@ impl DepGraph {
                         }
                         prev_v = Some(v);
                         if *cell_edges + range_edges >= MAX_GRAPH_EDGES {
-                            let after = bucket.heap_bytes();
+                            let empty = bucket.is_empty();
+                            let after = if empty { 0 } else { bucket.heap_bytes() };
                             *dep_bytes = dep_bytes.saturating_sub(before).saturating_add(after);
+                            if empty {
+                                cell_deps.remove(&key);
+                            }
                             return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                                 "의존성 그래프 간선 한도({MAX_GRAPH_EDGES})를 초과했습니다."
                             )));

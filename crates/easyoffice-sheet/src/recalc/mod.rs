@@ -336,9 +336,15 @@ impl RecalcSession {
             for (&coord, entry) in &sheet.compiled_asts {
                 if let (true, Ok(ast)) = (is_formula(Some(entry)), entry) {
                     let sheet_idx = idx as u16;
-                    let vertex = session.graph.add_vertex(sheet_idx, coord);
+                    let vertex = session
+                        .graph
+                        .try_add_vertex(sheet_idx, coord)
+                        .map_err(|_| RecalcError::OverBudget)?;
                     let volatile = collect_refs(&workbook, sheet_idx, ast, &mut session.refs);
-                    session.graph.register(vertex, &session.refs);
+                    session
+                        .graph
+                        .try_register(vertex, &session.refs)
+                        .map_err(|_| RecalcError::OverBudget)?;
                     session.graph.set_volatile(vertex, volatile);
                     session.dirty.insert(vertex);
                     session.formula_bytes += sheet.cells.get(&coord).map_or(0, String::len);

@@ -180,9 +180,15 @@ impl RecalcSession {
         let engine = &self.wb.sheets()[usize::from(sheet)];
         if let Some(entry) = engine.compiled_asts.get(&coord) {
             if let (true, Ok(ast)) = (is_formula(Some(entry)), entry) {
-                let vertex = self.graph.add_vertex(sheet, coord);
+                let Ok(vertex) = self.graph.try_add_vertex(sheet, coord) else {
+                    self.over_budget = true;
+                    return Err(RecalcError::OverBudget);
+                };
                 let volatile = collect_refs(&self.wb, sheet, ast, &mut self.refs);
-                self.graph.register(vertex, &self.refs);
+                if self.graph.try_register(vertex, &self.refs).is_err() {
+                    self.over_budget = true;
+                    return Err(RecalcError::OverBudget);
+                }
                 self.graph.set_volatile(vertex, volatile);
                 self.dirty.insert(vertex);
                 self.formula_bytes += raw.len();
