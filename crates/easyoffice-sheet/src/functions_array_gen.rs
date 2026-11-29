@@ -1,19 +1,74 @@
-//! Array generators and array-lifted conditional/lookup evaluators:
-//! `SEQUENCE`, `RANDARRAY`, array-mode `IF`/`IFERROR`/`IFNA`, and array-mode `XLOOKUP`.
+//! Array-generating and lazy array-aware branching evaluators: `SEQUENCE`, `RANDARRAY`,
+//! `IF`, `IFERROR`, `IFNA`, `IFS`, `SWITCH`, `CHOOSE`, and `XLOOKUP` (2-D / array returns).
 //!
-//! Size arguments truncate toward floor (`0 -> #CALC!`, `< 0 -> #VALUE!`, exceeding grid or
-//! array cell budget -> `#SPILL!`). Array `XLOOKUP` delegates search/match semantics to `XMATCH`
-//! and streams result rows/columns directly within step and memory limits.
+//! `IF`/`IFS`/`SWITCH`/`CHOOSE` evaluate scalar selectors once and only enter the active branch,
+//! preserving reference shapes and hyperlink IDs while avoiding exponential tree blow-up.
 
 use crate::array::{Env, Grid, Val};
-use crate::array_eval::ValResult;
+use crate::array_eval::{broadcast_at, broadcast_dims, single, ValResult};
+use crate::lookup_helpers::XlookupModes;
 use crate::{
     EvalContext, EvaluatedCellValue as V, Expr, FormulaError, PackedCellCoordinate, SheetEngine,
 };
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
+use std::sync::Arc;
+
+/// Lightweight SplitMix64 generator seeded per evaluation call from OS/process random state.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn from_entropy() -> Self {
+        let seed = RandomState::new().hash_one(0x9E37_79B9_7F4A_7C15_u64);
+        Self(seed | 1)
+    }
+
+    #[inline]
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform IEEE `f64` in `[0.0, 1.0)` using the top 53 mantissa bits.
+    #[inline]
+    fn next_unit_f64(&mut self) -> f64 {
+        let bits = self.next_u64() >> 11;
+        (bits as f64) * (1.0 / ((1u64 << 53) as f64))
+    }
+
+    /// Uniform inclusive integer in `[lo, hi]` when `lo <= hi`.
+    #[inline]
+    fn next_i64_inclusive(&mut self, lo: i64, hi: i64) -> f64 {
+        let span = (hi as i128 - lo as i128 + 1) as u128;
+        let sample = ((self.next_u64() as u128).wrapping_mul(span)) >> 64;
+        (lo as i128 + sample as i128) as f64
+    }
+}
+
+#[inline]
+fn scalar_truthy(v: &V) -> Result<bool, FormulaError> {
+    match v {
+        V::Error(e) => Err(*e),
+        V::Boolean(b) => Ok(*b),
+        V::Number(n) => Ok(*n != 0.0),
+        V::Empty => Ok(false),
+        V::Text(s) => {
+            if s.eq_ignore_ascii_case("TRUE") {
+                Ok(true)
+            } else if s.eq_ignore_ascii_case("FALSE") {
+                Ok(false)
+            } else {
+                Err(FormulaError::Value)
+            }
+        }
+    }
+}
 
 impl SheetEngine {
-    /// A size argument: truncated; `0` is `#CALC!`, a negative number `#VALUE!`, past the grid `#SPILL!`.
-    fn arg_size(
+    fn extent_arg(
         &self,
         args: &[Expr],
         i: usize,
@@ -23,11 +78,11 @@ impl SheetEngine {
         depth: usize,
     ) -> Result<usize, FormulaError> {
         let n = self.arg_number(args, i, 1.0, env, ctx, depth)?.floor();
-        if n == 0.0 {
-            return Err(FormulaError::Calc);
-        }
         if n < 0.0 {
             return Err(FormulaError::Value);
+        }
+        if n == 0.0 {
+            return Err(FormulaError::Calc);
         }
         if n > f64::from(limit) {
             return Err(FormulaError::Spill);
@@ -35,7 +90,7 @@ impl SheetEngine {
         Ok(n as usize)
     }
 
-    /// `SEQUENCE(rows, [columns], [start], [step])`.
+    /// `SEQUENCE(rows, [columns=1], [start=1], [step=1])`.
     pub(crate) fn fn_sequence(
         &self,
         args: &[Expr],
@@ -46,17 +101,27 @@ impl SheetEngine {
         if args.is_empty() || args.len() > 4 {
             return Err(FormulaError::Value);
         }
-        let rows = self.arg_size(args, 0, PackedCellCoordinate::MAX_ROWS, env, ctx, depth)?;
-        let cols = self.arg_size(args, 1, PackedCellCoordinate::MAX_COLS, env, ctx, depth)?;
+        let rows = self.extent_arg(args, 0, PackedCellCoordinate::MAX_ROWS, env, ctx, depth)?;
+        let cols = self.extent_arg(args, 1, PackedCellCoordinate::MAX_COLS, env, ctx, depth)?;
         let start = self.arg_number(args, 2, 1.0, env, ctx, depth)?;
         let step = self.arg_number(args, 3, 1.0, env, ctx, depth)?;
-        let grid = Grid::build_checked(ctx, rows, cols, |r, c| {
-            V::Number(start + (r * cols + c) as f64 * step)
-        })?;
-        Ok(Val::grid(grid))
+        crate::array::check_cells(rows, cols)?;
+        let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
+        let mut data = Vec::with_capacity(total);
+        for idx in 0..total {
+            data.push(V::Number(start + (idx as f64) * step));
+            if (idx & 4095) == 4095 {
+                ctx.charge_steps(1)?;
+                ctx.poll_deadline();
+                if ctx.expired() {
+                    return Err(FormulaError::Value);
+                }
+            }
+        }
+        Ok(Val::grid(Grid::from_rows_checked(ctx, rows, cols, data)?))
     }
 
-    /// `RANDARRAY([rows], [columns], [min], [max], [whole_number])`.
+    /// `RANDARRAY([rows=1], [columns=1], [min=0], [max=1], [whole_number=FALSE])`.
     pub(crate) fn fn_randarray(
         &self,
         args: &[Expr],
@@ -67,30 +132,53 @@ impl SheetEngine {
         if args.len() > 5 {
             return Err(FormulaError::Value);
         }
-        let rows = self.arg_size(args, 0, PackedCellCoordinate::MAX_ROWS, env, ctx, depth)?;
-        let cols = self.arg_size(args, 1, PackedCellCoordinate::MAX_COLS, env, ctx, depth)?;
+        let rows = self.extent_arg(args, 0, PackedCellCoordinate::MAX_ROWS, env, ctx, depth)?;
+        let cols = self.extent_arg(args, 1, PackedCellCoordinate::MAX_COLS, env, ctx, depth)?;
         let min = self.arg_number(args, 2, 0.0, env, ctx, depth)?;
         let max = self.arg_number(args, 3, 1.0, env, ctx, depth)?;
-        if min > max {
+        if !min.is_finite() || !max.is_finite() || min > max {
             return Err(FormulaError::Value);
         }
         let whole = self.arg_bool(args, 4, env, ctx, depth)?;
-        ctx.charge_array_cells(rows, cols)?;
-        let mut data = Vec::with_capacity(rows * cols);
-        for _ in 0..rows * cols {
-            let unit = ctx.next_rand_f64();
-            data.push(V::Number(if whole {
-                let low = min.floor();
-                low + (unit * (max.floor() - low + 1.0)).floor()
-            } else {
-                min + unit * (max - min)
-            }));
+        if whole && (min.fract() != 0.0 || max.fract() != 0.0) {
+            return Err(FormulaError::Value);
         }
-        Ok(Val::grid(Grid::from_rows(rows, cols, data)))
+        crate::array::check_cells(rows, cols)?;
+        let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
+        let mut rng = SplitMix64::from_entropy();
+        let mut data = Vec::with_capacity(total);
+        if whole {
+            if min < (i64::MIN as f64) || max > (i64::MAX as f64) {
+                return Err(FormulaError::Num);
+            }
+            let (lo, hi) = (min as i64, max as i64);
+            for idx in 0..total {
+                data.push(V::Number(rng.next_i64_inclusive(lo, hi)));
+                if (idx & 4095) == 4095 {
+                    ctx.charge_steps(1)?;
+                    ctx.poll_deadline();
+                    if ctx.expired() {
+                        return Err(FormulaError::Value);
+                    }
+                }
+            }
+        } else {
+            let span = max - min;
+            for idx in 0..total {
+                data.push(V::Number(min + rng.next_unit_f64() * span));
+                if (idx & 4095) == 4095 {
+                    ctx.charge_steps(1)?;
+                    ctx.poll_deadline();
+                    if ctx.expired() {
+                        return Err(FormulaError::Value);
+                    }
+                }
+            }
+        }
+        Ok(Val::grid(Grid::from_rows_checked(ctx, rows, cols, data)?))
     }
 
-    /// `IF` over arrays: a single condition picks a branch (which stays whole, array or not), an array
-    /// condition picks element by element.
+    /// Lazy-branch `IF(condition, then_expr, [else_expr])`.
     pub(crate) fn fn_if_array(
         &self,
         args: &[Expr],
@@ -101,54 +189,59 @@ impl SheetEngine {
         if !(2..=3).contains(&args.len()) {
             return Err(FormulaError::Value);
         }
-        let cond = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
-        let pick = |v: &V| match v {
-            V::Error(e) => Err(*e),
-            V::Empty => Ok(false),
-            other => other.as_bool().ok_or(FormulaError::Value),
-        };
-        let branch = |this: &Self, i: usize, ctx: &mut EvalContext<'_>| match args.get(i) {
-            Some(arg) => this.eval_val(arg, env, ctx, depth + 1),
-            None => Ok(Val::scalar(V::Boolean(false))),
-        };
-        if cond.is_scalar() {
-            return match pick(&cond.data[0]) {
-                Ok(true) => branch(self, 1, ctx),
-                Ok(false) => branch(self, 2, ctx),
-                Err(e) => Ok(Val::error(e)),
+        let cond_val = self.eval_val(&args[0], env, ctx, depth + 1)?;
+        let cond_grid = cond_val.into_grid()?;
+        if cond_grid.is_scalar() {
+            let take_then = match scalar_truthy(&cond_grid.top_left()) {
+                Ok(b) => b,
+                Err(e) => return Ok(Val::error(e)),
+            };
+            let branch = if take_then { args.get(1) } else { args.get(2) };
+            return match branch {
+                Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                    self.eval_val(e, env, ctx, depth + 1)
+                }
+                _ => Ok(Val::scalar(V::Boolean(false))),
             };
         }
-        let yes = branch(self, 1, ctx)?.into_grid()?;
-        let no = branch(self, 2, ctx)?.into_grid()?;
-        let (rows, cols) = (
-            cond.rows.max(yes.rows).max(no.rows),
-            cond.cols.max(yes.cols).max(no.cols),
-        );
-        let grid = Grid::build_with_links_checked(ctx, rows, cols, |r, c| {
-            let at = |g: &Grid| {
-                let (r, c) = (
-                    if g.rows == 1 { 0 } else { r },
-                    if g.cols == 1 { 0 } else { c },
-                );
-                (r < g.rows && c < g.cols).then(|| (g.get(r, c).clone(), g.link_id(r, c)))
-            };
-            match at(&cond) {
-                Some((flag, _)) => match pick(&flag) {
-                    Ok(true) => at(&yes),
-                    Ok(false) => at(&no),
-                    Err(e) => Some((V::Error(e), 0)),
-                },
-                None => None,
+        let then_grid = match args.get(1) {
+            Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                self.eval_val(e, env, ctx, depth + 1)?.into_grid()?
             }
-            .unwrap_or((V::Error(FormulaError::Na), 0))
-        })?;
-        Ok(Val::grid(grid))
+            _ => Arc::new(Grid::scalar(V::Number(0.0))),
+        };
+        let else_grid = match args.get(2) {
+            Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                self.eval_val(e, env, ctx, depth + 1)?.into_grid()?
+            }
+            _ => Arc::new(Grid::scalar(V::Boolean(false))),
+        };
+        let (rows, cols) = broadcast_dims(&[&cond_grid, &then_grid, &else_grid]);
+        let pick_link = |g: &Grid, r: usize, c: usize| -> u32 {
+            let rr = if g.rows == 1 { 0 } else { r };
+            let cc = if g.cols == 1 { 0 } else { c };
+            if rr < g.rows && cc < g.cols {
+                g.link_id(rr, cc)
+            } else {
+                0
+            }
+        };
+        Ok(Val::grid(Grid::build_with_links_checked(
+            ctx,
+            rows,
+            cols,
+            |r, c| match scalar_truthy(&broadcast_at(&cond_grid, r, c)) {
+                Err(e) => (V::Error(e), 0),
+                Ok(true) => (broadcast_at(&then_grid, r, c), pick_link(&then_grid, r, c)),
+                Ok(false) => (broadcast_at(&else_grid, r, c), pick_link(&else_grid, r, c)),
+            },
+        )?))
     }
 
-    /// `IFERROR(value, value_if_error)` and `IFNA(value, value_if_na)` over arrays.
+    /// `IFERROR(value, value_if_error)` and `IFNA(value, value_if_na)`.
     pub(crate) fn fn_iferror_array(
         &self,
-        only_na: bool,
+        na_only: bool,
         args: &[Expr],
         env: &Env,
         ctx: &mut EvalContext<'_>,
@@ -157,38 +250,57 @@ impl SheetEngine {
         if args.len() != 2 {
             return Err(FormulaError::Value);
         }
-        let value = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
-        let caught = |v: &V| match v {
-            V::Error(e) => !only_na || *e == FormulaError::Na,
-            _ => false,
+        let val_grid = match self.eval_val(&args[0], env, ctx, depth + 1) {
+            Ok(v) => v.into_grid()?,
+            Err(e) => Arc::new(Grid::error(e)),
         };
-        if !value.data.iter().any(caught) {
-            return Ok(Val::Grid(value));
-        }
-        if value.is_scalar() {
-            return self.eval_val(&args[1], env, ctx, depth + 1);
-        }
-        let fallback = self.eval_val(&args[1], env, ctx, depth + 1)?.into_grid()?;
-        let (rows, cols) = (value.rows.max(fallback.rows), value.cols.max(fallback.cols));
-        let grid = Grid::build_with_links_checked(ctx, rows, cols, |r, c| {
-            let at = |g: &Grid| {
-                let (r, c) = (
-                    if g.rows == 1 { 0 } else { r },
-                    if g.cols == 1 { 0 } else { c },
-                );
-                (r < g.rows && c < g.cols).then(|| (g.get(r, c).clone(), g.link_id(r, c)))
+        if val_grid.is_scalar() {
+            let top = val_grid.top_left();
+            let replace = match top {
+                V::Error(FormulaError::Na) => true,
+                V::Error(_) => !na_only,
+                _ => false,
             };
-            match at(&value) {
-                Some((v, lid)) if !caught(&v) => (v, lid),
-                Some(_) => at(&fallback).unwrap_or((V::Error(FormulaError::Na), 0)),
-                // A place the value does not reach is `#N/A`, which both functions catch.
-                None => at(&fallback).unwrap_or((V::Error(FormulaError::Na), 0)),
+            if replace {
+                return self.eval_val(&args[1], env, ctx, depth + 1);
             }
-        })?;
-        Ok(Val::grid(grid))
+            return Ok(Val::grid(Arc::unwrap_or_clone(val_grid)));
+        }
+        let fb_grid = match self.eval_val(&args[1], env, ctx, depth + 1) {
+            Ok(v) => v.into_grid()?,
+            Err(e) => Arc::new(Grid::error(e)),
+        };
+        let (rows, cols) = broadcast_dims(&[&val_grid, &fb_grid]);
+        let pick_link = |g: &Grid, r: usize, c: usize| -> u32 {
+            let rr = if g.rows == 1 { 0 } else { r };
+            let cc = if g.cols == 1 { 0 } else { c };
+            if rr < g.rows && cc < g.cols {
+                g.link_id(rr, cc)
+            } else {
+                0
+            }
+        };
+        Ok(Val::grid(Grid::build_with_links_checked(
+            ctx,
+            rows,
+            cols,
+            |r, c| {
+                let primary = broadcast_at(&val_grid, r, c);
+                let replace = match primary {
+                    V::Error(FormulaError::Na) => true,
+                    V::Error(_) => !na_only,
+                    _ => false,
+                };
+                if replace {
+                    (broadcast_at(&fb_grid, r, c), pick_link(&fb_grid, r, c))
+                } else {
+                    (primary, pick_link(&val_grid, r, c))
+                }
+            },
+        )?))
     }
 
-    /// `IFS(cond1, val1, ...)` preserving hyperlink handles and short-circuiting scalar conditions.
+    /// `IFS(cond1, val1, [cond2, val2, ...])`: short-circuits on scalar conditions.
     pub(crate) fn fn_ifs_array(
         &self,
         args: &[Expr],
@@ -196,60 +308,61 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> ValResult {
-        if args.len() < 2 || !args.len().is_multiple_of(2) {
+        if args.len() < 2 || args.len() % 2 != 0 {
             return Err(FormulaError::Value);
         }
-        let to_bool = |v: &V| match v {
-            V::Error(e) => Err(*e),
-            V::Empty => Ok(false),
-            other => other.as_bool().ok_or(FormulaError::Value),
-        };
-        if !args.iter().step_by(2).any(crate::array_class::arrayish) {
-            for pair in args.chunks(2) {
-                let cond = self.eval_val(&pair[0], env, ctx, depth + 1)?.into_grid()?;
-                if cond.is_scalar() {
-                    match to_bool(&cond.data[0]) {
-                        Ok(true) => return self.eval_val(&pair[1], env, ctx, depth + 1),
-                        Ok(false) => continue,
-                        Err(e) => return Ok(Val::error(e)),
+        let mut cond_grids: Vec<Arc<Grid>> = Vec::with_capacity(args.len() / 2);
+        let mut val_exprs: Vec<&Expr> = Vec::with_capacity(args.len() / 2);
+        for pair in args.chunks_exact(2) {
+            let cg = self.eval_val(&pair[0], env, ctx, depth + 1)?.into_grid()?;
+            if cond_grids.is_empty() && cg.is_scalar() {
+                match scalar_truthy(&cg.top_left()) {
+                    Err(e) => return Ok(Val::error(e)),
+                    Ok(true) => return self.eval_val(&pair[1], env, ctx, depth + 1),
+                    Ok(false) => {
+                        // Continue scanning remaining pairs in scalar mode if possible.
+                        cond_grids.push(cg);
+                        val_exprs.push(&pair[1]);
+                        continue;
                     }
                 }
             }
-            return Ok(Val::error(FormulaError::Na));
+            cond_grids.push(cg);
+            val_exprs.push(&pair[1]);
         }
-        let mut pairs = Vec::with_capacity(args.len() / 2);
-        let (mut rows, mut cols) = (1usize, 1usize);
-        for pair in args.chunks(2) {
-            let c = self.eval_val(&pair[0], env, ctx, depth + 1)?.into_grid()?;
-            let v = self.eval_val(&pair[1], env, ctx, depth + 1)?.into_grid()?;
-            rows = rows.max(c.rows).max(v.rows);
-            cols = cols.max(c.cols).max(v.cols);
-            pairs.push((c, v));
-        }
-        let grid = Grid::build_with_links_checked(ctx, rows, cols, |r, c| {
-            let at = |g: &Grid| {
-                let (rr, cc) = (
-                    if g.rows == 1 { 0 } else { r },
-                    if g.cols == 1 { 0 } else { c },
-                );
-                (rr < g.rows && cc < g.cols).then(|| (g.get(rr, cc).clone(), g.link_id(rr, cc)))
-            };
-            for (cg, vg) in &pairs {
-                let Some((flag, _)) = at(cg) else {
-                    return (V::Error(FormulaError::Na), 0);
-                };
-                match to_bool(&flag) {
-                    Ok(true) => return at(vg).unwrap_or((V::Error(FormulaError::Na), 0)),
+        if cond_grids.iter().all(|g| g.is_scalar()) {
+            for (cg, ve) in cond_grids.iter().zip(val_exprs.iter()) {
+                match scalar_truthy(&cg.top_left()) {
+                    Err(e) => return Ok(Val::error(e)),
+                    Ok(true) => return self.eval_val(ve, env, ctx, depth + 1),
                     Ok(false) => {}
-                    Err(e) => return (V::Error(e), 0),
                 }
             }
-            (V::Error(FormulaError::Na), 0)
-        })?;
-        Ok(Val::grid(grid))
+            return Err(FormulaError::Na);
+        }
+        let mut branch_grids = Vec::with_capacity(val_exprs.len());
+        for ve in &val_exprs {
+            branch_grids.push(self.eval_val(ve, env, ctx, depth + 1)?.into_grid()?);
+        }
+        let refs: Vec<&Grid> = cond_grids
+            .iter()
+            .chain(branch_grids.iter())
+            .map(Arc::as_ref)
+            .collect();
+        let (rows, cols) = broadcast_dims(&refs);
+        Ok(Val::grid(Grid::build_checked(ctx, rows, cols, |r, c| {
+            for (cg, bg) in cond_grids.iter().zip(branch_grids.iter()) {
+                match scalar_truthy(&broadcast_at(cg, r, c)) {
+                    Err(e) => return V::Error(e),
+                    Ok(true) => return broadcast_at(bg, r, c),
+                    Ok(false) => {}
+                }
+            }
+            V::Error(FormulaError::Na)
+        })?))
     }
 
-    /// `SWITCH(expr, val1, res1, ..., [default])` preserving hyperlink handles.
+    /// `SWITCH(expr, val1, res1, ..., [default])`.
     pub(crate) fn fn_switch_array(
         &self,
         args: &[Expr],
@@ -260,86 +373,76 @@ impl SheetEngine {
         if args.len() < 3 {
             return Err(FormulaError::Value);
         }
-        let target = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
+        let key_grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
         let rest = &args[1..];
-        let (rest_pairs, _) = rest.as_chunks::<2>();
-        if target.is_scalar()
-            && !rest_pairs
-                .iter()
-                .any(|p| crate::array_class::arrayish(&p[0]))
-        {
-            if let V::Error(e) = target.data[0] {
+        let has_default = rest.len() % 2 == 1;
+        let pair_count = rest.len() / 2;
+
+        if key_grid.is_scalar() {
+            let needle = key_grid.top_left();
+            if let V::Error(e) = needle {
                 return Ok(Val::error(e));
             }
-            for pair in rest_pairs {
-                let k = self.eval_val(&pair[0], env, ctx, depth + 1)?.into_grid()?;
-                if k.is_scalar() {
-                    if let V::Error(e) = k.data[0] {
-                        return Ok(Val::error(e));
-                    }
-                    if Self::values_match(&target.data[0], &k.data[0]) {
-                        return self.eval_val(&pair[1], env, ctx, depth + 1);
-                    }
+            for i in 0..pair_count {
+                let pat = single(self.eval_val(&rest[2 * i], env, ctx, depth + 1)?)?;
+                if SheetEngine::values_match(&pat, &needle) {
+                    return self.eval_val(&rest[2 * i + 1], env, ctx, depth + 1);
                 }
             }
-            return match rest.len() % 2 {
-                1 => self.eval_val(&rest[rest.len() - 1], env, ctx, depth + 1),
-                _ => Ok(Val::error(FormulaError::Na)),
+            return if has_default {
+                self.eval_val(rest.last().unwrap_or(&args[0]), env, ctx, depth + 1)
+            } else {
+                Err(FormulaError::Na)
             };
         }
-        let mut pairs = Vec::with_capacity(rest.len() / 2);
-        let (mut rows, mut cols) = (target.rows, target.cols);
-        for pair in rest_pairs {
-            let k = self.eval_val(&pair[0], env, ctx, depth + 1)?.into_grid()?;
-            let v = self.eval_val(&pair[1], env, ctx, depth + 1)?.into_grid()?;
-            rows = rows.max(k.rows).max(v.rows);
-            cols = cols.max(k.cols).max(v.cols);
-            pairs.push((k, v));
+
+        let mut pat_grids = Vec::with_capacity(pair_count);
+        let mut res_grids = Vec::with_capacity(pair_count);
+        for i in 0..pair_count {
+            pat_grids.push(
+                self.eval_val(&rest[2 * i], env, ctx, depth + 1)?
+                    .into_grid()?,
+            );
+            res_grids.push(
+                self.eval_val(&rest[2 * i + 1], env, ctx, depth + 1)?
+                    .into_grid()?,
+            );
         }
-        let default = if rest.len() % 2 == 1 {
-            let d = self
-                .eval_val(&rest[rest.len() - 1], env, ctx, depth + 1)?
-                .into_grid()?;
-            rows = rows.max(d.rows);
-            cols = cols.max(d.cols);
-            Some(d)
+        let default_grid = if has_default {
+            Some(
+                self.eval_val(rest.last().unwrap_or(&args[0]), env, ctx, depth + 1)?
+                    .into_grid()?,
+            )
         } else {
             None
         };
-        let grid = Grid::build_with_links_checked(ctx, rows, cols, |r, c| {
-            let at = |g: &Grid| {
-                let (rr, cc) = (
-                    if g.rows == 1 { 0 } else { r },
-                    if g.cols == 1 { 0 } else { c },
-                );
-                (rr < g.rows && cc < g.cols).then(|| (g.get(rr, cc).clone(), g.link_id(rr, cc)))
-            };
-            let Some((tv, _)) = at(&target) else {
-                return (V::Error(FormulaError::Na), 0);
-            };
-            if let V::Error(e) = tv {
-                return (V::Error(e), 0);
+        let mut refs: Vec<&Grid> = Vec::with_capacity(1 + pair_count * 2 + 1);
+        refs.push(&key_grid);
+        for g in pat_grids.iter().chain(res_grids.iter()) {
+            refs.push(g);
+        }
+        if let Some(ref dg) = default_grid {
+            refs.push(dg);
+        }
+        let (rows, cols) = broadcast_dims(&refs);
+        Ok(Val::grid(Grid::build_checked(ctx, rows, cols, |r, c| {
+            let needle = broadcast_at(&key_grid, r, c);
+            if let V::Error(e) = needle {
+                return V::Error(e);
             }
-            for (kg, vg) in &pairs {
-                let Some((kv, _)) = at(kg) else {
-                    return (V::Error(FormulaError::Na), 0);
-                };
-                if let V::Error(e) = kv {
-                    return (V::Error(e), 0);
-                }
-                if Self::values_match(&tv, &kv) {
-                    return at(vg).unwrap_or((V::Error(FormulaError::Na), 0));
+            for (pg, rg) in pat_grids.iter().zip(res_grids.iter()) {
+                let pat = broadcast_at(pg, r, c);
+                if SheetEngine::values_match(&pat, &needle) {
+                    return broadcast_at(rg, r, c);
                 }
             }
-            match &default {
-                Some(dg) => at(dg).unwrap_or((V::Error(FormulaError::Na), 0)),
-                None => (V::Error(FormulaError::Na), 0),
-            }
-        })?;
-        Ok(Val::grid(grid))
+            default_grid
+                .as_ref()
+                .map_or(V::Error(FormulaError::Na), |dg| broadcast_at(dg, r, c))
+        })?))
     }
 
-    /// `CHOOSE(index_num, value1, ...)` preserving arrays and hyperlink handles.
+    /// `CHOOSE(index_num, value1, [value2, ...])` with scalar short-circuit and reference retention.
     pub(crate) fn fn_choose_branch_array(
         &self,
         args: &[Expr],
@@ -351,58 +454,42 @@ impl SheetEngine {
             return Err(FormulaError::Value);
         }
         let idx_grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
-        let pick_idx = |v: &V| -> Result<usize, FormulaError> {
-            if let V::Error(e) = v {
-                return Err(*e);
-            }
-            let n = v.as_number().ok_or(FormulaError::Value)?.trunc() as isize;
-            if n < 1 || (n as usize) >= args.len() {
+        if idx_grid.is_scalar() {
+            let n = match idx_grid.top_left() {
+                V::Error(e) => return Ok(Val::error(e)),
+                other => other.as_number().ok_or(FormulaError::Value)?.trunc(),
+            };
+            if n < 1.0 || n >= (args.len() as f64) {
                 return Err(FormulaError::Value);
             }
-            Ok(n as usize)
-        };
-        if idx_grid.is_scalar() {
-            return match pick_idx(&idx_grid.data[0]) {
-                Ok(i) => self.eval_val(&args[i], env, ctx, depth + 1),
-                Err(e) => Ok(Val::error(e)),
-            };
+            return self.eval_val(&args[n as usize], env, ctx, depth + 1);
         }
-        let mut choices: Vec<Option<std::sync::Arc<Grid>>> = vec![None; args.len()];
-        let (mut rows, mut cols) = (idx_grid.rows, idx_grid.cols);
-        for v in &idx_grid.data {
-            if let Ok(i) = pick_idx(v) {
-                if choices[i].is_none() {
-                    let g = self.eval_val(&args[i], env, ctx, depth + 1)?.into_grid()?;
-                    rows = rows.max(g.rows);
-                    cols = cols.max(g.cols);
-                    choices[i] = Some(g);
-                }
-            }
+        let mut choices: Vec<Arc<Grid>> = Vec::with_capacity(args.len() - 1);
+        for expr in &args[1..] {
+            choices.push(self.eval_val(expr, env, ctx, depth + 1)?.into_grid()?);
         }
-        let grid = Grid::build_with_links_checked(ctx, rows, cols, |r, c| {
-            let at = |g: &Grid| {
-                let (rr, cc) = (
-                    if g.rows == 1 { 0 } else { r },
-                    if g.cols == 1 { 0 } else { c },
-                );
-                (rr < g.rows && cc < g.cols).then(|| (g.get(rr, cc).clone(), g.link_id(rr, cc)))
+        let mut refs: Vec<&Grid> = Vec::with_capacity(1 + choices.len());
+        refs.push(&idx_grid);
+        for g in &choices {
+            refs.push(g);
+        }
+        let (rows, cols) = broadcast_dims(&refs);
+        Ok(Val::grid(Grid::build_checked(ctx, rows, cols, |r, c| {
+            let k = match broadcast_at(&idx_grid, r, c) {
+                V::Error(e) => return V::Error(e),
+                other => match other.as_number() {
+                    Some(n) => n.trunc(),
+                    None => return V::Error(FormulaError::Value),
+                },
             };
-            let Some((iv, _)) = at(&idx_grid) else {
-                return (V::Error(FormulaError::Na), 0);
-            };
-            match pick_idx(&iv) {
-                Ok(i) => choices[i]
-                    .as_deref()
-                    .and_then(at)
-                    .unwrap_or((V::Error(FormulaError::Na), 0)),
-                Err(e) => (V::Error(e), 0),
+            if k < 1.0 || k > (choices.len() as f64) {
+                return V::Error(FormulaError::Value);
             }
-        })?;
-        Ok(Val::grid(grid))
+            broadcast_at(&choices[k as usize - 1], r, c)
+        })?))
     }
 
-    /// `XLOOKUP` whose lookup values or return range are arrays: one result per lookup value, or the
-    /// whole row (column) of the return range for a single match.
+    /// `XLOOKUP` returning 2-D slices (`return_array` wider/taller than 1-D `lookup_array`).
     pub(crate) fn fn_xlookup_array(
         &self,
         args: &[Expr],
@@ -410,117 +497,85 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> ValResult {
-        if !(3..=6).contains(&args.len()) {
+        if args.len() < 3 || args.len() > 6 {
             return Err(FormulaError::Value);
         }
-        let lookup = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
-        let mark = ctx.temp.len();
-        let result = self.xlookup_with(&lookup, args, env, ctx, depth);
-        ctx.temp.truncate(mark);
-        result
-    }
+        let needle = single(self.eval_val(&args[0], env, ctx, depth + 1)?)?;
+        let lookup_grid = self.eval_val(&args[1], env, ctx, depth + 1)?.into_grid()?;
+        let return_grid = self.eval_val(&args[2], env, ctx, depth + 1)?.into_grid()?;
+        let match_mode = self.arg_number(args, 4, 0.0, env, ctx, depth)?.trunc() as i32;
+        if !(-1..=2).contains(&match_mode) {
+            return Err(FormulaError::Value);
+        }
+        let search_mode = self.arg_number(args, 5, 1.0, env, ctx, depth)?.trunc() as i32;
+        if !matches!(search_mode, -2 | -1 | 1 | 2) {
+            return Err(FormulaError::Value);
+        }
+        let by_row = if lookup_grid.cols == 1 {
+            if return_grid.rows != lookup_grid.rows {
+                return Err(FormulaError::Value);
+            }
+            true
+        } else if lookup_grid.rows == 1 {
+            if return_grid.cols != lookup_grid.cols {
+                return Err(FormulaError::Value);
+            }
+            false
+        } else {
+            return Err(FormulaError::Value);
+        };
 
-    fn xlookup_with(
-        &self,
-        lookup: &Grid,
-        args: &[Expr],
-        env: &Env,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> ValResult {
-        let mut rest: Vec<Expr> = args[1..].to_vec();
-        for i in [0usize, 1] {
-            if crate::array_class::needs_array(&rest[i]) || !env.is_empty() {
-                let grid = self.eval_val(&rest[i], env, ctx, depth + 1)?.into_grid()?;
-                rest[i] = self.as_arg(&grid, ctx)?;
-            }
-        }
-        let return_range = self.ref_spec_dims(&rest[1], ctx, depth);
-        let wide = match (self.ref_spec_dims(&rest[0], ctx, depth), return_range) {
-            (Some((_, 1)), Some((_, cols))) => cols > 1,
-            (Some((1, _)), Some((rows, _))) => rows > 1,
-            _ => false,
+        let len = lookup_grid.data.len();
+        let modes = XlookupModes {
+            match_mode,
+            search_mode,
         };
-        if !wide {
-            ctx.charge_array_cells(lookup.rows, lookup.cols)?;
-            let mut data = Vec::with_capacity(lookup.rows * lookup.cols);
-            for r in 0..lookup.rows {
-                for c in 0..lookup.cols {
-                    let mut one = vec![crate::array_eval::literal(lookup.get(r, c))];
-                    one.extend(rest.iter().cloned());
-                    let cell = self.eval_func_ctx("XLOOKUP", &one, ctx, depth);
-                    let hb = cell.heap_bytes();
-                    if hb > 0 {
-                        ctx.charge_array_extra_bytes(hb)?;
-                    }
-                    data.push(cell);
+        let found = if modes.search_mode.abs() == 2 {
+            modes.binary_search(len, &needle, |i| Ok(lookup_grid.data[i].clone()))?
+        } else {
+            let mut exact = None;
+            let mut approx: Option<(usize, V)> = None;
+            for step in 0..len {
+                let idx = modes.scan_index(step, len);
+                let cand = &lookup_grid.data[idx];
+                if modes.cell_matches(cand, &needle) {
+                    exact = Some(idx);
+                    break;
                 }
+                modes.update_approx(&mut approx, idx, cand, &needle);
             }
-            return Ok(Val::grid(Grid::from_rows(lookup.rows, lookup.cols, data)));
-        }
-        if !lookup.is_scalar() {
-            return Err(FormulaError::Value);
-        }
-        let mut find = vec![
-            crate::array_eval::literal(lookup.get(0, 0)),
-            rest[0].clone(),
-        ];
-        for i in [3usize, 4] {
-            find.push(rest.get(i).cloned().unwrap_or(Expr::Missing));
-        }
-        while matches!(find.last(), Some(Expr::Missing)) && find.len() > 2 {
-            find.pop();
-        }
-        let found = match self.eval_func_ctx("XMATCH", &find, ctx, depth) {
-            V::Number(n) => n as usize - 1,
-            V::Error(FormulaError::Na) => {
-                return match rest.get(2) {
-                    Some(Expr::Missing) | None => Err(FormulaError::Na),
-                    Some(fallback) => self.eval_val(fallback, env, ctx, depth + 1),
+            exact.or_else(|| approx.map(|(idx, _)| idx))
+        };
+
+        let Some(hit_idx) = found else {
+            return match args.get(3) {
+                Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                    self.eval_val(e, env, ctx, depth + 1)
                 }
-            }
-            V::Error(e) => return Err(e),
-            _ => return Err(FormulaError::Value),
-        };
-        let Some(spec) = self.extract_streaming_range_ctx(&rest[1], ctx, depth)? else {
-            return Err(FormulaError::Value);
-        };
-        let (rows, cols) = (spec.3, spec.4);
-        let vertical = rows > 1
-            && cols >= 1
-            && self
-                .ref_spec_dims(&rest[0], ctx, depth)
-                .is_some_and(|d| d.1 == 1);
-        let (out_rows, out_cols) = if vertical { (1, cols) } else { (rows, 1) };
-        ctx.charge_array_cells(out_rows, out_cols)?;
-        let mut data = Vec::with_capacity(out_rows * out_cols);
-        for k in 0..out_rows * out_cols {
-            let (dr, dc) = if vertical { (found, k) } else { (k, found) };
-            let cell = match self.eval_streaming_cell_allow_error(&spec, dr, dc, ctx, depth) {
-                Ok(v) => v,
-                Err(e) => V::Error(e),
+                _ => Err(FormulaError::Na),
             };
-            let hb = cell.heap_bytes();
-            if hb > 0 {
-                ctx.charge_array_extra_bytes(hb)?;
-            }
-            data.push(cell);
-        }
-        Ok(Val::grid(Grid::from_rows(out_rows, out_cols, data)))
+        };
+
+        let out = if by_row {
+            let cols = return_grid.cols;
+            Grid::build_with_links_checked(ctx, 1, cols, |_, c| {
+                (
+                    return_grid.get(hit_idx, c).clone(),
+                    return_grid.link_id(hit_idx, c),
+                )
+            })?
+        } else {
+            let rows = return_grid.rows;
+            Grid::build_with_links_checked(ctx, rows, 1, |r, _| {
+                (
+                    return_grid.get(r, hit_idx).clone(),
+                    return_grid.link_id(r, hit_idx),
+                )
+            })?
+        };
+        Ok(Val::grid(out))
     }
 
-    /// Rows and columns of a reference expression, `None` for anything else.
-    fn ref_spec_dims(
-        &self,
-        expr: &Expr,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Option<(usize, usize)> {
-        let spec = self.extract_streaming_range_ctx(expr, ctx, depth).ok()??;
-        Some((spec.3, spec.4))
-    }
-
-    /// The area of the formula at `coord`, from the last placement.
     pub(crate) fn spill_area(&self, coord: PackedCellCoordinate) -> Option<(usize, usize)> {
         self.spill.area(coord)
     }

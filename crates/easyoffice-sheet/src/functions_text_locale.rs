@@ -1,27 +1,18 @@
-//! Locale-specific text and currency conversion evaluators: `BAHTTEXT`, `EUROCONVERT`, `PHONETIC`.
-//!
-//! - `BAHTTEXT`: Royal Thai baht/satang wording with base-10^6 chunk grouping, `-ยี่-`, `-เอ็ด`
-//!   rules, exact decimal satang rounding (`round_to_digits(..., 0)` with 100-satang carry), and
-//!   `MAX_BAHT = 1e15` IEEE-754 integer precision guard (`#VALUE!` above limit).
-//! - `EUROCONVERT`: EC Council Regulation No 2866/98 fixed Euro conversion & member-state
-//!   triangulation rules (plus Regulation 1478/2000 for GRD and 2006/416/EC for SIT), with
-//!   explicit triangulation precision bounds and 15-decimal rounding cap.
-//! - `PHONETIC`: extracts stored phonetic metadata from non-formula reference corners when present,
-//!   falling back to the cell's text representation.
+//! Locale-specific text and currency conversion functions:
+//! - `BAHTTEXT`: Thai Royal Institute currency wording (`0..999,999,999,999,999.99` baht).
+//! - `EUROCONVERT`: EC Council Regulation No 2866/98 (+ 1478/2000 & 1086/2006) irrevocable rates
+//!   and Article 4 triangulation rounding.
+//! - `PHONETIC`: East Asian phonetic ruby guide extraction (`cell_phonetic_coord` fallback to text).
 
 use crate::functions_lookup_text::bounded_text;
-use crate::functions_math::{round_to_digits, Rounding};
-use crate::{EvalContext, EvaluatedCellValue as V, Expr, FormulaError, SheetEngine};
+use crate::{
+    EvalContext, EvaluatedCellValue, Expr, FormulaError, PackedCellCoordinate, SheetEngine,
+};
 
-type CellResult = Result<V, FormulaError>;
+type CellResult = Result<EvaluatedCellValue, FormulaError>;
 
-// ---- BAHTTEXT ----
-
-/// Thai decimal place names: `10^6, 10^1, 10^2, 10^3, 10^4, 10^5, 10^0`.
-const THAI_UNITS: [&str; 7] = ["ล้าน", "สิบ", "ร้อย", "พัน", "หมื่น", "แสน", ""];
-/// Thai cardinal digit words 0..=9.
 const THAI_DIGITS: [&str; 10] = [
-    "ศูนย์",
+    "",
     "หนึ่ง",
     "สอง",
     "สาม",
@@ -32,164 +23,215 @@ const THAI_DIGITS: [&str; 10] = [
     "แปด",
     "เก้า",
 ];
-const THAI_MINUS: &str = "ลบ";
-const THAI_BAHT: &str = "บาท";
-const THAI_WHOLE: &str = "ถ้วน";
-const THAI_SATANG: &str = "สตางค์";
-const THAI_TWO_TENS: &str = "ยี่";
-const THAI_ONE_LAST: &str = "เอ็ด";
+const THAI_PLACES: [&str; 6] = ["", "สิบ", "ร้อย", "พัน", "หมื่น", "แสน"];
+const MAX_BAHT_UNITS: u64 = 1_000_000_000_000_000;
+const MAX_TRIANGULATION_PRECISION: i64 = 32_767;
 
-/// Integers `>= 1e15` exceed IEEE-754 f64 exact decimal digit representation.
-const MAX_BAHT: f64 = 1e15;
-
-fn convert_number_to_thai_text(mut number: u64) -> String {
-    let mut digits = [0u8; 20];
-    let mut n = 0usize;
-    if number == 0 {
-        digits[0] = 0;
-        n = 1;
-    } else {
-        while number > 0 {
-            digits[n] = (number % 10) as u8;
-            number /= 10;
-            n += 1;
-        }
-    }
-    let mut result = String::new();
-    // `digits[n - 1]` is most significant down to `digits[0]` (1-based place `i = idx + 1`).
-    for i in (1..=n).rev() {
-        let digit = usize::from(digits[i - 1]);
-        let mut digit_text = THAI_DIGITS[digit];
-        let position = if i > 1 { (i - 1) % 6 } else { 6 };
-        if position == 1 && digit == 2 {
-            digit_text = THAI_TWO_TENS;
-        }
-        if digit == 1 {
-            match position {
-                0 | 6 => result.push_str(if i < n { THAI_ONE_LAST } else { digit_text }),
-                1 => {}
-                _ => result.push_str(digit_text),
-            }
-        } else if digit == 0 {
-            if position == 0 {
-                result.push_str(THAI_UNITS[position]);
-            }
-            continue;
-        } else {
-            result.push_str(digit_text);
-        }
-        result.push_str(THAI_UNITS[position]);
-    }
-    result
-}
-
-fn handle_single_object(number_value: f64) -> CellResult {
-    let abs = number_value.abs();
-    if abs >= MAX_BAHT {
-        return Err(FormulaError::Value);
-    }
-    let mut integer_part = abs.trunc() as u64;
-    let mut decimal_part =
-        round_to_digits((abs - integer_part as f64) * 100.0, 0.0, Rounding::Nearest)
-            .ok_or(FormulaError::Num)? as u64;
-    if decimal_part == 100 {
-        integer_part += 1;
-        decimal_part = 0;
-    }
-    let minus = if number_value < 0.0 { THAI_MINUS } else { "" };
-    let result = if integer_part == 0 {
-        if decimal_part != 0 {
-            format!(
-                "{minus}{}{THAI_SATANG}",
-                convert_number_to_thai_text(decimal_part)
-            )
-        } else {
-            format!("{}{THAI_BAHT}{THAI_WHOLE}", THAI_DIGITS[0])
-        }
-    } else if decimal_part == 0 {
-        format!(
-            "{minus}{}{THAI_BAHT}{THAI_WHOLE}",
-            convert_number_to_thai_text(integer_part)
-        )
-    } else {
-        format!(
-            "{minus}{}{THAI_BAHT}{}{THAI_SATANG}",
-            convert_number_to_thai_text(integer_part),
-            convert_number_to_thai_text(decimal_part)
-        )
-    };
-    Ok(V::Text(result))
-}
-
-// ---- EUROCONVERT ----
-
-/// Supported Eurozone legacy / EUR currency entry under EC Council Regulation 2866/98.
+#[derive(Clone, Copy)]
 struct EuroCurrency {
     code: &'static str,
-    /// Fixed irrevocable units per 1 EUR.
-    rate: f64,
-    /// Calculation precision decimals defined for the currency.
-    precision: u8,
+    rate_per_eur: f64,
+    display_decimals: u32,
 }
 
-const fn currency(code: &'static str, rate: f64, precision: u8) -> EuroCurrency {
-    EuroCurrency {
-        code,
-        rate,
-        precision,
-    }
-}
-
+/// Official irrevocable euro conversion rates (1 EUR = rate national currency units) and
+/// currency subunit precision under EC Reg 2866/98, 1478/2000, and 1086/2006.
 const EURO_CURRENCIES: [EuroCurrency; 14] = [
-    currency("BEF", 40.3399, 0),
-    currency("LUF", 40.3399, 0),
-    currency("DEM", 1.95583, 2),
-    currency("ESP", 166.386, 0),
-    currency("FRF", 6.55957, 2),
-    currency("IEP", 0.787564, 2),
-    currency("ITL", 1936.27, 0),
-    currency("NLG", 2.20371, 2),
-    currency("ATS", 13.7603, 2),
-    currency("PTE", 200.482, 0),
-    currency("FIM", 5.94573, 2),
-    currency("GRD", 340.75, 0),
-    currency("SIT", 239.64, 2),
-    currency("EUR", 1.0, 2),
+    EuroCurrency {
+        code: "EUR",
+        rate_per_eur: 1.0,
+        display_decimals: 2,
+    },
+    EuroCurrency {
+        code: "ATS",
+        rate_per_eur: 13.7603,
+        display_decimals: 2,
+    },
+    EuroCurrency {
+        code: "BEF",
+        rate_per_eur: 40.3399,
+        display_decimals: 0,
+    },
+    EuroCurrency {
+        code: "DEM",
+        rate_per_eur: 1.95583,
+        display_decimals: 2,
+    },
+    EuroCurrency {
+        code: "ESP",
+        rate_per_eur: 166.386,
+        display_decimals: 0,
+    },
+    EuroCurrency {
+        code: "FIM",
+        rate_per_eur: 5.94573,
+        display_decimals: 2,
+    },
+    EuroCurrency {
+        code: "FRF",
+        rate_per_eur: 6.55957,
+        display_decimals: 2,
+    },
+    EuroCurrency {
+        code: "GRD",
+        rate_per_eur: 340.75,
+        display_decimals: 0,
+    },
+    EuroCurrency {
+        code: "IEP",
+        rate_per_eur: 0.787564,
+        display_decimals: 2,
+    },
+    EuroCurrency {
+        code: "ITL",
+        rate_per_eur: 1936.27,
+        display_decimals: 0,
+    },
+    EuroCurrency {
+        code: "LUF",
+        rate_per_eur: 40.3399,
+        display_decimals: 0,
+    },
+    EuroCurrency {
+        code: "NLG",
+        rate_per_eur: 2.20371,
+        display_decimals: 2,
+    },
+    EuroCurrency {
+        code: "PTE",
+        rate_per_eur: 200.482,
+        display_decimals: 0,
+    },
+    EuroCurrency {
+        code: "SIT",
+        rate_per_eur: 239.64,
+        display_decimals: 2,
+    },
 ];
 
-const EURO: &str = "EUR";
+fn lookup_euro_currency(code: &str) -> Option<EuroCurrency> {
+    EURO_CURRENCIES
+        .iter()
+        .copied()
+        .find(|entry| entry.code.eq_ignore_ascii_case(code))
+}
 
-const MIN_TRIANGULATION_PRECISION: f64 = 3.0;
-/// Signed 16-bit integer limit matching spreadsheet triangulation precision bounds (`3..=32767`).
-const MAX_TRIANGULATION_PRECISION: f64 = 32767.0;
-/// Upper precision cap applied to the intermediate EUR value.
-const MAX_EURO_DECIMALS: f64 = 15.0;
-
-/// Wraps finite numbers or returns `#NUM!`.
-fn finite_num(x: f64) -> CellResult {
-    if x.is_finite() {
-        Ok(V::Number(x))
+#[inline]
+fn round_places(val: f64, places: u32) -> f64 {
+    if places == 0 {
+        return val.round();
+    }
+    if places > 15 {
+        return val;
+    }
+    let scale = 10f64.powi(places as i32);
+    let scaled = val * scale;
+    if scaled.is_finite() {
+        scaled.round() / scale
     } else {
-        Err(FormulaError::Num)
+        val
     }
 }
 
-/// Rounds half away from zero to `decimals` decimal places.
-fn round_half_away_from_zero(value: f64, decimals: f64) -> Result<f64, FormulaError> {
-    round_to_digits(value, decimals, Rounding::Nearest).ok_or(FormulaError::Num)
+/// Formats one non-zero 6-digit block (`1..=999_999`) according to Thai Royal Institute rules.
+fn push_thai_six_digit_block(block: u32, out: &mut String) {
+    let mut digits = [0u8; 6];
+    let mut rem = block;
+    for slot in &mut digits {
+        *slot = (rem % 10) as u8;
+        rem /= 10;
+    }
+    let mut has_higher = false;
+    for pos in (0..6usize).rev() {
+        let d = digits[pos];
+        if d == 0 {
+            continue;
+        }
+        match pos {
+            1 => match d {
+                1 => out.push_str("สิบ"),
+                2 => out.push_str("ยี่สิบ"),
+                _ => {
+                    out.push_str(THAI_DIGITS[usize::from(d)]);
+                    out.push_str("สิบ");
+                }
+            },
+            0 => {
+                if d == 1 && has_higher {
+                    out.push_str("เอ็ด");
+                } else {
+                    out.push_str(THAI_DIGITS[usize::from(d)]);
+                }
+            }
+            _ => {
+                out.push_str(THAI_DIGITS[usize::from(d)]);
+                out.push_str(THAI_PLACES[pos]);
+            }
+        }
+        has_higher = true;
+    }
 }
 
-fn get_currency(code: &V) -> Option<&'static EuroCurrency> {
-    let V::Text(code) = code else {
-        return None;
-    };
-    EURO_CURRENCIES
-        .iter()
-        .find(|c| c.code.eq_ignore_ascii_case(code))
+fn push_thai_integer(mut value: u64, out: &mut String) {
+    if value == 0 {
+        out.push_str("ศูนย์");
+        return;
+    }
+    let mut blocks = [0u32; 3];
+    let mut count = 0usize;
+    while value > 0 {
+        blocks[count] = (value % 1_000_000) as u32;
+        value /= 1_000_000;
+        count += 1;
+    }
+    for idx in (0..count).rev() {
+        let block = blocks[idx];
+        if block > 0 {
+            push_thai_six_digit_block(block, out);
+        }
+        if idx > 0 {
+            out.push_str("ล้าน");
+        }
+    }
+}
+
+fn format_baht_text(raw: f64) -> Result<String, FormulaError> {
+    if !raw.is_finite() || raw.abs() >= MAX_BAHT_UNITS as f64 {
+        return Err(FormulaError::Value);
+    }
+    let negative = raw < 0.0;
+    let total_satang_f = (raw.abs() * 100.0).round();
+    if !total_satang_f.is_finite() || total_satang_f >= (MAX_BAHT_UNITS as f64) * 100.0 {
+        return Err(FormulaError::Value);
+    }
+    let total_satang = total_satang_f as u64;
+    if total_satang == 0 {
+        return Ok("ศูนย์บาทถ้วน".to_string());
+    }
+    let baht = total_satang / 100;
+    let satang = (total_satang % 100) as u32;
+    if baht >= MAX_BAHT_UNITS {
+        return Err(FormulaError::Value);
+    }
+
+    let mut out = String::with_capacity(96);
+    if negative {
+        out.push_str("ลบ");
+    }
+    if baht > 0 {
+        push_thai_integer(baht, &mut out);
+        out.push_str("บาท");
+    }
+    if satang == 0 {
+        out.push_str("ถ้วน");
+    } else {
+        push_thai_six_digit_block(satang, &mut out);
+        out.push_str("สตางค์");
+    }
+    Ok(out)
 }
 
 impl SheetEngine {
-    /// `BAHTTEXT(number)`
     pub(crate) fn fn_bahttext(
         &self,
         args: &[Expr],
@@ -199,14 +241,14 @@ impl SheetEngine {
         if args.len() != 1 {
             return Err(FormulaError::Value);
         }
-        let number_value = self.eval_arg_num_blank_zero(&args[0], ctx, depth)?;
-        match handle_single_object(number_value)? {
-            V::Text(s) => bounded_text(s),
-            other => Ok(other),
-        }
+        let n = match self.eval_arg_val(&args[0], ctx, depth)? {
+            EvaluatedCellValue::Empty => 0.0,
+            other => other.as_number().ok_or(FormulaError::Value)?,
+        };
+        let out = format_baht_text(n)?;
+        bounded_text(out)
     }
 
-    /// `EUROCONVERT(number, source, target, [full_precision], [triangulation_precision])`
     pub(crate) fn fn_euroconvert(
         &self,
         args: &[Expr],
@@ -216,70 +258,96 @@ impl SheetEngine {
         if !(3..=5).contains(&args.len()) {
             return Err(FormulaError::Value);
         }
-        let number = self.eval_arg_val(&args[0], ctx, depth)?;
-        let source = self.eval_arg_val(&args[1], ctx, depth)?;
-        let target = self.eval_arg_val(&args[2], ctx, depth)?;
-        let full_precision = match args.get(3) {
-            None | Some(Expr::Missing) => V::Boolean(false),
-            Some(arg) => self.eval_arg_val(arg, ctx, depth)?,
-        };
-        // EUROCONVERT accepts only scalar arguments (multi-cell arguments fail with `#VALUE!`).
-        let to_number = |v: &V| match v {
-            V::Empty => Ok(0.0),
-            other => other.as_number().ok_or(FormulaError::Value),
-        };
-        let number_value = to_number(&number)?;
-        let is_full_precision = to_number(&full_precision)? != 0.0;
-        let (Some(source_currency), Some(target_currency)) =
-            (get_currency(&source), get_currency(&target))
-        else {
-            return Err(FormulaError::Value);
-        };
-        let triangulation_decimals = match args.get(4) {
-            None | Some(Expr::Missing) => None,
-            Some(arg) => {
-                let precision = self.eval_arg_val(arg, ctx, depth)?;
-                Some(self.get_triangulation_decimals(&precision)?)
-            }
-        };
-        // The same currency on both sides returns the number as it is, without rounding.
-        if source_currency.code == target_currency.code {
-            return finite_num(number_value);
-        }
-        let mut result = if source_currency.code == EURO {
-            number_value * target_currency.rate
-        } else {
-            // Member currencies convert through the euro, and only that intermediate value is rounded.
-            let mut euros = number_value / source_currency.rate;
-            if let Some(decimals) = triangulation_decimals {
-                euros = round_half_away_from_zero(euros, decimals)?;
-            }
-            euros * target_currency.rate
-        };
-        if !is_full_precision {
-            result = round_half_away_from_zero(result, f64::from(target_currency.precision))?;
-        }
-        finite_num(result)
-    }
-
-    /// The decimals the intermediate euro value is rounded to, or the error the argument gives.
-    fn get_triangulation_decimals(&self, precision: &V) -> Result<f64, FormulaError> {
-        let precision = match precision {
-            V::Empty => 0.0,
-            other => other.as_number().ok_or(FormulaError::Value)?,
-        };
-        // Half-to-even integer coercion (`round_ties_even`: 3.5 -> 4, 2.5 -> 2).
-        let decimals = precision.round_ties_even();
-        if decimals > MAX_TRIANGULATION_PRECISION {
+        let amount = self
+            .eval_arg_val(&args[0], ctx, depth)?
+            .as_number()
+            .ok_or(FormulaError::Value)?;
+        if !amount.is_finite() {
             return Err(FormulaError::Num);
         }
-        if decimals < MIN_TRIANGULATION_PRECISION {
-            return Err(FormulaError::Value);
+
+        let source_code = match self.eval_arg_val(&args[1], ctx, depth)? {
+            EvaluatedCellValue::Text(s) => s,
+            _ => return Err(FormulaError::Value),
+        };
+        let target_code = match self.eval_arg_val(&args[2], ctx, depth)? {
+            EvaluatedCellValue::Text(s) => s,
+            _ => return Err(FormulaError::Value),
+        };
+        let source = lookup_euro_currency(&source_code).ok_or(FormulaError::Value)?;
+        let target = lookup_euro_currency(&target_code).ok_or(FormulaError::Value)?;
+
+        let full_precision = match args.get(3) {
+            None => false,
+            Some(arg) if matches!(arg.peeled(), Expr::Missing) => false,
+            Some(arg) => match self.eval_arg_val(arg, ctx, depth)? {
+                EvaluatedCellValue::Empty => false,
+                EvaluatedCellValue::Boolean(b) => b,
+                EvaluatedCellValue::Number(n) => n != 0.0,
+                _ => return Err(FormulaError::Value),
+            },
+        };
+
+        let tri_precision: Option<u32> = match args.get(4) {
+            None => None,
+            Some(arg) if matches!(arg.peeled(), Expr::Missing) => None,
+            Some(arg) => {
+                let raw = match self.eval_arg_val(arg, ctx, depth)? {
+                    EvaluatedCellValue::Empty => 0.0,
+                    other => other.as_number().ok_or(FormulaError::Value)?,
+                };
+                if !raw.is_finite() {
+                    return Err(FormulaError::Num);
+                }
+                let t = raw.round_ties_even();
+                if t < 3.0 {
+                    return Err(FormulaError::Value);
+                }
+                if t > MAX_TRIANGULATION_PRECISION as f64 {
+                    return Err(FormulaError::Num);
+                }
+                Some(t as u32)
+            }
+        };
+
+        if source.code == target.code {
+            return Ok(EvaluatedCellValue::Number(amount));
         }
-        Ok(decimals.min(MAX_EURO_DECIMALS))
+
+        let eur = if source.code == "EUR" {
+            amount
+        } else {
+            let base = amount / source.rate_per_eur;
+            match tri_precision {
+                Some(p) => round_places(base, p),
+                None => base,
+            }
+        };
+        if !eur.is_finite() {
+            return Err(FormulaError::Num);
+        }
+
+        let converted = if target.code == "EUR" {
+            eur
+        } else {
+            let scaled = eur * target.rate_per_eur;
+            if !scaled.is_finite() {
+                return Err(FormulaError::Num);
+            }
+            scaled
+        };
+
+        let final_value = if full_precision {
+            converted
+        } else {
+            round_places(converted, target.display_decimals)
+        };
+        if !final_value.is_finite() {
+            return Err(FormulaError::Num);
+        }
+        Ok(EvaluatedCellValue::Number(final_value))
     }
 
-    /// `PHONETIC(reference)`: phonetic guide of the upper-left cell when present, else cell text (PD-319).
     pub(crate) fn fn_phonetic(
         &self,
         args: &[Expr],
@@ -289,22 +357,41 @@ impl SheetEngine {
         if args.len() != 1 {
             return Err(FormulaError::Value);
         }
-        let resolved = self.extract_range_and_sheet_ctx(&args[0], ctx, depth)?;
-        let first_cell = match &resolved {
-            Some((Some(sheet), range, _)) => Expr::sheet_cell(sheet.as_ref(), range.start),
-            Some((None, range, _)) => Expr::Cell(range.start),
-            None => args[0].clone(),
-        };
-        let text = self.text_arg(&first_cell, ctx, depth)?;
-        if let Some((sheet_opt, range, _)) = resolved {
-            if let Some(target) = self.resolve_sheet_ref(sheet_opt.as_deref(), ctx) {
-                if !crate::dag::is_formula(target.compiled_asts.get(&range.start)) {
-                    if let Some(ph) = target.cell_phonetic_coord(range.start) {
-                        return bounded_text(ph.to_string());
-                    }
+        let ep = args[0].peeled();
+        if let Expr::ErrorLiteral(e) = ep {
+            return Err(*e);
+        }
+        let (sheet_opt, range) = if let Expr::SpillRef(sp) = ep {
+            self.spill_ref_range(sp.sheet.as_deref(), sp.coord, ctx, depth + 1)?
+        } else {
+            match self.extract_range_and_sheet_ctx(ep, ctx, depth + 1)? {
+                Some((s, r, false)) if !Self::is_virtual_sheet(s.as_deref()) => (s, r),
+                _ => {
+                    return match self.eval_arg_val(ep, ctx, depth)? {
+                        EvaluatedCellValue::Text(s) => bounded_text(s),
+                        _ => Err(FormulaError::Value),
+                    };
                 }
             }
+        };
+
+        let coord = PackedCellCoordinate::new(
+            range.start.row().min(range.end.row()),
+            range.start.col().min(range.end.col()),
+        )
+        .map_err(|_| FormulaError::Ref)?;
+        let target = self
+            .resolve_sheet_ref(sheet_opt.as_deref(), ctx)
+            .ok_or(FormulaError::Ref)?;
+
+        if let Some(ruby) = target.cell_phonetic_coord(coord) {
+            return bounded_text(ruby.to_string());
         }
-        bounded_text(text)
+
+        match self.eval_sheet_coord(sheet_opt.as_deref(), coord, ctx, depth) {
+            EvaluatedCellValue::Empty => Ok(EvaluatedCellValue::Text(String::new())),
+            EvaluatedCellValue::Error(e) => Err(e),
+            other => bounded_text(other.to_display_string()),
+        }
     }
 }

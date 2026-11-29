@@ -37,37 +37,67 @@ pub(crate) enum Rounding {
     TowardZero,
 }
 
-/// Scales `value` by `10^digits`, normalizes to 15 significant digits so binary noise does
-/// not shift half-way decimal boundaries (e.g. `1.005 * 100`), rounds, and scales back.
+/// Rounds `value` to `digits` decimal places (truncated toward zero per OASIS OpenFormula 1.3
+/// §6.16.49–51) using integer powers of 10 and 15-significant-digit normalization so decimal
+/// halfway points do not drift due to binary representation noise.
 ///
-/// Returns `None` when rounding overflows `f64` (such as `ROUNDUP` past `1e308`).
+/// Returns `None` when rounding overflows finite IEEE `f64` range.
 pub(crate) fn round_to_digits(value: f64, digits: f64, mode: Rounding) -> Option<f64> {
-    let scale = 10f64.powf(digits);
-    if scale == 0.0 {
+    if !value.is_finite() || !digits.is_finite() {
+        return None;
+    }
+    if value == 0.0 {
+        return Some(0.0);
+    }
+    let d = digits.trunc();
+    if d.abs() > 308.0 {
         return match mode {
-            Rounding::AwayFromZero if value != 0.0 => None,
-            _ => Some(0.0),
+            Rounding::AwayFromZero if d < 0.0 => None,
+            _ if d < 0.0 => Some(0.0),
+            _ => Some(clean_zero(value)),
         };
     }
-    let scaled = value * scale;
-    if !scaled.is_finite() {
-        // Rounding precision lies past the least significant digit of `value`.
-        return Some(value);
+    let exp = value.abs().log10().floor();
+    // Beyond 15+ decimal digits of precision, `value` is already exact at `d`.
+    if d > (EXCEL_PRECISION as f64) - exp + 1.0 {
+        return Some(clean_zero(value));
     }
-    let normalized = to_precision(scaled, EXCEL_PRECISION);
-    let rounded = match mode {
-        Rounding::Nearest => normalized.round(),
+    if d < -exp - 1.0 {
+        return match mode {
+            Rounding::AwayFromZero => {
+                let step = 10f64.powi((-d) as i32);
+                step.is_finite().then(|| clean_zero(value.signum() * step))
+            }
+            Rounding::Nearest | Rounding::TowardZero => Some(0.0),
+        };
+    }
+    let di = d as i32;
+    let scaled = if di >= 0 {
+        value * 10f64.powi(di)
+    } else {
+        value / 10f64.powi(-di)
+    };
+    if !scaled.is_finite() {
+        return Some(clean_zero(value));
+    }
+    let norm = to_precision(scaled, EXCEL_PRECISION);
+    let snapped = match mode {
+        Rounding::Nearest => norm.round(),
         Rounding::AwayFromZero => {
-            if value >= 0.0 {
-                normalized.ceil()
+            if norm >= 0.0 {
+                norm.ceil()
             } else {
-                normalized.floor()
+                norm.floor()
             }
         }
-        Rounding::TowardZero => normalized.trunc(),
+        Rounding::TowardZero => norm.trunc(),
     };
-    let result = rounded / scale;
-    result.is_finite().then_some(result)
+    let result = if di >= 0 {
+        snapped / 10f64.powi(di)
+    } else {
+        snapped * 10f64.powi(-di)
+    };
+    result.is_finite().then(|| clean_zero(result))
 }
 
 #[inline]
@@ -75,7 +105,7 @@ fn round_result(value: f64, digits: f64, mode: Rounding) -> Result<f64, FormulaE
     round_to_digits(value, digits, mode).ok_or(FormulaError::Num)
 }
 
-/// OpenFormula §6.16 `CEILING` / `FLOOR` using a 15-significant-digit normalized quotient.
+/// OASIS OpenFormula 1.3 §6.16 `CEILING` / `FLOOR` snapping via 15-significant-digit quotient.
 fn ceiling_floor(is_ceiling: bool, num: f64, sig: f64) -> CellResult {
     if sig == 0.0 {
         return if !is_ceiling && num != 0.0 {
@@ -194,9 +224,12 @@ impl SheetEngine {
             }
             "POWER" => {
                 check_math_arity(args, 2, 2)?;
-                let res = self
-                    .eval_arg_num(&args[0], ctx, depth)?
-                    .powf(self.eval_arg_num(&args[1], ctx, depth)?);
+                let base = self.eval_arg_num(&args[0], ctx, depth)?;
+                let exp = self.eval_arg_num(&args[1], ctx, depth)?;
+                if base == 0.0 && exp < 0.0 {
+                    return Err(FormulaError::DivByZero);
+                }
+                let res = base.powf(exp);
                 if !res.is_finite() {
                     return Err(FormulaError::Num);
                 }
@@ -346,6 +379,7 @@ impl SheetEngine {
         )?))
     }
 
+    /// `MROUND(number, multiple)` per OASIS OpenFormula 1.3 §6.16.43 (half away from zero).
     fn math_mround(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> CellResult {
         check_math_arity(args, 2, 2)?;
         let num = self.eval_arg_num(&args[0], ctx, depth)?;
@@ -353,7 +387,7 @@ impl SheetEngine {
         if mult == 0.0 || num == 0.0 {
             return number_result(0.0);
         }
-        if (num > 0.0 && mult < 0.0) || (num < 0.0 && mult > 0.0) {
+        if (num > 0.0) != (mult > 0.0) {
             return Err(FormulaError::Num);
         }
         let ratio = to_precision(num / mult, EXCEL_PRECISION);
@@ -436,8 +470,11 @@ impl SheetEngine {
             Some(arg) => self.eval_arg_num(arg, ctx, depth)?,
             None => 10.0,
         };
-        if n <= 0.0 || base <= 0.0 || (base - 1.0).abs() < LOG_BASE_EPSILON {
+        if n <= 0.0 || base <= 0.0 {
             return Err(FormulaError::Num);
+        }
+        if (base - 1.0).abs() < LOG_BASE_EPSILON {
+            return Err(FormulaError::DivByZero);
         }
         number_result(n.log(base))
     }

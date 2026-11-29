@@ -1,66 +1,83 @@
-//! Ordered argument validation shared by OASIS OpenFormula 1.3 §6.12 bond, security, and
-//! depreciation evaluators (`FIN*` strict/blank-as-#N/A/boolean rules and 1900 serial bounds).
+//! Shared argument decoding and validation rules for bond, depreciation, Bessel, and unit
+//! conversion formulas per OASIS OpenFormula 1.3 scalar coercion and error precedence.
 
 use crate::coercion::coerce_to_number;
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
-/// Largest serial number of the 1900 date system (9999-12-31).
+/// Maximum serial date accepted by the 1900 spreadsheet epoch (`9999-12-31`).
 pub(crate) const MAX_SERIAL: f64 = 2_958_465.0;
 
-/// How a call treats logical values and blanks among its arguments.
-#[derive(Clone, Copy, PartialEq)]
+/// Policy for empty and logical scalar arguments.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArgRule {
-    /// A logical value is `#VALUE!`, a blank reads as 0.
+    /// Rejects logical values with `#VALUE!`; coerces blanks to `0.0`.
     Strict,
-    /// As `Strict`, but a blank among the required arguments is `#N/A` (the bond functions).
+    /// Rejects logical values with `#VALUE!` and required missing/blank arguments with `#N/A`.
     BlankNa,
-    /// A logical value reads as 1 or 0, a blank as 0.
+    /// Accepts logical values as `1.0`/`0.0` and blanks as `0.0`.
     BoolOk,
 }
 
-/// The evaluated arguments of one call, past the first pass (no errors, no logical values).
+/// Pre-validated scalar argument vector evaluated in declaration order.
 pub(crate) struct FinArgs {
     vals: Vec<EvaluatedCellValue>,
 }
 
 impl FinArgs {
-    /// Argument `i` as a number: numbers, numeric text and dates in text form; a blank is 0.
+    /// Parses argument `i` as a finite spreadsheet number.
     pub(crate) fn num(&self, i: usize) -> Result<f64, FormulaError> {
-        coerce_to_number(&self.vals[i])
+        self.num_or(i, 0.0)
     }
 
-    /// Argument `i` as a number, or `default` when the argument is missing or blank.
+    /// Parses optional argument `i`, returning `default` when omitted or empty.
     pub(crate) fn num_or(&self, i: usize, default: f64) -> Result<f64, FormulaError> {
         match self.vals.get(i) {
             None | Some(EvaluatedCellValue::Empty) => Ok(default),
-            Some(_) => self.num(i),
+            Some(v) => scalar_to_finite(v),
         }
     }
 
-    /// Argument `i` as a whole number (rounded down); used for frequency and basis.
+    /// Parses optional argument `i` truncated toward zero, defaulting to `default`.
     pub(crate) fn int_or(&self, i: usize, default: f64) -> Result<f64, FormulaError> {
-        self.num_or(i, default).map(f64::floor)
+        Ok(self.num_or(i, default)?.trunc())
     }
 
-    /// Argument `i` as text (numbers in their general format).
+    /// Returns argument `i` rendered as display text.
     pub(crate) fn text(&self, i: usize) -> String {
-        self.vals[i].to_display_string()
+        self.vals
+            .get(i)
+            .map(EvaluatedCellValue::to_display_string)
+            .unwrap_or_default()
     }
 
-    /// Argument `i` as a date serial number: 0 to 2,958,465, fraction dropped.
+    /// Parses argument `i` as an integer date serial in `[0, MAX_SERIAL]`.
     pub(crate) fn date(&self, i: usize) -> Result<i64, FormulaError> {
-        let serial = self.num(i)?;
+        let serial = self.num(i)?.trunc();
         if !(0.0..=MAX_SERIAL).contains(&serial) {
-            return Err(FormulaError::Num);
+            Err(FormulaError::Num)
+        } else {
+            Ok(serial as i64)
         }
-        Ok(serial.floor() as i64)
+    }
+}
+
+fn scalar_to_finite(value: &EvaluatedCellValue) -> Result<f64, FormulaError> {
+    let n = match value {
+        EvaluatedCellValue::Number(v) => *v,
+        EvaluatedCellValue::Boolean(b) => f64::from(u8::from(*b)),
+        EvaluatedCellValue::Empty => 0.0,
+        EvaluatedCellValue::Text(_) => coerce_to_number(value)?,
+        EvaluatedCellValue::Error(e) => return Err(*e),
+    };
+    if n.is_finite() {
+        Ok(n)
+    } else {
+        Err(FormulaError::Num)
     }
 }
 
 impl SheetEngine {
-    /// Evaluates every argument in order; the first error value, multi-cell range or logical
-    /// value ends the call with its error (`#VALUE!` for the last two), unless `rule` says
-    /// otherwise. A blank optional argument takes its default.
+    /// Evaluates `args` against `[min, max]` arity and `rule` type/blank constraints.
     pub(crate) fn fin_args(
         &self,
         args: &[Expr],
@@ -69,18 +86,26 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> Result<FinArgs, FormulaError> {
-        if !(min..=max).contains(&args.len()) {
+        if args.len() < min || args.len() > max {
             return Err(FormulaError::Value);
         }
         let mut vals = Vec::with_capacity(args.len());
-        for (i, arg) in args.iter().enumerate() {
-            match self.eval_expr_ctx(arg, ctx, depth) {
+        for (idx, expr) in args.iter().enumerate() {
+            if matches!(expr.peeled(), Expr::Missing) {
+                if idx < min && rule == ArgRule::BlankNa {
+                    return Err(FormulaError::Na);
+                }
+                vals.push(EvaluatedCellValue::Empty);
+                continue;
+            }
+            let val = self.eval_arg_val(expr, ctx, depth)?;
+            match val {
                 EvaluatedCellValue::Error(e) => return Err(e),
                 EvaluatedCellValue::Boolean(_) if rule != ArgRule::BoolOk => {
-                    return Err(FormulaError::Value)
+                    return Err(FormulaError::Value);
                 }
-                EvaluatedCellValue::Empty if rule == ArgRule::BlankNa && i < min => {
-                    return Err(FormulaError::Na)
+                EvaluatedCellValue::Empty if idx < min && rule == ArgRule::BlankNa => {
+                    return Err(FormulaError::Na);
                 }
                 other => vals.push(other),
             }

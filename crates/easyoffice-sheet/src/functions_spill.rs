@@ -1,21 +1,17 @@
-//! Dynamic array spilling evaluators: `FILTER`, `SORT`, `SORTBY`, and `UNIQUE`.
+//! Dynamic-array sorting, multi-key sorting, deduplication, and predicate filtering per ECMA-376:
+//! `SORT`, `SORTBY`, `UNIQUE`, and `FILTER`.
 //!
-//! Implements OpenFormula / ECMA-376 dynamic array semantics with total element & heap budgets,
-//! stable multi-key sorting (blanks ordered last in both ascending and descending modes,
-//! error values ordered after booleans), and zero-allocation streaming hash deduplication
-//! for `UNIQUE`.
-//! Evaluates array ranges within sheet budget bounds and propagates errors cleanly.
+//! `UNIQUE` hashes borrowed cell keys via zero-allocation `FNV-1a` (`LineKeyRef`) over scalar slices.
 
 use crate::array::{Env, Grid, Val};
 use crate::array_eval::{single, ValResult};
 use crate::{EvalContext, EvaluatedCellValue as V, Expr, FormulaError, SheetEngine};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
-/// Order of the kinds of value in a sort: numbers, texts, booleans, errors; blanks follow them all
-/// in either direction.
-fn kind_rank(v: &V) -> u8 {
+#[inline]
+fn type_precedence(v: &V) -> u8 {
     match v {
         V::Number(_) => 0,
         V::Text(_) => 1,
@@ -25,9 +21,11 @@ fn kind_rank(v: &V) -> u8 {
     }
 }
 
-/// Compares two sort keys; blanks are last whatever the direction.
+/// Spreadsheet-order comparison for `SORT`, `SORTBY`, and `GROUPBY`: numbers < text < booleans
+/// < errors, with empty cells always ordered last regardless of sort direction.
 pub(crate) fn sort_key_cmp(a: &V, b: &V, ascending: bool) -> Ordering {
-    let (ra, rb) = (kind_rank(a), kind_rank(b));
+    let ra = type_precedence(a);
+    let rb = type_precedence(b);
     if ra == 4 || rb == 4 {
         return ra.cmp(&rb);
     }
@@ -35,8 +33,14 @@ pub(crate) fn sort_key_cmp(a: &V, b: &V, ascending: bool) -> Ordering {
         ra.cmp(&rb)
     } else {
         match (a, b) {
+            (V::Number(x), V::Number(y)) => x.total_cmp(y),
+            (V::Text(x), V::Text(y)) => x
+                .to_ascii_lowercase()
+                .cmp(&y.to_ascii_lowercase())
+                .then_with(|| x.cmp(y)),
+            (V::Boolean(x), V::Boolean(y)) => x.cmp(y),
             (V::Error(x), V::Error(y)) => x.code().cmp(y.code()),
-            _ => SheetEngine::compare_excel_values(a, b).unwrap_or(Ordering::Equal),
+            _ => Ordering::Equal,
         }
     };
     if ascending {
@@ -46,7 +50,8 @@ pub(crate) fn sort_key_cmp(a: &V, b: &V, ascending: bool) -> Ordering {
     }
 }
 
-/// A value as a hash key: texts without case, numbers by their bits (zero without sign).
+/// Hashable scalar equality key matching spreadsheet exact-value comparison (`-0.0 == 0.0`,
+/// ASCII-case-insensitive text).
 #[derive(Hash, PartialEq, Eq)]
 pub(crate) enum CellKey {
     Number(u64),
@@ -56,135 +61,144 @@ pub(crate) enum CellKey {
     Empty,
 }
 
+#[inline]
+fn canonical_num_bits(x: f64) -> u64 {
+    if x == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        x.to_bits()
+    }
+}
+
 pub(crate) fn cell_key(v: &V) -> CellKey {
     match v {
-        V::Number(n) => CellKey::Number(if *n == 0.0 { 0 } else { n.to_bits() }),
+        V::Number(x) => CellKey::Number(canonical_num_bits(*x)),
         V::Boolean(b) => CellKey::Boolean(*b),
-        V::Text(s) => CellKey::Text(s.to_lowercase()),
+        V::Text(s) => CellKey::Text(s.to_ascii_lowercase()),
         V::Error(e) => CellKey::Error(e.code()),
         V::Empty => CellKey::Empty,
     }
 }
 
 #[inline]
-fn hash_cell<H: Hasher>(v: &V, state: &mut H) {
-    match v {
-        V::Number(n) => {
-            state.write_u8(1);
-            state.write_u64(if *n == 0.0 { 0 } else { n.to_bits() });
-        }
-        V::Boolean(b) => {
-            state.write_u8(2);
-            state.write_u8(u8::from(*b));
-        }
-        V::Text(s) => {
-            state.write_u8(3);
-            if s.is_ascii() {
-                for &b in s.as_bytes() {
-                    state.write_u32(u32::from(b.to_ascii_lowercase()));
-                }
-            } else {
-                for lc in s.chars().flat_map(char::to_lowercase) {
-                    state.write_u32(lc as u32);
-                }
-            }
-            state.write_u32(u32::MAX);
-        }
-        V::Error(e) => {
-            state.write_u8(4);
-            state.write(e.code().as_bytes());
-            state.write_u8(0);
-        }
-        V::Empty => state.write_u8(0),
-    }
-}
-
-#[inline]
-fn eq_cell(a: &V, b: &V) -> bool {
+fn cell_eq(a: &V, b: &V) -> bool {
     match (a, b) {
-        (V::Number(x), V::Number(y)) => (*x == 0.0 && *y == 0.0) || x.to_bits() == y.to_bits(),
+        (V::Number(x), V::Number(y)) => canonical_num_bits(*x) == canonical_num_bits(*y),
         (V::Boolean(x), V::Boolean(y)) => x == y,
-        (V::Text(x), V::Text(y)) => {
-            if x.is_ascii() && y.is_ascii() {
-                x.eq_ignore_ascii_case(y)
-            } else {
-                x.chars()
-                    .flat_map(char::to_lowercase)
-                    .eq(y.chars().flat_map(char::to_lowercase))
-            }
-        }
-        (V::Error(x), V::Error(y)) => x.code() == y.code(),
+        (V::Text(x), V::Text(y)) => x.eq_ignore_ascii_case(y),
+        (V::Error(x), V::Error(y)) => x == y,
         (V::Empty, V::Empty) => true,
         _ => false,
     }
 }
 
-/// Zero-allocation hash/equality cursor referencing one row or column inside `Grid`.
-#[derive(Clone, Copy)]
-struct LineKeyRef<'a> {
-    grid: &'a Grid,
-    index: usize,
-    by_col: bool,
+#[inline]
+fn hash_cell(v: &V, state: &mut impl Hasher) {
+    match v {
+        V::Number(x) => {
+            0u8.hash(state);
+            canonical_num_bits(*x).hash(state);
+        }
+        V::Boolean(b) => {
+            1u8.hash(state);
+            b.hash(state);
+        }
+        V::Text(s) => {
+            2u8.hash(state);
+            for b in s.as_bytes() {
+                b.to_ascii_lowercase().hash(state);
+            }
+            s.len().hash(state);
+        }
+        V::Error(e) => {
+            3u8.hash(state);
+            e.code().hash(state);
+        }
+        V::Empty => 4u8.hash(state),
+    }
 }
 
-impl LineKeyRef<'_> {
-    #[inline]
-    fn line_len(&self) -> usize {
-        if self.by_col {
+/// Zero-allocation slice view over one row or column of a `Grid` for `UNIQUE` hashing.
+struct LineView<'a> {
+    grid: &'a Grid,
+    line: usize,
+    by_col: bool,
+    hash: u64,
+}
+
+impl<'a> LineView<'a> {
+    fn new(grid: &'a Grid, line: usize, by_col: bool) -> Self {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        let len = if by_col { grid.rows } else { grid.cols };
+        for elem in 0..len {
+            let (r, c) = if by_col { (elem, line) } else { (line, elem) };
+            hash_cell_fnv(grid.get(r, c), &mut h);
+        }
+        Self {
+            grid,
+            line,
+            by_col,
+            hash: h,
+        }
+    }
+}
+
+#[inline]
+fn fnv_mix(h: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *h ^= u64::from(b);
+        *h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+}
+
+fn hash_cell_fnv(v: &V, h: &mut u64) {
+    struct FnvWriter<'a>(&'a mut u64);
+    impl Hasher for FnvWriter<'_> {
+        fn finish(&self) -> u64 {
+            *self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            fnv_mix(self.0, bytes);
+        }
+    }
+    hash_cell(v, &mut FnvWriter(h));
+}
+
+impl PartialEq for LineView<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        if self.hash != other.hash {
+            return false;
+        }
+        let len = if self.by_col {
             self.grid.rows
         } else {
             self.grid.cols
-        }
-    }
-
-    #[inline]
-    fn cell(&self, offset: usize) -> &V {
-        if self.by_col {
-            self.grid.get(offset, self.index)
-        } else {
-            self.grid.get(self.index, offset)
-        }
+        };
+        (0..len).all(|elem| {
+            let (r1, c1) = if self.by_col {
+                (elem, self.line)
+            } else {
+                (self.line, elem)
+            };
+            let (r2, c2) = if other.by_col {
+                (elem, other.line)
+            } else {
+                (other.line, elem)
+            };
+            cell_eq(self.grid.get(r1, c1), other.grid.get(r2, c2))
+        })
     }
 }
 
-impl Hash for LineKeyRef<'_> {
+impl Eq for LineView<'_> {}
+
+impl Hash for LineView<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let len = self.line_len();
-        len.hash(state);
-        for k in 0..len {
-            hash_cell(self.cell(k), state);
-        }
-    }
-}
-
-impl PartialEq for LineKeyRef<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        let len = self.line_len();
-        len == other.line_len() && (0..len).all(|k| eq_cell(self.cell(k), other.cell(k)))
-    }
-}
-
-impl Eq for LineKeyRef<'_> {}
-
-/// `1` or `-1`; anything else is `#VALUE!`.
-fn sort_order(v: V) -> Result<bool, FormulaError> {
-    match v.as_number() {
-        Some(1.0) => Ok(true),
-        Some(-1.0) => Ok(false),
-        _ => Err(FormulaError::Value),
-    }
-}
-
-fn truthy(v: &V) -> bool {
-    match v {
-        V::Boolean(b) => *b,
-        V::Number(n) => *n != 0.0,
-        _ => false,
+        self.hash.hash(state);
     }
 }
 
 impl SheetEngine {
-    /// Argument `i` as a single value (`default` when it is absent or left empty).
     pub(crate) fn arg_single(
         &self,
         args: &[Expr],
@@ -230,22 +244,7 @@ impl SheetEngine {
         }
     }
 
-    fn arg_grid(
-        &self,
-        args: &[Expr],
-        i: usize,
-        env: &Env,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<std::sync::Arc<Grid>, FormulaError> {
-        let grid = self.eval_val(&args[i], env, ctx, depth + 1)?.into_grid()?;
-        match grid.data.as_slice() {
-            [V::Error(e)] => Err(*e),
-            _ => Ok(grid),
-        }
-    }
-
-    /// `SORT(array, [sort_index], [sort_order], [by_col])`.
+    /// `SORT(array, [sort_index=1], [sort_order=1], [by_col=FALSE])`.
     pub(crate) fn fn_sort(
         &self,
         args: &[Expr],
@@ -256,39 +255,42 @@ impl SheetEngine {
         if args.is_empty() || args.len() > 4 {
             return Err(FormulaError::Value);
         }
-        let data = self.arg_grid(args, 0, env, ctx, depth)?;
-        let index = self.arg_number(args, 1, 1.0, env, ctx, depth)?.trunc();
-        let ascending = match args.get(2) {
-            Some(Expr::Missing) | None => true,
-            Some(_) => sort_order(self.arg_single(args, 2, None, env, ctx, depth)?)?,
-        };
-        let by_col = self.arg_bool(args, 3, env, ctx, depth)?;
-        let (lines, width) = if by_col {
-            (data.cols, data.rows)
-        } else {
-            (data.rows, data.cols)
-        };
-        if index < 1.0 || index > width as f64 {
+        let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
+        let sort_index = self.arg_number(args, 1, 1.0, env, ctx, depth)?.trunc() as i64;
+        let sort_order = self.arg_number(args, 2, 1.0, env, ctx, depth)?.trunc() as i64;
+        if !matches!(sort_order, -1 | 1) {
             return Err(FormulaError::Value);
         }
-        let key = index as usize - 1;
-        let key_at = |line: usize| {
-            if by_col {
-                data.get(key, line)
+        let ascending = sort_order == 1;
+        let by_col = self.arg_bool(args, 3, env, ctx, depth)?;
+        let key_limit = if by_col { grid.rows } else { grid.cols };
+        if sort_index < 1 || (sort_index as usize) > key_limit {
+            return Err(FormulaError::Value);
+        }
+        let key_slot = (sort_index as usize) - 1;
+        let count = if by_col { grid.cols } else { grid.rows };
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_by(|&a, &b| {
+            let va = if by_col {
+                grid.get(key_slot, a)
             } else {
-                data.get(line, key)
-            }
-        };
-        let mut order: Vec<usize> = (0..lines).collect();
-        order.sort_by(|&a, &b| sort_key_cmp(key_at(a), key_at(b), ascending));
+                grid.get(a, key_slot)
+            };
+            let vb = if by_col {
+                grid.get(key_slot, b)
+            } else {
+                grid.get(b, key_slot)
+            };
+            sort_key_cmp(va, vb, ascending)
+        });
         Ok(Val::grid(if by_col {
-            data.take_cols_checked(ctx, &order)?
+            grid.take_cols_checked(ctx, &order)?
         } else {
-            data.take_rows_checked(ctx, &order)?
+            grid.take_rows_checked(ctx, &order)?
         }))
     }
 
-    /// `SORTBY(array, by_array1, [sort_order1], [by_array2, sort_order2], ...)`.
+    /// `SORTBY(array, by_array1, [sort_order1], ...)`.
     pub(crate) fn fn_sortby(
         &self,
         args: &[Expr],
@@ -296,44 +298,47 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> ValResult {
-        let n = args.len();
-        if n < 2 || (n > 3 && n.is_multiple_of(2)) {
+        if args.len() < 2 {
             return Err(FormulaError::Value);
         }
-        let data = self.arg_grid(args, 0, env, ctx, depth)?;
-        let mut keys: Vec<(std::sync::Arc<Grid>, bool)> = Vec::new();
-        let mut by_col = false;
-        let mut i = 1;
-        while i < n {
-            let key = self.arg_grid(args, i, env, ctx, depth)?;
-            let ascending = match args.get(i + 1) {
-                Some(Expr::Missing) | None => true,
-                Some(_) => sort_order(self.arg_single(args, i + 1, None, env, ctx, depth)?)?,
-            };
-            if keys.is_empty() {
-                by_col = !(key.cols == 1 && key.rows == data.rows);
-            }
-            let fits = if by_col {
-                key.rows == 1 && key.cols == data.cols
+        let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
+        let rest = &args[1..];
+        let mut key_specs = Vec::with_capacity(rest.len().div_ceil(2));
+        let mut i = 0usize;
+        let mut horizontal: Option<bool> = None;
+        while i < rest.len() {
+            let key_grid = self.eval_val(&rest[i], env, ctx, depth + 1)?.into_grid()?;
+            let order_val = if i + 1 < rest.len() {
+                self.arg_number(rest, i + 1, 1.0, env, ctx, depth)?.trunc() as i64
             } else {
-                key.cols == 1 && key.rows == data.rows
+                1
             };
-            if !fits {
+            if !matches!(order_val, -1 | 1) {
                 return Err(FormulaError::Value);
             }
-            keys.push((key, ascending));
+            let is_horiz = if key_grid.cols == 1 && key_grid.rows == grid.rows {
+                false
+            } else if key_grid.rows == 1 && key_grid.cols == grid.cols {
+                true
+            } else {
+                return Err(FormulaError::Value);
+            };
+            if let Some(prev) = horizontal {
+                if prev != is_horiz {
+                    return Err(FormulaError::Value);
+                }
+            } else {
+                horizontal = Some(is_horiz);
+            }
+            key_specs.push((key_grid, order_val == 1));
             i += 2;
         }
-        let lines = if by_col { data.cols } else { data.rows };
-        let mut order: Vec<usize> = (0..lines).collect();
+        let by_col = horizontal.unwrap_or(false);
+        let count = if by_col { grid.cols } else { grid.rows };
+        let mut order: Vec<usize> = (0..count).collect();
         order.sort_by(|&a, &b| {
-            for (key, ascending) in &keys {
-                let (x, y) = if by_col {
-                    (key.get(0, a), key.get(0, b))
-                } else {
-                    (key.get(a, 0), key.get(b, 0))
-                };
-                let ord = sort_key_cmp(x, y, *ascending);
+            for (kg, asc) in &key_specs {
+                let ord = sort_key_cmp(&kg.data[a], &kg.data[b], *asc);
                 if ord != Ordering::Equal {
                     return ord;
                 }
@@ -341,13 +346,13 @@ impl SheetEngine {
             Ordering::Equal
         });
         Ok(Val::grid(if by_col {
-            data.take_cols_checked(ctx, &order)?
+            grid.take_cols_checked(ctx, &order)?
         } else {
-            data.take_rows_checked(ctx, &order)?
+            grid.take_rows_checked(ctx, &order)?
         }))
     }
 
-    /// `UNIQUE(array, [by_col], [exactly_once])`.
+    /// `UNIQUE(array, [by_col=FALSE], [exactly_once=FALSE])`.
     pub(crate) fn fn_unique(
         &self,
         args: &[Expr],
@@ -358,49 +363,33 @@ impl SheetEngine {
         if args.is_empty() || args.len() > 3 {
             return Err(FormulaError::Value);
         }
-        let data = self.arg_grid(args, 0, env, ctx, depth)?;
+        let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
         let by_col = self.arg_bool(args, 1, env, ctx, depth)?;
         let exactly_once = self.arg_bool(args, 2, env, ctx, depth)?;
-        let lines = if by_col { data.cols } else { data.rows };
-        let keep: Vec<usize> = if exactly_once {
-            let mut first_idx: HashMap<LineKeyRef<'_>, usize> = HashMap::with_capacity(lines);
-            let mut unique = vec![false; lines];
-            for i in 0..lines {
-                let key = LineKeyRef {
-                    grid: &data,
-                    index: i,
-                    by_col,
-                };
-                match first_idx.entry(key) {
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert(i);
-                        unique[i] = true;
-                    }
-                    std::collections::hash_map::Entry::Occupied(e) => {
-                        unique[*e.get()] = false;
-                    }
-                }
+        let count = if by_col { grid.cols } else { grid.rows };
+
+        let picks: Vec<usize> = if exactly_once {
+            let mut seen = std::collections::HashMap::with_capacity(count);
+            let mut counts = vec![0u32; count];
+            for idx in 0..count {
+                let key = LineView::new(&grid, idx, by_col);
+                let first_idx = *seen.entry(key).or_insert(idx);
+                counts[first_idx] = counts[first_idx].saturating_add(1);
             }
-            (0..lines).filter(|&i| unique[i]).collect()
+            (0..count).filter(|&idx| counts[idx] == 1).collect()
         } else {
-            let mut seen: HashSet<LineKeyRef<'_>> = HashSet::with_capacity(lines);
-            (0..lines)
-                .filter(|&i| {
-                    seen.insert(LineKeyRef {
-                        grid: &data,
-                        index: i,
-                        by_col,
-                    })
-                })
+            let mut seen = HashSet::with_capacity(count);
+            (0..count)
+                .filter(|&idx| seen.insert(LineView::new(&grid, idx, by_col)))
                 .collect()
         };
-        if keep.is_empty() {
+        if picks.is_empty() {
             return Err(FormulaError::Calc);
         }
         Ok(Val::grid(if by_col {
-            data.take_cols_checked(ctx, &keep)?
+            grid.take_cols_checked(ctx, &picks)?
         } else {
-            data.take_rows_checked(ctx, &keep)?
+            grid.take_rows_checked(ctx, &picks)?
         }))
     }
 
@@ -415,38 +404,42 @@ impl SheetEngine {
         if args.len() < 2 || args.len() > 3 {
             return Err(FormulaError::Value);
         }
-        let data = self.arg_grid(args, 0, env, ctx, depth)?;
-        let include = self.eval_val(&args[1], env, ctx, depth + 1)?.into_grid()?;
-        for v in &include.data {
-            match v {
-                V::Text(_) => return Err(FormulaError::Value),
+        let grid = self.eval_val(&args[0], env, ctx, depth + 1)?.into_grid()?;
+        let inc = self.eval_val(&args[1], env, ctx, depth + 1)?.into_grid()?;
+
+        let (by_col, count) = if inc.cols == 1 && inc.rows == grid.rows {
+            (false, grid.rows)
+        } else if inc.rows == 1 && inc.cols == grid.cols {
+            (true, grid.cols)
+        } else {
+            return Err(FormulaError::Value);
+        };
+
+        let mut picks = Vec::with_capacity(count);
+        for idx in 0..count {
+            let keep = match &inc.data[idx] {
                 V::Error(e) => return Err(*e),
-                _ => {}
+                V::Boolean(b) => *b,
+                V::Number(n) => *n != 0.0,
+                V::Empty => false,
+                V::Text(_) => return Err(FormulaError::Value),
+            };
+            if keep {
+                picks.push(idx);
             }
         }
-        let by_rows = include.cols == 1 && include.rows == data.rows;
-        let by_cols = include.rows == 1 && include.cols == data.cols;
-        if !by_rows && !by_cols {
-            return Err(FormulaError::Value);
-        }
-        let keep: Vec<usize> = include
-            .data
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| truthy(v))
-            .map(|(i, _)| i)
-            .collect();
-        if keep.is_empty() {
+        if picks.is_empty() {
             return match args.get(2) {
-                None => Err(FormulaError::Calc),
-                Some(Expr::Missing) => Err(FormulaError::Calc),
-                Some(fallback) => self.eval_val(fallback, env, ctx, depth + 1),
+                Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                    self.eval_val(e, env, ctx, depth + 1)
+                }
+                _ => Err(FormulaError::Calc),
             };
         }
-        Ok(Val::grid(if by_rows {
-            data.take_rows_checked(ctx, &keep)?
+        Ok(Val::grid(if by_col {
+            grid.take_cols_checked(ctx, &picks)?
         } else {
-            data.take_cols_checked(ctx, &keep)?
+            grid.take_rows_checked(ctx, &picks)?
         }))
     }
 }

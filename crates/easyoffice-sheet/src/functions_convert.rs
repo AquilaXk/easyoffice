@@ -14,7 +14,6 @@ use std::sync::OnceLock;
 type Unit = (&'static str, &'static [&'static str], &'static str, f64);
 
 const UNITS: &[Unit] = &[
-    ("e", &[], "electric_charge", 1.602176634e-19),
     ("Eh", &[], "energy", 4.3597447222071e-18),
     ("admkn", &[], "speed", 0.5147733333333333),
     ("A", &[], "electric_current", 1.0),
@@ -22,8 +21,10 @@ const UNITS: &[Unit] = &[
     ("Å", &["ang"], "length", 1e-10),
     ("ar", &[], "area", 100.0),
     ("ua", &["au"], "length", 1.495978707e11),
+    ("atm", &["at"], "pressure", 101325.0),
     ("bar", &[], "pressure", 100000.0),
-    ("b", &[], "area", 1e-28),
+    ("psi", &[], "pressure", 6894.757293168361),
+    ("Torr", &[], "pressure", 101325.0 / 760.0),
     ("Bq", &[], "radioactivity", 1.0),
     ("bit", &["b"], "information", 1.0),
     ("BTU", &["btu"], "energy", 1055.05585262),
@@ -66,7 +67,7 @@ const UNITS: &[Unit] = &[
     ("ha", &[], "area", 10000.0),
     ("H", &[], "inductance", 1.0),
     ("Hz", &[], "frequency", 1.0),
-    ("HP", &["h"], "power", 745.6998715822702),
+    ("HP", &[], "power", 745.6998715822702),
     ("HPh", &["hh", "hph"], "energy", 2684519.5376961727),
     ("h", &["hr"], "time", 3600.0),
     ("uk_gal", &[], "volume", 0.00454609),
@@ -161,7 +162,7 @@ const UNITS: &[Unit] = &[
 
 /// O(1) prefix recognizer matching BIPM binary (`ki`..`Yi`), `da`, and 1-letter SI decimal prefixes.
 #[inline]
-fn split_prefix(symbol: &str) -> Option<(usize, f64)> {
+fn split_prefix(symbol: &str) -> Option<(usize, f64, bool)> {
     let bytes = symbol.as_bytes();
     if bytes.len() >= 2 && bytes[1] == b'i' {
         let mul = match bytes[0] {
@@ -175,10 +176,10 @@ fn split_prefix(symbol: &str) -> Option<(usize, f64)> {
             b'Y' => 1_208_925_819_614_629_174_706_176.0,
             _ => return None,
         };
-        return Some((2, mul));
+        return Some((2, mul, true));
     }
     if bytes.starts_with(b"da") {
-        return Some((2, 1e1));
+        return Some((2, 1e1, false));
     }
     let mul = match *bytes.first()? {
         b'Y' => 1e24,
@@ -203,7 +204,7 @@ fn split_prefix(symbol: &str) -> Option<(usize, f64)> {
         b'y' => 1e-24,
         _ => return None,
     };
-    Some((1, mul))
+    Some((1, mul, false))
 }
 
 fn unit_index() -> &'static HashMap<&'static str, usize> {
@@ -211,9 +212,11 @@ fn unit_index() -> &'static HashMap<&'static str, usize> {
     INDEX.get_or_init(|| {
         let mut map = HashMap::with_capacity(UNITS.len() * 2);
         for (row, (symbol, alternates, _, _)) in UNITS.iter().enumerate() {
-            map.insert(*symbol, row);
+            let prev = map.insert(*symbol, row);
+            debug_assert!(prev.is_none(), "duplicate unit symbol: {symbol}");
             for alternate in *alternates {
-                map.insert(*alternate, row);
+                let prev_alt = map.insert(*alternate, row);
+                debug_assert!(prev_alt.is_none(), "duplicate unit alias: {alternate}");
             }
         }
         map
@@ -225,17 +228,23 @@ fn lookup(symbol: &str) -> Option<(&'static Unit, f64)> {
     if let Some(&row) = index.get(symbol) {
         return Some((&UNITS[row], 1.0));
     }
-    let (prefix_len, multiplier) = split_prefix(symbol)?;
-    index
-        .get(&symbol[prefix_len..])
-        .map(|&row| (&UNITS[row], multiplier))
+    let (prefix_len, multiplier, binary) = split_prefix(symbol)?;
+    let unit = &UNITS[*index.get(&symbol[prefix_len..])?];
+    if binary && unit.2 != "information" {
+        return None;
+    }
+    // Offset temperature scales (`C`, `F`, `Rank`, `Reau`) and pre-prefixed `kg` reject SI prefixes.
+    if unit.0 == "kg" || (unit.2 == "temperature" && unit.0 != "K") {
+        return None;
+    }
+    Some((unit, multiplier))
 }
 
-fn temperature(value: f64, from: &str, to: &str) -> f64 {
+fn temperature(value: f64, from: &str, from_mul: f64, to: &str, to_mul: f64) -> f64 {
     let kelvin = match from {
         "C" => value + 273.15,
         "F" => (value - 32.0) * 5.0 / 9.0 + 273.15,
-        "K" => value,
+        "K" => value * from_mul,
         "Rank" => value * 5.0 / 9.0,
         "Reau" => value * 5.0 / 4.0 + 273.15,
         _ => return value,
@@ -243,7 +252,7 @@ fn temperature(value: f64, from: &str, to: &str) -> f64 {
     match to {
         "C" => kelvin - 273.15,
         "F" => (kelvin - 273.15) * 9.0 / 5.0 + 32.0,
-        "K" => kelvin,
+        "K" => kelvin / to_mul,
         "Rank" => kelvin * 9.0 / 5.0,
         "Reau" => (kelvin - 273.15) * 4.0 / 5.0,
         _ => value,
@@ -269,7 +278,13 @@ impl SheetEngine {
             return Err(FormulaError::Na);
         }
         let result = if from_unit.2 == "temperature" {
-            temperature(value, from_unit.0, to_unit.0)
+            temperature(
+                value,
+                from_unit.0,
+                from_multiplier,
+                to_unit.0,
+                to_multiplier,
+            )
         } else {
             value * from_unit.3 * from_multiplier / (to_unit.3 * to_multiplier)
         };
@@ -277,5 +292,30 @@ impl SheetEngine {
             return Err(FormulaError::Num);
         }
         Ok(EvaluatedCellValue::Number(result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_symbols_are_unique_and_prefix_rules_hold() {
+        let mut seen = HashMap::new();
+        for (i, (sym, alts, _, _)) in UNITS.iter().enumerate() {
+            assert!(seen.insert(*sym, i).is_none(), "duplicate symbol {sym}");
+            for alt in *alts {
+                assert!(seen.insert(*alt, i).is_none(), "duplicate alias {alt}");
+            }
+        }
+        assert!(lookup("kC").is_none());
+        assert!(lookup("kkg").is_none());
+        assert!(lookup("kim").is_none());
+        let (u_e, _) = lookup("e").unwrap();
+        assert_eq!(u_e.2, "energy");
+        let (u_b, _) = lookup("b").unwrap();
+        assert_eq!(u_b.2, "information");
+        let k_to_c = temperature(273_150.0, "K", 1e-3, "C", 1.0);
+        assert!((k_to_c - 0.0).abs() < 1e-12);
     }
 }

@@ -1,51 +1,45 @@
-//! Mixed-type descriptive statistics evaluators per OASIS OpenFormula 1.3 §6.18:
-//! `MAXA`, `MINA`, `STDEVA`, `STDEVPA`, `VARA`, and `VARPA`.
+//! OpenFormula 1.3 §6.18 "A" statistical evaluators (`MAXA`, `MINA`, `STDEVA`, `STDEVPA`,
+//! `VARA`, `VARPA`) using single-pass Welford accumulation (zero heap sample storage).
 //!
-//! Inside range or matrix operands, text counts as `0.0`, booleans count as `1.0`/`0.0`, and blank
-//! cells are omitted; direct scalar arguments evaluate blanks as `0.0` and reject non-numeric
-//! text with `#VALUE!`. Standard deviations/variances accumulate via single-pass Welford updates.
+//! Range/array cells map text to `0.0`, booleans to `1.0`/`0.0`, and ignore blanks; direct
+//! scalar arguments coerce numeric text or return `#VALUE!`.
 
 use crate::{EvalContext, EvaluatedCellValue as V, Expr, FormulaError as E, SheetEngine};
 
 type Fallible<T> = Result<T, E>;
 
-impl SheetEngine {
-    /// Streams all arguments according to OpenFormula mixed-type `-A` statistical coercion.
-    fn visit_a_values(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-        mut f: impl FnMut(f64),
-    ) -> Fallible<()> {
-        if args.is_empty() {
-            return Err(E::Value);
+struct StatAState {
+    count: usize,
+    mean: f64,
+    m2: f64,
+    min: f64,
+    max: f64,
+}
+
+impl StatAState {
+    fn new() -> Self {
+        Self {
+            count: 0,
+            mean: 0.0,
+            m2: 0.0,
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
         }
-        for arg in args {
-            let is_ref_or_matrix = self.extract_streaming_range_ctx(arg, ctx, depth)?.is_some()
-                || self.matrix_expr(arg, ctx, depth)?.is_some();
-            if is_ref_or_matrix {
-                self.visit_args_streaming(std::slice::from_ref(arg), ctx, depth, |v| {
-                    match v {
-                        V::Number(n) => f(n),
-                        V::Boolean(b) => f(f64::from(u8::from(b))),
-                        V::Text(_) => f(0.0),
-                        V::Empty | V::Error(_) => {}
-                    }
-                    Ok(())
-                })?;
-                continue;
-            }
-            match self.eval_expr_ctx(arg, ctx, depth) {
-                V::Error(e) => return Err(e),
-                V::Boolean(b) => f(f64::from(u8::from(b))),
-                V::Empty => f(0.0),
-                other => f(other.as_number().ok_or(E::Value)?),
-            }
-        }
-        Ok(())
     }
 
+    #[inline]
+    fn push(&mut self, x: f64) {
+        self.count += 1;
+        self.min = self.min.min(x);
+        self.max = self.max.max(x);
+        let d1 = x - self.mean;
+        self.mean += d1 / (self.count as f64);
+        let d2 = x - self.mean;
+        self.m2 += d1 * d2;
+    }
+}
+
+impl SheetEngine {
     pub(crate) fn eval_stat_a_func(
         &self,
         name: &str,
@@ -53,35 +47,90 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> Fallible<V> {
-        if matches!(name, "MAXA" | "MINA") {
-            let is_max = name == "MAXA";
-            let mut best: Option<f64> = None;
-            self.visit_a_values(args, ctx, depth, |x| {
-                best = Some(match best {
-                    Some(b) if is_max => b.max(x),
-                    Some(b) => b.min(x),
-                    None => x,
-                });
-            })?;
-            return Ok(V::Number(best.unwrap_or(0.0)));
+        if args.is_empty() {
+            return Err(E::Value);
         }
-        let (mut count, mut mean, mut m2) = (0usize, 0.0f64, 0.0f64);
-        self.visit_a_values(args, ctx, depth, |x| {
-            count += 1;
-            let delta = x - mean;
-            mean += delta / count as f64;
-            m2 += delta * (x - mean);
-        })?;
-        let sample = matches!(name, "STDEVA" | "VARA");
-        let divisor = count as f64 - f64::from(u8::from(sample));
-        if divisor <= 0.0 {
-            return Err(E::DivByZero);
+        let mut st = StatAState::new();
+        for arg in args {
+            if self.extract_streaming_range_ctx(arg, ctx, depth)?.is_some()
+                || crate::array_class::needs_array(arg)
+            {
+                self.visit_args_streaming(std::slice::from_ref(arg), ctx, depth, |v| match v {
+                    V::Error(e) => Err(e),
+                    V::Empty => Ok(()),
+                    V::Number(n) => {
+                        if !n.is_finite() {
+                            return Err(E::Num);
+                        }
+                        st.push(n);
+                        Ok(())
+                    }
+                    V::Boolean(b) => {
+                        st.push(f64::from(u8::from(b)));
+                        Ok(())
+                    }
+                    V::Text(_) => {
+                        st.push(0.0);
+                        Ok(())
+                    }
+                })?;
+            } else {
+                match self.eval_arg_val(arg, ctx, depth)? {
+                    V::Error(e) => return Err(e),
+                    V::Empty => {}
+                    V::Number(n) => {
+                        if !n.is_finite() {
+                            return Err(E::Num);
+                        }
+                        st.push(n);
+                    }
+                    V::Boolean(b) => st.push(f64::from(u8::from(b))),
+                    V::Text(s) => st.push(crate::coercion::coerce_to_number(&V::Text(s))?),
+                }
+            }
         }
-        let variance = m2 / divisor;
-        Ok(V::Number(if name.starts_with("STDEV") {
-            variance.sqrt()
-        } else {
-            variance
-        }))
+
+        let res = match name {
+            "MAXA" => {
+                if st.count == 0 {
+                    0.0
+                } else {
+                    st.max
+                }
+            }
+            "MINA" => {
+                if st.count == 0 {
+                    0.0
+                } else {
+                    st.min
+                }
+            }
+            "VARA" => {
+                if st.count < 2 {
+                    return Err(E::DivByZero);
+                }
+                st.m2 / ((st.count - 1) as f64)
+            }
+            "VARPA" => {
+                if st.count == 0 {
+                    return Err(E::DivByZero);
+                }
+                st.m2 / (st.count as f64)
+            }
+            "STDEVA" => {
+                if st.count < 2 {
+                    return Err(E::DivByZero);
+                }
+                (st.m2 / ((st.count - 1) as f64)).sqrt()
+            }
+            "STDEVPA" => {
+                if st.count == 0 {
+                    return Err(E::DivByZero);
+                }
+                (st.m2 / (st.count as f64)).sqrt()
+            }
+            _ => return Err(E::Name),
+        };
+        Ok(V::Number(res))
     }
 }

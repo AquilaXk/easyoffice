@@ -1,32 +1,61 @@
-//! Workbook and reference metadata evaluators per OASIS OpenFormula 1.3 §6.13:
-//! `ISREF`, `SHEET`, `SHEETS`, `CELL`, and `INFO`.
-//!
-//! `ISREF` treats synthetic virtual-sheet arrays produced by upstream array formulas as values
-//! rather than worksheet references; `SHEETS(reference)` counts the single sheet owning the
-//! resolved reference; `CELL` and `INFO` match ASCII English keyword arguments on stack buffers.
+//! Information and reference inspection functions (`ISREF`, `SHEET`, `SHEETS`, `CELL`, `INFO`)
+//! implemented from OASIS OpenFormula 1.3 and ECMA-376 worksheet metadata rules.
 
+use crate::array::Grid;
+use crate::calc_options_runtime::in_manual_calc;
+use crate::cell_info_meta::{SheetCellMeta, WorkbookMeta};
+use crate::expr::FuncCallExpr;
+use crate::text_format::cell_format_descriptors;
 use crate::{
-    EvalContext, EvaluatedCellValue as V, Expr, FormulaError, PackedCellCoordinate, SheetEngine,
-    WorkbookEngine,
+    CellRange, EvalContext, EvaluatedCellValue, Expr, FormulaError, PackedCellCoordinate,
+    SheetEngine, WorkbookEngine,
 };
+use easyoffice_formats::HAlign;
+use std::borrow::Cow;
 
-type CellResult = Result<V, FormulaError>;
+type CellResult = Result<EvaluatedCellValue, FormulaError>;
 
 #[inline]
-fn match_upper_keyword<R>(raw: &str, f: impl FnOnce(&str) -> R) -> R {
-    if raw.is_ascii() && raw.len() <= 32 {
-        let mut buf = [0u8; 32];
-        for (dst, &src) in buf[..raw.len()].iter_mut().zip(raw.as_bytes()) {
-            *dst = src.to_ascii_uppercase();
-        }
-        if let Ok(upper) = std::str::from_utf8(&buf[..raw.len()]) {
-            return f(upper);
-        }
+const fn host_system_token() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "mac"
+    } else if cfg!(windows) {
+        "pcdos"
+    } else {
+        "unix"
     }
-    f(&raw.to_uppercase())
+}
+
+/// Returns `true` when a formula AST node is `CELL(literal_info_type, static_ref)` whose
+/// `info_type` reads only coordinate, format, protection, width, or workbook metadata — not the
+/// referenced cell's value — so dependency graphs can omit false value cycles (PD-331).
+pub(crate) fn cell_arg_is_metadata_only(f: &FuncCallExpr) -> bool {
+    if !f.name.eq_ignore_ascii_case("CELL") || f.args.len() != 2 {
+        return false;
+    }
+    let Expr::Text(info_type) = f.args[0].peeled() else {
+        return false;
+    };
+    let is_meta_key = info_type.eq_ignore_ascii_case("address")
+        || info_type.eq_ignore_ascii_case("col")
+        || info_type.eq_ignore_ascii_case("color")
+        || info_type.eq_ignore_ascii_case("filename")
+        || info_type.eq_ignore_ascii_case("format")
+        || info_type.eq_ignore_ascii_case("parentheses")
+        || info_type.eq_ignore_ascii_case("protect")
+        || info_type.eq_ignore_ascii_case("row")
+        || info_type.eq_ignore_ascii_case("width");
+    if !is_meta_key {
+        return false;
+    }
+    matches!(
+        f.args[1].peeled(),
+        Expr::Cell(_) | Expr::Range(_) | Expr::SheetCell(_) | Expr::SheetRange(_)
+    )
 }
 
 impl SheetEngine {
+    /// Dispatches reference and workbook-information built-ins.
     pub(crate) fn eval_info_ref_func(
         &self,
         name: &str,
@@ -44,21 +73,60 @@ impl SheetEngine {
         }
     }
 
-    /// The 1-based position of the sheet `name` in the workbook of `ctx`.
-    fn sheet_position(&self, name: &str, ctx: &EvalContext<'_>) -> Option<usize> {
-        let wb = ctx.workbook?;
-        wb.sheet_names()
-            .iter()
-            .position(|n| WorkbookEngine::is_same_sheet_identity(name, n))
-            .map(|i| i + 1)
+    fn resolve_ref_target<'a>(
+        &'a self,
+        expr: &'a Expr,
+        ctx: &mut EvalContext<'_>,
+        depth: usize,
+    ) -> Result<Option<(Option<Cow<'a, str>>, CellRange)>, FormulaError> {
+        let ep = expr.peeled();
+        if let Expr::SheetSpan(sp) = ep {
+            if let Some(whole) = self.exact_quoted_sheet(sp, ctx) {
+                return Ok(Some((Some(Cow::Borrowed(whole)), sp.range)));
+            }
+            return Err(if self.resolve_sheet_span(sp, ctx).is_err() {
+                FormulaError::Ref
+            } else {
+                FormulaError::Value
+            });
+        }
+        if let Expr::SpillRef(sp) = ep {
+            let (sh, range) =
+                self.spill_ref_range(sp.sheet.as_deref(), sp.coord, ctx, depth + 1)?;
+            return Ok(Some((sh, range)));
+        }
+        match self.extract_range_and_sheet_ctx(ep, ctx, depth + 1)? {
+            Some((sheet_opt, range, false)) if !Self::is_virtual_sheet(sheet_opt.as_deref()) => {
+                Ok(Some((sheet_opt, range)))
+            }
+            _ => Ok(None),
+        }
     }
 
-    fn sheet_count(ctx: &EvalContext<'_>) -> usize {
-        ctx.workbook.map_or(1, |wb| wb.sheet_count())
+    fn resolve_cell_meta_target<'a>(
+        &'a self,
+        sheet_opt: Option<&str>,
+        ctx: &'a EvalContext<'_>,
+    ) -> Result<(&'a SheetEngine, &'a WorkbookMeta), FormulaError> {
+        let target = self
+            .resolve_sheet_ref(sheet_opt, ctx)
+            .ok_or(FormulaError::Ref)?;
+        let wb_meta = ctx
+            .workbook
+            .map_or_else(|| target.workbook_meta(), WorkbookEngine::meta);
+        Ok((target, wb_meta))
     }
 
-    // Returns true if it is a reference or evaluates to a reference
-    // But DOES NOT evaluate
+    fn sheet_tab_number(&self, wb: &WorkbookEngine, name: Option<&str>) -> Option<usize> {
+        match name {
+            None => wb
+                .find_sheet_index_by_id(self.resolved_sheet_id())
+                .or_else(|| wb.find_sheet_index(&self.name))
+                .map(|i| i + 1),
+            Some(target) => wb.find_sheet_index(target).map(|i| i + 1),
+        }
+    }
+
     pub(crate) fn fn_isref(
         &self,
         args: &[Expr],
@@ -68,20 +136,12 @@ impl SheetEngine {
         if args.len() != 1 {
             return Err(FormulaError::Value);
         }
-        Ok(V::Boolean(self.gives_reference(&args[0], ctx, depth)))
-    }
-
-    /// Whether what `node` gives is a reference, as ISREF sees it: a cell, a range, `OFFSET`,
-    /// `INDIRECT`, `INDEX` of a reference, `CHOOSE` of references, or a name for one. An array an
-    /// earlier step made stands in a virtual sheet: it is a value, not a reference. An error inside
-    /// the argument makes it no reference.
-    fn gives_reference(&self, node: &Expr, ctx: &mut EvalContext<'_>, depth: usize) -> bool {
-        match self.extract_range_and_sheet_ctx(node, ctx, depth) {
-            Ok(Some((sheet, _, _))) => sheet
-                .as_deref()
-                .is_none_or(|s| crate::array::virtual_sheet_index(s).is_none()),
-            _ => false,
-        }
+        let ep = args[0].peeled();
+        let is_ref = match ep {
+            Expr::SheetSpan(sp) => self.resolve_sheet_span(sp, ctx).is_ok(),
+            _ => matches!(self.resolve_ref_target(ep, ctx, depth), Ok(Some(_))),
+        };
+        Ok(EvaluatedCellValue::Boolean(is_ref))
     }
 
     pub(crate) fn fn_sheet(
@@ -90,36 +150,31 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> CellResult {
-        let arg_count = args.len();
-        if arg_count > 1 {
+        if args.len() > 1 {
             return Err(FormulaError::Value);
         }
-        if arg_count == 0 {
-            return self
-                .sheet_position(&self.name, ctx)
-                .map(|n| V::Number(n as f64))
-                .ok_or(FormulaError::Na);
+        if args.is_empty() || matches!(args[0].peeled(), Expr::Missing) {
+            let wb = ctx.workbook.ok_or(FormulaError::Na)?;
+            let idx = self.sheet_tab_number(wb, None).ok_or(FormulaError::Na)?;
+            return Ok(EvaluatedCellValue::Number(idx as f64));
         }
-        // The arg could be a reference (any cell of the sheet) or the name of a sheet
-        match self.extract_range_and_sheet_ctx(&args[0], ctx, depth) {
-            Ok(Some((sheet, _, _))) => {
-                if let Some(n) = self.sheet_position(sheet.as_deref().unwrap_or(&self.name), ctx) {
-                    return Ok(V::Number(n as f64));
-                }
-            }
-            Err(e) if !matches!(args[0].peeled(), Expr::Text(_)) => return Err(e),
-            _ => {
-                // Now it should be the name of a sheet
-                let sheet_name = match self.eval_arg_val(&args[0], ctx, depth)? {
-                    V::Text(s) => s,
-                    other => other.to_display_string(),
-                };
-                if let Some(n) = self.sheet_position(&sheet_name, ctx) {
-                    return Ok(V::Number(n as f64));
-                }
+
+        if let Some((sheet_opt, _)) = self.resolve_ref_target(&args[0], ctx, depth)? {
+            let wb = ctx.workbook.ok_or(FormulaError::Na)?;
+            let target_name = sheet_opt.as_deref().unwrap_or(&self.name);
+            let idx = self
+                .sheet_tab_number(wb, Some(target_name))
+                .ok_or(FormulaError::Ref)?;
+            return Ok(EvaluatedCellValue::Number(idx as f64));
+        }
+
+        let val = self.eval_arg_val(&args[0], ctx, depth)?;
+        let wb = ctx.workbook.ok_or(FormulaError::Na)?;
+        if let EvaluatedCellValue::Text(sheet_name) = val {
+            if let Some(idx) = self.sheet_tab_number(wb, Some(&sheet_name)) {
+                return Ok(EvaluatedCellValue::Number(idx as f64));
             }
         }
-        // Invalid name
         Err(FormulaError::Na)
     }
 
@@ -129,206 +184,156 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> CellResult {
-        let arg_count = args.len();
-        if arg_count > 1 {
+        if args.len() > 1 {
             return Err(FormulaError::Value);
         }
-        if arg_count == 1 {
-            // Resolved references belong to a single owning sheet.
-            return if self.gives_reference(&args[0], ctx, depth) {
-                Ok(V::Number(1.0))
-            } else {
-                Err(FormulaError::Value)
-            };
+        if args.is_empty() || matches!(args[0].peeled(), Expr::Missing) {
+            let count = ctx.workbook.map_or(1, WorkbookEngine::sheet_count);
+            return Ok(EvaluatedCellValue::Number(count as f64));
         }
-        Ok(V::Number(Self::sheet_count(ctx) as f64))
-    }
-
-    fn resolve_cell_meta_target<'a>(
-        &'a self,
-        sheet: Option<&str>,
-        ctx: &'a EvalContext<'_>,
-    ) -> Result<(&'a SheetEngine, &'a crate::WorkbookMeta), FormulaError> {
-        let wb_meta = ctx.workbook.map_or(&*self.workbook_meta, |wb| &*wb.meta);
-        match sheet {
-            Some(name) => {
-                if let Some(wb) = ctx.workbook {
-                    Ok((wb.sheet(name).ok_or(FormulaError::Ref)?, wb_meta))
-                } else if name.eq_ignore_ascii_case(&self.name)
-                    || name.to_lowercase() == self.name.to_lowercase()
-                {
-                    Ok((self, wb_meta))
-                } else {
-                    Err(FormulaError::Ref)
-                }
-            }
-            None => Ok((self, wb_meta)),
+        if let Expr::SheetSpan(sp) = args[0].peeled() {
+            let sheets = self.resolve_sheet_span(sp, ctx)?;
+            return Ok(EvaluatedCellValue::Number(sheets.len() as f64));
+        }
+        match self.resolve_ref_target(&args[0], ctx, depth)? {
+            Some(_) => Ok(EvaluatedCellValue::Number(1.0)),
+            None => Err(FormulaError::Value),
         }
     }
 
-    fn resolve_cell_target_and_type(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<(Option<String>, PackedCellCoordinate, String), FormulaError> {
-        let arg_count = args.len();
-        if arg_count == 0 || arg_count > 2 {
-            return Err(FormulaError::Value);
-        }
-        let (sheet, reference) = if arg_count == 2 {
-            // we just take the top-left cell of the reference
-            let (sheet, range, _) = self
-                .extract_range_and_sheet_ctx(&args[1], ctx, depth)?
-                .ok_or(FormulaError::Value)?;
-            if Self::is_virtual_sheet(sheet.as_deref()) {
-                return Err(FormulaError::Value);
-            }
-            let corner = PackedCellCoordinate::new(
-                range.start.row().min(range.end.row()),
-                range.start.col().min(range.end.col()),
-            )
-            .map_err(|_| FormulaError::Ref)?;
-            (sheet.map(|s| s.into_owned()), corner)
-        } else {
-            (None, ctx.current_coord.ok_or(FormulaError::Value)?)
-        };
-        let info_type = match self.eval_arg_val(&args[0], ctx, depth)? {
-            V::Text(s) => s.to_uppercase(),
-            other => other.to_display_string().to_uppercase(),
-        };
-        Ok((sheet, reference, info_type))
-    }
-
-    /// Array evaluator entry point for `CELL`: `"width"` spills a 1x2 `{width, is_default}` row;
-    /// every other `info_type` evaluates to a 1x1 scalar.
     pub(crate) fn fn_cell_grid(
         &self,
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<crate::array::Grid, FormulaError> {
-        let (sheet, reference, info_type) = self.resolve_cell_target_and_type(args, ctx, depth)?;
-        if info_type == "WIDTH" {
-            let (target, _) = self.resolve_cell_meta_target(sheet.as_deref(), ctx)?;
+    ) -> Result<Grid, FormulaError> {
+        if args.is_empty() || args.len() > 2 {
+            return Err(FormulaError::Value);
+        }
+        let info = self.text_arg(&args[0], ctx, depth)?.to_ascii_lowercase();
+        let (sheet_opt, coord) = match args.get(1) {
+            None => (None, ctx.current_coord.ok_or(FormulaError::Value)?),
+            Some(arg) if matches!(arg.peeled(), Expr::Missing) => {
+                (None, ctx.current_coord.ok_or(FormulaError::Value)?)
+            }
+            Some(arg) => {
+                let (s, range) = self
+                    .resolve_ref_target(arg, ctx, depth)?
+                    .ok_or(FormulaError::Value)?;
+                let top_left = PackedCellCoordinate::new(
+                    range.start.row().min(range.end.row()),
+                    range.start.col().min(range.end.col()),
+                )
+                .map_err(|_| FormulaError::Ref)?;
+                (s, top_left)
+            }
+        };
+
+        if info == "contents" {
+            let val = match self.eval_sheet_coord(sheet_opt.as_deref(), coord, ctx, depth) {
+                EvaluatedCellValue::Empty => EvaluatedCellValue::Number(0.0),
+                other => other,
+            };
+            return Ok(Grid::scalar(val));
+        }
+        if info == "type" {
+            let tag = match self.eval_sheet_coord(sheet_opt.as_deref(), coord, ctx, depth) {
+                EvaluatedCellValue::Empty => "b",
+                EvaluatedCellValue::Text(_) => "l",
+                EvaluatedCellValue::Number(_)
+                | EvaluatedCellValue::Boolean(_)
+                | EvaluatedCellValue::Error(_) => "v",
+            };
+            return Ok(Grid::scalar(EvaluatedCellValue::Text(tag.to_string())));
+        }
+        if info == "prefix" {
+            let align = {
+                let (target, _) = self.resolve_cell_meta_target(sheet_opt.as_deref(), ctx)?;
+                target
+                    .cell_meta()
+                    .map_or(HAlign::General, |m| m.h_align(coord))
+            };
+            let val = self.eval_sheet_coord(sheet_opt.as_deref(), coord, ctx, depth);
+            let prefix = if matches!(val, EvaluatedCellValue::Text(_)) {
+                match align {
+                    HAlign::Center => "^",
+                    HAlign::Right => "\"",
+                    HAlign::General | HAlign::Left => "'",
+                }
+            } else {
+                ""
+            };
+            return Ok(Grid::scalar(EvaluatedCellValue::Text(prefix.to_string())));
+        }
+
+        let (target, wb_meta) = self.resolve_cell_meta_target(sheet_opt.as_deref(), ctx)?;
+
+        if info == "width" {
             let (width, is_default) = target.cell_meta().map_or_else(
-                || crate::SheetCellMeta::default().col_width_info(reference.col()),
-                |meta| meta.col_width_info(reference.col()),
+                || SheetCellMeta::default().col_width_info(coord.col()),
+                |m| m.col_width_info(coord.col()),
             );
-            return crate::array::Grid::from_rows_checked(
-                ctx,
+            return Ok(Grid::from_rows(
                 1,
                 2,
-                vec![V::Number(f64::from(width)), V::Boolean(is_default)],
-            );
+                vec![
+                    EvaluatedCellValue::Number(f64::from(width)),
+                    EvaluatedCellValue::Boolean(is_default),
+                ],
+            ));
         }
-        Ok(crate::array::Grid::scalar(self.eval_cell_info(
-            sheet.as_deref(),
-            reference,
-            &info_type,
-            ctx,
-            depth,
-        )?))
+
+        let scalar = match info.as_str() {
+            "address" => {
+                let same_sheet = sheet_opt.is_none()
+                    || WorkbookEngine::is_same_sheet_identity(&target.name, &self.name);
+                let formatted = if same_sheet {
+                    format!(
+                        "${}${}",
+                        PackedCellCoordinate::format_col_label(coord.col()),
+                        coord.row() + 1
+                    )
+                } else {
+                    wb_meta.qualified_address(&target.name, coord)
+                };
+                EvaluatedCellValue::Text(formatted)
+            }
+            "row" => EvaluatedCellValue::Number(f64::from(coord.row() + 1)),
+            "col" => EvaluatedCellValue::Number(f64::from(coord.col() + 1)),
+            "filename" => EvaluatedCellValue::Text(wb_meta.filename_for_sheet(&target.name)),
+            "format" | "color" | "parentheses" => {
+                let code = target
+                    .cell_meta()
+                    .and_then(|m| m.resolve_format_code(coord));
+                let (fmt, color, parens) = cell_format_descriptors(code);
+                match info.as_str() {
+                    "format" => EvaluatedCellValue::Text(fmt),
+                    "color" => EvaluatedCellValue::Number(if color { 1.0 } else { 0.0 }),
+                    _ => EvaluatedCellValue::Number(if parens { 1.0 } else { 0.0 }),
+                }
+            }
+            "protect" => {
+                let locked = target.cell_meta().is_none_or(|m| m.is_locked(coord));
+                EvaluatedCellValue::Number(if locked { 1.0 } else { 0.0 })
+            }
+            _ => return Err(FormulaError::Value),
+        };
+        Ok(Grid::scalar(scalar))
     }
 
-    /// `CELL(info_type, [reference])`
     pub(crate) fn fn_cell(
         &self,
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> CellResult {
-        let (sheet, reference, info_type) = self.resolve_cell_target_and_type(args, ctx, depth)?;
-        self.eval_cell_info(sheet.as_deref(), reference, &info_type, ctx, depth)
-    }
-
-    fn eval_cell_info(
-        &self,
-        sheet: Option<&str>,
-        reference: PackedCellCoordinate,
-        info_type: &str,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> CellResult {
-        match info_type {
-            "ADDRESS" => {
-                let (target, wb_meta) = self.resolve_cell_meta_target(sheet, ctx)?;
-                let same_sheet = sheet.is_none() || std::ptr::eq(target, self);
-                if same_sheet {
-                    let column = PackedCellCoordinate::format_col_label(reference.col());
-                    Ok(V::Text(format!("${}${}", column, reference.row() + 1)))
-                } else {
-                    Ok(V::Text(wb_meta.qualified_address(&target.name, reference)))
-                }
-            }
-            "COL" => Ok(V::Number(f64::from(reference.col()) + 1.0)),
-            "COLOR" | "FORMAT" | "PARENTHESES" => {
-                let (target, _) = self.resolve_cell_meta_target(sheet, ctx)?;
-                let code = target
-                    .cell_meta()
-                    .and_then(|meta| meta.resolve_format_code(reference));
-                let (fmt, neg_color, pos_parens) =
-                    crate::text_format::cell_format_descriptors(code);
-                match info_type {
-                    "FORMAT" => Ok(V::Text(fmt)),
-                    "COLOR" => Ok(V::Number(if neg_color { 1.0 } else { 0.0 })),
-                    _ => Ok(V::Number(if pos_parens { 1.0 } else { 0.0 })),
-                }
-            }
-            "PREFIX" => {
-                let evaluated = self.eval_sheet_coord(sheet, reference, ctx, depth);
-                let (target, _) = self.resolve_cell_meta_target(sheet, ctx)?;
-                let prefix = match evaluated {
-                    V::Text(_) => match target
-                        .cell_meta()
-                        .map_or(easyoffice_formats::HAlign::General, |m| {
-                            m.h_align(reference)
-                        }) {
-                        easyoffice_formats::HAlign::General | easyoffice_formats::HAlign::Left => {
-                            "'"
-                        }
-                        easyoffice_formats::HAlign::Center => "^",
-                        easyoffice_formats::HAlign::Right => "\"",
-                    },
-                    _ => "",
-                };
-                Ok(V::Text(prefix.to_string()))
-            }
-            "PROTECT" => {
-                let (target, _) = self.resolve_cell_meta_target(sheet, ctx)?;
-                let locked = target
-                    .cell_meta()
-                    .is_none_or(|meta| meta.is_locked(reference));
-                Ok(V::Number(if locked { 1.0 } else { 0.0 }))
-            }
-            "WIDTH" => {
-                let (target, _) = self.resolve_cell_meta_target(sheet, ctx)?;
-                let (width, _) = target.cell_meta().map_or_else(
-                    || crate::SheetCellMeta::default().col_width_info(reference.col()),
-                    |meta| meta.col_width_info(reference.col()),
-                );
-                Ok(V::Number(f64::from(width)))
-            }
-            "CONTENTS" => Ok(self.eval_sheet_coord(sheet, reference, ctx, depth)),
-            "FILENAME" => {
-                let (target, wb_meta) = self.resolve_cell_meta_target(sheet, ctx)?;
-                Ok(V::Text(wb_meta.filename_for_sheet(&target.name)))
-            }
-            "ROW" => Ok(V::Number(f64::from(reference.row()) + 1.0)),
-            "TYPE" => {
-                let cell_type = match self.eval_sheet_coord(sheet, reference, ctx, depth) {
-                    V::Empty => "b",
-                    V::Text(_) => "l",
-                    V::Number(_) | V::Boolean(_) | V::Error(_) => "v",
-                };
-                Ok(V::Text(cell_type.to_string()))
-            }
-            // Invalid info_type
-            _ => Err(FormulaError::Value),
+        let grid = self.fn_cell_grid(args, ctx, depth)?;
+        match grid.top_left() {
+            EvaluatedCellValue::Error(e) => Err(e),
+            other => Ok(other),
         }
     }
 
-    /// `INFO(type_text)`
     pub(crate) fn fn_info(
         &self,
         args: &[Expr],
@@ -338,65 +343,40 @@ impl SheetEngine {
         if args.len() != 1 {
             return Err(FormulaError::Value);
         }
-        let raw_type = match self.eval_arg_val(&args[0], ctx, depth)? {
-            V::Text(s) => s,
-            other => other.to_display_string(),
-        };
-        let wb_meta = ctx.workbook.map_or(&*self.workbook_meta, |wb| &*wb.meta);
-        match_upper_keyword(&raw_type, |type_text| match type_text {
-            "TIMEZONE" | "TIMEZONES" => Err(FormulaError::Na),
-            "DIRECTORY" => Ok(V::Text(wb_meta.directory_with_sep())),
-            "ORIGIN" => Ok(V::Text(
-                self.cell_meta()
-                    .map_or_else(|| "$A:$A$1".to_string(), |meta| meta.origin_text()),
+        let info_type = self.text_arg(&args[0], ctx, depth)?.to_ascii_lowercase();
+        let wb_meta = ctx
+            .workbook
+            .map_or_else(|| self.workbook_meta(), WorkbookEngine::meta);
+
+        match info_type.as_str() {
+            "directory" => Ok(EvaluatedCellValue::Text(wb_meta.directory_with_sep())),
+            "numfile" => {
+                let count = ctx.workbook.map_or(1, WorkbookEngine::sheet_count);
+                Ok(EvaluatedCellValue::Number(count as f64))
+            }
+            "origin" => {
+                let text = self
+                    .cell_meta()
+                    .map_or_else(|| "$A:$A$1".to_string(), SheetCellMeta::origin_text);
+                Ok(EvaluatedCellValue::Text(text))
+            }
+            "osversion" => Ok(EvaluatedCellValue::Text(
+                wb_meta.effective_osversion().to_string(),
             )),
-            "OSVERSION" => Ok(V::Text(wb_meta.effective_osversion().to_string())),
-            "RELEASE" => Ok(V::Text(wb_meta.effective_release().to_string())),
-
-            // For now we just show the count of sheets in the current workbook
-            "NUMFILE" => Ok(V::Number(Self::sheet_count(ctx) as f64)),
-
-            "RECALC" => Ok(V::Text(
-                if crate::in_manual_calc() {
+            "recalc" => Ok(EvaluatedCellValue::Text(
+                if in_manual_calc() {
                     "Manual"
                 } else {
                     "Automatic"
                 }
                 .to_string(),
             )),
-            "SYSTEM" => Ok(V::Text(
-                if cfg!(target_os = "macos") {
-                    "mac"
-                } else {
-                    "pcdos"
-                }
-                .to_string(),
+            "release" => Ok(EvaluatedCellValue::Text(
+                wb_meta.effective_release().to_string(),
             )),
-            // Invalid type_text
+            "system" => Ok(EvaluatedCellValue::Text(host_system_token().to_string())),
+            "memavail" | "memused" | "totmem" | "timezone" => Err(FormulaError::Na),
             _ => Err(FormulaError::Value),
-        })
+        }
     }
-}
-
-/// Whether `f` is a 2-argument `CELL` call whose literal `info_type` reads only cell metadata/address
-/// and never reads the target cell's evaluated value.
-#[inline]
-pub(crate) fn cell_arg_is_metadata_only(f: &crate::expr::FuncCallExpr) -> bool {
-    if f.name != "CELL" || f.args.len() != 2 {
-        return false;
-    }
-    let Expr::Text(kind) = f.args[0].peeled() else {
-        return false;
-    };
-    !kind.eq_ignore_ascii_case("CONTENTS")
-        && !kind.eq_ignore_ascii_case("TYPE")
-        && !kind.eq_ignore_ascii_case("PREFIX")
-        && matches!(
-            f.args[1].peeled(),
-            Expr::Cell(_)
-                | Expr::SheetCell(_)
-                | Expr::Range(_)
-                | Expr::SheetRange(_)
-                | Expr::SheetSpan(_)
-        )
 }

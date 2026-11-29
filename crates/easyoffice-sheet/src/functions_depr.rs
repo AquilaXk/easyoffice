@@ -1,8 +1,9 @@
-//! Asset depreciation and loan-period evaluators per OASIS OpenFormula 1.3 §6.12:
-//! `VDB`, `AMORLINC`, `AMORDEGRC`, `ISPMT`, `SLN`, `DB`, `DDB`, and `SYD`.
+//! Depreciation and period-interest functions per OASIS OpenFormula 1.3 §6.12 and French tax
+//! depreciation rules (PCG / CGI art. 39 A): `AMORDEGRC`, `AMORLINC`, `VDB`, `ISPMT`, `SLN`,
+//! `DB`, `DDB`, and `SYD`.
 //!
-//! Iterative depreciation loops (`VDB`, `AMORDEGRC`, `DB`, `DDB`) are bounded by
-//! [`MAX_VDB_PERIODS`] and return `#NUM!` fail-closed when exceeded.
+//! Iterative declining-balance walks (`AMORDEGRC`, `VDB`, `DB`, `DDB`) enforce [`MAX_VDB_PERIODS`]
+//! and fail closed with `#NUM!` on out-of-range domains or budgets.
 
 use crate::functions_coupon::{days_by_basis, is_leap, year_month_day};
 use crate::functions_fin_args::ArgRule;
@@ -10,248 +11,223 @@ use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
 type Fallible<T> = Result<T, FormulaError>;
 
-/// Periods `VDB` may walk (the limit `DB` and `DDB` use).
+/// Maximum asset periods walked in iterative depreciation routines (`#NUM!` above).
 const MAX_VDB_PERIODS: f64 = 10_000.0;
 
+#[inline]
 fn num(v: f64) -> Fallible<EvaluatedCellValue> {
-    Ok(EvaluatedCellValue::Number(v))
+    if v.is_finite() {
+        Ok(EvaluatedCellValue::Number(v))
+    } else {
+        Err(FormulaError::Num)
+    }
 }
 
-// `daysInYear` for the AMOR functions. Actual/Actual (basis 1) uses the
-// length of the calendar year that contains `date`; Actual/365 (basis 3)
-// uses 365; the 30/360 bases (0 and 4) use 360. Actual/360 (basis 2) is
-// rejected before reaching here.
-fn amor_days_in_year(date: i64, basis: i64) -> f64 {
+/// Validates day-count basis `{0, 1, 3, 4}` for French depreciation schedules (`2` is rejected).
+fn french_year_days(purchased: i64, basis: i64) -> Fallible<f64> {
     match basis {
-        1 if is_leap(year_month_day(date).0) => 366.0,
-        1 | 3 => 365.0,
-        _ => 360.0,
+        0 | 4 => Ok(360.0),
+        3 => Ok(365.0),
+        1 => {
+            let (year, _, _) = year_month_day(purchased);
+            Ok(if is_leap(year) { 366.0 } else { 365.0 })
+        }
+        _ => Err(FormulaError::Num),
     }
 }
 
-// `fix29February`: for the actual-day bases (1 and 3) a Feb 29 (or any late
-// February day) is snapped to Feb 28 so leap days don't distort the day count.
-fn amor_fix_29_february(date: i64, basis: i64) -> i64 {
-    let (y, m, d) = year_month_day(date);
-    if (basis == 1 || basis == 3) && is_leap(y) && m == 2 && d >= 28 {
-        date - (d - 28)
+/// Normalized purchase serial for Actual/Actual Feb 29 alignment in stub calculations.
+fn aligned_purchase_date(purchased: i64, basis: i64) -> i64 {
+    if basis == 1 {
+        let (_, month, day) = year_month_day(purchased);
+        if month == 2 && day == 29 {
+            return purchased - 1;
+        }
+    }
+    purchased
+}
+
+/// French fiscal declining-balance multiplier from useful life `1 / rate`.
+fn french_coeff(rate: f64) -> Fallible<f64> {
+    let life = 1.0 / rate;
+    if !life.is_finite() || life > MAX_VDB_PERIODS {
+        return Err(FormulaError::Num);
+    }
+    if life < 3.0 {
+        Err(FormulaError::Num)
+    } else if life < 5.0 {
+        Ok(1.5)
+    } else if life <= 6.0 {
+        Ok(2.0)
     } else {
-        date
+        Ok(2.5)
     }
 }
 
-// `firstDeprLinc`: depreciation of the (possibly partial) first period and the
-// resulting asset life. Returns `(first_depreciation, asset_life)`.
-#[allow(clippy::too_many_arguments)]
-fn amor_first_depr_linc(
+/// Evaluates `AMORLINC(cost, purchased, first_period, salvage, period, rate, [basis])` in `O(1)`.
+fn eval_amorlinc(
     cost: f64,
-    date_purchased: i64,
+    purchased: i64,
     first_period: i64,
     salvage: f64,
+    period: usize,
     rate: f64,
-    ass_life: f64,
     basis: i64,
-) -> (f64, f64) {
-    let days_in_yr = amor_days_in_year(date_purchased, basis);
-    let date_purchased = amor_fix_29_february(date_purchased, basis);
-    let first_period = amor_fix_29_february(first_period, basis);
-    let first_len = days_by_basis(date_purchased, first_period, basis).0;
-    let first_depr_temp = first_len / days_in_yr * rate * cost;
-    let first_depr = if first_depr_temp == 0.0 {
-        cost * rate
+) -> Fallible<f64> {
+    if cost < 0.0 || salvage < 0.0 || salvage > cost || rate <= 0.0 || purchased > first_period {
+        return Err(FormulaError::Num);
+    }
+    let year_days = french_year_days(purchased, basis)?;
+    let life = 1.0 / rate;
+    if !life.is_finite() || life > MAX_VDB_PERIODS {
+        return Err(FormulaError::Num);
+    }
+    let depreciable = cost - salvage;
+    if depreciable == 0.0 {
+        return Ok(0.0);
+    }
+    let start = aligned_purchase_date(purchased, basis);
+    let stub_days = days_by_basis(start, first_period, basis).0;
+    let annual = cost * rate;
+    let stub = (annual * (stub_days / year_days)).min(depreciable);
+    if period == 0 {
+        return Ok(stub);
+    }
+    let remaining_after_stub = depreciable - stub;
+    if remaining_after_stub <= 0.0 {
+        return Ok(0.0);
+    }
+    let full_periods = (remaining_after_stub / annual).floor() as usize;
+    if period <= full_periods {
+        Ok(annual)
+    } else if period == full_periods + 1 {
+        Ok(remaining_after_stub - annual * (full_periods as f64))
     } else {
-        first_depr_temp
-    };
-    let asset_life = if first_depr_temp == 0.0 {
-        ass_life
-    } else {
-        ass_life + 1.0
-    };
-    let avail_depr = cost - salvage;
-    if first_depr > avail_depr {
-        (avail_depr, asset_life)
-    } else {
-        (first_depr, asset_life)
+        Ok(0.0)
     }
 }
 
-// Depreciation coefficient as a function of asset life (in years).
-fn amor_depr_coeff(asset_life: f64) -> f64 {
-    if (3.0..=4.0).contains(&asset_life) {
-        1.5
-    } else if (5.0..=6.0).contains(&asset_life) {
-        2.0
-    } else if asset_life > 6.0 {
-        2.5
-    } else {
-        1.0
-    }
-}
-
-fn amor_are_equal(x: f64, y: f64) -> bool {
-    (x - y).abs() < 0.0001
-}
-
-// Pre-round to 13 decimal places before rounding to the nearest integer (half away from zero).
-fn amor_round(x: f64) -> f64 {
-    let k = (x * 1e13).round() / 1e13;
-    k.round()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn amor_degrc(
+/// Evaluates `AMORDEGRC(cost, purchased, first_period, salvage, period, rate, [basis])`
+/// per OASIS OpenFormula 1.3 §6.12.2 / French fiscal declining-balance rules.
+fn eval_amordegrc(
     cost: f64,
-    date_purchased: i64,
+    purchased: i64,
     first_period: i64,
     salvage: f64,
-    period: f64,
+    period: usize,
     rate: f64,
     basis: i64,
-) -> f64 {
-    let ass_life = (1.0 / rate).ceil();
-    if cost == salvage || period > ass_life {
-        return 0.0;
+) -> Fallible<f64> {
+    if cost <= 0.0 || salvage < 0.0 || salvage >= cost || rate <= 0.0 || purchased > first_period {
+        return Err(FormulaError::Num);
     }
-    let depr_coeff = amor_depr_coeff(ass_life);
-    let depr_r = rate * depr_coeff;
-    let (first_depr_linc, asset_life) = amor_first_depr_linc(
-        cost,
-        date_purchased,
-        first_period,
-        salvage,
-        depr_r,
-        ass_life,
-        basis,
-    );
-    let first_depr = amor_round(first_depr_linc);
-    if period == 0.0 {
-        return first_depr;
-    }
-    let mut counted = 1.0;
-    let mut depr = 0.0;
-    let mut depr_rate = depr_r;
-    let mut remain_cost = cost - first_depr;
-    while counted <= period {
-        counted += 1.0;
-        let calc_t = asset_life - counted;
-        let depr_temp = if amor_are_equal(calc_t, 2.0) {
-            remain_cost * 0.5
-        } else {
-            depr_rate * remain_cost
-        };
-        if amor_are_equal(calc_t, 2.0) {
-            depr_rate = 1.0;
+    let year_days = french_year_days(purchased, basis)?;
+    let coeff = french_coeff(rate)?;
+    let start = aligned_purchase_date(purchased, basis);
+    let stub_days = days_by_basis(start, first_period, basis).0;
+    let stub_frac = stub_days / year_days;
+
+    let effective_rate = rate * coeff;
+    let total_periods = (1.0 / rate).round() as usize;
+    let stub = (cost * effective_rate * stub_frac).round();
+    let max_dep = cost - salvage;
+    let mut book = cost;
+
+    if stub > 0.0 {
+        let capped = stub.min(max_dep).round();
+        if period == 0 {
+            return Ok(capped);
         }
-        depr = if remain_cost < salvage {
-            0.0
-        } else {
-            depr_temp
-        };
-        remain_cost -= depr;
+        book -= capped;
+    } else if period == 0 {
+        return Ok(0.0);
     }
-    amor_round(depr)
+
+    let mut remaining_periods = total_periods.saturating_sub(usize::from(stub > 0.0));
+    let mut dep = 0.0;
+    for p in 1..=period {
+        if book <= salvage || remaining_periods == 0 {
+            return Ok(0.0);
+        }
+        let step_rate = if remaining_periods <= 2 {
+            0.5
+        } else {
+            effective_rate
+        };
+        let mut candidate = (book * step_rate).round();
+        if book - candidate < salvage {
+            candidate = (book - salvage).round().max(0.0);
+        }
+        dep = candidate;
+        book -= dep;
+        remaining_periods = remaining_periods.saturating_sub(1);
+        if p == period {
+            break;
+        }
+    }
+    Ok(dep)
 }
 
-/// Double-declining depreciation of one period (`calculateDDB`).
-fn ddb_period(cost: f64, salvage: f64, life: f64, period: f64, factor: f64) -> f64 {
-    let mut rate = factor / life;
-    let old_cost = if rate >= 1.0 {
-        rate = 1.0;
-        if period == 1.0 {
-            cost
-        } else {
-            0.0
-        }
-    } else {
-        cost * (1.0 - rate).powf(period - 1.0)
-    };
-    let new_cost = cost * (1.0 - rate).powf(period);
-    let depreciation = if new_cost < salvage {
-        old_cost - salvage
-    } else {
-        old_cost - new_cost
-    };
-    depreciation.max(0.0)
-}
-
-/// Depreciation over `remaining..end` that switches to straight line when that is larger.
-fn switching_depreciation(
+/// Evaluates `VDB(cost, salvage, life, start_period, end_period, factor, no_switch)`
+/// per OASIS OpenFormula 1.3 §6.12.50 with fractional period overlap weighting.
+fn eval_vdb(
     cost: f64,
     salvage: f64,
     life: f64,
-    remaining: f64,
+    start_period: f64,
     end_period: f64,
     factor: f64,
-) -> f64 {
-    let end = end_period.ceil();
-    let (mut total, mut rest, mut straight, mut switched) = (0.0, cost - salvage, 0.0, false);
-    let mut i = 1.0;
-    while i <= end {
-        let mut part;
-        if switched {
-            part = straight;
-        } else {
-            let declining = ddb_period(cost, salvage, life, i, factor);
-            straight = rest / (remaining - (i - 1.0));
-            if straight > declining {
-                part = straight;
-                switched = true;
-            } else {
-                part = declining;
-                rest -= declining;
-            }
-        }
-        if i == end {
-            part *= end_period + 1.0 - end;
-        }
-        total += part;
-        i += 1.0;
-    }
-    total
-}
-
-fn variable_declining_balance(
-    cost: f64,
-    salvage: f64,
-    life: f64,
-    (start, end): (f64, f64),
-    factor: f64,
     no_switch: bool,
-) -> f64 {
-    let first = start.floor();
-    let last = end.ceil();
-    if cost < salvage {
-        if start >= 1.0 || no_switch {
-            return 0.0;
-        }
-        let gap = (cost - salvage).abs();
-        let span = gap * (end - start);
-        return -(if span > gap { gap } else { span });
+) -> Fallible<f64> {
+    if cost < 0.0
+        || salvage < 0.0
+        || life <= 0.0
+        || life > MAX_VDB_PERIODS
+        || factor <= 0.0
+        || start_period < 0.0
+        || end_period < start_period
+        || end_period > life
+    {
+        return Err(FormulaError::Num);
     }
-    if no_switch {
-        let mut total = 0.0;
-        let mut i = first + 1.0;
-        while i <= last {
-            let mut part = ddb_period(cost, salvage, life, i, factor);
-            if i == first + 1.0 {
-                part *= end.min(first + 1.0) - start;
-            } else if i == last {
-                part *= end + 1.0 - last;
-            }
-            total += part;
-            i += 1.0;
-        }
-        return total;
+    if cost <= salvage || start_period == end_period {
+        return Ok(0.0);
     }
-    let after_start = cost - switching_depreciation(cost, salvage, life, life, start, factor);
-    switching_depreciation(
-        after_start,
-        salvage,
-        life,
-        life - start,
-        end - start,
-        factor,
-    )
+    let periods = life.ceil() as usize;
+    let end_limit = (end_period.ceil() as usize).min(periods);
+    let db_rate = factor / life;
+    let mut book = cost;
+    let mut total = 0.0;
+
+    for idx in 0..end_limit {
+        let p_start = idx as f64;
+        let p_end = ((idx + 1) as f64).min(life);
+        let span = p_end - p_start;
+        let avail = (book - salvage).max(0.0);
+        if avail <= 0.0 {
+            break;
+        }
+        let db_full = (book * db_rate).min(avail);
+        let step_dep = if no_switch {
+            db_full * span
+        } else {
+            let remaining = life - p_start;
+            let sl_rate_dep = if remaining > 0.0 {
+                avail / remaining
+            } else {
+                avail
+            };
+            db_full.max(sl_rate_dep) * span
+        }
+        .min(avail);
+
+        let overlap = (end_period.min(p_end) - start_period.max(p_start)).max(0.0);
+        if overlap > 0.0 && span > 0.0 {
+            total += step_dep * (overlap / span);
+        }
+        book -= step_dep;
+    }
+    Ok(total)
 }
 
 impl SheetEngine {
@@ -270,9 +246,10 @@ impl SheetEngine {
                 let a = self.fin_args(args, (4, 4), ArgRule::BoolOk, ctx, depth)?;
                 let (rate, per, nper, pv) = (a.num(0)?, a.num(1)?, a.num(2)?, a.num(3)?);
                 if nper == 0.0 {
-                    return Err(FormulaError::DivByZero);
+                    Err(FormulaError::DivByZero)
+                } else {
+                    num(pv * rate * (per / nper - 1.0))
                 }
-                num(pv * rate * (per / nper - 1.0))
             }
             _ => Err(FormulaError::Name),
         }
@@ -285,35 +262,16 @@ impl SheetEngine {
         depth: usize,
     ) -> Fallible<EvaluatedCellValue> {
         let a = self.fin_args(args, (5, 7), ArgRule::BoolOk, ctx, depth)?;
-        let (cost, salvage, life) = (a.num(0)?, a.num(1)?, a.num(2)?);
-        let (start, end) = (a.num(3)?, a.num(4)?);
+        let cost = a.num(0)?;
+        let salvage = a.num(1)?;
+        let life = a.num(2)?;
+        let start = a.num(3)?;
+        let end = a.num(4)?;
         let factor = a.num_or(5, 2.0)?;
         let no_switch = a.num_or(6, 0.0)? != 0.0;
-        if cost < 0.0
-            || salvage < 0.0
-            || life < 0.0
-            || start < 0.0
-            || end < 0.0
-            || end > life
-            || start > end
-            || factor < 0.0
-        {
-            return Err(FormulaError::Num);
-        }
-        if life == 0.0 && start == 0.0 && end == 0.0 {
-            return Err(FormulaError::DivByZero);
-        }
-        if end.ceil() > MAX_VDB_PERIODS || life.is_nan() {
-            return Err(FormulaError::Num);
-        }
-        num(variable_declining_balance(
-            cost,
-            salvage,
-            life,
-            (start, end),
-            factor,
-            no_switch,
-        ))
+        num(eval_vdb(
+            cost, salvage, life, start, end, factor, no_switch,
+        )?)
     }
 
     fn fin_amorlinc(
@@ -323,41 +281,25 @@ impl SheetEngine {
         depth: usize,
     ) -> Fallible<EvaluatedCellValue> {
         let a = self.fin_args(args, (6, 7), ArgRule::Strict, ctx, depth)?;
-        let (purchased, first_period) = (a.date(1)?, a.date(2)?);
-        let (cost, salvage, period, rate) = (a.num(0)?, a.num(3)?, a.num(4)?, a.num(5)?);
-        let basis = a.int_or(6, 0.0)?;
-        if cost <= 0.0
-            || salvage < 0.0
-            || cost < salvage
-            || purchased > first_period
-            || period < 0.0
-            || rate <= 0.0
-            || ![0.0, 1.0, 3.0, 4.0].contains(&basis)
-        {
+        let cost = a.num(0)?;
+        let purchased = a.date(1)?;
+        let first_period = a.date(2)?;
+        let salvage = a.num(3)?;
+        let period_f = a.num(4)?.trunc();
+        let rate = a.num(5)?;
+        let basis = a.int_or(6, 0.0)? as i64;
+        if period_f < 0.0 || period_f > MAX_VDB_PERIODS {
             return Err(FormulaError::Num);
         }
-        let period = if period > 1.0 {
-            period.floor()
-        } else {
-            period.ceil()
-        };
-        let total = cost - salvage;
-        let yearly = cost * rate;
-        let (days, year_days) = days_by_basis(purchased, first_period, basis as i64);
-        let first_fraction = days / year_days;
-        let life = (total / yearly - first_fraction).ceil();
-        if life < 0.0 {
-            return num(0.0);
-        }
-        num(if period == 0.0 {
-            yearly * first_fraction
-        } else if period == life {
-            total - yearly * (first_fraction + period - 1.0)
-        } else if period > life {
-            0.0
-        } else {
-            yearly
-        })
+        num(eval_amorlinc(
+            cost,
+            purchased,
+            first_period,
+            salvage,
+            period_f as usize,
+            rate,
+            basis,
+        )?)
     }
 
     pub(crate) fn fn_amordegrc(
@@ -368,46 +310,24 @@ impl SheetEngine {
     ) -> Fallible<EvaluatedCellValue> {
         let a = self.fin_args(args, (6, 7), ArgRule::Strict, ctx, depth)?;
         let cost = a.num(0)?;
-        let date_purchased_serial = a.date(1)?;
-        let first_period_serial = a.date(2)?;
+        let purchased = a.date(1)?;
+        let first_period = a.date(2)?;
         let salvage = a.num(3)?;
-        let period = a.num(4)?;
+        let period_f = a.num(4)?.trunc();
         let rate = a.num(5)?;
-        let basis = a.int_or(6, 0.0)?;
-        // The result is 0 when salvage equals cost
-        if cost < 0.0
-            || salvage < 0.0
-            || salvage > cost
-            || period < 0.0
-            || rate <= 0.0
-            || date_purchased_serial >= first_period_serial
-        {
-            // invalid parameters
+        let basis = a.int_or(6, 0.0)? as i64;
+        if period_f < 0.0 || period_f > MAX_VDB_PERIODS {
             return Err(FormulaError::Num);
         }
-        if !(0.0..=4.0).contains(&basis) || basis == 2.0 {
-            // invalid basis
-            return Err(FormulaError::Num);
-        }
-        let asset_life = 1.0 / rate;
-        if (0.0..=3.0).contains(&asset_life) || (4.0..5.0).contains(&asset_life) {
-            return Err(FormulaError::Num);
-        }
-        if period > MAX_VDB_PERIODS {
-            if period > asset_life.ceil() {
-                return num(0.0);
-            }
-            return Err(FormulaError::Num);
-        }
-        num(amor_degrc(
+        num(eval_amordegrc(
             cost,
-            date_purchased_serial,
-            first_period_serial,
+            purchased,
+            first_period,
             salvage,
-            period,
+            period_f as usize,
             rate,
-            basis as i64,
-        ))
+            basis,
+        )?)
     }
 
     /// Straight-line depreciation `SLN(cost, salvage, life)` (OpenFormula 1.3 §6.12.44).

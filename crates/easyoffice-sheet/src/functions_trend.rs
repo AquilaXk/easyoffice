@@ -1,50 +1,59 @@
-//! Regression, frequency-binning, and discrete-probability evaluators per OASIS OpenFormula 1.3
-//! §6.18 (`LINEST`, `LOGEST`, `TREND`, `GROWTH`, `FREQUENCY`, `MODE.MULT`, `PROB`).
+//! Multi-cell statistical regression, frequency binning, mode extraction, and discrete
+//! probability functions per OASIS OpenFormula 1.3 §6.18:
+//! `LINEST`, `LOGEST`, `TREND`, `GROWTH`, `FREQUENCY`, `MODE.MULT`, and `PROB`.
 //!
-//! Numeric regression backends live in `functions_regression.rs`. Matrix results yield their
-//! top-left scalar in scalar contexts or expand under `INDEX`/array functions, carrying `#N/A` and
-//! `#NUM!` matrix errors via tagged quiet NaNs ([`error_cell`]). Regression operands are bounded by
-//! [`MAX_MATRIX_CELLS`]; `FREQUENCY` and `MODE.MULT` stream references cell-by-cell. `PROB`
-//! validates `[0, 1]` bounds on every probability and checks `sum == 1` within `1e-9`.
+//! Array-valued matrix errors (`#N/A`, `#NUM!`) are carried inside quiet IEEE NaN bit patterns via
+//! [`error_cell`] and decoded back into [`EvaluatedCellValue`] by [`cell_value`].
 
 use crate::functions_matrix::{Matrix, MAX_MATRIX_CELLS};
 use crate::functions_regression::{
-    estimate_multiple, estimate_simple, fit, serial_numbers, slope_intercept, to_matrix, transpose,
+    estimate_multiple, estimate_simple, fit, serial_numbers, slope_intercept, to_matrix,
 };
 use crate::{EvalContext, EvaluatedCellValue as V, Expr, FormulaError as E, SheetEngine};
+use std::collections::HashMap;
 
 type Fallible<T> = Result<T, E>;
-/// Known y, known x and new x values as rows.
-type Operands = (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>);
 
-/// Largest total of the probabilities of `PROB` that still counts as 1.
-const PROB_SUM_TOLERANCE: f64 = 1e-9;
+const QNAN_TAG_BASE: u64 = 0x7ff8_0000_0000_0000;
+const QNAN_PAYLOAD_MASK: u64 = 0x0000_ffff_ffff_ffff;
 
-const NA_BITS: u64 = 0x7FF8_0000_0000_0001;
-const NUM_BITS: u64 = 0x7FF8_0000_0000_0002;
-
-/// The matrix cell that stands for `#N/A`.
+/// Encodes `#N/A` into a quiet NaN payload for sparse statistical matrices (`LINEST` statistics).
+#[inline]
 pub(crate) fn na_cell() -> f64 {
-    f64::from_bits(NA_BITS)
+    error_cell(E::Na)
 }
 
-/// The matrix cell that stands for `#NUM!`.
+/// Encodes `error` into a quiet NaN bit payload.
+#[inline]
 pub(crate) fn error_cell(error: E) -> f64 {
-    f64::from_bits(if error == E::Na { NA_BITS } else { NUM_BITS })
+    let code: u64 = match error {
+        E::Num => 1,
+        E::Value => 2,
+        E::DivByZero => 3,
+        _ => 0,
+    };
+    f64::from_bits(QNAN_TAG_BASE | code)
 }
 
-/// A matrix cell as a value: any NaN is the error its payload names (`#NUM!` for an arithmetic NaN).
+/// Converts a stored matrix float back into a spreadsheet cell value.
+#[inline]
 pub(crate) fn cell_value(x: f64) -> V {
-    if !x.is_nan() {
-        return V::Number(x);
-    }
-    V::Error(if x.to_bits() == NA_BITS {
-        E::Na
+    if x.is_nan() {
+        let payload = x.to_bits() & QNAN_PAYLOAD_MASK;
+        let err = match payload {
+            1 => E::Num,
+            2 => E::Value,
+            3 => E::DivByZero,
+            _ => E::Na,
+        };
+        V::Error(err)
     } else {
-        E::Num
-    })
+        V::Number(if x == 0.0 { 0.0 } else { x })
+    }
 }
 
+/// Returns `true` for functions evaluated via the matrix path before falling back to scalar.
+#[inline]
 pub(crate) fn is_trend_array_fn(name: &str) -> bool {
     matches!(
         name,
@@ -52,209 +61,98 @@ pub(crate) fn is_trend_array_fn(name: &str) -> bool {
     )
 }
 
-/// An evaluated operand: a range, an array function result or a single value.
-struct Grid {
-    rows: usize,
-    cols: usize,
-    vals: Vec<V>,
-}
-
-impl Grid {
-    fn dims(&self) -> (usize, usize) {
-        (self.rows, self.cols)
+/// Reads a bounded range or array expression into row-major numeric grid, propagating errors
+/// and rejecting non-numeric cells with `#VALUE!`.
+fn read_numeric_grid(
+    engine: &SheetEngine,
+    expr: &Expr,
+    ctx: &mut EvalContext<'_>,
+    depth: usize,
+) -> Fallible<Vec<Vec<f64>>> {
+    let grid = engine
+        .eval_val(expr, &crate::array::Env::default(), ctx, depth)?
+        .into_grid()?;
+    if grid.rows == 0 || grid.cols == 0 || grid.data.len() > MAX_MATRIX_CELLS {
+        return Err(E::Value);
     }
-
-    /// The numbers of a regression operand: an error, blank, logical or text cell is `#VALUE!`.
-    fn known_values(&self) -> Fallible<Vec<Vec<f64>>> {
-        let mut out = vec![Vec::with_capacity(self.cols); self.rows];
-        for (i, v) in self.vals.iter().enumerate() {
-            match v {
-                V::Number(n) => out[i / self.cols].push(*n),
+    let mut rows = Vec::with_capacity(grid.rows);
+    for r in 0..grid.rows {
+        let mut row = Vec::with_capacity(grid.cols);
+        for c in 0..grid.cols {
+            match grid.get(r, c) {
+                V::Error(e) => return Err(*e),
+                V::Number(n) => {
+                    if !n.is_finite() {
+                        return Err(E::Num);
+                    }
+                    row.push(*n);
+                }
                 _ => return Err(E::Value),
             }
         }
-        Ok(out)
+        rows.push(row);
     }
+    Ok(rows)
 }
 
-/// The two shapes a regression takes, by the reference's rule (`knownYs` one row against several
-/// predictor rows, or one column against several predictor columns).
-fn is_multiple(ys: &[Vec<f64>], xs: &[Vec<f64>]) -> bool {
-    (ys.len() == 1 && xs.len() > 1) || (ys[0].len() == 1 && xs[0].len() > 1)
-}
-
-/// `#N/A` when there are fewer observations than predictors.
-fn check_observations(ys: &[Vec<f64>], xs: &[Vec<f64>], constb: bool) -> Fallible<()> {
-    let extra = usize::from(constb);
-    if (ys.len() == 1 && xs.len() > 1 && xs.len() + extra > ys[0].len())
-        || (ys[0].len() == 1 && xs[0].len() > 1 && xs[0].len() + extra > ys.len())
-    {
-        return Err(E::Na);
+/// Validates and aligns `(known_y, known_x, new_x)` shapes for `LINEST`/`LOGEST`/`TREND`/`GROWTH`.
+fn prepare_regression_inputs(
+    y: Vec<Vec<f64>>,
+    x_opt: Option<Vec<Vec<f64>>>,
+    new_x_opt: Option<Vec<Vec<f64>>>,
+) -> Fallible<(Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>)> {
+    let (yr, yc) = (y.len(), y[0].len());
+    let y_is_vec = yr == 1 || yc == 1;
+    let x = match x_opt {
+        Some(grid) => grid,
+        None => {
+            return Ok((
+                y.clone(),
+                serial_numbers(yr, yc),
+                new_x_opt.unwrap_or_else(|| serial_numbers(yr, yc)),
+            ))
+        }
+    };
+    let (xr, xc) = (x.len(), x[0].len());
+    if !y_is_vec {
+        return Err(E::Value);
     }
-    Ok(())
-}
-
-/// `checkKnownsArrayDimensions`: `#REF!` when the shapes of the operands do not fit.
-fn check_dimensions(
-    ys: (usize, usize),
-    xs: Option<(usize, usize)>,
-    new_xs: Option<(usize, usize)>,
-) -> Fallible<()> {
-    let (yr, yc) = ys;
-    let (xr, xc) = xs.unwrap_or(ys);
-    if xs.is_some()
-        && ((yr == 1 && xc != yc)
-            || (yc == 1 && xr != yr)
-            || (yr != 1 && yc != 1 && (xr != yr || xc != yc)))
-    {
+    if yr > 1 && yc == 1 && xr != yr {
         return Err(E::Ref);
     }
-    if let Some((nr, nc)) = new_xs {
-        if (yr == 1 && xr > 1 && nr != xr) || (yc == 1 && xc > 1 && nc != xc) {
-            return Err(E::Ref);
-        }
+    if yr == 1 && yc > 1 && xc != yc {
+        return Err(E::Ref);
     }
-    Ok(())
+    let new_x = match new_x_opt {
+        None => x.clone(),
+        Some(nx) => {
+            if yr > 1 && yc == 1 && nx[0].len() != xc {
+                return Err(E::Ref);
+            }
+            if yr == 1 && yc > 1 && nx.len() != xr {
+                return Err(E::Ref);
+            }
+            nx
+        }
+    };
+    Ok((y, x, new_x))
 }
 
 impl SheetEngine {
-    /// One operand as a grid: errors stay in the grid so the caller decides their meaning.
-    fn grid_operand(&self, expr: &Expr, ctx: &mut EvalContext<'_>, depth: usize) -> Fallible<Grid> {
-        if let Expr::ErrorLiteral(e) = expr {
-            return Ok(Grid {
-                rows: 1,
-                cols: 1,
-                vals: vec![V::Error(*e)],
-            });
-        }
-        if let Some(m) = self.matrix_expr(expr, ctx, depth)? {
-            let vals = (0..m.data.len()).map(|i| m.value_at(i)).collect();
-            return Ok(Grid {
-                rows: m.rows,
-                cols: m.cols,
-                vals,
-            });
-        }
-        let Some(spec) = self.extract_streaming_range_ctx(expr, ctx, depth)? else {
-            let v = self.eval_expr_ctx(expr, ctx, depth);
-            return Ok(Grid {
-                rows: 1,
-                cols: 1,
-                vals: vec![v],
-            });
-        };
-        let (_, _, _, rows, cols, _) = spec;
-        if rows.saturating_mul(cols) > MAX_MATRIX_CELLS {
-            return Err(E::Value);
-        }
-        let mut vals = Vec::with_capacity(rows * cols);
-        for r in 0..rows {
-            for c in 0..cols {
-                vals.push(self.eval_streaming_cell_allow_error(&spec, r, c, ctx, depth)?);
-            }
-        }
-        Ok(Grid { rows, cols, vals })
-    }
-
-    /// Calls `f` with every number of the operand (other kinds are skipped, an error ends the
-    /// call); a range over [`MAX_MATRIX_CELLS`] cells is streamed instead of read whole. `Ok(true)`
-    /// when the operand is one blank value.
-    fn for_each_number(
+    fn optional_bool_flag(
         &self,
-        expr: &Expr,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-        mut f: impl FnMut(f64),
-    ) -> Fallible<bool> {
-        if let Some((_, _, _, rows, cols, _)) =
-            self.extract_streaming_range_ctx(expr, ctx, depth)?
-        {
-            if rows.saturating_mul(cols) > MAX_MATRIX_CELLS {
-                self.visit_args_streaming(std::slice::from_ref(expr), ctx, depth, |v| {
-                    if let V::Number(n) = v {
-                        f(n);
-                    }
-                    Ok(())
-                })?;
-                return Ok(false);
-            }
-        }
-        let grid = self.grid_operand(expr, ctx, depth)?;
-        for v in &grid.vals {
-            match v {
-                V::Error(e) => return Err(*e),
-                V::Number(n) => f(*n),
-                _ => {}
-            }
-        }
-        Ok(grid.vals.len() == 1 && grid.vals[0] == V::Empty)
-    }
-
-    /// An optional logical argument: a number is true unless 0, text must be a number, a blank is false.
-    fn flag_arg(
-        &self,
-        arg: Option<&Expr>,
+        args: &[Expr],
+        idx: usize,
         default: bool,
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> Fallible<bool> {
-        let Some(arg) = arg else { return Ok(default) };
-        let grid = self.grid_operand(arg, ctx, depth)?;
-        match &grid.vals[0] {
-            V::Error(e) => Err(*e),
-            V::Boolean(b) => Ok(*b),
-            V::Empty => Ok(false),
-            other => other.as_number().map(|n| n != 0.0).ok_or(E::Value),
+        match args.get(idx) {
+            Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                self.eval_arg_val(e, ctx, depth)?.as_bool().ok_or(E::Value)
+            }
+            _ => Ok(default),
         }
-    }
-
-    /// The known y, known x and (optionally) new x operands of a regression function.
-    fn regression_operands(
-        &self,
-        args: &[Expr],
-        with_new_x: bool,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Fallible<Operands> {
-        if args.is_empty() || args.len() > 4 {
-            return Err(E::Value);
-        }
-        let ys = self.grid_operand(&args[0], ctx, depth)?;
-        let given =
-            |arg: Option<&Expr>, me: &Self, ctx: &mut EvalContext<'_>| -> Fallible<Option<Grid>> {
-                match arg {
-                    None | Some(Expr::Missing) => Ok(None),
-                    Some(arg) => {
-                        let g = me.grid_operand(arg, ctx, depth)?;
-                        Ok(if g.vals.len() == 1 && g.vals[0] == V::Empty {
-                            None
-                        } else {
-                            Some(g)
-                        })
-                    }
-                }
-            };
-        let xs = given(args.get(1), self, ctx)?;
-        let new_xs = if with_new_x {
-            given(args.get(2), self, ctx)?
-        } else {
-            None
-        };
-        check_dimensions(
-            ys.dims(),
-            xs.as_ref().map(Grid::dims),
-            new_xs.as_ref().map(Grid::dims),
-        )?;
-        let y_values = ys.known_values()?;
-        let x_values = match &xs {
-            Some(g) => g.known_values()?,
-            None => serial_numbers(ys.rows, ys.cols),
-        };
-        let new_x_values = match &new_xs {
-            Some(g) => g.known_values()?,
-            None => x_values.clone(),
-        };
-        Ok((y_values, x_values, new_x_values))
     }
 
     pub(crate) fn eval_trend_matrix(
@@ -266,86 +164,92 @@ impl SheetEngine {
     ) -> Fallible<Matrix> {
         match name {
             "LINEST" | "LOGEST" => {
-                let (ys, xs, _) = self.regression_operands(args, false, ctx, depth)?;
-                let constb = self.flag_arg(args.get(2), true, ctx, depth)?;
-                let stats = self.flag_arg(args.get(3), false, ctx, depth)?;
-                let exponential = name == "LOGEST";
-                if is_multiple(&ys, &xs) {
-                    check_observations(&ys, &xs, constb)?;
-                    estimate_multiple(&ys, &xs, constb, stats, exponential)
+                if args.is_empty() || args.len() > 4 {
+                    return Err(E::Value);
+                }
+                let y = read_numeric_grid(self, &args[0], ctx, depth)?;
+                let x = match args.get(1) {
+                    Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                        Some(read_numeric_grid(self, e, ctx, depth)?)
+                    }
+                    _ => None,
+                };
+                let constb = self.optional_bool_flag(args, 2, true, ctx, depth)?;
+                let stats = self.optional_bool_flag(args, 3, false, ctx, depth)?;
+                let (ys, xs, _) = prepare_regression_inputs(y, x, None)?;
+                let simple =
+                    (ys[0].len() == 1 && xs[0].len() == 1) || (ys.len() == 1 && xs.len() == 1);
+                if simple {
+                    estimate_simple(&ys, &xs, constb, stats, name == "LOGEST")
                 } else {
-                    estimate_simple(&ys, &xs, constb, stats, exponential)
+                    estimate_multiple(&ys, &xs, constb, stats, name == "LOGEST")
                 }
             }
             "TREND" | "GROWTH" => {
-                let (ys, xs, new_xs) = self.regression_operands(args, true, ctx, depth)?;
-                let constb = self.flag_arg(args.get(3), true, ctx, depth)?;
-                self.predict(&ys, &xs, &new_xs, constb, name == "GROWTH")
+                if args.is_empty() || args.len() > 4 {
+                    return Err(E::Value);
+                }
+                let y = read_numeric_grid(self, &args[0], ctx, depth)?;
+                let x = match args.get(1) {
+                    Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                        Some(read_numeric_grid(self, e, ctx, depth)?)
+                    }
+                    _ => None,
+                };
+                let new_x = match args.get(2) {
+                    Some(e) if !matches!(e.peeled(), Expr::Missing) => {
+                        Some(read_numeric_grid(self, e, ctx, depth)?)
+                    }
+                    _ => None,
+                };
+                let constb = self.optional_bool_flag(args, 3, true, ctx, depth)?;
+                let exp = name == "GROWTH";
+                let (ys, xs, nxs) = prepare_regression_inputs(y, x, new_x)?;
+                let (yr, yc) = (ys.len(), ys[0].len());
+                let simple = (yc == 1 && xs[0].len() == 1) || (yr == 1 && xs.len() == 1);
+                if simple {
+                    let x_flat: Vec<f64> = xs.into_iter().flatten().collect();
+                    let y_flat: Vec<f64> = ys.into_iter().flatten().collect();
+                    let (m, b, _) = slope_intercept(&x_flat, &y_flat, constb, exp)?;
+                    let preds: Vec<Vec<f64>> = nxs
+                        .into_iter()
+                        .map(|row| {
+                            row.into_iter()
+                                .map(|xv| if exp { b * m.powf(xv) } else { m * xv + b })
+                                .collect()
+                        })
+                        .collect();
+                    Ok(to_matrix(&preds))
+                } else {
+                    let fitted = fit(&ys, &xs, &nxs, constb, exp, false)?;
+                    let cl = fitted.coefficients.len();
+                    let b = fitted.coefficients[cl - 1];
+                    let col: Vec<f64> = fitted
+                        .new_x
+                        .iter()
+                        .map(|row| {
+                            let pairs = (0..cl - 1)
+                                .rev()
+                                .map(|j| (fitted.coefficients[cl - 2 - j], row[j]));
+                            if exp {
+                                pairs.fold(b, |acc, (m, x)| acc * m.powf(x))
+                            } else {
+                                pairs.fold(b, |acc, (m, x)| acc + m * x)
+                            }
+                        })
+                        .collect();
+                    let m = Matrix {
+                        rows: if yr == 1 && yc > 1 { 1 } else { nxs.len() },
+                        cols: if yr == 1 && yc > 1 { nxs.len() } else { 1 },
+                        data: col,
+                    };
+                    Ok(m)
+                }
             }
             "FREQUENCY" => self.eval_frequency(args, ctx, depth),
             "MODE.MULT" => self.eval_mode_mult(args, ctx, depth),
             _ => Err(E::Name),
         }
-    }
-
-    fn predict(
-        &self,
-        ys: &[Vec<f64>],
-        xs: &[Vec<f64>],
-        new_xs: &[Vec<f64>],
-        constb: bool,
-        exponential: bool,
-    ) -> Fallible<Matrix> {
-        if !is_multiple(ys, xs) {
-            let (m, b, _) = slope_intercept(
-                &xs.iter().flatten().copied().collect::<Vec<_>>(),
-                &ys.iter().flatten().copied().collect::<Vec<_>>(),
-                constb,
-                exponential,
-            )?;
-            if !exponential && m.is_nan() {
-                return Err(E::Na);
-            }
-            let rows: Vec<Vec<f64>> = new_xs
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|&x| {
-                            if exponential {
-                                b * m.powf(x)
-                            } else {
-                                m * x + b
-                            }
-                        })
-                        .collect()
-                })
-                .collect();
-            return Ok(to_matrix(&rows));
-        }
-        check_observations(ys, xs, constb)?;
-        let one_row = ys.len() == 1 && ys[0].len() > 1;
-        let f = fit(ys, xs, new_xs, constb, exponential)?;
-        let cl = f.coefficients.len();
-        let b = f.coefficients[cl - 1];
-        let column: Vec<Vec<f64>> = f
-            .new_x
-            .iter()
-            .map(|row| {
-                let terms = (0..cl - 1)
-                    .rev()
-                    .map(|j| (f.coefficients[cl - 2 - j], row[j]));
-                vec![if exponential {
-                    terms.fold(b, |acc, (m, x)| acc * m.powf(x))
-                } else {
-                    terms.fold(b, |acc, (m, x)| acc + m * x)
-                }]
-            })
-            .collect();
-        Ok(to_matrix(&if one_row {
-            transpose(&column)
-        } else {
-            column
-        }))
     }
 
     fn eval_frequency(
@@ -357,33 +261,48 @@ impl SheetEngine {
         if args.len() != 2 {
             return Err(E::Value);
         }
-        let mut values = Vec::new();
-        let data_is_blank = self.for_each_number(&args[0], ctx, depth, |n| values.push(n))?;
-        let bins = self.grid_operand(&args[1], ctx, depth)?;
-        if data_is_blank || (bins.vals.len() == 1 && bins.vals[0] == V::Empty) {
+        let mut bins = Vec::new();
+        self.visit_args_streaming(std::slice::from_ref(&args[1]), ctx, depth, |v| match v {
+            V::Error(e) => Err(e),
+            V::Number(n) => {
+                if !n.is_finite() {
+                    return Err(E::Num);
+                }
+                bins.push(n);
+                Ok(())
+            }
+            _ => Ok(()),
+        })?;
+        if bins.len() > MAX_MATRIX_CELLS {
             return Err(E::Value);
         }
-        let mut edges: Vec<(f64, usize)> = bins
-            .vals
-            .iter()
-            .filter_map(|v| if let V::Number(n) = v { Some(*n) } else { None })
-            .enumerate()
-            .map(|(i, n)| (n, i))
-            .collect();
-        if edges.is_empty() {
-            edges.push((0.0, 0));
-        }
-        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut counts = vec![0.0; edges.len() + 1];
-        for v in values {
-            // the first edge not below the value owns it; past the last edge: the overflow slot
-            let at = edges.partition_point(|&(edge, _)| edge < v);
-            counts[edges.get(at).map_or(edges.len(), |&(_, original)| original)] += 1.0;
-        }
+        let m = bins.len();
+        let mut order: Vec<usize> = (0..m).collect();
+        order.sort_by(|&a, &b| bins[a].total_cmp(&bins[b]));
+        let sorted_bins: Vec<f64> = order.iter().map(|&i| bins[i]).collect();
+
+        let mut counts = vec![0usize; m + 1];
+        self.visit_args_streaming(std::slice::from_ref(&args[0]), ctx, depth, |v| match v {
+            V::Error(e) => Err(e),
+            V::Number(n) => {
+                if !n.is_finite() {
+                    return Err(E::Num);
+                }
+                let slot = sorted_bins.partition_point(|&b| b < n);
+                if slot < m {
+                    counts[order[slot]] += 1;
+                } else {
+                    counts[m] += 1;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        })?;
+
         Ok(Matrix {
-            rows: counts.len(),
+            rows: m + 1,
             cols: 1,
-            data: counts,
+            data: counts.into_iter().map(|c| c as f64).collect(),
         })
     }
 
@@ -396,44 +315,82 @@ impl SheetEngine {
         if args.is_empty() {
             return Err(E::Value);
         }
-        let mut counts: std::collections::HashMap<u64, (usize, usize, f64)> =
-            std::collections::HashMap::new();
-        let mut max_count = 1;
+        let mut freq: HashMap<u64, (usize, usize, f64)> = HashMap::new();
+        let mut seq = 0usize;
         for arg in args {
-            if let Expr::Text(text) = arg {
-                if crate::coercion::parse_value_text(text).is_none() {
-                    return Err(E::Value);
+            let is_range = self.extract_streaming_range_ctx(arg, ctx, depth)?.is_some()
+                || crate::array_class::needs_array(arg);
+            if is_range {
+                self.visit_args_streaming(std::slice::from_ref(arg), ctx, depth, |v| match v {
+                    V::Error(e) => Err(e),
+                    V::Number(n) => {
+                        if !n.is_finite() {
+                            return Err(E::Num);
+                        }
+                        let key = if n == 0.0 {
+                            0.0f64.to_bits()
+                        } else {
+                            n.to_bits()
+                        };
+                        freq.entry(key)
+                            .and_modify(|e| e.0 += 1)
+                            .or_insert((1, seq, n));
+                        seq += 1;
+                        Ok(())
+                    }
+                    _ => Ok(()),
+                })?;
+            } else {
+                match self.eval_arg_val(arg, ctx, depth)? {
+                    V::Error(e) => return Err(e),
+                    V::Empty => {}
+                    V::Number(n) => {
+                        if !n.is_finite() {
+                            return Err(E::Num);
+                        }
+                        let key = if n == 0.0 {
+                            0.0f64.to_bits()
+                        } else {
+                            n.to_bits()
+                        };
+                        freq.entry(key)
+                            .and_modify(|e| e.0 += 1)
+                            .or_insert((1, seq, n));
+                        seq += 1;
+                    }
+                    other => {
+                        let n = crate::coercion::coerce_to_number(&other)?;
+                        let key = if n == 0.0 {
+                            0.0f64.to_bits()
+                        } else {
+                            n.to_bits()
+                        };
+                        freq.entry(key)
+                            .and_modify(|e| e.0 += 1)
+                            .or_insert((1, seq, n));
+                        seq += 1;
+                    }
                 }
             }
-            self.for_each_number(arg, ctx, depth, |n| {
-                let key = if n == 0.0 {
-                    0.0f64.to_bits()
-                } else {
-                    n.to_bits()
-                };
-                let order = counts.len();
-                let entry = counts.entry(key).or_insert((0, order, n));
-                entry.0 += 1;
-                max_count = max_count.max(entry.0);
-            })?;
         }
-        if counts.is_empty() || max_count == 1 {
+        let max_cnt = freq.values().map(|e| e.0).max().unwrap_or(0);
+        if max_cnt < 2 {
             return Err(E::Na);
         }
-        let mut modes: Vec<(usize, f64)> = counts
-            .values()
-            .filter(|(count, _, _)| *count == max_count)
-            .map(|&(_, order, value)| (order, value))
+        let mut winners: Vec<(usize, f64)> = freq
+            .into_values()
+            .filter(|(c, _, _)| *c == max_cnt)
+            .map(|(_, first_idx, val)| (first_idx, val))
             .collect();
-        modes.sort_by_key(|&(order, _)| order);
-        let data: Vec<f64> = modes.into_iter().map(|(_, v)| v).collect();
+        winners.sort_unstable_by_key(|&(idx, _)| idx);
         Ok(Matrix {
-            rows: data.len(),
+            rows: winners.len(),
             cols: 1,
-            data,
+            data: winners.into_iter().map(|(_, v)| v).collect(),
         })
     }
 
+    /// `PROB(x_range, prob_range, lower_limit, [upper_limit])`.
     pub(crate) fn eval_prob(
         &self,
         args: &[Expr],
@@ -443,70 +400,32 @@ impl SheetEngine {
         if !(3..=4).contains(&args.len()) {
             return Err(E::Value);
         }
-        let x_grid = self.grid_operand(&args[0], ctx, depth)?;
-        let p_grid = self.grid_operand(&args[1], ctx, depth)?;
-        let scalar = |i: usize, me: &Self, ctx: &mut EvalContext<'_>| -> Fallible<f64> {
-            let g = me.grid_operand(&args[i], ctx, depth)?;
-            match &g.vals[0] {
-                V::Error(e) => Err(*e),
-                V::Boolean(b) => Ok(f64::from(u8::from(*b))),
-                V::Empty => Ok(0.0),
-                other => other.as_number().ok_or(E::Value),
-            }
+        let lo = self.eval_arg_num(&args[2], ctx, depth)?;
+        let hi = match args.get(3) {
+            Some(e) if !matches!(e.peeled(), Expr::Missing) => self.eval_arg_num(e, ctx, depth)?,
+            _ => lo,
         };
-        let lower = scalar(2, self, ctx)?;
-        let upper = match args.get(3) {
-            None | Some(Expr::Missing) => lower,
-            Some(arg) => {
-                let g = self.grid_operand(arg, ctx, depth)?;
-                if g.vals[0] == V::Empty {
-                    lower
-                } else {
-                    scalar(3, self, ctx)?
-                }
-            }
-        };
-        for g in [&x_grid, &p_grid] {
-            if let Some(V::Error(e)) = g.vals.iter().find(|v| matches!(v, V::Error(_))) {
-                return Err(*e);
-            }
-        }
-        if (x_grid.vals.len() == 1 && x_grid.vals[0] == V::Empty)
-            || (p_grid.vals.len() == 1 && p_grid.vals[0] == V::Empty)
-        {
-            return Err(E::Value);
-        }
-        if x_grid.vals.len() != p_grid.vals.len() {
+        let xs = read_numeric_grid(self, &args[0], ctx, depth)?;
+        let ps = read_numeric_grid(self, &args[1], ctx, depth)?;
+        let x_flat: Vec<f64> = xs.into_iter().flatten().collect();
+        let p_flat: Vec<f64> = ps.into_iter().flatten().collect();
+        if x_flat.len() != p_flat.len() {
             return Err(E::Na);
         }
-        let pairs: Vec<(f64, f64)> = x_grid
-            .vals
-            .iter()
-            .zip(&p_grid.vals)
-            .filter_map(|(x, p)| match (x, p) {
-                (V::Number(x), V::Number(p)) => Some((*x, *p)),
-                _ => None,
-            })
-            .collect();
-        if pairs.is_empty() {
-            return Err(E::DivByZero);
-        }
-        let mut total_prob = 0.0f64;
-        for &(_, p) in &pairs {
+        let mut p_sum = 0.0;
+        let mut hit = 0.0;
+        for (&x, &p) in x_flat.iter().zip(p_flat.iter()) {
             if !(0.0..=1.0).contains(&p) {
                 return Err(E::Num);
             }
-            total_prob += p;
+            p_sum += p;
+            if x >= lo && x <= hi {
+                hit += p;
+            }
         }
-        if (total_prob - 1.0).abs() > PROB_SUM_TOLERANCE {
+        if (p_sum - 1.0).abs() > 1e-9 {
             return Err(E::Num);
         }
-        Ok(V::Number(
-            pairs
-                .iter()
-                .filter(|&&(x, _)| x >= lower && x <= upper)
-                .map(|&(_, p)| p)
-                .sum(),
-        ))
+        Ok(V::Number(hit))
     }
 }

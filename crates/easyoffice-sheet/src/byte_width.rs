@@ -1,168 +1,163 @@
-//! Byte widths and full-width/half-width conversions for DBCS text functions (`LENB`, `LEFTB`,
-//! `MIDB`, `RIGHTB`, `FINDB`, `SEARCHB`, `REPLACEB`, `ASC`, `DBCS`, `JIS`).
-//!
-//! Assigns 2 bytes to Hangul, Han, Hiragana, Katakana, and full-width forms (`WIDE_RANGES` and
-//! `SUPPLEMENTARY_RANGES`) and 1 byte to all other scalar values via a packed compile-time
-//! `[u64; 1024]` BMP bitset and an O(1) const katakana reverse LUT.
+//! East Asian double-byte character set (DBCS) byte-width and width-conversion utilities
+//! for `LENB`, `LEFTB`, `MIDB`, `RIGHTB`, `FINDB`, `SEARCHB`, `REPLACEB`, `ASC`, `DBCS`, and `JIS`.
 
-/// Inclusive code point ranges below U+10000 that count 2 bytes.
-const WIDE_RANGES: [(u32, u32); 15] = [
-    (0x1100, 0x11FF), // Hangul Jamo
-    (0x2E80, 0x2FDF), // CJK radicals, Kangxi radicals
-    (0x3000, 0x303E), // CJK symbols and punctuation
-    (0x3040, 0x30FF), // Hiragana, Katakana
-    (0x3130, 0x318F), // Hangul compatibility Jamo
-    (0x31F0, 0x31FF), // Katakana phonetic extensions
-    (0x3200, 0x33FF), // enclosed CJK letters, CJK compatibility
-    (0x3400, 0x4DBF), // CJK unified ideographs extension A
-    (0x4E00, 0x9FFF), // CJK unified ideographs
-    (0xA960, 0xA97F), // Hangul Jamo extended A
-    (0xAC00, 0xD7A3), // Hangul syllables
-    (0xD7B0, 0xD7FF), // Hangul Jamo extended B
-    (0xF900, 0xFAFF), // CJK compatibility ideographs
-    (0xFF01, 0xFF60), // full-width forms
-    (0xFFE0, 0xFFE6), // full-width symbols
+/// Halfwidth Katakana and CJK punctuation mapping for `U+FF61..=U+FF9F` (JIS X 0201).
+const HALF_KANA_TO_FULL: [char; 63] = [
+    '。', '「', '」', '、', '・', 'ヲ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ッ', 'ー',
+    'ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク', 'ケ', 'コ', 'サ', 'シ', 'ス', 'セ', 'ソ', 'タ',
+    'チ', 'ツ', 'テ', 'ト', 'ナ', 'ニ', 'ヌ', 'ネ', 'ノ', 'ハ', 'ヒ', 'フ', 'ヘ', 'ホ', 'マ', 'ミ',
+    'ム', 'メ', 'モ', 'ヤ', 'ユ', 'ヨ', 'ラ', 'リ', 'ル', 'レ', 'ロ', 'ワ', 'ン', '゛', '゜',
 ];
 
-/// Inclusive ranges above U+FFFF that count 2 bytes (ideograph extensions B to G).
-const SUPPLEMENTARY_RANGES: [(u32, u32); 2] = [(0x2_0000, 0x2_FA1F), (0x3_0000, 0x3_134F)];
-
-/// One bit per code point below U+10000, set for the 2-byte ranges for single-load lookup.
-static BMP_WIDE: [u64; 1024] = bmp_wide_bits();
-
-const fn bmp_wide_bits() -> [u64; 1024] {
-    let mut bits = [0u64; 1024];
-    let mut r = 0;
-    while r < WIDE_RANGES.len() {
-        let (mut cp, last) = WIDE_RANGES[r];
-        while cp <= last {
-            bits[(cp >> 6) as usize] |= 1 << (cp & 63);
-            cp += 1;
-        }
-        r += 1;
-    }
-    bits
-}
-
-/// Byte width of one Unicode scalar: 2 for East Asian wide ranges, else 1.
+/// Display byte width of a single Unicode scalar value under DBCS rules:
+/// ASCII (`U+0000..=U+007F`), halfwidth JIS X 0201 / Hangul Jamo / forms (`U+FF61..=U+FFDC`,
+/// `U+FFE8..=U+FFEE`) occupy 1 byte; all other wide/non-ASCII characters occupy 2 bytes.
 #[inline]
-pub(crate) fn char_bytes(c: char) -> usize {
+pub(crate) const fn char_bytes(c: char) -> usize {
     let cp = c as u32;
-    if cp < 0x1100 {
+    if cp <= 0x007F || (cp >= 0xFF61 && cp <= 0xFFDC) || (cp >= 0xFFE8 && cp <= 0xFFEE) {
         1
-    } else if cp < 0x1_0000 {
-        1 + ((BMP_WIDE[(cp >> 6) as usize] >> (cp & 63)) & 1) as usize
     } else {
-        1 + usize::from(
-            SUPPLEMENTARY_RANGES
-                .iter()
-                .any(|&(lo, hi)| (lo..=hi).contains(&cp)),
-        )
+        2
     }
 }
 
-/// DBCS byte length of `s` (`LENB`).
+/// Total DBCS byte length of `s`.
+#[inline]
 pub(crate) fn text_bytes(s: &str) -> usize {
     if s.is_ascii() {
-        s.len()
-    } else {
-        s.chars().map(char_bytes).sum()
+        return s.len();
     }
+    s.chars().map(char_bytes).sum()
 }
 
-/// Characters lying inside DBCS byte span `[from, to)` of `s`. Any 2-byte character split on a
-/// span boundary turns into `' '` so the output width matches `to - from`.
+/// Extracts characters whose full DBCS byte span `[start, end)` fits completely inside
+/// `[from, to)` (`start >= from && end <= to`). Whole-byte boundary truncation matches
+/// OpenFormula 1.3 `*B` semantics without splitting multi-byte glyphs.
 pub(crate) fn slice_bytes(s: &str, from: usize, to: usize) -> String {
-    let mut out = String::new();
-    let mut at = 0usize;
-    for c in s.chars() {
-        let (start, end) = (at, at + char_bytes(c));
-        at = end;
-        if end <= from {
-            continue;
+    if from >= to || s.is_empty() {
+        return String::new();
+    }
+    if s.is_ascii() {
+        let lo = from.min(s.len());
+        let hi = to.min(s.len());
+        return if lo < hi {
+            s[lo..hi].to_string()
+        } else {
+            String::new()
+        };
+    }
+    let mut out = String::with_capacity(to.saturating_sub(from).min(s.len()));
+    let mut pos = 0usize;
+    for ch in s.chars() {
+        let w = char_bytes(ch);
+        let next = pos.saturating_add(w);
+        if pos >= from && next <= to {
+            out.push(ch);
         }
-        if start >= to {
+        pos = next;
+        if pos >= to {
             break;
         }
-        out.push(if start >= from && end <= to { c } else { ' ' });
     }
     out
 }
 
-/// Half-width katakana U+FF61..=U+FF9F mapped to full-width equivalents.
-const HALF_KANA_FULL: [char; 63] = [
-    '\u{3002}', '\u{300C}', '\u{300D}', '\u{3001}', '\u{30FB}', '\u{30F2}', '\u{30A1}', '\u{30A3}',
-    '\u{30A5}', '\u{30A7}', '\u{30A9}', '\u{30E3}', '\u{30E5}', '\u{30E7}', '\u{30C3}', '\u{30FC}',
-    '\u{30A2}', '\u{30A4}', '\u{30A6}', '\u{30A8}', '\u{30AA}', '\u{30AB}', '\u{30AD}', '\u{30AF}',
-    '\u{30B1}', '\u{30B3}', '\u{30B5}', '\u{30B7}', '\u{30B9}', '\u{30BB}', '\u{30BD}', '\u{30BF}',
-    '\u{30C1}', '\u{30C4}', '\u{30C6}', '\u{30C8}', '\u{30CA}', '\u{30CB}', '\u{30CC}', '\u{30CD}',
-    '\u{30CE}', '\u{30CF}', '\u{30D2}', '\u{30D5}', '\u{30D8}', '\u{30DB}', '\u{30DE}', '\u{30DF}',
-    '\u{30E0}', '\u{30E1}', '\u{30E2}', '\u{30E4}', '\u{30E6}', '\u{30E8}', '\u{30E9}', '\u{30EA}',
-    '\u{30EB}', '\u{30EC}', '\u{30ED}', '\u{30EF}', '\u{30F3}', '\u{309B}', '\u{309C}',
-];
-
-const HALF_KANA_FIRST: u32 = 0xFF61;
-const HALF_VOICED_MARK: u32 = 0xFF9E;
-const HALF_SEMI_VOICED_MARK: u32 = 0xFF9F;
-/// Full-width symbols U+FFE0..=U+FFE6 and their half-width counterparts.
-const FULL_SYMBOLS: [char; 7] = [
-    '\u{A2}', '\u{A3}', '\u{AC}', '\u{AF}', '\u{A6}', '\u{A5}', '\u{20A9}',
-];
-const ASCII_TO_FULL_SHIFT: u32 = 0xFEE0;
-
-/// Reverse O(1) LUT from U+3000..=U+30FF -> half-width katakana code unit (`0` when unmapped).
-static FULL_TO_HALF_KANA_LUT: [u16; 256] = build_full_to_half_kana_lut();
-
-const fn build_full_to_half_kana_lut() -> [u16; 256] {
-    let mut lut = [0u16; 256];
-    let mut i = 0;
-    while i < HALF_KANA_FULL.len() {
-        let cp = HALF_KANA_FULL[i] as u32;
-        if cp >= 0x3000 && cp <= 0x30FF {
-            lut[(cp - 0x3000) as usize] = (HALF_KANA_FIRST + i as u32) as u16;
-        }
-        i += 1;
+/// Finds the 1-based DBCS byte offset of the first character starting at or after 0-based
+/// DBCS offset `from`, along with the slice starting from that character.
+pub(crate) fn tail_from_byte_offset(s: &str, from: usize) -> Option<(usize, &str)> {
+    if s.is_empty() {
+        return (from == 0).then_some((0, ""));
     }
-    lut
+    if s.is_ascii() {
+        return (from < s.len()).then(|| (from, &s[from..]));
+    }
+    let mut dbcs_pos = 0usize;
+    for (utf8_idx, ch) in s.char_indices() {
+        if dbcs_pos >= from {
+            return Some((dbcs_pos, &s[utf8_idx..]));
+        }
+        dbcs_pos = dbcs_pos.saturating_add(char_bytes(ch));
+    }
+    None
 }
 
-fn voiced_base(cp: u32) -> Option<(u32, u32)> {
-    match cp {
-        0x30AC | 0x30AE | 0x30B0 | 0x30B2 | 0x30B4 | 0x30B6 | 0x30B8 | 0x30BA | 0x30BC | 0x30BE
-        | 0x30C0 | 0x30C2 | 0x30C5 | 0x30C7 | 0x30C9 | 0x30D0 | 0x30D3 | 0x30D6 | 0x30D9
-        | 0x30DC => Some((cp - 1, HALF_VOICED_MARK)),
-        0x30D1 | 0x30D4 | 0x30D7 | 0x30DA | 0x30DD => Some((cp - 2, HALF_SEMI_VOICED_MARK)),
-        0x30F4 => Some((0x30A6, HALF_VOICED_MARK)),
+#[inline]
+const fn voiced_katakana(base: char) -> Option<char> {
+    match base {
+        'カ' => Some('ガ'),
+        'キ' => Some('ギ'),
+        'ク' => Some('グ'),
+        'ケ' => Some('ゲ'),
+        'コ' => Some('ゴ'),
+        'サ' => Some('ザ'),
+        'シ' => Some('ジ'),
+        'ス' => Some('ズ'),
+        'セ' => Some('ゼ'),
+        'ソ' => Some('ゾ'),
+        'タ' => Some('ダ'),
+        'チ' => Some('ヂ'),
+        'ツ' => Some('ヅ'),
+        'テ' => Some('デ'),
+        'ト' => Some('ド'),
+        'ハ' => Some('バ'),
+        'ヒ' => Some('ビ'),
+        'フ' => Some('ブ'),
+        'ヘ' => Some('ベ'),
+        'ホ' => Some('ボ'),
+        'ウ' => Some('ヴ'),
+        'ワ' => Some('ヷ'),
+        'ヲ' => Some('ヺ'),
         _ => None,
     }
 }
 
 #[inline]
-fn half_of_full_kana(cp: u32) -> Option<char> {
-    if !(0x3000..=0x30FF).contains(&cp) {
-        return None;
+const fn semivoiced_katakana(base: char) -> Option<char> {
+    match base {
+        'ハ' => Some('パ'),
+        'ヒ' => Some('ピ'),
+        'フ' => Some('プ'),
+        'ヘ' => Some('ペ'),
+        'ホ' => Some('ポ'),
+        _ => None,
     }
-    let mapped = FULL_TO_HALF_KANA_LUT[(cp - 0x3000) as usize];
-    (mapped != 0)
-        .then(|| char::from_u32(u32::from(mapped)))
-        .flatten()
 }
 
-/// `ASC`: converts full-width ASCII, symbols, ideographic spaces, and katakana to half-width.
+/// Converts fullwidth ASCII, symbols, spaces, and Katakana to halfwidth (`ASC`).
 pub(crate) fn to_half_width(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        let cp = c as u32;
-        match cp {
-            0x3000 => out.push(' '),
-            0xFF01..=0xFF5E => out.push(char::from_u32(cp - ASCII_TO_FULL_SHIFT).unwrap_or(c)),
-            0xFFE0..=0xFFE6 => out.push(FULL_SYMBOLS[(cp - 0xFFE0) as usize]),
+    for ch in s.chars() {
+        match ch {
+            '\u{3000}' => out.push(' '),
+            '\u{FF01}'..='\u{FF5E}' => {
+                if let Some(ascii) = char::from_u32((ch as u32) - 0xFEE0) {
+                    out.push(ascii);
+                }
+            }
+            '\u{FFE0}' => out.push('¢'),
+            '\u{FFE1}' => out.push('£'),
+            '\u{FFE2}' => out.push('¬'),
+            '\u{FFE3}' => out.push('¯'),
+            '\u{FFE4}' => out.push('¦'),
+            '\u{FFE5}' => out.push('¥'),
+            '\u{FFE6}' => out.push('₩'),
+            '。' => out.push('｡'),
+            '「' => out.push('｢'),
+            '」' => out.push('｣'),
+            '、' => out.push('､'),
+            '・' => out.push('･'),
+            'ー' => out.push('ｰ'),
+            '゛' => out.push('ﾞ'),
+            '゜' => out.push('ﾟ'),
+            'ヴ' => out.push_str("ｳﾞ"),
+            'ヷ' => out.push_str("ﾜﾞ"),
+            'ヺ' => out.push_str("ｦﾞ"),
             _ => {
-                if let Some((base, mark)) = voiced_base(cp) {
-                    out.extend(half_of_full_kana(base));
-                    out.extend(char::from_u32(mark));
+                if let Some(hw) = full_katakana_to_half(ch) {
+                    out.push_str(hw);
                 } else {
-                    out.push(half_of_full_kana(cp).unwrap_or(c));
+                    out.push(ch);
                 }
             }
         }
@@ -170,41 +165,146 @@ pub(crate) fn to_half_width(s: &str) -> String {
     out
 }
 
-fn compose_kana(base: u32, mark: u32) -> Option<char> {
-    let full = HALF_KANA_FULL[(base - HALF_KANA_FIRST) as usize] as u32;
-    let composed = match (mark, base) {
-        (HALF_VOICED_MARK, 0xFF73) => 0x30F4,
-        (HALF_VOICED_MARK, 0xFF76..=0xFF84 | 0xFF8A..=0xFF8E) => full + 1,
-        (HALF_SEMI_VOICED_MARK, 0xFF8A..=0xFF8E) => full + 2,
-        _ => return None,
-    };
-    char::from_u32(composed)
+#[inline]
+const fn full_katakana_to_half(ch: char) -> Option<&'static str> {
+    match ch {
+        'ヲ' => Some("ｦ"),
+        'ァ' => Some("ｧ"),
+        'ィ' => Some("ｨ"),
+        'ゥ' => Some("ｩ"),
+        'ェ' => Some("ｪ"),
+        'ォ' => Some("ｫ"),
+        'ャ' => Some("ｬ"),
+        'ュ' => Some("ｭ"),
+        'ョ' => Some("ｮ"),
+        'ッ' => Some("ｯ"),
+        'ア' => Some("ｱ"),
+        'イ' => Some("ｲ"),
+        'ウ' => Some("ｳ"),
+        'エ' => Some("ｴ"),
+        'オ' => Some("ｵ"),
+        'カ' => Some("ｶ"),
+        'ガ' => Some("ｶﾞ"),
+        'キ' => Some("ｷ"),
+        'ギ' => Some("ｷﾞ"),
+        'ク' => Some("ｸ"),
+        'グ' => Some("ｸﾞ"),
+        'ケ' => Some("ｹ"),
+        'ゲ' => Some("ｹﾞ"),
+        'コ' => Some("ｺ"),
+        'ゴ' => Some("ｺﾞ"),
+        'サ' => Some("ｻ"),
+        'ザ' => Some("ｻﾞ"),
+        'シ' => Some("ｼ"),
+        'ジ' => Some("ｼﾞ"),
+        'ス' => Some("ｽ"),
+        'ズ' => Some("ｽﾞ"),
+        'セ' => Some("ｾ"),
+        'ゼ' => Some("ｾﾞ"),
+        'ソ' => Some("ｿ"),
+        'ゾ' => Some("ｿﾞ"),
+        'タ' => Some("ﾀ"),
+        'ダ' => Some("ﾀﾞ"),
+        'チ' => Some("ﾁ"),
+        'ヂ' => Some("ﾁﾞ"),
+        'ツ' => Some("ﾂ"),
+        'ヅ' => Some("ﾂﾞ"),
+        'テ' => Some("ﾃ"),
+        'デ' => Some("ﾃﾞ"),
+        'ト' => Some("ﾄ"),
+        'ド' => Some("ﾄﾞ"),
+        'ナ' => Some("ﾅ"),
+        'ニ' => Some("ﾆ"),
+        'ヌ' => Some("ﾇ"),
+        'ネ' => Some("ﾈ"),
+        'ノ' => Some("ﾉ"),
+        'ハ' => Some("ﾊ"),
+        'バ' => Some("ﾊﾞ"),
+        'パ' => Some("ﾊﾟ"),
+        'ヒ' => Some("ﾋ"),
+        'ビ' => Some("ﾋﾞ"),
+        'ピ' => Some("ﾋﾟ"),
+        'フ' => Some("ﾌ"),
+        'ブ' => Some("ﾌﾞ"),
+        'プ' => Some("ﾌﾟ"),
+        'ヘ' => Some("ﾍ"),
+        'ベ' => Some("ﾍﾞ"),
+        'ペ' => Some("ﾍﾟ"),
+        'ホ' => Some("ﾎ"),
+        'ボ' => Some("ﾎﾞ"),
+        'ポ' => Some("ﾎﾟ"),
+        'マ' => Some("ﾏ"),
+        'ミ' => Some("ﾐ"),
+        'ム' => Some("ﾑ"),
+        'メ' => Some("ﾒ"),
+        'モ' => Some("ﾓ"),
+        'ヤ' => Some("ﾔ"),
+        'ユ' => Some("ﾕ"),
+        'ヨ' => Some("ﾖ"),
+        'ラ' => Some("ﾗ"),
+        'リ' => Some("ﾘ"),
+        'ル' => Some("ﾙ"),
+        'レ' => Some("ﾚ"),
+        'ロ' => Some("ﾛ"),
+        'ワ' => Some("ﾜ"),
+        'ン' => Some("ﾝ"),
+        _ => None,
+    }
 }
 
-/// `DBCS` / `JIS`: converts half-width ASCII, symbols, spaces, and katakana to full-width forms.
+/// Converts halfwidth ASCII, symbols, spaces, and JIS X 0201 Katakana (combining dakuten /
+/// handakuten) to fullwidth (`DBCS`, `JIS`).
 pub(crate) fn to_full_width(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 3);
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        let cp = c as u32;
-        match cp {
-            0x20 => out.push('\u{3000}'),
-            0x21..=0x7E => out.extend(char::from_u32(cp + ASCII_TO_FULL_SHIFT)),
-            0xA2 | 0xA3 | 0xAC | 0xAF | 0xA6 | 0xA5 | 0x20A9 => {
-                let at = FULL_SYMBOLS.iter().position(|&h| h == c).unwrap_or(0) as u32;
-                out.extend(char::from_u32(0xFFE0 + at));
-            }
-            HALF_KANA_FIRST..=HALF_SEMI_VOICED_MARK => {
-                let composed = chars.peek().and_then(|&next| compose_kana(cp, next as u32));
-                if let Some(full) = composed {
-                    chars.next();
-                    out.push(full);
-                } else {
-                    out.push(HALF_KANA_FULL[(cp - HALF_KANA_FIRST) as usize]);
+    let mut out = String::with_capacity(s.len().saturating_mul(2));
+    let mut iter = s.chars().peekable();
+    while let Some(ch) = iter.next() {
+        match ch {
+            ' ' => out.push('\u{3000}'),
+            '!'..='~' => {
+                if let Some(fw) = char::from_u32((ch as u32) + 0xFEE0) {
+                    out.push(fw);
                 }
             }
-            _ => out.push(c),
+            '¢' => out.push('\u{FFE0}'),
+            '£' => out.push('\u{FFE1}'),
+            '¬' => out.push('\u{FFE2}'),
+            '¯' => out.push('\u{FFE3}'),
+            '¦' => out.push('\u{FFE4}'),
+            '¥' => out.push('\u{FFE5}'),
+            '₩' => out.push('\u{FFE6}'),
+            '\u{FF61}'..='\u{FF9F}' => {
+                let mapped = HALF_KANA_TO_FULL[(ch as u32 - 0xFF61) as usize];
+                let combined = match iter.peek().copied() {
+                    Some('ﾞ') => voiced_katakana(mapped),
+                    Some('ﾟ') => semivoiced_katakana(mapped),
+                    _ => None,
+                };
+                if let Some(composed) = combined {
+                    iter.next();
+                    out.push(composed);
+                } else {
+                    out.push(mapped);
+                }
+            }
+            _ => out.push(ch),
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dbcs_widths_slice_and_kana_roundtrip() {
+        assert_eq!(text_bytes("A가B"), 4);
+        assert_eq!(text_bytes("ｶﾞ"), 2);
+        assert_eq!(slice_bytes("A가B", 0, 3), "A가");
+        assert_eq!(slice_bytes("A가B", 1, 3), "가");
+        assert_eq!(slice_bytes("A가B", 0, 2), "A");
+        assert_eq!(to_full_width("ｶﾞﾊﾟ 12₩"), "ガパ\u{3000}１２￦");
+        assert_eq!(to_half_width("ガパ\u{3000}１２￦"), "ｶﾞﾊﾟ 12₩");
+        assert_eq!(to_half_width("ＡＢＣ"), "ABC");
+    }
 }

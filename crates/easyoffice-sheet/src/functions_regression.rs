@@ -220,9 +220,13 @@ pub(crate) fn fit(
     new_xs: &[Vec<f64>],
     constb: bool,
     exponential: bool,
+    need_inverse: bool,
 ) -> Fallible<Fit> {
     let one_row = ys.len() == 1 && ys[0].len() > 1;
     let mut y: Vec<Vec<f64>> = ys.to_vec();
+    if y.iter().flatten().any(|&v| !v.is_finite()) || xs.iter().flatten().any(|&v| !v.is_finite()) {
+        return Err(E::Num);
+    }
     if exponential {
         if y.iter().flatten().any(|&v| v <= 0.0 || v.is_nan()) {
             return Err(E::Num);
@@ -246,17 +250,24 @@ pub(crate) fn fit(
     if k == 0 || k > MAX_PREDICTORS || n.saturating_mul(k).saturating_mul(k) > MAX_FIT_OPS {
         return Err(E::Value);
     }
-    let xm = to_matrix(&x);
-    let xtx = multiply(&xm.transposed(), &xm);
-    let inverse = inverse_with(&xtx, true, MIN_PIVOT)
-        .or_else(|| pseudo_inverse_symmetric(&xtx))
-        .ok_or(E::Na)?;
     let y_column: Vec<f64> = y.iter().map(|row| row[0]).collect();
-    let mut solved = match solve_least_squares(&x, &y_column) {
+    let qr_solved = solve_least_squares(&x, &y_column);
+    let inverse = if need_inverse || qr_solved.is_none() {
+        let xm = to_matrix(&x);
+        let xtx = multiply(&xm.transposed(), &xm);
+        let inv = inverse_with(&xtx, true, MIN_PIVOT)
+            .or_else(|| pseudo_inverse_symmetric(&xtx))
+            .ok_or(E::Na)?;
+        Some((xm, inv))
+    } else {
+        None
+    };
+    let mut solved = match qr_solved {
         Some(coefficients) => coefficients,
         None => {
+            let (xm, inv) = inverse.as_ref().ok_or(E::Na)?;
             let xty = multiply(&xm.transposed(), &to_matrix(&y));
-            multiply(&inverse, &xty).data
+            multiply(inv, &xty).data
         }
     };
     if !constb {
@@ -275,7 +286,9 @@ pub(crate) fn fit(
         y: y_column,
         x,
         new_x,
-        xtx_inverse: from_matrix(&inverse),
+        xtx_inverse: inverse
+            .map(|(_, inv)| from_matrix(&inv))
+            .unwrap_or_default(),
     })
 }
 
@@ -332,7 +345,7 @@ pub(crate) fn estimate_multiple(
     stats: bool,
     exponential: bool,
 ) -> Fallible<Matrix> {
-    let f = fit(ys, xs, xs, constb, exponential)?;
+    let f = fit(ys, xs, xs, constb, exponential, stats)?;
     let cl = f.coefficients.len();
     if !stats {
         return Ok(to_matrix(&[f.coefficients]));

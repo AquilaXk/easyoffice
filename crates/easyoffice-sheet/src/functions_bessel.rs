@@ -38,11 +38,13 @@ fn bessel_iter(x: f64, n: i64, f0: f64, f1: f64, sign: f64) -> f64 {
     next
 }
 
-/// Evaluates `J_0..J_max` using Miller backward recurrence normalized by `J_0 + 2 * sum_{k>=1} J_{2k} = 1`
-/// (NIST DLMF §10.12.2), avoiding all cancellation on `0 < x <= 20`.
-fn j_table_miller(x: f64, max_order: usize) -> Vec<f64> {
+/// Evaluates `J_0..J_max_order` using Miller backward recurrence normalized by
+/// `J_0 + 2 * sum_{k>=1} J_{2k} = 1` (NIST DLMF §10.12.2) inside a stack buffer, avoiding any heap
+/// allocation or cancellation on `1 < x <= 16`.
+fn j_table_miller<const N: usize>(x: f64, max_order: usize) -> [f64; N] {
+    debug_assert!(max_order < N);
     let m = (max_order + 44 + (2.0 * x).ceil() as usize) & !1;
-    let mut vals = vec![0.0; max_order + 1];
+    let mut vals = [0.0f64; N];
     let tox = 2.0 / x;
     let mut bj = 1.0f64;
     let mut bjp = 0.0f64;
@@ -57,7 +59,7 @@ fn j_table_miller(x: f64, max_order: usize) -> Vec<f64> {
             bj *= 1e-10;
             bjp *= 1e-10;
             sum *= 1e-10;
-            for v in &mut vals {
+            for v in &mut vals[..=max_order] {
                 *v *= 1e-10;
             }
         }
@@ -71,10 +73,48 @@ fn j_table_miller(x: f64, max_order: usize) -> Vec<f64> {
     }
     vals[0] = bj;
     let inv = 1.0 / (2.0 * sum - bj);
-    for v in &mut vals {
+    for v in &mut vals[..=max_order] {
         *v *= inv;
     }
     vals
+}
+
+/// Evaluates `J_n(x)` (`sign = -1`) or `I_n(x)` (`sign = +1`) for `0 < x <= 1.5 * sqrt(n + 1)`
+/// via the NIST DLMF §10.2.2 / §10.25.2 ascending power series with log-gamma prefactor scaling
+/// so small-`x` / high-order calls do not spuriously underflow during recurrence normalization.
+fn bessel_small_x_series(x: f64, n: i64, modified: bool) -> f64 {
+    let half_x = 0.5 * x;
+    let nf = n as f64;
+    let log_pre = nf * half_x.ln() - crate::special::ln_gamma(nf + 1.0);
+    if log_pre < -746.0 {
+        return 0.0;
+    }
+    let z = if modified {
+        half_x * half_x
+    } else {
+        -(half_x * half_x)
+    };
+    let mut sum = 1.0f64;
+    let mut term = 1.0f64;
+    for k in 1..=64 {
+        let kf = k as f64;
+        term *= z / (kf * (nf + kf));
+        sum += term;
+        if term.abs() <= sum.abs() * 1e-17 {
+            break;
+        }
+    }
+    if log_pre < -708.0 {
+        (log_pre + sum.ln()).exp()
+    } else if n <= 170 {
+        let mut pre = 1.0f64;
+        for k in 1..=n {
+            pre *= half_x / (k as f64);
+        }
+        pre * sum
+    } else {
+        log_pre.exp() * sum
+    }
 }
 
 /// Hankel asymptotic expansion (`DLMF §10.17.3`) returning `(J_0, J_1, Y_0, Y_1)` for `x > 16`.
@@ -128,7 +168,7 @@ fn j0(x: f64) -> f64 {
         return sum;
     }
     if ax <= 16.0 {
-        return j_table_miller(ax, 1)[0];
+        return j_table_miller::<2>(ax, 1)[0];
     }
     hankel_jy_pair(ax, 0).0
 }
@@ -149,7 +189,7 @@ fn j1(x: f64) -> f64 {
         }
         0.5 * ax * sum
     } else if ax <= 16.0 {
-        j_table_miller(ax, 1)[1]
+        j_table_miller::<2>(ax, 1)[1]
     } else {
         hankel_jy_pair(ax, 1).0
     };
@@ -180,9 +220,14 @@ pub(crate) fn bessel_j(x: f64, n: i64) -> f64 {
     if x > n as f64 {
         return bessel_iter(x, n, j0(x), j1(x), -1.0);
     }
-    // Miller downward recurrence (`J_0 + 2 sum J_{2m} = 1`) for `0 < x <= n`.
+    if x <= 1.5 * ((n + 1) as f64).sqrt() {
+        return bessel_small_x_series(x, n, false);
+    }
+    // Miller downward recurrence (`J_0 + 2 sum J_{2m} = 1`) for `1.5 * sqrt(n + 1) < x <= n`,
+    // tracking power-of-10 rescalings after `j == n` in `delta_exp10` so `ret` never underflows.
     let m = 2 * ((n + ((40.0 * n as f64).sqrt().ceil() as i64).max(32)) / 2);
     let (mut jsum, mut bjp, mut sum, mut bj, mut ret) = (false, 0.0, 0.0, 1.0, 0.0);
+    let mut delta_exp10 = 0i32;
     let tox = 2.0 / x;
     for j in (1..=m).rev() {
         let bjm = j as f64 * tox * bj - bjp;
@@ -191,8 +236,10 @@ pub(crate) fn bessel_j(x: f64, n: i64) -> f64 {
         if bj.abs() > 1e10 {
             bj *= 1e-10;
             bjp *= 1e-10;
-            ret *= 1e-10;
             sum *= 1e-10;
+            if j < n {
+                delta_exp10 += 10;
+            }
         }
         if jsum {
             sum += bj;
@@ -201,12 +248,22 @@ pub(crate) fn bessel_j(x: f64, n: i64) -> f64 {
         if j == n {
             ret = bjp;
         }
-        if j < n && ret == 0.0 {
-            return f64::NAN;
-        }
     }
     sum = 2.0 * sum - bj;
-    ret / sum
+    if delta_exp10 == 0 {
+        ret / sum
+    } else if ret == 0.0 || sum == 0.0 {
+        0.0
+    } else {
+        let log_mag =
+            (ret.abs() / sum.abs()).ln() - f64::from(delta_exp10) * core::f64::consts::LN_10;
+        let mag = if log_mag < -746.0 { 0.0 } else { log_mag.exp() };
+        if (ret < 0.0) ^ (sum < 0.0) {
+            -mag
+        } else {
+            mag
+        }
+    }
 }
 
 fn y0(x: f64) -> f64 {
@@ -231,7 +288,7 @@ fn y0(x: f64) -> f64 {
     if x <= 16.0 {
         // NIST DLMF §10.8.2 Neumann expansion over even orders `J_{2m}(x)`.
         let max_k = 50usize;
-        let j = j_table_miller(x, max_k);
+        let j = j_table_miller::<51>(x, max_k);
         let mut even_sum = 0.0;
         let mut sign = 1.0f64;
         for m in 1..=(max_k / 2) {
@@ -269,7 +326,7 @@ fn y1(x: f64) -> f64 {
     if x <= 16.0 {
         // Exact term-by-term derivative `-Y_0'(x)` of NIST DLMF §10.8.2.
         let max_k = 51usize;
-        let j = j_table_miller(x, max_k);
+        let j = j_table_miller::<52>(x, max_k);
         let mut odd_sum = -j[1];
         let mut sign = 1.0f64; // for k >= 1: -(-1)^k * (2k+1) / (k*(k+1))
         for k in 1..=(max_k - 1) / 2 {
@@ -307,8 +364,8 @@ pub(crate) fn bessel_y(x: f64, n: i64) -> f64 {
     bessel_wrapped(x, n, (y0, y1), true, -1.0)
 }
 
-/// NIST DLMF §10.40.1 asymptotic expansion for modified `I_nu(x)` (`x > 20`).
-fn hankel_i(x: f64, order: usize) -> f64 {
+/// NIST DLMF §10.40.1 asymptotic sum factor for modified `I_nu(x)` (`x > 20`).
+fn hankel_i_sum(x: f64, order: usize) -> f64 {
     let nu2 = 4.0 * (order * order) as f64;
     let inv_8x = 1.0 / (8.0 * x);
     let mut a = 1.0f64;
@@ -327,7 +384,19 @@ fn hankel_i(x: f64, order: usize) -> f64 {
             break;
         }
     }
-    (x.exp() / (2.0 * PI * x).sqrt()) * sum
+    sum
+}
+
+fn hankel_i(x: f64, order: usize) -> f64 {
+    (x.exp() / (2.0 * PI * x).sqrt()) * hankel_i_sum(x, order)
+}
+
+fn ln_i0(x: f64) -> f64 {
+    if x <= 700.0 {
+        i0(x).ln()
+    } else {
+        x - 0.5 * (2.0 * PI * x).ln() + hankel_i_sum(x, 0).ln()
+    }
 }
 
 fn i0(x: f64) -> f64 {
@@ -385,30 +454,46 @@ pub(crate) fn bessel_i(x: f64, n: i64) -> f64 {
         _ => {}
     }
     let ax = x.abs();
-    let m = 2 * ((n + ((40.0 * n as f64).sqrt().ceil() as i64).max(32)) / 2);
-    let (mut bip, mut bi, mut ret) = (0.0, 1.0, 0.0);
-    let tox = 2.0 / ax;
-    for j in (1..=m).rev() {
-        let bim = bip + j as f64 * tox * bi;
-        bip = bi;
-        bi = bim;
-        if bi.abs() > 1e10 {
-            ret *= 1e-10;
-            bi *= 1e-10;
-            bip *= 1e-10;
-        }
-        if j == n {
-            ret = bip;
-        }
-        if j < n && ret == 0.0 {
-            return f64::NAN;
-        }
-    }
-    ret *= i0(ax) / bi;
-    if x < 0.0 && n % 2 != 0 {
-        -ret
+    let mag = if ax <= 1.5 * ((n + 1) as f64).sqrt() {
+        bessel_small_x_series(ax, n, true)
     } else {
-        ret
+        let m = 2 * ((n + ((40.0 * n as f64).sqrt().ceil() as i64).max(32)) / 2);
+        let (mut bip, mut bi, mut ret) = (0.0, 1.0, 0.0);
+        let mut delta_exp10 = 0i32;
+        let tox = 2.0 / ax;
+        for j in (1..=m).rev() {
+            let bim = bip + j as f64 * tox * bi;
+            bip = bi;
+            bi = bim;
+            if bi.abs() > 1e10 {
+                bi *= 1e-10;
+                bip *= 1e-10;
+                if j < n {
+                    delta_exp10 += 10;
+                }
+            }
+            if j == n {
+                ret = bip;
+            }
+        }
+        if ret <= 0.0 || !bi.is_finite() {
+            0.0
+        } else if delta_exp10 == 0 && ax <= 700.0 {
+            ret * (i0(ax) / bi)
+        } else {
+            let log_val =
+                (ret / bi).ln() - f64::from(delta_exp10) * core::f64::consts::LN_10 + ln_i0(ax);
+            if log_val < -746.0 {
+                0.0
+            } else {
+                log_val.exp()
+            }
+        }
+    };
+    if x < 0.0 && n % 2 != 0 {
+        -mag
+    } else {
+        mag
     }
 }
 
@@ -578,5 +663,32 @@ mod tests {
                 assert!(dk <= 3e-6 * bessel_k(xl, n).abs().max(1.0));
             }
         }
+    }
+
+    #[test]
+    fn small_x_high_order_and_large_x_modified_bessel_remain_accurate() {
+        // I_50(0.01) ~ (0.005)^50 / 50! * (1 + 0.005^2 / 51) = 2.920287148432e-180.
+        let prefix = 0.005_f64.powi(50) / (1..=50).fold(1.0_f64, |acc, k| acc * f64::from(k));
+        let z = 0.005_f64 * 0.005_f64;
+        let term1 = z / 51.0;
+        let term2 = z * z / (2.0 * 51.0 * 52.0);
+        let i_small = bessel_i(0.01, 50);
+        assert!(
+            i_small.is_finite()
+                && (i_small - prefix * (1.0 + term1 + term2)).abs() <= 1e-14 * i_small,
+            "i_small={i_small:e}, prefix={prefix:e}"
+        );
+        let j_small = bessel_j(0.01, 50);
+        assert!(
+            j_small.is_finite()
+                && (j_small - prefix * (1.0 - term1 + term2)).abs() <= 1e-14 * j_small,
+            "j_small={j_small:e}, prefix={prefix:e}"
+        );
+        // Underflow below IEEE f64 subnormals yields exact 0.0 rather than #NUM!.
+        assert_eq!(bessel_i(1e-20, 50), 0.0);
+        assert_eq!(bessel_j(1e-20, 50), 0.0);
+        // Very large x where I_0(x) overflows f64 (>709) still evaluates finite high-order I_n(x).
+        let i_large_high = bessel_i(750.0, 1500);
+        assert!(i_large_high.is_finite() && i_large_high > 0.0);
     }
 }

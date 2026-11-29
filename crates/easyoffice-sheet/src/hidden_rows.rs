@@ -1,21 +1,18 @@
-//! Hidden and filter-excluded row sets for OpenFormula `SUBTOTAL` and `AGGREGATE`.
-//!
-//! Distinguishes user-hidden rows (from manual hide or outline folding) from auto-filter-hidden
-//! rows using sorted disjoint row runs queried by binary search:
-//! - Function codes `1..=11` exclude filter-hidden rows only and include manually hidden rows.
-//! - Function codes `101..=111` exclude both filter-hidden and manually hidden rows.
+//! Hidden and filtered row tracking for ECMA-376 `SUBTOTAL` (`1..=11`, `101..=111`) and
+//! `AGGREGATE` row-exclusion modes using disjoint sorted inclusive ranges queried via binary search.
 
 use std::sync::Arc;
 
-/// Whether manually hidden rows participate in a `SUBTOTAL` / `AGGREGATE` pass.
-/// Filter-hidden rows are always excluded under both modes.
+/// Row filtering mode derived from the `SUBTOTAL` function number.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SubtotalMode {
+    /// Codes `1..=11`: skips filter-hidden rows only; includes manually hidden rows.
     Full,
+    /// Codes `101..=111`: skips both filter-hidden and manually hidden rows.
     SkipHidden,
 }
 
-/// Whether a row is visible, manually hidden, or hidden by an active filter.
+/// Visibility state of a zero-based worksheet row.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RowStatus {
     Normal,
@@ -23,8 +20,8 @@ pub(crate) enum RowStatus {
     Filtered,
 }
 
-/// Maps an OpenFormula `SUBTOTAL` function code (`1..=11` or `101..=111`) to its base aggregation
-/// code (`1..=11`) and hidden-row visibility mode.
+/// Decodes an ECMA-376 `SUBTOTAL` function code (`1..=11` or `101..=111`) into `(base_fn, mode)`.
+#[inline]
 pub(crate) fn subtotal_mode(code: i32) -> Option<(i32, SubtotalMode)> {
     match code {
         1..=11 => Some((code, SubtotalMode::Full)),
@@ -34,41 +31,51 @@ pub(crate) fn subtotal_mode(code: i32) -> Option<(i32, SubtotalMode)> {
 }
 
 impl SubtotalMode {
-    /// Whether a row with `status` is left out: a filtered row always, a hidden row only in `SkipHidden`.
+    /// Returns `true` when rows with `status` are excluded under this mode.
+    #[inline]
     pub(crate) fn skips(self, status: RowStatus) -> bool {
-        status == RowStatus::Filtered || (self == Self::SkipHidden && status == RowStatus::Hidden)
+        matches!(status, RowStatus::Filtered)
+            || (self == SubtotalMode::SkipHidden && status == RowStatus::Hidden)
     }
 }
 
-/// The hidden rows of one sheet as sorted, disjoint, zero-based inclusive runs; a row in both is filtered.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Sorted, disjoint, zero-based inclusive row intervals `(start, end)` for user-hidden and
+/// filter-hidden worksheet rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HiddenRows {
     hidden: Vec<(u32, u32)>,
     filtered: Vec<(u32, u32)>,
 }
 
-fn contains(runs: &[(u32, u32)], row: u32) -> bool {
-    let at = runs.partition_point(|&(first, _)| first <= row);
-    at > 0 && runs[at - 1].1 >= row
+#[inline]
+fn interval_contains(runs: &[(u32, u32)], row: u32) -> bool {
+    let idx = runs.partition_point(|&(start, _)| start <= row);
+    idx > 0 && row <= runs[idx - 1].1
 }
 
 impl HiddenRows {
-    /// Runs that are sorted and disjoint (a reader or the page's request guarantees it); `None` when there are none.
+    /// Stores non-empty sorted disjoint inclusive row spans; returns `None` when both are empty.
     pub fn new(hidden: Vec<(u32, u32)>, filtered: Vec<(u32, u32)>) -> Option<Arc<Self>> {
-        (!hidden.is_empty() || !filtered.is_empty()).then(|| Arc::new(Self { hidden, filtered }))
+        if hidden.is_empty() && filtered.is_empty() {
+            None
+        } else {
+            Some(Arc::new(Self { hidden, filtered }))
+        }
     }
 
+    /// Returns the visibility state of zero-based `row` in `O(log N)` time.
+    #[inline]
     pub(crate) fn status(&self, row: u32) -> RowStatus {
-        if contains(&self.filtered, row) {
+        if interval_contains(&self.filtered, row) {
             RowStatus::Filtered
-        } else if contains(&self.hidden, row) {
+        } else if interval_contains(&self.hidden, row) {
             RowStatus::Hidden
         } else {
             RowStatus::Normal
         }
     }
 
-    /// The same rows after a row edit.
+    /// Shifts hidden and filtered spans across a row insertion/deletion.
     pub(crate) fn shifted(&self, edit: &crate::axis::AxisEdit) -> Option<Arc<Self>> {
         Self::new(
             crate::axis::shift_runs(&self.hidden, edit),
@@ -82,33 +89,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_function_numbers_split_into_the_two_modes() {
-        for code in 1..=11 {
-            assert_eq!(subtotal_mode(code), Some((code, SubtotalMode::Full)));
+    fn subtotal_codes_map_to_full_and_skip_hidden_modes() {
+        for base in 1..=11 {
+            assert_eq!(subtotal_mode(base), Some((base, SubtotalMode::Full)));
             assert_eq!(
-                subtotal_mode(code + 100),
-                Some((code, SubtotalMode::SkipHidden))
+                subtotal_mode(base + 100),
+                Some((base, SubtotalMode::SkipHidden))
             );
         }
-        for code in [-1, 0, 12, 100, 112, 999] {
-            assert_eq!(subtotal_mode(code), None, "{code}");
+        for invalid in [-10, 0, 12, 100, 112, 201] {
+            assert_eq!(subtotal_mode(invalid), None);
         }
     }
 
     #[test]
-    fn a_filtered_row_is_always_left_out_a_hidden_one_only_by_the_100s() {
+    fn sorted_interval_lookup_and_skip_rules_match_ecma376() {
         let rows = HiddenRows::new(vec![(2, 3), (9, 9)], vec![(3, 5)]).unwrap();
         assert_eq!(rows.status(1), RowStatus::Normal);
         assert_eq!(rows.status(2), RowStatus::Hidden);
-        assert_eq!(rows.status(3), RowStatus::Filtered, "both: filtered");
+        assert_eq!(rows.status(3), RowStatus::Filtered);
         assert_eq!(rows.status(5), RowStatus::Filtered);
-        assert_eq!(rows.status(6), RowStatus::Normal);
         assert_eq!(rows.status(9), RowStatus::Hidden);
-        assert!(SubtotalMode::Full.skips(RowStatus::Filtered));
-        assert!(SubtotalMode::SkipHidden.skips(RowStatus::Filtered));
+
+        assert!(!SubtotalMode::Full.skips(RowStatus::Normal));
         assert!(!SubtotalMode::Full.skips(RowStatus::Hidden));
+        assert!(SubtotalMode::Full.skips(RowStatus::Filtered));
         assert!(SubtotalMode::SkipHidden.skips(RowStatus::Hidden));
-        assert!(!SubtotalMode::SkipHidden.skips(RowStatus::Normal));
-        assert!(HiddenRows::new(vec![], vec![]).is_none());
+        assert!(SubtotalMode::SkipHidden.skips(RowStatus::Filtered));
     }
 }

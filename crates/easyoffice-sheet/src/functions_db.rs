@@ -1,11 +1,8 @@
-//! Database evaluators per OASIS OpenFormula 1.3 §6.9 (`DAVERAGE`, `DCOUNT`, `DCOUNTA`, `DGET`,
-//! `DMAX`, `DMIN`, `DPRODUCT`, `DSTDEV`, `DSTDEVP`, `DSUM`, `DVAR`, `DVARP`).
+//! OpenFormula 1.3 §6.9 relational database functions: `DAVERAGE`, `DCOUNT`, `DCOUNTA`, `DGET`,
+//! `DMAX`, `DMIN`, `DPRODUCT`, `DSTDEV`, `DSTDEVP`, `DSUM`, `DVAR`, and `DVARP`.
 //!
-//! Compiles the criteria block once into [`CompiledCriteria`] (AND across criteria columns on a row,
-//! OR across rows; empty criteria cells ignored; computed non-header criteria handled consistently),
-//! streams only the matched criteria/field columns per record, accumulates sample/population
-//! variance in a single Welford pass, and bounds both criteria cells ([`MAX_CRITERIA_CELLS`])
-//! and record walks via [`EvalContext`] step budgets.
+//! Compiles the criteria table once via [`CompiledCriteria`], resolves only referenced columns
+//! during record streaming, and maintains online Welford variance/mean in a single pass.
 
 use crate::criteria::CompiledCriteria;
 use crate::range_refs::StreamingRangeSpec;
@@ -15,12 +12,11 @@ use crate::{
 
 type CellResult = Result<EvaluatedCellValue, FormulaError>;
 
-/// Cells of the criteria block (header row included).
+/// Maximum cells accepted in a criteria block (`#VALUE!` fail-closed above).
 const MAX_CRITERIA_CELLS: usize = 4_096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DbOp {
-    Sum,
     Average,
     Count,
     CountA,
@@ -28,233 +24,238 @@ enum DbOp {
     Max,
     Min,
     Product,
-    StdevSample,
-    StdevPopulation,
-    VarSample,
-    VarPopulation,
+    Stdev,
+    StdevP,
+    Sum,
+    Var,
+    VarP,
 }
 
-fn db_op(name: &str) -> Option<DbOp> {
-    Some(match name {
-        "DSUM" => DbOp::Sum,
-        "DAVERAGE" => DbOp::Average,
-        "DCOUNT" => DbOp::Count,
-        "DCOUNTA" => DbOp::CountA,
-        "DGET" => DbOp::Get,
-        "DMAX" => DbOp::Max,
-        "DMIN" => DbOp::Min,
-        "DPRODUCT" => DbOp::Product,
-        "DSTDEV" => DbOp::StdevSample,
-        "DSTDEVP" => DbOp::StdevPopulation,
-        "DVAR" => DbOp::VarSample,
-        "DVARP" => DbOp::VarPopulation,
-        _ => return None,
-    })
-}
-
-/// A rectangular block of the sheet (the database or the criteria range).
-struct Block<'a> {
-    spec: StreamingRangeSpec<'a>,
-    rows: usize,
-    cols: usize,
-}
-
-impl<'a> Block<'a> {
-    fn new(spec: StreamingRangeSpec<'a>) -> Self {
-        Self {
-            rows: spec.3,
-            cols: spec.4,
-            spec,
-        }
+impl DbOp {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "DAVERAGE" => Self::Average,
+            "DCOUNT" => Self::Count,
+            "DCOUNTA" => Self::CountA,
+            "DGET" => Self::Get,
+            "DMAX" => Self::Max,
+            "DMIN" => Self::Min,
+            "DPRODUCT" => Self::Product,
+            "DSTDEV" => Self::Stdev,
+            "DSTDEVP" => Self::StdevP,
+            "DSUM" => Self::Sum,
+            "DVAR" => Self::Var,
+            "DVARP" => Self::VarP,
+            _ => return None,
+        })
     }
+}
 
-    /// Hands the cell `(dr, dc)` to `f` without copying it.
-    fn with_cell<R>(
-        &self,
+/// Rectangular grid backed by either a live worksheet range or an evaluated array value.
+enum TableGrid<'a> {
+    Range(StreamingRangeSpec<'a>),
+    Memory {
+        rows: usize,
+        cols: usize,
+        cells: Vec<EvaluatedCellValue>,
+    },
+}
+
+impl<'a> TableGrid<'a> {
+    fn from_expr(
         engine: &SheetEngine,
-        (dr, dc): (usize, usize),
+        expr: &'a Expr,
         ctx: &mut EvalContext<'_>,
         depth: usize,
-        f: impl FnOnce(&EvaluatedCellValue) -> R,
-    ) -> Result<R, FormulaError> {
-        if ctx.steps > SheetEngine::MAX_EVAL_STEPS {
-            return Err(FormulaError::Value);
+    ) -> Result<Self, FormulaError> {
+        if let Some(spec) = engine.extract_streaming_range_ctx(expr, ctx, depth)? {
+            return Ok(Self::Range(spec));
         }
-        let (ref sheet, min_r, min_c, _, _, transposed) = self.spec;
-        let (r, c) = if transposed {
-            (min_r + dc as u32, min_c + dr as u32)
-        } else {
-            (min_r + dr as u32, min_c + dc as u32)
-        };
-        let coord = PackedCellCoordinate::new(r, c).map_err(|_| FormulaError::Ref)?;
-        Ok(engine.with_sheet_coord_value(sheet.as_deref(), coord, ctx, depth, f))
+        let grid = engine
+            .eval_val(expr, &crate::array::Env::default(), ctx, depth)?
+            .into_grid()?;
+        Ok(Self::Memory {
+            rows: grid.rows,
+            cols: grid.cols,
+            cells: grid.data.clone(),
+        })
+    }
+
+    fn dims(&self) -> (usize, usize) {
+        match self {
+            Self::Range(spec) => (spec.3, spec.4),
+            Self::Memory { rows, cols, .. } => (*rows, *cols),
+        }
     }
 
     fn cell(
         &self,
         engine: &SheetEngine,
-        at: (usize, usize),
+        r: usize,
+        c: usize,
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> CellResult {
-        self.with_cell(engine, at, ctx, depth, EvaluatedCellValue::clone)
+        match self {
+            Self::Range(spec) => engine.eval_streaming_cell_allow_error(spec, r, c, ctx, depth),
+            Self::Memory { cols, cells, .. } => Ok(cells[r * cols + c].clone()),
+        }
     }
 }
 
-/// One criterion cell: the matcher, and whether the criterion is ignored when its header names no
-/// database field.
-struct Term {
-    crit: CompiledCriteria,
-    /// Text and zero criteria reject every record when the header is unknown; other numbers pass.
-    rejects_unknown_header: bool,
-}
-
-/// Normalizes a criteria cell: blank cells are skipped, logical values count as 1 and 0, numeric
-/// text as numbers.
-fn term_of(v: EvaluatedCellValue) -> Option<Term> {
-    let v = match v {
-        EvaluatedCellValue::Empty => return None,
-        EvaluatedCellValue::Boolean(b) => EvaluatedCellValue::Number(f64::from(u8::from(b))),
-        EvaluatedCellValue::Text(s) => match crate::coercion::parse_strict_number(&s) {
-            Some(n) => EvaluatedCellValue::Number(n),
-            None => EvaluatedCellValue::Text(s),
-        },
-        other => other,
-    };
-    let rejects_unknown_header = match v {
-        EvaluatedCellValue::Number(n) => n == 0.0,
-        _ => true,
-    };
-    Some(Term {
-        crit: CompiledCriteria::compile(&v),
-        rejects_unknown_header,
-    })
-}
-
-/// Lower-cased header text of every database column (`None` for blank headers).
-fn header_names(headers: Vec<EvaluatedCellValue>) -> Vec<Option<String>> {
-    headers
-        .into_iter()
-        .map(|h| match h {
-            EvaluatedCellValue::Empty => None,
-            other => Some(other.to_display_string().to_lowercase()),
-        })
-        .collect()
-}
-
-fn header_index(names: &[Option<String>], wanted: &str) -> Option<usize> {
-    let wanted = wanted.to_lowercase();
-    names
-        .iter()
-        .position(|n| n.as_deref() == Some(wanted.as_str()))
-}
-
-/// The criteria rows as alternatives of `(database column, term)` conjunctions.
-struct Criteria {
-    /// Some criteria row has no active term, so every record matches.
-    match_all: bool,
-    rows: Vec<Vec<(usize, Term)>>,
-}
-
-impl Criteria {
-    fn matches(
-        &self,
-        engine: &SheetEngine,
-        db: &Block<'_>,
-        record: usize,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<bool, FormulaError> {
-        if self.match_all {
-            return Ok(true);
-        }
-        'rows: for row in &self.rows {
-            for (col, term) in row {
-                let hit = db.with_cell(engine, (record, *col), ctx, depth, |v| {
-                    !matches!(v, EvaluatedCellValue::Empty) && term.crit.matches(v)
-                })?;
-                if !hit {
-                    continue 'rows;
-                }
-            }
-            return Ok(true);
-        }
-        Ok(false)
-    }
-}
-
-/// Running totals of the field values of the matching records.
-#[derive(Default)]
-struct Totals {
+/// Single-pass online database aggregator using Welford variance accumulation.
+struct DbStats {
+    op: DbOp,
+    num_count: usize,
+    non_empty_count: usize,
+    mean: f64,
+    m2: f64,
     sum: f64,
     product: f64,
     min: f64,
     max: f64,
-    numbers: usize,
-    non_blank: usize,
-    mean: f64,
-    m2: f64,
-    /// DGET: the field value of the first match and the number of matches.
-    first: Option<EvaluatedCellValue>,
+    first_get: Option<EvaluatedCellValue>,
 }
 
-impl Totals {
-    fn new() -> Self {
+impl DbStats {
+    fn new(op: DbOp) -> Self {
         Self {
+            op,
+            num_count: 0,
+            non_empty_count: 0,
+            mean: 0.0,
+            m2: 0.0,
+            sum: 0.0,
             product: 1.0,
             min: f64::INFINITY,
             max: f64::NEG_INFINITY,
-            ..Self::default()
+            first_get: None,
         }
     }
 
-    fn add_number(&mut self, x: f64) {
-        self.numbers += 1;
-        self.sum += x;
-        self.product *= x;
-        self.min = self.min.min(x);
-        self.max = self.max.max(x);
-        let delta = x - self.mean;
-        self.mean += delta / self.numbers as f64;
-        self.m2 += delta * (x - self.mean);
-    }
-
-    fn finish(&self, op: DbOp) -> CellResult {
-        let n = self.numbers as f64;
-        let number = |x: f64| Ok(EvaluatedCellValue::Number(x));
-        match op {
-            DbOp::Sum => number(self.sum),
-            DbOp::Count => number(n),
-            DbOp::CountA => number(self.non_blank as f64),
-            DbOp::Average if self.numbers == 0 => Err(FormulaError::DivByZero),
-            DbOp::Average => number(self.sum / n),
-            DbOp::Max | DbOp::Min | DbOp::Product if self.numbers == 0 => number(0.0),
-            DbOp::Max => number(self.max),
-            DbOp::Min => number(self.min),
-            DbOp::Product => number(self.product),
-            DbOp::StdevSample | DbOp::VarSample if self.numbers < 2 => Err(FormulaError::DivByZero),
-            DbOp::StdevPopulation | DbOp::VarPopulation if self.numbers == 0 => {
-                Err(FormulaError::DivByZero)
+    fn push(&mut self, cell: EvaluatedCellValue) -> Result<(), FormulaError> {
+        if let EvaluatedCellValue::Error(e) = cell {
+            return Err(e);
+        }
+        if matches!(cell, EvaluatedCellValue::Empty) {
+            return Ok(());
+        }
+        self.non_empty_count += 1;
+        if self.op == DbOp::Get {
+            if self.first_get.is_some() {
+                return Err(FormulaError::Num);
             }
-            DbOp::VarSample => number(self.m2 / (n - 1.0)),
-            DbOp::StdevSample => number((self.m2 / (n - 1.0)).sqrt()),
-            DbOp::VarPopulation => number(self.m2 / n),
-            DbOp::StdevPopulation => number((self.m2 / n).sqrt()),
-            DbOp::Get => match (self.non_blank, &self.first) {
-                (1, Some(v)) => Ok(v.clone()),
-                (0, _) => Err(FormulaError::Value),
-                _ => Err(FormulaError::Num),
-            },
+            self.first_get = Some(cell);
+            return Ok(());
         }
+        if self.op == DbOp::CountA {
+            return Ok(());
+        }
+        if let EvaluatedCellValue::Number(v) = cell {
+            if !v.is_finite() {
+                return Err(FormulaError::Num);
+            }
+            self.num_count += 1;
+            self.sum += v;
+            self.product *= v;
+            self.min = self.min.min(v);
+            self.max = self.max.max(v);
+            let delta = v - self.mean;
+            self.mean += delta / (self.num_count as f64);
+            let delta2 = v - self.mean;
+            self.m2 += delta * delta2;
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> CellResult {
+        let val = match self.op {
+            DbOp::Count => EvaluatedCellValue::Number(self.num_count as f64),
+            DbOp::CountA => EvaluatedCellValue::Number(self.non_empty_count as f64),
+            DbOp::Get => return self.first_get.ok_or(FormulaError::Value),
+            DbOp::Sum => EvaluatedCellValue::Number(self.sum),
+            DbOp::Product => EvaluatedCellValue::Number(if self.num_count == 0 {
+                0.0
+            } else {
+                self.product
+            }),
+            DbOp::Average => {
+                if self.num_count == 0 {
+                    return Err(FormulaError::DivByZero);
+                }
+                EvaluatedCellValue::Number(self.mean)
+            }
+            DbOp::Min => {
+                EvaluatedCellValue::Number(if self.num_count == 0 { 0.0 } else { self.min })
+            }
+            DbOp::Max => {
+                EvaluatedCellValue::Number(if self.num_count == 0 { 0.0 } else { self.max })
+            }
+            DbOp::Var => {
+                if self.num_count < 2 {
+                    return Err(FormulaError::DivByZero);
+                }
+                EvaluatedCellValue::Number(self.m2 / ((self.num_count - 1) as f64))
+            }
+            DbOp::VarP => {
+                if self.num_count == 0 {
+                    return Err(FormulaError::DivByZero);
+                }
+                EvaluatedCellValue::Number(self.m2 / (self.num_count as f64))
+            }
+            DbOp::Stdev => {
+                if self.num_count < 2 {
+                    return Err(FormulaError::DivByZero);
+                }
+                EvaluatedCellValue::Number((self.m2 / ((self.num_count - 1) as f64)).sqrt())
+            }
+            DbOp::StdevP => {
+                if self.num_count == 0 {
+                    return Err(FormulaError::DivByZero);
+                }
+                EvaluatedCellValue::Number((self.m2 / (self.num_count as f64)).sqrt())
+            }
+        };
+        Ok(val)
     }
 }
 
-/// The numeric value of a database cell: numbers and numeric text.
-fn field_number(v: &EvaluatedCellValue) -> Option<f64> {
+/// One compiled predicate term: `(optional matching column in DB, compiled matcher)`.
+struct CriterionTerm {
+    db_col: Option<usize>,
+    matcher: CompiledCriteria,
+    raw_text_or_zero: bool,
+}
+
+fn header_key(v: &EvaluatedCellValue) -> Result<String, FormulaError> {
     match v {
-        EvaluatedCellValue::Number(n) => Some(*n),
-        EvaluatedCellValue::Text(s) => crate::coercion::parse_strict_number(s),
-        _ => None,
+        EvaluatedCellValue::Error(e) => Err(*e),
+        other => Ok(other.to_display_string().trim().to_ascii_lowercase()),
+    }
+}
+
+fn find_field_column(
+    headers: &[String],
+    field_val: &EvaluatedCellValue,
+) -> Result<usize, FormulaError> {
+    match field_val {
+        EvaluatedCellValue::Error(e) => Err(*e),
+        EvaluatedCellValue::Number(n) => {
+            let idx = n.trunc() as isize;
+            if idx < 1 || (idx as usize) > headers.len() {
+                Err(FormulaError::Value)
+            } else {
+                Ok((idx as usize) - 1)
+            }
+        }
+        EvaluatedCellValue::Text(name) => {
+            let needle = name.trim().to_ascii_lowercase();
+            headers
+                .iter()
+                .position(|h| *h == needle)
+                .ok_or(FormulaError::Value)
+        }
+        _ => Err(FormulaError::Value),
     }
 }
 
@@ -266,143 +267,112 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> CellResult {
-        let op = db_op(name).ok_or(FormulaError::Name)?;
+        let op = DbOp::from_name(name).ok_or(FormulaError::Name)?;
         if args.len() != 3 {
             return Err(FormulaError::Value);
         }
-        let db = self.db_block(&args[0], 2, usize::MAX, ctx, depth)?;
-        let headers = header_names(
-            (0..db.cols)
-                .map(|c| db.cell(self, (0, c), ctx, depth))
-                .collect::<Result<_, _>>()?,
-        );
-        let field = self.db_field(&args[1], &headers, ctx, depth)?;
-        let crit_block = self.db_block(&args[2], 2, MAX_CRITERIA_CELLS, ctx, depth)?;
-        let criteria = self.db_criteria(&crit_block, &headers, ctx, depth)?;
-
-        let mut totals = Totals::new();
-        let (ref sheet_opt, min_r, min_c, rows, cols, transposed) = db.spec;
-        let max_record = if !transposed {
-            if let Some(target) = self.resolve_sheet_ref(sheet_opt.as_deref(), ctx) {
-                let max_r = min_r + (rows as u32).saturating_sub(1);
-                let max_c = min_c + (cols as u32).saturating_sub(1);
-                let pop_coords = target
-                    .cell_index()
-                    .range_coords(min_r + 1, max_r, min_c, max_c);
-                if pop_coords.is_empty() {
-                    1
-                } else {
-                    let last_r = pop_coords.iter().map(|c| c.row()).max().unwrap_or(min_r);
-                    ((last_r - min_r) as usize + 1).min(db.rows)
-                }
-            } else {
-                db.rows
-            }
-        } else {
-            db.rows
-        };
-
-        for record in 1..max_record {
-            if !criteria.matches(self, &db, record, ctx, depth)? {
-                continue;
-            }
-            db.with_cell(self, (record, field), ctx, depth, |v| {
-                if !matches!(v, EvaluatedCellValue::Empty) {
-                    totals.non_blank += 1;
-                    if op == DbOp::Get && totals.first.is_none() {
-                        totals.first = Some(v.clone());
-                    }
-                }
-                if let Some(x) = field_number(v) {
-                    totals.add_number(x);
-                }
-            })?;
-        }
-        totals.finish(op)
-    }
-
-    /// A range argument of at least `min_rows` rows and at most `max_cells` cells.
-    fn db_block<'b>(
-        &self,
-        expr: &'b Expr,
-        min_rows: usize,
-        max_cells: usize,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<Block<'b>, FormulaError> {
-        let spec = self
-            .extract_streaming_range_ctx(expr, ctx, depth)?
-            .ok_or(FormulaError::Value)?;
-        let block = Block::new(spec);
-        if block.rows < min_rows || block.rows.saturating_mul(block.cols) > max_cells {
+        let db = TableGrid::from_expr(self, &args[0], ctx, depth)?;
+        let (db_rows, db_cols) = db.dims();
+        if db_rows < 2 || db_cols == 0 {
             return Err(FormulaError::Value);
         }
-        Ok(block)
-    }
 
-    /// The 0-based database column named by the field argument (a 1-based position or a header).
-    fn db_field(
-        &self,
-        arg: &Expr,
-        headers: &[Option<String>],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<usize, FormulaError> {
-        let by_position = |n: f64| {
-            let pos = n.floor();
-            if pos >= 1.0 && pos <= headers.len() as f64 {
-                Ok(pos as usize - 1)
+        let mut headers = Vec::with_capacity(db_cols);
+        for c in 0..db_cols {
+            let h = db.cell(self, 0, c, ctx, depth)?;
+            headers.push(header_key(&h)?);
+        }
+
+        let field_col = if matches!(args[1].peeled(), Expr::Missing)
+            && matches!(op, DbOp::Count | DbOp::CountA)
+        {
+            None
+        } else {
+            let field_val = self.eval_arg_val(&args[1], ctx, depth)?;
+            Some(find_field_column(&headers, &field_val)?)
+        };
+
+        let crit = TableGrid::from_expr(self, &args[2], ctx, depth)?;
+        let (crit_rows, crit_cols) = crit.dims();
+        if crit_rows < 2
+            || crit_cols == 0
+            || crit_rows.saturating_mul(crit_cols) > MAX_CRITERIA_CELLS
+        {
+            return Err(FormulaError::Value);
+        }
+
+        let mut crit_col_map = Vec::with_capacity(crit_cols);
+        for c in 0..crit_cols {
+            let ch = header_key(&crit.cell(self, 0, c, ctx, depth)?)?;
+            let mapped = if ch.is_empty() {
+                None
             } else {
-                Err(FormulaError::Value)
-            }
-        };
-        match self.eval_arg_val(arg, ctx, depth)? {
-            EvaluatedCellValue::Number(n) => by_position(n),
-            EvaluatedCellValue::Boolean(b) => by_position(f64::from(u8::from(b))),
-            EvaluatedCellValue::Text(s) => match crate::coercion::parse_strict_number(&s) {
-                Some(n) => by_position(n),
-                None => header_index(headers, &s).ok_or(FormulaError::Value),
-            },
-            _ => Err(FormulaError::Value),
+                headers.iter().position(|h| *h == ch)
+            };
+            crit_col_map.push(mapped);
         }
-    }
 
-    fn db_criteria(
-        &self,
-        block: &Block<'_>,
-        headers: &[Option<String>],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<Criteria, FormulaError> {
-        let mut titles = Vec::with_capacity(block.cols);
-        for c in 0..block.cols {
-            titles.push(match block.cell(self, (0, c), ctx, depth)? {
-                EvaluatedCellValue::Empty => None,
-                title => header_index(headers, &title.to_display_string()),
-            });
-        }
-        let mut criteria = Criteria {
-            match_all: false,
-            rows: Vec::new(),
-        };
-        'rows: for r in 1..block.rows {
-            let mut row = Vec::new();
-            for (c, title) in titles.iter().enumerate() {
-                let Some(term) = term_of(block.cell(self, (r, c), ctx, depth)?) else {
+        let mut clauses: Vec<Vec<CriterionTerm>> = Vec::with_capacity(crit_rows - 1);
+        for r in 1..crit_rows {
+            let mut and_terms = Vec::new();
+            for (c, &db_col) in crit_col_map.iter().enumerate() {
+                let raw = crit.cell(self, r, c, ctx, depth)?;
+                if matches!(raw, EvaluatedCellValue::Empty) {
                     continue;
+                }
+                if let EvaluatedCellValue::Error(e) = raw {
+                    return Err(e);
+                }
+                let raw_text_or_zero = match &raw {
+                    EvaluatedCellValue::Text(_) => true,
+                    EvaluatedCellValue::Number(n) => *n == 0.0,
+                    _ => false,
                 };
-                match title {
-                    Some(col) => row.push((*col, term)),
-                    None if term.rejects_unknown_header => continue 'rows,
-                    None => {}
+                and_terms.push(CriterionTerm {
+                    db_col,
+                    matcher: CompiledCriteria::compile(&raw),
+                    raw_text_or_zero,
+                });
+            }
+            clauses.push(and_terms);
+        }
+
+        let mut acc = DbStats::new(op);
+        for r in 1..db_rows {
+            if (r & 1023) == 0 {
+                ctx.charge_steps(1)?;
+                ctx.poll_deadline();
+                if ctx.expired() {
+                    return Err(FormulaError::Value);
                 }
             }
-            if row.is_empty() {
-                criteria.match_all = true;
-                break;
+            let matches_any = clauses.iter().any(|terms| {
+                terms.iter().all(|term| match term.db_col {
+                    Some(col) => db
+                        .cell(self, r, col, ctx, depth)
+                        .is_ok_and(|cell| term.matcher.matches(&cell)),
+                    // Unmatched header column: calculated boolean TRUE passes, text/zero criteria fail.
+                    None => !term.raw_text_or_zero,
+                })
+            });
+            if !matches_any {
+                continue;
             }
-            criteria.rows.push(row);
+            match field_col {
+                Some(col) => {
+                    let v = db.cell(self, r, col, ctx, depth)?;
+                    acc.push(v)?;
+                }
+                None => {
+                    // Row-count mode when field argument is omitted on DCOUNT/DCOUNTA.
+                    acc.non_empty_count += 1;
+                    acc.num_count += 1;
+                }
+            }
         }
-        Ok(criteria)
+        acc.finish()
     }
+
+    #[allow(dead_code)]
+    fn _ensure_coord_link(_p: PackedCellCoordinate) {}
 }
