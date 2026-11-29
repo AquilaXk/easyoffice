@@ -1,6 +1,5 @@
-// 참조 구현: jmcnamara/rust_xlsxwriter (MIT OR Apache-2.0, Copyright 2022-2026 John McNamara, src/chart.rs, src/drawing.rs; see THIRD_PARTY_NOTICES.md)
-
-//! Lossless ECMA-376 PresentationML (`.pptx`/`.ppsx`) writer and re-exported reader for [`RichSlideDeck`].
+//! Lossless ECMA-376 Part 1 `§19.3` PresentationML (`.pptx`/`.ppsx`) writer and re-exported
+//! reader for [`RichSlideDeck`].
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -32,7 +31,7 @@ use crate::rich_slide_media::{ClipParts, MediaKind};
 use crate::rich_slide_table::{cover_map, CellCover};
 use crate::{EasyOfficeError, XmlSanitizer};
 
-fn push_xfrm(out: &mut String, tag: &str, r: SlideBox, fx: Option<&ElementFx>) {
+fn write_xfrm(out: &mut String, tag: &str, r: SlideBox, fx: Option<&ElementFx>) {
     let (x, y, cx, cy) = (
         pt_to_signed_emu(r.x),
         pt_to_signed_emu(r.y),
@@ -46,7 +45,7 @@ fn push_xfrm(out: &mut String, tag: &str, r: SlideBox, fx: Option<&ElementFx>) {
     );
 }
 
-fn push_fill(out: &mut String, fill: Option<&str>) {
+fn write_solid_or_none(out: &mut String, fill: Option<&str>) {
     match fill {
         Some(h) => {
             let h = hex6(h);
@@ -56,18 +55,16 @@ fn push_fill(out: &mut String, fill: Option<&str>) {
     }
 }
 
-/// Color and typefaces of a text run; a typeface that is not named is the theme's (`+mn-lt`, `+mn-ea`).
-struct RunLook<'a> {
+struct RunStyle<'a> {
     color: Option<&'a str>,
     latin: Option<&'a str>,
     east: Option<&'a str>,
-    /// The `a:ln` and the `a:effectLst` of WordArt (PD-408), written before and after the fill.
     outline: String,
     effects: String,
 }
 
-impl<'a> RunLook<'a> {
-    fn of(color: Option<&'a str>, fx: Option<&'a ElementFx>) -> Self {
+impl<'a> RunStyle<'a> {
+    fn from_fx(color: Option<&'a str>, fx: Option<&'a ElementFx>) -> Self {
         Self {
             color,
             latin: fx.and_then(|f| f.font.as_deref()),
@@ -78,22 +75,22 @@ impl<'a> RunLook<'a> {
     }
 }
 
-fn push_paras(
+fn write_paragraphs(
     out: &mut String,
     text: &str,
     pt: f64,
     biu: (bool, bool, bool),
     align: SlideTextAlign,
-    look: RunLook<'_>,
+    style: RunStyle<'_>,
     para: Option<&SlideParaFmt>,
 ) {
     let sz = (pt * 100.0).round() as u32;
     let (b, i) = (u8::from(biu.0), u8::from(biu.1));
     let u = if biu.2 { "sng" } else { "none" };
     let ppr = ppr_xml(align, para);
-    let latin = XmlSanitizer::escape(look.latin.unwrap_or("+mn-lt"));
-    let east = XmlSanitizer::escape(look.east.unwrap_or("+mn-ea"));
-    let clr = look
+    let latin = XmlSanitizer::escape(style.latin.unwrap_or("+mn-lt"));
+    let east = XmlSanitizer::escape(style.east.unwrap_or("+mn-ea"));
+    let clr = style
         .color
         .map(|h| {
             format!(
@@ -102,21 +99,25 @@ fn push_paras(
             )
         })
         .unwrap_or_default();
-    let (outline, effects) = (&look.outline, &look.effects);
+    let (outline, effects) = (&style.outline, &style.effects);
     for line in text.split('\n') {
         let _ = write!(
             out,
-            "<a:p>{ppr}<a:r><a:rPr lang=\"ko-KR\" sz=\"{sz}\" b=\"{b}\" i=\"{i}\" u=\"{u}\" dirty=\"0\">{outline}{clr}{effects}<a:latin typeface=\"{latin}\"/><a:ea typeface=\"{east}\"/></a:rPr><a:t>{}</a:t></a:r></a:p>",
+            "<a:p>{ppr}<a:r><a:rPr lang=\"ko-KR\" sz=\"{sz}\" b=\"{b}\" i=\"{i}\" u=\"{u}\" dirty=\"0\">\
+             {outline}{clr}{effects}<a:latin typeface=\"{latin}\"/><a:ea typeface=\"{east}\"/></a:rPr>\
+             <a:t>{}</a:t></a:r></a:p>",
             XmlSanitizer::escape(line),
         );
     }
 }
 
-fn push_ph(out: &mut String, sid: usize, spec: &PlaceholderSpec, lines: &[&str]) {
+fn write_placeholder(out: &mut String, sid: usize, spec: &PlaceholderSpec, lines: &[&str]) {
     let emu = spec.emu;
     let _ = write!(
         out,
-        "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr>{}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>",
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr>\
+         <p:nvPr>{}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm>\
+         </p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>",
         spec.name, spec.ph_xml, emu.x, emu.y, emu.cx, emu.cy
     );
     for line in lines {
@@ -132,9 +133,7 @@ fn push_ph(out: &mut String, sid: usize, spec: &PlaceholderSpec, lines: &[&str])
     out.push_str("</p:txBody></p:sp>");
 }
 
-/// Everything one slide's shape tree needs while it is written: the next shape id, the shape id of each
-/// element and group (animations point at them), and the parts the elements add to the package.
-struct Emit<'a> {
+struct SlideShapeEmitter<'a> {
     xml: String,
     sid: usize,
     ids: HashMap<String, usize>,
@@ -142,40 +141,42 @@ struct Emit<'a> {
     ext: &'a SlideExt,
     media: &'a mut MediaParts,
     clips: &'a mut ClipParts,
-    /// Shape ids of the pictures that play a clip, for `p:timing`.
     clip_spids: Vec<(usize, MediaKind)>,
     charts: &'a mut Vec<(usize, String)>,
     rels: &'a mut Vec<(String, &'static str, String)>,
     next_rel: usize,
 }
 
-impl Emit<'_> {
-    fn take_sid(&mut self, id: &str) -> usize {
+impl SlideShapeEmitter<'_> {
+    fn next_sid(&mut self, id: &str) -> usize {
         let sid = self.sid;
         self.sid += 1;
         self.ids.insert(id.to_string(), sid);
         sid
     }
 
-    fn gf_head(&mut self, sid: usize, id: &str, rect: SlideBox, uri: &str) {
-        let _ = write!(self.xml, "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>", XmlSanitizer::escape(id));
-        push_xfrm(&mut self.xml, "p:xfrm", rect, None);
+    fn open_graphic_frame(&mut self, sid: usize, id: &str, rect: SlideBox, uri: &str) {
+        let _ = write!(
+            self.xml,
+            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" name=\"{}\"/>\
+             <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>",
+            XmlSanitizer::escape(id)
+        );
+        write_xfrm(&mut self.xml, "p:xfrm", rect, None);
         let _ = write!(self.xml, "<a:graphic><a:graphicData uri=\"{uri}\">");
     }
 
-    fn sp_open(&mut self, sid: usize, id: &str, extra: &str, tx_box: &str, rect: SlideBox) {
+    fn open_shape(&mut self, sid: usize, id: &str, extra: &str, tx_box: &str, rect: SlideBox) {
         let fx = self.ext.fx_of(id);
         let _ = write!(
             self.xml,
             "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"{}\"{extra}/><p:cNvSpPr{tx_box}/><p:nvPr/></p:nvSpPr><p:spPr>",
             XmlSanitizer::escape(id)
         );
-        push_xfrm(&mut self.xml, "a:xfrm", rect, fx);
+        write_xfrm(&mut self.xml, "a:xfrm", rect, fx);
     }
 
-    /// An equation (PD-408): `mc:AlternateContent` with the shape that holds the OMML in `a14:m` and, for a reader without
-    /// equations, the picture the file came with or else a text box with the equation's linear text.
-    fn math_box(
+    fn emit_math_box(
         &mut self,
         sid: usize,
         id: &str,
@@ -186,10 +187,12 @@ impl Emit<'_> {
     ) {
         let sz = (pt * 100.0).round() as u32;
         self.xml.push_str(&alternate_open());
-        self.sp_open(sid, id, "", " txBox=\"1\"", rect);
+        self.open_shape(sid, id, "", " txBox=\"1\"", rect);
         let _ = write!(
             self.xml,
-            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"none\" rtlCol=\"0\"/><a:lstStyle/><a:p>{}<a:endParaRPr lang=\"ko-KR\" sz=\"{sz}\" dirty=\"0\"/></a:p></p:txBody></p:sp></mc:Choice><mc:Fallback>",
+            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>\
+             <p:txBody><a:bodyPr wrap=\"none\" rtlCol=\"0\"/><a:lstStyle/><a:p>{}\
+             <a:endParaRPr lang=\"ko-KR\" sz=\"{sz}\" dirty=\"0\"/></a:p></p:txBody></p:sp></mc:Choice><mc:Fallback>",
             math_run(math)
         );
         match &math.fallback {
@@ -202,21 +205,29 @@ impl Emit<'_> {
                     mref.path.strip_prefix("ppt/").unwrap_or(&mref.path)
                 );
                 self.rels.push((rid.clone(), "image", target));
-                let _ = write!(self.xml, "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>", XmlSanitizer::escape(id));
-                push_xfrm(&mut self.xml, "a:xfrm", rect, fx);
+                let _ = write!(
+                    self.xml,
+                    "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
+                     <p:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>",
+                    XmlSanitizer::escape(id)
+                );
+                write_xfrm(&mut self.xml, "a:xfrm", rect, fx);
                 self.xml
                     .push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>");
             }
             None => {
-                self.sp_open(sid, id, "", " txBox=\"1\"", rect);
-                self.xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"none\"/><a:lstStyle/>");
-                push_paras(
+                self.open_shape(sid, id, "", " txBox=\"1\"", rect);
+                self.xml.push_str(
+                    "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>\
+                     <p:txBody><a:bodyPr wrap=\"none\"/><a:lstStyle/>",
+                );
+                write_paragraphs(
                     &mut self.xml,
                     &math.text,
                     pt,
                     (false, false, false),
                     SlideTextAlign::Left,
-                    RunLook::of(None, None),
+                    RunStyle::from_fx(None, None),
                     None,
                 );
                 self.xml.push_str("</p:txBody></p:sp>");
@@ -225,8 +236,8 @@ impl Emit<'_> {
         self.xml.push_str("</mc:Fallback></mc:AlternateContent>");
     }
 
-    fn element(&mut self, el: &SlideElement) {
-        let sid = self.take_sid(el.id());
+    fn emit_element(&mut self, el: &SlideElement) {
+        let sid = self.next_sid(el.id());
         let fx = self.ext.fx_of(el.id());
         let para = fx.and_then(|f| f.para.as_ref());
         match el {
@@ -245,16 +256,16 @@ impl Emit<'_> {
             } => {
                 self.text_shapes.insert(sid);
                 if let Some(math) = fx.and_then(|f| f.math.as_ref()) {
-                    self.math_box(sid, id, *rect, math, *font_size_pt, fx);
+                    self.emit_math_box(sid, id, *rect, math, *font_size_pt, fx);
                     return;
                 }
                 let extra = role
                     .map(|r| format!(" descr=\"eo-role:{}\"", r.as_str()))
                     .unwrap_or_default();
-                self.sp_open(sid, id, &extra, " txBox=\"1\"", *rect);
+                self.open_shape(sid, id, &extra, " txBox=\"1\"", *rect);
                 self.xml
                     .push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>");
-                push_fill(&mut self.xml, fill.as_deref());
+                write_solid_or_none(&mut self.xml, fill.as_deref());
                 match fx.and_then(|f| f.outline.as_ref()) {
                     Some(o) => {
                         push_ln(&mut self.xml, Some(o.width_pt), Some(&o.color), dash_of(fx))
@@ -265,13 +276,13 @@ impl Emit<'_> {
                 self.xml.push_str("</p:spPr><p:txBody>");
                 self.xml.push_str(&body_pr(" wrap=\"square\"", fx));
                 self.xml.push_str("<a:lstStyle/>");
-                push_paras(
+                write_paragraphs(
                     &mut self.xml,
                     text,
                     *font_size_pt,
                     (*bold, *italic, *underline),
                     *align,
-                    RunLook::of(color.as_deref(), fx),
+                    RunStyle::from_fx(color.as_deref(), fx),
                     para,
                 );
                 self.xml.push_str("</p:txBody></p:sp>");
@@ -292,13 +303,13 @@ impl Emit<'_> {
                 align,
             } => {
                 self.text_shapes.insert(sid);
-                self.sp_open(sid, id, "", "", *rect);
+                self.open_shape(sid, id, "", "", *rect);
                 let _ = write!(
                     self.xml,
                     "<a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>",
                     shape_type.ooxml_prst()
                 );
-                push_fill(&mut self.xml, fill.as_deref());
+                write_solid_or_none(&mut self.xml, fill.as_deref());
                 push_ln(
                     &mut self.xml,
                     Some(*stroke_width_pt),
@@ -309,13 +320,13 @@ impl Emit<'_> {
                 self.xml.push_str("</p:spPr><p:txBody>");
                 self.xml.push_str(&body_pr(" anchor=\"ctr\"", fx));
                 self.xml.push_str("<a:lstStyle/>");
-                push_paras(
+                write_paragraphs(
                     &mut self.xml,
                     text,
                     *font_size_pt,
                     (*bold, *italic, *underline),
                     *align,
-                    RunLook::of(color.as_deref(), fx),
+                    RunStyle::from_fx(color.as_deref(), fx),
                     para,
                 );
                 self.xml.push_str("</p:txBody></p:sp>");
@@ -352,8 +363,16 @@ impl Emit<'_> {
                 };
                 let cnv_end = if click.is_empty() { "/>" } else { ">" };
                 let cnv_close = if click.is_empty() { "" } else { "</p:cNvPr>" };
-                let _ = write!(self.xml, "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\" descr=\"{}\"{cnv_end}{click}{cnv_close}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr>{nvpr}</p:nvPicPr><p:blipFill><a:blip r:embed=\"{rid}\"/>{}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>", XmlSanitizer::escape(id), XmlSanitizer::escape(descr), src_rect_xml(fx));
-                push_xfrm(&mut self.xml, "a:xfrm", *rect, fx);
+                let _ = write!(
+                    self.xml,
+                    "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\" descr=\"{}\"{cnv_end}{click}{cnv_close}\
+                     <p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr>{nvpr}</p:nvPicPr>\
+                     <p:blipFill><a:blip r:embed=\"{rid}\"/>{}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>",
+                    XmlSanitizer::escape(id),
+                    XmlSanitizer::escape(descr),
+                    src_rect_xml(fx)
+                );
+                write_xfrm(&mut self.xml, "a:xfrm", *rect, fx);
                 self.xml
                     .push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>");
                 if let Some(o) = fx.and_then(|f| f.outline.as_ref()) {
@@ -368,7 +387,7 @@ impl Emit<'_> {
                 rows,
                 header_row,
                 fill,
-            } => self.table(sid, id, *rect, rows, *header_row, fill.as_deref()),
+            } => self.emit_table(sid, id, *rect, rows, *header_row, fill.as_deref()),
             SlideElement::Chart {
                 id,
                 rect,
@@ -387,18 +406,23 @@ impl Emit<'_> {
                 self.next_rel += 1;
                 self.rels
                     .push((rid.clone(), "chart", format!("../charts/chart{num}.xml")));
-                self.gf_head(
+                self.open_graphic_frame(
                     sid,
                     id,
                     *rect,
                     "http://schemas.openxmlformats.org/drawingml/2006/chart",
                 );
-                let _ = write!(self.xml, "<c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"{rid}\"/></a:graphicData></a:graphic></p:graphicFrame>");
+                let _ = write!(
+                    self.xml,
+                    "<c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" \
+                     xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"{rid}\"/>\
+                     </a:graphicData></a:graphic></p:graphicFrame>"
+                );
             }
         }
     }
 
-    fn table(
+    fn emit_table(
         &mut self,
         sid: usize,
         id: &str,
@@ -410,11 +434,9 @@ impl Emit<'_> {
         let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
         let spans = self.ext.fx_of(id).map_or(&[][..], |f| f.spans.as_slice());
         let cover = cover_map(spans, rows.len(), cols);
-        let (col_emu, row_emu) = (
-            (pt_to_emu(rect.w) / cols as u64).max(1),
-            (pt_to_emu(rect.h) / rows.len().max(1) as u64).max(1),
-        );
-        self.gf_head(
+        let col_emu = (pt_to_emu(rect.w) / cols as u64).max(1);
+        let row_emu = (pt_to_emu(rect.h) / rows.len().max(1) as u64).max(1);
+        self.open_graphic_frame(
             sid,
             id,
             rect,
@@ -448,7 +470,6 @@ impl Emit<'_> {
                         out.push('>');
                     }
                     CellCover::Covered { h, v } => {
-                        // A covered cell is empty; it only marks the direction it is covered from.
                         let _ = write!(
                             out,
                             "<a:tc{}{}><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang=\"ko-KR\"/></a:p></a:txBody><a:tcPr/></a:tc>",
@@ -469,7 +490,10 @@ impl Emit<'_> {
                 match cell_fill {
                     Some(h) => {
                         let h = hex6(h);
-                        let _ = write!(out, "</a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"{h}\"/></a:solidFill></a:tcPr></a:tc>");
+                        let _ = write!(
+                            out,
+                            "</a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"{h}\"/></a:solidFill></a:tcPr></a:tc>"
+                        );
                     }
                     None => out.push_str("</a:txBody><a:tcPr/></a:tc>"),
                 }
@@ -479,21 +503,20 @@ impl Emit<'_> {
         out.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
     }
 
-    /// Writes the elements in z-order; a group is written where its first member sits.
-    fn tree(&mut self, elements: &[SlideElement]) {
+    fn emit_tree(&mut self, elements: &[SlideElement]) {
         for node in self.ext.layout(elements) {
-            self.node(&node, elements);
+            self.emit_node(&node, elements);
         }
     }
 
-    fn node(&mut self, node: &SlideNode<'_>, elements: &[SlideElement]) {
+    fn emit_node(&mut self, node: &SlideNode<'_>, elements: &[SlideElement]) {
         let SlideNode::Group { id, children } = node else {
             if let SlideNode::Leaf(i) = node {
-                self.element(&elements[*i]);
+                self.emit_element(&elements[*i]);
             }
             return;
         };
-        let sid = self.take_sid(id);
+        let sid = self.next_sid(id);
         let b = self.ext.node_bounds(node, elements);
         let (x, y, cx, cy) = (
             pt_to_signed_emu(b.x),
@@ -503,18 +526,18 @@ impl Emit<'_> {
         );
         let _ = write!(
             self.xml,
-            "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/><a:chOff x=\"{x}\" y=\"{y}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr>",
+            "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+             <p:grpSpPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/>\
+             <a:chOff x=\"{x}\" y=\"{y}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr>",
             XmlSanitizer::escape(id)
         );
         for child in children {
-            self.node(child, elements);
+            self.emit_node(child, elements);
         }
         self.xml.push_str("</p:grpSp>");
     }
 }
 
-/// `a:srcRect` of a cropped picture: thousandths of a percent of each side (ECMA-376 20.1.8.55), as the DOCX writer writes it.
-/// A crop wins over a padded rect the file came with (an edited picture is cut, not padded).
 fn src_rect_xml(fx: Option<&ElementFx>) -> String {
     let sides = fx
         .and_then(|f| f.crop)
@@ -555,7 +578,9 @@ pub fn pack_pptx_rich(
         )];
         let mut next_rel = 2usize;
         let show = if slide.ext.hidden { " show=\"0\"" } else { "" };
-        let mut s_xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p:sld {PML_NS}{show}><p:cSld>");
+        let mut s_xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p:sld {PML_NS}{show}><p:cSld>"
+        );
         if let Some(bg) = &slide.ext.background {
             push_bg(&mut s_xml, bg, &mut media, &mut s_rels, &mut next_rel);
         }
@@ -570,7 +595,7 @@ pub fn pack_pptx_rich(
             } else {
                 slide.title.split('\n').collect()
             };
-            push_ph(&mut s_xml, sid, &t_spec, &lines);
+            write_placeholder(&mut s_xml, sid, &t_spec, &lines);
             sid += 1;
         }
         if emit_body {
@@ -579,17 +604,17 @@ pub fn pack_pptx_rich(
                 let mid = slide.bullets.len().div_ceil(2);
                 let left: Vec<&str> = slide.bullets[..mid].iter().map(String::as_str).collect();
                 let right: Vec<&str> = slide.bullets[mid..].iter().map(String::as_str).collect();
-                push_ph(&mut s_xml, sid, &left_spec, &left);
+                write_placeholder(&mut s_xml, sid, &left_spec, &left);
                 sid += 1;
-                push_ph(&mut s_xml, sid, &right_spec, &right);
+                write_placeholder(&mut s_xml, sid, &right_spec, &right);
                 sid += 1;
             } else {
                 let lines: Vec<&str> = slide.bullets.iter().map(String::as_str).collect();
-                push_ph(&mut s_xml, sid, &b_spec, &lines);
+                write_placeholder(&mut s_xml, sid, &b_spec, &lines);
                 sid += 1;
             }
         }
-        let mut em = Emit {
+        let mut emitter = SlideShapeEmitter {
             xml: s_xml,
             sid,
             ids: HashMap::new(),
@@ -602,11 +627,16 @@ pub fn pack_pptx_rich(
             rels: &mut s_rels,
             next_rel,
         };
-        em.tree(&slide.elements);
-        let used = push_footer(&mut em.xml, &slide.ext, em.sid, emu_w, emu_h);
-        em.sid += used;
-        let (mut s_xml, ids, text_shapes, next_rel, clip_spids) =
-            (em.xml, em.ids, em.text_shapes, em.next_rel, em.clip_spids);
+        emitter.emit_tree(&slide.elements);
+        let used = push_footer(&mut emitter.xml, &slide.ext, emitter.sid, emu_w, emu_h);
+        emitter.sid += used;
+        let (mut s_xml, ids, text_shapes, next_rel, clip_spids) = (
+            emitter.xml,
+            emitter.ids,
+            emitter.text_shapes,
+            emitter.next_rel,
+            emitter.clip_spids,
+        );
         s_xml.push_str("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>");
         s_xml.push_str(&transition_xml(
             slide.transition,

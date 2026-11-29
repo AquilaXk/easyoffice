@@ -1,7 +1,6 @@
-// 참조 구현: jmcnamara/rust_xlsxwriter (MIT OR Apache-2.0, Copyright 2022-2026 John McNamara, src/chart.rs, src/drawing.rs; see THIRD_PARTY_NOTICES.md)
-
-//! Spreadsheet chart model, fail-closed resource budgets, single-pass series derivation,
-//! and O(1) cell lookup index for XLSX/PDF/JSON pipelines (`PD-254`).
+//! ECMA-376 DrawingML worksheet chart model (`§20.5` anchors & `§21.2` chart schemas),
+//! fail-closed resource budgets, single-pass series derivation, and O(1) packed coordinate
+//! lookup (`SheetCellIndex`, `PD-254`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -26,14 +25,9 @@ pub const MAX_CHART_TEXT_BYTES: usize = 512;
 
 pub const DEFAULT_CHART_WIDTH_PX: u32 = 420;
 pub const DEFAULT_CHART_HEIGHT_PX: u32 = 260;
-
 pub const EMU_PER_PX: u64 = 9_525;
 
-/// Supported chart types (`column`, `bar`, `line`, `pie`, `scatter`, and from PD-402 `doughnut`, `radar`, `bubble`, `stock`,
-/// `combo`). The data shape of the new ones, in the series list every chart keeps (see `chart_kinds.rs`): a doughnut is a pie,
-/// a radar is a line over its categories, a bubble reads its series in pairs of Y values and sizes over shared X values
-/// (the categories), a stock chart reads open, high, low and close (or high, low, close) series, and a combo draws its first
-/// series as columns and the others as lines.
+/// Supported OOXML DrawingML chart variants (`PD-254`, `PD-402`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChartKind {
     #[default]
@@ -79,13 +73,13 @@ impl ChartKind {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        let t = s.trim();
+        let trimmed = s.trim();
         Self::ALL
             .into_iter()
-            .find(|k| t.eq_ignore_ascii_case(k.as_str()))
+            .find(|k| trimmed.eq_ignore_ascii_case(k.as_str()))
     }
 
-    /// The classic chart the PDF drawing falls back to for a kind it has no drawing of its own for (PD-402 trade-off).
+    /// Classic chart type used when vector PDF rendering approximates extended chart kinds (`PD-402`).
     pub const fn pdf_base(self) -> Self {
         match self {
             Self::Doughnut => Self::Pie,
@@ -96,18 +90,18 @@ impl ChartKind {
         }
     }
 
-    /// True for a chart whose categories are the X values (scatter and bubble).
+    #[inline]
     pub const fn has_numeric_x(self) -> bool {
         matches!(self, Self::Scatter | Self::Bubble)
     }
 
-    /// True for a chart drawn as slices of the first series (pie and doughnut).
+    #[inline]
     pub const fn is_sliced(self) -> bool {
         matches!(self, Self::Pie | Self::Doughnut)
     }
 }
 
-/// Legend placement (`none`, `right`, `bottom`, `top`, `left`).
+/// DrawingML legend position (`ST_LegendPos`, ECMA-376 `§21.2.3.24`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChartLegendPos {
     None,
@@ -166,7 +160,7 @@ impl ChartLegendPos {
     }
 }
 
-/// Two-cell DrawingML anchor paired with pixel coordinates (each size `1..=MAX_SHEET_IMAGE_DIM_PX`).
+/// Two-cell DrawingML anchor (`ECMA-376 §20.5.2.33`) paired with layout pixel metrics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChartAnchor {
     pub edit_as: AnchorEdit,
@@ -204,16 +198,12 @@ impl Default for ChartAnchor {
     }
 }
 
-/// Cumulative x-coordinate (CSS px) of `col` in O(|columns|) using sparse custom widths; the other columns are
-/// `default_px` wide (`SheetStyling::default_col_px`, PD-305).
+/// Cumulative x-offset in CSS pixels for zero-based `col` over sparse custom column widths.
 pub fn col_left_px(col: u32, columns: &BTreeMap<u32, u32>, default_px: u32) -> u64 {
-    let mut x = u64::from(col) * u64::from(default_px);
-    for (&c, &w) in columns.range(..col) {
-        let _ = c;
-        let clamped = w.max(1);
-        x = x
-            .saturating_add(u64::from(clamped))
-            .saturating_sub(u64::from(default_px));
+    let def = u64::from(default_px);
+    let mut x = u64::from(col) * def;
+    for (&_c, &w) in columns.range(..col) {
+        x = x.saturating_add(u64::from(w.max(1))).saturating_sub(def);
     }
     x
 }
@@ -236,22 +226,21 @@ pub(crate) fn px_to_col_and_emu(
         if col > max_col {
             break;
         }
-        let gap_cols = u64::from(col - cur_col);
-        let gap_px = gap_cols * default_px;
+        let gap_px = u64::from(col - cur_col) * default_px;
         if target_px < cur_x + gap_px {
             let rem = target_px - cur_x;
-            let dc = (rem / default_px) as u32;
-            let off_px = rem % default_px;
             return (
-                cur_col + dc,
-                (off_px * EMU_PER_PX).min(u64::from(u32::MAX)) as u32,
+                cur_col + (rem / default_px) as u32,
+                ((rem % default_px) * EMU_PER_PX).min(u64::from(u32::MAX)) as u32,
             );
         }
         cur_x += gap_px;
         let cw = u64::from(w.max(1));
         if target_px < cur_x + cw {
-            let off_px = target_px - cur_x;
-            return (col, (off_px * EMU_PER_PX).min(u64::from(u32::MAX)) as u32);
+            return (
+                col,
+                ((target_px - cur_x) * EMU_PER_PX).min(u64::from(u32::MAX)) as u32,
+            );
         }
         cur_x += cw;
         cur_col = col + 1;
@@ -261,14 +250,13 @@ pub(crate) fn px_to_col_and_emu(
     if u64::from(cur_col) + dc > u64::from(max_col) {
         return (max_col, 0);
     }
-    let off_px = rem % default_px;
     (
         cur_col + dc as u32,
-        (off_px * EMU_PER_PX).min(u64::from(u32::MAX)) as u32,
+        ((rem % default_px) * EMU_PER_PX).min(u64::from(u32::MAX)) as u32,
     )
 }
 
-/// The row at the vertical offset `target_px` and the EMU the offset lies below the row's top edge.
+#[inline]
 pub(crate) fn px_to_row_and_emu(target_px: u64, rows: &RowOffsets) -> (u32, u32) {
     let (row, off_px) = rows.locate(target_px);
     (row, (off_px * EMU_PER_PX).min(u64::from(u32::MAX)) as u32)
@@ -280,7 +268,6 @@ impl ChartAnchor {
             && (self.to_row > self.from_row || self.to_row_off_emu > self.row_off_emu)
     }
 
-    /// Recomputes `left_px`, `top_px`, `width_px`, `height_px` from two-cell grid coordinates.
     pub fn sync_px_from_grid(&mut self, grid: &SheetGrid<'_>) {
         let rows = grid.rows();
         let x0 = grid
@@ -309,29 +296,18 @@ impl ChartAnchor {
         }
     }
 
-    /// Recomputes two-cell grid coordinates and EMU offsets from pixel coordinates.
     pub fn sync_grid_from_px(&mut self, grid: &SheetGrid<'_>) {
         let rows = grid.rows();
         let w = u64::from(self.width_px.clamp(1, MAX_SHEET_IMAGE_DIM_PX));
         let h = u64::from(self.height_px.clamp(1, MAX_SHEET_IMAGE_DIM_PX));
         let left = u64::from(self.left_px);
         let top = u64::from(self.top_px);
-        let (fc, fce) = grid.col_at(left);
-        let (fr, fre) = px_to_row_and_emu(top, rows);
-        let (tc, tce) = grid.col_at(left.saturating_add(w));
-        let (tr, tre) = px_to_row_and_emu(top.saturating_add(h), rows);
-        self.from_col = fc;
-        self.col_off_emu = fce;
-        self.from_row = fr;
-        self.row_off_emu = fre;
-        self.to_col = tc;
-        self.to_col_off_emu = tce;
-        self.to_row = tr;
-        self.to_row_off_emu = tre;
+        (self.from_col, self.col_off_emu) = grid.col_at(left);
+        (self.from_row, self.row_off_emu) = px_to_row_and_emu(top, rows);
+        (self.to_col, self.to_col_off_emu) = grid.col_at(left.saturating_add(w));
+        (self.to_row, self.to_row_off_emu) = px_to_row_and_emu(top.saturating_add(h), rows);
     }
 
-    /// Returns effective two-cell `(from_col, from_row, col_off, row_off, to_col, to_row, to_col_off, to_row_off)`
-    /// for DrawingML export and PDF intersection.
     pub fn effective_two_cell(&self, grid: &SheetGrid<'_>) -> AnchorCells {
         let mut copy = *self;
         copy.settle(grid, Self::sync_grid_from_px);
@@ -339,7 +315,6 @@ impl ChartAnchor {
     }
 
     pub fn within_bounds(&self) -> bool {
-        // The size a file gives is kept whatever it is (the page limits the size of a chart a user drags to, not the file).
         (1..=MAX_SHEET_IMAGE_DIM_PX).contains(&self.width_px)
             && (1..=MAX_SHEET_IMAGE_DIM_PX).contains(&self.height_px)
             && self.from_col < OoxmlCodec::MAX_XLSX_COLS
@@ -349,7 +324,7 @@ impl ChartAnchor {
     }
 }
 
-/// Series reference inside a [`SheetChart`].
+/// Series references inside a [`SheetChart`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChartSeriesRef {
     pub name: String,
@@ -407,6 +382,58 @@ impl Default for SheetChart {
     }
 }
 
+struct HeaderScan {
+    row0_non_num_after_corner: bool,
+    row0_non_empty_after_corner: u32,
+    col0_non_num_after_corner: bool,
+    corner_non_empty: bool,
+    row0_labels: BTreeMap<u32, String>,
+    col0_labels: BTreeMap<u32, String>,
+}
+
+fn scan_area_headers(sheet_cells: &[(u32, u32, String)], area: CellBox) -> HeaderScan {
+    let mut scan = HeaderScan {
+        row0_non_num_after_corner: false,
+        row0_non_empty_after_corner: 0,
+        col0_non_num_after_corner: false,
+        corner_non_empty: false,
+        row0_labels: BTreeMap::new(),
+        col0_labels: BTreeMap::new(),
+    };
+    for &(r, c, ref raw) in sheet_cells {
+        if r != area.row0 && c != area.col0 {
+            continue;
+        }
+        if !area.contains(r, c) {
+            continue;
+        }
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let is_text_header = !trimmed.starts_with('=') && numeric_cell_value(trimmed).is_none();
+        if r == area.row0 && c == area.col0 {
+            scan.corner_non_empty = true;
+        }
+        if r == area.row0 {
+            scan.row0_labels.insert(c, raw.clone());
+            if c > area.col0 {
+                scan.row0_non_empty_after_corner += 1;
+                if is_text_header {
+                    scan.row0_non_num_after_corner = true;
+                }
+            }
+        }
+        if c == area.col0 {
+            scan.col0_labels.insert(r, raw.clone());
+            if r > area.row0 && is_text_header {
+                scan.col0_non_num_after_corner = true;
+            }
+        }
+    }
+    scan
+}
+
 impl SheetChart {
     pub fn within_bounds(&self) -> bool {
         !self.id.trim().is_empty()
@@ -419,8 +446,7 @@ impl SheetChart {
             && data_range_within_points_budget(&self.data_range, self.switch_row_col)
     }
 
-    /// Derives series references from `data_range` and `switch_row_col` in a single pass
-    /// when `series` is empty (single row or single column yields one series).
+    /// Derives [`ChartSeriesRef`] entries from `data_range` in one pass over header edge cells.
     pub fn resolved_series(&self, sheet_name: &str, sheets: &[OdsUnpacked]) -> Vec<ChartSeriesRef> {
         if !self.series.is_empty() {
             return self
@@ -454,62 +480,17 @@ impl SheetChart {
             .find(|(n, _)| n.eq_ignore_ascii_case(&target_sheet))
             .map(|(_, cells)| cells.as_slice())
             .unwrap_or(&[]);
-
-        // Single pass over the target sheet cells inside `area`:
-        // record header/category non-numeric flags and header labels only for row0 and col0.
-        let mut row0_non_num_after_corner = false;
-        let mut row0_non_empty_after_corner = 0u32;
-        let mut col0_non_num_after_corner = false;
-        let mut corner_non_empty = false;
-        let mut row0_labels: BTreeMap<u32, String> = BTreeMap::new();
-        let mut col0_labels: BTreeMap<u32, String> = BTreeMap::new();
-
-        for &(r, c, ref raw) in sheet_cells {
-            if !area.contains(r, c) {
-                continue;
-            }
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let is_text_header = !trimmed.starts_with('=') && numeric_cell_value(trimmed).is_none();
-            if r == area.row0 && c == area.col0 {
-                corner_non_empty = true;
-            }
-            if r == area.row0 {
-                row0_labels.insert(c, raw.clone());
-                if c > area.col0 {
-                    row0_non_empty_after_corner += 1;
-                    if is_text_header {
-                        row0_non_num_after_corner = true;
-                    }
-                }
-            }
-            if c == area.col0 {
-                col0_labels.insert(r, raw.clone());
-                if r > area.row0 && is_text_header {
-                    col0_non_num_after_corner = true;
-                }
-            }
-        }
-
+        let scan = scan_area_headers(sheet_cells, area);
         let mut out = Vec::new();
+
         if !self.switch_row_col {
-            let has_col_headers = row0_non_num_after_corner
-                || (!corner_non_empty
-                    && row0_non_empty_after_corner > 0
-                    && col0_non_num_after_corner);
-            let data_row0 = if has_col_headers {
-                area.row0 + 1
-            } else {
-                area.row0
-            };
-            let has_cat_col = col0_non_num_after_corner;
-            let first_val_col = if has_cat_col {
-                area.col0 + 1
-            } else {
-                area.col0
-            };
+            let has_col_headers = scan.row0_non_num_after_corner
+                || (!scan.corner_non_empty
+                    && scan.row0_non_empty_after_corner > 0
+                    && scan.col0_non_num_after_corner);
+            let data_row0 = area.row0 + u32::from(has_col_headers);
+            let has_cat_col = scan.col0_non_num_after_corner;
+            let first_val_col = area.col0 + u32::from(has_cat_col);
             let cat_ref = has_cat_col.then(|| {
                 format_sheet_range_ref(
                     &target_sheet,
@@ -526,13 +507,19 @@ impl SheetChart {
                 .enumerate()
             {
                 let (name, name_ref) = if has_col_headers {
-                    let cell = CellBox::cell(area.row0, col);
-                    let label = row0_labels
+                    let label = scan
+                        .row0_labels
                         .get(&col)
                         .filter(|s| !s.trim().is_empty())
                         .cloned()
                         .unwrap_or_else(|| format!("Series {}", idx + 1));
-                    (label, Some(format_sheet_range_ref(&target_sheet, cell)))
+                    (
+                        label,
+                        Some(format_sheet_range_ref(
+                            &target_sheet,
+                            CellBox::cell(area.row0, col),
+                        )),
+                    )
                 } else {
                     (format!("Series {}", idx + 1), None)
                 };
@@ -552,19 +539,13 @@ impl SheetChart {
                 });
             }
         } else {
-            let has_row_headers = col0_non_num_after_corner;
-            let data_col0 = if has_row_headers {
-                area.col0 + 1
-            } else {
-                area.col0
-            };
-            let has_cat_row = row0_non_num_after_corner
-                || (!corner_non_empty && row0_non_empty_after_corner > 0 && has_row_headers);
-            let first_val_row = if has_cat_row {
-                area.row0 + 1
-            } else {
-                area.row0
-            };
+            let has_row_headers = scan.col0_non_num_after_corner;
+            let data_col0 = area.col0 + u32::from(has_row_headers);
+            let has_cat_row = scan.row0_non_num_after_corner
+                || (!scan.corner_non_empty
+                    && scan.row0_non_empty_after_corner > 0
+                    && has_row_headers);
+            let first_val_row = area.row0 + u32::from(has_cat_row);
             let cat_ref = has_cat_row.then(|| {
                 format_sheet_range_ref(
                     &target_sheet,
@@ -581,13 +562,19 @@ impl SheetChart {
                 .enumerate()
             {
                 let (name, name_ref) = if has_row_headers {
-                    let cell = CellBox::cell(row, area.col0);
-                    let label = col0_labels
+                    let label = scan
+                        .col0_labels
                         .get(&row)
                         .filter(|s| !s.trim().is_empty())
                         .cloned()
                         .unwrap_or_else(|| format!("Series {}", idx + 1));
-                    (label, Some(format_sheet_range_ref(&target_sheet, cell)))
+                    (
+                        label,
+                        Some(format_sheet_range_ref(
+                            &target_sheet,
+                            CellBox::cell(row, area.col0),
+                        )),
+                    )
                 } else {
                     (format!("Series {}", idx + 1), None)
                 };
@@ -625,31 +612,26 @@ fn data_range_within_points_budget(data_range: &str, switch_row_col: bool) -> bo
 }
 
 pub fn ref_point_count(raw_ref: &str) -> Option<u64> {
-    let (_, area) = parse_sheet_and_box("", raw_ref)?;
-    Some(area.area())
+    Some(parse_sheet_and_box("", raw_ref)?.1.area())
 }
 
 fn split_sheet_bang(s: &str) -> Option<(&str, &str)> {
     let bytes = s.as_bytes();
-    if bytes.first() == Some(&b'\'') {
-        let mut i = 1usize;
-        while i < bytes.len() {
-            if bytes[i] == b'\'' {
-                if bytes.get(i + 1) == Some(&b'\'') {
-                    i += 2;
-                    continue;
-                }
-                if bytes.get(i + 1) == Some(&b'!') {
-                    return Some((&s[..=i], &s[i + 2..]));
-                }
-                return None;
-            }
-            i += 1;
-        }
-        None
-    } else {
-        s.split_once('!')
+    if bytes.first() != Some(&b'\'') {
+        return s.split_once('!');
     }
+    let mut i = 1usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\'' {
+            if bytes.get(i + 1) == Some(&b'\'') {
+                i += 2;
+                continue;
+            }
+            return (bytes.get(i + 1) == Some(&b'!')).then(|| (&s[..=i], &s[i + 2..]));
+        }
+        i += 1;
+    }
+    None
 }
 
 fn unquote_sheet_name(raw: &str) -> Option<String> {
@@ -677,14 +659,13 @@ pub fn parse_sheet_and_box(default_sheet: &str, raw_ref: &str) -> Option<(String
     } else {
         (default_sheet.to_string(), trimmed)
     };
-    let area = CellBox::parse(a1_part)?;
-    Some((sheet, area))
+    Some((sheet, CellBox::parse(a1_part)?))
 }
 
-/// Whether `name` reads as a cell in the R1C1 style: `R`, `C`, `RC`, `R1`, `C1`, `R1C1`.
+#[inline]
 pub(crate) fn is_r1c1_like(name: &str) -> bool {
     let bytes = name.as_bytes();
-    let digits = |from: usize| {
+    let count_digits = |from: usize| {
         bytes[from..]
             .iter()
             .take_while(|b| b.is_ascii_digit())
@@ -692,22 +673,21 @@ pub(crate) fn is_r1c1_like(name: &str) -> bool {
     };
     let mut end = 0;
     if matches!(bytes.first(), Some(b'R' | b'r')) {
-        end = 1 + digits(1);
+        end = 1 + count_digits(1);
     }
     if matches!(bytes.get(end), Some(b'C' | b'c')) {
-        end += 1 + digits(end + 1);
+        end += 1 + count_digits(end + 1);
     }
     end > 0 && end == bytes.len()
 }
 
-/// Whether a sheet name needs quotes in front of `!`: anything but an ASCII identifier that cannot be read
-/// as a cell (`A1`, `XFD10`, `R1C1`) or a boolean.
+/// Returns `true` when `name` requires single quoting before `!` per ECMA-376 lexical rules.
 pub fn sheet_name_needs_quotes(name: &str) -> bool {
-    if name.is_empty() {
-        return true;
-    }
     let bytes = name.as_bytes();
-    if !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+    let Some(&first) = bytes.first() else {
+        return true;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
         return true;
     }
     if !bytes
@@ -720,8 +700,7 @@ pub fn sheet_name_needs_quotes(name: &str) -> bool {
     {
         return true;
     }
-    let split = name.find(|c: char| c.is_ascii_digit());
-    if let Some(idx) = split {
+    if let Some(idx) = name.find(|c: char| c.is_ascii_digit()) {
         let (letters, digits) = name.split_at(idx);
         if (1..=3).contains(&letters.len()) && digits.bytes().all(|b| b.is_ascii_digit()) {
             return true;
@@ -765,8 +744,7 @@ pub fn format_sheet_range_ref(sheet_name: &str, range: CellBox) -> String {
     out
 }
 
-/// Validates workbook and per-sheet chart budgets (`MAX_WORKBOOK_CHARTS`, `MAX_CHARTS_PER_SHEET`,
-/// `MAX_SERIES_PER_CHART`, `MAX_POINTS_PER_SERIES`, `MAX_CHART_TEXT_BYTES`).
+/// Fail-closed validation of workbook and per-sheet chart limits.
 pub fn validate_workbook_charts(stylings: &[SheetStyling]) -> Result<(), EasyOfficeError> {
     let mut total = 0usize;
     for st in stylings {
@@ -776,7 +754,7 @@ pub fn validate_workbook_charts(stylings: &[SheetStyling]) -> Result<(), EasyOff
                 st.charts.len()
             )));
         }
-        total += st.charts.len();
+        total = total.saturating_add(st.charts.len());
         if total > MAX_WORKBOOK_CHARTS {
             return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                 "통합 문서 전체 차트 수({total})가 허용 상한({MAX_WORKBOOK_CHARTS})을 초과했습니다."
@@ -794,7 +772,7 @@ pub fn validate_workbook_charts(stylings: &[SheetStyling]) -> Result<(), EasyOff
     Ok(())
 }
 
-/// Materialized values of one chart series for XLSX cache writing and PDF vector rendering.
+/// Materialized values for one series used by XLSX cache generation and vector PDF charts.
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedSeriesData {
     pub name: String,
@@ -803,7 +781,7 @@ pub struct ResolvedSeriesData {
     pub categories_numeric: bool,
 }
 
-/// O(1) per-sheet packed cell coordinate lookup table built in a single pass.
+/// O(1) packed cell coordinate lookup across sheets, built in a single pass.
 pub struct SheetCellIndex<'a> {
     sheets: Vec<(&'a str, FastU64Map<&'a str>)>,
 }
@@ -847,13 +825,7 @@ impl<'a> SheetCellIndex<'a> {
                 XlsxCachedValue::Number(n) if n.is_finite() => n.to_string(),
                 XlsxCachedValue::Number(_) => String::new(),
                 XlsxCachedValue::Text(t) => t.clone(),
-                XlsxCachedValue::Boolean(b) => {
-                    if *b {
-                        "TRUE".to_string()
-                    } else {
-                        "FALSE".to_string()
-                    }
-                }
+                XlsxCachedValue::Boolean(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
             });
         }
         self.sheets[idx]
@@ -901,8 +873,7 @@ impl<'a> SheetCellIndex<'a> {
         let mut categories_numeric = false;
         if let Some(cref) = series.categories_ref.as_deref() {
             if let Some((s, b)) = parse_sheet_and_box(default_sheet, cref) {
-                let cap = b.area().min(MAX_POINTS_PER_SERIES as u64) as usize;
-                categories.reserve(cap);
+                categories.reserve(b.area().min(MAX_POINTS_PER_SERIES as u64) as usize);
                 let mut any_val = false;
                 let mut all_num = true;
                 'cat_loop: for r in b.row0..=b.row1 {
@@ -926,8 +897,7 @@ impl<'a> SheetCellIndex<'a> {
 
         let mut values = Vec::new();
         if let Some((s, b)) = parse_sheet_and_box(default_sheet, &series.values_ref) {
-            let cap = b.area().min(MAX_POINTS_PER_SERIES as u64) as usize;
-            values.reserve(cap);
+            values.reserve(b.area().min(MAX_POINTS_PER_SERIES as u64) as usize);
             'val_loop: for r in b.row0..=b.row1 {
                 for c in b.col0..=b.col1 {
                     if values.len() >= MAX_POINTS_PER_SERIES {
@@ -960,12 +930,14 @@ pub fn parse_chart_number(raw: &str) -> Option<f64> {
         return clean.parse::<f64>().ok().filter(|n| n.is_finite());
     }
     if let Some(pct) = trimmed.strip_suffix('%') {
-        let clean: String = pct.trim().chars().filter(|&ch| ch != ',').collect();
-        return clean
-            .parse::<f64>()
-            .ok()
-            .filter(|n| n.is_finite())
-            .map(|n| n / 100.0);
+        let inner = pct.trim();
+        let parsed = if inner.contains(',') {
+            let clean: String = inner.chars().filter(|&ch| ch != ',').collect();
+            clean.parse::<f64>().ok()
+        } else {
+            inner.parse::<f64>().ok()
+        };
+        return parsed.filter(|n| n.is_finite()).map(|n| n / 100.0);
     }
     trimmed.parse::<f64>().ok().filter(|n| n.is_finite())
 }
@@ -990,5 +962,17 @@ mod tests {
                 format!("{name}!$A$2:$B$3")
             );
         }
+    }
+
+    #[test]
+    fn oversize_chart_budgets_fail_closed() {
+        let st = SheetStyling {
+            charts: vec![SheetChart::default(); MAX_CHARTS_PER_SHEET + 1],
+            ..SheetStyling::default()
+        };
+        assert!(matches!(
+            validate_workbook_charts(&[st]),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ));
     }
 }

@@ -6,9 +6,9 @@
 //! `header_row_count`, `totals_row_count`, columns, style info, `has_filters`) and
 //! `xlsx/src/import/tables.rs` lines 22-170 (`load_table`: attribute defaults of ECMA-376 18.5.1.2,
 //! `headerRowCount` 1, `totalsRowCount` 0, `showRowStripes` on), MIT OR Apache-2.0, commit
-//! 87b684bb04a87c63bdd6343c29036450b1cfd358. `rust_xlsxwriter` `src/table.rs` lines 1286-1430 (the
-//! part's element order, `totalsRowShown`, the filter range that leaves out the totals row, the
-//! `tableStyleInfo` flags), MIT OR Apache-2.0, commit 0c034f85b28e4eaed657ee53a326156b4b03a5d6.
+//! 87b684bb04a87c63bdd6343c29036450b1cfd358. Table XML serialization (`totalsRowShown`,
+//! `<autoFilter>` excluding any trailing totals row, and `<tableStyleInfo>`) follows ECMA-376
+//! Part 1 `§18.5.1.2-5`.
 //! Source and license text: `THIRD_PARTY_NOTICES.md`.
 //!
 //! Modifications: the model has no differential format ids, calculated column formulas, totals

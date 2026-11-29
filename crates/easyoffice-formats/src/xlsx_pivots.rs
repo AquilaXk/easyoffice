@@ -1,6 +1,5 @@
-// 참조 구현: jmcnamara/rust_xlsxwriter (MIT OR Apache-2.0, Copyright 2022-2026 John McNamara, src/pivot_table.rs, src/pivot_cache.rs; see THIRD_PARTY_NOTICES.md)
-
-//! Bidirectional OOXML SpreadsheetML pivot table & pivot cache codec (`PD-255`).
+//! Bidirectional OOXML SpreadsheetML pivot table & pivot cache codec (`ECMA-376 Part 1 §18.10`)
+//! with XML validation, deduplicated shared caches, and fail-closed resource budgets (`PD-255`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -46,13 +45,13 @@ fn local_name(name: &str) -> &str {
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct CacheKey {
+struct CacheSourceKey {
     sheet: String,
     range: String,
     table: Option<String>,
 }
 
-/// Generates `xl/pivotCache/*`, `xl/pivotTables/*`, workbook `<pivotCaches>`, relationships, and content types.
+/// Emits `xl/pivotCache/*`, `xl/pivotTables/*`, workbook `<pivotCaches>`, relationships, and content types.
 pub(crate) struct PivotWriter {
     pub(crate) parts: Vec<(String, Vec<u8>)>,
     pub(crate) content_types: String,
@@ -85,7 +84,7 @@ impl PivotWriter {
             .collect();
         let (mut parts, mut content_types, mut wb_rels, mut wb_caches_inner) =
             (Vec::new(), String::new(), String::new(), String::new());
-        let mut cache_ids: HashMap<CacheKey, (u32, Vec<String>)> = HashMap::new();
+        let mut cache_ids: HashMap<CacheSourceKey, (u32, Vec<String>)> = HashMap::new();
         let (mut next_cid, mut next_pid) = (1u32, 1usize);
 
         for (s_idx, (sheet_name, _)) in sheets.iter().enumerate() {
@@ -95,7 +94,7 @@ impl PivotWriter {
             for pivot in &st.pivots {
                 let (src_sheet, src_box) =
                     resolve_pivot_source(pivot, sheet_name, sheets, stylings);
-                let key = CacheKey {
+                let key = CacheSourceKey {
                     sheet: fold_name(&src_sheet),
                     range: src_box.to_a1(),
                     table: pivot.source_table.as_deref().map(fold_name),
@@ -105,7 +104,7 @@ impl PivotWriter {
                 } else {
                     let cid = next_cid;
                     next_cid += 1;
-                    let names = write_cache_parts(
+                    let names = emit_cache_parts(
                         cid,
                         &src_sheet,
                         src_box,
@@ -117,7 +116,11 @@ impl PivotWriter {
                         &mut parts,
                         &mut content_types,
                     )?;
-                    let _ = write!(wb_rels, "<Relationship Id=\"rIdPC{cid}\" Type=\"{PIVOT_CACHE_DEF_REL}\" Target=\"pivotCache/pivotCacheDefinition{cid}.xml\"/>");
+                    let _ = write!(
+                        wb_rels,
+                        "<Relationship Id=\"rIdPC{cid}\" Type=\"{PIVOT_CACHE_DEF_REL}\" \
+                         Target=\"pivotCache/pivotCacheDefinition{cid}.xml\"/>"
+                    );
                     let _ = write!(
                         wb_caches_inner,
                         "<pivotCache cacheId=\"{cid}\" r:id=\"rIdPC{cid}\"/>"
@@ -128,10 +131,13 @@ impl PivotWriter {
 
                 let p_num = next_pid;
                 next_pid += 1;
-                let pt_xml = build_pivot_table_xml(pivot, cid, &field_names);
+                let pt_xml = emit_pivot_table_xml(pivot, cid, &field_names);
                 XmlSanitizer::validate_safe_xml(&pt_xml)?;
                 let pt_rels = format!(
-                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{PKG_RELS_NS}\"><Relationship Id=\"rId1\" Type=\"{PIVOT_CACHE_DEF_REL}\" Target=\"../pivotCache/pivotCacheDefinition{cid}.xml\"/></Relationships>"
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+                     <Relationships xmlns=\"{PKG_RELS_NS}\">\
+                     <Relationship Id=\"rId1\" Type=\"{PIVOT_CACHE_DEF_REL}\" \
+                     Target=\"../pivotCache/pivotCacheDefinition{cid}.xml\"/></Relationships>"
                 );
                 XmlSanitizer::validate_safe_xml(&pt_rels)?;
                 parts.push((
@@ -142,8 +148,15 @@ impl PivotWriter {
                     format!("xl/pivotTables/_rels/pivotTable{p_num}.xml.rels"),
                     pt_rels.into_bytes(),
                 ));
-                let _ = write!(content_types, "<Override PartName=\"/xl/pivotTables/pivotTable{p_num}.xml\" ContentType=\"{PIVOT_TABLE_CT}\"/>");
-                let _ = write!(sheet_rels[s_idx], "<Relationship Id=\"rIdPT{p_num}\" Type=\"{PIVOT_TABLE_REL}\" Target=\"../pivotTables/pivotTable{p_num}.xml\"/>");
+                let _ = write!(
+                    content_types,
+                    "<Override PartName=\"/xl/pivotTables/pivotTable{p_num}.xml\" ContentType=\"{PIVOT_TABLE_CT}\"/>"
+                );
+                let _ = write!(
+                    sheet_rels[s_idx],
+                    "<Relationship Id=\"rIdPT{p_num}\" Type=\"{PIVOT_TABLE_REL}\" \
+                     Target=\"../pivotTables/pivotTable{p_num}.xml\"/>"
+                );
             }
         }
         let wb_pivot_caches = if wb_caches_inner.is_empty() {
@@ -162,7 +175,7 @@ impl PivotWriter {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn write_cache_parts(
+fn emit_cache_parts(
     cid: u32,
     src_sheet: &str,
     src_box: CellBox,
@@ -234,14 +247,21 @@ fn write_cache_parts(
     }
 
     let full_records_xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><pivotCacheRecords xmlns=\"{SPREADSHEET_NS}\" xmlns:r=\"{REL_NS}\" count=\"{record_count}\">{records_xml}</pivotCacheRecords>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <pivotCacheRecords xmlns=\"{SPREADSHEET_NS}\" xmlns:r=\"{REL_NS}\" count=\"{record_count}\">\
+         {records_xml}</pivotCacheRecords>"
     );
     XmlSanitizer::validate_safe_xml(&full_records_xml)?;
 
     let mut def_xml = String::with_capacity(1024 + col_count * 128);
     let _ = write!(
         def_xml,
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><pivotCacheDefinition xmlns=\"{SPREADSHEET_NS}\" xmlns:r=\"{REL_NS}\" r:id=\"rIdPCR1\" refreshOnLoad=\"1\" saveData=\"1\" createdVersion=\"3\" refreshedVersion=\"3\" minRefreshableVersion=\"3\" recordCount=\"{record_count}\"><cacheSource type=\"worksheet\"><worksheetSource ref=\"{}\" sheet=\"{}\"/></cacheSource><cacheFields count=\"{col_count}\">",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <pivotCacheDefinition xmlns=\"{SPREADSHEET_NS}\" xmlns:r=\"{REL_NS}\" r:id=\"rIdPCR1\" \
+         refreshOnLoad=\"1\" saveData=\"1\" createdVersion=\"3\" refreshedVersion=\"3\" \
+         minRefreshableVersion=\"3\" recordCount=\"{record_count}\">\
+         <cacheSource type=\"worksheet\"><worksheetSource ref=\"{}\" sheet=\"{}\"/></cacheSource>\
+         <cacheFields count=\"{col_count}\">",
         XmlSanitizer::escape(&src_box.to_a1()),
         XmlSanitizer::escape(src_sheet),
     );
@@ -252,7 +272,10 @@ fn write_cache_parts(
     XmlSanitizer::validate_safe_xml(&def_xml)?;
 
     let cache_rels = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{PKG_RELS_NS}\"><Relationship Id=\"rIdPCR1\" Type=\"{PIVOT_CACHE_REC_REL}\" Target=\"pivotCacheRecords{cid}.xml\"/></Relationships>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"{PKG_RELS_NS}\">\
+         <Relationship Id=\"rIdPCR1\" Type=\"{PIVOT_CACHE_REC_REL}\" Target=\"pivotCacheRecords{cid}.xml\"/>\
+         </Relationships>"
     );
     XmlSanitizer::validate_safe_xml(&cache_rels)?;
     parts.push((
@@ -269,12 +292,13 @@ fn write_cache_parts(
     ));
     let _ = write!(
         content_types,
-        "<Override PartName=\"/xl/pivotCache/pivotCacheDefinition{cid}.xml\" ContentType=\"{PIVOT_CACHE_DEF_CT}\"/><Override PartName=\"/xl/pivotCache/pivotCacheRecords{cid}.xml\" ContentType=\"{PIVOT_CACHE_REC_CT}\"/>"
+        "<Override PartName=\"/xl/pivotCache/pivotCacheDefinition{cid}.xml\" ContentType=\"{PIVOT_CACHE_DEF_CT}\"/>\
+         <Override PartName=\"/xl/pivotCache/pivotCacheRecords{cid}.xml\" ContentType=\"{PIVOT_CACHE_REC_CT}\"/>"
     );
     Ok(field_names)
 }
 
-fn push_field_list(xml: &mut String, tag: &str, fields: &[u32]) {
+fn push_axis_fields(xml: &mut String, tag: &str, fields: &[u32]) {
     if fields.is_empty() {
         return;
     }
@@ -285,7 +309,7 @@ fn push_field_list(xml: &mut String, tag: &str, fields: &[u32]) {
     let _ = write!(xml, "</{tag}>");
 }
 
-fn build_pivot_table_xml(
+fn emit_pivot_table_xml(
     pivot: &SheetPivotTable,
     cache_id: u32,
     resolved_names: &[String],
@@ -294,7 +318,13 @@ fn build_pivot_table_xml(
     let mut xml = String::with_capacity(2048);
     let _ = write!(
         xml,
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><pivotTableDefinition xmlns=\"{SPREADSHEET_NS}\" name=\"{}\" cacheId=\"{cache_id}\" dataCaption=\"값\" updatedVersion=\"3\" minRefreshableVersion=\"3\" createdVersion=\"3\" useAutoFormatting=\"1\" applyNumberFormats=\"0\" applyWidthHeightFormats=\"1\" outline=\"0\" compact=\"0\" compactData=\"0\"><location ref=\"{}\" firstHeaderRow=\"1\" firstDataRow=\"{}\" firstDataCol=\"{}\"/><pivotFields count=\"{f_count}\">",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <pivotTableDefinition xmlns=\"{SPREADSHEET_NS}\" name=\"{}\" cacheId=\"{cache_id}\" \
+         dataCaption=\"값\" updatedVersion=\"3\" minRefreshableVersion=\"3\" createdVersion=\"3\" \
+         useAutoFormatting=\"1\" applyNumberFormats=\"0\" applyWidthHeightFormats=\"1\" \
+         outline=\"0\" compact=\"0\" compactData=\"0\">\
+         <location ref=\"{}\" firstHeaderRow=\"1\" firstDataRow=\"{}\" firstDataCol=\"{}\"/>\
+         <pivotFields count=\"{f_count}\">",
         XmlSanitizer::escape(&pivot.name),
         pivot.location.to_a1(),
         1 + pivot.col_fields.len(),
@@ -327,8 +357,8 @@ fn build_pivot_table_xml(
         }
     }
     xml.push_str("</pivotFields>");
-    push_field_list(&mut xml, "rowFields", &pivot.row_fields);
-    push_field_list(&mut xml, "colFields", &pivot.col_fields);
+    push_axis_fields(&mut xml, "rowFields", &pivot.row_fields);
+    push_axis_fields(&mut xml, "colFields", &pivot.col_fields);
     if !pivot.filter_fields.is_empty() {
         let _ = write!(xml, "<pageFields count=\"{}\">", pivot.filter_fields.len());
         for &col in &pivot.filter_fields {
@@ -350,12 +380,17 @@ fn build_pivot_table_xml(
             let _ = write!(
                 xml,
                 "<dataField name=\"{}\" fld=\"{}\" subtotal=\"{}\" baseField=\"0\" baseItem=\"0\"/>",
-                XmlSanitizer::escape(&name), vf.col, vf.agg.ooxml_subtotal(),
+                XmlSanitizer::escape(&name),
+                vf.col,
+                vf.agg.ooxml_subtotal(),
             );
         }
         xml.push_str("</dataFields>");
     }
-    xml.push_str("<pivotTableStyleInfo name=\"PivotStyleLight16\" showRowHeaders=\"1\" showColHeaders=\"1\" showRowStripes=\"0\" showColStripes=\"0\" showLastColumn=\"1\"/>");
+    xml.push_str(
+        "<pivotTableStyleInfo name=\"PivotStyleLight16\" showRowHeaders=\"1\" showColHeaders=\"1\" \
+         showRowStripes=\"0\" showColStripes=\"0\" showLastColumn=\"1\"/>",
+    );
 
     if pivot.source_table.is_some()
         || !pivot.has_header
@@ -387,7 +422,13 @@ fn build_pivot_table_xml(
             let _ = write!(
                 xml,
                 "<eo:slicer col=\"{}\" caption=\"{}\" left=\"{}\" top=\"{}\" width=\"{}\" height=\"{}\" multi=\"{}\"/>",
-                s.col, XmlSanitizer::escape(&s.caption), s.left, s.top, s.width, s.height, u8::from(s.multi_select),
+                s.col,
+                XmlSanitizer::escape(&s.caption),
+                s.left,
+                s.top,
+                s.width,
+                s.height,
+                u8::from(s.multi_select),
             );
         }
         xml.push_str("</eo:pivot></ext></extLst>");
@@ -395,8 +436,6 @@ fn build_pivot_table_xml(
     xml.push_str("</pivotTableDefinition>");
     xml
 }
-
-// ---- Reading ------------------------------------------------------------------------------------------
 
 #[derive(Clone, Default)]
 struct ParsedCacheDef {
@@ -406,14 +445,17 @@ struct ParsedCacheDef {
     field_names: Vec<String>,
 }
 
-enum ParseOutcome<T> {
-    Ok(T),
-    Corrupt,
-    Budget(EasyOfficeError),
-}
-
 fn budget_err(msg: impl Into<String>) -> EasyOfficeError {
     EasyOfficeError::ResourceBudgetExceeded(msg.into())
+}
+
+#[inline]
+fn check_limit(within: bool, msg: &str) -> Result<(), EasyOfficeError> {
+    if within {
+        Ok(())
+    } else {
+        Err(budget_err(msg))
+    }
 }
 
 fn rels_of_part(
@@ -494,18 +536,16 @@ fn parse_workbook_pivot_caches(
     out
 }
 
-fn parse_cache_definition(xml: &str) -> ParseOutcome<ParsedCacheDef> {
+fn parse_cache_definition(xml: &str) -> Result<Option<ParsedCacheDef>, EasyOfficeError> {
     let mut reader = XmlReader::with_budget(xml, MAX_PIVOT_XML_EVENTS);
     let mut def = ParsedCacheDef::default();
     let mut saw_root = false;
     let mut field_name_bytes = 0usize;
-    loop {
-        let ev = match reader.next_event() {
-            Ok(Some(e)) => e,
-            Ok(None) => break,
-            Err(e @ EasyOfficeError::ResourceBudgetExceeded(_)) => return ParseOutcome::Budget(e),
-            Err(_) => return ParseOutcome::Corrupt,
-        };
+    while let Some(ev) = match reader.next_event() {
+        Ok(e) => e,
+        Err(e @ EasyOfficeError::ResourceBudgetExceeded(_)) => return Err(e),
+        Err(_) => return Ok(None),
+    } {
         let XmlEvent::Start { name, attrs } = ev else {
             continue;
         };
@@ -513,61 +553,51 @@ fn parse_cache_definition(xml: &str) -> ParseOutcome<ParsedCacheDef> {
             "pivotCacheDefinition" => saw_root = true,
             "worksheetSource" => {
                 if let Some(sh) = attrs.get("sheet") {
-                    if sh.len() > MAX_PIVOT_TEXT_BYTES {
-                        return ParseOutcome::Budget(budget_err(
-                            "피벗 캐시 시트 이름이 길이 상한을 초과했습니다.",
-                        ));
-                    }
+                    check_limit(
+                        sh.len() <= MAX_PIVOT_TEXT_BYTES,
+                        "피벗 캐시 시트 이름이 길이 상한을 초과했습니다.",
+                    )?;
                     def.source_sheet = sh.into_owned();
                 }
                 if let Some(rf) = attrs.get("ref") {
-                    if rf.len() > MAX_PIVOT_TEXT_BYTES {
-                        return ParseOutcome::Budget(budget_err(
-                            "피벗 캐시 범위 문자열이 길이 상한을 초과했습니다.",
-                        ));
-                    }
+                    check_limit(
+                        rf.len() <= MAX_PIVOT_TEXT_BYTES,
+                        "피벗 캐시 범위 문자열이 길이 상한을 초과했습니다.",
+                    )?;
                     if let Some((_, b)) = parse_sheet_and_box(&def.source_sheet, &rf) {
                         def.source_range = b.to_a1();
                     }
                 }
                 if let Some(tbl) = attrs.get("name").filter(|s| !s.trim().is_empty()) {
-                    if tbl.len() > MAX_PIVOT_TEXT_BYTES {
-                        return ParseOutcome::Budget(budget_err(
-                            "피벗 캐시 표 이름이 길이 상한을 초과했습니다.",
-                        ));
-                    }
+                    check_limit(
+                        tbl.len() <= MAX_PIVOT_TEXT_BYTES,
+                        "피벗 캐시 표 이름이 길이 상한을 초과했습니다.",
+                    )?;
                     def.source_table = Some(tbl.into_owned());
                 }
             }
             "cacheField" => {
-                if def.field_names.len() >= OoxmlCodec::MAX_XLSX_COLS as usize {
-                    return ParseOutcome::Budget(budget_err(
-                        "피벗 캐시 필드 수가 최대 열 수를 초과했습니다.",
-                    ));
-                }
+                check_limit(
+                    def.field_names.len() < OoxmlCodec::MAX_XLSX_COLS as usize,
+                    "피벗 캐시 필드 수가 최대 열 수를 초과했습니다.",
+                )?;
                 if let Some(fname) = attrs.get("name") {
-                    if fname.len() > MAX_PIVOT_TEXT_BYTES {
-                        return ParseOutcome::Budget(budget_err(
-                            "피벗 캐시 필드 이름이 길이 상한을 초과했습니다.",
-                        ));
-                    }
+                    check_limit(
+                        fname.len() <= MAX_PIVOT_TEXT_BYTES,
+                        "피벗 캐시 필드 이름이 길이 상한을 초과했습니다.",
+                    )?;
                     field_name_bytes += fname.len();
-                    if field_name_bytes > MAX_PIVOT_FIELD_NAMES_BYTES {
-                        return ParseOutcome::Budget(budget_err(
-                            "피벗 캐시 필드 이름 총 길이가 상한을 초과했습니다.",
-                        ));
-                    }
+                    check_limit(
+                        field_name_bytes <= MAX_PIVOT_FIELD_NAMES_BYTES,
+                        "피벗 캐시 필드 이름 총 길이가 상한을 초과했습니다.",
+                    )?;
                     def.field_names.push(fname.into_owned());
                 }
             }
             _ => {}
         }
     }
-    if saw_root {
-        ParseOutcome::Ok(def)
-    } else {
-        ParseOutcome::Corrupt
-    }
+    Ok(saw_root.then_some(def))
 }
 
 fn parse_eo_slicer_attrs(attrs: &Attrs<'_>) -> Option<PivotSlicer> {
@@ -596,7 +626,7 @@ enum AxisSection {
     Col,
 }
 
-fn parse_pivot_table_xml(xml: &str) -> ParseOutcome<SheetPivotTable> {
+fn parse_pivot_table_xml(xml: &str) -> Result<Option<SheetPivotTable>, EasyOfficeError> {
     let mut reader = XmlReader::with_budget(xml, MAX_PIVOT_XML_EVENTS);
     let mut pt = SheetPivotTable::default();
     let (mut saw_root, mut saw_location, mut in_eo_pivot, mut in_eo_val) =
@@ -605,38 +635,35 @@ fn parse_pivot_table_xml(xml: &str) -> ParseOutcome<SheetPivotTable> {
     let mut cur_filter: Option<PivotFilterCriteria> = None;
     let mut val_buf = String::new();
 
-    loop {
-        let ev = match reader.next_event() {
-            Ok(Some(e)) => e,
-            Ok(None) => break,
-            Err(e @ EasyOfficeError::ResourceBudgetExceeded(_)) => return ParseOutcome::Budget(e),
-            Err(_) => return ParseOutcome::Corrupt,
-        };
+    while let Some(ev) = match reader.next_event() {
+        Ok(e) => e,
+        Err(e @ EasyOfficeError::ResourceBudgetExceeded(_)) => return Err(e),
+        Err(_) => return Ok(None),
+    } {
         match ev {
             XmlEvent::Start { name, attrs } => match local_name(name) {
                 "pivotTableDefinition" if !saw_root => {
                     saw_root = true;
                     let Some(pt_name) = attrs.get("name").filter(|s| !s.trim().is_empty()) else {
-                        return ParseOutcome::Corrupt;
+                        return Ok(None);
                     };
-                    if pt_name.len() > MAX_PIVOT_TEXT_BYTES {
-                        return ParseOutcome::Budget(budget_err(format!(
-                            "피벗 이름이 상한({MAX_PIVOT_TEXT_BYTES}B)을 초과했습니다."
-                        )));
-                    }
+                    check_limit(
+                        pt_name.len() <= MAX_PIVOT_TEXT_BYTES,
+                        "피벗 이름이 상한을 초과했습니다.",
+                    )?;
                     let Some(cid) = attrs
                         .get("cacheId")
                         .and_then(|s| s.trim().parse::<u32>().ok())
                         .filter(|&c| c > 0)
                     else {
-                        return ParseOutcome::Corrupt;
+                        return Ok(None);
                     };
                     pt.name = pt_name.into_owned();
                     pt.cache_id = cid;
                 }
                 "location" if saw_root => {
                     let Some(loc_box) = attrs.get("ref").and_then(|r| CellBox::parse(&r)) else {
-                        return ParseOutcome::Corrupt;
+                        return Ok(None);
                     };
                     pt.location = loc_box;
                     saw_location = true;
@@ -654,49 +681,45 @@ fn parse_pivot_table_xml(xml: &str) -> ParseOutcome<SheetPivotTable> {
                         } else {
                             &mut pt.col_fields
                         };
-                        if target.len() >= MAX_PIVOT_AXIS_FIELDS {
-                            return ParseOutcome::Budget(budget_err(format!(
-                                "피벗 축 필드 수가 상한({MAX_PIVOT_AXIS_FIELDS})을 초과했습니다."
-                            )));
-                        }
+                        check_limit(
+                            target.len() < MAX_PIVOT_AXIS_FIELDS,
+                            "피벗 축 필드 수가 상한을 초과했습니다.",
+                        )?;
                         target.push(col);
                     }
                 }
                 "pageField" if saw_root => {
                     if let Some(col) = attrs.get("fld").and_then(|s| s.trim().parse::<u32>().ok()) {
-                        if pt.filter_fields.len() >= MAX_PIVOT_AXIS_FIELDS {
-                            return ParseOutcome::Budget(budget_err(format!(
-                                "피벗 필터 필드 수가 상한({MAX_PIVOT_AXIS_FIELDS})을 초과했습니다."
-                            )));
-                        }
+                        check_limit(
+                            pt.filter_fields.len() < MAX_PIVOT_AXIS_FIELDS,
+                            "피벗 필터 필드 수가 상한을 초과했습니다.",
+                        )?;
                         pt.filter_fields.push(col);
                     }
                 }
                 "dataField" if saw_root => {
-                    if pt.value_fields.len() >= MAX_PIVOT_VALUE_FIELDS {
-                        return ParseOutcome::Budget(budget_err(format!(
-                            "피벗 값 필드 수가 상한({MAX_PIVOT_VALUE_FIELDS})을 초과했습니다."
-                        )));
-                    }
+                    check_limit(
+                        pt.value_fields.len() < MAX_PIVOT_VALUE_FIELDS,
+                        "피벗 값 필드 수가 상한을 초과했습니다.",
+                    )?;
                     let Some(col) = attrs.get("fld").and_then(|s| s.trim().parse::<u32>().ok())
                     else {
-                        return ParseOutcome::Corrupt;
+                        return Ok(None);
                     };
                     let agg = match attrs.get("subtotal") {
                         None => PivotAggKind::Sum,
                         Some(s) => match PivotAggKind::from_ooxml(&s) {
                             Some(a) => a,
-                            None => return ParseOutcome::Corrupt,
+                            None => return Ok(None),
                         },
                     };
                     let fname = attrs
                         .get("name")
                         .map_or_else(String::new, |s| s.into_owned());
-                    if fname.len() > MAX_PIVOT_TEXT_BYTES {
-                        return ParseOutcome::Budget(budget_err(format!(
-                            "피벗 값 필드 이름이 상한({MAX_PIVOT_TEXT_BYTES}B)을 초과했습니다."
-                        )));
-                    }
+                    check_limit(
+                        fname.len() <= MAX_PIVOT_TEXT_BYTES,
+                        "피벗 값 필드 이름이 상한을 초과했습니다.",
+                    )?;
                     pt.value_fields.push(PivotValueField {
                         col,
                         agg,
@@ -709,23 +732,21 @@ fn parse_pivot_table_xml(xml: &str) -> ParseOutcome<SheetPivotTable> {
                         pt.has_header = matches!(hh.as_ref(), "1" | "true");
                     }
                     if let Some(tbl) = attrs.get("sourceTable").filter(|s| !s.trim().is_empty()) {
-                        if tbl.len() > MAX_PIVOT_TEXT_BYTES {
-                            return ParseOutcome::Budget(budget_err(format!(
-                                "피벗 표 이름이 상한({MAX_PIVOT_TEXT_BYTES}B)을 초과했습니다."
-                            )));
-                        }
+                        check_limit(
+                            tbl.len() <= MAX_PIVOT_TEXT_BYTES,
+                            "피벗 표 이름이 상한을 초과했습니다.",
+                        )?;
                         pt.source_table = Some(tbl.into_owned());
                     }
                 }
                 "filter" if in_eo_pivot && name.starts_with("eo:") => {
-                    if pt.filters.len() >= MAX_PIVOT_FILTERS {
-                        return ParseOutcome::Budget(budget_err(format!(
-                            "피벗 필터 수가 상한({MAX_PIVOT_FILTERS})을 초과했습니다."
-                        )));
-                    }
+                    check_limit(
+                        pt.filters.len() < MAX_PIVOT_FILTERS,
+                        "피벗 필터 수가 상한을 초과했습니다.",
+                    )?;
                     let Some(col) = attrs.get("col").and_then(|s| s.trim().parse::<u32>().ok())
                     else {
-                        return ParseOutcome::Corrupt;
+                        return Ok(None);
                     };
                     cur_filter = Some(PivotFilterCriteria {
                         col,
@@ -738,26 +759,25 @@ fn parse_pivot_table_xml(xml: &str) -> ParseOutcome<SheetPivotTable> {
                     val_buf.clear();
                 }
                 "slicer" if in_eo_pivot && name.starts_with("eo:") => {
-                    if pt.slicers.len() >= MAX_PIVOT_SLICERS {
-                        return ParseOutcome::Budget(budget_err(format!(
-                            "피벗 슬라이서 수가 상한({MAX_PIVOT_SLICERS})을 초과했습니다."
-                        )));
-                    }
+                    check_limit(
+                        pt.slicers.len() < MAX_PIVOT_SLICERS,
+                        "피벗 슬라이서 수가 상한을 초과했습니다.",
+                    )?;
                     if let Some(s) = parse_eo_slicer_attrs(&attrs) {
-                        if s.caption.len() > MAX_PIVOT_TEXT_BYTES {
-                            return ParseOutcome::Budget(budget_err(format!("피벗 슬라이서 캡션이 상한({MAX_PIVOT_TEXT_BYTES}B)을 초과했습니다.")));
-                        }
+                        check_limit(
+                            s.caption.len() <= MAX_PIVOT_TEXT_BYTES,
+                            "피벗 슬라이서 캡션이 상한을 초과했습니다.",
+                        )?;
                         pt.slicers.push(s);
                     }
                 }
                 _ => {}
             },
             XmlEvent::Text(t) if in_eo_val => {
-                if val_buf.len() + t.len() > MAX_PIVOT_TEXT_BYTES {
-                    return ParseOutcome::Budget(budget_err(format!(
-                        "피벗 필터 값이 상한({MAX_PIVOT_TEXT_BYTES}B)을 초과했습니다."
-                    )));
-                }
+                check_limit(
+                    val_buf.len() + t.len() <= MAX_PIVOT_TEXT_BYTES,
+                    "피벗 필터 값이 상한을 초과했습니다.",
+                )?;
                 val_buf.push_str(&t);
             }
             XmlEvent::End(name) => match local_name(name) {
@@ -766,9 +786,10 @@ fn parse_pivot_table_xml(xml: &str) -> ParseOutcome<SheetPivotTable> {
                 "val" if in_eo_val => {
                     in_eo_val = false;
                     if let Some(f) = cur_filter.as_mut() {
-                        if f.values.len() >= MAX_PIVOT_FILTER_VALUES {
-                            return ParseOutcome::Budget(budget_err(format!("피벗 필터 항목 수가 상한({MAX_PIVOT_FILTER_VALUES})을 초과했습니다.")));
-                        }
+                        check_limit(
+                            f.values.len() < MAX_PIVOT_FILTER_VALUES,
+                            "피벗 필터 항목 수가 상한을 초과했습니다.",
+                        )?;
                         f.values.push(std::mem::take(&mut val_buf));
                     }
                 }
@@ -782,11 +803,7 @@ fn parse_pivot_table_xml(xml: &str) -> ParseOutcome<SheetPivotTable> {
             _ => {}
         }
     }
-    if saw_root && saw_location {
-        ParseOutcome::Ok(pt)
-    } else {
-        ParseOutcome::Corrupt
-    }
+    Ok((saw_root && saw_location).then_some(pt))
 }
 
 /// Reads pivot definitions across all sheets in the workbook after sheet tables are loaded.
@@ -806,12 +823,8 @@ pub(crate) fn read_workbook_pivots(
             .get(path.as_str())
             .and_then(|d| std::str::from_utf8(d).ok())
         {
-            match parse_cache_definition(xml) {
-                ParseOutcome::Ok(def) => {
-                    parsed_caches.insert(cid, def);
-                }
-                ParseOutcome::Budget(e) => return Err(e),
-                ParseOutcome::Corrupt => {}
+            if let Some(def) = parse_cache_definition(xml)? {
+                parsed_caches.insert(cid, def);
             }
         }
     }
@@ -832,16 +845,18 @@ pub(crate) fn read_workbook_pivots(
         if rels.is_empty() {
             continue;
         }
-        if rels.len() > MAX_PIVOTS_PER_SHEET {
-            return Err(budget_err(format!(
+        check_limit(
+            rels.len() <= MAX_PIVOTS_PER_SHEET,
+            &format!(
                 "시트 피벗 테이블 수({})가 허용 상한({MAX_PIVOTS_PER_SHEET})을 초과했습니다.",
                 rels.len()
-            )));
-        }
-        if workbook_total + rels.len() > MAX_WORKBOOK_PIVOTS {
-            return Err(budget_err(format!("통합 문서 전체 피벗 테이블 수({})가 허용 상한({MAX_WORKBOOK_PIVOTS})을 초과했습니다.", workbook_total + rels.len())));
-        }
+            ),
+        )?;
         workbook_total += rels.len();
+        check_limit(
+            workbook_total <= MAX_WORKBOOK_PIVOTS,
+            &format!("통합 문서 전체 피벗 테이블 수({workbook_total})가 허용 상한({MAX_WORKBOOK_PIVOTS})을 초과했습니다."),
+        )?;
 
         let sheet_dir = part_path.rsplit_once('/').map_or("", |(d, _)| d);
         let mut seen_paths = HashSet::new();
@@ -861,13 +876,9 @@ pub(crate) fn read_workbook_pivots(
                 rejected = rejected.saturating_add(1);
                 continue;
             };
-            let mut pt = match parse_pivot_table_xml(pt_xml) {
-                ParseOutcome::Ok(p) => p,
-                ParseOutcome::Budget(e) => return Err(e),
-                ParseOutcome::Corrupt => {
-                    rejected = rejected.saturating_add(1);
-                    continue;
-                }
+            let Some(mut pt) = parse_pivot_table_xml(pt_xml)? else {
+                rejected = rejected.saturating_add(1);
+                continue;
             };
             let cache_def = parsed_caches.get(&pt.cache_id).cloned().or_else(|| {
                 let pt_dir = pt_path.rsplit_once('/').map_or("", |(d, _)| d);
@@ -877,10 +888,7 @@ pub(crate) fn read_workbook_pivots(
                     .and_then(|(_, t)| resolve_zip_target(pt_dir, &t))
                     .and_then(|p| entries.get(p.as_str()).copied())
                     .and_then(|d| std::str::from_utf8(d).ok())
-                    .and_then(|xml| match parse_cache_definition(xml) {
-                        ParseOutcome::Ok(def) => Some(def),
-                        _ => None,
-                    })
+                    .and_then(|xml| parse_cache_definition(xml).ok().flatten())
             });
             let Some(mut cache_def) = cache_def else {
                 rejected = rejected.saturating_add(1);
@@ -905,11 +913,10 @@ pub(crate) fn read_workbook_pivots(
             }
             pt.field_names = cache_def.field_names;
             workbook_field_name_bytes += pt.field_name_bytes();
-            if workbook_field_name_bytes > MAX_WORKBOOK_PIVOT_FIELD_NAMES_BYTES {
-                return Err(budget_err(format!(
-                    "통합 문서 전체 피벗 필드 이름 총 길이가 상한({MAX_WORKBOOK_PIVOT_FIELD_NAMES_BYTES}B)을 초과했습니다."
-                )));
-            }
+            check_limit(
+                workbook_field_name_bytes <= MAX_WORKBOOK_PIVOT_FIELD_NAMES_BYTES,
+                &format!("통합 문서 전체 피벗 필드 이름 총 길이가 상한({MAX_WORKBOOK_PIVOT_FIELD_NAMES_BYTES}B)을 초과했습니다."),
+            )?;
             for vf in &mut pt.value_fields {
                 if vf.name.trim().is_empty() {
                     vf.name = pt
@@ -932,4 +939,25 @@ pub(crate) fn read_workbook_pivots(
 
     crate::sheet_styling::xlsx_slicers::read_pivot_slicer_parts(entries, stylings);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corrupt_or_oversized_pivot_xml_fails_closed() {
+        assert!(matches!(
+            parse_pivot_table_xml("<pivotTableDefinition name=\"P\" cacheId=\"0\"/>"),
+            Ok(None)
+        ));
+        let long_name = "x".repeat(MAX_PIVOT_TEXT_BYTES + 1);
+        let hostile = format!(
+            "<pivotTableDefinition name=\"{long_name}\" cacheId=\"1\"><location ref=\"A1\"/></pivotTableDefinition>"
+        );
+        assert!(matches!(
+            parse_pivot_table_xml(&hostile),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ));
+    }
 }

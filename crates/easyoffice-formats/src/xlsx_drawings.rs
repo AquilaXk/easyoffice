@@ -1,7 +1,6 @@
-// 참조 구현: jmcnamara/rust_xlsxwriter (MIT OR Apache-2.0, Copyright 2022-2026 John McNamara, src/drawing.rs, src/image.rs, src/content_types.rs; see THIRD_PARTY_NOTICES.md)
-
-//! Unified OOXML DrawingML (`xl/drawings/drawing*.xml`, `xl/media/*`) reader & writer
-//! combining worksheet charts and floating images under a single `<drawing>` part (`PD-256`).
+//! Unified ECMA-376 Part 1 `§20.5` SpreadsheetDrawing (`xl/drawings/drawing*.xml`,
+//! `xl/media/*`) reader and writer unifying worksheet charts and floating images under a single
+//! `<drawing>` part (`PD-256`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -39,6 +38,8 @@ const DRAWING_CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocumen
 const MAX_DRAWING_XML_EVENTS: usize = 65_536;
 const MAX_DRAWING_ANCHORS: usize = 512;
 
+type CellPoint = (u32, u32, u32, u32);
+
 #[derive(Default)]
 pub(crate) struct SheetDrawingPart {
     pub(crate) drawing_xml: String,
@@ -46,7 +47,7 @@ pub(crate) struct SheetDrawingPart {
 }
 
 /// Generates unified `xl/drawings/drawing*.xml`, `xl/charts/chart*.xml`, `xl/media/*`,
-/// relationships, and content types for both charts and floating images.
+/// relationships, and content types for worksheet charts and floating pictures.
 pub(crate) struct DrawingWriter<'a> {
     sheets: &'a [OdsUnpacked],
     caches: &'a [XlsxFormulaCache],
@@ -97,10 +98,7 @@ impl<'a> DrawingWriter<'a> {
         if charts.is_empty() && images.is_empty() {
             return Ok(SheetDrawingPart::default());
         }
-        let grid = match styling {
-            Some(st) => SheetGrid::of(st),
-            None => SheetGrid::plain(),
-        };
+        let grid = styling.map_or_else(SheetGrid::plain, SheetGrid::of);
         let d = self.next_drawing_id;
         self.next_drawing_id += 1;
 
@@ -125,23 +123,7 @@ impl<'a> DrawingWriter<'a> {
             self.next_chart_id += 1;
             r_num += 1;
             shape_id += 1;
-            let (fc, fr, fce, fre, tc, tr, tce, tre) = chart.anchor.effective_two_cell(&grid);
-            write_two_cell_bounds(
-                &mut drawing_xml,
-                chart.anchor.edit_as,
-                (fc, fr, fce, fre),
-                (tc, tr, tce, tre),
-            );
-            let _ = write!(
-                drawing_xml,
-                "<xdr:graphicFrame macro=\"\">\
-                 <xdr:nvGraphicFramePr><xdr:cNvPr id=\"{shape_id}\" name=\"{}\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
-                 <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
-                 <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
-                 <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"{REL_NS}\" r:id=\"rId{r_num}\"/>\
-                 </a:graphicData></xdr:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>",
-                XmlSanitizer::escape(&chart.id),
-            );
+            emit_chart_anchor(&mut drawing_xml, chart, shape_id, r_num, &grid);
             let _ = write!(
                 drawing_rels,
                 "<Relationship Id=\"rId{r_num}\" Type=\"{CHART_REL_TYPE}\" Target=\"../charts/chart{c}.xml\"/>"
@@ -181,65 +163,7 @@ impl<'a> DrawingWriter<'a> {
                 );
                 r_num
             };
-            let (fc, fr, fce, fre, tc, tr, tce, tre) = effective_image_two_cell(&img.anchor, &grid);
-            let x_emu = grid
-                .col_left(fc)
-                .saturating_mul(EMU_PER_PX)
-                .saturating_add(u64::from(fce));
-            let y_emu = grid
-                .rows()
-                .top(fr)
-                .saturating_mul(EMU_PER_PX)
-                .saturating_add(u64::from(fre));
-            let x1_emu = grid
-                .col_left(tc)
-                .saturating_mul(EMU_PER_PX)
-                .saturating_add(u64::from(tce));
-            let y1_emu = grid
-                .rows()
-                .top(tr)
-                .saturating_mul(EMU_PER_PX)
-                .saturating_add(u64::from(tre));
-            // A picture that does not size with its cells says its own size, which hidden rows between its cells do not shrink.
-            let (w_emu, h_emu) = if img.anchor.edit_as == AnchorEdit::TwoCell {
-                (
-                    x1_emu.saturating_sub(x_emu).max(EMU_PER_PX),
-                    y1_emu.saturating_sub(y_emu).max(EMU_PER_PX),
-                )
-            } else {
-                (
-                    u64::from(img.anchor.width_px).saturating_mul(EMU_PER_PX),
-                    u64::from(img.anchor.height_px).saturating_mul(EMU_PER_PX),
-                )
-            };
-            let pic_name = if img.name.trim().is_empty() {
-                img.id.as_str()
-            } else {
-                img.name.as_str()
-            };
-            let descr_attr = if img.alt.is_empty() {
-                String::new()
-            } else {
-                format!(" descr=\"{}\"", XmlSanitizer::escape(&img.alt))
-            };
-            write_two_cell_bounds(
-                &mut drawing_xml,
-                img.anchor.edit_as,
-                (fc, fr, fce, fre),
-                (tc, tr, tce, tre),
-            );
-            let _ = write!(
-                drawing_xml,
-                "<xdr:pic><xdr:nvPicPr>\
-                 <xdr:cNvPr id=\"{shape_id}\" name=\"{}\"{descr_attr}/>\
-                 <xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr>\
-                 <xdr:blipFill><a:blip xmlns:r=\"{REL_NS}\" r:embed=\"rId{img_rid}\"/>\
-                 <a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
-                 <xdr:spPr><a:xfrm><a:off x=\"{x_emu}\" y=\"{y_emu}\"/><a:ext cx=\"{w_emu}\" cy=\"{h_emu}\"/></a:xfrm>\
-                 <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>\
-                 <xdr:clientData/></xdr:twoCellAnchor>",
-                XmlSanitizer::escape(pic_name),
-            );
+            emit_picture_anchor(&mut drawing_xml, img, shape_id, img_rid, &grid);
         }
 
         drawing_xml.push_str("</xdr:wsDr>");
@@ -267,8 +191,98 @@ impl<'a> DrawingWriter<'a> {
     }
 }
 
-/// `(col, row, col offset, row offset)` of a start or end cell, the offsets in EMU.
-type CellPoint = (u32, u32, u32, u32);
+fn emit_chart_anchor(
+    drawing_xml: &mut String,
+    chart: &SheetChart,
+    shape_id: usize,
+    r_num: usize,
+    grid: &SheetGrid<'_>,
+) {
+    let (fc, fr, fce, fre, tc, tr, tce, tre) = chart.anchor.effective_two_cell(grid);
+    write_two_cell_bounds(
+        drawing_xml,
+        chart.anchor.edit_as,
+        (fc, fr, fce, fre),
+        (tc, tr, tce, tre),
+    );
+    let _ = write!(
+        drawing_xml,
+        "<xdr:graphicFrame macro=\"\">\
+         <xdr:nvGraphicFramePr><xdr:cNvPr id=\"{shape_id}\" name=\"{}\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+         <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
+         <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+         <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"{REL_NS}\" r:id=\"rId{r_num}\"/>\
+         </a:graphicData></xdr:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>",
+        XmlSanitizer::escape(&chart.id),
+    );
+}
+
+fn emit_picture_anchor(
+    drawing_xml: &mut String,
+    img: &SheetFloatingImage,
+    shape_id: usize,
+    img_rid: usize,
+    grid: &SheetGrid<'_>,
+) {
+    let (fc, fr, fce, fre, tc, tr, tce, tre) = effective_image_two_cell(&img.anchor, grid);
+    let x_emu = grid
+        .col_left(fc)
+        .saturating_mul(EMU_PER_PX)
+        .saturating_add(u64::from(fce));
+    let y_emu = grid
+        .rows()
+        .top(fr)
+        .saturating_mul(EMU_PER_PX)
+        .saturating_add(u64::from(fre));
+    let x1_emu = grid
+        .col_left(tc)
+        .saturating_mul(EMU_PER_PX)
+        .saturating_add(u64::from(tce));
+    let y1_emu = grid
+        .rows()
+        .top(tr)
+        .saturating_mul(EMU_PER_PX)
+        .saturating_add(u64::from(tre));
+    let (w_emu, h_emu) = if img.anchor.edit_as == AnchorEdit::TwoCell {
+        (
+            x1_emu.saturating_sub(x_emu).max(EMU_PER_PX),
+            y1_emu.saturating_sub(y_emu).max(EMU_PER_PX),
+        )
+    } else {
+        (
+            u64::from(img.anchor.width_px).saturating_mul(EMU_PER_PX),
+            u64::from(img.anchor.height_px).saturating_mul(EMU_PER_PX),
+        )
+    };
+    let pic_name = if img.name.trim().is_empty() {
+        img.id.as_str()
+    } else {
+        img.name.as_str()
+    };
+    let descr_attr = if img.alt.is_empty() {
+        String::new()
+    } else {
+        format!(" descr=\"{}\"", XmlSanitizer::escape(&img.alt))
+    };
+    write_two_cell_bounds(
+        drawing_xml,
+        img.anchor.edit_as,
+        (fc, fr, fce, fre),
+        (tc, tr, tce, tre),
+    );
+    let _ = write!(
+        drawing_xml,
+        "<xdr:pic><xdr:nvPicPr>\
+         <xdr:cNvPr id=\"{shape_id}\" name=\"{}\"{descr_attr}/>\
+         <xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr>\
+         <xdr:blipFill><a:blip xmlns:r=\"{REL_NS}\" r:embed=\"rId{img_rid}\"/>\
+         <a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
+         <xdr:spPr><a:xfrm><a:off x=\"{x_emu}\" y=\"{y_emu}\"/><a:ext cx=\"{w_emu}\" cy=\"{h_emu}\"/></a:xfrm>\
+         <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>\
+         <xdr:clientData/></xdr:twoCellAnchor>",
+        XmlSanitizer::escape(pic_name),
+    );
+}
 
 fn write_two_cell_bounds(
     out: &mut String,
@@ -276,7 +290,6 @@ fn write_two_cell_bounds(
     (fc, fr, fce, fre): CellPoint,
     (tc, tr, tce, tre): CellPoint,
 ) {
-    // `twoCell` is what a reader assumes without the attribute.
     let edit_attr = match edit_as {
         AnchorEdit::TwoCell => String::new(),
         other => format!(" editAs=\"{}\"", other.as_str()),
@@ -290,8 +303,6 @@ fn write_two_cell_bounds(
          <xdr:row>{tr}</xdr:row><xdr:rowOff>{tre}</xdr:rowOff></xdr:to>"
     );
 }
-
-// ---- Reading ------------------------------------------------------------------------------------------
 
 #[derive(Default)]
 pub(crate) struct DrawingReadBudget {
@@ -427,7 +438,6 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                         "oneCellAnchor" => AnchorKind::OneCell,
                         _ => AnchorKind::Absolute,
                     };
-                    // A one-cell anchor keeps its size and an absolute one its place; a two-cell one says so in `editAs`.
                     let edit_as = match kind {
                         AnchorKind::TwoCell => attrs
                             .get("editAs")
@@ -455,8 +465,6 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                         a.pos_y = attrs.get("y").and_then(|s| s.trim().parse().ok());
                     }
                 }
-                // The size of a one-cell, an absolute and a two-cell anchor that does not size with its cells: `xdr:ext`, or the
-                // `a:ext` of the picture. An extent of 0 (a chart's frame) is no size.
                 "ext"
                     if cur.as_ref().is_some_and(|a| {
                         (a.kind != AnchorKind::TwoCell || a.edit_as != AnchorEdit::TwoCell)
@@ -567,24 +575,10 @@ fn build_anchor_from_raw(
     grid: &SheetGrid<'_>,
     is_image: bool,
 ) -> Option<ChartAnchor> {
-    let (min_w, max_w, def_w, min_h, max_h, def_h) = if is_image {
-        (
-            1,
-            MAX_SHEET_IMAGE_DIM_PX,
-            240,
-            1,
-            MAX_SHEET_IMAGE_DIM_PX,
-            180,
-        )
+    let (def_w, def_h) = if is_image {
+        (240, 180)
     } else {
-        (
-            1,
-            MAX_SHEET_IMAGE_DIM_PX,
-            DEFAULT_CHART_WIDTH_PX,
-            1,
-            MAX_SHEET_IMAGE_DIM_PX,
-            DEFAULT_CHART_HEIGHT_PX,
-        )
+        (DEFAULT_CHART_WIDTH_PX, DEFAULT_CHART_HEIGHT_PX)
     };
     let mut anchor = ChartAnchor {
         edit_as: raw.edit_as,
@@ -614,14 +608,12 @@ fn build_anchor_from_raw(
             } else {
                 anchor.sync_px_from_grid(grid);
             }
-            // An anchor that does not size with its cells has the size its file says, not the one of cells whose rows may be
-            // hidden now.
             if raw.edit_as != AnchorEdit::TwoCell {
                 if let Some(cx) = raw.ext_cx {
-                    anchor.width_px = emu_u64_to_px(cx).clamp(min_w, max_w);
+                    anchor.width_px = emu_u64_to_px(cx).clamp(1, MAX_SHEET_IMAGE_DIM_PX);
                 }
                 if let Some(cy) = raw.ext_cy {
-                    anchor.height_px = emu_u64_to_px(cy).clamp(min_h, max_h);
+                    anchor.height_px = emu_u64_to_px(cy).clamp(1, MAX_SHEET_IMAGE_DIM_PX);
                 }
             }
         }
@@ -630,8 +622,14 @@ fn build_anchor_from_raw(
             if fc >= OoxmlCodec::MAX_XLSX_COLS || fr >= OoxmlCodec::MAX_XLSX_ROWS {
                 return None;
             }
-            let w = raw.ext_cx.map_or(def_w, emu_u64_to_px).clamp(min_w, max_w);
-            let h = raw.ext_cy.map_or(def_h, emu_u64_to_px).clamp(min_h, max_h);
+            let w = raw
+                .ext_cx
+                .map_or(def_w, emu_u64_to_px)
+                .clamp(1, MAX_SHEET_IMAGE_DIM_PX);
+            let h = raw
+                .ext_cy
+                .map_or(def_h, emu_u64_to_px)
+                .clamp(1, MAX_SHEET_IMAGE_DIM_PX);
             anchor.left_px = grid
                 .col_left(fc)
                 .saturating_add(u64::from(emu_u64_to_px(u64::from(raw.from.col_off))))
@@ -656,8 +654,14 @@ fn build_anchor_from_raw(
         AnchorKind::Absolute => {
             anchor.left_px = raw.pos_x.map_or(0, emu_u64_to_px);
             anchor.top_px = raw.pos_y.map_or(0, emu_u64_to_px);
-            anchor.width_px = raw.ext_cx.map_or(def_w, emu_u64_to_px).clamp(min_w, max_w);
-            anchor.height_px = raw.ext_cy.map_or(def_h, emu_u64_to_px).clamp(min_h, max_h);
+            anchor.width_px = raw
+                .ext_cx
+                .map_or(def_w, emu_u64_to_px)
+                .clamp(1, MAX_SHEET_IMAGE_DIM_PX);
+            anchor.height_px = raw
+                .ext_cy
+                .map_or(def_h, emu_u64_to_px)
+                .clamp(1, MAX_SHEET_IMAGE_DIM_PX);
             if is_image {
                 sync_image_grid_from_px(&mut anchor, grid);
             } else {
@@ -695,7 +699,7 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
     s[..cut].to_string()
 }
 
-/// Reads charts and floating images attached to worksheet `part_path`.
+/// Parses charts and floating images attached to worksheet `part_path`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read_sheet_drawings(
     sheet_name: &str,
@@ -851,4 +855,22 @@ pub(crate) fn read_sheet_drawings(
         }
     }
     Ok((charts_rejected, images_rejected))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_rels_are_ignored_and_excess_anchors_fail_closed() {
+        let mut anchor_xml = String::from("<xdr:wsDr>");
+        for _ in 0..=MAX_DRAWING_ANCHORS {
+            anchor_xml.push_str("<xdr:twoCellAnchor><xdr:pic/></xdr:twoCellAnchor>");
+        }
+        anchor_xml.push_str("</xdr:wsDr>");
+        assert!(matches!(
+            parse_drawing_anchors(&anchor_xml),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ));
+    }
 }

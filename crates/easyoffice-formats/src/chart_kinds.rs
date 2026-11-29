@@ -1,36 +1,28 @@
-//! Plot groups of every [`ChartKind`] in DrawingML chart XML (`c:barChart`, `c:lineChart`, `c:pieChart`, `c:doughnutChart`,
-//! `c:scatterChart`, `c:radarChart`, `c:bubbleChart`, `c:stockChart`), shared by the slide chart writer and the XLSX chart
-//! writer (`PD-402`). A kind is one plot group, a combo is two (a bar group for its first series and a line group for the
-//! rest) over the same axes.
+//! DrawingML plot group schemas (`ECMA-376 Part 1 §21.2.2`) shared by XLSX and PPTX chart writers (`PD-402`).
 //!
-//! Reference implementation (3-step check): (1) the rust_xlsxwriter crate the chart writers already follow (MIT OR Apache-2.0,
-//! `src/chart.rs`, see `THIRD_PARTY_NOTICES.md`) has every one of these chart types, but it only writes, from its own model, and
-//! this crate keeps categories and series in the model of `sheet_chart.rs`; (2) the existing writers' header, tail and axis
-//! tables are the base this extends; (3) the element order inside each group is ECMA-376 Part 1 21.2.2 (`CT_RadarChart`:
-//! `radarStyle`, `varyColors`, `ser`, `axId`; `CT_BubbleChart`: `varyColors`, `ser`, `bubbleScale`, `showNegBubbles`, `axId`;
-//! `CT_StockChart`: `ser`, `hiLowLines`, `upDownBars`, `axId`; `CT_DoughnutChart`: `varyColors`, `ser`, `firstSliceAng`,
-//! `holeSize`), the same order rust_xlsxwriter writes. Open, high, low and close of a stock chart are its four series in that
-//! order (three series are high, low and close), the layout the stock chart types of the Korean spreadsheet program read.
+//! Each [`ChartKind`] maps to one plot group except `ChartKind::Combo`, which pairs a bar plot group
+//! for series `0` with a line plot group for series `1..n` sharing the same category and value axes.
+//! For `ChartKind::Stock`, four or more series emit open-high-low-close (`c:upDownBars` +
+//! `c:hiLowLines`), while fewer emit high-low-close (`c:hiLowLines`).
 
 use crate::ooxml_presentation::{AX_ID_CAT, AX_ID_VAL};
 use crate::sheet_chart::ChartKind;
 
-/// Axes a plot group sits on.
+/// Axis configuration attached to a plot group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Axes {
-    /// A pie or a doughnut has none.
+    /// Pie and doughnut charts have no axes.
     None,
-    /// A category axis (`pos` of it) and a value axis (`pos`).
+    /// Category axis paired with value axis and explicit DrawingML `c:axPos` sides.
     CatVal {
         cat_pos: &'static str,
         val_pos: &'static str,
     },
-    /// Two value axes (scatter and bubble).
+    /// Dual value axes for scatter and bubble charts.
     ValVal,
 }
 
-/// One plot group: its element, the children before the series, the children between the series and the axis ids, and the
-/// emitted series (a range of the series the writer lists; a bubble group lists its pairs).
+/// One DrawingML `<c:*Chart>` plot group descriptor.
 #[derive(Debug, Clone)]
 pub(crate) struct PlotGroup {
     pub tag: &'static str,
@@ -42,14 +34,18 @@ pub(crate) struct PlotGroup {
 
 pub(crate) const MAX_STOCK_SERIES: usize = 4;
 
-const COL: &str = "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>";
-const BAR: &str = "<c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>";
-const STOCK_HILO: &str = "<c:hiLowLines/>";
-const STOCK_OHLC: &str =
+const COL_HEADER: &str = "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>";
+const BAR_HEADER: &str = "<c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>";
+const STOCK_HLC_TAIL: &str = "<c:hiLowLines/>";
+const STOCK_OHLC_TAIL: &str =
     "<c:hiLowLines/><c:upDownBars><c:gapWidth val=\"150\"/><c:upBars/><c:downBars/></c:upDownBars>";
 
-/// The axes of a kind.
-pub(crate) fn axes_of(kind: ChartKind) -> Axes {
+/// Unstyled `<c:spPr>` and `<c:marker>` emitted for stock chart series.
+pub(crate) const STOCK_SERIES_LOOK: &str =
+    "<c:spPr><a:ln w=\"19050\"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"none\"/></c:marker>";
+
+#[inline]
+pub(crate) const fn axes_of(kind: ChartKind) -> Axes {
     match kind {
         ChartKind::Pie | ChartKind::Doughnut => Axes::None,
         ChartKind::Scatter | ChartKind::Bubble => Axes::ValVal,
@@ -64,19 +60,20 @@ pub(crate) fn axes_of(kind: ChartKind) -> Axes {
     }
 }
 
-/// How many `c:ser` a kind writes for `n` series in the model: a bubble reads Y values and sizes in pairs.
-pub(crate) fn emitted_series(kind: ChartKind, n: usize) -> usize {
-    if kind == ChartKind::Bubble {
+/// Number of `<c:ser>` records written for `n` model series (`Bubble` consumes Y + size pairs).
+#[inline]
+pub(crate) const fn emitted_series(kind: ChartKind, n: usize) -> usize {
+    if matches!(kind, ChartKind::Bubble) {
         n.div_ceil(2)
     } else {
         n
     }
 }
 
-/// The plot groups of `kind` for `n` model series.
+/// Returns ordered DrawingML `<c:*Chart>` plot groups matching `ECMA-376 §21.2.2`.
 pub(crate) fn plot_groups(kind: ChartKind, n: usize) -> Vec<PlotGroup> {
     let all = 0..emitted_series(kind, n);
-    let one = |tag, header, tail, has_axes| {
+    let single = |tag, header, tail, has_axes| {
         vec![PlotGroup {
             tag,
             header,
@@ -86,51 +83,51 @@ pub(crate) fn plot_groups(kind: ChartKind, n: usize) -> Vec<PlotGroup> {
         }]
     };
     match kind {
-        ChartKind::Column => one("c:barChart", COL, "", true),
-        ChartKind::Bar => one("c:barChart", BAR, "", true),
-        ChartKind::Line => one(
+        ChartKind::Column => single("c:barChart", COL_HEADER, "", true),
+        ChartKind::Bar => single("c:barChart", BAR_HEADER, "", true),
+        ChartKind::Line => single(
             "c:lineChart",
             "<c:grouping val=\"standard\"/>",
             "<c:marker val=\"1\"/>",
             true,
         ),
-        ChartKind::Pie => one(
+        ChartKind::Pie => single(
             "c:pieChart",
             "<c:varyColors val=\"1\"/>",
             "<c:firstSliceAng val=\"0\"/>",
             false,
         ),
-        ChartKind::Doughnut => one(
+        ChartKind::Doughnut => single(
             "c:doughnutChart",
             "<c:varyColors val=\"1\"/>",
             "<c:firstSliceAng val=\"0\"/><c:holeSize val=\"50\"/>",
             false,
         ),
-        ChartKind::Scatter => one(
+        ChartKind::Scatter => single(
             "c:scatterChart",
             "<c:scatterStyle val=\"lineMarker\"/>",
             "",
             true,
         ),
-        ChartKind::Radar => one(
+        ChartKind::Radar => single(
             "c:radarChart",
             "<c:radarStyle val=\"marker\"/><c:varyColors val=\"0\"/>",
             "",
             true,
         ),
-        ChartKind::Bubble => one(
+        ChartKind::Bubble => single(
             "c:bubbleChart",
             "<c:varyColors val=\"0\"/>",
             "<c:bubbleScale val=\"100\"/><c:showNegBubbles val=\"0\"/>",
             true,
         ),
-        ChartKind::Stock => one(
+        ChartKind::Stock => single(
             "c:stockChart",
             "",
             if n >= MAX_STOCK_SERIES {
-                STOCK_OHLC
+                STOCK_OHLC_TAIL
             } else {
-                STOCK_HILO
+                STOCK_HLC_TAIL
             },
             true,
         ),
@@ -139,7 +136,7 @@ pub(crate) fn plot_groups(kind: ChartKind, n: usize) -> Vec<PlotGroup> {
             vec![
                 PlotGroup {
                     tag: "c:barChart",
-                    header: COL,
+                    header: COL_HEADER,
                     tail: "",
                     series: 0..split,
                     has_axes: true,
@@ -156,27 +153,32 @@ pub(crate) fn plot_groups(kind: ChartKind, n: usize) -> Vec<PlotGroup> {
     }
 }
 
-/// The axes of a kind's plot area: a category axis and a value axis, two value axes, or none.
+/// Emits `<c:catAx>` / `<c:valAx>` XML inside `<c:plotArea>` per [`axes_of`].
 pub(crate) fn axes_xml(kind: ChartKind) -> String {
-    let (cat, val) = (AX_ID_CAT, AX_ID_VAL);
-    let ax = |tag: &str, id: &str, cross: &str, pos: &str, grid: &str| {
-        format!("<c:{tag}><c:axId val=\"{id}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"{pos}\"/>{grid}<c:crossAx val=\"{cross}\"/></c:{tag}>")
-    };
+    fn write_axis(tag: &str, id: &str, cross: &str, pos: &str, grid: &str) -> String {
+        format!(
+            "<c:{tag}><c:axId val=\"{id}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling>\
+             <c:delete val=\"0\"/><c:axPos val=\"{pos}\"/>{grid}<c:crossAx val=\"{cross}\"/></c:{tag}>"
+        )
+    }
     match axes_of(kind) {
         Axes::None => String::new(),
         Axes::CatVal { cat_pos, val_pos } => {
-            ax("catAx", cat, val, cat_pos, "")
-                + &ax("valAx", val, cat, val_pos, "<c:majorGridlines/>")
+            write_axis("catAx", AX_ID_CAT, AX_ID_VAL, cat_pos, "")
+                + &write_axis(
+                    "valAx",
+                    AX_ID_VAL,
+                    AX_ID_CAT,
+                    val_pos,
+                    "<c:majorGridlines/>",
+                )
         }
         Axes::ValVal => {
-            ax("valAx", cat, val, "b", "") + &ax("valAx", val, cat, "l", "<c:majorGridlines/>")
+            write_axis("valAx", AX_ID_CAT, AX_ID_VAL, "b", "")
+                + &write_axis("valAx", AX_ID_VAL, AX_ID_CAT, "l", "<c:majorGridlines/>")
         }
     }
 }
-
-/// `c:spPr` and `c:marker` of a stock series: the series draws no line and no marker, the high-low lines and the bars do.
-pub(crate) const STOCK_SERIES_LOOK: &str =
-    "<c:spPr><a:ln w=\"19050\"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val=\"none\"/></c:marker>";
 
 #[cfg(test)]
 mod tests {

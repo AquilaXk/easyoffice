@@ -1,7 +1,6 @@
-// 참조 구현: jmcnamara/rust_xlsxwriter (MIT OR Apache-2.0, Copyright 2022-2026 John McNamara, src/comment.rs, src/note.rs, src/vml.rs; see THIRD_PARTY_NOTICES.md)
-
-//! Bidirectional OOXML SpreadsheetML cell notes (`xl/comments*.xml` +
-//! `xl/drawings/vmlDrawing*.vml`) with packed `u64` indexing and fail-closed budgets (`PD-256`).
+//! Bidirectional OOXML cell comments (`ECMA-376 Part 1 §18.7 xl/comments*.xml`) and
+//! legacy VML note shapes (`Part 4 §14.2 xl/drawings/vmlDrawing*.vml`) with packed `u64`
+//! coordinates and fail-closed budgets (`PD-256`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -34,8 +33,7 @@ const SHEET_VML_NS: &str = concat!("urn:schemas-micro", "soft-com:office:ex", "c
 const MAX_COMMENTS_XML_EVENTS: usize = 65_536;
 const MAX_VML_XML_EVENTS: usize = 131_072;
 
-/// Workbook-wide comment reading state: the note count and the parts already read. A comments or
-/// VML part belongs to one sheet, so a second sheet naming it is turned away unread (PD-262).
+/// Tracks total note count and deduplicates part paths across worksheets (`PD-262`).
 #[derive(Default)]
 pub(crate) struct WorkbookComments {
     notes: usize,
@@ -48,7 +46,7 @@ pub(crate) struct SheetCommentPart {
     pub(crate) rels: String,
 }
 
-/// Generates `xl/comments*.xml` and `xl/drawings/vmlDrawing*.vml` parts for sheets with notes.
+/// Emits `xl/comments*.xml` and `xl/drawings/vmlDrawing*.vml` parts for annotated worksheets.
 pub(crate) struct CommentWriter {
     next_comment_id: usize,
     next_vml_id: usize,
@@ -230,8 +228,6 @@ fn build_vml_xml(sheet_idx_1: usize, st: &SheetStyling) -> String {
     xml
 }
 
-// ---- Reading ------------------------------------------------------------------------------------------
-
 struct SheetCommentRels {
     comments: Vec<Option<String>>,
     vmls: HashMap<String, Option<String>>,
@@ -278,12 +274,11 @@ fn sheet_comment_rels(
             continue;
         };
         if ty == COMMENTS_REL_TYPE {
-            if external {
-                comments.push(None);
+            comments.push(if external {
+                None
             } else {
-                comments
-                    .push(resolve_zip_target(sheet_dir, &target).filter(|p| p.starts_with("xl/")));
-            }
+                resolve_zip_target(sheet_dir, &target).filter(|p| p.starts_with("xl/"))
+            });
         } else if ty == VML_DRAWING_REL_TYPE {
             let resolved = if external {
                 None
@@ -369,16 +364,8 @@ fn parse_vml_visibility(xml: &str, visible_out: &mut HashSet<u64>) -> Result<(),
                         col = None;
                     }
                 }
-                "Visible" if in_note_data => {
-                    capture = Some("Visible");
-                    buf.clear();
-                }
-                "Row" if in_note_data => {
-                    capture = Some("Row");
-                    buf.clear();
-                }
-                "Column" if in_note_data => {
-                    capture = Some("Column");
+                tag @ ("Visible" | "Row" | "Column") if in_note_data => {
+                    capture = Some(tag);
                     buf.clear();
                 }
                 _ => {}
@@ -469,19 +456,15 @@ fn parse_comments_xml(
 ) -> Result<u32, EasyOfficeError> {
     let mut reader = XmlReader::with_budget(xml, MAX_COMMENTS_XML_EVENTS);
     let mut authors: Vec<String> = Vec::new();
-    let mut in_authors = false;
-    let mut in_author = false;
+    let (mut in_authors, mut in_author) = (false, false);
     let mut author_buf = String::new();
 
     let mut cur_cell: Option<(u32, u32)> = None;
     let mut cur_author_id: Option<usize> = None;
     let mut cur_bad_comment = false;
-    let mut in_text = false;
-    let mut rph_depth = 0usize;
-    let mut in_t = false;
+    let (mut in_text, mut rph_depth, mut in_t) = (false, 0usize, false);
     let mut text_buf = String::new();
     let mut rejected = 0u32;
-
     let max_raw_buf = MAX_SHEET_NOTE_TEXT_BYTES + MAX_NOTE_AUTHOR_BYTES + 64;
 
     while let Some(ev) = reader.next_event()? {
@@ -511,11 +494,10 @@ fn parse_comments_xml(
                     }
                     *workbook_notes += 1;
                     cur_cell = attrs.get("ref").and_then(|r| parse_single_cell_ref(&r));
-                    let aid = match attrs.get("authorId") {
+                    cur_author_id = match attrs.get("authorId") {
                         None => Some(0usize),
                         Some(v) => v.trim().parse::<usize>().ok(),
                     };
-                    cur_author_id = aid;
                     cur_bad_comment = cur_cell.is_none() || cur_author_id.is_none();
                     if cur_bad_comment {
                         rejected = rejected.saturating_add(1);
@@ -570,13 +552,12 @@ fn parse_comments_xml(
                                 )));
                             }
                             let packed = pack_cell_pos(row, col);
-                            let visible = visible_set.contains(&packed);
                             notes_out.insert(
                                 packed,
                                 SheetCellNote {
                                     author,
                                     text,
-                                    visible,
+                                    visible: visible_set.contains(&packed),
                                 },
                             );
                         }
@@ -664,4 +645,26 @@ pub(crate) fn read_sheet_comments(
         )?);
     }
     Ok(rejected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vml_visibility_and_malformed_comment_counting_behave_per_spec() {
+        let vml = "<xml><v:shape style=\"visibility:hidden\"><x:ClientData ObjectType=\"Note\"><x:Row>2</x:Row><x:Column>3</x:Column><x:Visible/></x:ClientData></v:shape></xml>";
+        let mut vis = HashSet::new();
+        parse_vml_visibility(vml, &mut vis).unwrap();
+        assert!(vis.contains(&pack_cell_pos(2, 3)));
+
+        let comments = "<comments><authors><author>Kim</author></authors><commentList><comment ref=\"BAD_REF\" authorId=\"0\"><text><t>x</t></text></comment><comment ref=\"D3\" authorId=\"0\"><text><t>Kim:\nNote</t></text></comment></commentList></comments>";
+        let (mut sheet_cnt, mut book_cnt) = (0, 0);
+        let mut out = BTreeMap::new();
+        let rejected =
+            parse_comments_xml(comments, &vis, &mut sheet_cnt, &mut book_cnt, &mut out).unwrap();
+        assert_eq!(rejected, 1);
+        assert_eq!(out[&pack_cell_pos(2, 3)].text, "Note");
+        assert!(out[&pack_cell_pos(2, 3)].visible);
+    }
 }

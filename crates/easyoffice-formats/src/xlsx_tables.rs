@@ -429,7 +429,7 @@ fn resolve_columns<'a>(
     (names, fixes)
 }
 
-/// The XML of one table part.
+/// Serializes an OOXML `<table xmlns="...">` part (`ECMA-376 Part 1 §18.5.1.2-5`).
 fn table_xml(
     id: usize,
     table: &SheetTable,
@@ -438,9 +438,13 @@ fn table_xml(
     totals: &[ColumnTotals],
     dxf: &DxfTable,
 ) -> String {
-    let name = XmlSanitizer::escape(&table.name);
-    let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><table xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" id=\"{id}\" name=\"{name}\" displayName=\"{name}\" ref=\"{}\"",
+    let esc_name = XmlSanitizer::escape(&table.name);
+    let mut out = String::with_capacity(512 + columns.len() * 64);
+    let _ = write!(
+        out,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <table xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
+         id=\"{id}\" name=\"{esc_name}\" displayName=\"{esc_name}\" ref=\"{}\"",
         table.range.to_a1()
     );
     if !table.header {
@@ -457,6 +461,20 @@ fn table_xml(
         filter.hidden_buttons.clone_from(&table.hidden_buttons);
         out.push_str(&autofilter_xml(&filter, dxf));
     }
+    write_table_columns(&mut out, table, columns, calc, totals);
+    write_table_style_info(&mut out, table, dxf);
+    crate::sheet_styling::xlsx_slicers::write_table_slicers_ext(&mut out, &table.slicers);
+    out.push_str("</table>");
+    out
+}
+
+fn write_table_columns(
+    out: &mut String,
+    table: &SheetTable,
+    columns: &[String],
+    calc: &[Option<String>],
+    totals: &[ColumnTotals],
+) {
     let _ = write!(out, "<tableColumns count=\"{}\">", columns.len());
     for (i, column) in columns.iter().enumerate() {
         let _ = write!(
@@ -467,21 +485,20 @@ fn table_xml(
         );
         let tot = totals.get(i).filter(|_| table.totals);
         if let Some(t) = tot {
-            write_attributes(&mut out, t);
+            write_attributes(out, t);
         }
-        let calc_child = calc.get(i).and_then(Option::as_deref).map(|f| {
-            format!(
-                "<calculatedColumnFormula>{}</calculatedColumnFormula>",
-                XmlSanitizer::escape(f)
-            )
-        });
-        let tot_child = tot.and_then(formula_child);
-        if calc_child.is_some() || tot_child.is_some() {
+        let calc_body = calc.get(i).and_then(Option::as_deref);
+        let tot_elem = tot.and_then(formula_child);
+        if calc_body.is_some() || tot_elem.is_some() {
             out.push('>');
-            if let Some(c) = calc_child {
-                out.push_str(&c);
+            if let Some(f) = calc_body {
+                let _ = write!(
+                    out,
+                    "<calculatedColumnFormula>{}</calculatedColumnFormula>",
+                    XmlSanitizer::escape(f)
+                );
             }
-            if let Some(t) = tot_child {
+            if let Some(t) = tot_elem {
                 out.push_str(&t);
             }
             out.push_str("</tableColumn>");
@@ -489,22 +506,22 @@ fn table_xml(
             out.push_str("/>");
         }
     }
-    out.push_str("</tableColumns><tableStyleInfo");
+    out.push_str("</tableColumns>");
+}
+
+fn write_table_style_info(out: &mut String, table: &SheetTable, dxf: &DxfTable) {
+    out.push_str("<tableStyleInfo");
     if let Some(style) = dxf.table_style_name(table).or(table.style.as_deref()) {
         let _ = write!(out, " name=\"{}\"", XmlSanitizer::escape(style));
     }
-    let bit = |on: bool| u8::from(on);
     let _ = write!(
         out,
         " showFirstColumn=\"{}\" showLastColumn=\"{}\" showRowStripes=\"{}\" showColumnStripes=\"{}\"/>",
-        bit(table.first_column),
-        bit(table.last_column),
-        bit(table.row_stripes),
-        bit(table.column_stripes)
+        u8::from(table.first_column),
+        u8::from(table.last_column),
+        u8::from(table.row_stripes),
+        u8::from(table.column_stripes),
     );
-    crate::sheet_styling::xlsx_slicers::write_table_slicers_ext(&mut out, &table.slicers);
-    out.push_str("</table>");
-    out
 }
 
 /// What a sheet's tables add to the package.

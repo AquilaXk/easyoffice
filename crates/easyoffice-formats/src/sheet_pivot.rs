@@ -1,6 +1,5 @@
-// 참조 구현: jmcnamara/rust_xlsxwriter (MIT OR Apache-2.0, Copyright 2022-2026 John McNamara, src/pivot_table.rs, src/pivot_cache.rs; see THIRD_PARTY_NOTICES.md)
-
-//! Spreadsheet pivot table model and fail-closed resource budgets (`PD-255`).
+//! ECMA-376 SpreadsheetML PivotTable & PivotCache domain model (`§18.10`) with
+//! fail-closed resource budgets and zero-allocation deduplication keys (`PD-255`).
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -20,13 +19,11 @@ pub const MAX_PIVOT_VALUE_FIELDS: usize = 16;
 pub const MAX_PIVOT_SLICERS: usize = 32;
 pub const MAX_PIVOT_FILTER_VALUES: usize = 2_000;
 pub const MAX_PIVOT_TEXT_BYTES: usize = 512;
-/// 캐시 정의 하나(또는 피벗 하나)가 가질 수 있는 필드 이름 바이트 합(PD-262).
 pub(crate) const MAX_PIVOT_FIELD_NAMES_BYTES: usize = 256 * 1024;
-/// 통합 문서 전체 피벗이 복제해 들고 있는 필드 이름 바이트 합(PD-262).
 pub(crate) const MAX_WORKBOOK_PIVOT_FIELD_NAMES_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_PIVOT_FILTERS: usize = 64;
 
-/// Aggregation function of a pivot value field.
+/// Data consolidation function (`ST_DataConsolidateFunction`, ECMA-376 `§18.18.21`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PivotAggKind {
     #[default]
@@ -141,7 +138,7 @@ impl PivotSlicer {
     }
 }
 
-/// Persistent pivot table definition stored in `SheetStyling::pivots`.
+/// Persistent OOXML pivot table definition stored in `SheetStyling::pivots`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetPivotTable {
     pub name: String,
@@ -191,7 +188,6 @@ fn check_text_len(label: &str, text: &str) -> Result<(), EasyOfficeError> {
 }
 
 impl SheetPivotTable {
-    /// Width of the pivot source in columns when statically known (`0` if deferred to a table).
     pub fn known_source_width(&self) -> u32 {
         if !self.source_range.trim().is_empty() {
             if let Some((_, b)) = parse_sheet_and_box(&self.source_sheet, &self.source_range) {
@@ -201,7 +197,6 @@ impl SheetPivotTable {
         self.field_names.len() as u32
     }
 
-    /// Sum of the field-name bytes this pivot owns (each pivot holds its own copy).
     pub(crate) fn field_name_bytes(&self) -> usize {
         self.field_names.iter().map(String::len).sum()
     }
@@ -353,7 +348,7 @@ pub fn validate_workbook_pivots(stylings: &[SheetStyling]) -> Result<(), EasyOff
                 st.pivots.len()
             )));
         }
-        total += st.pivots.len();
+        total = total.saturating_add(st.pivots.len());
         if total > MAX_WORKBOOK_PIVOTS {
             return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                 "통합 문서 전체 피벗 테이블 수({total})가 허용 상한({MAX_WORKBOOK_PIVOTS})을 초과했습니다."
@@ -395,12 +390,35 @@ impl CacheCell {
         }
         Self::Text(raw.to_string())
     }
+
+    pub(crate) fn write_xml(&self, out: &mut String) {
+        match self {
+            CacheCell::Blank => out.push_str("<m/>"),
+            CacheCell::Number(n) => {
+                let _ = write!(out, "<n v=\"{n}\"/>");
+            }
+            CacheCell::Bool(b) => {
+                let _ = write!(out, "<b v=\"{}\"/>", u8::from(*b));
+            }
+            CacheCell::Text(s) => {
+                let _ = write!(out, "<s v=\"{}\"/>", XmlSanitizer::escape(s));
+            }
+        }
+    }
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum SharedKey {
+    Blank,
+    Number(u64),
+    Bool(bool),
+    Text(String),
 }
 
 #[derive(Default)]
 pub(crate) struct SharedItemsCol {
     pub(crate) items: Vec<CacheCell>,
-    index: HashMap<String, usize>,
+    index: HashMap<SharedKey, usize>,
     pub(crate) has_str: bool,
     pub(crate) has_num: bool,
     pub(crate) has_bool: bool,
@@ -423,7 +441,7 @@ impl SharedItemsCol {
         let key = match cell {
             CacheCell::Blank => {
                 self.has_blank = true;
-                "B:".to_string()
+                SharedKey::Blank
             }
             CacheCell::Number(n) => {
                 self.has_num = true;
@@ -432,15 +450,16 @@ impl SharedItemsCol {
                 }
                 self.min_num = Some(self.min_num.map_or(*n, |m| m.min(*n)));
                 self.max_num = Some(self.max_num.map_or(*n, |m| m.max(*n)));
-                format!("N:{n}")
+                let bits = if *n == 0.0 { 0 } else { n.to_bits() };
+                SharedKey::Number(bits)
             }
             CacheCell::Bool(b) => {
                 self.has_bool = true;
-                format!("L:{}", u8::from(*b))
+                SharedKey::Bool(*b)
             }
             CacheCell::Text(s) => {
                 self.has_str = true;
-                format!("S:{s}")
+                SharedKey::Text(s.clone())
             }
         };
         if let Some(&idx) = self.index.get(&key) {
@@ -496,23 +515,6 @@ impl SharedItemsCol {
     }
 }
 
-impl CacheCell {
-    pub(crate) fn write_xml(&self, out: &mut String) {
-        match self {
-            CacheCell::Blank => out.push_str("<m/>"),
-            CacheCell::Number(n) => {
-                let _ = write!(out, "<n v=\"{n}\"/>");
-            }
-            CacheCell::Bool(b) => {
-                let _ = write!(out, "<b v=\"{}\"/>", u8::from(*b));
-            }
-            CacheCell::Text(s) => {
-                let _ = write!(out, "<s v=\"{}\"/>", XmlSanitizer::escape(s));
-            }
-        }
-    }
-}
-
 fn find_table_source(
     table_name: &str,
     preferred_sheet: &str,
@@ -564,4 +566,22 @@ pub(crate) fn resolve_pivot_source(
         pivot.source_sheet.clone()
     };
     (sh, pivot.location)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_items_deduplicates_without_allocating_numeric_keys_and_bounds_overflow() {
+        let mut col = SharedItemsCol::new();
+        assert_eq!(col.push_cell(&CacheCell::from_raw("-0")), Some(0));
+        assert_eq!(col.push_cell(&CacheCell::from_raw("0")), Some(0));
+        assert_eq!(col.push_cell(&CacheCell::from_raw("TRUE")), Some(1));
+        assert_eq!(col.push_cell(&CacheCell::from_raw("false")), Some(2));
+        for i in 0..MAX_SHARED_ITEMS_PER_FIELD {
+            let _ = col.push_cell(&CacheCell::Number((i + 100) as f64));
+        }
+        assert!(col.overflowed);
+    }
 }

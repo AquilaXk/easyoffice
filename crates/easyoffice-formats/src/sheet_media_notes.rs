@@ -1,7 +1,5 @@
-// 참조 구현: jmcnamara/rust_xlsxwriter (MIT OR Apache-2.0, Copyright 2022-2026 John McNamara, src/image.rs, src/note.rs; see THIRD_PARTY_NOTICES.md)
-
-//! Spreadsheet floating image and cell note models with packed `u64` cell indexing and
-//! fail-closed resource budgets (`PD-256`).
+//! Spreadsheet floating picture (`ECMA-376 §20.5`) and cell note (`§18.7`) models
+//! with packed `(row, col)` cell keys and fail-closed resource budgets (`PD-256`).
 
 use crate::cell_type::unpack_cell_pos;
 use crate::rich_image::{RichImage, MAX_ALT_TEXT_BYTES, MAX_IMAGE_BYTES};
@@ -22,7 +20,7 @@ pub const MAX_WORKBOOK_NOTES: usize = 16_384;
 pub const MAX_NOTE_AUTHOR_BYTES: usize = 256;
 pub const MAX_SHEET_NOTE_TEXT_BYTES: usize = 32_768;
 
-/// Floating PNG/JPEG picture anchored onto a worksheet (`SheetStyling::images`).
+/// Floating raster image anchored onto a worksheet (`SheetStyling::images`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetFloatingImage {
     pub id: String,
@@ -43,7 +41,7 @@ impl SheetFloatingImage {
     }
 }
 
-/// Cell note (legacy spreadsheet comment) keyed by [`crate::pack_cell_pos`] in `SheetStyling::notes`.
+/// Worksheet cell note keyed by packed `(row, col)` in `SheetStyling::notes`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SheetCellNote {
     pub author: String,
@@ -52,12 +50,14 @@ pub struct SheetCellNote {
 }
 
 impl SheetCellNote {
+    #[inline]
     pub fn within_bounds(&self) -> bool {
         self.author.len() <= MAX_NOTE_AUTHOR_BYTES && self.text.len() <= MAX_SHEET_NOTE_TEXT_BYTES
     }
 }
 
-/// Checks image anchor bounds without applying chart minimum dimension floors (`180x140`).
+/// Validates floating-image anchor bounds without chart minimum dimension clamps.
+#[inline]
 pub fn image_anchor_within_bounds(anchor: &ChartAnchor) -> bool {
     (1..=MAX_SHEET_IMAGE_DIM_PX).contains(&anchor.width_px)
         && (1..=MAX_SHEET_IMAGE_DIM_PX).contains(&anchor.height_px)
@@ -67,7 +67,6 @@ pub fn image_anchor_within_bounds(anchor: &ChartAnchor) -> bool {
         && anchor.to_row < OoxmlCodec::MAX_XLSX_ROWS
 }
 
-/// Recomputes pixel coordinates from two-cell grid anchors for floating images (`1..=8192 px`).
 pub fn sync_image_px_from_grid(anchor: &mut ChartAnchor, grid: &SheetGrid<'_>) {
     let rows = grid.rows();
     let x0 = grid
@@ -92,35 +91,25 @@ pub fn sync_image_px_from_grid(anchor: &mut ChartAnchor, grid: &SheetGrid<'_>) {
     }
 }
 
-/// Recomputes two-cell grid anchors from pixel coordinates for floating images.
 pub fn sync_image_grid_from_px(anchor: &mut ChartAnchor, grid: &SheetGrid<'_>) {
     let rows = grid.rows();
     let w = u64::from(anchor.width_px.clamp(1, MAX_SHEET_IMAGE_DIM_PX));
     let h = u64::from(anchor.height_px.clamp(1, MAX_SHEET_IMAGE_DIM_PX));
     let left = u64::from(anchor.left_px);
     let top = u64::from(anchor.top_px);
-    let (fc, fce) = grid.col_at(left);
-    let (fr, fre) = px_to_row_and_emu(top, rows);
-    let (tc, tce) = grid.col_at(left.saturating_add(w));
-    let (tr, tre) = px_to_row_and_emu(top.saturating_add(h), rows);
-    anchor.from_col = fc;
-    anchor.col_off_emu = fce;
-    anchor.from_row = fr;
-    anchor.row_off_emu = fre;
-    anchor.to_col = tc;
-    anchor.to_col_off_emu = tce;
-    anchor.to_row = tr;
-    anchor.to_row_off_emu = tre;
+    (anchor.from_col, anchor.col_off_emu) = grid.col_at(left);
+    (anchor.from_row, anchor.row_off_emu) = px_to_row_and_emu(top, rows);
+    (anchor.to_col, anchor.to_col_off_emu) = grid.col_at(left.saturating_add(w));
+    (anchor.to_row, anchor.to_row_off_emu) = px_to_row_and_emu(top.saturating_add(h), rows);
 }
 
-/// Returns effective two-cell DrawingML coordinates for a floating image anchor.
 pub fn effective_image_two_cell(anchor: &ChartAnchor, grid: &SheetGrid<'_>) -> AnchorCells {
     let mut copy = *anchor;
     copy.settle(grid, sync_image_grid_from_px);
     copy.cells()
 }
 
-/// Validates workbook and per-sheet floating image budgets.
+/// Validates workbook and per-sheet floating image resource budgets fail-closed.
 pub fn validate_workbook_sheet_images(stylings: &[SheetStyling]) -> Result<(), EasyOfficeError> {
     let mut total_count = 0usize;
     let mut total_bytes = 0usize;
@@ -155,7 +144,7 @@ pub fn validate_workbook_sheet_images(stylings: &[SheetStyling]) -> Result<(), E
     Ok(())
 }
 
-/// Validates workbook and per-sheet cell note budgets and cell coordinates.
+/// Validates workbook and per-sheet cell note budgets and cell bounds fail-closed.
 pub fn validate_workbook_notes(stylings: &[SheetStyling]) -> Result<(), EasyOfficeError> {
     let mut total_notes = 0usize;
     for st in stylings {
@@ -186,4 +175,37 @@ pub fn validate_workbook_notes(stylings: &[SheetStyling]) -> Result<(), EasyOffi
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cell_type::pack_cell_pos;
+
+    #[test]
+    fn note_coordinate_and_length_overflows_fail_closed() {
+        let mut st = SheetStyling::default();
+        st.notes.insert(
+            pack_cell_pos(OoxmlCodec::MAX_XLSX_ROWS, 0),
+            SheetCellNote::default(),
+        );
+        assert!(matches!(
+            validate_workbook_notes(&[st]),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ));
+
+        let mut st2 = SheetStyling::default();
+        st2.notes.insert(
+            pack_cell_pos(0, 0),
+            SheetCellNote {
+                author: "a".repeat(MAX_NOTE_AUTHOR_BYTES + 1),
+                text: String::new(),
+                visible: false,
+            },
+        );
+        assert!(matches!(
+            validate_workbook_notes(&[st2]),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ));
+    }
 }

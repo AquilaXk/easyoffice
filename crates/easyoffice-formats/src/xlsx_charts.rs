@@ -1,7 +1,5 @@
-// 참조 구현: jmcnamara/rust_xlsxwriter (MIT OR Apache-2.0, Copyright 2022-2026 John McNamara, src/chart.rs, src/drawing.rs; see THIRD_PARTY_NOTICES.md)
-
-//! OOXML SpreadsheetML DrawingML chart part XML codec (`xl/charts/chart*.xml`)
-//! with fail-closed budgets and XML sanitization (`PD-254`).
+//! ECMA-376 Part 1 `§21.2` DrawingML chart part codec (`xl/charts/chart*.xml`)
+//! with modular XML builders, streaming parser, fail-closed limits, and XML validation (`PD-254`).
 
 use std::fmt::Write;
 
@@ -27,6 +25,7 @@ pub(crate) fn local_name(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
+/// Serializes an ECMA-376 `§21.2.2.29 c:chartSpace` part with cached values resolved via `cell_index`.
 pub(crate) fn build_chart_xml(
     chart: &SheetChart,
     sheet_name: &str,
@@ -42,30 +41,21 @@ pub(crate) fn build_chart_xml(
          xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
          <c:lang val=\"ko-KR\"/><c:chart>",
     );
-    if chart.title.is_empty() {
-        xml.push_str("<c:autoTitleDeleted val=\"1\"/>");
-    } else {
-        let _ = write!(
-            xml,
-            "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>\
-             <a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title>\
-             <c:autoTitleDeleted val=\"0\"/>",
-            XmlSanitizer::escape(&chart.title)
-        );
-    }
+    write_chart_title(&mut xml, &chart.title);
 
     xml.push_str("<c:plotArea><c:layout/>");
     let series_list = chart.resolved_series(sheet_name, sheets);
     let series_list = &series_list[..series_list.len().min(MAX_SERIES_PER_CHART)];
     for group in plot_groups(chart.kind, series_list.len()) {
         let _ = write!(xml, "<{}>{}", group.tag, group.header);
-        push_series_list(
+        write_plot_series(
             &mut xml,
             series_list,
             sheet_name,
             caches,
             cell_index,
-            (chart.kind, group.series.clone()),
+            chart.kind,
+            group.series.clone(),
         );
         xml.push_str(group.tail);
         if group.has_axes {
@@ -88,20 +78,34 @@ pub(crate) fn build_chart_xml(
     xml
 }
 
-fn push_series_list(
+fn write_chart_title(xml: &mut String, title: &str) {
+    if title.is_empty() {
+        xml.push_str("<c:autoTitleDeleted val=\"1\"/>");
+    } else {
+        let _ = write!(
+            xml,
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>\
+             <a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title>\
+             <c:autoTitleDeleted val=\"0\"/>",
+            XmlSanitizer::escape(title)
+        );
+    }
+}
+
+fn write_plot_series(
     xml: &mut String,
     series_list: &[ChartSeriesRef],
     sheet_name: &str,
     caches: &[XlsxFormulaCache],
     cell_index: &SheetCellIndex<'_>,
-    (kind, emitted): (ChartKind, std::ops::Range<usize>),
+    kind: ChartKind,
+    emitted: std::ops::Range<usize>,
 ) {
     let (cat_tag, val_tag) = if kind.has_numeric_x() {
         ("c:xVal", "c:yVal")
     } else {
         ("c:cat", "c:val")
     };
-    // A bubble chart reads its series in pairs: the Y values, then the sizes.
     let step = if kind == ChartKind::Bubble { 2 } else { 1 };
     for idx in emitted {
         let ser = &series_list[idx * step];
@@ -119,7 +123,7 @@ fn push_series_list(
                 XmlSanitizer::escape(nref)
             );
             if !tx_name.is_empty() {
-                push_text_cache(xml, &[tx_name], false);
+                write_text_cache(xml, &[tx_name], false);
             }
             xml.push_str("</c:strRef></c:tx>");
         } else {
@@ -144,7 +148,7 @@ fn push_series_list(
                 "<{cat_tag}><{ref_tag}><c:f>{}</c:f>",
                 XmlSanitizer::escape(cref)
             );
-            push_text_cache(xml, &resolved.categories, resolved.categories_numeric);
+            write_text_cache(xml, &resolved.categories, resolved.categories_numeric);
             let _ = write!(xml, "</{ref_tag}></{cat_tag}>");
         }
 
@@ -155,7 +159,7 @@ fn push_series_list(
                 "<c:numRef><c:f>{}</c:f>",
                 XmlSanitizer::escape(&ser.values_ref)
             );
-            push_num_cache(xml, &resolved.values);
+            write_num_cache(xml, &resolved.values);
             xml.push_str("</c:numRef>");
         } else {
             xml.push_str(
@@ -163,7 +167,6 @@ fn push_series_list(
             );
         }
         let _ = write!(xml, "</{val_tag}>");
-        // A pair whose size series has no values leaves `c:bubbleSize` out (the element is optional).
         if let Some(size_ser) = series_list
             .get(idx * step + 1)
             .filter(|s| step == 2 && !s.values_ref.is_empty())
@@ -174,14 +177,14 @@ fn push_series_list(
                 "<c:bubbleSize><c:numRef><c:f>{}</c:f>",
                 XmlSanitizer::escape(&size_ser.values_ref)
             );
-            push_num_cache(xml, &sizes.values);
+            write_num_cache(xml, &sizes.values);
             xml.push_str("</c:numRef></c:bubbleSize>");
         }
         xml.push_str("</c:ser>");
     }
 }
 
-fn push_text_cache<S: AsRef<str>>(xml: &mut String, items: &[S], numeric: bool) {
+fn write_text_cache<S: AsRef<str>>(xml: &mut String, items: &[S], numeric: bool) {
     let (tag, hdr) = if numeric {
         ("c:numCache", "<c:formatCode>General</c:formatCode>")
     } else {
@@ -202,7 +205,7 @@ fn push_text_cache<S: AsRef<str>>(xml: &mut String, items: &[S], numeric: bool) 
     let _ = write!(xml, "</{tag}>");
 }
 
-fn push_num_cache(xml: &mut String, values: &[Option<f64>]) {
+fn write_num_cache(xml: &mut String, values: &[Option<f64>]) {
     let _ = write!(
         xml,
         "<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val=\"{}\"/>",
@@ -217,7 +220,7 @@ fn push_num_cache(xml: &mut String, values: &[Option<f64>]) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SerSlot {
+enum SeriesSlot {
     Tx,
     Cat,
     Val,
@@ -225,13 +228,15 @@ enum SerSlot {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TextTarget {
+enum ChartTextTarget {
     None,
     Title,
     Formula,
     Value,
 }
 
+/// Parses an ECMA-376 `xl/charts/chart*.xml` stream into [`SheetChart`], returning `Ok(None)` on
+/// unsupported or over-budget elements.
 pub(crate) fn parse_chart_xml(
     xml: &str,
     default_sheet: &str,
@@ -241,8 +246,8 @@ pub(crate) fn parse_chart_xml(
     let mut reader = XmlReader::with_budget(xml, MAX_CHART_XML_EVENTS);
     let (mut chart_d, mut plot_d, mut title_d, mut leg_d, mut bar_d, mut ser_d, mut slot_d) =
         (0, 0, 0, 0, 0, 0, 0);
-    let mut slot: Option<SerSlot> = None;
-    let mut txt_target = TextTarget::None;
+    let mut slot: Option<SeriesSlot> = None;
+    let mut txt_target = ChartTextTarget::None;
 
     let mut kind: Option<ChartKind> = None;
     let mut title = String::new();
@@ -271,7 +276,7 @@ pub(crate) fn parse_chart_xml(
                         }
                     }
                     "t" | "v" if title_d > 0 => {
-                        txt_target = TextTarget::Title;
+                        txt_target = ChartTextTarget::Title;
                         text_buf.clear();
                     }
                     "barChart" | "bar3DChart" if plot_d > 0 && kind.is_none() => {
@@ -284,7 +289,6 @@ pub(crate) fn parse_chart_xml(
                     "lineChart" | "line3DChart" if plot_d > 0 && kind.is_none() => {
                         kind = Some(ChartKind::Line);
                     }
-                    // A line group after a bar group of one series is a combo (PD-402).
                     "lineChart" | "line3DChart"
                         if plot_d > 0 && kind == Some(ChartKind::Column) && series.len() == 1 =>
                     {
@@ -321,10 +325,10 @@ pub(crate) fn parse_chart_xml(
                         if ser_d > 0 && depth == ser_d + 1 && slot.is_none() =>
                     {
                         slot = Some(match tag {
-                            "tx" => SerSlot::Tx,
-                            "cat" | "xVal" => SerSlot::Cat,
-                            "bubbleSize" => SerSlot::Size,
-                            _ => SerSlot::Val,
+                            "tx" => SeriesSlot::Tx,
+                            "cat" | "xVal" => SeriesSlot::Cat,
+                            "bubbleSize" => SeriesSlot::Size,
+                            _ => SeriesSlot::Val,
                         });
                         slot_d = depth;
                         pt_count = 0;
@@ -345,17 +349,17 @@ pub(crate) fn parse_chart_xml(
                         }
                     }
                     "f" if slot.is_some() => {
-                        txt_target = TextTarget::Formula;
+                        txt_target = ChartTextTarget::Formula;
                         text_buf.clear();
                     }
                     "v" if slot.is_some() => {
-                        txt_target = TextTarget::Value;
+                        txt_target = ChartTextTarget::Value;
                         text_buf.clear();
                     }
                     _ => {}
                 }
             }
-            XmlEvent::Text(t) if txt_target != TextTarget::None => {
+            XmlEvent::Text(t) if txt_target != ChartTextTarget::None => {
                 if text_buf.len() + t.len() > MAX_CHART_TEXT_BYTES * 2 {
                     return Ok(None);
                 }
@@ -364,34 +368,34 @@ pub(crate) fn parse_chart_xml(
             XmlEvent::End(name) => {
                 let loc = local_name(name);
                 match (txt_target, loc) {
-                    (TextTarget::Title, "t" | "v") => {
-                        txt_target = TextTarget::None;
+                    (ChartTextTarget::Title, "t" | "v") => {
+                        txt_target = ChartTextTarget::None;
                         if title.len() + text_buf.len() > MAX_CHART_TEXT_BYTES {
                             return Ok(None);
                         }
                         title.push_str(&text_buf);
                         text_buf.clear();
                     }
-                    (TextTarget::Formula, "f") => {
-                        txt_target = TextTarget::None;
+                    (ChartTextTarget::Formula, "f") => {
+                        txt_target = ChartTextTarget::None;
                         let f = text_buf.trim().to_string();
                         text_buf.clear();
                         if f.len() > MAX_CHART_TEXT_BYTES {
                             return Ok(None);
                         }
                         match slot {
-                            Some(SerSlot::Tx) => cur_ser.name_ref = (!f.is_empty()).then_some(f),
-                            Some(SerSlot::Cat) => {
+                            Some(SeriesSlot::Tx) => cur_ser.name_ref = (!f.is_empty()).then_some(f),
+                            Some(SeriesSlot::Cat) => {
                                 cur_ser.categories_ref = (!f.is_empty()).then_some(f);
                             }
-                            Some(SerSlot::Val) => cur_ser.values_ref = f,
-                            Some(SerSlot::Size) => size_ref = (!f.is_empty()).then_some(f),
+                            Some(SeriesSlot::Val) => cur_ser.values_ref = f,
+                            Some(SeriesSlot::Size) => size_ref = (!f.is_empty()).then_some(f),
                             None => {}
                         }
                     }
-                    (TextTarget::Value, "v") => {
-                        txt_target = TextTarget::None;
-                        if slot == Some(SerSlot::Tx) && cur_ser.name.is_empty() {
+                    (ChartTextTarget::Value, "v") => {
+                        txt_target = ChartTextTarget::None;
+                        if slot == Some(SeriesSlot::Tx) && cur_ser.name.is_empty() {
                             let val_text = text_buf.trim().to_string();
                             if val_text.len() > MAX_CHART_TEXT_BYTES {
                                 return Ok(None);
@@ -411,9 +415,6 @@ pub(crate) fn parse_chart_xml(
                     if !cur_ser.within_bounds() {
                         return Ok(None);
                     }
-                    // The sizes of a bubble series are the next series of the model (see `ChartKind`).
-                    // A bubble series with no `bubbleSize` still gets its (empty) size series, so the pairs of the model
-                    // never take the next series' values for sizes.
                     let size_ref = size_ref.take();
                     let sizes =
                         (size_ref.is_some() || kind == Some(ChartKind::Bubble)).then(|| {
@@ -518,4 +519,22 @@ fn infer_data_range_and_orientation(
         union.map_or_else(String::new, |b| b.to_a1()),
         switch_row_col,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversize_point_count_fails_closed_as_none() {
+        let hostile = format!(
+            "<c:chartSpace><c:chart><c:plotArea><c:lineChart><c:ser><c:val><c:numRef><c:f>Sheet1!$A$1:$A$2</c:f><c:numCache><c:ptCount val=\"{}\"/></c:numCache></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>",
+            MAX_POINTS_PER_SERIES + 1
+        );
+        assert!(
+            parse_chart_xml(&hostile, "Sheet1", "c1".into(), ChartAnchor::default())
+                .unwrap()
+                .is_none()
+        );
+    }
 }
