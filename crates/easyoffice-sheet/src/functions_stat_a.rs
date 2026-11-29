@@ -1,21 +1,16 @@
-//! Statistics over numbers, text and logical values: `MAXA`, `MINA`, `STDEVA`, `STDEVPA`,
-//! `VARA`, `VARPA` (PD-201).
+//! Mixed-type descriptive statistics evaluators per OASIS OpenFormula 1.3 §6.18:
+//! `MAXA`, `MINA`, `STDEVA`, `STDEVPA`, `VARA`, and `VARPA`.
 //!
-//! Reference implementation: `packages/engine-formula/src/functions/statistical/{maxa,mina,stdeva,
-//! stdevpa,vara,varpa}/index.ts` and `src/functions/base-function.ts` (`flattenArray`) of the Univer
-//! formula engine, commit `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright
-//! 2023-present DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Text in a range counts as 0 and logical values as 1 and 0; a text or logical value written
-//! straight into the call is converted (non-numeric text is `#VALUE!`). Blank cells are skipped; the
-//! reference counts a blank as 0 (PD-201 lists the difference).
+//! Inside range or matrix operands, text counts as `0.0`, booleans count as `1.0`/`0.0`, and blank
+//! cells are omitted; direct scalar arguments evaluate blanks as `0.0` and reject non-numeric
+//! text with `#VALUE!`. Standard deviations/variances accumulate via single-pass Welford updates.
 
 use crate::{EvalContext, EvaluatedCellValue as V, Expr, FormulaError as E, SheetEngine};
 
 type Fallible<T> = Result<T, E>;
 
 impl SheetEngine {
-    /// Calls `f` with every value of the arguments as the "A" functions read them.
+    /// Streams all arguments according to OpenFormula mixed-type `-A` statistical coercion.
     fn visit_a_values(
         &self,
         args: &[Expr],

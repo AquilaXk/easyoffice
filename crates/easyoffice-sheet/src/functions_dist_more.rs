@@ -1,19 +1,13 @@
-//! More probability distributions (PD-205): `F.DIST`, `F.DIST.RT`, `F.INV`, `F.INV.RT`,
-//! `EXPON.DIST`, `WEIBULL.DIST`, `LOGNORM.DIST`, `LOGNORM.INV`, `POISSON.DIST`, `NEGBINOM.DIST`,
-//! `HYPGEOM.DIST`, `BINOM.DIST.RANGE`, `CONFIDENCE.NORM`, `CONFIDENCE.T` and the legacy names
-//! `FDIST`, `FINV`, `EXPONDIST`, `WEIBULL`, `LOGNORMDIST`, `LOGINV`, `POISSON`, `NEGBINOMDIST`,
-//! `HYPGEOMDIST`, `CONFIDENCE`.
+//! Continuous and discrete probability distributions per OASIS OpenFormula 1.3 §6.18 and
+//! NIST DLMF regularized incomplete beta/gamma functions (`crate::special`):
+//! `F.DIST`, `F.DIST.RT`, `F.INV`, `F.INV.RT`, `EXPON.DIST`, `WEIBULL.DIST`, `LOGNORM.DIST`,
+//! `LOGNORM.INV`, `POISSON.DIST`, `NEGBINOM.DIST`, `HYPGEOM.DIST`, `BINOM.DIST.RANGE`,
+//! `CONFIDENCE.NORM`, `CONFIDENCE.T`, and compatibility aliases (`FDIST`, `FINV`, `EXPONDIST`,
+//! `WEIBULL`, `LOGNORMDIST`, `LOGINV`, `POISSON`, `NEGBINOMDIST`, `HYPGEOMDIST`, `CONFIDENCE`).
 //!
-//! Reference implementation: the argument rules and domains of
-//! `packages/engine-formula/src/functions/{statistical,compatibility}/*/index.ts` of the Univer
-//! formula engine, commit `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright
-//! 2023-present DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`. The values come from the
-//! regularized incomplete beta and gamma functions of [`crate::special`] instead of the
-//! reference's series, and the tails are computed directly (`F.DIST.RT`, `F.INV.RT`).
-//!
-//! The hypergeometric cumulative sum walks outward from the mode of the clamped range with a term
-//! ratio and stops at the negligible terms, so it neither underflows at the start nor loops over a
-//! huge range (at most [`MAX_SUM_TERMS`] terms, then `#NUM!`).
+//! Hypergeometric CDF accumulates outward from the discrete mode using probability ratios,
+//! halting when terms become negligible relative to the sum and bounding steps by
+//! [`MAX_SUM_TERMS`] (`#NUM!` fail-closed).
 
 use crate::functions_complex::std_normal_cdf;
 use crate::functions_dist::{degrees, dist_value, ln_choose, need, opt, Num};

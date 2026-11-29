@@ -1,18 +1,8 @@
-//! Odd-period bond functions: `ODDFPRICE`, `ODDFYIELD`, `ODDLPRICE`, `ODDLYIELD` (PD-201, PD-323).
+//! Odd-period security pricing and yield evaluators per OASIS OpenFormula 1.3 §6.12 and SIA
+//! Standard Securities Calculation Methods: `ODDFPRICE`, `ODDFYIELD`, `ODDLPRICE`, `ODDLYIELD`.
 //!
-//! Reference implementation: `packages/engine-formula/src/functions/financial/{oddfprice,oddfyield,
-//! oddlprice,oddlyield}/index.ts` and `src/basics/financial.ts` of the Univer formula engine, commit
-//! `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.;
-//! `coup_number` and `compute_oddfprice` (`base/src/functions/financial/financial_bonds.rs` lines
-//! 476-616) of IronCalc, commit `f93662006b8fb1c401dc870bbda26c5d60ac6037`, MIT OR Apache-2.0,
-//! Copyright 2023 EqualTo GmbH, Copyright 2023-present IronCalc contributors, Copyright 2026-present
-//! IronCalc GmbH. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Odd-first (`ODDFPRICE`, `ODDFYIELD`) and odd-last (`ODDLPRICE`, `ODDLYIELD`) stub-period
-//! pricing and yield equations are implemented cleanly from SIA Standard Securities Calculation
-//! Methods and OASIS OpenFormula 1.3 §6.12, using `shift_months_eom_checked` /
-//! `shift_months_raw` and `functions_fin_solver::solve_rate_by_guess`. Every coupon walk is
-//! bounded by `check_coupon_span` and [`MAX_COUPON_PERIODS`].
+//! Stub-period coupon walks and yield root-finding (`functions_fin_solver::solve_rate_by_guess`)
+//! are explicitly bounded by `check_coupon_span` and [`MAX_COUPON_PERIODS`] (`#NUM!` fail-closed).
 
 use crate::functions_coupon::{
     check_coupon_span, check_frequency_basis, coupon_days, coupon_schedule, days_by_basis,

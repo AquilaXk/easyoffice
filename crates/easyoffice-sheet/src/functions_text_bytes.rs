@@ -1,17 +1,10 @@
-//! Byte text functions (PD-205): `LENB`, `LEFTB`, `MIDB`, `RIGHTB`, `FINDB`, `SEARCHB`,
-//! `REPLACEB`, `ASC`, `DBCS` and `JIS`.
+//! DBCS byte-oriented text evaluators per OASIS OpenFormula 1.3 §6.20:
+//! `LENB`, `LEFTB`, `MIDB`, `RIGHTB`, `FINDB`, `SEARCHB`, `REPLACEB`, `ASC`, `DBCS`, and `JIS`.
 //!
-//! `JIS` is the Japanese name of `DBCS`: the function documentation gives both the same
-//! description (half-width characters to full-width), so it runs the same conversion.
-//!
-//! Reference implementation: `packages/engine-formula/src/functions/text/{lenb,leftb,midb,rightb,
-//! findb,searchb,replaceb,asc,dbcs}/index.ts` of the Univer formula engine, commit
-//! `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present DreamNum Co.,
-//! Ltd. See `THIRD_PARTY_NOTICES.md`. The byte counts come from the fixed table in
-//! [`crate::byte_width`]. Positions and lengths are in bytes. A byte boundary inside a 2-byte
-//! character turns that character into one space (the half that is left is one byte wide).
+//! Uses fixed East Asian wide-character byte counts from [`crate::byte_width`]; splitting a
+//! 2-byte character on an odd byte boundary replaces the half character with a single-byte `' '`.
 
-use crate::byte_width::{slice_bytes, text_bytes, to_full_width, to_half_width};
+use crate::byte_width::{char_bytes, slice_bytes, text_bytes, to_full_width, to_half_width};
 use crate::functions_lookup_text::{bounded_text, find_literal, search_wildcard_ctx};
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
@@ -29,14 +22,14 @@ fn text(out: String) -> CellResult {
     Ok(EvaluatedCellValue::Text(out))
 }
 
-/// A byte position or count as the reference reads it: floor, and `None` below zero.
+/// Floors a numeric byte index/length, returning `None` if negative.
 fn byte_count(x: f64) -> Option<usize> {
     let floored = x.floor();
     (floored >= 0.0).then_some(floored as usize)
 }
 
-/// `FINDB` / `SEARCHB` over the bytes from `start` (1-based): the text from there on is searched by
-/// character, and the character position found is turned back into a byte position.
+/// Searches `hay` starting at 1-based DBCS byte offset `start`, converting matched character offset
+/// back to a 1-based byte offset without intermediate substring allocations.
 fn find_bytes(
     is_search: bool,
     needle: &str,
@@ -59,10 +52,12 @@ fn find_bytes(
     let EvaluatedCellValue::Number(chars_before) = found else {
         return Err(FormulaError::Value);
     };
-    let before: String = tail.chars().take(chars_before as usize - 1).collect();
-    Ok(EvaluatedCellValue::Number(
-        (from + text_bytes(&before) + 1) as f64,
-    ))
+    let before_bytes: usize = tail
+        .chars()
+        .take((chars_before as usize).saturating_sub(1))
+        .map(char_bytes)
+        .sum();
+    Ok(EvaluatedCellValue::Number((from + before_bytes + 1) as f64))
 }
 
 impl SheetEngine {

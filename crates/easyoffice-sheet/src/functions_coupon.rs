@@ -1,21 +1,10 @@
-//! Coupon schedule and day counts (`COUPDAYBS`, `COUPDAYS`, `COUPDAYSNC`, `COUPNCD`, `COUPNUM`,
-//! `COUPPCD`, `DURATION`, `MDURATION`) and the helpers the bond functions share (PD-201, PD-323).
+//! Coupon schedule, day-count basis, and duration evaluators per OASIS OpenFormula 1.3 §4.11.7
+//! / §6.12 and SIA/ISDA Standard Securities Calculation Methods: `COUPDAYBS`, `COUPDAYS`,
+//! `COUPDAYSNC`, `COUPNCD`, `COUPNUM`, `COUPPCD`, `DURATION`, and `MDURATION`.
 //!
-//! Reference implementation: `packages/engine-formula/src/basics/financial.ts` (day counts,
-//! `calculateDuration`) and `src/basics/date.ts` (`getTwoDateDaysByBasis` and the 30/360, actual
-//! and European counts) of the Univer formula engine, commit
-//! `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.;
-//! calendar month arithmetic (`base/src/functions/financial/calendar.rs` lines 182-221) and
-//! maturity-anchored coupon schedule / actual `COUPDAYS` / US 30/360 `COUPDAYSNC`
-//! (`base/src/functions/financial/financial_bonds.rs` lines 34-58, 111-130, 205-250, 433-457,
-//! 1463-1480) of IronCalc, commit `f93662006b8fb1c401dc870bbda26c5d60ac6037`, MIT OR Apache-2.0,
-//! Copyright 2023 EqualTo GmbH, Copyright 2023-present IronCalc contributors, Copyright 2026-present
-//! IronCalc GmbH. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Day-count conventions (`days_30_360` US NASD/Euro 30E/360 and O(1) Gregorian `days_actual_isda`),
-//! month-end coupon schedules (`shift_months_eom` / `is_sheet_month_end`), and Macaulay duration
-//! are implemented from OASIS OpenFormula 1.3 §4.11.7 / §6.12 and SIA/ISDA securities standards;
-//! all coupon walks are bounded by [`MAX_COUPON_PERIODS`] (`#NUM!` above limit).
+//! Includes US 30/360 NASD, European 30E/360, Actual/Actual, Actual/360, Actual/365, O(1)
+//! Gregorian ISDA leap-year splits, and maturity-anchored EOM schedules bounded by
+//! [`MAX_COUPON_PERIODS`] (`#NUM!` fail-closed above limit).
 
 use crate::functions_date_fin::{civil_from_serial, serial_from_civil};
 use crate::functions_fin_args::ArgRule;

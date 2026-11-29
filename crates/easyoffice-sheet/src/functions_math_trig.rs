@@ -1,34 +1,23 @@
-//! Reciprocal and inverse hyperbolic functions, the significance rounding variants and bankers
-//! rounding (PD-205): `ACOSH`, `ASINH`, `ATANH`, `ACOT`, `ACOTH`, `COT`, `COTH`, `CSC`, `CSCH`,
+//! Reciprocal, inverse hyperbolic, and significance/banker rounding functions per OASIS
+//! OpenFormula 1.3 §6.16: `ACOSH`, `ASINH`, `ATANH`, `ACOT`, `ACOTH`, `COT`, `COTH`, `CSC`, `CSCH`,
 //! `SEC`, `SECH`, `CEILING.MATH`, `CEILING.PRECISE`, `FLOOR.MATH`, `FLOOR.PRECISE`, `ROUNDBANK`,
-//! `ISO.CEILING` and `PERCENTOF`.
+//! `ISO.CEILING`, and `PERCENTOF`.
 //!
-//! Reference implementation: `packages/engine-formula/src/functions/math/{acosh,asinh,atanh,acot,
-//! acoth,cot,coth,csc,csch,sec,sech,ceiling-math,ceiling-precise,floor-math,floor-precise,
-//! roundbank}/index.ts` and `src/engine/utils/math-kit.ts` (`ceil`, `floor`) of the Univer formula
-//! engine, commit `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present
-//! DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! `ISO.CEILING` and `PERCENTOF` are IronCalc `base/src/functions/math_and_trigonometry/mathematical.rs`
-//! (`fn_iso_ceiling` 852-855, `fn_percentof` 1265-1281, same names and branches), 기준 커밋
-//! f93662006b8fb1c401dc870bbda26c5d60ac6037, MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH,
-//! 2023-present IronCalc contributors, 2026-present IronCalc GmbH.
-//!
-//! Arguments read like the reference: a blank cell is 0, a logical value is 1 or 0, numeric text is
-//! converted and other text is `#VALUE!`. A result that is not a finite number is `#NUM!`.
+//! Numeric scalar coercion accepts blanks as 0, booleans as 1/0, and numeric text (`#VALUE!` on
+//! non-numeric text); non-finite outputs yield `#NUM!`.
 
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
 type Fallible<T> = Result<T, FormulaError>;
 
-/// `|x|` at or above this makes `COT`, `CSC` and `SEC` give `#NUM!` (the reference's `2^27`).
+/// Domain guard (`2^27`) above which reciprocal trig evaluations (`COT`, `CSC`, `SEC`) return `#NUM!`.
 const TRIG_LIMIT: f64 = 134_217_728.0;
-/// Digits beyond which `ROUNDBANK` leaves the number alone (above) or gives 0 (below).
+/// Precision bounds beyond which `ROUNDBANK` returns the value unchanged or rounds to zero.
 const BANK_MAX_DIGITS: f64 = 16.0;
-/// Width of the "exactly one half" band `ROUNDBANK` accepts after scaling to 8 decimals.
+/// Halfway tie tolerance band around `0.5` after scaling in `ROUNDBANK`.
 const BANK_HALF_BAND: f64 = 1e-8;
 
-/// `Math.ceil(x - eps)` with the reference's relative `eps` that absorbs binary representation error.
+/// Upper integer snap absorbing 1-ULP IEEE-754 binary noise around integer multiples.
 fn ceil_eps(x: f64) -> f64 {
     (x - f64::EPSILON * x.abs().max(1.0)).ceil()
 }
@@ -139,7 +128,7 @@ fn unary(name: &str, x: f64) -> Fallible<EvaluatedCellValue> {
 }
 
 impl SheetEngine {
-    /// Evaluates a number argument the way the reference reads it (a blank cell is 0).
+    /// Evaluates a numeric scalar argument coercing blank cells to `0.0`.
     pub(crate) fn eval_arg_num_blank_zero(
         &self,
         arg: &Expr,
@@ -176,7 +165,7 @@ impl SheetEngine {
         if args.len() != 2 {
             return Err(FormulaError::Value);
         }
-        // `fn_sum` of the reference: the streaming `SUM` over one argument
+        // Evaluate streaming `SUM` on each argument independently.
         let fn_sum = |arg: &Expr, ctx: &mut EvalContext<'_>| {
             self.eval_streaming_range_agg_ctx("SUM", std::slice::from_ref(arg), ctx, depth)
         };

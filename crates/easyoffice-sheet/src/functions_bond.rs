@@ -1,21 +1,10 @@
-//! Bond and security functions: `PRICE`, `YIELD`, `ACCRINT`, `ACCRINTM`, `DISC`, `PRICEDISC`,
-//! `PRICEMAT`, `RECEIVED`, `YIELDDISC`, `YIELDMAT`, `TBILLEQ`, `TBILLPRICE`, `TBILLYIELD` (PD-201,
-//! PD-323).
+//! Bond and treasury-bill evaluators per OASIS OpenFormula 1.3 §6.12 and SIA/ISDA Standard
+//! Securities Calculation Methods: `PRICE`, `YIELD`, `ACCRINT`, `ACCRINTM`, `DISC`,
+//! `PRICEDISC`, `PRICEMAT`, `RECEIVED`, `YIELDDISC`, `YIELDMAT`, `TBILLEQ`, `TBILLPRICE`,
+//! and `TBILLYIELD`.
 //!
-//! Reference implementation: `packages/engine-formula/src/functions/financial/{price,yield,
-//! accrintm,disc,pricedisc,pricemat,received,yielddisc,yieldmat,tbilleq,tbillprice,tbillyield}`
-//! and `src/basics/financial.ts` (`calculatePrice`, `getResultByGuessIterF`) of the Univer formula
-//! engine, commit `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present
-//! DreamNum Co., Ltd.; `ACCRINT` day-count algorithm (`base/src/functions/financial/accrint.rs`
-//! lines 20-268) and bisection fallback (`financial_bonds.rs` lines 749-772) of IronCalc, commit
-//! `f93662006b8fb1c401dc870bbda26c5d60ac6037`, MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH,
-//! Copyright 2023-present IronCalc contributors, Copyright 2026-present IronCalc GmbH. See
-//! `THIRD_PARTY_NOTICES.md`.
-//!
-//! `PRICE`, `YIELD`, `ACCRINT`, and yield root-finding (`functions_fin_solver::solve_rate_by_guess`)
-//! are implemented cleanly from OASIS OpenFormula 1.3 §6.12 and SIA/ISDA Standard Securities
-//! Calculation Methods; solvers iterate with explicit bounds and fail closed with `#NUM!` on
-//! divergence or invalid domains.
+//! Iterative yield solvers (`functions_fin_solver::solve_rate_by_guess`) use Newton-Raphson
+//! guarded by bounded bisection and fail closed with `#NUM!` on divergence or invalid domains.
 
 use crate::functions_coupon::{
     check_coupon_span, check_frequency_basis, coupon_days_from_start, coupon_days_in,

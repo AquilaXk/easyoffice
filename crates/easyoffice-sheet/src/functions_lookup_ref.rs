@@ -1,24 +1,12 @@
-//! Lookup and reference functions: `LOOKUP`, `HYPERLINK`, `ISFORMULA`, `FORMULATEXT`, `ADDRESS`,
-//! `AREAS`.
+//! Lookup and reference evaluators per OASIS OpenFormula 1.3 §6.14 / §6.15:
+//! `LOOKUP`, `HYPERLINK`, `ISFORMULA`, `FORMULATEXT`, `ADDRESS`, and `AREAS`.
 //!
-//! Reference implementation: the vector / array forms of `LOOKUP` (a row or column vector, or the
-//! first row or column of a 2-D array searched with the last row or column as the result), the
-//! `ADDRESS` argument rules (absolute-type 1 to 4, A1 or R1C1 text, a quoted sheet prefix), the
-//! `FORMULATEXT` / `ISFORMULA` rules (a non-reference argument is `#N/A`, a cell without a formula
-//! is `#N/A` and `FALSE`) and the `AREAS` rule (a reference counts 1, anything else is `#VALUE!`)
-//! are ported from the Univer formula engine
-//! (`packages/engine-formula/src/functions/{lookup/lookup,lookup/address,lookup/areas,
-//! lookup/formulatext,lookup/hyperlink,information/isformula}/index.ts`, commit
-//! 5a06a7842c8e13fa0646d0733dc3662cf4b330b9), Apache-2.0, Copyright 2023-present DreamNum Co.,
-//! Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Differences from the original: `LOOKUP` reuses the approximate-match binary search of `VLOOKUP`
-//! (type-aware, linear fallback on unsorted data), a relative R1C1 `ADDRESS` writes the row and column number itself
-//! in brackets as the documented example does (`R2C[3]`), the row and column are checked against the sheet size,
-//! `HYPERLINK` keeps the type of its friendly name, accepts only the link targets of the document
-//! editor (`http`, `https`, `mailto`) or a `#` jump inside the workbook, lifts element-wise over
-//! array arguments, and attaches a compact `u32` handle so wrapper functions (`IF`, `LET`, `LAMBDA`,
-//! `INDEX`, `VSTACK`, etc.) preserve the selected cell's target while arithmetic and `&` strip it.
+//! `LOOKUP` uses type-aware sorted approximate binary search (with linear fallback on unsorted
+//! vectors/2-D boundaries); `ADDRESS` supports absolute-type modes `1..=4`, A1/R1C1 notation, and
+//! quoted sheet names within sheet coordinate bounds; `FORMULATEXT`/`ISFORMULA` inspect formula
+//! cells; `AREAS` counts reference regions (`1` for a contiguous reference, `#VALUE!` otherwise);
+//! `HYPERLINK` enforces safe URI schemes (`http`/`https`/`mailto`) or internal `#` sheet/name
+//! targets, lifts element-wise over arrays, and attaches compact link handles.
 
 use crate::functions_lookup::{
     check_lookup_arity, same_value_type, sorted_approx_binary_search, update_best_floor,

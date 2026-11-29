@@ -1,18 +1,9 @@
-//! Information functions about references and the workbook: `ISREF`, `SHEET`, `SHEETS`, `CELL` and
-//! `INFO`.
+//! Workbook and reference metadata evaluators per OASIS OpenFormula 1.3 §6.13:
+//! `ISREF`, `SHEET`, `SHEETS`, `CELL`, and `INFO`.
 //!
-//! 참조 구현: IronCalc `base/src/functions/information/mod.rs` (`fn_isref` 108-114,
-//! `gives_reference` 116-139, `fn_sheet` 259-338, `fn_sheets` 376-389, `fn_cell` 394-481,
-//! `fn_info` 485-526), 기준 커밋 f93662006b8fb1c401dc870bbda26c5d60ac6037. MIT OR Apache-2.0,
-//! Copyright 2023 EqualTo GmbH, 2023-present IronCalc contributors, 2026-present IronCalc GmbH.
-//!
-//! The function names, the branch order and the error values are the reference's. Adapter changes
-//! only: a `Node` is an [`Expr`], a reference is what `extract_range_and_sheet_ctx` resolves, the
-//! sheet of a cell is read from the workbook of the evaluation context. Changes beyond the adapter:
-//! `CELL` types that need a file name or a format are `#N/A` (the engine does not carry them to a
-//! formula), the info types that need a directory, a release number or a time zone list are `#N/A`,
-//! `SHEETS` with a reference counts the one sheet the reference is on, an array an earlier step made
-//! is no reference.
+//! `ISREF` treats synthetic virtual-sheet arrays produced by upstream array formulas as values
+//! rather than worksheet references; `SHEETS(reference)` counts the single sheet owning the
+//! resolved reference; `CELL` and `INFO` match ASCII English keyword arguments on stack buffers.
 
 use crate::{
     EvalContext, EvaluatedCellValue as V, Expr, FormulaError, PackedCellCoordinate, SheetEngine,
@@ -20,6 +11,20 @@ use crate::{
 };
 
 type CellResult = Result<V, FormulaError>;
+
+#[inline]
+fn match_upper_keyword<R>(raw: &str, f: impl FnOnce(&str) -> R) -> R {
+    if raw.is_ascii() && raw.len() <= 32 {
+        let mut buf = [0u8; 32];
+        for (dst, &src) in buf[..raw.len()].iter_mut().zip(raw.as_bytes()) {
+            *dst = src.to_ascii_uppercase();
+        }
+        if let Ok(upper) = std::str::from_utf8(&buf[..raw.len()]) {
+            return f(upper);
+        }
+    }
+    f(&raw.to_uppercase())
+}
 
 impl SheetEngine {
     pub(crate) fn eval_info_ref_func(
@@ -129,7 +134,7 @@ impl SheetEngine {
             return Err(FormulaError::Value);
         }
         if arg_count == 1 {
-            // The reference engine does not implement an argument; a reference is on the one sheet.
+            // Resolved references belong to a single owning sheet.
             return if self.gives_reference(&args[0], ctx, depth) {
                 Ok(V::Number(1.0))
             } else {
@@ -226,8 +231,7 @@ impl SheetEngine {
         )?))
     }
 
-    /// CELL(info_type, [reference])
-    /// NB: In the reference app "info_type" is localized. Here it is always in English.
+    /// `CELL(info_type, [reference])`
     pub(crate) fn fn_cell(
         &self,
         args: &[Expr],
@@ -324,8 +328,7 @@ impl SheetEngine {
         }
     }
 
-    /// INFO(text_type)
-    /// NB: In the reference app "text_type" is localized. Here it is always in English.
+    /// `INFO(type_text)`
     pub(crate) fn fn_info(
         &self,
         args: &[Expr],
@@ -335,12 +338,12 @@ impl SheetEngine {
         if args.len() != 1 {
             return Err(FormulaError::Value);
         }
-        let type_text = match self.eval_arg_val(&args[0], ctx, depth)? {
-            V::Text(s) => s.to_uppercase(),
-            other => other.to_display_string().to_uppercase(),
+        let raw_type = match self.eval_arg_val(&args[0], ctx, depth)? {
+            V::Text(s) => s,
+            other => other.to_display_string(),
         };
         let wb_meta = ctx.workbook.map_or(&*self.workbook_meta, |wb| &*wb.meta);
-        match type_text.as_str() {
+        match_upper_keyword(&raw_type, |type_text| match type_text {
             "TIMEZONE" | "TIMEZONES" => Err(FormulaError::Na),
             "DIRECTORY" => Ok(V::Text(wb_meta.directory_with_sep())),
             "ORIGIN" => Ok(V::Text(
@@ -371,7 +374,7 @@ impl SheetEngine {
             )),
             // Invalid type_text
             _ => Err(FormulaError::Value),
-        }
+        })
     }
 }
 

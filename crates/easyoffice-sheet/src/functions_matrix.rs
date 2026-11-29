@@ -1,22 +1,15 @@
-//! Matrix functions: `MMULT`, `MDETERM`, `MINVERSE`, `MUNIT`.
+//! Matrix functions per OASIS OpenFormula 1.3 §6.16 (`MMULT`, `MDETERM`, `MINVERSE`, `MUNIT`).
 //!
-//! Reference implementation: the LU decomposition (`performLUDecomposition`, row-major
-//! pivot search, back substitution in `transformMatrix`), the determinant shortcuts for 1x1 and
-//! 2x2 matrices, the pivot thresholds (`1e-11` for `MDETERM`, machine epsilon for `MINVERSE`) and the
-//! error rules (blank, logical and non-numeric text cells are `#VALUE!`, a singular matrix is `#NUM!`,
-//! a non-square matrix is `#VALUE!`) are ported from the Univer formula engine
-//! (`packages/engine-formula/src/functions/math/{mmult,mdeterm,minverse,munit}/index.ts` and
-//! `src/basics/math.ts`, commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9), Apache-2.0,
-//! Copyright 2023-present DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`.
+//! Uses row-major dense storage (`Vec<f64>`), `i-k-j` cache-friendly matrix multiplication,
+//! single-buffer in-place partial-pivot Doolittle LU decomposition (`P*A = L*U`), and closed-form
+//! 1x1 / 2x2 determinants. Non-numeric cells (blank, logical, text) yield `#VALUE!`, non-square
+//! operands yield `#VALUE!`, singular matrices yield `#NUM!` (pivots `<= 1e-11` for `MDETERM`,
+//! machine epsilon for `MINVERSE`), and dimensions/work are bounded by [`MAX_MATRIX_CELLS`],
+//! [`MAX_INVERT_DIM`], and [`MAX_MMULT_OPS`].
 //!
-//! Differences from the original: matrices live in one row-major `Vec<f64>` (no row vectors),
-//! `MMULT` multiplies in `i-k-j` order (the same per-cell summation order, contiguous inner loop),
-//! and every size is bounded (`MAX_MATRIX_CELLS`, `MAX_INVERT_DIM`, `MAX_MMULT_OPS`; over a limit the
-//! result is `#VALUE!`).
-//!
-//! The cell model holds one value per cell, so an array result cannot be stored. A matrix function in
-//! a scalar position returns its top-left element; as an argument of `INDEX`, `SUM`-style aggregates,
-//! `SUMPRODUCT` or another matrix function it is expanded to the full matrix ([`SheetEngine::matrix_expr`]).
+//! Array values in scalar contexts evaluate to their top-left element; nested matrix arguments
+//! (`INDEX`, aggregates, `SUMPRODUCT`, matrix composition) stream or materialize via
+//! [`SheetEngine::matrix_expr`].
 
 use crate::coercion::coerce_to_number;
 use crate::functions_lookup::{check_lookup_arity, effective_index};
@@ -90,8 +83,9 @@ struct Lu {
     perm: Vec<usize>,
 }
 
-/// Crout-style LU decomposition with partial pivoting; a pivot not above `min_pivot` (or not
-/// finite) marks the matrix singular. `transpose` decomposes the transpose, as the determinant does.
+/// Single-matrix in-place Doolittle LU decomposition with partial pivoting (`P * A = L * U`).
+/// Pivots `<= min_pivot` or non-finite values mark the matrix singular.
+/// When `transpose` is set, factors `A^T` (matching column-major determinant conventions).
 fn lu_decompose_with(
     m: &Matrix,
     transpose: bool,
@@ -99,7 +93,7 @@ fn lu_decompose_with(
     mut ctx: Option<&mut EvalContext<'_>>,
 ) -> Result<Lu, FormulaError> {
     let n = m.rows;
-    let mut dec = if transpose {
+    let mut lu = if transpose {
         m.transposed()
     } else {
         Matrix {
@@ -108,38 +102,29 @@ fn lu_decompose_with(
             data: m.data.clone(),
         }
     };
-    let mut lu = Matrix::zeros(n, n);
     let mut perm: Vec<usize> = (0..n).collect();
     let mut even_swaps = true;
+    let step_cost = (n >> 6).max(1);
     for c in 0..n {
-        for i in 0..c {
-            if let Some(c_ref) = ctx.as_deref_mut() {
-                c_ref.charge_steps((i >> 6).max(1))?;
-            }
-            let mut value = dec.data[i * n + c];
-            for k in 0..i {
-                value -= lu.data[i * n + k] * lu.data[k * n + c];
-            }
-            lu.data[i * n + c] = value;
-        }
-        let mut max_pivot = f64::NEG_INFINITY;
+        let mut max_pivot = -1.0f64;
         let mut pivot_row = c;
         for r in c..n {
-            if let Some(c_ref) = ctx.as_deref_mut() {
-                c_ref.charge_steps((c >> 6).max(1))?;
+            let v = lu.data[r * n + c];
+            if !v.is_finite() {
+                return Ok(Lu {
+                    even_swaps,
+                    singular: true,
+                    lu,
+                    perm,
+                });
             }
-            let mut value = dec.data[r * n + c];
-            for k in 0..c {
-                value -= lu.data[r * n + k] * lu.data[k * n + c];
-            }
-            lu.data[r * n + c] = value;
-            if value.abs() > max_pivot {
-                max_pivot = value.abs();
+            let av = v.abs();
+            if av > max_pivot {
+                max_pivot = av;
                 pivot_row = r;
             }
         }
-        let pivot = lu.data[pivot_row * n + c].abs();
-        if !pivot.is_finite() || pivot <= min_pivot {
+        if max_pivot <= min_pivot {
             return Ok(Lu {
                 even_swaps,
                 singular: true,
@@ -149,13 +134,22 @@ fn lu_decompose_with(
         }
         if pivot_row != c {
             lu.swap_rows(c, pivot_row);
-            dec.swap_rows(c, pivot_row);
             perm.swap(c, pivot_row);
             even_swaps = !even_swaps;
         }
         let pivot_element = lu.data[c * n + c];
-        for r in c + 1..n {
-            lu.data[r * n + c] /= pivot_element;
+        let (head, tail) = lu.data.split_at_mut((c + 1) * n);
+        let pivot_tail = &head[c * n + c + 1..(c + 1) * n];
+        for r_off in 0..(n - c - 1) {
+            if let Some(c_ref) = ctx.as_deref_mut() {
+                c_ref.charge_steps(step_cost)?;
+            }
+            let row = &mut tail[r_off * n..(r_off + 1) * n];
+            let factor = row[c] / pivot_element;
+            row[c] = factor;
+            for (dst, &u) in row[c + 1..].iter_mut().zip(pivot_tail) {
+                *dst -= factor * u;
+            }
         }
     }
     Ok(Lu {
@@ -207,29 +201,36 @@ fn inverse_with_ctx(
     for (row, &src) in perm.iter().enumerate() {
         out.data[row * n + src] = 1.0;
     }
+    let step_cost = (n >> 6).max(1);
     for pivot in 0..n {
-        for row in pivot + 1..n {
+        let (head, tail) = out.data.split_at_mut((pivot + 1) * n);
+        let pivot_row = &head[pivot * n..];
+        for r_off in 0..(n - pivot - 1) {
             if let Some(c_ref) = ctx.as_deref_mut() {
-                c_ref.charge_steps((n >> 6).max(1))?;
+                c_ref.charge_steps(step_cost)?;
             }
-            let factor = lu.data[row * n + pivot];
-            for col in 0..n {
-                out.data[row * n + col] -= out.data[pivot * n + col] * factor;
+            let factor = lu.data[(pivot + 1 + r_off) * n + pivot];
+            let target_row = &mut tail[r_off * n..(r_off + 1) * n];
+            for (dst, &src) in target_row.iter_mut().zip(pivot_row) {
+                *dst -= src * factor;
             }
         }
     }
     for row in (0..n).rev() {
         let pivot_element = lu.data[row * n + row];
-        for col in 0..n {
-            out.data[row * n + col] /= pivot_element;
+        let (upper_rows, lower_part) = out.data.split_at_mut(row * n);
+        let cur_row = &mut lower_part[..n];
+        for dst in cur_row.iter_mut() {
+            *dst /= pivot_element;
         }
         for upper in 0..row {
             if let Some(c_ref) = ctx.as_deref_mut() {
-                c_ref.charge_steps((n >> 6).max(1))?;
+                c_ref.charge_steps(step_cost)?;
             }
             let factor = lu.data[upper * n + row];
-            for col in 0..n {
-                out.data[upper * n + col] -= out.data[row * n + col] * factor;
+            let target_row = &mut upper_rows[upper * n..(upper + 1) * n];
+            for (dst, &src) in target_row.iter_mut().zip(cur_row.iter()) {
+                *dst -= src * factor;
             }
         }
     }

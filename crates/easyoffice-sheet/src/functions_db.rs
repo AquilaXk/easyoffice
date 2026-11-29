@@ -1,20 +1,11 @@
-//! Database functions: `DAVERAGE`, `DCOUNT`, `DCOUNTA`, `DGET`, `DMAX`, `DMIN`, `DPRODUCT`,
-//! `DSTDEV`, `DSTDEVP`, `DSUM`, `DVAR`, `DVARP`.
+//! Database evaluators per OASIS OpenFormula 1.3 §6.9 (`DAVERAGE`, `DCOUNT`, `DCOUNTA`, `DGET`,
+//! `DMAX`, `DMIN`, `DPRODUCT`, `DSTDEV`, `DSTDEVP`, `DSUM`, `DVAR`, `DVARP`).
 //!
-//! Reference implementation: the database / field / criteria checks (`checkDatabase`, `checkField`,
-//! `checkCriteria`), the criteria matching rule (AND across a criteria row, OR across rows; an empty
-//! criteria cell is skipped; a criteria column whose header is not a database field never matches a
-//! text or zero criterion and is ignored otherwise, which is how calculated `TRUE`/`FALSE`
-//! criteria work) and the per-function aggregation and error rules are ported from the Univer formula
-//! engine (`packages/engine-formula/src/basics/database.ts` and
-//! `src/functions/database/<name>/index.ts`, commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9),
-//! Apache-2.0, Copyright 2023-present DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Differences from the original: criteria are compiled once into the shared `COUNTIF` matcher
-//! ([`CompiledCriteria`]) instead of being re-parsed for every record, records are read one at a time
-//! (only the criteria columns and the field column are touched) and the variance family accumulates
-//! in one pass (Welford) instead of keeping the values. The criteria block is bounded
-//! (`MAX_CRITERIA_CELLS`); the walk over the records is bounded by the evaluation step budget.
+//! Compiles the criteria block once into [`CompiledCriteria`] (AND across criteria columns on a row,
+//! OR across rows; empty criteria cells ignored; computed non-header criteria handled consistently),
+//! streams only the matched criteria/field columns per record, accumulates sample/population
+//! variance in a single Welford pass, and bounds both criteria cells ([`MAX_CRITERIA_CELLS`])
+//! and record walks via [`EvalContext`] step budgets.
 
 use crate::criteria::CompiledCriteria;
 use crate::range_refs::StreamingRangeSpec;

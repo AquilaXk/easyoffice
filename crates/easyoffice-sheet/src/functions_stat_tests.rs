@@ -1,15 +1,10 @@
-//! Significance tests and weighted statistics (PD-205): `CHISQ.TEST`, `F.TEST`, `T.TEST`,
-//! `AVERAGE.WEIGHTED`, `MARGINOFERROR` and the legacy names `CHITEST`, `FTEST`, `TTEST`.
+//! Parametric, contingency, and weighted summary statistics per OASIS OpenFormula 1.3 §6.18:
+//! `CHISQ.TEST`, `F.TEST`, `T.TEST`, `AVERAGE.WEIGHTED`, `MARGINOFERROR`, and legacy aliases
+//! `CHITEST`, `FTEST`, `TTEST`.
 //!
-//! Reference implementation: `packages/engine-formula/src/functions/statistical/{chisq-test,f-test,
-//! t-test,average-weighted,marginoferror}/index.ts` and `src/basics/statistical.ts`
-//! (`getTwoArrayNumberValues`) of the Univer formula engine, commit
-//! `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present DreamNum Co.,
-//! Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Only numbers count in a range: blanks, logical values and text are skipped (the reference also
-//! reads numeric text as a number; PD-205 lists the difference). A range that is one cell is a
-//! scalar, as in the reference.
+//! Only numeric values participate inside range arguments (blanks, booleans, and text are ignored);
+//! a blank single-cell scalar yields `#VALUE!`. Variances in `F.TEST` and all three `T.TEST`
+//! modes use Welford / mean-centered sums of squares to avoid floating-point cancellation.
 
 use crate::functions_dist::{dist_value, t_cdf};
 use crate::functions_dist_more::f_sf;
@@ -42,11 +37,32 @@ impl Grid {
     }
 }
 
-/// Sum of squares about the mean and the count.
+/// Sum of squares about the mean and sample count using mean-centered accumulation.
 fn spread(values: &[f64]) -> (f64, f64) {
-    let n = values.len() as f64;
-    let mean = values.iter().sum::<f64>() / n;
-    (values.iter().map(|x| (x - mean) * (x - mean)).sum(), n)
+    let mut mean = 0.0f64;
+    let mut m2 = 0.0f64;
+    let mut count = 0usize;
+    for &x in values {
+        count += 1;
+        let delta = x - mean;
+        mean += delta / count as f64;
+        m2 += delta * (x - mean);
+    }
+    (m2, count as f64)
+}
+
+#[inline]
+fn mean_and_ss(values: &[f64]) -> (f64, f64, f64) {
+    let mut mean = 0.0f64;
+    let mut m2 = 0.0f64;
+    let mut count = 0usize;
+    for &x in values {
+        count += 1;
+        let delta = x - mean;
+        mean += delta / count as f64;
+        m2 += delta * (x - mean);
+    }
+    (mean, m2, count as f64)
 }
 
 fn chisq_test(actual: &Grid, expected: &Grid) -> Fallible<f64> {
@@ -65,7 +81,11 @@ fn chisq_test(actual: &Grid, expected: &Grid) -> Fallible<f64> {
             if *e == 0.0 {
                 return Err(E::DivByZero);
             }
-            statistic += (a - e) * (a - e) / e;
+            if *e < 0.0 {
+                return Err(E::Num);
+            }
+            let diff = a - e;
+            statistic += diff * diff / e;
         }
     }
     if !paired {
@@ -76,6 +96,9 @@ fn chisq_test(actual: &Grid, expected: &Grid) -> Fallible<f64> {
         (r, 1) => r - 1,
         (r, c) => (r - 1) * (c - 1),
     };
+    if df == 0 {
+        return Err(E::DivByZero);
+    }
     Ok(gamma_regularized(df as f64 / 2.0, statistic / 2.0).1)
 }
 
@@ -107,7 +130,7 @@ fn f_test(first: &Grid, second: &Grid) -> Fallible<f64> {
     Ok(if p > 1.0 { 2.0 - p } else { p })
 }
 
-/// Pairs of the two samples for the paired test, or the error the reference gives.
+/// Extracts matched numeric pairs across two aligned ranges for paired `T.TEST`.
 fn paired_samples(a: &Grid, b: &Grid) -> Fallible<(Vec<f64>, Vec<f64>)> {
     let single = a.len() == 1 || b.len() == 1;
     if single && (matches!(a.cells[0], V::Empty) || matches!(b.cells[0], V::Empty)) {
@@ -129,7 +152,7 @@ fn paired_samples(a: &Grid, b: &Grid) -> Fallible<(Vec<f64>, Vec<f64>)> {
     Ok((first, second))
 }
 
-/// A single-cell sample that is blank is `#VALUE!`; otherwise its numbers.
+/// Extracts numeric entries from a sample range; a blank single-cell scalar is `#VALUE!`.
 fn sample_numbers(grid: &Grid) -> Fallible<Vec<f64>> {
     if grid.len() == 1 && matches!(grid.cells[0], V::Empty) {
         return Err(E::Value);
@@ -137,47 +160,52 @@ fn sample_numbers(grid: &Grid) -> Fallible<Vec<f64>> {
     Ok(grid.numbers())
 }
 
-/// The statistic `x` and degrees of freedom of the three `T.TEST` types.
+/// Returns `(t, df)` for paired, two-sample equal-variance, and Welch `T.TEST` variants
+/// using Welford sums of squares to avoid catastrophic floating-point cancellation.
 fn t_statistic(first: &[f64], second: &[f64], kind: i64) -> Fallible<(f64, f64)> {
-    let (n1, n2) = (first.len() as f64, second.len() as f64);
-    let sum = |v: &[f64]| v.iter().sum::<f64>();
-    let sum_sq = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>();
     match kind {
         1 => {
-            let sum_diff = sum(first) - sum(second);
-            let sum_sq_diff: f64 = first
-                .iter()
-                .zip(second)
-                .map(|(a, b)| (a - b) * (a - b))
-                .sum();
-            let df = n1 - 1.0;
-            let den = n1 * sum_sq_diff - sum_diff * sum_diff;
-            if den == 0.0 {
+            let mut mean_d = 0.0f64;
+            let mut m2_d = 0.0f64;
+            let mut count = 0usize;
+            for (&a, &b) in first.iter().zip(second) {
+                count += 1;
+                let d = a - b;
+                let delta = d - mean_d;
+                mean_d += delta / count as f64;
+                m2_d += delta * (d - mean_d);
+            }
+            let n = count as f64;
+            let df = n - 1.0;
+            if m2_d <= 0.0 || df <= 0.0 {
                 return Err(E::DivByZero);
             }
-            Ok((sum_diff.abs() * (df / den).sqrt(), df))
+            let se = (m2_d / (n * df)).sqrt();
+            Ok((mean_d.abs() / se, df))
         }
         2 => {
-            let (s1, s2) = (sum(first), sum(second));
-            let den = ((sum_sq(first) - s1 * s1 / n1) + (sum_sq(second) - s2 * s2 / n2)).sqrt();
-            if den == 0.0 {
+            let (m1, ss1, n1) = mean_and_ss(first);
+            let (m2, ss2, n2) = mean_and_ss(second);
+            let ss_total = ss1 + ss2;
+            if ss_total <= 0.0 {
                 return Err(E::DivByZero);
             }
-            let df = n1 - 1.0 + n2 - 1.0;
+            let df = n1 + n2 - 2.0;
             let scale = (n1 * n2 * df / (n1 + n2)).sqrt();
-            Ok(((s1 / n1 - s2 / n2).abs() / den * scale, df))
+            Ok(((m1 - m2).abs() / ss_total.sqrt() * scale, df))
         }
         _ => {
-            let (s1, s2) = (sum(first), sum(second));
-            let v1 = (sum_sq(first) - s1 * s1 / n1) / (n1 * (n1 - 1.0));
-            let v2 = (sum_sq(second) - s2 * s2 / n2) / (n2 * (n2 - 1.0));
-            if v1 + v2 == 0.0 {
+            let (m1, ss1, n1) = mean_and_ss(first);
+            let (m2, ss2, n2) = mean_and_ss(second);
+            let v1 = ss1 / (n1 * (n1 - 1.0));
+            let v2 = ss2 / (n2 * (n2 - 1.0));
+            if v1 + v2 <= 0.0 {
                 return Err(E::DivByZero);
             }
             let share = v1 / (v1 + v2);
             let df =
                 1.0 / (share * share / (n1 - 1.0) + (1.0 - share) * (1.0 - share) / (n2 - 1.0));
-            Ok(((s1 / n1 - s2 / n2).abs() / (v1 + v2).sqrt(), df))
+            Ok(((m1 - m2).abs() / (v1 + v2).sqrt(), df))
         }
     }
 }

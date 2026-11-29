@@ -1,24 +1,94 @@
-//! Hyperbolic, reciprocal and logarithm functions of complex numbers: `IMSINH`, `IMCOSH`, `IMTAN`,
-//! `IMTANH`, `IMSEC`, `IMSECH`, `IMCSC`, `IMCSCH`, `IMCOT`, `IMCOTH`, `IMLOG` (PD-201).
+//! Complex trigonometric, hyperbolic, and logarithm evaluators per OASIS OpenFormula 1.3 §6.16
+//! and NIST DLMF §4.21 / §4.35:
+//! `IMSINH`, `IMCOSH`, `IMTAN`, `IMTANH`, `IMSEC`, `IMSECH`, `IMCSC`, `IMCSCH`, `IMCOT`,
+//! `IMCOTH`, and `IMLOG`.
 //!
-//! Reference implementation: `packages/engine-formula/src/basics/complex.ts` (`Sinh`, `Cosh`,
-//! `Tan`, `Tanh`, `Sec`, `Sech`, `Csc`, `Csch`, `Cot`, `Coth`, `Log`) and
-//! `src/functions/engineering/{imsinh,imcosh,imtan,imtanh,imsec,imsech,imcsc,imcsch,imcot,imcoth,
-//! imlog}/index.ts` of the Univer formula engine, commit `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`,
-//! Apache-2.0, Copyright 2023-present DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! The reference computes in decimal arithmetic and rounds the parts to 15 significant digits;
-//! here the parts are `f64` and the shared complex formatter rounds them the same way. The
-//! imaginary unit is read from the argument (`i` or `j`), as the other `IM*` functions do.
+//! Circular functions (`IMTAN`, `IMCOT`, `IMSEC`, `IMCSC`) apply scaled exponential decay for
+//! large imaginary magnitudes (`|2b| > 36`) so `cosh(2b)`/`sinh(2b)` ratios avoid spurious
+//! `Inf/Inf = NaN` overflows while remaining consistent with the principal domain.
 
 use crate::functions_complex::format_complex_res;
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
 type Fallible<T> = Result<T, FormulaError>;
 
-/// `(re, im)` of the function `name` at `a + b i`; `None` is the reference's zero result for
-/// arguments whose hyperbolic parts overflow (`IMSECH`, `IMCSCH`). Overflowing arguments of the
-/// other hyperbolic functions are `#NUM!`.
+/// Threshold beyond which `e^{-|2b|}` underflows `f64` relative to `e^{|2b|}` (`> ln(2^53)`).
+const ASYMPTOTIC_HYP: f64 = 36.0;
+
+#[inline]
+fn eval_im_tan(a: f64, b: f64) -> (f64, f64) {
+    if b == 0.0 {
+        return (a.tan(), 0.0);
+    }
+    let ab2 = (2.0 * b).abs();
+    if ab2 > ASYMPTOTIC_HYP {
+        let decay = (-ab2).exp();
+        let (s2a, c2a) = (2.0 * a).sin_cos();
+        let re = 2.0 * decay * s2a;
+        let im = b.signum() * (1.0 - 2.0 * decay * c2a);
+        return (re, im);
+    }
+    let (s2a, c2a) = (2.0 * a).sin_cos();
+    let den = c2a + (2.0 * b).cosh();
+    (s2a / den, (2.0 * b).sinh() / den)
+}
+
+#[inline]
+fn eval_im_cot(a: f64, b: f64) -> (f64, f64) {
+    if b == 0.0 {
+        return (1.0 / a.tan(), 0.0);
+    }
+    let ab2 = (2.0 * b).abs();
+    if ab2 > ASYMPTOTIC_HYP {
+        let decay = (-ab2).exp();
+        let (s2a, c2a) = (2.0 * a).sin_cos();
+        let re = 2.0 * decay * s2a;
+        let im = -b.signum() * (1.0 + 2.0 * decay * c2a);
+        return (re, im);
+    }
+    let (s2a, c2a) = (2.0 * a).sin_cos();
+    let den = (2.0 * b).cosh() - c2a;
+    (s2a / den, -(2.0 * b).sinh() / den)
+}
+
+#[inline]
+fn eval_im_sec(a: f64, b: f64) -> (f64, f64) {
+    if b == 0.0 {
+        return (1.0 / a.cos(), 0.0);
+    }
+    let ab = b.abs();
+    if ab > ASYMPTOTIC_HYP {
+        let (sa, ca) = a.sin_cos();
+        let scale = 2.0 * (-ab).exp();
+        return (scale * ca, scale * sa * b.signum());
+    }
+    let den = (2.0 * b).cosh() + (2.0 * a).cos();
+    (
+        2.0 * a.cos() * b.cosh() / den,
+        2.0 * a.sin() * b.sinh() / den,
+    )
+}
+
+#[inline]
+fn eval_im_csc(a: f64, b: f64) -> (f64, f64) {
+    if b == 0.0 {
+        return (1.0 / a.sin(), 0.0);
+    }
+    let ab = b.abs();
+    if ab > ASYMPTOTIC_HYP {
+        let (sa, ca) = a.sin_cos();
+        let scale = 2.0 * (-ab).exp();
+        return (scale * sa, -scale * ca * b.signum());
+    }
+    let den = (2.0 * b).cosh() - (2.0 * a).cos();
+    (
+        2.0 * a.sin() * b.cosh() / den,
+        -2.0 * a.cos() * b.sinh() / den,
+    )
+}
+
+/// Evaluates `(re, im)` for complex circular/hyperbolic function `name` at `a + b*i`.
+/// Returns `Ok(None)` when `IMSECH`/`IMCSCH` underflows to exact real zero `0.0`.
 fn evaluate(name: &str, a: f64, b: f64) -> Fallible<Option<(f64, f64)>> {
     let overflow = !a.sinh().is_finite() || !a.cosh().is_finite();
     let overflow_double = !(2.0 * a).sinh().is_finite() || !(2.0 * a).cosh().is_finite();
@@ -31,24 +101,19 @@ fn evaluate(name: &str, a: f64, b: f64) -> Fallible<Option<(f64, f64)>> {
         "IMSINH" => part(a.sinh(), 0.0),
         "IMCOSH" if b != 0.0 => part(a.cosh() * b.cos(), a.sinh() * b.sin()),
         "IMCOSH" => part(a.cosh(), 0.0),
-        "IMTAN" if b != 0.0 => {
-            let den = (2.0 * a).cos() + (2.0 * b).cosh();
-            part((2.0 * a).sin() / den, (2.0 * b).sinh() / den)
+        "IMTAN" => {
+            let (re, im) = eval_im_tan(a, b);
+            part(re, im)
         }
-        "IMTAN" => part(a.tan(), 0.0),
         "IMTANH" if b != 0.0 => {
             let den = (2.0 * a).cosh() + (2.0 * b).cos();
             part((2.0 * a).sinh() / den, (2.0 * b).sin() / den)
         }
         "IMTANH" => part(a.tanh(), 0.0),
-        "IMSEC" if b != 0.0 => {
-            let den = (2.0 * b).cosh() + (2.0 * a).cos();
-            part(
-                2.0 * a.cos() * b.cosh() / den,
-                2.0 * a.sin() * b.sinh() / den,
-            )
+        "IMSEC" => {
+            let (re, im) = eval_im_sec(a, b);
+            part(re, im)
         }
-        "IMSEC" => part(1.0 / a.cos(), 0.0),
         "IMSECH" if b != 0.0 => {
             let den = (2.0 * a).cosh() + (2.0 * b).cos();
             part(
@@ -57,14 +122,10 @@ fn evaluate(name: &str, a: f64, b: f64) -> Fallible<Option<(f64, f64)>> {
             )
         }
         "IMSECH" => part(1.0 / a.cosh(), 0.0),
-        "IMCSC" if b != 0.0 => {
-            let den = (2.0 * b).cosh() - (2.0 * a).cos();
-            part(
-                2.0 * a.sin() * b.cosh() / den,
-                -2.0 * a.cos() * b.sinh() / den,
-            )
+        "IMCSC" => {
+            let (re, im) = eval_im_csc(a, b);
+            part(re, im)
         }
-        "IMCSC" => part(1.0 / a.sin(), 0.0),
         "IMCSCH" if b != 0.0 => {
             let den = (2.0 * a).cosh() - (2.0 * b).cos();
             part(
@@ -73,11 +134,10 @@ fn evaluate(name: &str, a: f64, b: f64) -> Fallible<Option<(f64, f64)>> {
             )
         }
         "IMCSCH" => part(1.0 / a.sinh(), 0.0),
-        "IMCOT" if b != 0.0 => {
-            let den = (2.0 * b).cosh() - (2.0 * a).cos();
-            part((2.0 * a).sin() / den, -(2.0 * b).sinh() / den)
+        "IMCOT" => {
+            let (re, im) = eval_im_cot(a, b);
+            part(re, im)
         }
-        "IMCOT" => part(1.0 / a.tan(), 0.0),
         "IMCOTH" if b != 0.0 => {
             let den = (2.0 * a).cosh() - (2.0 * b).cos();
             part((2.0 * a).sinh() / den, -(2.0 * b).sin() / den)
@@ -108,7 +168,7 @@ impl SheetEngine {
         }
     }
 
-    /// `IMLOG(inumber, [base])`: the natural logarithm divided by `ln(base)` (default base 10).
+    /// `IMLOG(inumber, [base])`: complex logarithm in the given base (default 10).
     fn eval_imlog(
         &self,
         args: &[Expr],

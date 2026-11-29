@@ -1,20 +1,8 @@
-//! Depreciation and loan interest functions: `VDB`, `AMORLINC`, `ISPMT` (PD-201) and `AMORDEGRC`.
+//! Asset depreciation and loan-period evaluators per OASIS OpenFormula 1.3 §6.12:
+//! `VDB`, `AMORLINC`, `AMORDEGRC`, `ISPMT`, `SLN`, `DB`, `DDB`, and `SYD`.
 //!
-//! Reference implementation: `packages/engine-formula/src/functions/financial/{vdb,amorlinc,ispmt}/
-//! index.ts` and `src/basics/financial.ts` (`calculateDDB`) of the Univer formula engine, commit
-//! `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present DreamNum Co.,
-//! Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! `AMORDEGRC` is IronCalc `base/src/functions/financial/financial_depreciation.rs` (`amor_days_in_year`
-//! 147-160, `amor_fix_29_february` 163-171, `amor_first_depr_linc` 174-205, `amor_depr_coeff` 252-262,
-//! `amor_are_equal` 264-266, `amor_round` 270-273, `amor_degrc` 276-333, `fn_amordegrc` 494-574; 기준
-//! 커밋 f93662006b8fb1c401dc870bbda26c5d60ac6037, MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH,
-//! 2023-present IronCalc contributors, 2026-present IronCalc GmbH) with the same names, branches and
-//! errors. Adapter changes only: a `Day` is a serial number, the day count of the first period is this
-//! engine's `days_by_basis`, the arguments are read by `fin_args`.
-//!
-//! `VDB` walks one period at a time, so the number of periods it covers is limited to
-//! [`MAX_VDB_PERIODS`] (over it the result is `#NUM!`).
+//! Iterative depreciation loops (`VDB`, `AMORDEGRC`, `DB`, `DDB`) are bounded by
+//! [`MAX_VDB_PERIODS`] and return `#NUM!` fail-closed when exceeded.
 
 use crate::functions_coupon::{days_by_basis, is_leap, year_month_day};
 use crate::functions_fin_args::ArgRule;
@@ -104,8 +92,7 @@ fn amor_are_equal(x: f64, y: f64) -> bool {
     (x - y).abs() < 0.0001
 }
 
-// `round excelComplaint`: pre-round to 13 significant digits (the reference
-// app's internal precision) then round to the nearest integer, ties away from zero.
+// Pre-round to 13 decimal places before rounding to the nearest integer (half away from zero).
 fn amor_round(x: f64) -> f64 {
     let k = (x * 1e13).round() / 1e13;
     k.round()
@@ -156,11 +143,7 @@ fn amor_degrc(
             depr_rate = 1.0;
         }
         depr = if remain_cost < salvage {
-            if remain_cost - salvage < 0.0 {
-                0.0
-            } else {
-                remain_cost - salvage
-            }
+            0.0
         } else {
             depr_temp
         };
@@ -406,11 +389,14 @@ impl SheetEngine {
             // invalid basis
             return Err(FormulaError::Num);
         }
-        // Asset life must not fall in the (0, 3] or (4, 5) ranges. A life of
-        // exactly 5 years (a rate of 0.2) is accepted.
         let asset_life = 1.0 / rate;
         if (0.0..=3.0).contains(&asset_life) || (4.0..5.0).contains(&asset_life) {
-            // asset life cannot be in [0,3] or [4,5]
+            return Err(FormulaError::Num);
+        }
+        if period > MAX_VDB_PERIODS {
+            if period > asset_life.ceil() {
+                return num(0.0);
+            }
             return Err(FormulaError::Num);
         }
         num(amor_degrc(

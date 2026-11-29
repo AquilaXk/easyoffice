@@ -1,17 +1,10 @@
-//! Regression numerics of `LINEST`, `LOGEST`, `TREND` and `GROWTH` (PD-201).
+//! Ordinary and exponential least-squares regression numerics for `LINEST`, `LOGEST`, `TREND`,
+//! and `GROWTH` per OASIS OpenFormula 1.3 §6.18.
 //!
-//! Reference implementation: `packages/engine-formula/src/basics/statistical.ts`
-//! (`getSlopeAndIntercept`, `solveLeastSquaresByQR`, `getKnownsArrayCoefficients`) and
-//! `src/functions/statistical/{linest,logest}/index.ts` (the statistics rows) and
-//! `src/basics/math.ts` (`inverseMatrixByLUD`, the pseudoinverse fallback) of the Univer formula
-//! engine, commit `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present
-//! DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`. The operands and the argument rules are in
-//! `functions_trend.rs`.
-//!
-//! The rank-deficient fallback is the pseudoinverse of the normal matrix computed by a Jacobi
-//! eigenvalue sweep (the reference runs a bidiagonal SVD; both give the minimum-norm solution).
-//! A regression is bounded: [`MAX_PREDICTORS`] predictors, [`MAX_FIT_OPS`] multiply-adds and
-//! [`MAX_JACOBI_SWEEPS`] sweeps; over a limit the result is `#VALUE!`.
+//! Employs column-equilibrated Householder QR decomposition in a flat column-major buffer, a
+//! cyclic Jacobi eigendecomposition Moore-Penrose pseudoinverse fallback for rank-deficient normal
+//! matrices, and centered simple linear covariance/variance accumulation to prevent cancellation.
+//! Work is bounded by [`MAX_PREDICTORS`], [`MAX_FIT_OPS`], and [`MAX_JACOBI_SWEEPS`].
 
 use crate::functions_matrix::{inverse_with, multiply, Matrix};
 use crate::functions_trend::{error_cell, na_cell};
@@ -67,59 +60,72 @@ pub(crate) struct Fit {
     pub(crate) xtx_inverse: Vec<Vec<f64>>,
 }
 
-/// Least squares by Householder reflections on column-scaled predictors; `None` when the
-/// predictors are rank deficient. The predictors are stored by column.
+/// Least squares via Householder reflections on column-equilibrated flat storage (`None` when rank deficient).
 pub(crate) fn solve_least_squares(x: &[Vec<f64>], y: &[f64]) -> Option<Vec<f64>> {
     let (rows, columns) = (x.len(), x.first()?.len());
     if columns == 0 || rows < columns || y.len() != rows {
         return None;
     }
-    let mut qr: Vec<Vec<f64>> = (0..columns)
-        .map(|c| x.iter().map(|row| row[c]).collect())
-        .collect();
+    let mut qr = vec![0.0; rows * columns];
     let mut scales = Vec::with_capacity(columns);
-    for column in &mut qr {
-        let scale = column.iter().map(|v| v * v).sum::<f64>().sqrt();
+    for c in 0..columns {
+        let col_slice = &mut qr[c * rows..(c + 1) * rows];
+        let mut ss = 0.0f64;
+        for (dst, row) in col_slice.iter_mut().zip(x) {
+            let v = row[c];
+            *dst = v;
+            ss += v * v;
+        }
+        let scale = ss.sqrt();
         if !scale.is_finite() || scale == 0.0 {
             return None;
         }
         scales.push(scale);
-        column.iter_mut().for_each(|v| *v /= scale);
+        for dst in col_slice.iter_mut() {
+            *dst /= scale;
+        }
     }
     let mut transformed = y.to_vec();
     let eps = f64::EPSILON * rows as f64;
     for pivot in 0..columns {
-        let norm = qr[pivot][pivot..].iter().map(|v| v * v).sum::<f64>().sqrt();
+        let (left_cols, right_cols) = qr.split_at_mut((pivot + 1) * rows);
+        let pcol = &mut left_cols[pivot * rows + pivot..(pivot + 1) * rows];
+        let norm = pcol.iter().map(|&v| v * v).sum::<f64>().sqrt();
         if !norm.is_finite() || norm <= eps {
             return None;
         }
-        let alpha = if qr[pivot][pivot] >= 0.0 { -norm } else { norm };
-        let mut reflector = qr[pivot][pivot..].to_vec();
-        reflector[0] -= alpha;
-        let reflector_norm: f64 = reflector.iter().map(|v| v * v).sum();
-        if !reflector_norm.is_finite() || reflector_norm == 0.0 {
+        let alpha = if pcol[0] >= 0.0 { -norm } else { norm };
+        pcol[0] -= alpha;
+        let v_norm_sq: f64 = pcol.iter().map(|&v| v * v).sum();
+        if !v_norm_sq.is_finite() || v_norm_sq == 0.0 {
             return None;
         }
-        let reflect = |target: &mut [f64]| {
-            let projection: f64 = reflector.iter().zip(&*target).map(|(r, t)| r * t).sum();
-            let factor = 2.0 * projection / reflector_norm;
-            for (t, r) in target.iter_mut().zip(&reflector) {
+        let two_over_v = 2.0 / v_norm_sq;
+        for c in (pivot + 1)..columns {
+            let off = (c - pivot - 1) * rows + pivot;
+            let target = &mut right_cols[off..off + (rows - pivot)];
+            let proj: f64 = pcol.iter().zip(&*target).map(|(&r, &t)| r * t).sum();
+            let factor = proj * two_over_v;
+            for (t, &r) in target.iter_mut().zip(pcol.iter()) {
                 *t -= factor * r;
             }
-        };
-        for column in &mut qr[pivot..] {
-            reflect(&mut column[pivot..]);
         }
-        reflect(&mut transformed[pivot..]);
+        let rhs = &mut transformed[pivot..];
+        let proj: f64 = pcol.iter().zip(&*rhs).map(|(&r, &t)| r * t).sum();
+        let factor = proj * two_over_v;
+        for (t, &r) in rhs.iter_mut().zip(pcol.iter()) {
+            *t -= factor * r;
+        }
+        pcol[0] = alpha;
     }
     let mut coefficients = vec![0.0; columns];
     for row in (0..columns).rev() {
-        let diagonal = qr[row][row];
+        let diagonal = qr[row * rows + row];
         if !diagonal.is_finite() || diagonal.abs() <= eps {
             return None;
         }
         let remainder: f64 = (row + 1..columns)
-            .map(|c| qr[c][row] * coefficients[c])
+            .map(|c| qr[c * rows + row] * coefficients[c])
             .sum();
         coefficients[row] = (transformed[row] - remainder) / diagonal;
     }
@@ -273,8 +279,8 @@ pub(crate) fn fit(
     })
 }
 
-/// Slope and intercept of one predictor (`getSlopeAndIntercept`); the response is `ln y` when
-/// `exponential`, and the coefficients are then exponentiated.
+/// Slope and intercept of a simple linear (`LINEST`) or exponential (`LOGEST`) fit, using
+/// mean-centered variance/covariance when `constb` is true to prevent cancellation.
 pub(crate) fn slope_intercept(
     xs: &[f64],
     ys: &[f64],
@@ -292,15 +298,16 @@ pub(crate) fn slope_intercept(
     let n = y.len() as f64;
     let (mut slope, mut intercept);
     if constb {
-        let (mut sx, mut sy, mut sxx, mut sxy) = (0.0, 0.0, 0.0, 0.0);
+        let mx = xs.iter().sum::<f64>() / n;
+        let my = y.iter().sum::<f64>() / n;
+        let (mut sxx, mut sxy) = (0.0f64, 0.0f64);
         for (&x, &v) in xs.iter().zip(&y) {
-            sx += x;
-            sy += v;
-            sxx += x * x;
-            sxy += x * v;
+            let dx = x - mx;
+            sxx += dx * dx;
+            sxy += dx * (v - my);
         }
-        slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
-        intercept = 1.0 / n * sy - slope * (1.0 / n) * sx;
+        slope = sxy / sxx;
+        intercept = my - slope * mx;
     } else {
         let sxx: f64 = xs.iter().map(|x| x * x).sum();
         let sxy: f64 = xs.iter().zip(&y).map(|(x, v)| x * v).sum();

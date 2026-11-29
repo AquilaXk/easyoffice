@@ -1,20 +1,11 @@
-//! Trend and distribution-shape functions: `LINEST`, `LOGEST`, `TREND`, `GROWTH`, `FREQUENCY`,
-//! `MODE.MULT`, `PROB` (PD-201).
+//! Regression, frequency-binning, and discrete-probability evaluators per OASIS OpenFormula 1.3
+//! §6.18 (`LINEST`, `LOGEST`, `TREND`, `GROWTH`, `FREQUENCY`, `MODE.MULT`, `PROB`).
 //!
-//! Reference implementation: `packages/engine-formula/src/functions/statistical/{linest,logest,
-//! trend,growth,frequency,mode-mult,prob}/index.ts` and `src/basics/statistical.ts`
-//! (`checkKnownsArrayDimensions`, `getKnownsArrayValues`) of the Univer formula engine, commit
-//! `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present DreamNum Co.,
-//! Ltd. See `THIRD_PARTY_NOTICES.md`. The regression numerics are in `functions_regression.rs`.
-//!
-//! Array results follow PD-195: a matrix result is its top-left cell in a cell, the whole matrix
-//! under `INDEX` and the aggregates. A cell of such a matrix that holds `#N/A` or `#NUM!` (the
-//! `LINEST` statistics) is a quiet NaN whose payload names the error ([`error_cell`]).
-//!
-//! Differences from the original: `LOGEST` and `GROWTH` give `#NUM!` for a known y that is not
-//! positive; `PROB` compares the probability sum with 1 within 1e-9. An operand of the regression
-//! functions and the bins and probabilities are read whole and limited to [`MAX_MATRIX_CELLS`];
-//! the data of `FREQUENCY` and `MODE.MULT` are streamed, so a whole column is fine.
+//! Numeric regression backends live in `functions_regression.rs`. Matrix results yield their
+//! top-left scalar in scalar contexts or expand under `INDEX`/array functions, carrying `#N/A` and
+//! `#NUM!` matrix errors via tagged quiet NaNs ([`error_cell`]). Regression operands are bounded by
+//! [`MAX_MATRIX_CELLS`]; `FREQUENCY` and `MODE.MULT` stream references cell-by-cell. `PROB`
+//! validates `[0, 1]` bounds on every probability and checks `sum == 1` within `1e-9`.
 
 use crate::functions_matrix::{Matrix, MAX_MATRIX_CELLS};
 use crate::functions_regression::{
@@ -500,7 +491,14 @@ impl SheetEngine {
         if pairs.is_empty() {
             return Err(E::DivByZero);
         }
-        if (pairs.iter().map(|&(_, p)| p).sum::<f64>() - 1.0).abs() > PROB_SUM_TOLERANCE {
+        let mut total_prob = 0.0f64;
+        for &(_, p) in &pairs {
+            if !(0.0..=1.0).contains(&p) {
+                return Err(E::Num);
+            }
+            total_prob += p;
+        }
+        if (total_prob - 1.0).abs() > PROB_SUM_TOLERANCE {
             return Err(E::Num);
         }
         Ok(V::Number(

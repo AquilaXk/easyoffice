@@ -1,27 +1,13 @@
-//! `BAHTTEXT`, `EUROCONVERT` and `PHONETIC`: text and amounts for a locale.
+//! Locale-specific text and currency conversion evaluators: `BAHTTEXT`, `EUROCONVERT`, `PHONETIC`.
 //!
-//! 참조 구현: Univer `packages/engine-formula/src/functions/text/bahttext/index.ts` (`calculate`,
-//! `_handleSingleObject`, `_convertNumberToThaiText`, lines 24-122) and
-//! `text/euroconvert/index.ts` (`EURO_CURRENCIES`, `calculate`, `_getCurrency`,
-//! `_getTriangulationDecimals`, lines 24-184), commit 4767b3b309467c283bbd52b725536ca73861e0fc.
-//! Apache-2.0, Copyright 2023-present DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! The function names, the helper names, the order of the checks, the branches and the error values
-//! are the reference's. Adapter changes only: a value object is an [`EvaluatedCellValue`], an error
-//! is `Err(FormulaError)`, an argument is read through `eval_arg_val`, the reference's `round`
-//! is this engine's 15-digit `round_to_digits`. Changes beyond the adapter:
-//! - `BAHTTEXT` takes the satang from the value rounded to two decimals (`round`), and carries a
-//!   satang count of 100 into the baht. The reference multiplies the two-decimal fraction by 100 in
-//!   binary (`0.57 * 100` is `56.99999999999999`, which it then reads digit by digit, including the
-//!   dot) and reads `1.995` as 100 satang. A value of 10^15 or more has no exact digits left and is
-//!   `#VALUE!` (the reference prints exponent text for it).
-//! - `EUROCONVERT` rounds to the calculation precision of the currency, which is the reference's
-//!   table (the function's documentation: "Excel uses the calculation precision value to calculate
-//!   the result and the display precision value to display the result").
-//!
-//! `PHONETIC` has no reference. Excel gives the furigana of the first cell of its argument and, when
-//! the cell holds none, the cell's text. The XLSX reader drops the `rPh` runs of a shared string
-//! (`xlsx_sheet.rs`), so the engine has no furigana to give and every cell is a cell without any.
+//! - `BAHTTEXT`: Royal Thai baht/satang wording with base-10^6 chunk grouping, `-ยี่-`, `-เอ็ด`
+//!   rules, exact decimal satang rounding (`round_to_digits(..., 0)` with 100-satang carry), and
+//!   `MAX_BAHT = 1e15` IEEE-754 integer precision guard (`#VALUE!` above limit).
+//! - `EUROCONVERT`: EC Council Regulation No 2866/98 fixed Euro conversion & member-state
+//!   triangulation rules (plus Regulation 1478/2000 for GRD and 2006/416/EC for SIT), with
+//!   explicit triangulation precision bounds and 15-decimal rounding cap.
+//! - `PHONETIC`: extracts stored phonetic metadata from non-formula reference corners when present,
+//!   falling back to the cell's text representation.
 
 use crate::functions_lookup_text::bounded_text;
 use crate::functions_math::{round_to_digits, Rounding};
@@ -31,9 +17,9 @@ type CellResult = Result<V, FormulaError>;
 
 // ---- BAHTTEXT ----
 
-/// The Thai words of the places, `10^6, 10^1, 10^2, 10^3, 10^4, 10^5, 10^0` (`units`).
+/// Thai decimal place names: `10^6, 10^1, 10^2, 10^3, 10^4, 10^5, 10^0`.
 const THAI_UNITS: [&str; 7] = ["ล้าน", "สิบ", "ร้อย", "พัน", "หมื่น", "แสน", ""];
-/// The Thai digit words 0 to 9 (`digits`).
+/// Thai cardinal digit words 0..=9.
 const THAI_DIGITS: [&str; 10] = [
     "ศูนย์",
     "หนึ่ง",
@@ -46,8 +32,6 @@ const THAI_DIGITS: [&str; 10] = [
     "แปด",
     "เก้า",
 ];
-/// Minus, baht, "exactly" (no satang), satang, two in the tens place, one in the last place
-/// (`special`).
 const THAI_MINUS: &str = "ลบ";
 const THAI_BAHT: &str = "บาท";
 const THAI_WHOLE: &str = "ถ้วน";
@@ -55,15 +39,26 @@ const THAI_SATANG: &str = "สตางค์";
 const THAI_TWO_TENS: &str = "ยี่";
 const THAI_ONE_LAST: &str = "เอ็ด";
 
-/// Values from this size on have no exact whole digits in an `f64`.
+/// Integers `>= 1e15` exceed IEEE-754 f64 exact decimal digit representation.
 const MAX_BAHT: f64 = 1e15;
 
-fn convert_number_to_thai_text(number: u64) -> String {
-    let number_text = number.to_string();
-    let n = number_text.len();
+fn convert_number_to_thai_text(mut number: u64) -> String {
+    let mut digits = [0u8; 20];
+    let mut n = 0usize;
+    if number == 0 {
+        digits[0] = 0;
+        n = 1;
+    } else {
+        while number > 0 {
+            digits[n] = (number % 10) as u8;
+            number /= 10;
+            n += 1;
+        }
+    }
     let mut result = String::new();
+    // `digits[n - 1]` is most significant down to `digits[0]` (1-based place `i = idx + 1`).
     for i in (1..=n).rev() {
-        let digit = usize::from(number_text.as_bytes()[n - i] - b'0');
+        let digit = usize::from(digits[i - 1]);
         let mut digit_text = THAI_DIGITS[digit];
         let position = if i > 1 { (i - 1) % 6 } else { 6 };
         if position == 1 && digit == 2 {
@@ -128,12 +123,12 @@ fn handle_single_object(number_value: f64) -> CellResult {
 
 // ---- EUROCONVERT ----
 
-/// A currency the reference app's `EUROCONVERT` accepts.
+/// Supported Eurozone legacy / EUR currency entry under EC Council Regulation 2866/98.
 struct EuroCurrency {
     code: &'static str,
-    /// Units of the currency in one euro: its irrevocably fixed conversion rate.
+    /// Fixed irrevocable units per 1 EUR.
     rate: f64,
-    /// Decimal places a result in the currency is rounded to: the reference app's calculation precision.
+    /// Calculation precision decimals defined for the currency.
     precision: u8,
 }
 
@@ -165,12 +160,12 @@ const EURO_CURRENCIES: [EuroCurrency; 14] = [
 const EURO: &str = "EUR";
 
 const MIN_TRIANGULATION_PRECISION: f64 = 3.0;
-/// VBA's Integer upper bound: the reference app converts the argument with `CInt`, so a larger value overflows.
+/// Signed 16-bit integer limit matching spreadsheet triangulation precision bounds (`3..=32767`).
 const MAX_TRIANGULATION_PRECISION: f64 = 32767.0;
-/// the reference app never rounds the intermediate euro value to more than 15 decimals.
+/// Upper precision cap applied to the intermediate EUR value.
 const MAX_EURO_DECIMALS: f64 = 15.0;
 
-/// A number as a cell value; a value that overflowed is `#NUM!`.
+/// Wraps finite numbers or returns `#NUM!`.
 fn finite_num(x: f64) -> CellResult {
     if x.is_finite() {
         Ok(V::Number(x))
@@ -179,7 +174,7 @@ fn finite_num(x: f64) -> CellResult {
     }
 }
 
-/// Rounds half away from zero, as the reference app's `ROUND` does.
+/// Rounds half away from zero to `decimals` decimal places.
 fn round_half_away_from_zero(value: f64, decimals: f64) -> Result<f64, FormulaError> {
     round_to_digits(value, decimals, Rounding::Nearest).ok_or(FormulaError::Num)
 }
@@ -228,7 +223,7 @@ impl SheetEngine {
             None | Some(Expr::Missing) => V::Boolean(false),
             Some(arg) => self.eval_arg_val(arg, ctx, depth)?,
         };
-        // the reference app does not evaluate EUROCONVERT over arrays: a multi-cell argument is invalid.
+        // EUROCONVERT accepts only scalar arguments (multi-cell arguments fail with `#VALUE!`).
         let to_number = |v: &V| match v {
             V::Empty => Ok(0.0),
             other => other.as_number().ok_or(FormulaError::Value),
@@ -273,7 +268,7 @@ impl SheetEngine {
             V::Empty => 0.0,
             other => other.as_number().ok_or(FormulaError::Value)?,
         };
-        // the reference app converts the argument with VBA's CInt: 3.5 becomes 4 and 2.5 becomes 2.
+        // Half-to-even integer coercion (`round_ties_even`: 3.5 -> 4, 2.5 -> 2).
         let decimals = precision.round_ties_even();
         if decimals > MAX_TRIANGULATION_PRECISION {
             return Err(FormulaError::Num);

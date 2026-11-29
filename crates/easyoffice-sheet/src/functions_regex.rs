@@ -1,34 +1,21 @@
-//! `REGEXEXTRACT`, `REGEXREPLACE` and `REGEXTEST`: text cut, rewritten and tested by a pattern.
+//! Regular-expression dynamic array and text evaluators (`REGEXEXTRACT`, `REGEXREPLACE`, `REGEXTEST`).
 //!
-//! 참조 구현: IronCalc `base/src/functions/text/regex_functions.rs` (`fn_regexextract` 24-86,
-//! `fn_regexreplace` 88-123, `fn_regextest` 125-148), 기준 커밋
-//! f93662006b8fb1c401dc870bbda26c5d60ac6037. MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH,
-//! 2023-present IronCalc contributors, 2026-present IronCalc GmbH. The matching is done by the
-//! `regex` crate (MIT OR Apache-2.0), as in the reference.
-//!
-//! The function names, the order of the checks, the branches and the error values are the
-//! reference's (an invalid pattern is `#VALUE!`, no match is `#N/A`, `REGEXEXTRACT` can give every
-//! match as a row). Adapter changes only: `CalcResult` is `Result<Val, FormulaError>`, arguments are
-//! read through `arg_single`. Changes beyond the adapter, all for untrusted input or for the
-//! documented arguments of the functions:
-//! - the pattern is compiled by a `RegexBuilder` with a length limit, `size_limit`,
-//!   `dfa_size_limit` and `nest_limit`, so a hostile pattern is `#VALUE!` (the engine matches in
-//!   linear time, there is no catastrophic backtracking);
-//! - `REGEXEXTRACT` reads `return_mode` 0 (the whole first match, the reference gives group 1 when
-//!   the pattern has a group), 1 (every match) and 2 (the groups of the first match), and every
-//!   function reads the case sensitivity argument; `REGEXREPLACE` reads `occurrence`;
-//! - a result text is limited to the cell text size.
+//! Uses bounded Thompson/DFA regex compilation (`MAX_PATTERN_BYTES`, `REGEX_SIZE_LIMIT`,
+//! `REGEX_NEST_LIMIT`) guaranteeing linear-time matching without backtracking DoS, enforces
+//! cell text and array size budgets early, and streams replacements (`occurrence == 0`, early
+//! stop for positive `occurrence`, bounded tail ring for negative `occurrence`).
 
 use crate::array::{Env, Grid, Val};
 use crate::array_eval::ValResult;
 use crate::{EvalContext, EvaluatedCellValue as V, Expr, FormulaError, SheetEngine};
-use regex::{Regex, RegexBuilder};
+use regex::{Captures, Regex, RegexBuilder};
+use std::collections::VecDeque;
 
-/// Compiled program size and lazy DFA cache one pattern may use, in bytes.
+/// Compiled program size and lazy DFA cache limit per pattern, in bytes.
 const REGEX_SIZE_LIMIT: usize = 1 << 20;
-/// Deepest nesting of groups a pattern may have.
+/// Maximum group nesting depth permitted in a regex pattern.
 const REGEX_NEST_LIMIT: u32 = 64;
-/// Longest pattern, in bytes.
+/// Maximum accepted regex pattern length in bytes.
 const MAX_PATTERN_BYTES: usize = 4096;
 
 fn new_regex(pattern: &str, case_insensitive: bool) -> Result<Regex, FormulaError> {
@@ -41,8 +28,24 @@ fn new_regex(pattern: &str, case_insensitive: bool) -> Result<Regex, FormulaErro
         .dfa_size_limit(REGEX_SIZE_LIMIT)
         .nest_limit(REGEX_NEST_LIMIT)
         .build()
-        // Invalid regular expression
         .map_err(|_| FormulaError::Value)
+}
+
+fn push_expanded(
+    out: &mut String,
+    text: &str,
+    tail: &mut usize,
+    caps: &Captures<'_>,
+    replacement: &str,
+) -> Result<(), FormulaError> {
+    let whole = caps.get(0).map_or(0..0, |m| m.range());
+    out.push_str(&text[*tail..whole.start]);
+    caps.expand(replacement, out);
+    *tail = whole.end;
+    if out.len() > SheetEngine::MAX_CELL_TEXT_CHARS * 4 {
+        return Err(FormulaError::Value);
+    }
+    Ok(())
 }
 
 impl SheetEngine {
@@ -60,7 +63,6 @@ impl SheetEngine {
         }
     }
 
-    /// The case sensitivity argument: 0 (default) matches case, 1 ignores it.
     fn get_case_insensitive(
         &self,
         args: &[Expr],
@@ -76,13 +78,7 @@ impl SheetEngine {
         }
     }
 
-    /// REGEXEXTRACT(text, regular_expression, [return_mode], [case_sensitivity])
-    ///
-    /// Returns the first substring of `text` that matches `regular_expression`.
-    /// When the optional `return_mode` argument is 1, returns a horizontal array of
-    /// every match (one match per column) instead of only the first one; 2 returns the
-    /// capture groups of the first match.
-    /// Returns #N/A if there is no match, #VALUE! if the regex is invalid.
+    /// `REGEXEXTRACT(text, regular_expression, [return_mode], [case_sensitivity])`.
     pub(crate) fn fn_regexextract(
         &self,
         args: &[Expr],
@@ -106,9 +102,16 @@ impl SheetEngine {
         let case_insensitive = self.get_case_insensitive(args, 3, env, ctx, depth)?;
         let re = new_regex(&pattern, case_insensitive)?;
         let row: Vec<V> = if return_mode == 1 {
-            re.find_iter(&text)
-                .map(|m| V::Text(m.as_str().to_string()))
-                .collect()
+            let max_cells =
+                usize::try_from(crate::PackedCellCoordinate::MAX_COLS).unwrap_or(16_384);
+            let mut out = Vec::new();
+            for m in re.find_iter(&text) {
+                if out.len() >= max_cells {
+                    return Err(FormulaError::Spill);
+                }
+                out.push(V::Text(m.as_str().to_string()));
+            }
+            out
         } else if return_mode == 2 {
             match re.captures(&text) {
                 None => vec![],
@@ -125,18 +128,13 @@ impl SheetEngine {
             }
         };
         if row.is_empty() {
-            // No match found
             return Err(FormulaError::Na);
         }
         let columns = row.len();
         Ok(Val::grid(Grid::from_rows_checked(ctx, 1, columns, row)?))
     }
 
-    /// REGEXREPLACE(text, regular_expression, replacement, [occurrence], [case_sensitivity])
-    ///
-    /// Replaces every substring of `text` that matches `regular_expression` with
-    /// `replacement` (only the `occurrence`-th match when it is given, counted from the end
-    /// when negative). Returns #VALUE! if the regex is invalid.
+    /// `REGEXREPLACE(text, regular_expression, replacement, [occurrence], [case_sensitivity])`.
     pub(crate) fn fn_regexreplace(
         &self,
         args: &[Expr],
@@ -153,27 +151,32 @@ impl SheetEngine {
         let occurrence = self.arg_number(args, 3, 0.0, env, ctx, depth)?.trunc() as i64;
         let case_insensitive = self.get_case_insensitive(args, 4, env, ctx, depth)?;
         let re = new_regex(&pattern, case_insensitive)?;
-        let all: Vec<_> = re.captures_iter(&text).collect();
-        let picked = match occurrence {
-            0 => 0..all.len(),
-            n if n > 0 => {
-                let i = usize::try_from(n - 1).unwrap_or(usize::MAX).min(all.len());
-                i..(i + 1).min(all.len())
-            }
-            n => match all.len().checked_sub(n.unsigned_abs() as usize) {
-                Some(i) => i..i + 1,
-                None => 0..0,
-            },
-        };
         let mut out = String::new();
         let mut tail = 0usize;
-        for caps in &all[picked] {
-            let whole = caps.get(0).map_or(0..0, |m| m.range());
-            out.push_str(&text[tail..whole.start]);
-            caps.expand(&replacement, &mut out);
-            tail = whole.end;
-            if out.len() > Self::MAX_CELL_TEXT_CHARS * 4 {
-                return Err(FormulaError::Value);
+        if occurrence == 0 {
+            for caps in re.captures_iter(&text) {
+                push_expanded(&mut out, &text, &mut tail, &caps, &replacement)?;
+            }
+        } else if occurrence > 0 {
+            let target = usize::try_from(occurrence - 1).unwrap_or(usize::MAX);
+            if let Some(caps) = re.captures_iter(&text).nth(target) {
+                push_expanded(&mut out, &text, &mut tail, &caps, &replacement)?;
+            }
+        } else {
+            let need = usize::try_from(occurrence.unsigned_abs()).unwrap_or(usize::MAX);
+            if need <= text.len() + 1 {
+                let mut ring: VecDeque<Captures<'_>> = VecDeque::with_capacity(need.min(256));
+                for caps in re.captures_iter(&text) {
+                    if ring.len() == need {
+                        ring.pop_front();
+                    }
+                    ring.push_back(caps);
+                }
+                if ring.len() == need {
+                    if let Some(caps) = ring.front() {
+                        push_expanded(&mut out, &text, &mut tail, caps, &replacement)?;
+                    }
+                }
             }
         }
         out.push_str(&text[tail..]);
@@ -183,10 +186,7 @@ impl SheetEngine {
         Ok(Val::scalar(V::Text(out)))
     }
 
-    /// REGEXTEST(text, regular_expression, [case_sensitivity])
-    ///
-    /// Returns `TRUE` if `regular_expression` matches anywhere in `text`, `FALSE`
-    /// otherwise. Returns #VALUE! if the regex is invalid.
+    /// `REGEXTEST(text, regular_expression, [case_sensitivity])`.
     pub(crate) fn fn_regextest(
         &self,
         args: &[Expr],

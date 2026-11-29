@@ -1,35 +1,32 @@
-//! Bessel functions: `BESSELI`, `BESSELJ`, `BESSELK`, `BESSELY` (PD-201).
+//! Cylindrical and modified Bessel evaluators per NIST DLMF Chapter 10:
+//! `BESSELI`, `BESSELJ`, `BESSELK`, and `BESSELY`.
 //!
-//! Reference implementation: `packages/engine-formula/src/basics/engineering.ts` (the `BESSEL`
-//! namespace: rational approximations for orders 0 and 1, upward recurrence, Miller's downward
-//! recurrence for `besselj` and `besseli`) and `src/functions/engineering/{besseli,besselj,besselk,
-//! bessely}/index.ts` of the Univer formula engine, commit `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`,
-//! Apache-2.0, Copyright 2023-present DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! The order is limited to [`MAX_BESSEL_ORDER`] (the recurrences take one step per order); a
-//! larger order gives `#NUM!`.
+//! Uses exact ascending power series for small arguments (§10.2.2, §10.25.2, §10.31.1),
+//! Neumann/Miller recurrences for moderate `J`/`Y` and `I` (§10.6.1, §10.8.2, §10.12.2),
+//! trapezoidal quadrature of the integral representation for moderate `K` (§10.32.9), and Hankel
+//! asymptotic expansions for large arguments (§10.17.3, §10.40.1-2). Orders are bounded by
+//! [`MAX_BESSEL_ORDER`] and underflow or invalid domains return `#NUM!`.
 
 use crate::functions_fin_args::ArgRule;
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
+use core::f64::consts::{FRAC_2_PI, FRAC_PI_4, PI};
 
-/// Largest order the functions accept.
+/// Maximum accepted integer order (recurrences perform `O(order)` steps).
 pub(crate) const MAX_BESSEL_ORDER: f64 = 100_000.0;
 
-/// The reference's 9-digit `2/pi`, kept so the results match it digit for digit.
-#[allow(clippy::approx_constant)]
-const W: f64 = 0.636_619_772;
+/// Euler-Mascheroni constant (NIST DLMF §5.2.3).
+const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
+/// `sqrt(2 / pi)` for Hankel `J`/`Y` asymptotics.
+const SQRT_2_OVER_PI: f64 = 0.797_884_560_802_865_4;
+/// `sqrt(pi / 2)` for Hankel `K` asymptotics.
+const SQRT_PI_OVER_2: f64 = 1.253_314_137_315_500_3;
 
-fn horner(coefficients: &[f64], v: f64) -> f64 {
-    coefficients.iter().fold(0.0, |z, &c| v * z + c)
-}
-
-/// Upward recurrence from the orders 0 and 1 (`sign` is -1 for J and Y, 1 for K).
+/// Upward recurrence from orders 0 and 1 (`sign = -1` for `J`/`Y`, `+1` for `K`).
 fn bessel_iter(x: f64, n: i64, f0: f64, f1: f64, sign: f64) -> f64 {
-    if n == 0 {
-        return f0;
-    }
-    if n == 1 {
-        return f1;
+    match n {
+        0 => return f0,
+        1 => return f1,
+        _ => {}
     }
     let tdx = 2.0 / x;
     let (mut prev, mut cur, mut next) = (f0, f1, f1);
@@ -41,112 +38,125 @@ fn bessel_iter(x: f64, n: i64, f0: f64, f1: f64, sign: f64) -> f64 {
     next
 }
 
-/// The order-0 and order-1 functions of one kind.
-type LowOrders = (fn(f64) -> f64, fn(f64) -> f64);
+/// Evaluates `J_0..J_max` using Miller backward recurrence normalized by `J_0 + 2 * sum_{k>=1} J_{2k} = 1`
+/// (NIST DLMF §10.12.2), avoiding all cancellation on `0 < x <= 20`.
+fn j_table_miller(x: f64, max_order: usize) -> Vec<f64> {
+    let m = (max_order + 44 + (2.0 * x).ceil() as usize) & !1;
+    let mut vals = vec![0.0; max_order + 1];
+    let tox = 2.0 / x;
+    let mut bj = 1.0f64;
+    let mut bjp = 0.0f64;
+    let mut sum = 0.0f64;
+    let mut jsum = false;
 
-/// Shared order handling of `bessely` and `besselk`: `nonzero` is 1 for Y and 2 for K.
-fn bessel_wrapped(x: f64, n: i64, orders: LowOrders, nonzero: u8, sign: f64) -> f64 {
-    if x == 0.0 {
-        return if nonzero == 1 {
-            f64::NEG_INFINITY
+    for j in (1..=m).rev() {
+        let bjm = j as f64 * tox * bj - bjp;
+        bjp = bj;
+        bj = bjm;
+        if bj.abs() > 1e10 {
+            bj *= 1e-10;
+            bjp *= 1e-10;
+            sum *= 1e-10;
+            for v in &mut vals {
+                *v *= 1e-10;
+            }
+        }
+        if j <= max_order {
+            vals[j] = bjp;
+        }
+        if jsum {
+            sum += bj;
+        }
+        jsum = !jsum;
+    }
+    vals[0] = bj;
+    let inv = 1.0 / (2.0 * sum - bj);
+    for v in &mut vals {
+        *v *= inv;
+    }
+    vals
+}
+
+/// Hankel asymptotic expansion (`DLMF §10.17.3`) returning `(J_0, J_1, Y_0, Y_1)` for `x > 16`.
+fn hankel_jy_pair(x: f64, order: usize) -> (f64, f64) {
+    let nu2 = 4.0 * (order * order) as f64;
+    let inv_8x = 1.0 / (8.0 * x);
+    let mut a = 1.0f64;
+    let mut p = 1.0f64;
+    let mut q = 0.0f64;
+    let mut prev_term = f64::INFINITY;
+
+    for k in 1usize..=28 {
+        let m = (2 * k - 1) as f64;
+        let next = a * (nu2 - m * m) * inv_8x / (k as f64);
+        if next.abs() > prev_term {
+            break;
+        }
+        prev_term = next.abs();
+        a = next;
+        if k % 2 == 1 {
+            let s = if (k / 2) % 2 == 0 { 1.0 } else { -1.0 };
+            q += s * a;
         } else {
-            f64::INFINITY
-        };
+            let s = if (k / 2) % 2 == 0 { 1.0 } else { -1.0 };
+            p += s * a;
+        }
+        if a.abs() <= 1e-16 {
+            break;
+        }
     }
-    if x < 0.0 {
-        return f64::NAN;
-    }
-    match n {
-        0 => orders.0(x),
-        1 => orders.1(x),
-        n if n < 0 => f64::NAN,
-        n => bessel_iter(x, n, orders.0(x), orders.1(x), sign),
-    }
+    let chi = x - (2.0 * order as f64 + 1.0) * FRAC_PI_4;
+    let (sc, cc) = chi.sin_cos();
+    let amp = SQRT_2_OVER_PI / x.sqrt();
+    (amp * (p * cc - q * sc), amp * (p * sc + q * cc))
 }
 
 fn j0(x: f64) -> f64 {
-    const A1: [f64; 6] = [
-        -184.9052456,
-        77392.33017,
-        -11214424.18,
-        651619640.7,
-        -13362590354.0,
-        57568490574.0,
-    ];
-    const A2: [f64; 6] = [
-        1.0,
-        267.8532712,
-        59272.64853,
-        9494680.718,
-        1029532985.0,
-        57568490411.0,
-    ];
-    const B1: [f64; 5] = [
-        0.2093887211e-6,
-        -0.2073370639e-5,
-        0.2734510407e-4,
-        -0.1098628627e-2,
-        1.0,
-    ];
-    const B2: [f64; 5] = [
-        -0.934935152e-7,
-        0.7621095161e-6,
-        -0.6911147651e-5,
-        0.1430488765e-3,
-        -0.1562499995e-1,
-    ];
-    let y = x * x;
-    if x < 8.0 {
-        return horner(&A1, y) / horner(&A2, y);
+    let ax = x.abs();
+    if ax <= 1.0 {
+        let z = -(ax * 0.5) * (ax * 0.5);
+        let mut sum = 1.0;
+        let mut term = 1.0;
+        for k in 1..=20 {
+            let kf = k as f64;
+            term *= z / (kf * kf);
+            sum += term;
+            if term.abs() <= sum.abs() * 1e-17 {
+                break;
+            }
+        }
+        return sum;
     }
-    let xx = x - 0.785398164;
-    let y = 64.0 / y;
-    (W / x).sqrt() * (xx.cos() * horner(&B1, y) - xx.sin() * horner(&B2, y) * 8.0 / x)
+    if ax <= 16.0 {
+        return j_table_miller(ax, 1)[0];
+    }
+    hankel_jy_pair(ax, 0).0
 }
 
 fn j1(x: f64) -> f64 {
-    const A1: [f64; 6] = [
-        -30.16036606,
-        15704.48260,
-        -2972611.439,
-        242396853.1,
-        -7895059235.0,
-        72362614232.0,
-    ];
-    const A2: [f64; 6] = [
-        1.0,
-        376.9991397,
-        99447.43394,
-        18583304.74,
-        2300535178.0,
-        144725228442.0,
-    ];
-    const B1: [f64; 5] = [
-        -0.240337019e-6,
-        0.2457520174e-5,
-        -0.3516396496e-4,
-        0.183105e-2,
-        1.0,
-    ];
-    const B2: [f64; 5] = [
-        0.105787412e-6,
-        -0.88228987e-6,
-        0.8449199096e-5,
-        -0.2002690873e-3,
-        0.04687499995,
-    ];
-    let y = x * x;
-    let xx = x.abs() - 2.356194491;
-    if x.abs() < 8.0 {
-        return x * horner(&A1, y) / horner(&A2, y);
-    }
-    let y = 64.0 / y;
-    let a = (W / x.abs()).sqrt()
-        * (xx.cos() * horner(&B1, y) - xx.sin() * horner(&B2, y) * 8.0 / x.abs());
-    if x < 0.0 {
-        -a
+    let ax = x.abs();
+    let mag = if ax <= 1.0 {
+        let z = -(ax * 0.5) * (ax * 0.5);
+        let mut sum = 1.0;
+        let mut term = 1.0;
+        for k in 1..=20 {
+            let kf = k as f64;
+            term *= z / (kf * (kf + 1.0));
+            sum += term;
+            if term.abs() <= sum.abs() * 1e-17 {
+                break;
+            }
+        }
+        0.5 * ax * sum
+    } else if ax <= 16.0 {
+        j_table_miller(ax, 1)[1]
     } else {
-        a
+        hankel_jy_pair(ax, 1).0
+    };
+    if x < 0.0 {
+        -mag
+    } else {
+        mag
     }
 }
 
@@ -170,8 +180,8 @@ pub(crate) fn bessel_j(x: f64, n: i64) -> f64 {
     if x > n as f64 {
         return bessel_iter(x, n, j0(x), j1(x), -1.0);
     }
-    // Miller's downward recurrence, normalised by the even-order sum
-    let m = 2 * ((n + (40.0 * n as f64).sqrt().floor() as i64) / 2);
+    // Miller downward recurrence (`J_0 + 2 sum J_{2m} = 1`) for `0 < x <= n`.
+    let m = 2 * ((n + ((40.0 * n as f64).sqrt().ceil() as i64).max(32)) / 2);
     let (mut jsum, mut bjp, mut sum, mut bj, mut ret) = (false, 0.0, 0.0, 1.0, 0.0);
     let tox = 2.0 / x;
     for j in (1..=m).rev() {
@@ -191,7 +201,7 @@ pub(crate) fn bessel_j(x: f64, n: i64) -> f64 {
         if j == n {
             ret = bjp;
         }
-        if m - j > 100 && ret == 0.0 {
+        if j < n && ret == 0.0 {
             return f64::NAN;
         }
     }
@@ -200,182 +210,201 @@ pub(crate) fn bessel_j(x: f64, n: i64) -> f64 {
 }
 
 fn y0(x: f64) -> f64 {
-    const A1: [f64; 6] = [
-        228.4622733,
-        -86327.92757,
-        10879881.29,
-        -512359803.6,
-        7062834065.0,
-        -2957821389.0,
-    ];
-    const A2: [f64; 6] = [
-        1.0,
-        226.1030244,
-        47447.26470,
-        7189466.438,
-        745249964.8,
-        40076544269.0,
-    ];
-    const B1: [f64; 5] = [
-        0.2093887211e-6,
-        -0.2073370639e-5,
-        0.2734510407e-4,
-        -0.1098628627e-2,
-        1.0,
-    ];
-    const B2: [f64; 5] = [
-        -0.934945152e-7,
-        0.7621095161e-6,
-        -0.6911147651e-5,
-        0.1430488765e-3,
-        -0.1562499995e-1,
-    ];
-    let y = x * x;
-    let xx = x - 0.785398164;
-    if x < 8.0 {
-        return horner(&A1, y) / horner(&A2, y) + W * bessel_j(x, 0) * x.ln();
+    if x <= 1.0 {
+        let z = -(x * 0.5) * (x * 0.5);
+        let mut j0_sum = 1.0;
+        let mut corr = 0.0;
+        let mut term = 1.0;
+        let mut harmonic = 0.0;
+        for k in 1..=20 {
+            let kf = k as f64;
+            term *= z / (kf * kf);
+            harmonic += 1.0 / kf;
+            j0_sum += term;
+            corr += term * harmonic;
+            if term.abs() * harmonic <= 1e-17 {
+                break;
+            }
+        }
+        return FRAC_2_PI * (((x * 0.5).ln() + EULER_GAMMA) * j0_sum - corr);
     }
-    let y = 64.0 / y;
-    (W / x).sqrt() * (xx.sin() * horner(&B1, y) + xx.cos() * horner(&B2, y) * 8.0 / x)
+    if x <= 16.0 {
+        // NIST DLMF §10.8.2 Neumann expansion over even orders `J_{2m}(x)`.
+        let max_k = 50usize;
+        let j = j_table_miller(x, max_k);
+        let mut even_sum = 0.0;
+        let mut sign = 1.0f64;
+        for m in 1..=(max_k / 2) {
+            even_sum += sign * j[2 * m] / (m as f64);
+            sign = -sign;
+        }
+        return FRAC_2_PI * (((x * 0.5).ln() + EULER_GAMMA) * j[0] + 2.0 * even_sum);
+    }
+    hankel_jy_pair(x, 0).1
 }
 
 fn y1(x: f64) -> f64 {
-    const A1: [f64; 6] = [
-        0.8511937935e4,
-        -0.4237922726e7,
-        0.7349264551e9,
-        -0.5153438139e11,
-        0.1275274390e13,
-        -0.4900604943e13,
-    ];
-    const A2: [f64; 7] = [
-        1.0,
-        0.3549632885e3,
-        0.1020426050e6,
-        0.2245904002e8,
-        0.3733650367e10,
-        0.4244419664e12,
-        0.2499580570e14,
-    ];
-    const B1: [f64; 5] = [
-        -0.240337019e-6,
-        0.2457520174e-5,
-        -0.3516396496e-4,
-        0.183105e-2,
-        1.0,
-    ];
-    const B2: [f64; 5] = [
-        0.105787412e-6,
-        -0.88228987e-6,
-        0.8449199096e-5,
-        -0.2002690873e-3,
-        0.04687499995,
-    ];
-    let y = x * x;
-    let xx = x - 2.356194491;
-    if x < 8.0 {
-        return x * horner(&A1, y) / horner(&A2, y) + W * (bessel_j(x, 1) * x.ln() - 1.0 / x);
+    if x <= 1.0 {
+        // NIST DLMF §10.8.1 ascending series for `Y_1(x)`.
+        let half_x = x * 0.5;
+        let z = -(half_x * half_x);
+        let mut j1_inner = 1.0;
+        let mut term = 1.0;
+        let mut harm_k = 0.0;
+        let mut corr = 1.0 - 2.0 * EULER_GAMMA; // k = 0: psi(1) + psi(2) = -2*gamma + 1
+        for k in 1..=20 {
+            let kf = k as f64;
+            harm_k += 1.0 / kf;
+            let harm_k1 = harm_k + 1.0 / (kf + 1.0);
+            term *= z / (kf * (kf + 1.0));
+            j1_inner += term;
+            corr += term * (harm_k + harm_k1 - 2.0 * EULER_GAMMA);
+            if term.abs() <= 1e-17 {
+                break;
+            }
+        }
+        let j1_val = half_x * j1_inner;
+        return FRAC_2_PI * (half_x.ln() * j1_val - 0.5 * half_x * corr - 1.0 / x);
     }
-    let y = 64.0 / y;
-    (W / x).sqrt() * (xx.sin() * horner(&B1, y) + xx.cos() * horner(&B2, y) * 8.0 / x)
+    if x <= 16.0 {
+        // Exact term-by-term derivative `-Y_0'(x)` of NIST DLMF §10.8.2.
+        let max_k = 51usize;
+        let j = j_table_miller(x, max_k);
+        let mut odd_sum = -j[1];
+        let mut sign = 1.0f64; // for k >= 1: -(-1)^k * (2k+1) / (k*(k+1))
+        for k in 1..=(max_k - 1) / 2 {
+            let kf = k as f64;
+            let coeff = sign * (2.0 * kf + 1.0) / (kf * (kf + 1.0));
+            odd_sum += coeff * j[2 * k + 1];
+            sign = -sign;
+        }
+        return FRAC_2_PI * (((x * 0.5).ln() + EULER_GAMMA) * j[1] - j[0] / x + odd_sum);
+    }
+    hankel_jy_pair(x, 1).1
+}
+
+type LowOrders = (fn(f64) -> f64, fn(f64) -> f64);
+
+fn bessel_wrapped(x: f64, n: i64, orders: LowOrders, is_y: bool, sign: f64) -> f64 {
+    if x == 0.0 {
+        return if is_y {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+    }
+    if x < 0.0 || n < 0 {
+        return f64::NAN;
+    }
+    match n {
+        0 => orders.0(x),
+        1 => orders.1(x),
+        _ => bessel_iter(x, n, orders.0(x), orders.1(x), sign),
+    }
 }
 
 pub(crate) fn bessel_y(x: f64, n: i64) -> f64 {
-    bessel_wrapped(x, n, (y0, y1), 1, -1.0)
+    bessel_wrapped(x, n, (y0, y1), true, -1.0)
+}
+
+/// NIST DLMF §10.40.1 asymptotic expansion for modified `I_nu(x)` (`x > 20`).
+fn hankel_i(x: f64, order: usize) -> f64 {
+    let nu2 = 4.0 * (order * order) as f64;
+    let inv_8x = 1.0 / (8.0 * x);
+    let mut a = 1.0f64;
+    let mut sum = 1.0f64;
+    let mut prev = f64::INFINITY;
+    for k in 1usize..=24 {
+        let m = (2 * k - 1) as f64;
+        let next = -a * (nu2 - m * m) * inv_8x / (k as f64);
+        if next.abs() > prev {
+            break;
+        }
+        prev = next.abs();
+        a = next;
+        sum += a;
+        if a.abs() <= 1e-16 {
+            break;
+        }
+    }
+    (x.exp() / (2.0 * PI * x).sqrt()) * sum
 }
 
 fn i0(x: f64) -> f64 {
-    const A: [f64; 7] = [
-        0.45813e-2,
-        0.360768e-1,
-        0.2659732,
-        1.2067492,
-        3.0899424,
-        3.5156229,
-        1.0,
-    ];
-    const B: [f64; 9] = [
-        0.392377e-2,
-        -0.1647633e-1,
-        0.2635537e-1,
-        -0.2057706e-1,
-        0.916281e-2,
-        -0.157565e-2,
-        0.225319e-2,
-        0.1328592e-1,
-        0.39894228,
-    ];
-    if x <= 3.75 {
-        return horner(&A, x * x / (3.75 * 3.75));
+    let ax = x.abs();
+    if ax <= 20.0 {
+        let z = (ax * 0.5) * (ax * 0.5);
+        let mut sum = 1.0;
+        let mut term = 1.0;
+        for k in 1..=64 {
+            let kf = k as f64;
+            term *= z / (kf * kf);
+            sum += term;
+            if term <= sum * 1e-17 {
+                break;
+            }
+        }
+        return sum;
     }
-    x.abs().exp() / x.abs().sqrt() * horner(&B, 3.75 / x.abs())
+    hankel_i(ax, 0)
 }
 
 fn i1(x: f64) -> f64 {
-    const A: [f64; 7] = [
-        0.32411e-3,
-        0.301532e-2,
-        0.2658733e-1,
-        0.15084934,
-        0.51498869,
-        0.87890594,
-        0.5,
-    ];
-    const B: [f64; 9] = [
-        -0.420059e-2,
-        0.1787654e-1,
-        -0.2895312e-1,
-        0.2282967e-1,
-        -0.1031555e-1,
-        0.163801e-2,
-        -0.362018e-2,
-        -0.3988024e-1,
-        0.39894228,
-    ];
-    if x < 3.75 {
-        return x * horner(&A, x * x / (3.75 * 3.75));
+    let ax = x.abs();
+    let mag = if ax <= 20.0 {
+        let z = (ax * 0.5) * (ax * 0.5);
+        let mut sum = 1.0;
+        let mut term = 1.0;
+        for k in 1..=64 {
+            let kf = k as f64;
+            term *= z / (kf * (kf + 1.0));
+            sum += term;
+            if term <= sum * 1e-17 {
+                break;
+            }
+        }
+        0.5 * ax * sum
+    } else {
+        hankel_i(ax, 1)
+    };
+    if x < 0.0 {
+        -mag
+    } else {
+        mag
     }
-    (if x < 0.0 { -1.0 } else { 1.0 }) * x.abs().exp() / x.abs().sqrt() * horner(&B, 3.75 / x.abs())
-}
-
-/// JavaScript `Math.round`: halves round towards positive infinity.
-fn js_round(v: f64) -> f64 {
-    (v + 0.5).floor()
 }
 
 pub(crate) fn bessel_i(x: f64, n: i64) -> f64 {
+    if n < 0 || !x.is_finite() {
+        return f64::NAN;
+    }
     match n {
         0 => return i0(x),
         1 => return i1(x),
-        n if n < 0 => return f64::NAN,
+        _ if x == 0.0 => return 0.0,
         _ => {}
     }
-    if x == 0.0 {
-        return 0.0;
-    }
-    if x == f64::INFINITY {
-        return f64::INFINITY;
-    }
-    let tox = 2.0 / x.abs();
+    let ax = x.abs();
+    let m = 2 * ((n + ((40.0 * n as f64).sqrt().ceil() as i64).max(32)) / 2);
     let (mut bip, mut bi, mut ret) = (0.0, 1.0, 0.0);
-    let m = 2 * js_round((n as f64 + js_round((40.0 * n as f64).sqrt())) / 2.0) as i64;
+    let tox = 2.0 / ax;
     for j in (1..=m).rev() {
-        let bim = j as f64 * tox * bi + bip;
+        let bim = bip + j as f64 * tox * bi;
         bip = bi;
         bi = bim;
         if bi.abs() > 1e10 {
+            ret *= 1e-10;
             bi *= 1e-10;
             bip *= 1e-10;
-            ret *= 1e-10;
         }
         if j == n {
             ret = bip;
         }
-        if m - j > 100 && ret == 0.0 {
+        if j < n && ret == 0.0 {
             return f64::NAN;
         }
     }
-    ret *= i0(x) / bi;
+    ret *= i0(ax) / bi;
     if x < 0.0 && n % 2 != 0 {
         -ret
     } else {
@@ -383,58 +412,98 @@ pub(crate) fn bessel_i(x: f64, n: i64) -> f64 {
     }
 }
 
-fn k0(x: f64) -> f64 {
-    const A: [f64; 7] = [
-        0.74e-5,
-        0.10750e-3,
-        0.262698e-2,
-        0.3488590e-1,
-        0.23069756,
-        0.42278420,
-        -0.57721566,
-    ];
-    const B: [f64; 7] = [
-        0.53208e-3,
-        -0.251540e-2,
-        0.587872e-2,
-        -0.1062446e-1,
-        0.2189568e-1,
-        -0.7832358e-1,
-        1.25331414,
-    ];
-    if x <= 2.0 {
-        return -(x / 2.0).ln() * bessel_i(x, 0) + horner(&A, x * x / 4.0);
+/// NIST DLMF §10.40.2 asymptotic expansion for Macdonald `K_nu(x)` (`x > 20`).
+fn hankel_k(x: f64, order: usize) -> f64 {
+    let nu2 = 4.0 * (order * order) as f64;
+    let inv_8x = 1.0 / (8.0 * x);
+    let mut a = 1.0f64;
+    let mut sum = 1.0f64;
+    let mut prev = f64::INFINITY;
+    for k in 1usize..=24 {
+        let m = (2 * k - 1) as f64;
+        let next = a * (nu2 - m * m) * inv_8x / (k as f64);
+        if next.abs() > prev {
+            break;
+        }
+        prev = next.abs();
+        a = next;
+        sum += a;
+        if a.abs() <= 1e-16 {
+            break;
+        }
     }
-    (-x).exp() / x.sqrt() * horner(&B, 2.0 / x)
+    SQRT_PI_OVER_2 * (-x).exp() / x.sqrt() * sum
+}
+
+/// Evaluates `K_0` and `K_1` for `2 < x <= 20` via NIST DLMF §10.32.9 uniform trapezoidal rule.
+fn k01_integral(x: f64, first_order: bool) -> f64 {
+    const H: f64 = 0.125;
+    const STEPS: usize = 36; // t = 4.5 => exp(-2*cosh(4.5)) < 1e-39
+    let mut sum = 0.5 * (-x).exp();
+    for k in 1..=STEPS {
+        let ch = (k as f64 * H).cosh();
+        let w = (-x * ch).exp();
+        sum += if first_order { w * ch } else { w };
+    }
+    H * sum
+}
+
+fn k0(x: f64) -> f64 {
+    if x <= 2.0 {
+        // NIST DLMF §10.31.2 ascending series for `K_0`.
+        let z = (x * 0.5) * (x * 0.5);
+        let mut i0_sum = 1.0;
+        let mut corr = 0.0;
+        let mut term = 1.0;
+        let mut harmonic = 0.0;
+        for k in 1..=25 {
+            let kf = k as f64;
+            term *= z / (kf * kf);
+            harmonic += 1.0 / kf;
+            i0_sum += term;
+            corr += term * harmonic;
+            if term * harmonic <= 1e-17 {
+                break;
+            }
+        }
+        return -((x * 0.5).ln() + EULER_GAMMA) * i0_sum + corr;
+    }
+    if x <= 20.0 {
+        return k01_integral(x, false);
+    }
+    hankel_k(x, 0)
 }
 
 fn k1(x: f64) -> f64 {
-    const A: [f64; 7] = [
-        -0.4686e-4,
-        -0.110404e-2,
-        -0.1919402e-1,
-        -0.18156897,
-        -0.67278579,
-        0.15443144,
-        1.0,
-    ];
-    const B: [f64; 7] = [
-        -0.68245e-3,
-        0.325614e-2,
-        -0.780353e-2,
-        0.1504268e-1,
-        -0.3655620e-1,
-        0.23498619,
-        1.25331414,
-    ];
     if x <= 2.0 {
-        return (x / 2.0).ln() * bessel_i(x, 1) + (1.0 / x) * horner(&A, x * x / 4.0);
+        // NIST DLMF §10.31.1 ascending series for `K_1`.
+        let half_x = x * 0.5;
+        let z = half_x * half_x;
+        let mut i1_inner = 1.0;
+        let mut term = 1.0;
+        let mut harm_k = 0.0;
+        let mut corr = 1.0 - 2.0 * EULER_GAMMA;
+        for k in 1..=25 {
+            let kf = k as f64;
+            harm_k += 1.0 / kf;
+            let harm_k1 = harm_k + 1.0 / (kf + 1.0);
+            term *= z / (kf * (kf + 1.0));
+            i1_inner += term;
+            corr += term * (harm_k + harm_k1 - 2.0 * EULER_GAMMA);
+            if term <= 1e-17 {
+                break;
+            }
+        }
+        return 1.0 / x + half_x.ln() * (half_x * i1_inner) - 0.5 * half_x * corr;
     }
-    (-x).exp() / x.sqrt() * horner(&B, 2.0 / x)
+    if x <= 20.0 {
+        return k01_integral(x, true);
+    }
+    hankel_k(x, 1)
 }
 
 pub(crate) fn bessel_k(x: f64, n: i64) -> f64 {
-    bessel_wrapped(x, n, (k0, k1), 2, 1.0)
+    bessel_wrapped(x, n, (k0, k1), false, 1.0)
 }
 
 impl SheetEngine {
@@ -461,6 +530,53 @@ impl SheetEngine {
             Ok(EvaluatedCellValue::Number(result))
         } else {
             Err(FormulaError::Num)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regime_crossovers_and_wronskians_hold() {
+        // Test both sides of every piecewise crossover:
+        // x=1 (J/Y series vs Miller+Neumann), x=16 (Miller+Neumann vs Hankel),
+        // x=2 (K series vs integral), x=20 (I series / K integral vs Hankel).
+        for x in [0.9999, 1.0001, 15.9999, 16.0001] {
+            for n in 0..=8 {
+                let lhs = bessel_j(x, n + 1) * bessel_y(x, n) - bessel_j(x, n) * bessel_y(x, n + 1);
+                let rhs = FRAC_2_PI / x;
+                assert!(
+                    (lhs - rhs).abs() < 1e-12 * rhs.max(1.0),
+                    "JY Wronskian failed at x={x}, n={n}: lhs={lhs} rhs={rhs}"
+                );
+            }
+        }
+        // Check continuity across boundaries x=1 and x=16 for orders 0..=2.
+        for (xl, xr) in [(0.999_999, 1.000_001), (15.999_999, 16.000_001)] {
+            for n in 0..=2 {
+                assert!((bessel_j(xl, n) - bessel_j(xr, n)).abs() < 1e-5);
+                assert!((bessel_y(xl, n) - bessel_y(xr, n)).abs() < 1e-5);
+            }
+        }
+        for x in [1.9999, 2.0001, 19.9999, 20.0001] {
+            for n in 0..=8 {
+                let lhs = bessel_i(x, n) * bessel_k(x, n + 1) + bessel_i(x, n + 1) * bessel_k(x, n);
+                let rhs = 1.0 / x;
+                assert!(
+                    (lhs - rhs).abs() < 1e-12 * rhs,
+                    "IK Wronskian failed at x={x}, n={n}: lhs={lhs} rhs={rhs}"
+                );
+            }
+        }
+        for (xl, xr) in [(1.999_999, 2.000_001), (19.999_999, 20.000_001)] {
+            for n in 0..=2 {
+                let di = (bessel_i(xl, n) - bessel_i(xr, n)).abs();
+                let dk = (bessel_k(xl, n) - bessel_k(xr, n)).abs();
+                assert!(di <= 3e-6 * bessel_i(xl, n).abs().max(1.0));
+                assert!(dk <= 3e-6 * bessel_k(xl, n).abs().max(1.0));
+            }
         }
     }
 }

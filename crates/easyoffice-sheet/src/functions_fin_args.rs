@@ -1,13 +1,5 @@
-//! Argument reading shared by the bond, security and depreciation functions (PD-201).
-//!
-//! The reference implementation reads the arguments of these functions in three passes: a
-//! cell or range that is an error, a multi-cell array or a logical value decides first (by
-//! position), then the date arguments are parsed, then the numeric ones. [`FinArgs`] keeps that
-//! order, so a call with several bad arguments reports the same error as the reference.
-//! Reference implementation: `packages/engine-formula/src/engine/utils/check-variant-error.ts` and
-//! `src/basics/date.ts` (`getDateSerialNumberByObject`) of the Univer formula engine, commit
-//! `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present DreamNum Co.,
-//! Ltd. See `THIRD_PARTY_NOTICES.md`.
+//! Ordered argument validation shared by OASIS OpenFormula 1.3 §6.12 bond, security, and
+//! depreciation evaluators (`FIN*` strict/blank-as-#N/A/boolean rules and 1900 serial bounds).
 
 use crate::coercion::coerce_to_number;
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};

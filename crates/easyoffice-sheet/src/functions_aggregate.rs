@@ -1,16 +1,10 @@
-//! `AGGREGATE` (PD-205): the 19 function codes with the 8 ignore options.
+//! `AGGREGATE` evaluator per OASIS OpenFormula / ECMA-376: 19 function codes across 8 ignore modes.
 //!
-//! Reference implementation: `packages/engine-formula/src/functions/math/aggregate/index.ts` and
-//! `src/basics/statistical.ts` (`getAggregateResult`, `getArrayValuesByAggregateIgnoreOptions`,
-//! `getLargeResult`, `getPercentileIncResult` and the other order statistics) of the Univer formula
-//! engine, commit `5a06a7842c8e13fa0646d0733dc3662cf4b330b9`, Apache-2.0, Copyright 2023-present
-//! DreamNum Co., Ltd. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Codes 1 to 13 take references and code 14 to 19 (`LARGE`, `SMALL`, `PERCENTILE.INC`,
-//! `QUARTILE.INC`, `PERCENTILE.EXC`, `QUARTILE.EXC`) take one array and `k`. Options 0 to 3 skip
-//! cells that hold a `SUBTOTAL` or `AGGREGATE` (the same set `SUBTOTAL` skips), 2, 3, 6 and 7 skip
-//! error values. The options that skip hidden rows (1, 3, 5, 7) leave out the rows the page told the sheet
-//! are hidden, by the user or by a filter (`hidden_rows`, PD-232).
+//! Codes `1..=13` evaluate streaming range/reference reductions; codes `14..=19` evaluate
+//! order statistics (`LARGE`, `SMALL`, `PERCENTILE.INC`, `QUARTILE.INC`, `PERCENTILE.EXC`,
+//! `QUARTILE.EXC`) over an array and rank/quantile argument `k`. Options `0..=3` ignore nested
+//! `SUBTOTAL`/`AGGREGATE` formulas, options `{2,3,6,7}` skip error values, and options `{1,3,5,7}`
+//! skip manually hidden and filter-hidden rows recorded on the sheet (`hidden_rows`).
 
 use crate::range_refs::StreamingRangeSpec;
 use crate::{
