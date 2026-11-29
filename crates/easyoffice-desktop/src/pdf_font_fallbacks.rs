@@ -15,6 +15,8 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 /// Kind of face a name stands for; it picks the replacement chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,23 +174,15 @@ fn push_csv_item(out: &mut String, first: &mut bool, item: &str) {
     out.push_str(item);
 }
 
-/// Appends the expanded `font-family` list for `value` after `prefix` when at least one family in
-/// `value` is a document face; returns `false` without touching `output` when nothing changes.
-fn expand_into(
-    svg: &str,
-    copied: usize,
-    start: usize,
-    value: &str,
-    output: &mut Option<String>,
-) -> bool {
+/// Appends the expanded `font-family` list for `value` to `out` when at least one family in
+/// `value` is a document face; returns `false` without touching `out` when nothing changes.
+fn expand_into(value: &str, out: &mut String) -> bool {
     // Fast path for single-family attributes (no comma): 1 binary search, 0 intermediate buffers.
     if !value.as_bytes().contains(&b',') {
         let family = value.trim();
         let (bit, Some(class)) = lookup_family(family) else {
             return false;
         };
-        let out = output.get_or_insert_with(|| String::with_capacity(svg.len() + 128));
-        out.push_str(&svg[copied..start]);
         let mut first = true;
         push_csv_item(out, &mut first, family);
         for &(fallback, fb_bit) in chain_bits(class) {
@@ -211,7 +205,7 @@ fn expand_into(
             continue;
         }
         if len >= STACK_FAMILY_SLOTS {
-            return expand_many_into(svg, copied, start, value, output);
+            return expand_many_into(value, out);
         }
         let (bit, class) = lookup_family(family);
         input_mask |= bit;
@@ -223,8 +217,6 @@ fn expand_into(
         return false;
     }
 
-    let out = output.get_or_insert_with(|| String::with_capacity(svg.len() + 128));
-    out.push_str(&svg[copied..start]);
     let mut emitted_mask = 0u64;
     let mut first = true;
     for i in 0..len {
@@ -253,13 +245,7 @@ fn expand_into(
     true
 }
 
-fn expand_many_into(
-    svg: &str,
-    copied: usize,
-    start: usize,
-    value: &str,
-    output: &mut Option<String>,
-) -> bool {
+fn expand_many_into(value: &str, out: &mut String) -> bool {
     let entries: Vec<(&str, u64, Option<FontClass>)> = value
         .split(',')
         .map(str::trim)
@@ -273,8 +259,6 @@ fn expand_many_into(
         return false;
     }
     let input_mask = entries.iter().fold(0u64, |acc, &(_, bit, _)| acc | bit);
-    let out = output.get_or_insert_with(|| String::with_capacity(svg.len() + 128));
-    out.push_str(&svg[copied..start]);
     let mut emitted_mask = 0u64;
     let mut first = true;
     for (i, &(family, bit, class)) in entries.iter().enumerate() {
@@ -302,12 +286,66 @@ fn expand_many_into(
     true
 }
 
+/// Distinct `font-family` lists remembered per page. A page repeats a handful of lists thousands of times
+/// (rhwp 0.9 ends every list in the same long tail), so each list is expanded once; beyond the limit a list
+/// is expanded again each time it appears, so a hostile page cannot grow the memo.
+const MEMO_LIMIT: usize = 4096;
+
+/// FNV-1a over the bytes of a list: the lists are short ASCII/Hangul strings and the memo is private to one page,
+/// so the default hasher's flooding resistance is not worth its cost here.
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+/// The expansion of each distinct `font-family` list of one page, kept in one buffer.
+#[derive(Default)]
+struct ExpansionMemo<'a> {
+    /// List -> its expansion as a range of `arena`, or `None` when the list needs no fallbacks.
+    known: HashMap<&'a str, Option<(usize, usize)>, BuildHasherDefault<Fnv>>,
+    arena: String,
+    scratch: String,
+}
+
+impl<'a> ExpansionMemo<'a> {
+    /// The expanded list for `value`, or `None` when nothing changes.
+    fn expansion(&mut self, value: &'a str) -> Option<&str> {
+        if let Some(&range) = self.known.get(value) {
+            return range.map(|(from, to)| &self.arena[from..to]);
+        }
+        if self.known.len() >= MEMO_LIMIT {
+            self.scratch.clear();
+            return expand_into(value, &mut self.scratch).then_some(self.scratch.as_str());
+        }
+        let from = self.arena.len();
+        let range = expand_into(value, &mut self.arena).then(|| (from, self.arena.len()));
+        self.known.insert(value, range);
+        range.map(|(from, to)| &self.arena[from..to])
+    }
+}
+
 /// Rewrites every `font-family="…"` attribute that names a document face. The result is the input
 /// itself when nothing needs a fallback.
 pub fn add_font_fallbacks(svg: &str) -> Cow<'_, str> {
     let mut output: Option<String> = None;
     let mut copied = 0usize;
     let mut search = 0usize;
+    let mut memo = ExpansionMemo::default();
     while let Some(found) = svg[search..].find(ATTRIBUTE) {
         let start = search + found + ATTRIBUTE.len();
         let Some(length) = svg[start..].find('"') else {
@@ -315,7 +353,10 @@ pub fn add_font_fallbacks(svg: &str) -> Cow<'_, str> {
         };
         let end = start + length;
         search = end;
-        if expand_into(svg, copied, start, &svg[start..end], &mut output) {
+        if let Some(expanded) = memo.expansion(&svg[start..end]) {
+            let out = output.get_or_insert_with(|| String::with_capacity(svg.len() + 128));
+            out.push_str(&svg[copied..start]);
+            out.push_str(expanded);
             copied = end;
         }
     }
@@ -417,6 +458,49 @@ mod tests {
             out.contains(r#"font-family="Noto Sans KR, 돋움, "#),
             "{out}"
         );
+    }
+
+    /// The expansion of every attribute value on its own, without the memo.
+    fn expanded_without_memo(svg: &str) -> String {
+        let mut out = String::new();
+        let mut rest = svg;
+        while let Some(found) = rest.find(ATTRIBUTE) {
+            let start = found + ATTRIBUTE.len();
+            out.push_str(&rest[..start]);
+            let end = start + rest[start..].find('"').unwrap();
+            let value = &rest[start..end];
+            let mut list = String::new();
+            out.push_str(if expand_into(value, &mut list) {
+                &list
+            } else {
+                value
+            });
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    #[test]
+    fn repeated_lists_are_expanded_once_and_give_the_same_text() {
+        let tail = "'HCR Batang','함초롬바탕','Segoe UI Emoji',serif";
+        let svg = format!(
+            r#"<text font-family="{tail}">a</text><text font-family="돋움">b</text><text font-family="{tail}">c</text><text font-family="Arial">d</text><text font-family="돋움">e</text>"#
+        );
+        assert_eq!(add_font_fallbacks(&svg), expanded_without_memo(&svg));
+    }
+
+    #[test]
+    fn a_page_with_more_distinct_lists_than_the_memo_holds_is_still_exact() {
+        let mut svg = String::new();
+        for round in 0..2 {
+            for i in 0..MEMO_LIMIT + 50 {
+                svg.push_str(&format!(
+                    r#"<text font-family="돋움, Face{i}">{round}</text>"#
+                ));
+            }
+        }
+        assert_eq!(add_font_fallbacks(&svg), expanded_without_memo(&svg));
     }
 
     #[test]
