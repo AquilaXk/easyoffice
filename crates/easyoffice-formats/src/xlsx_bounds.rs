@@ -81,6 +81,14 @@ impl OoxmlCodec {
                         .to_string(),
                 ));
             }
+            if !styling
+                .sparklines
+                .within_bounds(Self::MAX_XLSX_ROWS, Self::MAX_XLSX_COLS)
+            {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(
+                    "XLSX 스파크라인 수·참조·위치가 허용 범위를 초과했습니다.".to_string(),
+                ));
+            }
             if let Some((row, col)) = cell.or(column).or(link) {
                 return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                     "XLSX 서식 좌표({row}, {col})가 ECMA-376 허용 범위({}x{})를 초과했습니다.",

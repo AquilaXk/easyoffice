@@ -345,6 +345,21 @@ fn moved_layout_json(
             crate::sheet_media_notes_json::notes_json(&moved)
         );
     }
+    // The sparklines move with their cells and the cells they read; the data of the other sheets' sparklines that read this one
+    // moves by the rule of a formula (PD-406).
+    if let Some(v) = present("sparklines") {
+        let parsed = crate::sheet_sparkline_json::parse_sparklines(v)?;
+        let moved = crate::sheet_sparkline_json::shift_sparklines(&parsed, sheet, edit);
+        let _ = write!(
+            out,
+            ",\"sparklines\":{}",
+            crate::sheet_sparkline_json::sparklines_json(&moved)
+        );
+    }
+    if let Some(v) = present("sparklineRefs") {
+        let moved = crate::sheet_sparkline_json::shift_other_refs(v, sheet, edit)?;
+        let _ = write!(out, ",\"sparklineRefs\":{moved}");
+    }
     Ok(())
 }
 

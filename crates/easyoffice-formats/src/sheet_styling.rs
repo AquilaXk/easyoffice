@@ -70,6 +70,8 @@ pub(crate) mod sheet_row_height;
 pub(crate) mod sheet_row_offsets;
 #[path = "sheet_rules.rs"]
 pub(crate) mod sheet_rules;
+#[path = "sheet_sparkline.rs"]
+pub(crate) mod sheet_sparkline;
 #[path = "sheet_spill.rs"]
 pub(crate) mod sheet_spill;
 #[path = "sheet_table.rs"]
@@ -132,6 +134,8 @@ pub(crate) mod xlsx_sheet_writer;
 pub(crate) mod xlsx_single_operator;
 #[path = "xlsx_slicers.rs"]
 pub(crate) mod xlsx_slicers;
+#[path = "xlsx_sparklines.rs"]
+pub(crate) mod xlsx_sparklines;
 #[path = "xlsx_styles.rs"]
 pub(crate) mod xlsx_styles;
 #[cfg(test)]
@@ -174,6 +178,7 @@ pub use sheet_row_height::{
 };
 pub use sheet_row_offsets::{RowOffsets, SheetGrid};
 pub use sheet_rules::*;
+pub use sheet_sparkline::*;
 pub use sheet_spill::*;
 pub use sheet_table::{
     merges_clear_of_tables, table_name_problem, tables_within_bounds, unique_name,
@@ -649,6 +654,8 @@ pub struct SheetStyling {
     pub notes_rejected: u32,
     /// Per-cell XLSX `<rPh>` phonetic guides keyed by packed `(row, col)` (PD-319).
     pub phonetics: FastU64Map<CellPhonetic>,
+    /// Sparklines (`x14:sparklineGroups`) and the unknown worksheet extensions kept beside them (PD-406).
+    pub sparklines: SheetSparklines,
 }
 
 /// Sorted, disjoint, zero-based inclusive runs of rows.
@@ -716,6 +723,7 @@ impl SheetStyling {
             && self.images.is_empty()
             && self.notes.is_empty()
             && self.phonetics.is_empty()
+            && self.sparklines.is_empty()
     }
 
     /// Whether the frozen pane, the tab colour, the groups and the page setup are within the bounds of a sheet that

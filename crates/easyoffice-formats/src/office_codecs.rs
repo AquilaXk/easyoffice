@@ -767,6 +767,7 @@ impl OoxmlCodec {
             xf_styles.dxf_colors = parse_dxf_colors(&dxf_list, colors);
             xf_styles.table_styles = parse_table_styles(styles, &dxf_list, colors);
         }
+        let default_colors = ColorScheme::default();
         let mut stylings = Vec::new();
         let workbook_names: Vec<String> = sheet_specs.iter().map(|spec| spec.0.clone()).collect();
         let mut parsed_sheets = Vec::with_capacity(sheet_specs.len());
@@ -824,6 +825,10 @@ impl OoxmlCodec {
                     0
                 };
                 styling.rules = parse_worksheet_rules(sheet_xml, &dxf_styles);
+                styling.sparklines = crate::sheet_styling::xlsx_sparklines::read_sparklines(
+                    sheet_xml,
+                    colors.as_ref().unwrap_or(&default_colors),
+                );
                 let relationships = sheet_relationships(&entry_by_path, part_path);
                 let links = read_links(sheet_xml, &relationships, &mut link_allowance);
                 (styling.links, styling.links_rejected) = (links.links, links.rejected);

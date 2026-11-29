@@ -14,6 +14,7 @@ use crate::sheet_styling::sheet_view::{level_at, Outline};
 use crate::sheet_styling::xlsx_filter::autofilter_xml;
 use crate::sheet_styling::xlsx_layout::{layout_cols_xml, merge_cells_xml};
 use crate::sheet_styling::xlsx_phonetic::push_inline_is_xml;
+use crate::sheet_styling::xlsx_sparklines::{kept_ext_xml, sparkline_ext_xml};
 use crate::sheet_styling::xlsx_styles::XlsxStyleTable;
 use crate::sheet_styling::xlsx_view::{sheet_format_pr_xml, sheet_pr_xml, sheet_views_xml};
 use crate::sheet_styling::{merges_clear_of_tables, IdMemo, SheetStyling};
@@ -336,7 +337,11 @@ pub(crate) fn build_sheet_xml(
     }
     sheet_xml.push_str("</sheetData>");
     let mut dv_ext = String::new();
+    let mut sparkline_ext = String::new();
+    let mut kept_ext = String::new();
     if let Some(st) = styling {
+        sparkline_ext = sparkline_ext_xml(&st.sparklines);
+        kept_ext = kept_ext_xml(&st.sparklines);
         if let Some(protect) = &st.protect {
             sheet_xml.push_str(&crate::sheet_styling::xlsx_protect::sheet_protection_xml(
                 protect,
@@ -356,10 +361,16 @@ pub(crate) fn build_sheet_xml(
     sheet_xml.push_str(drawing_xml);
     sheet_xml.push_str(legacy_drawing_xml);
     sheet_xml.push_str(table_parts);
-    if !dv_ext.is_empty() || !slicer_ext_xml.is_empty() {
+    if !dv_ext.is_empty()
+        || !slicer_ext_xml.is_empty()
+        || !sparkline_ext.is_empty()
+        || !kept_ext.is_empty()
+    {
         sheet_xml.push_str("<extLst>");
         sheet_xml.push_str(&dv_ext);
+        sheet_xml.push_str(&sparkline_ext);
         sheet_xml.push_str(slicer_ext_xml);
+        sheet_xml.push_str(&kept_ext);
         sheet_xml.push_str("</extLst>");
     }
     sheet_xml.push_str("</worksheet>");

@@ -323,6 +323,11 @@ pub(crate) fn parse_layout(
     {
         styling.notes = crate::sheet_media_notes_json::parse_notes(v)?;
     }
+    if let Some(v) = StrictJsonValue::get_field(obj, "sparklines")
+        .filter(|v| !matches!(v, StrictJsonValue::Null))
+    {
+        styling.sparklines = crate::sheet_sparkline_json::parse_sparklines(v)?;
+    }
     crate::sheet_view_json::parse_view(obj, styling)?;
     crate::sheet_page_json::parse_page(obj, styling)?;
     crate::sheet_protect_json::parse_sheet_protect(obj, styling)?;
@@ -502,6 +507,10 @@ pub(crate) fn write_layout_split(
     if !styling.notes.is_empty() {
         out.push_str(",\"notes\":");
         crate::sheet_media_notes_json::write_notes_json(out, &styling.notes);
+    }
+    if !styling.sparklines.is_empty() {
+        out.push_str(",\"sparklines\":");
+        crate::sheet_sparkline_json::write_sparklines_json(out, &styling.sparklines);
     }
     crate::sheet_view_json::write_view(out, styling);
     crate::sheet_page_json::write_page(out, styling);
