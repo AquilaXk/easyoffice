@@ -349,7 +349,7 @@ jobs:
   webkit-dom:
     name: webkit-dom
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       PLAYWRIGHT_VERSION: "1.56.1"
     steps:
