@@ -10,8 +10,8 @@ use crate::ooxml_presentation::{
 };
 use crate::pptx_deck_settings::read_deck_settings;
 use crate::pptx_ext_read::{
-    apply_footer_ph, finish_ext, parse_bg, parse_timing, scan_fx, transform_group, ExtAccum,
-    Member, PendingGroup,
+    apply_footer_ph, finish_ext, parse_bg, parse_timing, scan_fx, scan_text_fx, transform_group,
+    ExtAccum, Member, PendingGroup,
 };
 use crate::pptx_media::read_pic_media;
 use crate::pptx_shape_read::{parse_cxn_sp, parse_sp, ParsedSp};
@@ -20,7 +20,7 @@ use crate::pptx_theme_color::{ColorSpecBuilder, PptxClrMap, PptxThemePalette};
 use crate::pptx_transition::TransitionRead;
 use crate::rich_slide::{
     emu_to_pt, normalize_table_rows, push_checked_slide_element, RichSlide, RichSlideDeck,
-    SlideBox, SlideElement,
+    SlideBox, SlideElement, MAX_SLIDE_TOTAL_IMAGE_BYTES,
 };
 use crate::rich_slide_ext::{charge_background, ElementFx};
 use crate::rich_slide_guides::read_view_part;
@@ -35,6 +35,9 @@ use crate::{
 
 const MAX_SLIDE_XML_EVENTS: usize = 512_000;
 const MAX_GROUP_DEPTH: usize = 16;
+
+mod math;
+use math::read_alternate_math;
 
 pub(crate) use crate::xml_stream::local_name as loc;
 
@@ -434,7 +437,24 @@ fn dispatch_shape_subtree(
 ) -> Result<(), EasyOfficeError> {
     let fid = format!("el-{}", acc.els.len() + 1);
     let mut clip = None;
+    // An equation (PD-407) is read from the shape of its `mc:Choice`; its fx are that shape's.
+    let mut equation = None;
+    let mut fx_events = sub;
     let maybe = match kind {
+        "AlternateContent" => match read_alternate_math(sub, &fid, ctx, groups)? {
+            Some(read) => {
+                let fallback_bytes = read.math.fallback.as_ref().map_or(0, |i| i.bytes().len());
+                if acc.total_img_b.saturating_add(fallback_bytes) > MAX_SLIDE_TOTAL_IMAGE_BYTES {
+                    return Err(EasyOfficeError::ResourceBudgetExceeded(
+                        "슬라이드 전체 이미지 크기가 상한(128 MiB)을 초과했습니다.".to_string(),
+                    ));
+                }
+                fx_events = read.shape;
+                equation = Some(read.math);
+                Some(read.element)
+            }
+            None => None,
+        },
         "sp" => match parse_sp(sub, &fid, ctx, groups)? {
             ParsedSp::Ignore => None,
             ParsedSp::Placeholder {
@@ -475,8 +495,12 @@ fn dispatch_shape_subtree(
         let kind = el_fx_kind(&el);
         push_checked_slide_element(el, &mut acc.els, &mut acc.total_el, &mut acc.total_img_b)?;
         let idx = acc.els.len() - 1;
-        let scan = scan_fx(sub, ctx.palette, ctx.clr_map);
+        let scan = scan_fx(fx_events, ctx.palette, ctx.clr_map);
         let mut fx = scan.fx;
+        if matches!(kind, FxKind::Overlay | FxKind::Shape) {
+            fx.text_fx = scan_text_fx(fx_events, ctx.palette, ctx.clr_map);
+        }
+        fx.math = equation;
         match kind {
             FxKind::None => {
                 fx = ElementFx::default();
@@ -562,7 +586,10 @@ fn walk_grp_sp(
                 if rel_d == 0 {
                     if c_name == "grpSpPr" && frame.is_none() {
                         frame = Some(parse_grp_frame(&inner[c_start..=idx])?);
-                    } else if matches!(c_name, "sp" | "pic" | "graphicFrame" | "cxnSp" | "grpSp") {
+                    } else if matches!(
+                        c_name,
+                        "sp" | "pic" | "graphicFrame" | "cxnSp" | "grpSp" | "AlternateContent"
+                    ) {
                         children.push((c_name, c_start, idx));
                     }
                 }
@@ -762,7 +789,10 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
                         bare_t.clear();
                     }
                     if sp_d.is_some_and(|sd| d == sd + 1)
-                        && matches!(ln, "sp" | "pic" | "graphicFrame" | "cxnSp" | "grpSp")
+                        && matches!(
+                            ln,
+                            "sp" | "pic" | "graphicFrame" | "cxnSp" | "grpSp" | "AlternateContent"
+                        )
                     {
                         let kind = ln;
                         let sub = reader.collect_subtree(ev)?;

@@ -15,6 +15,13 @@ use crate::rich_slide_media::MediaClip;
 pub use crate::rich_slide_table::TableSpan;
 use crate::{EasyOfficeError, RichImage};
 
+mod text_fx;
+pub use text_fx::{
+    canonical_motion_path, SlideMath, TextEffects, TextGlow, TextReflection, TextWarp, MAX_GLOW_PT,
+    MAX_PATH_CHARS, MAX_PATH_COMMANDS, MAX_PATH_COORD, MAX_REFLECTION_DIST_PT, MAX_WARP_ADJ,
+    MAX_WARP_ADJUSTS, TEXT_WARP_PRESETS,
+};
+
 pub const MAX_SLIDE_GROUPS: usize = 64;
 pub const MAX_GROUP_NESTING: usize = 8;
 pub const MAX_SLIDE_ANIMS: usize = 256;
@@ -62,7 +69,7 @@ str_enum! {
 
 str_enum! {
     /// What an animation does to its target: it appears, it is emphasized, or it leaves.
-    AnimClass { Entrance => "entrance", Emphasis => "emphasis", Exit => "exit" }
+    AnimClass { Entrance => "entrance", Emphasis => "emphasis", Exit => "exit", Path => "path" }
 }
 
 str_enum! {
@@ -74,6 +81,7 @@ str_enum! {
         Zoom => "zoom",
         Spin => "spin",
         GrowShrink => "growShrink",
+        MotionPath => "motionPath",
     }
 }
 
@@ -108,7 +116,11 @@ impl AnimClass {
     pub fn allows(self, effect: AnimEffect) -> bool {
         match self {
             Self::Emphasis => matches!(effect, AnimEffect::Spin | AnimEffect::GrowShrink),
-            _ => !matches!(effect, AnimEffect::Spin | AnimEffect::GrowShrink),
+            Self::Path => effect == AnimEffect::MotionPath,
+            _ => !matches!(
+                effect,
+                AnimEffect::Spin | AnimEffect::GrowShrink | AnimEffect::MotionPath
+            ),
         }
     }
 }
@@ -204,6 +216,10 @@ pub struct ElementFx {
     pub src_pad: Option<[i32; 4]>,
     /// The audio or video clip this picture plays (the picture is its poster frame), PD-404 (see `rich_slide_media.rs`).
     pub media: Option<MediaClip>,
+    /// The equation a text box holds (`a14:m`), PD-407 (see `rich_slide_ext/text_fx.rs`).
+    pub math: Option<SlideMath>,
+    /// WordArt: the warp, fill, outline and effects of the text, PD-407.
+    pub text_fx: Option<TextEffects>,
 }
 
 /// Furthest a padded `a:srcRect` side may reach out of the picture, in thousandths of a percent.
@@ -255,6 +271,8 @@ impl ElementFx {
             && self.crop.is_none()
             && self.src_pad.is_none()
             && self.media.is_none()
+            && self.math.is_none()
+            && self.text_fx.as_ref().is_none_or(TextEffects::is_empty)
     }
 
     fn validate(&self) -> Result<(), EasyOfficeError> {
@@ -296,6 +314,12 @@ impl ElementFx {
                         .to_string(),
                 ));
             }
+        }
+        if let Some(m) = &self.math {
+            m.validate()?;
+        }
+        if let Some(t) = &self.text_fx {
+            t.validate()?;
         }
         self.para.map_or(Ok(()), |p| p.validate())
     }
@@ -355,6 +379,11 @@ pub struct SlideAnim {
     pub duration_ms: u32,
     pub delay_ms: u32,
     pub direction: AnimDir,
+    /// The path of a motion path effect in its canonical text ([`canonical_motion_path`]), PD-407.
+    pub path: Option<String>,
+    /// The element or group whose click starts this effect (a trigger, `interactiveSeq`) instead of the slide's click
+    /// sequence, PD-407.
+    pub trigger: Option<String>,
 }
 
 /// Per-slide extensions of [`crate::RichSlide`].
@@ -518,12 +547,20 @@ impl SlideExt {
     /// Size of the background picture when no slide seen so far (`seen`) shares it, else 0: a picture
     /// that many slides share is one buffer and counts once.
     pub fn new_background_bytes(&self, seen: &mut HashSet<usize>) -> usize {
-        match &self.background {
+        let background = match &self.background {
             Some(SlideBackground::Picture(img)) if seen.insert(img.bytes().as_ptr() as usize) => {
                 img.bytes().len()
             }
             _ => 0,
-        }
+        };
+        // The pictures equations fall back to count the same way (PD-407).
+        let fallbacks = self
+            .fx
+            .iter()
+            .filter_map(|f| f.math.as_ref()?.fallback.as_ref())
+            .filter(|img| seen.insert(img.bytes().as_ptr() as usize))
+            .map(|img| img.bytes().len());
+        background + fallbacks.sum::<usize>()
     }
 
     /// Drops entries that default away and entries for elements that no longer exist.
@@ -578,6 +615,20 @@ impl SlideExt {
             {
                 return Err(EasyOfficeError::InvalidArgument(
                     "애니메이션 효과 종류나 시간이 올바르지 않습니다.".to_string(),
+                ));
+            }
+            let path_ok = match (&a.path, a.effect == AnimEffect::MotionPath) {
+                (Some(p), true) => canonical_motion_path(p).as_deref() == Some(p.as_str()),
+                (None, false) => true,
+                _ => false,
+            };
+            if !path_ok
+                || a.trigger
+                    .as_ref()
+                    .is_some_and(|t| !known.contains(t.as_str()))
+            {
+                return Err(EasyOfficeError::InvalidArgument(
+                    "애니메이션 이동 경로나 트리거 대상이 올바르지 않습니다.".to_string(),
                 ));
             }
         }

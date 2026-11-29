@@ -106,6 +106,7 @@ export const STANDARD_IDENTIFIERS_B64 = [
   "ZXhjZWwuc2hlZXQ=",
   "ZXhjZWx3b3JrYm9vaw==",
   "bXNvLWV4Y2Vs",
+  "aHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9vZmZpY2UvZHJhd2luZy8yMDEwL21haW4=",
 ];
 
 // A file that adapts a published implementation names it in its leading comment block (license and

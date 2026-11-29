@@ -39,6 +39,15 @@ impl<'a> ImageTable<'a> {
                     table.add(image);
                 }
             }
+            // The pictures equations fall back to (PD-407).
+            for img in slide
+                .ext
+                .fx
+                .iter()
+                .filter_map(|f| f.math.as_ref()?.fallback.as_ref())
+            {
+                table.add(img);
+            }
         }
         table
     }

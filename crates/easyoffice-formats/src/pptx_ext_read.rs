@@ -10,14 +10,17 @@ use crate::rich_image::RichImage;
 use crate::rich_image_layout::RichImageCrop;
 use crate::rich_slide::{emu_to_pt, SlideElement, MAX_SLIDE_STROKE_PT};
 use crate::rich_slide_ext::{
-    clean_face, is_valid_src_pad, AnimClass, AnimDir, AnimEffect, AnimStart, ElementFx, SlideAnim,
-    SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup,
-    SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow, DEFAULT_ANIM_MS, MAX_ANIM_MS,
-    MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT, MAX_SHADOW_PT, MAX_SLIDE_ANIMS,
-    MAX_SLIDE_GROUPS, MIN_LINE_SPACING_PCT,
+    canonical_motion_path, clean_face, is_valid_src_pad, AnimClass, AnimDir, AnimEffect, AnimStart,
+    ElementFx, SlideAnim, SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt,
+    SlideFooter, SlideGroup, SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow,
+    DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT,
+    MAX_SHADOW_PT, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MIN_LINE_SPACING_PCT,
 };
 use crate::xml_stream::{attr, XmlEvent};
 use crate::EasyOfficeError;
+
+mod text_fx;
+pub(crate) use text_fx::scan_text_fx;
 
 const ANGLE_UNIT: f64 = 60_000.0;
 
@@ -42,6 +45,10 @@ pub(crate) struct RawAnim {
     pub direction: AnimDir,
     pub duration_ms: u32,
     pub delay_ms: u32,
+    /// `path` of the `p:animMotion` of a motion path effect, in its canonical text.
+    pub path: Option<String>,
+    /// Shape id of the trigger (`interactiveSeq`) the effect sits in.
+    pub trigger_spid: Option<String>,
 }
 
 /// Slide-extension state gathered while the shape tree is walked.
@@ -224,10 +231,11 @@ pub(crate) fn scan_fx(
                         ln_w =
                             fnum(attrs, "w").map(|w| emu_to_pt(w).clamp(0.0, MAX_SLIDE_STROKE_PT))
                     }
-                    ("prstDash", "ln") => {
+                    ("prstDash", "ln") if !stack.contains(&"rPr") => {
                         out.fx.dash = attr(attrs, "val").map_or(SlideDash::Solid, |v| dash_of(&v))
                     }
-                    ("outerShdw", "effectLst") => {
+                    // The effects and outline of a run (WordArt, PD-407) are the text's, `text_fx.rs` reads them.
+                    ("outerShdw", "effectLst") if !stack.contains(&"rPr") => {
                         shadow = Some(SlideShadow {
                             color: "000000".to_string(),
                             alpha_pct: 100,
@@ -239,7 +247,7 @@ pub(crate) fn scan_fx(
                                 .rem_euclid(360.0),
                         });
                     }
-                    (c, "outerShdw") if is_color(c) => {
+                    (c, "outerShdw") if is_color(c) && !stack.contains(&"rPr") => {
                         if let (Some(s), Some((hex, alpha))) =
                             (shadow.as_mut(), color_at(events, i, palette, clr_map))
                         {
@@ -247,7 +255,12 @@ pub(crate) fn scan_fx(
                             s.alpha_pct = alpha.unwrap_or(100);
                         }
                     }
-                    (c, "solidFill") if is_color(c) && grand == "ln" && ln_color.is_none() => {
+                    (c, "solidFill")
+                        if is_color(c)
+                            && grand == "ln"
+                            && ln_color.is_none()
+                            && !stack.contains(&"rPr") =>
+                    {
                         ln_color = color_at(events, i, palette, clr_map).map(|c| c.0);
                     }
                     ("pPr", "p") if !ppr_seen && stack.contains(&"txBody") => {
@@ -398,6 +411,8 @@ fn effect_of(preset: u32, class: AnimClass) -> Option<AnimEffect> {
         (AnimClass::Emphasis, 8) => Some(AnimEffect::Spin),
         (AnimClass::Emphasis, 6) => Some(AnimEffect::GrowShrink),
         (AnimClass::Emphasis, _) => None,
+        // Every preset of the path class (lines, shapes, the custom path) carries its path in `p:animMotion`.
+        (AnimClass::Path, _) => Some(AnimEffect::MotionPath),
         (_, 1) => Some(AnimEffect::Appear),
         (_, 10) => Some(AnimEffect::Fade),
         (_, 2) => Some(AnimEffect::Fly),
@@ -424,6 +439,8 @@ pub(crate) fn parse_timing(
 ) -> Result<(), EasyOfficeError> {
     let mut stack: Vec<&str> = Vec::new();
     let mut cur: Option<(usize, RawAnim, bool)> = None;
+    // The trigger sequence being read (`nodeType="interactiveSeq"`): the depth of its `p:cTn` and the shape its click starts.
+    let mut trigger: Option<(usize, String)> = None;
     for ev in events {
         match ev {
             XmlEvent::Start { name, attrs } => {
@@ -434,10 +451,13 @@ pub(crate) fn parse_timing(
                         if let Some(d) = dur.filter(|&d| d > 1) {
                             a.duration_ms = a.duration_ms.max(d.min(MAX_ANIM_MS));
                         }
+                    } else if attr(attrs, "nodeType").as_deref() == Some("interactiveSeq") {
+                        trigger = Some((stack.len(), String::new()));
                     } else if let Some(class) = match attr(attrs, "presetClass").as_deref() {
                         Some("entr") => Some(AnimClass::Entrance),
                         Some("emph") => Some(AnimClass::Emphasis),
                         Some("exit") => Some(AnimClass::Exit),
+                        Some("path") => Some(AnimClass::Path),
                         _ => None,
                     } {
                         let node = attr(attrs, "nodeType");
@@ -459,9 +479,25 @@ pub(crate) fn parse_timing(
                                 direction,
                                 duration_ms: 0,
                                 delay_ms: 0,
+                                path: None,
+                                trigger_spid: trigger
+                                    .as_ref()
+                                    .map(|(_, spid)| spid.clone())
+                                    .filter(|spid| !spid.is_empty()),
                             };
                             cur = Some((stack.len(), raw, false));
                         }
+                    }
+                } else if ln == "spTgt" && cur.is_none() {
+                    // The first target of the trigger's start condition is the shape whose click starts it.
+                    if let Some((_, spid)) = trigger.as_mut().filter(|(_, s)| s.is_empty()) {
+                        *spid = attr(attrs, "spid")
+                            .map(|s| s.into_owned())
+                            .unwrap_or_default();
+                    }
+                } else if ln == "animMotion" && cur.is_some() {
+                    if let Some((_, a, _)) = cur.as_mut() {
+                        a.path = attr(attrs, "path").and_then(|p| canonical_motion_path(&p));
                     }
                 } else if let Some((depth, a, delayed)) = cur.as_mut() {
                     if ln == "cond"
@@ -481,6 +517,12 @@ pub(crate) fn parse_timing(
             }
             XmlEvent::End(_) => {
                 stack.pop();
+                if trigger
+                    .as_ref()
+                    .is_some_and(|(depth, _)| stack.len() == *depth)
+                {
+                    trigger = None;
+                }
                 if cur
                     .as_ref()
                     .is_some_and(|(depth, _, _)| stack.len() == *depth)
@@ -489,7 +531,12 @@ pub(crate) fn parse_timing(
                         if a.duration_ms == 0 {
                             a.duration_ms = DEFAULT_ANIM_MS;
                         }
-                        if !a.spid.is_empty() {
+                        // A path effect without a usable path (or any other effect that carries none) is left out, as is
+                        // an effect that sits in a trigger sequence whose shape the file does not name.
+                        let in_bad_trigger =
+                            trigger.as_ref().is_some_and(|(_, spid)| spid.is_empty());
+                        let path_ok = (a.effect == AnimEffect::MotionPath) == a.path.is_some();
+                        if !a.spid.is_empty() && path_ok && !in_bad_trigger {
                             if out.len() >= MAX_SLIDE_ANIMS {
                                 return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                                     "PPTX 슬라이드 애니메이션 수가 상한({MAX_SLIDE_ANIMS})을 초과했습니다."
@@ -670,6 +717,17 @@ pub(crate) fn finish_ext(
         if matches!(m, Member::Group(_)) && !live.contains(&target) {
             continue;
         }
+        // The shape a trigger names has to be one of the slide's; an effect whose trigger is gone would start with the
+        // slide's own clicks, so it is left out.
+        let trigger = match &raw.trigger_spid {
+            None => None,
+            Some(spid) => match acc.spids.get(spid) {
+                Some(&t) if !matches!(t, Member::Group(_)) || live.contains(&id_of(t)) => {
+                    Some(id_of(t))
+                }
+                _ => continue,
+            },
+        };
         ext.anims.push(SlideAnim {
             target,
             class: raw.class,
@@ -678,6 +736,8 @@ pub(crate) fn finish_ext(
             duration_ms: raw.duration_ms,
             delay_ms: raw.delay_ms,
             direction: raw.direction,
+            path: raw.path,
+            trigger,
         });
     }
     Ok(ext)

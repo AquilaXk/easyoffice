@@ -10,7 +10,8 @@ use crate::ooxml_presentation::{
 };
 use crate::ooxml_shared_parts::PML_SP_TREE_HEADER;
 use crate::pptx_ext_write::{
-    ppr_xml, push_bg, push_effects, push_footer, push_ln, push_timing, xfrm_attrs,
+    alternate_open, body_pr, math_run, ppr_xml, push_bg, push_effects, push_footer, push_ln,
+    push_timing, run_effects, run_outline, xfrm_attrs,
 };
 use crate::pptx_master::{
     slide_placeholder_specs, slide_placeholder_visibility, two_column_placeholder_specs,
@@ -25,7 +26,7 @@ use crate::rich_slide::{
     SlideTextAlign,
 };
 use crate::rich_slide_ext::{
-    hex6, is_valid_src_pad, ElementFx, SlideDash, SlideExt, SlideNode, SlideParaFmt,
+    hex6, is_valid_src_pad, ElementFx, SlideDash, SlideExt, SlideMath, SlideNode, SlideParaFmt,
 };
 use crate::rich_slide_media::{ClipParts, MediaKind};
 use crate::rich_slide_table::{cover_map, CellCover};
@@ -60,6 +61,9 @@ struct RunLook<'a> {
     color: Option<&'a str>,
     latin: Option<&'a str>,
     east: Option<&'a str>,
+    /// The `a:ln` and the `a:effectLst` of WordArt (PD-407), written before and after the fill.
+    outline: String,
+    effects: String,
 }
 
 impl<'a> RunLook<'a> {
@@ -68,6 +72,8 @@ impl<'a> RunLook<'a> {
             color,
             latin: fx.and_then(|f| f.font.as_deref()),
             east: fx.and_then(|f| f.east_font.as_deref()),
+            outline: run_outline(fx),
+            effects: run_effects(fx),
         }
     }
 }
@@ -96,10 +102,11 @@ fn push_paras(
             )
         })
         .unwrap_or_default();
+    let (outline, effects) = (&look.outline, &look.effects);
     for line in text.split('\n') {
         let _ = write!(
             out,
-            "<a:p>{ppr}<a:r><a:rPr lang=\"ko-KR\" sz=\"{sz}\" b=\"{b}\" i=\"{i}\" u=\"{u}\" dirty=\"0\">{clr}<a:latin typeface=\"{latin}\"/><a:ea typeface=\"{east}\"/></a:rPr><a:t>{}</a:t></a:r></a:p>",
+            "<a:p>{ppr}<a:r><a:rPr lang=\"ko-KR\" sz=\"{sz}\" b=\"{b}\" i=\"{i}\" u=\"{u}\" dirty=\"0\">{outline}{clr}{effects}<a:latin typeface=\"{latin}\"/><a:ea typeface=\"{east}\"/></a:rPr><a:t>{}</a:t></a:r></a:p>",
             XmlSanitizer::escape(line),
         );
     }
@@ -166,6 +173,58 @@ impl Emit<'_> {
         push_xfrm(&mut self.xml, "a:xfrm", rect, fx);
     }
 
+    /// An equation (PD-407): `mc:AlternateContent` with the shape that holds the OMML in `a14:m` and, for a reader without
+    /// equations, the picture the file came with or else a text box with the equation's linear text.
+    fn math_box(
+        &mut self,
+        sid: usize,
+        id: &str,
+        rect: SlideBox,
+        math: &SlideMath,
+        pt: f64,
+        fx: Option<&ElementFx>,
+    ) {
+        let sz = (pt * 100.0).round() as u32;
+        self.xml.push_str(&alternate_open());
+        self.sp_open(sid, id, "", " txBox=\"1\"", rect);
+        let _ = write!(
+            self.xml,
+            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"none\" rtlCol=\"0\"/><a:lstStyle/><a:p>{}<a:endParaRPr lang=\"ko-KR\" sz=\"{sz}\" dirty=\"0\"/></a:p></p:txBody></p:sp></mc:Choice><mc:Fallback>",
+            math_run(math)
+        );
+        match &math.fallback {
+            Some(image) => {
+                let mref = self.media.add("ppt/media", image);
+                let rid = format!("rId{}", self.next_rel);
+                self.next_rel += 1;
+                let target = format!(
+                    "../{}",
+                    mref.path.strip_prefix("ppt/").unwrap_or(&mref.path)
+                );
+                self.rels.push((rid.clone(), "image", target));
+                let _ = write!(self.xml, "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>", XmlSanitizer::escape(id));
+                push_xfrm(&mut self.xml, "a:xfrm", rect, fx);
+                self.xml
+                    .push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>");
+            }
+            None => {
+                self.sp_open(sid, id, "", " txBox=\"1\"", rect);
+                self.xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"none\"/><a:lstStyle/>");
+                push_paras(
+                    &mut self.xml,
+                    &math.text,
+                    pt,
+                    (false, false, false),
+                    SlideTextAlign::Left,
+                    RunLook::of(None, None),
+                    None,
+                );
+                self.xml.push_str("</p:txBody></p:sp>");
+            }
+        }
+        self.xml.push_str("</mc:Fallback></mc:AlternateContent>");
+    }
+
     fn element(&mut self, el: &SlideElement) {
         let sid = self.take_sid(el.id());
         let fx = self.ext.fx_of(el.id());
@@ -185,6 +244,10 @@ impl Emit<'_> {
                 role,
             } => {
                 self.text_shapes.insert(sid);
+                if let Some(math) = fx.and_then(|f| f.math.as_ref()) {
+                    self.math_box(sid, id, *rect, math, *font_size_pt, fx);
+                    return;
+                }
                 let extra = role
                     .map(|r| format!(" descr=\"eo-role:{}\"", r.as_str()))
                     .unwrap_or_default();
@@ -199,8 +262,9 @@ impl Emit<'_> {
                     None => self.xml.push_str("<a:ln><a:noFill/></a:ln>"),
                 }
                 push_effects(&mut self.xml, fx);
-                self.xml
-                    .push_str("</p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/>");
+                self.xml.push_str("</p:spPr><p:txBody>");
+                self.xml.push_str(&body_pr(" wrap=\"square\"", fx));
+                self.xml.push_str("<a:lstStyle/>");
                 push_paras(
                     &mut self.xml,
                     text,
@@ -242,8 +306,9 @@ impl Emit<'_> {
                     dash_of(fx),
                 );
                 push_effects(&mut self.xml, fx);
-                self.xml
-                    .push_str("</p:spPr><p:txBody><a:bodyPr anchor=\"ctr\"/><a:lstStyle/>");
+                self.xml.push_str("</p:spPr><p:txBody>");
+                self.xml.push_str(&body_pr(" anchor=\"ctr\"", fx));
+                self.xml.push_str("<a:lstStyle/>");
                 push_paras(
                     &mut self.xml,
                     text,

@@ -5,13 +5,14 @@
 use std::fmt::Write;
 
 use easyoffice_formats::{
-    base64_codec, check_guides, check_spans, clean_face, is_valid_src_pad, normalize_hex_color,
-    validate_view_props, AnimClass, AnimDir, AnimEffect, AnimStart, ColorScheme, DeckSettings,
-    EasyOfficeError, ElementFx, RichImage, RichImageCrop, SlideAnim, SlideBackground, SlideBullet,
-    SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup, SlideGuide, SlideNumberStyle,
-    SlideOutline, SlideParaFmt, SlideShadow, StrictJsonValue, TableSpan, COLOR_SCHEME_SLOTS,
-    DEFAULT_ANIM_MS, GUIDE_UNITS_PER_PT, MAX_ADVANCE_MS, MAX_CROP_SIDE, MAX_GUIDE_POS,
-    MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SLIDE_TOTAL_IMAGE_BYTES,
+    base64_codec, canonical_motion_path, check_guides, check_spans, clean_face, is_valid_src_pad,
+    normalize_hex_color, validate_view_props, AnimClass, AnimDir, AnimEffect, AnimStart,
+    ColorScheme, DeckSettings, EasyOfficeError, ElementFx, RichImage, RichImageCrop, SlideAnim,
+    SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup,
+    SlideGuide, SlideMath, SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow,
+    StrictJsonValue, TableSpan, TextEffects, TextGlow, TextReflection, TextWarp,
+    COLOR_SCHEME_SLOTS, DEFAULT_ANIM_MS, GUIDE_UNITS_PER_PT, MAX_ADVANCE_MS, MAX_CROP_SIDE,
+    MAX_GUIDE_POS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SLIDE_TOTAL_IMAGE_BYTES,
 };
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, Budget, JsonObject};
@@ -101,12 +102,120 @@ fn parse_para(v: &StrictJsonValue) -> Result<SlideParaFmt, EasyOfficeError> {
     })
 }
 
+/// `math` of a text box (PD-407): the OMML, which has to pass the word processor's reader and bounds, and the picture a reader
+/// without equations shows, by `imageRef`. The linear text is the one the reader finds, not one the request names.
+fn parse_math(v: &StrictJsonValue, images: &ImageRefs) -> Result<SlideMath, EasyOfficeError> {
+    let o = as_object(v, "math")?;
+    let omml = opt_str(o, "omml")?.ok_or_else(|| invalid("수식에 'omml'이 필요합니다."))?;
+    SlideMath::checked(omml, image_by_ref(o, images)?)
+        .ok_or_else(|| invalid("수식(OMML)이 올바르지 않거나 허용 범위를 벗어났습니다."))
+}
+
+fn parse_shadow(o: &JsonObject) -> Result<SlideShadow, EasyOfficeError> {
+    let alpha = num(o, "alphaPct")?.unwrap_or(40.0);
+    if !(0.0..=100.0).contains(&alpha) {
+        return Err(invalid("그림자 투명도는 0~100%여야 합니다."));
+    }
+    Ok(SlideShadow {
+        color: hex(o, "color")?,
+        alpha_pct: alpha.round() as u8,
+        blur_pt: num(o, "blurPt")?.unwrap_or(4.0),
+        dist_pt: num(o, "distPt")?.unwrap_or(3.0),
+        angle_deg: num(o, "angleDeg")?.unwrap_or(45.0).rem_euclid(360.0),
+    })
+}
+
+fn percent(o: &JsonObject, key: &str, default: f64) -> Result<u8, EasyOfficeError> {
+    let v = num(o, key)?.unwrap_or(default);
+    if (0.0..=100.0).contains(&v) {
+        Ok(v.round() as u8)
+    } else {
+        Err(invalid(format!("글자 효과 '{key}'는 0~100%여야 합니다.")))
+    }
+}
+
+/// `wordArt` of a text box or shape (PD-407): the warp preset with its adjust values, the outline, shadow, reflection and glow
+/// of the text. A preset the editor does not offer, an adjust value past its bound or a number out of range refuses the save.
+fn parse_text_fx(v: &StrictJsonValue) -> Result<TextEffects, EasyOfficeError> {
+    let o = as_object(v, "wordArt")?;
+    let warp = field(o, "warp")
+        .map(|w| {
+            let w = as_object(w, "warp")?;
+            let preset = opt_str(w, "preset")?
+                .ok_or_else(|| invalid("글자 변환에 'preset'이 필요합니다."))?;
+            let mut adj = Vec::new();
+            if let Some(a) = field(w, "adj") {
+                for (name, value) in as_object(a, "adj")? {
+                    let n = match value {
+                        StrictJsonValue::Number(raw) => raw.parse::<i32>().ok(),
+                        _ => None,
+                    };
+                    adj.push((
+                        name.clone(),
+                        n.ok_or_else(|| invalid("글자 변환 조정값은 정수여야 합니다."))?,
+                    ));
+                }
+            }
+            TextWarp::checked(preset, &adj).ok_or_else(|| {
+                invalid(format!(
+                    "지원하지 않거나 범위를 벗어난 글자 변환입니다: {preset}"
+                ))
+            })
+        })
+        .transpose()?;
+    let fx = TextEffects {
+        warp,
+        outline: field(o, "outline")
+            .map(|v| {
+                let o = as_object(v, "outline")?;
+                Ok::<_, EasyOfficeError>(SlideOutline {
+                    color: hex(o, "color")?,
+                    width_pt: num(o, "widthPt")?.unwrap_or(0.75),
+                })
+            })
+            .transpose()?,
+        shadow: field(o, "shadow")
+            .map(|v| parse_shadow(as_object(v, "shadow")?))
+            .transpose()?,
+        reflection: field(o, "reflection")
+            .map(|v| {
+                let o = as_object(v, "reflection")?;
+                Ok::<_, EasyOfficeError>(TextReflection {
+                    alpha_pct: percent(o, "alphaPct", 50.0)?,
+                    size_pct: percent(o, "sizePct", 55.0)?,
+                    dist_pt: num(o, "distPt")?.unwrap_or(0.0),
+                })
+            })
+            .transpose()?,
+        glow: field(o, "glow")
+            .map(|v| {
+                let o = as_object(v, "glow")?;
+                Ok::<_, EasyOfficeError>(TextGlow {
+                    color: hex(o, "color")?,
+                    radius_pt: num(o, "radiusPt")?.unwrap_or(8.0),
+                    alpha_pct: percent(o, "alphaPct", 60.0)?,
+                })
+            })
+            .transpose()?,
+    };
+    fx.validate()?;
+    Ok(fx)
+}
+
 /// Effects found on one element object; `None` when it carries none.
 pub(crate) fn parse_element_fx(
     obj: &JsonObject,
     id: &str,
+    images: &ImageRefs,
 ) -> Result<Option<ElementFx>, EasyOfficeError> {
     let mut fx = ElementFx::new(id);
+    fx.math = field(obj, "math")
+        .map(|v| parse_math(v, images))
+        .transpose()?;
+    fx.text_fx = field(obj, "wordArt")
+        .map(parse_text_fx)
+        .transpose()?
+        .filter(|t| !t.is_empty());
     fx.rotation_deg = num(obj, "rot")?.unwrap_or(0.0).rem_euclid(360.0);
     fx.flip_h = flag(obj, "flipH")?;
     fx.flip_v = flag(obj, "flipV")?;
@@ -118,20 +227,9 @@ pub(crate) fn parse_element_fx(
             width_pt: num(o, "widthPt")?.unwrap_or(0.75),
         });
     }
-    if let Some(v) = field(obj, "shadow") {
-        let o = as_object(v, "shadow")?;
-        let alpha = num(o, "alphaPct")?.unwrap_or(40.0);
-        if !(0.0..=100.0).contains(&alpha) {
-            return Err(invalid("그림자 투명도는 0~100%여야 합니다."));
-        }
-        fx.shadow = Some(SlideShadow {
-            color: hex(o, "color")?,
-            alpha_pct: alpha.round() as u8,
-            blur_pt: num(o, "blurPt")?.unwrap_or(4.0),
-            dist_pt: num(o, "distPt")?.unwrap_or(3.0),
-            angle_deg: num(o, "angleDeg")?.unwrap_or(45.0).rem_euclid(360.0),
-        });
-    }
+    fx.shadow = field(obj, "shadow")
+        .map(|v| parse_shadow(as_object(v, "shadow")?))
+        .transpose()?;
     fx.para = field(obj, "para")
         .map(parse_para)
         .transpose()?
@@ -382,6 +480,17 @@ fn parse_anims(
                 duration_ms: ms(o, "durationMs", DEFAULT_ANIM_MS)?,
                 delay_ms: ms(o, "delayMs", 0)?,
                 direction: named(o, "direction", AnimDir::parse)?.unwrap_or_default(),
+                // The path has to be the canonical text; the editor writes it so, anything else refuses the save.
+                path: opt_str(o, "path")?
+                    .map(|raw| {
+                        canonical_motion_path(raw)
+                            .filter(|c| c == raw)
+                            .ok_or_else(|| invalid("애니메이션 이동 경로가 올바르지 않거나 허용 범위를 벗어났습니다."))
+                    })
+                    .transpose()?,
+                trigger: opt_str(o, "trigger")?
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
             })
         })
         .collect()
@@ -554,13 +663,82 @@ fn push_f64(out: &mut String, v: f64) {
     let _ = write!(out, "{}", if r == 0.0 { 0.0 } else { r });
 }
 
+fn write_text_fx(out: &mut String, t: &TextEffects, push_str: fn(&mut String, &str)) {
+    out.push_str(",\"wordArt\":{");
+    let mut first = true;
+    let mut sep = |out: &mut String| {
+        out.push_str(if first { "" } else { "," });
+        first = false;
+    };
+    if let Some(w) = &t.warp {
+        sep(out);
+        out.push_str("\"warp\":{\"preset\":");
+        push_str(out, &w.preset);
+        out.push_str(",\"adj\":{");
+        for (i, (name, v)) in w.adj.iter().enumerate() {
+            let _ = write!(out, "{}\"{name}\":{v}", if i > 0 { "," } else { "" });
+        }
+        out.push_str("}}");
+    }
+    if let Some(o) = &t.outline {
+        sep(out);
+        let _ = write!(out, "\"outline\":{{\"color\":\"{}\",\"widthPt\":", o.color);
+        push_f64(out, o.width_pt);
+        out.push('}');
+    }
+    if let Some(s) = &t.shadow {
+        sep(out);
+        let _ = write!(
+            out,
+            "\"shadow\":{{\"color\":\"{}\",\"alphaPct\":{},\"blurPt\":",
+            s.color, s.alpha_pct
+        );
+        push_f64(out, s.blur_pt);
+        out.push_str(",\"distPt\":");
+        push_f64(out, s.dist_pt);
+        out.push_str(",\"angleDeg\":");
+        push_f64(out, s.angle_deg);
+        out.push('}');
+    }
+    if let Some(r) = &t.reflection {
+        sep(out);
+        let _ = write!(
+            out,
+            "\"reflection\":{{\"alphaPct\":{},\"sizePct\":{},\"distPt\":",
+            r.alpha_pct, r.size_pct
+        );
+        push_f64(out, r.dist_pt);
+        out.push('}');
+    }
+    if let Some(g) = &t.glow {
+        sep(out);
+        let _ = write!(out, "\"glow\":{{\"color\":\"{}\",\"radiusPt\":", g.color);
+        push_f64(out, g.radius_pt);
+        let _ = write!(out, ",\"alphaPct\":{}}}", g.alpha_pct);
+    }
+    out.push('}');
+}
+
 /// Fields appended to an element object: nothing for an element without effects.
 pub(crate) fn write_element_fx(
     out: &mut String,
     fx: Option<&ElementFx>,
+    table: &ImageTable,
     push_str: fn(&mut String, &str),
 ) {
     let Some(fx) = fx else { return };
+    if let Some(m) = &fx.math {
+        out.push_str(",\"math\":{\"omml\":");
+        push_str(out, &m.omml);
+        if let Some(img) = &m.fallback {
+            out.push_str(",\"imageRef\":");
+            push_str(out, &table.id_of(img));
+        }
+        out.push('}');
+    }
+    if let Some(t) = fx.text_fx.as_ref().filter(|t| !t.is_empty()) {
+        write_text_fx(out, t, push_str);
+    }
     if fx.rotation_deg != 0.0 {
         out.push_str(",\"rot\":");
         push_f64(out, fx.rotation_deg);
@@ -742,7 +920,7 @@ pub(crate) fn write_slide_ext(
             push_str(out, &a.target);
             let _ = write!(
                 out,
-                ",\"class\":\"{}\",\"effect\":\"{}\",\"start\":\"{}\",\"durationMs\":{},\"delayMs\":{},\"direction\":\"{}\"}}",
+                ",\"class\":\"{}\",\"effect\":\"{}\",\"start\":\"{}\",\"durationMs\":{},\"delayMs\":{},\"direction\":\"{}\"",
                 a.class.as_str(),
                 a.effect.as_str(),
                 a.start.as_str(),
@@ -750,6 +928,15 @@ pub(crate) fn write_slide_ext(
                 a.delay_ms,
                 a.direction.as_str()
             );
+            // The canonical path holds only digits, signs, dots, spaces and command letters: no escaping.
+            if let Some(path) = &a.path {
+                let _ = write!(out, ",\"path\":\"{path}\"");
+            }
+            if let Some(trigger) = &a.trigger {
+                out.push_str(",\"trigger\":");
+                push_str(out, trigger);
+            }
+            out.push('}');
         }
         out.push(']');
     }

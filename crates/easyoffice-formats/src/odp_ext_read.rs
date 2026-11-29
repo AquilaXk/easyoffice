@@ -488,6 +488,8 @@ pub(crate) fn parse_timeline(
                             direction,
                             duration_ms: 0,
                             delay_ms: delay,
+                            path: None,
+                            trigger_spid: None,
                         };
                         cur = Some((depth, raw));
                     }

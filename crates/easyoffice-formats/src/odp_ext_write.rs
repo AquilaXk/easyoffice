@@ -339,7 +339,8 @@ fn behaviors(out: &mut String, t: &str, a: &SlideAnim) {
         );
     };
     match a.effect {
-        AnimEffect::Appear => {}
+        // Never reaches here: `push_timeline` leaves the motion paths out.
+        AnimEffect::Appear | AnimEffect::MotionPath => {}
         AnimEffect::Fade => filter(out, "fade", "crossfade"),
         AnimEffect::Wipe => filter(out, "barWipe", wipe_subtype(a.direction)),
         AnimEffect::Fly => {
@@ -381,8 +382,10 @@ fn behaviors(out: &mut String, t: &str, a: &SlideAnim) {
 
 /// `anim:par` timeline of a page; `ids` maps element and group ids to the ODF ids their frames carry.
 pub(crate) fn push_timeline(out: &mut String, anims: &[SlideAnim], ids: &HashMap<String, String>) {
+    // The motion paths and the triggers of PD-407 are written to PPTX only: this timeline has no counterpart for either.
     let steps: Vec<(&SlideAnim, &String)> = anims
         .iter()
+        .filter(|a| a.trigger.is_none() && a.effect != AnimEffect::MotionPath)
         .filter_map(|a| ids.get(&a.target).map(|i| (a, i)))
         .collect();
     if steps.is_empty() {
@@ -422,6 +425,7 @@ pub(crate) fn push_timeline(out: &mut String, anims: &[SlideAnim], ids: &HashMap
                     AnimClass::Entrance => "entrance",
                     AnimClass::Emphasis => "emphasis",
                     AnimClass::Exit => "exit",
+                    AnimClass::Path => continue,
                 };
                 let sub = if matches!(a.effect, AnimEffect::Fly | AnimEffect::Wipe) {
                     format!(

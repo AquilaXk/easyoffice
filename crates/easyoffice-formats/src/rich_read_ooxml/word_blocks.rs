@@ -115,7 +115,7 @@ fn omml_name(name: &str) -> bool {
 
 /// The checked OMML and the linear text of the `m:oMath` or `m:oMathPara` that `events` hold, or `None` when the equation is
 /// past a bound (size, depth, element count).
-pub(super) fn read_math(events: &[XmlEvent<'_>]) -> Option<(String, String)> {
+pub(crate) fn read_math(events: &[XmlEvent<'_>]) -> Option<(String, String)> {
     let (mut omml, mut text) = (String::new(), String::new());
     // The open elements that were kept, so every end tag written closes the start tag written for it; `roots` counts the
     // top-level elements (one `m:oMath` or `m:oMathPara`, nothing else).

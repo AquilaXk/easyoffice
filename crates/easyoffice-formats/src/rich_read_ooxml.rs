@@ -52,7 +52,7 @@ use frame::*;
 use notes::{read_docx_comments, read_docx_notes};
 use styles::*;
 use table::{grid_span, DocxTableState, VMerge};
-pub(crate) use word_blocks::checked_omml;
+pub(crate) use word_blocks::{checked_omml, read_math};
 
 /// A `w:headerReference` or `w:footerReference` of a section.
 pub(super) struct FrameRef {

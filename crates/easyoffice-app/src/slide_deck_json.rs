@@ -361,11 +361,18 @@ pub(crate) fn parse_slide_deck(
                     }
                     SlideElement::Chart { .. } => {}
                     _ => {
-                        let mut fx = parse_element_fx(as_object(e_item, "elements")?, el.id())?;
-                        // Only a picture is cropped.
-                        if !matches!(el, SlideElement::Image { .. }) {
-                            if let Some(f) = fx.as_mut() {
+                        let mut fx =
+                            parse_element_fx(as_object(e_item, "elements")?, el.id(), &images)?;
+                        if let Some(f) = fx.as_mut() {
+                            // Only a picture is cropped, only a text box holds an equation and only text has WordArt.
+                            if !matches!(el, SlideElement::Image { .. }) {
                                 (f.crop, f.src_pad) = (None, None);
+                            }
+                            if !matches!(el, SlideElement::TextBox { .. }) {
+                                f.math = None;
+                            }
+                            if matches!(el, SlideElement::Image { .. }) {
+                                f.text_fx = None;
                             }
                         }
                         let fx = attach_media(as_object(e_item, "elements")?, &el, fx, &media)?;
@@ -613,7 +620,7 @@ fn write_element_json(
             let _ = write!(out, "],\"legend\":\"{}\"", legend.as_str());
         }
     }
-    write_element_fx(out, fx, push_str);
+    write_element_fx(out, fx, table, push_str);
     out.push('}');
 }
 

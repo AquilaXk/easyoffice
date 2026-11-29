@@ -15,10 +15,13 @@ use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{pt_to_emu, SlideTextAlign};
 use crate::rich_slide_ext::{
     hex6, AnimClass, AnimDir, AnimEffect, AnimStart, ElementFx, SlideAnim, SlideBackground,
-    SlideBullet, SlideDash, SlideDate, SlideExt, SlideParaFmt,
+    SlideBullet, SlideDash, SlideDate, SlideExt, SlideParaFmt, SlideShadow,
 };
+
+mod text_fx;
 use crate::rich_slide_media::MediaKind;
 use crate::XmlSanitizer;
+pub(crate) use text_fx::{alternate_open, body_pr, math_run, run_effects, run_outline};
 
 /// Marker the reader uses to tell the generated date field from a typed date.
 pub(crate) const DATE_FIELD_TYPE: &str = "datetime1";
@@ -78,20 +81,27 @@ pub(crate) fn push_ln(
     out.push_str("</a:ln>");
 }
 
-/// `a:effectLst` holding the outer shadow, when the element has one.
-pub(crate) fn push_effects(out: &mut String, fx: Option<&ElementFx>) {
-    let Some(s) = fx.and_then(|f| f.shadow.as_ref()) else {
-        return;
-    };
+/// `a:outerShdw` of a shadow.
+pub(crate) fn push_outer_shadow(out: &mut String, s: &SlideShadow) {
     let _ = write!(
         out,
-        "<a:effectLst><a:outerShdw blurRad=\"{}\" dist=\"{}\" dir=\"{}\" algn=\"tl\" rotWithShape=\"0\"><a:srgbClr val=\"{}\"><a:alpha val=\"{}\"/></a:srgbClr></a:outerShdw></a:effectLst>",
+        "<a:outerShdw blurRad=\"{}\" dist=\"{}\" dir=\"{}\" algn=\"tl\" rotWithShape=\"0\"><a:srgbClr val=\"{}\"><a:alpha val=\"{}\"/></a:srgbClr></a:outerShdw>",
         pt_to_emu(s.blur_pt),
         pt_to_emu(s.dist_pt),
         (s.angle_deg * ANGLE_UNIT).round() as i64,
         hex6(&s.color),
         u32::from(s.alpha_pct) * 1_000
     );
+}
+
+/// `a:effectLst` holding the outer shadow, when the element has one.
+pub(crate) fn push_effects(out: &mut String, fx: Option<&ElementFx>) {
+    let Some(s) = fx.and_then(|f| f.shadow.as_ref()) else {
+        return;
+    };
+    out.push_str("<a:effectLst>");
+    push_outer_shadow(out, s);
+    out.push_str("</a:effectLst>");
 }
 
 fn push_spacing(out: &mut String, tag: &str, pts: Option<f64>) {
@@ -352,6 +362,8 @@ pub(crate) fn preset_of(a: &SlideAnim) -> (u8, u8) {
         AnimEffect::Zoom => (53, 16),
         AnimEffect::Spin => (8, 0),
         AnimEffect::GrowShrink => (6, 0),
+        // The preset id 0 is the custom path, whose path travels in `p:animMotion`.
+        AnimEffect::MotionPath => (0, 0),
     }
 }
 
@@ -399,6 +411,15 @@ fn behaviors(out: &mut String, ids: &mut Ids, a: &SlideAnim, spid: usize) {
                 ids.next()
             );
         }
+        AnimEffect::MotionPath => {
+            // The path is the canonical text (digits, spaces and the command letters), so it needs no escaping.
+            let _ = write!(
+                out,
+                "<p:animMotion origin=\"layout\" path=\"{}\" pathEditMode=\"relative\" rAng=\"0\"><p:cBhvr><p:cTn id=\"{}\" dur=\"{dur}\" fill=\"hold\"/><p:tgtEl><p:spTgt spid=\"{spid}\"/></p:tgtEl><p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion>",
+                a.path.as_deref().unwrap_or("M 0 0 E"),
+                ids.next()
+            );
+        }
     }
     if a.class == AnimClass::Exit {
         set_visibility(out, ids, spid, false, tail_delay);
@@ -411,6 +432,7 @@ fn effect_par(out: &mut String, ids: &mut Ids, a: &SlideAnim, spid: usize, text_
         AnimClass::Entrance => "entr",
         AnimClass::Emphasis => "emph",
         AnimClass::Exit => "exit",
+        AnimClass::Path => "path",
     };
     let node = match a.start {
         AnimStart::OnClick => "clickEffect",
@@ -449,6 +471,58 @@ fn click_groups<'a>(steps: &[Step<'a>]) -> Vec<Vec<Vec<Step<'a>>>> {
     clicks
 }
 
+/// The groups of one click: each group starts when the one before it ends, its effects start together.
+fn click_body(
+    out: &mut String,
+    n: &mut Ids,
+    click: &[Vec<Step<'_>>],
+    text_shapes: &HashSet<usize>,
+) {
+    let mut start_ms = 0u32;
+    for group in click {
+        let _ = write!(out, "<p:par><p:cTn id=\"{}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"{start_ms}\"/></p:stCondLst><p:childTnLst>", n.next());
+        for &(a, spid) in group {
+            effect_par(out, n, a, spid, text_shapes.contains(&spid));
+        }
+        out.push_str("</p:childTnLst></p:cTn></p:par>");
+        let longest = group
+            .iter()
+            .map(|(a, _)| a.delay_ms.saturating_add(a.duration_ms))
+            .max()
+            .unwrap_or(0);
+        start_ms = start_ms.saturating_add(longest);
+    }
+}
+
+/// The sequence of a trigger (`interactiveSeq`): a click on the shape `trigger` plays its effects, once per click.
+fn trigger_seq(
+    out: &mut String,
+    n: &mut Ids,
+    trigger: usize,
+    steps: &[Step<'_>],
+    text_shapes: &HashSet<usize>,
+) {
+    let target = format!("<p:tgtEl><p:spTgt spid=\"{trigger}\"/></p:tgtEl>");
+    let _ = write!(
+        out,
+        "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"{}\" restart=\"whenNotActive\" fill=\"hold\" evtFilter=\"cancelBubble\" nodeType=\"interactiveSeq\"><p:stCondLst><p:cond evt=\"onClick\" delay=\"0\">{target}</p:cond></p:stCondLst><p:endSync evt=\"end\" delay=\"0\"><p:rtn val=\"all\"/></p:endSync><p:childTnLst>",
+        n.next()
+    );
+    for click in click_groups(steps) {
+        let _ = write!(
+            out,
+            "<p:par><p:cTn id=\"{}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>",
+            n.next()
+        );
+        click_body(out, n, &click, text_shapes);
+        out.push_str("</p:childTnLst></p:cTn></p:par>");
+    }
+    let _ = write!(
+        out,
+        "</p:childTnLst></p:cTn><p:nextCondLst><p:cond evt=\"onClick\" delay=\"0\">{target}</p:cond></p:nextCondLst></p:seq>"
+    );
+}
+
 /// `p:timing` of a slide. `ids` maps element and group ids to shape ids; `text_shapes` holds the shape
 /// ids that go into `p:bldLst` (shapes and text boxes).
 pub(crate) fn push_timing(
@@ -458,11 +532,24 @@ pub(crate) fn push_timing(
     text_shapes: &HashSet<usize>,
     clips: &[(usize, MediaKind)],
 ) {
-    let steps: Vec<Step<'_>> = anims
-        .iter()
-        .filter_map(|a| ids.get(&a.target).map(|&s| (a, s)))
-        .collect();
-    if steps.is_empty() && clips.is_empty() {
+    // The effects of the slide's own click sequence, and those a click on a shape starts, grouped by that shape (PD-407). An
+    // effect whose trigger or target did not become a shape is not written.
+    let mut steps: Vec<Step<'_>> = Vec::new();
+    let mut triggered: Vec<(usize, Vec<Step<'_>>)> = Vec::new();
+    for a in anims {
+        let Some(&spid) = ids.get(&a.target) else {
+            continue;
+        };
+        match a.trigger.as_ref().map(|t| ids.get(t)) {
+            None => steps.push((a, spid)),
+            Some(Some(&trig)) => match triggered.iter_mut().find(|(t, _)| *t == trig) {
+                Some((_, list)) => list.push((a, spid)),
+                None => triggered.push((trig, vec![(a, spid)])),
+            },
+            Some(None) => {}
+        }
+    }
+    if steps.is_empty() && triggered.is_empty() && clips.is_empty() {
         return;
     }
     let mut n = Ids(2);
@@ -478,29 +565,20 @@ pub(crate) fn push_timing(
             out.push_str("<p:cond evt=\"onBegin\" delay=\"0\"><p:tn val=\"2\"/></p:cond>");
         }
         out.push_str("</p:stCondLst><p:childTnLst>");
-        let mut start_ms = 0u32;
-        for group in click {
-            let _ = write!(out, "<p:par><p:cTn id=\"{}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"{start_ms}\"/></p:stCondLst><p:childTnLst>", n.next());
-            for &(a, spid) in group {
-                effect_par(out, &mut n, a, spid, text_shapes.contains(&spid));
-            }
-            out.push_str("</p:childTnLst></p:cTn></p:par>");
-            let longest = group
-                .iter()
-                .map(|(a, _)| a.delay_ms.saturating_add(a.duration_ms))
-                .max()
-                .unwrap_or(0);
-            start_ms = start_ms.saturating_add(longest);
-        }
+        click_body(out, &mut n, click, text_shapes);
         out.push_str("</p:childTnLst></p:cTn></p:par>");
     }
     out.push_str("</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt=\"onPrev\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>");
+    for (trigger, list) in &triggered {
+        trigger_seq(out, &mut n, *trigger, list, text_shapes);
+    }
     for &(spid, kind) in clips {
         timing_node(out, n.next() as usize, spid, kind);
     }
     out.push_str("</p:childTnLst></p:cTn></p:par></p:tnLst>");
     let mut bld: Vec<usize> = steps
         .iter()
+        .chain(triggered.iter().flat_map(|(_, list)| list))
         .map(|s| s.1)
         .filter(|s| text_shapes.contains(s))
         .collect();
