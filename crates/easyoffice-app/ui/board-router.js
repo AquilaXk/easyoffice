@@ -315,10 +315,14 @@
       if (ug >= bestCost) break;
 
       if (cell === goalCell) {
-        if (uDir === toPt.dir && cell !== startCell) continue;
-        const finishCost = ug + (uDir === goalEntryDir ? 0 : bendCost);
-        if (finishCost < bestCost) { bestCost = finishCost; bestState = u; }
-        continue;
+        if (uDir === toPt.dir) {
+          // If startCell === goalCell with an aligned outward port, fall through once to expand a U-turn detour.
+          if (ug > 0) continue;
+        } else {
+          const finishCost = ug + (uDir === goalEntryDir ? 0 : bendCost);
+          if (finishCost < bestCost) { bestCost = finishCost; bestState = u; }
+          continue;
+        }
       }
 
       const oppDir = uDir ^ 2;

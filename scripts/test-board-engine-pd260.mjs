@@ -416,3 +416,26 @@ test("PD-260: 줌/전체 맞춤·인쇄 페이지(buildPrintPage)·벡터 PDF �
   // Cleanup host state check
   assert.ok(host.__EASYOFFICE_BOARD_ROUTER__);
 });
+
+test("PD-260: 동일 셀·동일 포트(startCell === goalCell, fromPort === toPort) 직각 경로 180도 역전 방지", async () => {
+  const { router } = await openBoardHarness();
+
+  const selfNode = { id: "self1", kind: "shape", x: 100, y: 100, w: 120, h: 60 };
+  const twinNode = { id: "twin2", kind: "shape", x: 100, y: 100, w: 120, h: 60 };
+  for (const route of [
+    router.routeOrthogonal(selfNode, selfNode, { fromPort: "right", toPort: "right", obstacles: [selfNode] }),
+    router.routeOrthogonal(selfNode, twinNode, { fromPort: "right", toPort: "right", obstacles: [selfNode, twinNode] }),
+  ]) {
+    assert.ok(route.points.length >= 2, "route must return valid orthogonal polyline");
+    for (let i = 0; i < route.points.length - 1; i += 1) {
+      const dx = route.points[i + 1].x - route.points[i].x;
+      const dy = route.points[i + 1].y - route.points[i].y;
+      assert.ok(dx === 0 || dy === 0, `segment ${i} must stay axis-aligned (${dx}, ${dy})`);
+      if (i > 0) {
+        const pdx = route.points[i].x - route.points[i - 1].x;
+        const pdy = route.points[i].y - route.points[i - 1].y;
+        assert.ok(dx * pdx + dy * pdy >= 0, `segment ${i} must not reverse 180 degrees`);
+      }
+    }
+  }
+});
