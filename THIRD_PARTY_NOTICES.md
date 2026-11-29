@@ -194,38 +194,6 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE
 ```
 
-## formualizer (ported functions, MIT OR Apache-2.0, used under MIT)
-
-Source: https://github.com/PSU3D0/formualizer (commit `214bf226e4a4ee4927d96f3e9cb42ef742fa61e7`). Nothing is vendored or linked; the incremental recalculation graph of `easyoffice-sheet` (`crates/easyoffice-sheet/src/recalc/`, PD-164) is a port of these functions, rewritten without the reference's Arrow or workbook dependencies and with different data layouts (each file starts with a header naming the source path and the changes):
-
-- `crates/formualizer-eval/src/engine/idset.rs` (`DenseIdSet`) -> `recalc/id_set.rs`.
-- `crates/formualizer-eval/src/engine/interval_tree.rs` (`IntervalTree`) -> `recalc/interval.rs`.
-- `crates/formualizer-eval/src/engine/graph/range_deps.rs` (range registration and candidate lookup) and `graph/mod.rs` (`mark_dirty_many`, the dirty closure) -> `recalc/graph.rs`.
-
-```
-MIT License
-
-Copyright (c) 2025-2026 Frank Colson and Formualizer contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## univer-office-copilot (Apache-2.0)
 
 The per-turn change list of the copilot panel (`web/src/features/copilot/turn-changes.tsx`, commit `3dfa757d8643b6f3d2072daf5c4357d2c6a3f451`: the item list with a place label and a kind tag, the before and after sides of each item, the "show more" limit and the locate button, lines 84-141 and 309-318) was ported into `crates/easyoffice-app/ui/copilot-preview.js` as plain DOM and `copilot.css` (`PD-268`); the original compares two saved file versions, this one reads the places a model's operations will change.
@@ -11333,36 +11301,6 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
-
-### pulldown-cmark (MIT)
-
-Source: https://github.com/pulldown-cmark/pulldown-cmark.
-`crates/easyoffice-formats/src/rich_read_text.rs` adapts CommonMark/GFM block and inline scanning rules (thematic breaks, Setext headings, task lists, pipe tables, blockquotes) in safe Rust.
-
-```
-The MIT License (MIT)
-
-Copyright 2015 Google Inc. All rights reserved.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
 
 ### PDF standard font metrics (Helvetica widths)
 
