@@ -173,7 +173,7 @@ fn an_extension_other_readers_consume_is_not_kept_as_text() {
 fn an_extension_that_cannot_travel_alone_is_dropped() {
     // A relationship id, a prefix declared on the worksheet, a comment, a processing instruction and a size over the limit.
     let cases = [
-        "<ext uri=\"{DEADBEEF-0000-4000-8000-000000000002}\" xmlns:x14=\"urn:x\" xmlns:r=\"urn:r\"><x14:slicer r:id=\"rId7\"/></ext>".to_string(),
+        format!("<ext uri=\"{{DEADBEEF-0000-4000-8000-000000000002}}\" xmlns:x14=\"urn:x\" xmlns:r=\"{REL}\"><x14:slicer r:id=\"rId7\"/></ext>"),
         "<ext uri=\"{DEADBEEF-0000-4000-8000-000000000003}\"><x14ac:thing/></ext>".to_string(),
         "<ext uri=\"{DEADBEEF-0000-4000-8000-000000000004}\" xmlns:a=\"urn:a\"><a:t x:y=\"1\"/></ext>".to_string(),
         "<ext uri=\"{DEADBEEF-0000-4000-8000-000000000005}\" xmlns:a=\"urn:a\"><a:t><!-- c --></a:t></ext>".to_string(),
@@ -183,6 +183,160 @@ fn an_extension_that_cannot_travel_alone_is_dropped() {
         let kept = read(&sheet(&format!("<extLst>{case}</extLst>"))).kept_ext;
         assert!(kept.is_empty(), "{case}");
     }
+}
+
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+/// The inputs of the review: each is text a reader or a save request could hand `keepable`, and each must be refused.
+#[test]
+fn a_kept_extension_is_checked_as_strictly_as_a_view_part() {
+    let uri = "{DEADBEEF-0000-4000-8000-0000000000B0}";
+    let cases = [
+        // An end name that is not the start name, an end tag with no start, a loose `&`, an unknown or empty-number reference.
+        format!("<ext uri=\"{uri}\" xmlns:a=\"urn:a\"><a:x></a:y></ext>"),
+        format!("<ext uri=\"{uri}\"><a></b></ext>"),
+        format!("<ext uri=\"{uri}\"></a></ext>"),
+        format!("<ext uri=\"{uri}\">a & b</ext>"),
+        format!("<ext uri=\"{uri}\">&foo;</ext>"),
+        format!("<ext uri=\"{uri}\">&#0;</ext>"),
+        format!("<ext uri=\"{uri}\">&#1;</ext>"),
+        format!("<ext uri=\"{uri}\">&#xFFFE;</ext>"),
+        format!("<ext uri=\"{uri}\" note=\"&foo;\"/>"),
+        format!("<ext uri=\"{uri}\" note=\"&#1;\"/>"),
+        // A control character in the text or in a value.
+        format!("<ext uri=\"{uri}\">a\u{1}b</ext>"),
+        format!("<ext uri=\"{uri}\" note=\"a\u{b}b\"/>"),
+        // A prefix that only a string inside a value seems to declare; one declared on a sibling or a child, not above.
+        format!("<ext uri=\"{uri}\" note=\"xmlns:a='urn:a'\"><a:x/></ext>"),
+        format!("<ext uri=\"{uri}\" xmlns:p=\"urn:p\"><b xmlns:q=\"urn:q\"/><q:c/></ext>"),
+        format!("<ext uri=\"{uri}\"><b xmlns:q=\"urn:q\"/><q:c/></ext>"),
+        format!("<ext uri=\"{uri}\"><b q:attr=\"1\"/></ext>"),
+        // A relationship attribute under the usual prefix and under another, in single or double quotes, with any value.
+        format!("<ext uri=\"{uri}\" xmlns:r=\"{REL}\"><b r:id='rId1'/></ext>"),
+        format!("<ext uri=\"{uri}\" xmlns:r=\"{REL}\"><b r:id=\"rel1\"/></ext>"),
+        format!("<ext uri=\"{uri}\" xmlns:rel=\"{REL}\"><b rel:embed=\"x\"/></ext>"),
+        format!("<ext uri=\"{uri}\"><b xmlns:r=\"{REL}\" r:link=\"x\"/></ext>"),
+        // A comment, CDATA, a processing instruction, a DOCTYPE, an XML declaration.
+        format!("<ext uri=\"{uri}\"><!-- c --></ext>"),
+        format!("<ext uri=\"{uri}\"><![CDATA[x]]></ext>"),
+        format!("<ext uri=\"{uri}\"><?pi x?></ext>"),
+        format!("<?xml version=\"1.0\"?><ext uri=\"{uri}\"/>"),
+        // Not one `ext` element: another root, two roots, text around it, no `uri`, an empty `uri`.
+        "<other uri=\"{X}\"/>".to_string(),
+        format!("<ext uri=\"{uri}\"/><ext uri=\"{uri}\"/>"),
+        format!("x<ext uri=\"{uri}\"/>"),
+        "<ext/>".to_string(),
+        "<ext uri=\"\"/>".to_string(),
+    ];
+    for case in &cases {
+        assert!(!keepable(case), "{case:?}");
+        let model = SheetSparklines {
+            kept_ext: vec![case.clone()],
+            ..SheetSparklines::default()
+        };
+        assert!(!model.within_bounds(1_048_576, 16_384), "{case:?}");
+    }
+    // What the same checks let through.
+    for good in [
+        format!("<ext uri=\"{uri}\"/>"),
+        format!("<ext uri=\"{uri}\" xmlns:a=\"urn:a\" a:v=\"&amp;&#65;&#x42;\"><a:t>x &lt; y</a:t><a:u xmlns:a=\"urn:b\"/></ext>\n"),
+        format!("<ext uri='{uri}' xml:lang=\"ko\">한 글</ext>"),
+    ] {
+        assert!(keepable(&good), "{good:?}");
+    }
+}
+
+#[test]
+fn an_extension_with_the_uri_of_a_handled_one_is_not_kept() {
+    for handled in HANDLED_EXT_URIS {
+        let xml = format!("<ext uri=\"{handled}\" xmlns:a=\"urn:a\"><a:t/></ext>");
+        assert!(!keepable(&xml), "{handled}");
+        assert!(!keepable(&xml.to_lowercase()), "{handled} in lower case");
+    }
+}
+
+#[test]
+fn a_group_of_a_sheet_keeps_to_a_budget_of_cells() {
+    let item = |n: usize| one(&format!("Sheet1!A1:A{n}"), "D1");
+    let group = format!(
+        "<x14:sparklineGroup><x14:sparklines>{}</x14:sparklines></x14:sparklineGroup>",
+        (0..130).map(|_| item(16_384)).collect::<String>()
+    );
+    let read = read(&sheet(&group_ext(&group)));
+    assert_eq!(
+        read.groups[0].sparklines.len(),
+        (MAX_GROUP_DATA_CELLS / 16_384) as usize,
+        "122 of 130 fit the 2,000,000 cells"
+    );
+    assert_eq!(read.rejected, 8);
+    let over = SheetSparklines {
+        groups: vec![SparklineGroup {
+            sparklines: vec![
+                Sparkline {
+                    data: "Sheet1!A1:A16384".into(),
+                    row: 0,
+                    col: 3
+                };
+                123
+            ],
+            ..SparklineGroup::default()
+        }],
+        ..SheetSparklines::default()
+    };
+    assert!(!over.within_bounds(1_048_576, 16_384));
+}
+
+#[test]
+fn a_sheet_name_is_quoted_by_the_one_policy_of_the_charts() {
+    // Names that read as a cell, a boolean or R1C1, or hold a space, need quotes: unquoted they are no sheet name.
+    for unquoted in [
+        "Q1!A1:B1",
+        "TRUE!A1",
+        "false!A1",
+        "R1C1!A1",
+        "1분기!A1",
+        "a b!A1",
+    ] {
+        assert!(valid_data_ref(unquoted).is_none(), "{unquoted}");
+    }
+    // A name a program wrote without quotes (letters of any script, digits not first, `_`, `.`) is read.
+    for plain in [
+        "Sheet1!A1:B1",
+        "시트1!A1:B1",
+        "Data_2!A1",
+        "a.b!A1",
+        "XFDA!A1",
+    ] {
+        assert!(valid_data_ref(plain).is_some(), "{plain}");
+    }
+    // Quotes come back by the policy: kept where the name needs them, taken off where it does not.
+    assert_eq!(
+        requoted_data_ref("'Q1'!$A$1:$B$1").unwrap(),
+        "'Q1'!$A$1:$B$1"
+    );
+    assert_eq!(requoted_data_ref("'TRUE'!A1").unwrap(), "'TRUE'!A1");
+    assert_eq!(requoted_data_ref("'R1C1'!A1").unwrap(), "'R1C1'!A1");
+    assert_eq!(
+        requoted_data_ref("' Q1 '!A1").unwrap(),
+        "' Q1 '!A1",
+        "edge spaces are part of the name"
+    );
+    assert_eq!(requoted_data_ref("'Sheet1'!A1").unwrap(), "Sheet1!A1");
+    assert_eq!(requoted_data_ref("'O''Neil'!A1").unwrap(), "'O''Neil'!A1");
+    assert_eq!(requoted_data_ref("시트1!A1:B1").unwrap(), "'시트1'!A1:B1");
+    assert_eq!(requoted_data_ref("B2:F2").unwrap(), "B2:F2");
+    // A file's references are re-quoted when they are read.
+    let xml = sheet(&group_ext(&format!(
+        "<x14:sparklineGroup><x14:sparklines>{}{}</x14:sparklines></x14:sparklineGroup>",
+        one("'Sheet1'!A1:C1", "D1"),
+        one("시트1!A2:C2", "D2")
+    )));
+    let items: Vec<String> = read(&xml).groups[0]
+        .sparklines
+        .iter()
+        .map(|s| s.data.clone())
+        .collect();
+    assert_eq!(items, ["Sheet1!A1:C1", "'시트1'!A2:C2"]);
 }
 
 #[test]

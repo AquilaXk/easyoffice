@@ -22,6 +22,9 @@ use quick_xml::reader::Reader;
 use quick_xml::XmlVersion;
 
 use crate::rich_slide_guides::{SlideGuide, MAX_VIEW_PROPS_BYTES};
+use crate::xml_stream::xml_part_guard::{
+    attrs_of as guard_attrs, decl_ok, general_ref_ok, has_forbidden_char, strict_reader, Scopes,
+};
 use crate::EasyOfficeError;
 
 const PML_NS: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
@@ -82,6 +85,7 @@ pub(crate) struct ViewScan {
 struct Scanner {
     out: ViewScan,
     stack: Vec<String>,
+    scopes: Scopes,
     root_seen: bool,
     done: bool,
     in_slide: bool,
@@ -95,15 +99,7 @@ fn local(qname: &str) -> &str {
 }
 
 fn attrs_of(e: &BytesStart<'_>) -> Result<Vec<(String, String)>, EasyOfficeError> {
-    e.attributes()
-        .map(|a| {
-            let a = a.map_err(|_| bad("속성"))?;
-            let value = a
-                .normalized_value(XmlVersion::Implicit1_0)
-                .map_err(|_| bad("속성 값"))?;
-            Ok((a.key.as_ref().to_string(), value.into_owned()))
-        })
-        .collect()
+    guard_attrs(e).ok_or_else(|| bad("속성"))
 }
 
 impl Scanner {
@@ -120,6 +116,9 @@ impl Scanner {
         }
         let name = e.name().as_ref().to_string();
         let attrs = attrs_of(e)?;
+        self.scopes
+            .enter(&name, &attrs)
+            .map_err(|_| bad("선언하지 않은 이름 공간 접두사"))?;
         if self.stack.is_empty() {
             if self.root_seen || local(&name) != "viewPr" {
                 return Err(bad("루트 요소가 viewPr가 아닙니다"));
@@ -233,6 +232,7 @@ impl Scanner {
             }
         }
         self.stack.pop();
+        self.scopes.leave();
     }
 }
 
@@ -243,11 +243,10 @@ pub(crate) fn scan(xml: &str) -> Result<ViewScan, EasyOfficeError> {
             "PPTX 보기 속성(viewProps)이 {MAX_VIEW_PROPS_BYTES}바이트를 넘습니다."
         )));
     }
-    let mut reader = Reader::from_str(xml);
-    let config = reader.config_mut();
-    config.check_end_names = true;
-    config.allow_unmatched_ends = false;
-    config.allow_dangling_amp = false;
+    if has_forbidden_char(xml) {
+        return Err(bad("XML 1.0에 없는 문자"));
+    }
+    let mut reader = strict_reader(xml);
     let mut sc = Scanner::default();
     loop {
         let before = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
@@ -268,16 +267,12 @@ pub(crate) fn scan(xml: &str) -> Result<ViewScan, EasyOfficeError> {
                 return Err(bad("루트 요소 뒤에 내용이 있습니다"))
             }
             Event::GeneralRef(r) => {
-                let known = ["amp", "lt", "gt", "quot", "apos"].contains(&&*r) || r.is_char_ref();
-                if outside || !known {
+                if outside || !general_ref_ok(&r) {
                     return Err(bad("알 수 없는 개체 참조"));
                 }
             }
             Event::Decl(d) => {
-                let utf8 = d
-                    .encoding()
-                    .is_none_or(|e| e.is_ok_and(|v| v.eq_ignore_ascii_case("utf-8")));
-                if before != 0 || !utf8 {
+                if !decl_ok(&d, before == 0) {
                     return Err(bad("XML 선언"));
                 }
             }

@@ -9,7 +9,6 @@
 //! The count of everything a reader accepts is limited (`sheet_sparkline.rs`); what breaks a limit or does not parse is counted
 //! in `rejected` and left out (Fail-Closed, the sheet itself still opens).
 
-use std::collections::HashSet;
 use std::fmt::Write;
 
 use crate::rtf_xml_helpers::{
@@ -18,13 +17,16 @@ use crate::rtf_xml_helpers::{
 };
 use crate::sheet_styling::sheet_rules::CellBox;
 use crate::sheet_styling::sheet_sparkline::{
-    valid_data_ref, AxisBound, EmptyCells, SheetSparklines, Sparkline, SparklineColors,
-    SparklineGroup, SparklineKind, MAX_KEPT_EXTENSIONS, MAX_KEPT_EXTENSION_BYTES,
-    MAX_SPARKLINES_PER_SHEET, MAX_SPARKLINE_GROUPS_PER_SHEET,
+    requoted_data_ref, valid_data_ref, AxisBound, EmptyCells, SheetSparklines, Sparkline,
+    SparklineColors, SparklineGroup, SparklineKind, MAX_GROUP_DATA_CELLS, MAX_KEPT_EXTENSIONS,
+    MAX_KEPT_EXTENSION_BYTES, MAX_SPARKLINES_PER_SHEET, MAX_SPARKLINE_GROUPS_PER_SHEET,
 };
 use crate::sheet_styling::xlsx_color::{ColorScheme, XlsxColor};
-use crate::xml_stream::{XmlEvent, XmlReader};
+use crate::xml_stream::xml_part_guard::{
+    attrs_of, general_ref_ok, has_forbidden_char, strict_reader, Scopes,
+};
 use crate::XmlSanitizer;
+use quick_xml::events::{BytesStart, Event};
 
 const SPARKLINE_EXT_URI: &str = "{05C60535-1F16-4fd2-B633-F4F36F0B64E0}";
 const X14_NS: &str = concat!(
@@ -157,8 +159,11 @@ fn parse_group(
             .into_iter()
             .next()
             .map(XmlSanitizer::unescape)
-            .filter(|f| valid_data_ref(f).is_some());
+            .and_then(|f| requoted_data_ref(&f));
     }
+    // The cells the data of the group's sparklines hold, over all of them: past the budget the rest is left out (the page reads them
+    // all when the group shares its axis).
+    let mut group_cells = 0u64;
     for (_, item) in
         extract_tags_or_self_closing_with_attrs_limit(list, "x14:sparkline", *budget + 1)
     {
@@ -171,9 +176,14 @@ fn parse_group(
             .next()
             .and_then(|s| CellBox::parse(s.trim()))
             .filter(|b| b.row0 == b.row1 && b.col0 == b.col1);
-        match (data, cell) {
-            (Some(data), Some(cell)) if *budget > 0 && valid_data_ref(&data).is_some() => {
+        let checked =
+            data.and_then(|d| Some((valid_data_ref(&d)?.1.area(), requoted_data_ref(&d)?)));
+        match (checked, cell) {
+            (Some((cells, data)), Some(cell))
+                if *budget > 0 && group_cells + cells <= MAX_GROUP_DATA_CELLS =>
+            {
                 *budget -= 1;
+                group_cells += cells;
                 group.sparklines.push(Sparkline {
                     data,
                     row: cell.row0,
@@ -186,71 +196,78 @@ fn parse_group(
     (!group.sparklines.is_empty()).then_some(group)
 }
 
-/// Whether `xml` is one well-formed element `<ext>` and nothing else.
-fn is_one_ext_element(xml: &str) -> bool {
-    let mut reader = XmlReader::unbounded(xml);
+/// Whether an `<ext>` can be written back as it is read (PD-406, the checks of `xml_part_guard.rs` that viewProps uses too): one
+/// well-formed `<ext>` element, small, with a `uri` that no other reader of the worksheet handles, no character outside XML 1.0, no
+/// reference but the five predefined and character references, no comment, CDATA, DOCTYPE or processing instruction, every prefix
+/// bound by an element on its way up (a declaration ends with its element), and no attribute of the relationships namespace under any
+/// prefix (it names a part of the package that this text cannot take along).
+pub(crate) fn keepable(xml: &str) -> bool {
+    if xml.len() > MAX_KEPT_ONE_BYTES || has_forbidden_char(xml) {
+        return false;
+    }
+    let mut reader = strict_reader(xml);
+    let mut scopes = Scopes::default();
     let mut depth = 0usize;
     let mut closed = false;
     loop {
-        match reader.next_event() {
-            Ok(Some(XmlEvent::Start { name, .. })) => {
-                if closed || (depth == 0 && name != "ext") {
+        let Ok(event) = reader.read_event() else {
+            return false;
+        };
+        match event {
+            Event::Start(e) => {
+                if closed || !start_ok(&e, depth, &mut scopes) {
                     return false;
                 }
                 depth += 1;
-                if reader.last_start_was_empty() {
-                    depth -= 1;
-                    closed = depth == 0;
-                }
             }
-            Ok(Some(XmlEvent::End(_))) => {
+            Event::Empty(e) => {
+                if closed || !start_ok(&e, depth, &mut scopes) {
+                    return false;
+                }
+                scopes.leave();
+                closed = depth == 0;
+            }
+            Event::End(_) => {
+                scopes.leave();
                 depth = depth.saturating_sub(1);
                 closed = depth == 0;
             }
-            Ok(Some(XmlEvent::Text(text))) => {
-                if depth == 0 && !text.trim().is_empty() {
+            Event::Text(t) => {
+                if depth == 0 && !t.trim_ascii().is_empty() {
                     return false;
                 }
             }
-            Ok(None) => return closed,
-            Err(_) => return false,
+            Event::GeneralRef(r) => {
+                if depth == 0 || !general_ref_ok(&r) {
+                    return false;
+                }
+            }
+            Event::Eof => return closed,
+            Event::CData(_)
+            | Event::Comment(_)
+            | Event::Decl(_)
+            | Event::DocType(_)
+            | Event::PI(_) => return false,
         }
     }
 }
 
-/// Whether an `<ext>` can be written back as it is read: one well-formed element that names no part of the package, every namespace
-/// prefix it uses is declared inside it, and it is small.
-pub(crate) fn keepable(xml: &str) -> bool {
-    if xml.len() > MAX_KEPT_ONE_BYTES
-        || xml.contains("\"rId")
-        || xml.contains("<!")
-        || xml.contains("<?")
-        || !is_one_ext_element(xml)
-    {
+/// Whether the start tag `e` (at `depth`) may open a kept extension: the root is `<ext uri="...">` with a `uri` that is not handled
+/// elsewhere, and the names and attributes pass the namespace scopes.
+fn start_ok(e: &BytesStart<'_>, depth: usize, scopes: &mut Scopes) -> bool {
+    let name = e.name().as_ref().to_string();
+    let Some(attrs) = attrs_of(e) else {
+        return false;
+    };
+    if scopes.enter(&name, &attrs).is_err() {
         return false;
     }
-    let mut declared: HashSet<&str> = HashSet::new();
-    let mut used: HashSet<&str> = HashSet::new();
-    for tag in xml.split('<').skip(1) {
-        let tag = tag.split('>').next().unwrap_or("");
-        let mut words = tag.trim_start_matches('/').split_whitespace();
-        if let Some(prefix) = words.next().and_then(|name| name.split_once(':')) {
-            used.insert(prefix.0);
-        }
-        for word in words {
-            let name = word.split('=').next().unwrap_or("");
-            match name.split_once(':') {
-                Some(("xmlns", prefix)) => {
-                    declared.insert(prefix);
-                }
-                Some((prefix, _)) => {
-                    used.insert(prefix);
-                }
-                None => {}
-            }
-        }
-    }
-    used.iter().all(|p| *p == "xml" || declared.contains(p))
+    depth > 0
+        || (name == "ext"
+            && attrs
+                .iter()
+                .find(|(k, _)| k == "uri")
+                .is_some_and(|(_, uri)| !uri.is_empty() && !is_handled(uri)))
 }
 
 /// The sparklines and the unknown extensions of `sheet_xml`.

@@ -11,6 +11,7 @@
   const MAX_GROUPS = 1024;
   const MAX_SPARKLINES = 100000;
   const MAX_DATA_CELLS = 16384;
+  const MAX_GROUP_DATA_CELLS = 2000000;
   const STRIDE = 32768;
   const COLOR_KEYS = Object.freeze(["series", "negative", "axis", "markers", "first", "last", "high", "low"]);
   const DEFAULT_COLORS = Object.freeze(["376092", "d00000", "000000", "d00000", "d00000", "d00000", "d00000", "d00000"]);
@@ -19,7 +20,8 @@
 
   const refs = () => host.__EASYOFFICE_SHEET_REFS__;
   const names = () => host.__EASYOFFICE_SHEET_NAMES__;
-  const quoteSheet = (name) => (/^[A-Za-z_][\w.]*$/.test(name) ? name : "'" + name.replaceAll("'", "''") + "'");
+  // The one quoting policy of the formulas and the charts (`sheet-utils.js`).
+  const quoteSheet = (name) => host.__EASYOFFICE_SHEET_UTILS__.quoteFormulaSheetName(name);
 
   // The reference text of a box on a sheet: `Sheet1!B2:F2`.
   function dataText(sheet, box) {
@@ -57,7 +59,9 @@
     else if (lc === 1 && lr === dr) for (let i = 0; i < dr; i += 1) items.push({ data: { ...data, r1: data.r1 + i, r2: data.r1 + i }, cell: at(place.r1 + i, place.c1) });
     else if (lr === 1 && lc === dc) for (let j = 0; j < dc; j += 1) items.push({ data: { ...data, c1: data.c1 + j, c2: data.c1 + j }, cell: at(place.r1, place.c1 + j) });
     else return { error: "shape" };
-    return items.some((item) => (item.data.r2 - item.data.r1 + 1) * (item.data.c2 - item.data.c1 + 1) > MAX_DATA_CELLS) ? { error: "limit" } : { items };
+    const cellsOf = (item) => (item.data.r2 - item.data.r1 + 1) * (item.data.c2 - item.data.c1 + 1);
+    // One sparkline reads at most 16,384 cells, and a group 2,000,000 over all of its sparklines (the same limits as the file's).
+    return items.some((item) => cellsOf(item) > MAX_DATA_CELLS) || items.reduce((n, item) => n + cellsOf(item), 0) > MAX_GROUP_DATA_CELLS ? { error: "limit" } : { items };
   }
 
   const itemOf = (entry) => [dataText(entry.data.sheet, entry.data), refs().refOf(entry.cell.row, entry.cell.col)];
@@ -188,7 +192,7 @@
 
   host.__EASYOFFICE_SHEET_SPARK_STORE__ = Object.freeze({
     retargeted, retargetLayouts,
-    MAX_GROUPS, MAX_SPARKLINES, MAX_DATA_CELLS, COLOR_KEYS, DEFAULT_COLORS, KINDS, FLAGS,
+    MAX_GROUPS, MAX_SPARKLINES, MAX_DATA_CELLS, MAX_GROUP_DATA_CELLS, COLOR_KEYS, DEFAULT_COLORS, KINDS, FLAGS,
     dataText, cellOf, boxOf, plan, makeGroup, count, indexOf, hit, selected, add, withGroup, clearCells, clearGroups, merge, split, setColor,
     readersOf, applyMoved,
   });

@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(read(&xml), (settings.guides, true));
     }
 
-    const FILE_VIEW: &str = "<?xml version=\"1.0\"?><p:viewPr xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:normalViewPr><p:restoredLeft sz=\"15620\"/></p:normalViewPr><p:slideViewPr><p:cSldViewPr snapToGrid=\"0\" showGuides=\"1\"><p:cViewPr varScale=\"1\"><p:scale><a:sx n=\"1\" d=\"1\"/></p:scale></p:cViewPr><p:guideLst><p:guide pos=\"10\"/></p:guideLst><p:extLst/></p:cSldViewPr></p:slideViewPr><p:notesViewPr><p:cSldViewPr><p:cViewPr/><p:guideLst><p:guide orient=\"horz\" pos=\"99\"/></p:guideLst></p:cSldViewPr></p:notesViewPr><p:gridSpacing cx=\"72008\" cy=\"72008\"/></p:viewPr>";
+    const FILE_VIEW: &str = "<?xml version=\"1.0\"?><p:viewPr xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><p:normalViewPr><p:restoredLeft sz=\"15620\"/></p:normalViewPr><p:slideViewPr><p:cSldViewPr snapToGrid=\"0\" showGuides=\"1\"><p:cViewPr varScale=\"1\"><p:scale><a:sx n=\"1\" d=\"1\"/></p:scale></p:cViewPr><p:guideLst><p:guide pos=\"10\"/></p:guideLst><p:extLst/></p:cSldViewPr></p:slideViewPr><p:notesViewPr><p:cSldViewPr><p:cViewPr/><p:guideLst><p:guide orient=\"horz\" pos=\"99\"/></p:guideLst></p:cSldViewPr></p:notesViewPr><p:gridSpacing cx=\"72008\" cy=\"72008\"/></p:viewPr>";
 
     #[test]
     fn only_the_guides_of_the_slide_view_are_read() {
@@ -307,6 +307,15 @@ mod tests {
             format!("<p:viewPr xmlns:p=\"{NS}\"><p:x xmlns:p=\"urn:other\"/></p:viewPr>"),
             format!("<viewPr xmlns=\"{NS}\"><x xmlns=\"urn:other\"/></viewPr>"),
             format!("<p:viewPr xmlns:p=\"{NS}\">&bogus;</p:viewPr>"),
+            // The checks the worksheet extensions share (`xml_part_guard.rs`): a prefix nothing binds, a declaration out of scope, a
+            // character reference to a character XML 1.0 lacks, a control character, a relationship attribute.
+            format!("<p:viewPr xmlns:p=\"{NS}\"><a:x/></p:viewPr>"),
+            format!("<p:viewPr xmlns:p=\"{NS}\"><p:b xmlns:a=\"urn:a\"/><a:c/></p:viewPr>"),
+            format!("<p:viewPr xmlns:p=\"{NS}\">&#0;</p:viewPr>"),
+            format!("<p:viewPr xmlns:p=\"{NS}\">&#1;</p:viewPr>"),
+            format!("<p:viewPr xmlns:p=\"{NS}\">a\u{1}b</p:viewPr>"),
+            format!("<p:viewPr xmlns:p=\"{NS}\">a & b</p:viewPr>"),
+            format!("<p:viewPr xmlns:p=\"{NS}\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId1\"/>"),
             format!("<p:viewPr xmlns:p=\"{NS}\" a=\"1\" a=\"2\"/>"),
             String::new(),
             big,

@@ -11,8 +11,8 @@ import { loadUiModule } from "./test-support/load-ui-module.mjs";
 
 const ui = (name) => fileURLToPath(new URL("../crates/easyoffice-app/ui/" + name, import.meta.url));
 const env = {};
-for (const file of ["sheet-refs.js", "sheet-names.js", "sheet-spark-svg.js", "sheet-spark-store.js"]) loadUiModule(ui(file), env);
-const { __EASYOFFICE_SHEET_SPARK_SVG__: svg, __EASYOFFICE_SHEET_SPARK_STORE__: store } = env;
+for (const file of ["sheet-utils.js", "sheet-refs.js", "sheet-names.js", "sheet-spark-svg.js", "sheet-spark-store.js", "sheet-spark-paint.js"]) loadUiModule(ui(file), env);
+const { __EASYOFFICE_SHEET_SPARK_SVG__: svg, __EASYOFFICE_SHEET_SPARK_STORE__: store, __EASYOFFICE_SHEET_SPARK__: painter } = env;
 
 const COLORS = { series: "112233", negative: "aa0000", axis: "000000", markers: "00aa00", first: "0000aa", last: "aa00aa", high: "ffaa00", low: "00aaff" };
 const spec = (extra) => ({ kind: "line", values: [1, 2, 3], width: 22, height: 12, weight: 0.75, empty: "zero", min: null, max: null, colors: COLORS, ...extra });
@@ -167,6 +167,43 @@ test("a renamed sheet and a copied sheet change what the data names, and the spa
   const moved = store.applyMoved(sp, [[0, 0, "S!B5:F5"]]);
   assert.equal(moved.groups[0].items[0][0], "S!B5:F5");
   assert.equal(store.applyMoved(sp, [[0, 0, null], [0, 1, null]]).groups.length, 0, "data a deletion took drops its sparkline, and the group");
+});
+
+test("a sheet name that reads as a cell, a boolean or R1C1, or has an edge space, is quoted in the data text", () => {
+  for (const name of ["Q1", "TRUE", "R1C1", " 앞뒤 ", "A1"]) assert.equal(store.dataText(name, box(name, 2, 2, 2, 6)), "'" + name + "'!B2:F2", name);
+  assert.equal(store.dataText("Sheet1", box("x", 2, 2, 2, 6)), "Sheet1!B2:F2");
+  assert.equal(store.dataText("O'Neil", box("x", 1, 1, 1, 1)), "'O''Neil'!A1");
+  const moved = store.retargeted(store.add(null, group("line", [[box("Q1", 2, 2, 2, 6), 2, 8]])), "Q1", "TRUE");
+  assert.equal(moved.groups[0].items[0][0], "'TRUE'!B2:F2");
+});
+
+test("a group of sparklines reads at most 2,000,000 cells, and a group past the budget does not share its axis by reading them all", () => {
+  assert.equal(store.plan(box("S", 1, 1, 122, 16384), box("S", 1, 20000, 122, 20000)).error, undefined);
+  assert.equal(store.plan(box("S", 1, 1, 123, 16384), box("S", 1, 20000, 123, 20000)).error, "limit", "123 rows of 16,384 cells");
+  // The painter: a group over the budget scales each sparkline to its own data and reads only that sparkline's cells.
+  let reads = 0;
+  const items = Array.from({ length: 200 }, (_, i) => [`S!A${i + 1}:A${i + 1}`, `C${i + 1}`]);
+  const sp = { groups: [{ kind: "column", weight: 0.75, empty: "zero", min: ["group"], max: ["group"], colors: [...store.DEFAULT_COLORS], items }], kept: [], rejected: 0 };
+  const td = (row) => ({ _row: row, _col: 3, dataset: {}, style: { setProperty() {} } });
+  const run = (model) => {
+    reads = 0;
+    painter.configure({
+      layoutApi: { sparklinesOf: () => model, rowHidden: () => false, colHidden: () => false },
+      read: () => (reads += 1, "1"),
+      sizeOf: () => ({ w: 40, h: 20 }),
+      getSheetName: () => "S",
+      forEachTd() {},
+    });
+    painter.paintTd(td(1), "S");
+    return reads;
+  };
+  assert.equal(run(sp), 201, "within the budget the group is read whole once for the bounds (200 cells), and the drawn sparkline once");
+  // 200 sparklines of 16,384 cells would be 3.3 million: only the sparkline that is drawn is read (16,384 cells).
+  const heavy = { groups: [{ ...sp.groups[0], items: items.map(([, cell]) => ["S!A1:A16384", cell]) }], kept: [], rejected: 0 };
+  assert.equal(run(heavy), 16384);
+  // The same group a second time is not scanned again until the grid says the data changed.
+  painter.paintTd(td(2), "S");
+  assert.equal(reads, 16384 + 16384);
 });
 
 // ---- the sheet window --------------------------------------------------------------------------------------------------

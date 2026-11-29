@@ -13,11 +13,16 @@
   const MAX_REFERENCES = 100;
   const MAX_SOURCE_CELLS = 1000000;
   const MAX_RESULT_CELLS = 50000;
-  // Result cells times the references that feed them: the length of the formulas the engine gets.
+  // The cells of all the ranges together: the plan reads their labels and asks about each cell it may feed.
+  const MAX_SOURCE_TOTAL = 4000000;
+  // The references that feed the result cells over all of them (a run of rows is one reference): the length of the formulas the engine
+  // gets. Result cells times the ranges is checked first, and the references the labels make are counted as they are made.
   const MAX_FEED = 500000;
 
   const fold = (text) => String(text ?? "").trim().toLowerCase();
-  const quoteSheet = (name) => (/^[A-Za-z_][\w.]*$/.test(name) ? name : "'" + name.replaceAll("'", "''") + "'");
+  // A sheet name in a reference: the one policy of the formulas and the charts (`sheet-utils.js`), which quotes `Q1`, `TRUE`, `R1C1`,
+  // a name with a space or an edge space and a name that is not ASCII.
+  const quoteSheet = (name) => host.__EASYOFFICE_SHEET_UTILS__.quoteFormulaSheetName(name);
 
   // The range a reference text names: `Sheet2!$A$1:$C$5`, `A1:C5` (on `home`) or a defined name, `{ sheet, r1, c1, r2, c2 }`
   // (1-based), or `{ error }`: `ref` (not a range of this workbook) or `limit` (whole rows or columns, or too many cells).
@@ -81,6 +86,7 @@
     const { useTop = false, useLeft = false } = options;
     if (!Array.isArray(sources) || sources.length === 0) return { error: "none" };
     if (sources.length > MAX_REFERENCES) return { error: "limit" };
+    if (sources.reduce((n, s) => n + (s.r2 - s.r1 + 1) * (s.c2 - s.c1 + 1), 0) > MAX_SOURCE_TOTAL) return { error: "limit" };
     const heightOf = (s) => s.r2 - s.r1 + 1;
     const widthOf = (s) => s.c2 - s.c1 + 1;
     const dataTop = (s) => s.r1 + (useTop ? 1 : 0);
@@ -107,24 +113,36 @@
     const cells = Array.from({ length: rows }, () => new Array(cols).fill(null));
     if (useTop) colAxis.order.forEach((text, k) => (cells[0][k + (useLeft ? 1 : 0)] = { label: text }));
     if (useLeft) rowAxis.order.forEach((text, k) => (cells[k + (useTop ? 1 : 0)][0] = { label: text }));
+    let fed = 0;
     for (let i = 0; i < dataRows; i += 1) {
       for (let j = 0; j < dataCols; j += 1) {
         const refs = [];
         sources.forEach((s, si) => {
           const rs = rowsFor(si, i);
           if (rs.length === 0) return;
-          for (const c of colsFor(si, j)) for (const r of rs) if (filled(s.sheet, r, c)) refs.push({ sheet: s.sheet, row: r, col: c });
+          for (const c of colsFor(si, j)) {
+            // Rows that follow each other in a column are one reference (`B2:B9`).
+            for (const r of rs.filter((row) => filled(s.sheet, row, c))) {
+              const last = refs[refs.length - 1];
+              if (last && last.sheet === s.sheet && last.col === c && last.endRow === r - 1) last.endRow = r;
+              else refs.push({ sheet: s.sheet, row: r, col: c, endRow: r });
+            }
+          }
         });
+        fed += refs.length;
+        if (fed > MAX_FEED) return { error: "limit" };
         cells[i + (useTop ? 1 : 0)][j + (useLeft ? 1 : 0)] = { refs };
       }
     }
     return { rows, cols, cells };
   }
 
-  // The `SUBTOTAL` formula of a list of cells, with `code` the function's code, or `""` for a list with nothing in it.
+  // The `SUBTOTAL` formula of a list of references (`{ sheet, row, col, endRow }`: a cell, or a run of rows in a column), with `code` the
+  // function's code, or `""` for a list with nothing in it.
   function formulaFor(code, refs, colName) {
     if (refs.length === 0) return "";
-    return "=SUBTOTAL(" + code + "," + refs.map((r) => quoteSheet(r.sheet) + "!" + colName(r.col) + r.row).join(",") + ")";
+    const text = (r) => quoteSheet(r.sheet) + "!" + colName(r.col) + r.row + (r.endRow > r.row ? ":" + colName(r.col) + r.endRow : "");
+    return "=SUBTOTAL(" + code + "," + refs.map(text).join(",") + ")";
   }
 
   // Whether the result at `at` (`{ row, col }`, 1-based top left) and `rows` x `cols` cells meets a source on `sheet`.

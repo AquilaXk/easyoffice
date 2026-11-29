@@ -461,5 +461,9 @@ impl<'a> Iterator for XmlReader<'a> {
     }
 }
 
+// The strict checks the whole-part scanners share (viewProps, worksheet extensions); lib.rs is at its line ceiling.
+#[path = "xml_part_guard.rs"]
+pub(crate) mod xml_part_guard;
+
 #[cfg(test)]
 mod tests;

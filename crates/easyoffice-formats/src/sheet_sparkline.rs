@@ -11,6 +11,7 @@
 //! A reader of untrusted files stops at the limits here: groups and sparklines per sheet, characters of a reference and cells of
 //! the data a sparkline reads. What breaks a limit or does not parse is left out and counted (`rejected`); the sheet is not refused.
 
+use crate::sheet_styling::sheet_chart::sheet_name_needs_quotes;
 use crate::sheet_styling::sheet_rules::CellBox;
 
 /// Groups of one sheet. A group is one set of options for many sparklines (the program makes one group per 삽입 command).
@@ -19,6 +20,8 @@ pub const MAX_SPARKLINE_GROUPS_PER_SHEET: usize = 1_024;
 pub const MAX_SPARKLINES_PER_SHEET: usize = 100_000;
 /// Cells of the data a sparkline reads (one row or column of a sheet is at most 16,384 cells).
 pub const MAX_SPARKLINE_DATA_CELLS: u64 = 16_384;
+/// Cells of the data of all the sparklines of one group together: a group that shares its axis is read whole to find its bounds.
+pub const MAX_GROUP_DATA_CELLS: u64 = 2_000_000;
 /// Characters of a data reference (`'Sheet name'!$B$2:$F$2`).
 pub const MAX_SPARKLINE_REF_CHARS: usize = 255;
 /// Unknown `<ext>` elements of the worksheet extension list kept as written, their number and their total size in bytes.
@@ -228,6 +231,11 @@ impl SheetSparklines {
                     && g.date_axis
                         .as_deref()
                         .is_none_or(|f| valid_data_ref(f).is_some())
+                    && g.sparklines
+                        .iter()
+                        .map(|s| valid_data_ref(&s.data).map_or(u64::MAX, |(_, area)| area.area()))
+                        .fold(0u64, u64::saturating_add)
+                        <= MAX_GROUP_DATA_CELLS
             })
             && self
                 .groups
@@ -261,6 +269,35 @@ pub fn valid_data_ref(text: &str) -> Option<(Option<String>, CellBox)> {
     Some((sheet, area))
 }
 
+/// `text` (a valid data reference) with its sheet name quoted by the one policy of the page and the charts
+/// ([`sheet_name_needs_quotes`]): quotes a file wrote around a plain name go, and a name that needs them keeps them.
+pub fn requoted_data_ref(text: &str) -> Option<String> {
+    valid_data_ref(text)?;
+    let (sheet, rest) = split_sheet(text)?;
+    Some(match sheet {
+        None => rest.to_string(),
+        Some(name) if sheet_name_needs_quotes(&name) => {
+            format!("'{}'!{rest}", name.replace('\'', "''"))
+        }
+        Some(name) => format!("{name}!{rest}"),
+    })
+}
+
+/// Whether `name` may stand unquoted in front of `!` when a file is read: letters (of any script, as a file written by the program has
+/// them), digits not first, `_` and `.`, and not a name the policy of [`sheet_name_needs_quotes`] reads as a cell (`Q1`), `R1C1` or a
+/// boolean. A name with a space, a colon or another sign has to be quoted.
+fn plain_sheet_name(name: &str) -> bool {
+    let first_ok = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_');
+    first_ok
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+        && (!name.is_ascii() || !sheet_name_needs_quotes(&name.replace('.', "_")))
+}
+
 fn split_sheet(text: &str) -> Option<(Option<String>, &str)> {
     let first = text.chars().next()?;
     if first == '\'' {
@@ -280,10 +317,7 @@ fn split_sheet(text: &str) -> Option<(Option<String>, &str)> {
         return None;
     }
     match text.split_once('!') {
-        Some((sheet, rest)) => {
-            let plain = !sheet.is_empty() && !sheet.contains([':', '!', '[', ']', '\'', ' ']);
-            plain.then_some((Some(sheet.to_string()), rest))
-        }
+        Some((sheet, rest)) => plain_sheet_name(sheet).then_some((Some(sheet.to_string()), rest)),
         None => Some((None, text)),
     }
 }

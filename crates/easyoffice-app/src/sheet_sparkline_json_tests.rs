@@ -108,6 +108,29 @@ fn the_counts_stop_at_their_limits() {
     ));
 }
 
+#[test]
+fn a_group_reads_at_most_two_million_cells_over_its_sparklines() {
+    let group = |n: usize| {
+        let items: Vec<String> = (1..=n)
+            .map(|i| format!(r#"["Sheet1!A1:A16384","D{i}"]"#))
+            .collect();
+        format!(
+            r#"{{"groups":[{{"kind":"line","items":[{}]}}]}}"#,
+            items.join(",")
+        )
+    };
+    assert!(parse_sparklines(&json(&group(122))).is_ok());
+    assert!(matches!(
+        parse_sparklines(&json(&group(123))),
+        Err(EasyOfficeError::ResourceBudgetExceeded(_))
+    ));
+    // A sheet name that reads as a cell has to come quoted.
+    let named =
+        |data: &str| format!(r#"{{"groups":[{{"kind":"line","items":[["{data}","D1"]]}}]}}"#);
+    assert!(parse_sparklines(&json(&named("Q1!A1:C1"))).is_err());
+    assert!(parse_sparklines(&json(&named("'Q1'!A1:C1"))).is_ok());
+}
+
 fn sheet_with(items: &[(&str, &str)]) -> SheetSparklines {
     let items: Vec<String> = items
         .iter()

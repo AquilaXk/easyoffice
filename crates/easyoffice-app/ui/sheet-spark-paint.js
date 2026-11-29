@@ -8,6 +8,8 @@
   // `invalidate` (the grid repainted from the model) forgets the bounds a group shares; `configure` gives the page's readers.
   // Reuse (구현 원칙 3단계): (1) no library; (2) the layout store of the sheet, the cell store and the grid's sizes; (3) the geometry is `sheet-spark-svg.js`.
   const MAX_PICTURES_PER_GROUP = 2048;
+  // The cells one scan of a group's data for its shared axis may read.
+  const MAX_SHARED_SCAN_CELLS = 2000000;
   const store = () => host.__EASYOFFICE_SHEET_SPARK_STORE__;
 
   function createSparkPaint() {
@@ -39,20 +41,37 @@
       return out;
     }
 
+    // The cells the data of all the sparklines of a group hold (read once per group object).
+    const cellTotals = new WeakMap();
+    function scanCells(sheet, group) {
+      let total = cellTotals.get(group);
+      if (total === undefined) {
+        total = group.items.reduce((n, item) => {
+          const box = store().boxOf(item, sheet);
+          return n + (box ? (box.r2 - box.r1 + 1) * (box.c2 - box.c1 + 1) : 0);
+        }, 0);
+        cellTotals.set(group, total);
+      }
+      return total;
+    }
+
     // The lowest and highest number of all the sparklines of a group (the shared bounds of `["group"]`), once per `invalidate`.
     function sharedBounds(sheet, group) {
       const kept = shared.get(group);
       if (kept && kept.epoch === epoch) return kept;
       let lo = Infinity;
       let hi = -Infinity;
-      for (const item of group.items) {
+      // A group that holds more cells than the budget does not share its axis: each sparkline scales to its own data, and the
+      // group is not read whole on a scroll (the file's reader and the dialog keep a group below the budget too).
+      const over = scanCells(sheet, group) > MAX_SHARED_SCAN_CELLS;
+      for (const item of over ? [] : group.items) {
         for (const v of valuesOf(sheet, group, item)) {
           if (v === null) continue;
           if (v < lo) lo = v;
           if (v > hi) hi = v;
         }
       }
-      const bounds = { epoch, lo: lo === Infinity ? null : lo, hi: hi === -Infinity ? null : hi };
+      const bounds = { epoch, lo: Number.isFinite(lo) ? lo : null, hi: Number.isFinite(hi) ? hi : null };
       shared.set(group, bounds);
       return bounds;
     }

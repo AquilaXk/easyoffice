@@ -11,7 +11,7 @@ import { loadUiModule } from "./test-support/load-ui-module.mjs";
 
 const ui = (name) => fileURLToPath(new URL("../crates/easyoffice-app/ui/" + name, import.meta.url));
 const env = {};
-for (const file of ["sheet-refs.js", "sheet-names.js", "sheet-consolidate.js"]) loadUiModule(ui(file), env);
+for (const file of ["sheet-utils.js", "sheet-refs.js", "sheet-names.js", "sheet-consolidate.js"]) loadUiModule(ui(file), env);
 const { __EASYOFFICE_SHEET_CONSOLIDATE__: con, __EASYOFFICE_SHEET_NAMES__: names, __EASYOFFICE_SHEET_REFS__: refs } = env;
 
 // Sheets as `{ name: [[row 1], [row 2], ...] }` of texts; "" is an empty cell.
@@ -20,7 +20,7 @@ function world(sheets) {
   return { read: at, filled: (sheet, row, col) => at(sheet, row, col) !== "" };
 }
 const box = (sheet, r1, c1, r2, c2) => ({ sheet, r1, c1, r2, c2 });
-const refsOf = (cell) => cell.refs.map((r) => r.sheet + "!" + refs.colName(r.col) + r.row);
+const refsOf = (cell) => cell.refs.map((r) => r.sheet + "!" + refs.colName(r.col) + r.row + (r.endRow > r.row ? ":" + refs.colName(r.col) + r.endRow : ""));
 
 test("by position the result is as large as the largest range and each cell takes the cells at its place", () => {
   const w = world({ A: [["1", "2"], ["3", "4"]], B: [["10", "20", "30"], ["40", "50", "60"], ["70", "80", "90"]] });
@@ -78,7 +78,21 @@ test("a label that repeats in a range sums all of its rows, and an empty label i
   const w = world({ A: [["x", "1"], ["x", "2"], ["", "9"], ["y", "4"]] });
   const made = con.plan([box("A", 1, 1, 4, 2)], { useLeft: true }, w.read, w.filled);
   assert.deepEqual(made.cells.map((line) => line[0].label), ["x", "y"]);
-  assert.deepEqual(refsOf(made.cells[0][1]), ["A!B1", "A!B2"]);
+  assert.deepEqual(refsOf(made.cells[0][1]), ["A!B1:B2"], "rows that follow each other in a column are one reference");
+  const gaps = world({ A: [["x", "1"], ["x", "2"], ["x", "3"], ["y", "9"], ["x", "4"], ["x", ""], ["x", "6"]] });
+  const spread = con.plan([box("A", 1, 1, 7, 2)], { useLeft: true }, gaps.read, gaps.filled);
+  assert.deepEqual(refsOf(spread.cells[0][1]), ["A!B1:B3", "A!B5", "A!B7"], "an empty cell or another label cuts the run");
+});
+
+test("a label that repeats a thousand times is a few references, and references past the limit refuse the plan", () => {
+  const long = Array.from({ length: 1000 }, (_, i) => ["x", String(i + 1)]);
+  const w = world({ A: long });
+  const made = con.plan([box("A", 1, 1, 1000, 2)], { useLeft: true }, w.read, w.filled);
+  assert.deepEqual(refsOf(made.cells[0][1]), ["A!B1:B1000"]);
+  // Every second row is empty: 250,000 runs in each of three result columns would feed 750,000 references.
+  const sparse = world({ A: Array.from({ length: 500000 }, (_, i) => (i % 2 === 0 ? ["x", "1", "1", "2"] : ["x", "", "", ""])) });
+  assert.equal(con.plan([box("A", 1, 1, 500000, 4)], { useLeft: true }, sparse.read, sparse.filled).error, "limit");
+  assert.equal(con.plan([box("A", 1, 1, 1000000, 4), box("A", 1, 1, 1000000, 4), box("A", 1, 1, 1000000, 4), box("A", 1, 1, 1000000, 4), box("A", 1, 1, 1000000, 4)], {}, () => "", () => false).error, "limit", "more cells in the ranges than the plan reads");
 });
 
 test("the plan fails closed past the limits and without a reference", () => {
@@ -91,9 +105,15 @@ test("the plan fails closed past the limits and without a reference", () => {
   assert.equal(con.plan(wide, {}, w.read, w.filled).error, "limit", "cells times references");
 });
 
-test("the formula is a SUBTOTAL over single cells, sheet names quoted when they need it", () => {
-  const list = [{ sheet: "Q1", row: 2, col: 3 }, { sheet: "1분기 합계", row: 5, col: 28 }, { sheet: "O'Neil", row: 1, col: 1 }];
-  assert.equal(con.formulaFor(9, list, refs.colName), "=SUBTOTAL(9,Q1!C2,'1분기 합계'!AB5,'O''Neil'!A1)");
+test("the formula is a SUBTOTAL over cells and runs of rows, sheet names quoted by the policy of the formulas", () => {
+  const cell = (sheet, row, col, endRow = row) => ({ sheet, row, col, endRow });
+  const list = [cell("Sheet1", 2, 3), cell("1분기 합계", 5, 28), cell("O'Neil", 1, 1, 9)];
+  assert.equal(con.formulaFor(9, list, refs.colName), "=SUBTOTAL(9,Sheet1!C2,'1분기 합계'!AB5,'O''Neil'!A1:A9)");
+  // A name that reads as a cell, a boolean or R1C1, or has an edge space, is quoted: the engine would take it for something else.
+  for (const name of ["Q1", "TRUE", "false", "R1C1", " 앞뒤 ", "A1"]) {
+    assert.equal(con.formulaFor(1, [cell(name, 1, 1)], refs.colName), "=SUBTOTAL(1,'" + name + "'!A1)", name);
+  }
+  assert.equal(con.referenceText(box("Q1", 1, 1, 1, 1), refs.colName), "'Q1'!$A$1");
 });
 
 test("a reference text is a range of this workbook: another sheet, this sheet, or a name; whole columns and unknown sheets are refused", () => {
