@@ -68,6 +68,9 @@ const REQUIRED_TRACKED_CONTRACTS = [
   "crates/easyoffice-app/ui/doc-word-math.js",
   "crates/easyoffice-app/ui/doc-math-convert.js",
   "crates/easyoffice-app/ui/doc-math-edit.js",
+  "crates/easyoffice-app/ui/math-editor.html",
+  "crates/easyoffice-app/ui/math-editor.js",
+  "crates/easyoffice-app/ui/math-editor.css",
   "crates/easyoffice-app/ui/doc-styles.js",
   "crates/easyoffice-app/ui/doc-view-pages.js",
   "crates/easyoffice-app/ui/doc-dialogs-ext.js",
@@ -586,7 +589,7 @@ const webuiJsRels = fs.existsSync(webuiDir)
       .map((name) => `crates/easyoffice-app/ui/${name}`)
   : [];
 
-for (const uiRel of ["crates/easyoffice-app/ui/index.html", ...webuiJsRels]) {
+for (const uiRel of ["crates/easyoffice-app/ui/index.html", "crates/easyoffice-app/ui/math-editor.html", ...webuiJsRels]) {
   const uiFull = path.join(ROOT, uiRel);
   if (!fs.existsSync(uiFull)) continue;
   const uiText = fs.readFileSync(uiFull, "utf8");
@@ -648,16 +651,32 @@ for (const file of files) {
   }
 }
 
+// PD-405: the equation page (a sandboxed frame) is the only document of the app with an inline style allowance, because the input
+// field library puts a style sheet of its own into the page. The policy is fixed here to the character; the policies of the app
+// (`MAIN_CSP` of `--serve` and the shell's, checked below) and of the editor bundle (`STUDIO_CSP`) have no `'unsafe-inline'`.
+const MATH_EDITOR_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
+{
+  const bundleText = fs.readFileSync(path.join(ROOT, "crates/easyoffice-app/src/hwp_bundle.rs"), "utf8");
+  const serveText = fs.readFileSync(path.join(ROOT, "crates/easyoffice-app/src/http_server.rs"), "utf8");
+  const policyOf = (text, name) => new RegExp(`const ${name}: &str\\s*=\\s*"([^"]+)"`).exec(text)?.[1];
+  if (policyOf(bundleText, "MATH_EDITOR_CSP") !== MATH_EDITOR_CSP) errors.push(`hwp_bundle.rs MATH_EDITOR_CSP must be exactly ${JSON.stringify(MATH_EDITOR_CSP)} (PD-405)`);
+  for (const [name, text] of [["STUDIO_CSP", bundleText], ["MAIN_CSP", serveText]]) {
+    const policy = policyOf(text, name);
+    if (!policy || /unsafe-inline|style-src/.test(policy)) errors.push(`${name} must have no inline style allowance (only the equation page may, PD-405)`);
+  }
+  const page = fs.readFileSync(path.join(ROOT, "crates/easyoffice-app/ui/math-editor.html"), "utf8");
+  if (/<script(?![^>]*\ssrc=)/i.test(page) || /<style/i.test(page)) errors.push("math-editor.html must have no inline script or style element (PD-405)");
+  if (/(?:src|href)\s*=\s*"(?!\.\/)/i.test(page)) errors.push("math-editor.html may load only files next to it (PD-405)");
+}
+
 const DESKTOP_SHELL_MANIFEST = "crates/easyoffice-desktop/Cargo.toml";
 const DESKTOP_SHELL_CONFIG = "crates/easyoffice-desktop/tauri.conf.json";
 // PD-083: the embedded editor needs WebAssembly compilation (`wasm-unsafe-eval`, never `unsafe-eval`),
-// `data:`/`blob:` images and a same-origin frame; there is still no inline script allowance. PD-405: the equation field library
-// puts a style sheet of its own into the page, which the engine refuses without `style-src 'unsafe-inline'` (styles run no script;
-// the HTML and JS guards below still forbid `style=` attributes in our own files).
+// `data:`/`blob:` images and a same-origin frame; there is still no inline script/style allowance.
 const DESKTOP_SHELL_CSP = {
   "default-src": "'self'",
   "script-src": "'self' 'wasm-unsafe-eval'",
-  "style-src": "'self' 'unsafe-inline'",
   "img-src": "'self' data: blob:",
   // PD-404: a slide's audio and video play from `blob:` URLs of the bytes the page holds.
   "media-src": "'self' blob:",

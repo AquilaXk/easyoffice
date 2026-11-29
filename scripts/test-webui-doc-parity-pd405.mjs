@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { flushAsyncTurns } from "./webui-dom-harness.mjs";
 import { studioItem } from "./test-support/modules.mjs";
@@ -376,33 +376,74 @@ test("a hostile MathML is refused: unpaired tags, a deep or a large tree, an ove
   assert.equal(unknown.changed, true, "an element it does not know is read as its content, and the equation is said to have changed");
 });
 
-// A field and a library of the page's own that give what the real ones give: the field holds a LaTeX `value`, the library turns it to MathML.
-const stubLibrary = (h, mathmlOf) => {
-  class Field {
-    constructor() {
-      const div = h.document.createElement("div");
-      div.setAttribute("data-stub-field", "1");
-      return div;
-    }
+// The equation page as the shell sees it over the message port: the frame the dialog makes is given a window that takes the
+// handshake and keeps the port, then answers `set`, `focus` and `get` like the page does (`math-editor.js`). The field holds a
+// LaTeX `value`; `mathmlOf` is the library's conversion.
+// A message channel that the file closes at its end (an open port with a handler keeps the test process alive).
+const channels = [];
+class QuietChannel {
+  constructor() {
+    const channel = new MessageChannel();
+    channels.push(channel);
+    return channel;
   }
-  h.host.MathLive = { MathfieldElement: Field, convertLatexToMathMl: mathmlOf };
+}
+after(() => {
+  for (const channel of channels) {
+    channel.port1.close();
+    channel.port2.close();
+  }
+});
+const stubFrame = (h, mathmlOf) => {
+  h.host.MessageChannel = QuietChannel;
+  const page = { value: "", handshakes: [], focused: 0, mathmlOf, answer: true };
+  page.attach = () => {
+    const frame = byId(h, "doc-math-frame");
+    Object.defineProperty(frame, "contentWindow", {
+      value: {
+        postMessage(message, target, ports) {
+          page.handshakes.push({ message, target, ports: ports.length });
+          const port = ports[0];
+          port.onmessage = (ev) => {
+            const data = ev.data;
+            if (data.type === "set") page.value = data.latex;
+            else if (data.type === "focus") page.focused += 1;
+            else if (data.type === "get" && page.answer) port.postMessage({ type: "value", id: data.id, latex: page.value, mathml: page.mathmlOf(page.value) });
+          };
+          port.postMessage({ type: "ready" });
+        },
+      },
+    });
+    frame.dispatchEvent({ type: "load" });
+  };
+  return page;
 };
-const field = (h) => byId(h, "doc-math-field");
+// Opens the dialog the way the menu does and connects the stub page.
+const openMath = async (h, page) => {
+  await run(h, "insert-equation");
+  if (byId(h, "doc-math-frame") && page.handshakes.length === 0) page.attach();
+  await flushAsyncTurns(12);
+};
 
 test("삽입 > 수식 puts the equation of the field at the caret as OMML, draws it and saves it as one undo step", async () => {
   const h = await createRunHarness([p("앞뒤")]);
-  stubLibrary(h, () => MATHML.fraction);
+  const page = stubFrame(h, () => MATHML.fraction);
   await caretIn(h, h.editor.firstChild);
   assert.equal(studioItem(h.document, "insert-equation").querySelector(".md-label").textContent, "수식");
-  await run(h, "insert-equation");
-  await flushAsyncTurns(8);
+  await openMath(h, page);
+  const frame = byId(h, "doc-math-frame");
+  assert.equal(frame.getAttribute("sandbox"), "allow-scripts", "no same-origin: the page is an opaque origin");
+  assert.match(frame.getAttribute("src"), /^\.\/math-editor\.html\?origin=/);
+  assert.deepEqual(page.handshakes.map((x) => [x.message, x.target, x.ports]), [[{ type: "eo-math-connect", version: 1 }, "*", 1]]);
   assert.equal(byId(h, "doc-math-dialog").open, true);
   assert.equal(byId(h, "btn-doc-math-ok").textContent, "삽입(I)");
+  assert.ok(page.focused >= 1, "the field is focused");
   click(h, "btn-doc-math-ok");
+  await flushAsyncTurns(12);
   assert.match(byId(h, "doc-math-status").textContent, /수식을 입력/, "an empty field inserts nothing");
-  field(h).value = "\\frac{a+1}{2}";
+  page.value = "\\frac{a+1}{2}";
   click(h, "btn-doc-math-ok");
-  await flushAsyncTurns(8);
+  await flushAsyncTurns(12);
   const span = h.editor.querySelector(".eo-math");
   assert.ok(span, "the equation");
   assert.match(span.dataset.eoOmml, /^<m:oMath><m:f><m:num>/);
@@ -417,59 +458,71 @@ test("삽입 > 수식 puts the equation of the field at the caret as OMML, draws
 
 test("a double click on an equation opens it with its LaTeX and 확인 changes it in place; one with no LaTeX is left as it is", async () => {
   const h = await createRunHarness([p("앞뒤")]);
-  stubLibrary(h, () => MATHML.root);
+  const page = stubFrame(h, () => MATHML.root);
   await caretIn(h, h.editor.firstChild);
-  await run(h, "insert-equation");
-  await flushAsyncTurns(8);
-  field(h).value = "\\sqrt[3]{x}";
+  await openMath(h, page);
+  page.value = "\\sqrt[3]{x}";
   click(h, "btn-doc-math-ok");
-  await flushAsyncTurns(8);
+  await flushAsyncTurns(12);
   const span = h.editor.querySelector(".eo-math");
   const before = span.dataset.eoOmml;
-  h.host.__EASYOFFICE_DOC_MATH_EDIT__.openEquation({ module: "DOC", editor: h.editor, document: h.document, runs: h.host.__EASYOFFICE_DOC_RUNS_UI__ }, span);
-  await flushAsyncTurns(8);
-  assert.equal(field(h).value, "\\sqrt[3]{x}");
+  const envOf = () => ({ module: "DOC", editor: h.editor, document: h.document, runs: h.host.__EASYOFFICE_DOC_RUNS_UI__ });
+  h.host.__EASYOFFICE_DOC_MATH_EDIT__.openEquation(envOf(), span);
+  await flushAsyncTurns(12);
+  assert.equal(page.value, "\\sqrt[3]{x}", "the field is given the LaTeX of the equation");
+  assert.equal(page.handshakes.length, 1, "the frame is made once");
   assert.equal(byId(h, "btn-doc-math-ok").textContent, "확인");
-  h.host.MathLive.convertLatexToMathMl = () => MATHML.square;
-  field(h).value = "\\sqrt{x}";
+  page.mathmlOf = () => MATHML.square;
+  page.value = "\\sqrt{x}";
   click(h, "btn-doc-math-ok");
-  await flushAsyncTurns(8);
+  await flushAsyncTurns(12);
   assert.equal(h.editor.querySelectorAll(".eo-math").length, 1, "changed in place");
   assert.notEqual(h.editor.querySelector(".eo-math").dataset.eoOmml, before);
   // No LaTeX for a group character: the equation is not opened and stays as it is.
   const odd = h.editor.querySelector(".eo-math");
   odd.dataset.eoOmml = "<m:oMath><m:groupChr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr></m:oMath>";
   byId(h, "doc-math-dialog").open = false;
-  h.host.__EASYOFFICE_DOC_MATH_EDIT__.openEquation({ module: "DOC", editor: h.editor, document: h.document, runs: h.host.__EASYOFFICE_DOC_RUNS_UI__ }, odd);
-  await flushAsyncTurns(8);
+  h.host.__EASYOFFICE_DOC_MATH_EDIT__.openEquation(envOf(), odd);
+  await flushAsyncTurns(12);
   assert.equal(byId(h, "doc-math-dialog").open, false);
   assert.equal(byId(h, "status-command-feedback").textContent, "이 수식은 편집할 수 없습니다");
 });
 
-test("an equation is refused in a table cell and a text box, when the library does not load, and past the bounds", async () => {
+test("an equation is refused in a text box, when the page does not come up, and past the bounds; a reply out of bounds is not taken", async () => {
   const h = await createRunHarness([p("앞뒤")]);
-  h.host.MathLive = undefined;
-  await caretIn(h, h.editor.firstChild);
-  // The script cannot load in this page: the dialog stays shut and says so.
-  await run(h, "insert-equation");
-  await flushAsyncTurns(8);
-  assert.notEqual(byId(h, "doc-math-dialog").open, true);
-  stubLibrary(h, () => "<mfoo");
+  const page = stubFrame(h, () => "<mfoo");
   const box = await withBox(h);
   await run(h, "insert-equation");
   await flushAsyncTurns(8);
+  assert.equal(byId(h, "doc-math-frame"), null, "no frame is made for a place that cannot hold an equation");
   assert.notEqual(byId(h, "doc-math-dialog").open, true, "not in a text box");
   assert.match(byId(h, "status-command-feedback").textContent, /본문 문단에만/);
   assert.ok(box);
+  // The page's load fails: the dialog stays shut and says so, and the next try makes the frame again.
   const h2 = await createRunHarness([p("앞뒤")]);
-  stubLibrary(h2, () => "<mfoo");
+  h2.host.MessageChannel = QuietChannel;
   await caretIn(h2, h2.editor.firstChild);
   await run(h2, "insert-equation");
-  await flushAsyncTurns(8);
-  field(h2).value = "x";
-  click(h2, "btn-doc-math-ok");
-  assert.match(byId(h2, "doc-math-status").textContent, /너무 크거나 변환할 수 없습니다/);
-  assert.equal(h2.editor.querySelector(".eo-math"), null);
+  byId(h2, "doc-math-frame").dispatchEvent({ type: "error" });
+  await flushAsyncTurns(12);
+  assert.notEqual(byId(h2, "doc-math-dialog").open, true);
+  assert.match(byId(h2, "status-command-feedback").textContent, /불러오지 못했습니다/);
+  assert.equal(byId(h2, "doc-math-frame"), null, "the failed frame is taken away");
+  // A page whose MathML cannot be converted, one that is silent, and replies that are too long or of the wrong kind.
+  const h3 = await createRunHarness([p("앞뒤")]);
+  const page3 = stubFrame(h3, () => "<mfoo");
+  await caretIn(h3, h3.editor.firstChild);
+  await openMath(h3, page3);
+  page3.value = "x";
+  click(h3, "btn-doc-math-ok");
+  await flushAsyncTurns(12);
+  assert.match(byId(h3, "doc-math-status").textContent, /너무 크거나 변환할 수 없습니다/);
+  assert.equal(h3.editor.querySelector(".eo-math"), null);
+  const take = h3.host.__EASYOFFICE_DOC_MATH_EDIT__.onPortMessage;
+  for (const bad of [{ type: "value", id: 1, latex: 5, mathml: "x" }, { type: "value", id: 1.5, latex: "x", mathml: "y" }, { type: "value", id: 1, latex: "x".repeat(262145), mathml: "y" }, { type: "eval", id: 1 }, null, "x"]) {
+    assert.doesNotThrow(() => take(bad), JSON.stringify(bad)?.slice(0, 40));
+  }
+  assert.ok(page && page.handshakes.length === 0);
 });
 
 test("Pages 편집 > 변환 has 대문자로, 소문자로 and 첫 글자를 대문자로 and runs the case commands; the Word window has no such submenu", async () => {

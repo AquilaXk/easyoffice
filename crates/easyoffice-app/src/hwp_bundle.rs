@@ -30,6 +30,26 @@ pub const STUDIO_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe
 /// without that dependency. Returns `None` for an origin that is not a plain `scheme://host[:port]`,
 /// so a value can never smuggle another directive into the header.
 pub fn studio_csp_for_origin(origin: &str) -> Option<String> {
+    csp_for_origin(STUDIO_CSP, origin)
+}
+
+/// Route of the equation page the word processor window shows in a sandboxed frame (PD-405).
+pub const MATH_EDITOR_ROUTE: &str = "/math-editor.html";
+
+/// Content-Security-Policy of the equation page only. The input field library puts a style sheet of its own into the
+/// page, which the engine refuses without `style-src 'unsafe-inline'`; that is the single relaxation, and it is made here and
+/// not in the policy of the app. Script is `'self'` alone (no `wasm-unsafe-eval`, no inline script), nothing is fetched from
+/// a remote origin, and only the app's own origin may embed the page. The page runs in a frame sandboxed like the editor's and
+/// talks to the shell over a transferred message port only.
+pub const MATH_EDITOR_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
+
+/// [`MATH_EDITOR_CSP`] with every `'self'` written as the explicit `origin`, for the same reason as [`studio_csp_for_origin`].
+pub fn math_editor_csp_for_origin(origin: &str) -> Option<String> {
+    csp_for_origin(MATH_EDITOR_CSP, origin)
+}
+
+/// `policy` with every `'self'` written as `origin`; `None` for anything that is not a plain `scheme://host[:port]`.
+fn csp_for_origin(policy: &str, origin: &str) -> Option<String> {
     let (scheme, authority) = origin.split_once("://")?;
     let scheme_ok = !scheme.is_empty()
         && scheme.starts_with(|c: char| c.is_ascii_lowercase())
@@ -40,7 +60,7 @@ pub fn studio_csp_for_origin(origin: &str) -> Option<String> {
         && authority
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
-    (scheme_ok && authority_ok).then(|| STUDIO_CSP.replace("'self'", origin))
+    (scheme_ok && authority_ok).then(|| policy.replace("'self'", origin))
 }
 
 /// Response header that lets the editor frame read its own files. The frame is sandboxed without
@@ -257,6 +277,26 @@ pub fn embedded_integrity_error() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PD-405: the equation page is the only page with an inline style allowance, and it has no other relaxation.
+    #[test]
+    fn the_equation_page_policy_allows_inline_style_and_nothing_else_beyond_the_editor_policy() {
+        assert_eq!(
+            math_editor_csp_for_origin("tauri://localhost").unwrap(),
+            "default-src tauri://localhost; script-src tauri://localhost; style-src tauri://localhost 'unsafe-inline'; \
+             img-src tauri://localhost data:; object-src 'none'; base-uri 'none'; frame-ancestors tauri://localhost"
+        );
+        for directive in MATH_EDITOR_CSP.split("; ") {
+            let inline = directive.contains("'unsafe-inline'");
+            assert_eq!(inline, directive.starts_with("style-src "), "{directive}");
+        }
+        assert!(
+            !MATH_EDITOR_CSP.contains("unsafe-eval") && !MATH_EDITOR_CSP.contains("connect-src")
+        );
+        assert!(!STUDIO_CSP.contains("unsafe-inline"));
+        assert!(math_editor_csp_for_origin("http://x; script-src *").is_none());
+        assert!(math_editor_csp_for_origin("not an origin").is_none());
+    }
 
     #[test]
     fn studio_csp_names_the_origin_instead_of_self_and_only_for_plain_origins() {

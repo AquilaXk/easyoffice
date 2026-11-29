@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const EXPECTED_MAIN_CSP: &str =
-    "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'\r\n";
+    "Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'\r\n";
 const EXPECTED_XFO_DENY: &str = "X-Frame-Options: DENY\r\n";
 
 fn send_raw_http_request(port: u16, raw_request: &[u8], timeout: Duration) -> String {
@@ -391,6 +391,51 @@ fn editor_csp(port: u16) -> String {
 fn get_with_host(port: u16, path: &str, host: &str) -> String {
     let raw = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
     send_raw_http_request(port, raw.as_bytes(), Duration::from_secs(5))
+}
+
+/// PD-405: only `/math-editor.html` carries an inline style allowance, spelled with the origin the page was opened from; the
+/// main page, the script and the style sheet of the equation page, and every other page keep the plain policy.
+#[test]
+fn test_only_the_equation_page_may_style_inline() {
+    let (port, stop, handle) = start_server();
+    let host = format!("127.0.0.1:{port}");
+    let expected =
+        easyoffice_app::hwp_bundle::math_editor_csp_for_origin(&format!("http://127.0.0.1:{port}"))
+            .unwrap();
+    let page = get_with_host(port, "/math-editor.html?origin=x", &host);
+    assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+    assert!(
+        page.contains(&format!("Content-Security-Policy: {expected}\r\n")),
+        "{page}"
+    );
+    assert!(
+        page.contains("style-src http://127.0.0.1:") && page.contains("'unsafe-inline'"),
+        "{page}"
+    );
+    assert!(!page.contains("'self'"), "{page}");
+    for plain in [
+        "/",
+        "/math-editor.js",
+        "/math-editor.css",
+        "/vendor/mathlive/mathlive.min.js",
+        "/index.html",
+        "/nope.html",
+    ] {
+        let resp = get_with_host(port, plain, &host);
+        assert!(
+            resp.contains("Content-Security-Policy: default-src 'self'; img-src"),
+            "{plain}: {resp:.300}"
+        );
+        assert!(!resp.contains("unsafe-inline"), "{plain}");
+    }
+    // A host that is not this server's falls back to the server's own origin, never to the host's.
+    let bare = get_with_host(port, "/math-editor.html", "localhost");
+    assert!(
+        bare.contains(&format!("Content-Security-Policy: {expected}\r\n")),
+        "{bare:.400}"
+    );
+    stop.store(true, Ordering::Release);
+    handle.join().unwrap();
 }
 
 #[test]

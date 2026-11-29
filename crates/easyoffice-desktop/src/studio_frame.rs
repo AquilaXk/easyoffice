@@ -16,7 +16,8 @@
 use std::borrow::Cow;
 
 use easyoffice_app::hwp_bundle::{
-    fold_request_path, is_bundle_request_path, studio_csp_for_origin, STUDIO_CSP,
+    fold_request_path, is_bundle_request_path, math_editor_csp_for_origin, studio_csp_for_origin,
+    MATH_EDITOR_CSP, STUDIO_CSP,
 };
 use tauri::http::header::{
     HeaderValue, ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
@@ -26,6 +27,8 @@ use tauri::http::{Request, Response};
 /// Pages the shell loads into a frame sandboxed like the editor: the editor bundle and the smoke
 /// probe (`ui/frame-probe.*`), which has to see exactly the editor's environment.
 const PROBE_PAGES: [&str; 2] = ["frame-probe.html", "frame-probe.js"];
+/// The equation page, folded the way `fold_request_path` folds a request path.
+const MATH_EDITOR_PAGE: &str = "math-editor.html";
 
 fn is_sandboxed_frame_page(raw_path: &str) -> bool {
     is_bundle_request_path(raw_path)
@@ -68,11 +71,34 @@ fn studio_csp_value(origin: &str) -> HeaderValue {
         .unwrap_or_else(|| HeaderValue::from_static(STUDIO_CSP))
 }
 
-/// Applied to every response of the app protocol; only `/hwp-studio/*` is touched.
+/// The equation page of the word processor window (PD-405), whatever way its path is spelled.
+fn is_math_editor_page(raw_path: &str) -> bool {
+    fold_request_path(raw_path).is_some_and(|folded| folded == MATH_EDITOR_PAGE)
+}
+
+/// The equation page's document policy: [`MATH_EDITOR_CSP`] with the app origin spelled out. Falls back to the plain policy,
+/// never to a looser one. It is the only policy of the shell with an inline style allowance, and only for this page.
+fn math_editor_csp_value(origin: &str) -> HeaderValue {
+    math_editor_csp_for_origin(origin)
+        .and_then(|csp| HeaderValue::from_str(&csp).ok())
+        .unwrap_or_else(|| HeaderValue::from_static(MATH_EDITOR_CSP))
+}
+
+/// Applied to every response of the app protocol; only `/hwp-studio/*` and the equation page are touched.
 pub(crate) fn harden_studio_response(
     request: &Request<Vec<u8>>,
     response: &mut Response<Cow<'static, [u8]>>,
 ) {
+    if is_math_editor_page(request.uri().path()) {
+        // The page is a classic-script document in a sandboxed frame: no cross-origin read header, only its own policy.
+        if is_html(response) {
+            response.headers_mut().insert(
+                CONTENT_SECURITY_POLICY,
+                math_editor_csp_value(app_origin(cfg!(windows))),
+            );
+        }
+        return;
+    }
     if !is_sandboxed_frame_page(request.uri().path()) {
         return;
     }
@@ -166,6 +192,52 @@ mod tests {
             assert!(crate::has_app_origin(&url, windows), "{windows}");
         }
         assert_eq!(studio_csp_value("not an origin"), STUDIO_CSP);
+    }
+
+    /// PD-405: the equation page, and only that page, gets the policy with an inline style allowance; it is a document in a
+    /// sandboxed frame, so it names the origin, loses the IPC endpoints and is given no cross-origin read header.
+    #[test]
+    fn the_equation_page_gets_its_own_policy_and_no_other_page_does() {
+        let origin = app_origin(cfg!(windows));
+        for uri in [
+            "tauri://localhost/math-editor.html",
+            "tauri://localhost/math-editor.html?origin=tauri%3A%2F%2Flocalhost",
+            "tauri://localhost/math%2Deditor.html",
+            "http://tauri.localhost/%4Dath-editor.html",
+        ] {
+            let mut html = response("text/html");
+            harden_studio_response(&request(uri), &mut html);
+            let csp = html.headers()[CONTENT_SECURITY_POLICY].to_str().unwrap();
+            assert_eq!(csp, MATH_EDITOR_CSP.replace("'self'", origin), "{uri}");
+            assert!(
+                csp.contains("style-src") && csp.contains("'unsafe-inline'"),
+                "{uri}"
+            );
+            assert!(
+                !csp.contains("'self'") && !csp.contains("ipc"),
+                "{uri}: {csp}"
+            );
+            assert_eq!(
+                html.headers()[ACCESS_CONTROL_ALLOW_ORIGIN],
+                "tauri://localhost",
+                "{uri}"
+            );
+        }
+        // The script and the style sheet of the page keep the app policy header (the document's policy is the one that counts).
+        let mut script = response("text/javascript");
+        harden_studio_response(&request("tauri://localhost/math-editor.js"), &mut script);
+        assert_eq!(script.headers()[CONTENT_SECURITY_POLICY], APP_CSP);
+        for uri in [
+            "tauri://localhost/math-editor.html.evil",
+            "tauri://localhost/x/math-editor.html",
+            "tauri://localhost/index.html",
+        ] {
+            let mut page = response("text/html");
+            harden_studio_response(&request(uri), &mut page);
+            assert_eq!(page.headers()[CONTENT_SECURITY_POLICY], APP_CSP, "{uri}");
+        }
+        assert_eq!(math_editor_csp_value("not an origin"), MATH_EDITOR_CSP);
+        assert!(!STUDIO_CSP.contains("unsafe-inline"));
     }
 
     #[test]

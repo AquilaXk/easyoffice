@@ -120,10 +120,10 @@ pub fn is_allowed_origin(origin: &str, port: u16) -> bool {
 /// CSP of the main page and every API/error response. A same-origin <iframe> is already allowed by
 /// the `default-src` fallback (`frame-src` -> `child-src` -> `default-src`), so the editor frame
 /// needs no relaxation here; only `/hwp-studio/*` gets its own policy (`hwp_bundle::STUDIO_CSP`).
-/// `style-src 'unsafe-inline'` is for the equation field of the word processor window (PD-405): the input field library puts its
-/// own style sheet into the page, and the engine refuses a style sheet that is no file of ours without it. Script stays `'self'`.
+/// The equation page (`/math-editor.html`, PD-405) has a policy of its own too, for the same reason: see
+/// `hwp_bundle::MATH_EDITOR_CSP`. This one has no inline style and no inline script.
 const MAIN_CSP: &str =
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
+    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
 
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
     write_http_bytes(stream, status, content_type, MAIN_CSP, "", body.as_bytes());
@@ -194,14 +194,24 @@ fn apply_remaining_read_timeout(stream: &TcpStream, deadline: Instant) -> bool {
 /// origin comes from the `Host` header, which `forbidden_header_message` already limited to
 /// loopback names; without a usable one the page is taken to be at `127.0.0.1`.
 fn studio_csp_for_host(host: Option<&str>, port: u16) -> String {
-    let origin = host
-        .map(str::trim)
+    hwp_bundle::studio_csp_for_origin(&origin_of_host(host, port))
+        .unwrap_or_else(|| hwp_bundle::STUDIO_CSP.to_string())
+}
+
+/// CSP of the equation page (`hwp_bundle::MATH_EDITOR_CSP`) for the origin it was opened from.
+fn math_editor_csp_for_host(host: Option<&str>, port: u16) -> String {
+    hwp_bundle::math_editor_csp_for_origin(&origin_of_host(host, port))
+        .unwrap_or_else(|| hwp_bundle::MATH_EDITOR_CSP.to_string())
+}
+
+/// The origin a page was opened from, taken from the `Host` header when it is a loopback name with this server's port.
+fn origin_of_host(host: Option<&str>, port: u16) -> String {
+    host.map(str::trim)
         .filter(|host| is_allowed_host(host, port) && host.ends_with(&format!(":{port}")))
         .map_or_else(
             || format!("http://127.0.0.1:{port}"),
             |host| format!("http://{host}"),
-        );
-    hwp_bundle::studio_csp_for_origin(&origin).unwrap_or_else(|| hwp_bundle::STUDIO_CSP.to_string())
+        )
 }
 
 /// Serves one file of the hwp-studio bundle (binary body, exact MIME type, iframe CSP). Anything
@@ -520,6 +530,17 @@ fn handle_http_connection(stream: &mut TcpStream, port: u16, ipc_handler: &IpcDi
         ),
     };
 
+    if route == hwp_bundle::MATH_EDITOR_ROUTE && status == "200 OK" {
+        let csp = math_editor_csp_for_host(headers.host.as_deref(), port);
+        return write_http_bytes(
+            stream,
+            status,
+            content_type,
+            &csp,
+            "",
+            response_body.as_bytes(),
+        );
+    }
     write_http_response(stream, status, content_type, &response_body);
 }
 

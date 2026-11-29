@@ -536,9 +536,10 @@ export const docSteps = [
     await page.waitForSelector("#print-preview-pane[hidden]", { state: "attached" });
   }],
 
-  // PD-405: the equation field of the vendored library runs in the page under its security policy (no inline script or style
-  // allowance, no network), turns a LaTeX source into the OMML the editor keeps and draws, and takes the equation back for a change.
-  ["삽입 > 수식 loads the field library, inserts an equation as OMML drawn with MathML and opens it again with its LaTeX, with no policy violation", async (page) => {
+  // PD-405: the equation field of the vendored library runs in its own sandboxed frame (`math-editor.html`, the one page with an
+  // inline style allowance), over one message port: the frame has an opaque origin, the shell page keeps the app policy, and the
+  // equation goes in as the OMML the editor keeps and draws and comes back to the field for a change.
+  ["삽입 > 수식 opens the sandboxed equation frame, inserts an equation as OMML drawn with MathML and opens it again with its LaTeX", async (page) => {
     await page.evaluate(() => {
       window.__violations = [];
       document.addEventListener("securitypolicyviolation", (e) => window.__violations.push(`${e.violatedDirective} ${e.blockedURI}`));
@@ -549,18 +550,24 @@ export const docSteps = [
     await page.click(`${EDITOR} p`);
     await page.keyboard.press("End");
     await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="insert-equation"]').click());
-    await page.waitForSelector("#doc-math-dialog[open] math-field", { timeout: 20000 });
-    await page.waitForFunction(() => document.getElementById("doc-math-field")?.getValue, null, { timeout: 20000 });
-    await page.evaluate(() => { document.getElementById("doc-math-field").value = "\\frac{a+1}{2}+\\sqrt[3]{x}"; });
+    await page.waitForSelector("#doc-math-dialog[open] iframe#doc-math-frame", { timeout: 30000 });
+    const frame = page.frames().find((f) => f.url().includes("math-editor.html"));
+    assert.ok(frame, "the equation page is a frame of the page");
+    assert.equal(await page.$eval("#doc-math-frame", (el) => el.getAttribute("sandbox")), "allow-scripts");
+    await frame.waitForFunction(() => document.querySelector("math-field")?.getValue, null, { timeout: 30000 });
+    const inFrame = await frame.evaluate(() => ({ opaque: window.origin, style: getComputedStyle(document.querySelector("math-field")).display, parent: (() => { try { return Boolean(window.parent.document); } catch { return false; } })() }));
+    assert.deepEqual([inFrame.opaque, inFrame.style, inFrame.parent], ["null", "block", false], "an opaque origin that cannot reach the shell page, with its style sheet");
+    await frame.evaluate(() => { document.querySelector("math-field").value = "\\frac{a+1}{2}+\\sqrt[3]{x}"; });
     await page.click("#btn-doc-math-ok");
     await page.waitForSelector(`${EDITOR} .eo-math math mfrac`);
     const saved = await page.evaluate(() => window.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(document.getElementById("doc-editor"))[0].runs.find((r) => r.math));
     assert.match(saved.math, /^<m:oMath><m:f><m:num>.*<\/m:f><m:r><m:t>\+<\/m:t><\/m:r><m:rad><m:deg>/);
     await page.dblclick(`${EDITOR} .eo-math`);
     await page.waitForSelector("#doc-math-dialog[open]");
-    assert.equal(await page.evaluate(() => document.getElementById("doc-math-field").value), "\\frac{a+1}{2}+\\sqrt[3]{x}");
-    assert.equal(await page.$eval("#btn-doc-math-ok", (el) => el.textContent), "확인");
-    assert.deepEqual(await page.evaluate(() => window.__violations), [], "the library runs inside the page's policy");
+    await page.waitForFunction(() => document.getElementById("btn-doc-math-ok").textContent === "확인");
+    await page.waitForTimeout(300);
+    assert.equal(await frame.evaluate(() => document.querySelector("math-field").value), "\\frac{a+1}{2}+\\sqrt[3]{x}");
+    assert.deepEqual(await page.evaluate(() => window.__violations), [], "the shell page has no policy violation");
     await page.click("#doc-math-dialog [data-dialog-close]");
   }],
 

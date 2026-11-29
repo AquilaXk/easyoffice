@@ -399,8 +399,8 @@ test("editor frame: the window capability is local-only, global Tauri stays off 
   const conf = JSON.parse(readRel("crates/easyoffice-desktop/tauri.conf.json"));
   assert.equal(conf.app.withGlobalTauri, false);
   assert.equal(conf.app.security.csp["frame-src"], "'self'");
-  // PD-405: the equation field library puts a style sheet of its own into the page; scripts stay `'self'` only.
-  assert.equal(conf.app.security.csp["style-src"], "'self' 'unsafe-inline'");
+  // PD-405: the app policy has no inline style allowance; only the equation page's own policy has one (below).
+  assert.equal(conf.app.security.csp["style-src"], undefined);
   assert.equal(conf.app.security.csp["script-src"], "'self' 'wasm-unsafe-eval'");
   assert.equal(conf.app.security.csp["img-src"], "'self' data: blob:");
   assert.equal(conf.app.security.csp["media-src"], "'self' blob:");
@@ -416,6 +416,12 @@ test("editor frame: the window capability is local-only, global Tauri stays off 
   const studioCsp = readRel("crates/easyoffice-app/src/hwp_bundle.rs").match(/STUDIO_CSP: &str = "([^"]+)"/)[1];
   assert.match(studioCsp, /^default-src 'self';/);
   assert.doesNotMatch(studioCsp, /connect-src|ipc|'unsafe-/);
+  // PD-405: the equation page's policy is the one place with an inline style allowance, and the desktop gives it to that page only.
+  const mathCsp = readRel("crates/easyoffice-app/src/hwp_bundle.rs").match(/MATH_EDITOR_CSP: &str = "([^"]+)"/)[1];
+  assert.deepEqual(mathCsp.split("; ").filter((d) => d.includes("'unsafe-inline'")), ["style-src 'self' 'unsafe-inline'"]);
+  assert.doesNotMatch(mathCsp, /connect-src|ipc|unsafe-eval|wasm|script-src[^;]*unsafe/);
+  assert.match(readRel("crates/easyoffice-desktop/src/studio_frame.rs"), /if is_math_editor_page\(request\.uri\(\)\.path\(\)\)/);
+  assert.doesNotMatch(mainCsp, /unsafe-inline|style-src/);
   // WebKit (macOS) does not match 'self' for the opaque-origin frame and blocks all its subresources:
   // the desktop answers the editor document with the policy that spells the app origin out.
   const studioFrame = readRel("crates/easyoffice-desktop/src/studio_frame.rs");
@@ -425,7 +431,8 @@ test("editor frame: the window capability is local-only, global Tauri stays off 
   assert.match(studioFrame, /WINDOWS_APP_ORIGIN: &str = "http:\/\/tauri\.localhost"/);
   assert.match(studioFrame, /CUSTOM_SCHEME_APP_ORIGIN: &str = "tauri:\/\/localhost"/);
   assert.doesNotMatch(studioFrame.split("#[cfg(test)]")[0], /request\.uri\(\)\.(authority|scheme)|uri\.authority/);
-  assert.match(readRel("crates/easyoffice-app/src/hwp_bundle.rs"), /STUDIO_CSP\.replace\("'self'", origin\)/);
+  assert.match(readRel("crates/easyoffice-app/src/hwp_bundle.rs"), /csp_for_origin\(STUDIO_CSP, origin\)/);
+  assert.match(readRel("crates/easyoffice-app/src/hwp_bundle.rs"), /policy\.replace\("'self'", origin\)/);
 });
 
 test("shell commands: only the desktop bridge calls the Tauri IPC, and it always sends the window token", () => {
