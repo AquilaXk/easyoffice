@@ -157,6 +157,8 @@ const DOC_DIALOGS = [
   ["드롭 캡", "doc-dropcap-dialog", [selectDocText, DOC_MENU("insert-dropcap-options")]],
   ["스타일", "doc-styles-dialog", [selectDocText, DOC_MENU("format-styles")]],
   ["새 스타일 만들기", "doc-style-edit-dialog", [selectDocText, DOC_MENU("format-styles"), click("#btn-doc-styles-new")]],
+  ["수식", "doc-math-dialog", [selectDocText, DOC_MENU("insert-equation")]],
+  ["텍스트 상자 도형 서식", "slide-fmt-dialog", [selectDocText, DOC_MENU("insert-textbox"), DOC_MENU("format-textbox")]],
 ];
 
 /** Violations the step may still have (`KNOWN_DIALOG_VIOLATIONS`), minus what the browser's fonts decide: a clipped box is listed but its absence is not an error. */

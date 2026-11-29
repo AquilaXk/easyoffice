@@ -1,0 +1,19 @@
+{
+  "name": "mathlive",
+  "version": "0.111.4",
+  "license": "MIT",
+  "source": "https://registry.npmjs.org/mathlive/-/mathlive-0.111.4.tgz",
+  "npmIntegrity": "sha512-1E5EOQnUHWn+KfEXaDTmuyxRWZrZw4WlQFyZLzJmjKEPdaX4WAnFqVfZb36mhulykcIl7/W7gKkTmutP2/9wjQ==",
+  "files": {
+    "mathlive.min.js": {
+      "from": "package/mathlive.min.js",
+      "bytes": 847547,
+      "sha256": "9967efce1bf98421748a8f3541739d700bf1c0beb6eb7f4c0765bd512ba65388"
+    },
+    "LICENSE.txt": {
+      "from": "package/LICENSE.txt"
+    }
+  },
+  "unmodified": true,
+  "notes": "The browser build, loaded on first use of the equation dialog. Fonts and sounds are not shipped (fontsDirectory and soundsDirectory are null)."
+}

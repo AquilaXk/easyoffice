@@ -519,6 +519,83 @@ export const docSteps = [
     await page.waitForSelector("#print-preview-pane[hidden]", { state: "attached" });
   }],
 
+  // PD-405: 보기 > 전체 화면 opens the two-page view, asks the engine for the full screen, and a second use closes the view. The
+  // engine under test may grant or refuse the full screen; either way the view is open and the status says which.
+  ["보기 > 전체 화면 opens the two-page view and the second use closes it again", async (page) => {
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="view-fullscreen"]').click());
+    await page.waitForSelector("#print-preview-pane:not([hidden]) .print-preview-sheet");
+    await page.waitForFunction(() => /전체 화면/.test(document.getElementById("status-command-feedback").textContent));
+    const state = await page.evaluate(() => ({ full: Boolean(document.fullscreenElement), said: document.getElementById("status-command-feedback").textContent }));
+    assert.equal(state.said, state.full ? "전체 화면" : "전체 화면을 쓸 수 없어 여러 페이지 보기만 열었습니다");
+    if (state.full) {
+      await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="view-fullscreen"]').click());
+      await page.waitForFunction(() => !document.fullscreenElement);
+    } else {
+      await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="view-multipage"]').click());
+    }
+    await page.waitForSelector("#print-preview-pane[hidden]", { state: "attached" });
+  }],
+
+  // PD-405: the equation field of the vendored library runs in the page under its security policy (no inline script or style
+  // allowance, no network), turns a LaTeX source into the OMML the editor keeps and draws, and takes the equation back for a change.
+  ["삽입 > 수식 loads the field library, inserts an equation as OMML drawn with MathML and opens it again with its LaTeX, with no policy violation", async (page) => {
+    await page.evaluate(() => {
+      window.__violations = [];
+      document.addEventListener("securitypolicyviolation", (e) => window.__violations.push(`${e.violatedDirective} ${e.blockedURI}`));
+      const p = document.createElement("p");
+      p.textContent = "값 ";
+      document.getElementById("doc-editor").replaceChildren(p);
+    });
+    await page.click(`${EDITOR} p`);
+    await page.keyboard.press("End");
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="insert-equation"]').click());
+    await page.waitForSelector("#doc-math-dialog[open] math-field", { timeout: 20000 });
+    await page.waitForFunction(() => document.getElementById("doc-math-field")?.getValue, null, { timeout: 20000 });
+    await page.evaluate(() => { document.getElementById("doc-math-field").value = "\\frac{a+1}{2}+\\sqrt[3]{x}"; });
+    await page.click("#btn-doc-math-ok");
+    await page.waitForSelector(`${EDITOR} .eo-math math mfrac`);
+    const saved = await page.evaluate(() => window.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(document.getElementById("doc-editor"))[0].runs.find((r) => r.math));
+    assert.match(saved.math, /^<m:oMath><m:f><m:num>.*<\/m:f><m:r><m:t>\+<\/m:t><\/m:r><m:rad><m:deg>/);
+    await page.dblclick(`${EDITOR} .eo-math`);
+    await page.waitForSelector("#doc-math-dialog[open]");
+    assert.equal(await page.evaluate(() => document.getElementById("doc-math-field").value), "\\frac{a+1}{2}+\\sqrt[3]{x}");
+    assert.equal(await page.$eval("#btn-doc-math-ok", (el) => el.textContent), "확인");
+    assert.deepEqual(await page.evaluate(() => window.__violations), [], "the library runs inside the page's policy");
+    await page.click("#doc-math-dialog [data-dialog-close]");
+  }],
+
+  ["도형 서식 of a text box: the outline and the direction are drawn, and the corner grip sizes the box into the payload", async (page) => {
+    await page.evaluate(() => {
+      const p = document.createElement("p");
+      p.textContent = "가나다라마바사 ".repeat(10);
+      document.getElementById("doc-editor").replaceChildren(p);
+    });
+    await page.click(`${EDITOR} p`);
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="insert-textbox"]').click());
+    await page.waitForSelector(`${EDITOR} .eo-textbox`);
+    await page.keyboard.type("상자");
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="format-textbox"]').click());
+    await page.waitForSelector("#slide-fmt-dialog[open]");
+    const sections = await page.evaluate(() => Object.fromEntries(["fill", "line", "dir", "shadow", "rot"].map((k) => [k, getComputedStyle(document.getElementById(`slide-fmt-${k}-section`)).display !== "none"])));
+    assert.deepEqual(sections, { fill: true, line: true, dir: true, shadow: false, rot: false });
+    await page.selectOption("#slide-fmt-line-mode", "dash");
+    await page.selectOption("#slide-fmt-dir", "rotate90");
+    await page.fill("#slide-fmt-line-w", "2");
+    await page.click("#btn-slide-fmt-ok");
+    await page.waitForFunction(() => !document.getElementById("slide-fmt-dialog").open);
+    const look = await page.$eval(`${EDITOR} .eo-textbox`, (el) => ({ style: getComputedStyle(el).borderTopStyle, width: getComputedStyle(el).borderTopWidth, mode: getComputedStyle(el).writingMode }));
+    assert.deepEqual(look, { style: "dashed", width: "3px", mode: "vertical-rl" });
+    // The grip of the browser sits at the end corner of the box's own writing mode: bottom left for text turned 90 degrees.
+    const box = await page.$eval(`${EDITOR} .eo-textbox`, (el) => { const r = el.getBoundingClientRect(); return { left: r.left, bottom: r.bottom }; });
+    await page.mouse.move(box.left + 4, box.bottom - 4);
+    await page.mouse.down();
+    await page.mouse.move(box.left - 80, box.bottom + 30, { steps: 6 });
+    await page.mouse.up();
+    const grown = await page.evaluate(() => window.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(document.getElementById("doc-editor")).flatMap((b) => b.textBoxes ?? [])[0]);
+    assert.ok(grown.widthEmu > 225 * 9525 + 40 * 9525, `the width follows the grip: ${grown.widthEmu / 9525}px`);
+    assert.deepEqual([grown.outlineDash, grown.direction, grown.border], ["dashed", "rotate90", true]);
+  }],
+
   // The Pages window (PD-399): the menus stand in the reference app's order on the real layout, and 하이라이트 and 대문자 act on the
   // real selection through the menu items the page shows.
   ["the Pages window lays its menus out in the reference order and its 하이라이트 and 대문자 items format the selection", async (page) => {

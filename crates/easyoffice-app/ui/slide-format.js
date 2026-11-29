@@ -86,6 +86,7 @@
       kit.setChecked("slide-fmt-flip-v", Boolean(el.flipV));
       const section = document.getElementById("slide-fmt-fill-section");
       if (section) section.hidden = el.kind === "image";
+      delete document.getElementById("slide-fmt-dialog")?.dataset?.eoOwner;
       kit.openDialog("slide-fmt-dialog");
       document.getElementById("btn-slide-fmt-ok")?.focus?.();
     }
@@ -113,7 +114,11 @@
       return patch;
     }
 
+    // The word processor window opens this dialog for its text box (`doc-text-box-format.js`) and applies it itself.
+    const dialogOwner = () => document.getElementById("slide-fmt-dialog")?.dataset?.eoOwner;
+
     function applyFormatShape() {
+      if (dialogOwner() === "doc") return;
       const els = selected();
       kit.closeDialog("slide-fmt-dialog");
       if (els.length === 0) return;

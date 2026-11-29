@@ -49,4 +49,7 @@ export const WORD_WEB_ONLY = new Set([
   "insert-dropcap-margin",
   "insert-dropcap-options",
   "view-multipage",
+  "view-fullscreen",
+  "format-textbox",
+  "insert-equation",
 ]);

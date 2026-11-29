@@ -7,6 +7,13 @@
   // DOCX file keeps, and the text is what the picture shows now. Reuse (구현 원칙 3단계): (1) the picture syntax is the
   // field-code grammar of ECMA-376 17.16.4; no maintained library formats it, (2) the dialog kit, the undo wrapper and the
   // selection of `doc-runs-ui.js` are used as they are, (3) the formatter below is written for the tokens the list needs.
+  //
+  // 상호 참조 > 페이지 번호 and 위/아래 (PD-405): the page number is a `PAGEREF <bookmark>` field and the position a `REF <bookmark> \p`
+  // field (ECMA-376 17.16.5.45 and 17.16.5.50; the DOCX renderer docx-preview shows the result a file holds and has no rule for
+  // them). Reuse (구현 원칙 3단계): (1) no library evaluates a field of the editor's DOM; (2) the page of a bookmark is read from the
+  // layout the status bar and the table of contents already use (`doc-pages.js` `pageOf`), and the hidden `_Ref` bookmark and
+  // the field insertion are the ones the text reference uses; (3) the position rule is the specification's: the field shows 위
+  // when the start of the bookmark comes before it in the document and 아래 when it comes after.
 
   const M = () => host.__EASYOFFICE_DOC_WORD_MODEL__;
   const DAYS = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
@@ -16,6 +23,8 @@
   const MAX_SEQ_LABELS = 64;
   const MAX_REF_TEXT = 4096;
   const MSG_MISSING_BOOKMARK = "오류! 책갈피가 정의되어 있지 않습니다.";
+  const MSG_NO_PAGES = "오류! 페이지 번호를 알 수 없습니다.";
+  const POSITION_TEXT = { above: "위", below: "아래" };
 
   // ---- the date and time pictures
 
@@ -66,7 +75,7 @@
   const markers = (root) => Array.from(root.querySelectorAll("[data-eo-bookmark-start], [data-eo-bookmark-end]"));
 
   const targetOf = (code) => String(code).trim().split(/\s+/)[1] ?? "";
-  const isRefField = (node) => typeof node.dataset?.eoFieldCode === "string" && verbOf(node.dataset.eoFieldCode) === "REF";
+  const isRefField = (node) => typeof node.dataset?.eoFieldCode === "string" && ["REF", "PAGEREF"].includes(verbOf(node.dataset.eoFieldCode));
 
   // The text between the markers of each bookmark in `wanted` (a Set of names), in document order, in one pass over `root`:
   // a name that is not there is not in the result. The result of another `REF` field is skipped (it would make nested
@@ -112,6 +121,32 @@
   // The text between a bookmark's markers, in document order; null when the bookmark is not there.
   const bookmarkText = (root, name) => bookmarkTexts(root, new Set([name])).get(name) ?? null;
 
+  // A field that shows where a bookmark is rather than its text: `PAGEREF`, and `REF` with the `\p` switch.
+  const isPlaceField = (code) => verbOf(code) === "PAGEREF" || (verbOf(code) === "REF" && /\s\\p(?=\s|$)/.test(String(code)));
+
+  // The document order of the fields and of the starts of the bookmarks, and the start marker of each bookmark name (the first).
+  function placeIndex(root) {
+    const order = new Map();
+    const starts = new Map();
+    Array.from(root.querySelectorAll("[data-eo-field-code], [data-eo-bookmark-start]")).forEach((el, i) => {
+      order.set(el, i);
+      const name = el.dataset.eoBookmarkStart;
+      if (name !== undefined && !starts.has(name)) starts.set(name, el);
+    });
+    return { order, starts };
+  }
+
+  // What a `PAGEREF` or `REF \p` field shows: the page of the start of its bookmark, read from the page layout (null while there
+  // is none: the field keeps its result), or 위 or 아래 for where the bookmark is from the field.
+  function placeResult(field, { order, starts }) {
+    const code = field.dataset.eoFieldCode;
+    const start = starts.get(targetOf(code));
+    if (!start) return MSG_MISSING_BOOKMARK;
+    if (verbOf(code) === "REF") return order.get(start) < order.get(field) ? POSITION_TEXT.above : POSITION_TEXT.below;
+    const pages = host.__EASYOFFICE_DOC_PAGES__;
+    return pages && pages.pageCount() >= 1 ? String(pages.pageOf(start)) : null;
+  }
+
   // The result a field shows now: the date or time as its picture says, the next number of a `SEQ` label (`counters`).
   function fieldResult(code, counters, now) {
     const verb = verbOf(code);
@@ -135,11 +170,17 @@
     };
     const fields = fieldsOf(root);
     const refs = [];
+    const places = [];
     for (const field of fields) {
       const code = field.dataset.eoFieldCode;
       const verb = verbOf(code);
-      if (verb === "REF") refs.push(field);
+      if (isPlaceField(code)) places.push(field);
+      else if (verb === "REF") refs.push(field);
       else if (verb === "DATE" || verb === "TIME" || verb === "SEQ") show(field, fieldResult(code, counters, now));
+    }
+    if (places.length > 0) {
+      const index = placeIndex(root);
+      for (const field of places) show(field, placeResult(field, index));
     }
     if (refs.length > 0) {
       const texts = bookmarkTexts(root, new Set(refs.map((field) => targetOf(field.dataset.eoFieldCode))));
@@ -210,12 +251,14 @@
     return { container: range.endContainer, offset: range.endOffset };
   }
 
+  // `text` is the result, or a function that gives it once the field is in the document (a position depends on where it is).
   function insertField(env, code, text) {
     const point = caretPoint(env);
     if (!point) return null;
-    const field = createField(env.document, code, text);
+    const field = createField(env.document, code, typeof text === "function" ? "" : text);
     env.runs.withUndo(() => {
       insertAt(env.document, point.container, point.offset, field);
+      if (typeof text === "function") field.textContent = text(field);
       return { changed: true };
     });
     placeCaretAfter(env.document, field);
@@ -361,7 +404,10 @@
     return captions(root).filter((c) => labelOfSeq(c.field) === label).map((c, i) => ({ value: String(i), label: String(c.p.textContent).trim().slice(0, 80) }));
   }
 
-  const xrefKinds = (type) => (type === "bookmark" ? ["책갈피 텍스트"] : type === "heading" ? ["제목 텍스트"] : ["레이블 및 번호 전체", "전체 캡션"]);
+  const KIND_PAGE = "페이지 번호";
+  const KIND_POSITION = "위/아래";
+  const xrefKinds = (type) =>
+    type === "bookmark" ? ["책갈피 텍스트", KIND_PAGE, KIND_POSITION] : type === "heading" ? ["제목 텍스트", KIND_PAGE, KIND_POSITION] : ["레이블 및 번호 전체", "전체 캡션", KIND_PAGE, KIND_POSITION];
 
   // A hidden bookmark (`_Ref<number>`) over `first` to `last` of `parent`'s children, which the reference points at; one made before is reused.
   let refCounter = 0;
@@ -391,10 +437,19 @@
   }
 
   function insertReference(env, kit, type, value, kind) {
-    const name = referenceTarget(env, type, value, kind);
+    const label = xrefKinds(type)[kind];
+    const place = label === KIND_PAGE || label === KIND_POSITION;
+    // A page or a position needs only the place of the target: a caption is marked whole.
+    const name = referenceTarget(env, type, value, place ? 1 : kind);
     if (!name) return "참조할 항목을 선택하세요";
+    const link = kit.checked("doc-xref-link") ? " \\h" : "";
+    if (place) {
+      const code = label === KIND_PAGE ? `PAGEREF ${name}${link}` : `REF ${name} \\p${link}`;
+      const field = insertField(env, code, (made) => placeResult(made, placeIndex(env.editor)) ?? MSG_NO_PAGES);
+      return field ? "" : "삽입할 위치를 먼저 선택하세요";
+    }
     const text = bookmarkText(env.editor, name) ?? MSG_MISSING_BOOKMARK;
-    const field = insertField(env, `REF ${name}${kit.checked("doc-xref-link") ? " \\h" : ""}`, text);
+    const field = insertField(env, `REF ${name}${link}`, text);
     return field ? "" : "삽입할 위치를 먼저 선택하세요";
   }
 

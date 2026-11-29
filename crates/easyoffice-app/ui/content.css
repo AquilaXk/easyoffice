@@ -161,7 +161,7 @@
 #doc-editor .eo-tab[data-eo-leader="hyphen"] { background: linear-gradient(90deg, currentColor 4px, transparent 4px) 0 82% / 7px 1px repeat-x; }
 #doc-editor .eo-tab[data-eo-leader="underscore"] { background: linear-gradient(currentColor, currentColor) 0 88% / 100% 1px no-repeat; }
 #doc-editor p[data-eo-dropcap] { float: left; margin: 0 0.08em 0 0; padding: 0; line-height: 0.82; }
-#doc-editor p[data-eo-dropcap$=",margin"] { margin-left: -1.2em; }
+#doc-editor p[data-eo-dropcap*=",margin"] { margin-left: -1.2em; }
 #doc-editor p[data-eo-dropcap^="2,"] { font-size: 2.3em; }
 #doc-editor p[data-eo-dropcap^="3,"] { font-size: 3.4em; }
 #doc-editor p[data-eo-dropcap^="4,"] { font-size: 4.5em; }
@@ -177,6 +177,14 @@
 #doc-editor .eo-textbox[data-eo-tb-wrap="behind"] { float: left; opacity: 0.55; }
 #doc-editor .eo-textbox[data-eo-tb-wrap="topBottom"] { float: none; clear: both; display: block; }
 #doc-editor .eo-textbox > p { margin: 0; }
+/* PD-405: the corner grip of the browser sizes a text box (doc-text-box-format.js keeps the size); the slide shape dialog it shares
+   hides its shadow and rotation sections for a text box and shows the text direction only for one. */
+#doc-math-dialog { width: min(560px, calc(100vw - 32px)); }
+#doc-math-dialog .doc-math-host { flex: 1 1 auto; min-width: 0; }
+#doc-math-dialog math-field { display: block; width: 100%; min-height: 3.2em; font-size: 1.5em; }
+#doc-editor .eo-textbox { resize: both; min-width: 24px; min-height: 24px; }
+#slide-fmt-dialog[data-eo-owner="doc"] #slide-fmt-shadow-section, #slide-fmt-dialog[data-eo-owner="doc"] #slide-fmt-rot-section { display: none; }
+#slide-fmt-dialog:not([data-eo-owner="doc"]) #slide-fmt-dir-section { display: none; }
 #doc-editor .eo-math { display: inline-block; vertical-align: middle; }
 .doc-pb-preview { min-width: 8em; padding: 6px 10px; text-align: center; background: var(--doc-paper); color: var(--caret-color); }
 #doc-editor[data-show-ctrl-marks="true"] [data-eo-col-break]::before { content: "단 나누기"; display: block; color: var(--accent-light); font-size: 0.75em; }

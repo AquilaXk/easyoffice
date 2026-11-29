@@ -399,6 +399,9 @@ test("editor frame: the window capability is local-only, global Tauri stays off 
   const conf = JSON.parse(readRel("crates/easyoffice-desktop/tauri.conf.json"));
   assert.equal(conf.app.withGlobalTauri, false);
   assert.equal(conf.app.security.csp["frame-src"], "'self'");
+  // PD-405: the equation field library puts a style sheet of its own into the page; scripts stay `'self'` only.
+  assert.equal(conf.app.security.csp["style-src"], "'self' 'unsafe-inline'");
+  assert.equal(conf.app.security.csp["script-src"], "'self' 'wasm-unsafe-eval'");
   assert.equal(conf.app.security.csp["img-src"], "'self' data: blob:");
   assert.equal(conf.app.security.csp["media-src"], "'self' blob:");
   assert.equal(conf.app.security.csp["base-uri"], "'none'");

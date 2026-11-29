@@ -23,6 +23,13 @@ pub const PAGES_ITEMS: &[MenuItemSpec] = &[
     sc!("format:case-all", "모두 대문자", "text-case-all"),
     sc!("format:case-small", "작은 대문자", "text-case-small"),
     sc!("format:case-title", "첫 글자만 대문자", "text-case-title"),
+    sc!("edit:transform-upper", "대문자로", "text-case-upper"),
+    sc!("edit:transform-lower", "소문자로", "text-case-lower"),
+    sc!(
+        "edit:transform-title",
+        "첫 글자를 대문자로",
+        "text-case-title"
+    ),
     sc!("arrange:wrap-inline", "줄 안", "image-wrap-inline"),
     sc!("arrange:wrap-square", "정사각형", "image-wrap-square"),
     sc!(

@@ -14,9 +14,19 @@ use super::{
 pub const PAGES_TABLE: &str = "@pages-table";
 pub const PAGES_CASE: &str = "@pages-case";
 pub const PAGES_WRAP: &str = "@pages-wrap";
+pub const PAGES_TRANSFORM: &str = "@pages-transform";
 
 /// The submenus of the bar below.
-pub const PAGES_SUBMENUS: [TokenSubmenu; 3] = [
+pub const PAGES_SUBMENUS: [TokenSubmenu; 4] = [
+    TokenSubmenu {
+        token: PAGES_TRANSFORM,
+        title: "변환",
+        lines: &[
+            "edit:transform-upper",
+            "edit:transform-lower",
+            "edit:transform-title",
+        ],
+    },
     TokenSubmenu {
         token: PAGES_TABLE,
         title: "표",
@@ -97,6 +107,7 @@ const EDIT_PAGES: MenuSpec = menu(
         S,
         "edit:find",
         "edit:replace",
+        PAGES_TRANSFORM,
     ],
 );
 const INSERT_PAGES: MenuSpec = menu(

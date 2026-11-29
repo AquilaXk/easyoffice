@@ -6,7 +6,8 @@
   //  - tab stops are the paragraph's `data-eo-tabs` ("8000:right:dot;2000:center:none"), painted by `doc-word-tabs.js`;
   //  - the border is `data-eo-border` ("top=single,6,FF0000,4;bottom=..."), shown by inline border styles, and the shading
   //    is `data-eo-shade` with the background color; both follow `parseBorderProperties` of the DOCX renderer docx-preview;
-  //  - a drop cap paragraph has `data-eo-dropcap` ("3,drop"), which floats it left as docx-preview's `parseFrame` does;
+  //  - a drop cap paragraph has `data-eo-dropcap` ("3,drop", or "3,drop,283" with the distance from the text in twips), which
+  //    floats it left as docx-preview's `parseFrame` does;
   //  - a column break is `data-eo-col-break`, a style of the user `data-eo-style`;
   //  - a text box is `div.eo-textbox` inside the paragraph that holds its anchor, with its own paragraphs;
   //  - an equation is `span.eo-math[data-eo-omml]`: the OMML stays as the file wrote it, and `doc-word-math.js` draws it as
@@ -26,6 +27,8 @@
   const MAX_TEXT_BOX_EMU = 20116800;
   const MIN_TEXT_BOX_EMU = 36000;
   const HEX6 = /^[0-9A-F]{6}$/;
+  const MAX_CAP_DISTANCE = 2880;
+  const TWIPS_PER_PX = 15;
   const PX_PER_PT = 96 / 72;
   const PX_PER_EMU = 1 / 9525;
   const CSS_BORDER = { single: "solid", double: "double", dotted: "dotted", dashed: "dashed" };
@@ -97,6 +100,45 @@
 
   const el = (tag, attrs, data, children, style) => ({ t: "el", tag, attrs: attrs || {}, data: data || {}, style: style || {}, children: children || [] });
 
+  // ---- the look of a text box (PD-405): the outline's color, width and dash and the direction of the text. The data of the box:
+  // `data-eo-tb-line` (color), `data-eo-tb-line-w` (eighths of a point), `data-eo-tb-dash` (dashed, dotted; none is solid) and
+  // `data-eo-tb-dir` (rotate90, rotate270; none is horizontal). The outline is drawn the way the DOCX renderer docx-preview draws
+  // a border (width in points, a line style, a color), the direction as the CSS writing mode of the box.
+  const TB_DASHES = ["dashed", "dotted"];
+  const TB_DIRECTIONS = ["rotate90", "rotate270"];
+  const TB_DASH_CSS = { dashed: "dashed", dotted: "dotted" };
+  const TB_WRITING = { rotate90: ["vertical-rl", "sideways"], rotate270: ["sideways-lr", "mixed"] };
+
+  // The checked look of a box from its payload entry (`outlineColor`, `outlineEighths`, `outlineDash`, `direction`).
+  function boxLook(entry) {
+    const look = {};
+    if (hex(entry.outlineColor)) look.color = hex(entry.outlineColor);
+    if (int(entry.outlineEighths) && entry.outlineEighths >= 2 && entry.outlineEighths <= 96) look.eighths = entry.outlineEighths;
+    if (TB_DASHES.includes(entry.outlineDash)) look.dash = entry.outlineDash;
+    if (TB_DIRECTIONS.includes(entry.direction)) look.direction = entry.direction;
+    return look;
+  }
+
+  // The data a look is kept as on the box element; an absent value is an empty string (the caller deletes it).
+  const boxData = (look) => ({
+    eoTbLine: look.color ?? "",
+    eoTbLineW: look.eighths ? String(look.eighths) : "",
+    eoTbDash: look.dash ?? "",
+    eoTbDir: look.direction ?? "",
+  });
+
+  // The inline style of a box for its look and whether it has an outline (without a color the stylesheet's outline stays).
+  function boxStyle(look, border) {
+    const [mode, orientation] = TB_WRITING[look.direction] ?? ["", ""];
+    return {
+      borderColor: border && look.color ? "#" + look.color : "",
+      borderWidth: border && look.eighths ? Math.max(1, Math.round((look.eighths / 8) * PX_PER_PT)) + "px" : "",
+      borderStyle: border && look.dash ? TB_DASH_CSS[look.dash] : "",
+      writingMode: mode,
+      textOrientation: orientation,
+    };
+  }
+
   function textBoxSpec(box, buildNodes) {
     const w = box.widthEmu;
     const h = box.heightEmu;
@@ -104,10 +146,12 @@
     if (!int(w) || !int(h) || w < MIN_TEXT_BOX_EMU || h < MIN_TEXT_BOX_EMU || w > MAX_TEXT_BOX_EMU || h > MAX_TEXT_BOX_EMU) return null;
     const children = buildNodes(Array.isArray(box.paragraphs) ? box.paragraphs : []);
     if (children.length === 0) children.push(el("p", {}, {}, [el("br")]));
-    const style = { width: Math.round(w * PX_PER_EMU) + "px", minHeight: "", height: Math.round(h * PX_PER_EMU) + "px" };
+    const look = boxLook(box);
+    const style = { width: Math.round(w * PX_PER_EMU) + "px", minHeight: "", height: Math.round(h * PX_PER_EMU) + "px", ...boxStyle(look, box.border === true) };
     const fill = hex(box.fill);
     if (fill) style.backgroundColor = "#" + fill;
     const data = { eoTextbox: "1", eoTbWrap: wrap, eoTbW: String(w), eoTbH: String(h) };
+    for (const [key, value] of Object.entries(boxData(look))) if (value) data[key] = value;
     if (fill) data.eoTbFill = fill;
     if (box.border === true) data.eoTbBorder = "1";
     return el("div", { class: "eo-textbox", contenteditable: "true" }, data, children, style);
@@ -126,7 +170,11 @@
     }
     showLook(spec.style, spec.data, { tabs, borders, shade: hex(block.shade) });
     const cap = block.dropCap;
-    if (cap && int(cap.lines) && cap.lines >= 2 && cap.lines <= 10) spec.data.eoDropcap = cap.lines + "," + (cap.margin === true ? "margin" : "drop");
+    if (cap && int(cap.lines) && cap.lines >= 2 && cap.lines <= 10) {
+      const distance = int(cap.distance) && cap.distance > 0 && cap.distance <= MAX_CAP_DISTANCE ? cap.distance : 0;
+      spec.data.eoDropcap = cap.lines + "," + (cap.margin === true ? "margin" : "drop") + (distance > 0 ? "," + distance : "");
+      if (distance > 0) spec.style.marginRight = Math.round(distance / TWIPS_PER_PX) + "px";
+    }
     if (block.columnBreak === true) spec.data.eoColBreak = "1";
     if (typeof block.styleName === "string" && block.styleName && block.styleName.length <= MAX_STYLE_NAME) spec.data.eoStyle = block.styleName;
     const look = block.columnLook;
@@ -158,6 +206,11 @@
     if (!int(w) || !int(h) || w < MIN_TEXT_BOX_EMU || h < MIN_TEXT_BOX_EMU || w > MAX_TEXT_BOX_EMU || h > MAX_TEXT_BOX_EMU) return null;
     const entry = { widthEmu: w, heightEmu: h, wrap: WRAPS.includes(d.eoTbWrap) ? d.eoTbWrap : "square", border: d.eoTbBorder === "1" };
     if (hex(d.eoTbFill)) entry.fill = hex(d.eoTbFill);
+    const look = boxLook({ outlineColor: d.eoTbLine, outlineEighths: Number(d.eoTbLineW), outlineDash: d.eoTbDash, direction: d.eoTbDir });
+    if (look.color) entry.outlineColor = look.color;
+    if (look.eighths) entry.outlineEighths = look.eighths;
+    if (look.dash) entry.outlineDash = look.dash;
+    if (look.direction) entry.direction = look.direction;
     entry.paragraphs = collect(box)
       .filter((b) => b.type === "paragraph")
       .slice(0, 64)
@@ -176,8 +229,11 @@
       out.border = Object.fromEntries(Object.entries(borders).map(([side, l]) => [side, { style: l.style, eighths: l.eighths, space: l.space, ...(l.color ? { color: l.color } : {}) }]));
     }
     if (hex(d.eoShade)) out.shade = hex(d.eoShade);
-    const cap = /^(\d+),(drop|margin)$/.exec(d.eoDropcap ?? "");
-    if (cap && Number(cap[1]) >= 2 && Number(cap[1]) <= 10) out.dropCap = { lines: Number(cap[1]), margin: cap[2] === "margin" };
+    const cap = /^(\d+),(drop|margin)(?:,(\d+))?$/.exec(d.eoDropcap ?? "");
+    if (cap && Number(cap[1]) >= 2 && Number(cap[1]) <= 10) {
+      out.dropCap = { lines: Number(cap[1]), margin: cap[2] === "margin" };
+      if (Number(cap[3]) > 0 && Number(cap[3]) <= MAX_CAP_DISTANCE) out.dropCap.distance = Number(cap[3]);
+    }
     if (d.eoColBreak === "1") out.columnBreak = true;
     if (d.eoStyle && d.eoStyle.length <= MAX_STYLE_NAME) out.styleName = d.eoStyle;
     const look = /^([01]),(none|first|last)$/.exec(d.eoColLook ?? "");
@@ -244,6 +300,6 @@
 
   host.__EASYOFFICE_DOC_WORD_BLOCKS__ = {
     TAB_ALIGNS, TAB_LEADERS, BORDER_STYLES, BORDER_SIDES, decodeTabs, encodeTabs, decodeBorders, encodeBorders, borderCss, showLook,
-    paragraph, mathSpec, mathRun, textBoxEntry, paragraphKeys, cleanStyles, cleanColumns, isReservedStyleName,
+    paragraph, mathSpec, mathRun, textBoxEntry, boxLook, boxData, boxStyle, paragraphKeys, cleanStyles, cleanColumns, isReservedStyleName,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { readConfig, resolveGitExecutable, verifyUpstream } from "./verify-rhwp-upstream.mjs";
 import { verifyOverrides } from "./hwp-studio-overrides.mjs";
 import { checkFonts } from "./verify-fonts.mjs";
+import { checkUiVendor, VENDOR_DIR_REL } from "./verify-ui-vendor.mjs";
 import { findBareSorts, isSortRuleScoped } from "./sort-comparator-rule.mjs";
 import { findHtmlSinkViolations } from "./html-sink-rule.mjs";
 import { findIntakeViolations } from "./intake-rules.mjs";
@@ -63,7 +64,10 @@ const REQUIRED_TRACKED_CONTRACTS = [
   "crates/easyoffice-app/ui/doc-para-border.js",
   "crates/easyoffice-app/ui/doc-drop-cap.js",
   "crates/easyoffice-app/ui/doc-text-box.js",
+  "crates/easyoffice-app/ui/doc-text-box-format.js",
   "crates/easyoffice-app/ui/doc-word-math.js",
+  "crates/easyoffice-app/ui/doc-math-convert.js",
+  "crates/easyoffice-app/ui/doc-math-edit.js",
   "crates/easyoffice-app/ui/doc-styles.js",
   "crates/easyoffice-app/ui/doc-view-pages.js",
   "crates/easyoffice-app/ui/doc-dialogs-ext.js",
@@ -354,9 +358,11 @@ const IGNORED_ROOT_FILES = new Set(FORBIDDEN_GIT_PATHS);
 //  - third_party/rhwp: read-only upstream submodule (scripts/verify-rhwp-upstream.mjs),
 //  - vendor/rhwp-core: prebuilt WASM package, size and SHA-256 per file (scripts/verify-rhwp-core.mjs),
 //  - crates/easyoffice-app/ui/hwp-studio: generated editor bundle, never tracked (checked below) and
-//    statically checked after every build (scripts/check-hwp-studio-bundle.mjs).
+//    statically checked after every build (scripts/check-hwp-studio-bundle.mjs),
+//  - crates/easyoffice-app/ui/vendor: third-party browser builds as published, size and SHA-256 per file and an allowed
+//    license (scripts/verify-ui-vendor.mjs, PD-405).
 // Forbidden local-only files are still rejected anywhere by the tracked-file check.
-const IGNORED_ROOT_PATHS = new Set(["third_party/rhwp", "vendor/rhwp-core", "crates/easyoffice-app/ui/hwp-studio"]);
+const IGNORED_ROOT_PATHS = new Set(["third_party/rhwp", "vendor/rhwp-core", "crates/easyoffice-app/ui/hwp-studio", VENDOR_DIR_REL]);
 
 const TEXT_EXTENSIONS = new Set([
   ".md",
@@ -498,6 +504,7 @@ try {
   errors.push(`hwp-studio overrides: ${err.message}`);
 }
 for (const fontError of checkFonts(ROOT)) errors.push(`bundled fonts: ${fontError}`);
+for (const vendorError of checkUiVendor(ROOT)) errors.push(`vendored page scripts: ${vendorError}`);
 try {
   const generated = execFileSync(resolveGitExecutable(), ["ls-files", "--", "crates/easyoffice-app/ui/hwp-studio"], {
     cwd: ROOT,
@@ -644,10 +651,13 @@ for (const file of files) {
 const DESKTOP_SHELL_MANIFEST = "crates/easyoffice-desktop/Cargo.toml";
 const DESKTOP_SHELL_CONFIG = "crates/easyoffice-desktop/tauri.conf.json";
 // PD-083: the embedded editor needs WebAssembly compilation (`wasm-unsafe-eval`, never `unsafe-eval`),
-// `data:`/`blob:` images and a same-origin frame; there is still no inline script/style allowance.
+// `data:`/`blob:` images and a same-origin frame; there is still no inline script allowance. PD-405: the equation field library
+// puts a style sheet of its own into the page, which the engine refuses without `style-src 'unsafe-inline'` (styles run no script;
+// the HTML and JS guards below still forbid `style=` attributes in our own files).
 const DESKTOP_SHELL_CSP = {
   "default-src": "'self'",
   "script-src": "'self' 'wasm-unsafe-eval'",
+  "style-src": "'self' 'unsafe-inline'",
   "img-src": "'self' data: blob:",
   // PD-404: a slide's audio and video play from `blob:` URLs of the bytes the page holds.
   "media-src": "'self' blob:",

@@ -22,7 +22,7 @@
   const el = (tag, attrs, data, children) => ({ t: "el", tag, attrs: attrs || {}, data: data || {}, style: {}, children: children || [] });
 
   const isBookmarkName = (name) => NAME_RE.test(String(name ?? "")) && !String(name).startsWith("_Toc") && name !== "_GoBack";
-  const isFieldCode = (code) => typeof code === "string" && code.length > 0 && code.length <= MAX_FIELD_CODE && /^(DATE|TIME|REF|SEQ)\b/i.test(code.trim());
+  const isFieldCode = (code) => typeof code === "string" && code.length > 0 && code.length <= MAX_FIELD_CODE && /^(DATE|TIME|REF|SEQ|PAGEREF)\b/i.test(code.trim()) && (!/^PAGEREF\b/i.test(code.trim()) || isBookmarkName(code.trim().split(/\s+/)[1]));
 
   // ---- open: the decoded document to editor specs
 

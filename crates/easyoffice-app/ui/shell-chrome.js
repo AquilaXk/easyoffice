@@ -111,6 +111,7 @@
     "format:case-all": "studio-cmd:text-case-all",
     "format:case-small": "studio-cmd:text-case-small",
     "format:case-title": "studio-cmd:text-case-title",
+    "edit:transform-upper": "studio-cmd:text-case-upper", "edit:transform-lower": "studio-cmd:text-case-lower", "edit:transform-title": "studio-cmd:text-case-title",
     "arrange:wrap-inline": "studio-cmd:image-wrap-inline",
     "arrange:wrap-square": "studio-cmd:image-wrap-square",
     "arrange:wrap-top-bottom": "studio-cmd:image-wrap-top-bottom",

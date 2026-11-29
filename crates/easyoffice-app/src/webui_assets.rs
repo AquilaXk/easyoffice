@@ -115,6 +115,8 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "doc-ime.js",
     "doc-line-spacing.js",
     "doc-link.js",
+    "doc-math-convert.js",
+    "doc-math-edit.js",
     "doc-notes-ui.js",
     "doc-notes.js",
     "doc-open-type.js",
@@ -137,6 +139,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "doc-table-style.js",
     "doc-table-tab.js",
     "doc-table.js",
+    "doc-text-box-format.js",
     "doc-text-box.js",
     "doc-text-case.js",
     "doc-text-fx.js",
@@ -325,6 +328,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "theme.js",
     "toolbar-scroll.js",
     "update-notice.js",
+    "vendor/mathlive/mathlive.min.js",
     "window-bridge.js",
     "workspace-history.js",
     "workspace-panels.js",
@@ -375,6 +379,17 @@ mod tests {
                 pair[1].0
             );
         }
+    }
+
+    /// The equation dialog loads this script by name when it first opens (PD-405); it is no `src` of `index.html`, so this test
+    /// is what keeps `--serve` and the desktop shell serving it. The size is the pinned one of `PROVENANCE.json`.
+    #[test]
+    fn the_vendored_equation_script_is_served_as_javascript() {
+        let (content_type, body) =
+            static_asset("/vendor/mathlive/mathlive.min.js").expect("the script is served");
+        assert_eq!(content_type, JS_CT);
+        assert_eq!(body.len(), 847_547);
+        assert!(static_asset("/vendor/mathlive/PROVENANCE.json").is_none());
     }
 
     #[test]

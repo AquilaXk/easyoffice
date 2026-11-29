@@ -131,6 +131,14 @@
                 </div>
               </div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="replace" role="menuitem" tabindex="-1"><span class="md-label">찾기 및 대치</span><span class="md-shortcut">⌃H</span></div>
+              <div class="md-sub" data-kinds="PAGES" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">변환</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="변환">
+                  <div class="md-item" data-studio-menu-cmd="text-case-upper" role="menuitem" tabindex="-1"><span class="md-label">대문자로</span></div>
+                  <div class="md-item" data-studio-menu-cmd="text-case-lower" role="menuitem" tabindex="-1"><span class="md-label">소문자로</span></div>
+                  <div class="md-item" data-studio-menu-cmd="text-case-title" role="menuitem" tabindex="-1"><span class="md-label">첫 글자를 대문자로</span></div>
+                </div>
+              </div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="replace" role="menuitem" tabindex="-1"><span class="md-label">찾아 바꾸기</span><span class="md-shortcut">Ctrl+F2</span></div>
               <div class="md-item" data-studio-menu-cmd="palette" role="menuitem" tabindex="-1"><span class="md-label">명령 검색</span><span class="md-shortcut">Ctrl+/</span></div>
             </div>
@@ -149,6 +157,7 @@
               <div class="md-item" data-studio-menu-cmd="zoom-out" role="menuitem" tabindex="-1"><span class="md-label">축소</span><span class="md-shortcut">Ctrl+-</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="zoom-fit-page" role="menuitem" tabindex="-1"><span class="md-label">한 페이지</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="view-multipage" role="menuitem" tabindex="-1"><span class="md-label">여러 페이지</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="view-fullscreen" role="menuitem" tabindex="-1"><span class="md-label">전체 화면</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="zoom-fit-width" role="menuitem" tabindex="-1"><span class="md-label">페이지 너비</span></div>
               <div class="md-item" data-kinds="PAGES HWP SHEET SLIDE PDF" data-studio-menu-cmd="zoom-fit-page" role="menuitem" tabindex="-1"><span class="md-label">쪽 맞춤</span></div>
               <div class="md-item" data-kinds="PAGES HWP SHEET SLIDE PDF" data-studio-menu-cmd="zoom-fit-width" role="menuitem" tabindex="-1"><span class="md-label">폭 맞춤</span></div>
@@ -218,6 +227,7 @@
               </div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="mod-symbol" role="menuitem" tabindex="-1"><span class="md-label">문자표</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-textbox" role="menuitem" tabindex="-1"><span class="md-label">텍스트 상자</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-equation" role="menuitem" tabindex="-1"><span class="md-label">수식</span></div>
               <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">드롭 캡</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="드롭 캡">
@@ -336,6 +346,7 @@
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="para-tabs" role="menuitem" tabindex="-1"><span class="md-label">탭…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-borders" role="menuitem" tabindex="-1"><span class="md-label">테두리 및 음영…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-styles" role="menuitem" tabindex="-1"><span class="md-label">스타일…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-textbox" role="menuitem" tabindex="-1"><span class="md-label">도형 서식…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-painter" role="menuitem" tabindex="-1"><span class="md-label">서식 복사</span><span class="md-shortcut">Ctrl+Shift+C</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-paste" role="menuitem" tabindex="-1"><span class="md-label">서식 붙여넣기</span><span class="md-shortcut">Ctrl+Shift+V</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-clear" role="menuitem" tabindex="-1"><span class="md-label">모든 서식 지우기</span></div>
@@ -2098,11 +2109,27 @@
         <div class="dialog-title"><span id="doc-dc-title">드롭 캡</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-body">
           <div class="dialog-row"><span class="dialog-label">위치</span><label class="dialog-checkbox"><input type="radio" name="doc-dc-pos" value="none" checked />없음(N)</label><label class="dialog-checkbox"><input type="radio" name="doc-dc-pos" value="drop" />텍스트에 넣기(D)</label><label class="dialog-checkbox"><input type="radio" name="doc-dc-pos" value="margin" />여백에 넣기(M)</label></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-dc-font">글꼴(F)</label><input id="doc-dc-font" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" /></div>
           <div class="dialog-row"><label class="dialog-label" for="doc-dc-lines">줄 수(L)</label><input id="doc-dc-lines" class="dialog-input" type="number" min="2" max="10" step="1" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-dc-distance">본문과의 거리(X)</label><input id="doc-dc-distance" class="dialog-input" type="number" min="0" max="5.08" step="0.1" /><span class="dialog-unit">cm</span></div>
           <div class="dialog-status-row"><span id="doc-dc-status" class="dialog-status" role="status" aria-live="polite"></span></div>
         </div>
         <div class="dialog-footer">
           <button id="btn-doc-dc-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-math-dialog" class="tool-dialog" aria-labelledby="doc-math-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-math-title">수식</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><div id="doc-math-host" class="doc-math-host"></div></div>
+          <div class="dialog-status-row"><span id="doc-math-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-math-ok" type="button" class="dialog-btn dialog-btn-primary">삽입(I)</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -3912,6 +3939,10 @@
             <div class="dialog-row"><label class="dialog-label" for="slide-fmt-line-mode">선</label><select id="slide-fmt-line-mode" class="sb-combo dialog-select"><option value="none">선 없음</option><option value="solid" selected>실선</option><option value="dash">파선</option><option value="dot">점선</option></select><span class="dialog-label">색</span><div id="slide-fmt-line-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="선 색" aria-label="선 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-fmt-line" type="color" value="#1d4ed8" aria-label="선 색" /><div id="slide-fmt-line-palette" class="sb-hl-palette" hidden></div></div></div>
             <div class="dialog-row"><label class="dialog-label" for="slide-fmt-line-w">너비</label><input id="slide-fmt-line-w" type="number" min="0" max="24" step="0.25" value="2" class="dialog-input" /><span class="dialog-unit">pt</span></div>
           </div>
+          <div class="dialog-section" id="slide-fmt-dir-section">
+            <div class="dialog-section-title">텍스트 상자</div>
+            <div class="dialog-row"><label class="dialog-label" for="slide-fmt-dir">텍스트 방향</label><select id="slide-fmt-dir" class="sb-combo dialog-select"><option value="horizontal" selected>가로</option><option value="rotate90">모든 텍스트를 90° 회전</option><option value="rotate270">모든 텍스트를 270° 회전</option></select></div>
+          </div>
           <div class="dialog-section" id="slide-fmt-shadow-section">
             <div class="dialog-section-title">그림자</div>
             <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="slide-fmt-shadow" type="checkbox" /> 그림자</label><span class="dialog-label">색</span><div id="slide-fmt-shadow-color-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="그림자 색" aria-label="그림자 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-fmt-shadow-color" type="color" value="#000000" aria-label="그림자 색" /><div id="slide-fmt-shadow-color-palette" class="sb-hl-palette" hidden></div></div></div>
@@ -4378,7 +4409,10 @@
     <script src="./doc-para-border.js"></script>
     <script src="./doc-drop-cap.js"></script>
     <script src="./doc-text-box.js"></script>
+    <script src="./doc-text-box-format.js"></script>
     <script src="./doc-word-math.js"></script>
+    <script src="./doc-math-convert.js"></script>
+    <script src="./doc-math-edit.js"></script>
     <script src="./doc-styles.js"></script>
     <script src="./doc-view-pages.js"></script>
     <script src="./pages-commands.js"></script>

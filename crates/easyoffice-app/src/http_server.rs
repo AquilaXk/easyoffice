@@ -120,8 +120,10 @@ pub fn is_allowed_origin(origin: &str, port: u16) -> bool {
 /// CSP of the main page and every API/error response. A same-origin <iframe> is already allowed by
 /// the `default-src` fallback (`frame-src` -> `child-src` -> `default-src`), so the editor frame
 /// needs no relaxation here; only `/hwp-studio/*` gets its own policy (`hwp_bundle::STUDIO_CSP`).
+/// `style-src 'unsafe-inline'` is for the equation field of the word processor window (PD-405): the input field library puts its
+/// own style sheet into the page, and the engine refuses a style sheet that is no file of ours without it. Script stays `'self'`.
 const MAIN_CSP: &str =
-    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
 
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
     write_http_bytes(stream, status, content_type, MAIN_CSP, "", body.as_bytes());
