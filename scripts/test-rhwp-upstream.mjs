@@ -315,6 +315,26 @@ test("provenance must agree with config/rhwp-upstream.json", () => {
   }
 });
 
+test("provenance records the path remapping and the wasm-opt release of the build", () => {
+  const dir = makeRepo();
+  const cfg = JSON.parse(fs.readFileSync(path.join(dir, "config/rhwp-upstream.json"), "utf8"));
+  const file = path.join(dir, "vendor/rhwp-core/PROVENANCE.json");
+  const prov = JSON.parse(fs.readFileSync(file, "utf8"));
+  try {
+    assert.deepEqual(checkVendorCore(dir, cfg), []);
+    fs.writeFileSync(file, JSON.stringify({ ...prov, rustflags: "-C target-feature=+simd128" }));
+    assert.ok(checkVendorCore(dir, cfg).some((e) => e.includes("rustflags")));
+    const { rustflags: _removed, ...withoutFlags } = prov;
+    fs.writeFileSync(file, JSON.stringify(withoutFlags));
+    assert.ok(checkVendorCore(dir, cfg).some((e) => e.includes("rustflags")));
+    const { wasmOptVersion: _gone, ...withoutOpt } = prov;
+    fs.writeFileSync(file, JSON.stringify(withoutOpt));
+    assert.ok(checkVendorCore(dir, cfg).some((e) => e.includes("wasmOptVersion")));
+  } finally {
+    cleanup(dir);
+  }
+});
+
 // rhwp 0.9 links the ureq 3 HTTP client with rustls and ring for its native web font download. The product works
 // offline, so the crate is replaced by a stand-in whose requests fail (vendor/ureq-offline, PD-403) and no TLS
 // library is in either lock file.

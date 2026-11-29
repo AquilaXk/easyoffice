@@ -16,7 +16,6 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 
 /// Kind of face a name stands for; it picks the replacement chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,33 +290,12 @@ fn expand_many_into(value: &str, out: &mut String) -> bool {
 /// is expanded again each time it appears, so a hostile page cannot grow the memo.
 const MEMO_LIMIT: usize = 4096;
 
-/// FNV-1a over the bytes of a list: the lists are short ASCII/Hangul strings and the memo is private to one page,
-/// so the default hasher's flooding resistance is not worth its cost here.
-struct Fnv(u64);
-
-impl Default for Fnv {
-    fn default() -> Self {
-        Fnv(0xcbf2_9ce4_8422_2325)
-    }
-}
-
-impl Hasher for Fnv {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-}
-
-/// The expansion of each distinct `font-family` list of one page, kept in one buffer.
+/// The expansion of each distinct `font-family` list of one page, kept in one buffer. The map uses the standard
+/// randomly keyed hasher: the keys come from the page, which may be hostile.
 #[derive(Default)]
 struct ExpansionMemo<'a> {
     /// List -> its expansion as a range of `arena`, or `None` when the list needs no fallbacks.
-    known: HashMap<&'a str, Option<(usize, usize)>, BuildHasherDefault<Fnv>>,
+    known: HashMap<&'a str, Option<(usize, usize)>>,
     arena: String,
     scratch: String,
 }

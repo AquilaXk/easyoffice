@@ -1,3 +1,8 @@
+# CAUTION (PD-403): this crate replaces the whole `ureq` 3 crate for every dependent through [patch.crates-io] in
+# the root Cargo.toml and in apps/quicklook/rust/Cargo.toml. It has only the calls rhwp's web font download makes
+# and every request fails. If a crate of this repository ever depends on `ureq` 3 itself, it would silently get this
+# stand-in (requests failing at run time, or a compile error for a call it lacks). Check `cargo tree -i ureq@3`
+# before adding such a dependency, and drop the patch once rhwp can leave its font download out.
 [package]
 name = "ureq"
 version = "3.5.2"

@@ -18,15 +18,18 @@ import { readConfig } from "./verify-rhwp-upstream.mjs";
 import { PROVENANCE_REL, REQUIRED_VENDOR_FILES, VENDOR_DIR_REL, checkVendorCore, describeArtifacts } from "./verify-rhwp-core.mjs";
 
 function parseArgs(argv) {
-  const opts = { outDir: null, wasmPack: null, host: null };
+  const opts = { outDir: null, wasmPack: null, wasmOpt: null, rustflags: null, host: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--wasm-pack" && argv[i + 1]) opts.wasmPack = argv[++i];
+    else if (argv[i] === "--wasm-opt" && argv[i + 1]) opts.wasmOpt = argv[++i];
+    else if (argv[i] === "--rustflags" && argv[i + 1]) opts.rustflags = argv[++i];
     else if (argv[i] === "--host" && argv[i + 1]) opts.host = argv[++i];
     else if (!argv[i].startsWith("--") && !opts.outDir) opts.outDir = argv[i];
     else throw new Error(`Unknown argument: ${argv[i]}`);
   }
-  if (!opts.outDir || !opts.wasmPack || !path.isAbsolute(opts.wasmPack)) {
-    throw new Error("usage: vendor-rhwp-core.mjs <outDir> --wasm-pack <absolute path> [--host <text>]");
+  const absolute = (file) => file && path.isAbsolute(file);
+  if (!opts.outDir || !absolute(opts.wasmPack) || !absolute(opts.wasmOpt) || !opts.rustflags) {
+    throw new Error("usage: vendor-rhwp-core.mjs <outDir> --wasm-pack <absolute path> --wasm-opt <absolute path> --rustflags <RUSTFLAGS text> [--host <text>]");
   }
   return opts;
 }
@@ -50,7 +53,11 @@ function main() {
     commit: config.commit,
     rustToolchain: config.rustToolchain,
     wasmPackVersion: config.wasmPackVersion,
-    buildCommand: "CARGO_PROFILE_RELEASE_OPT_LEVEL=s wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp, no extra RUSTFLAGS)",
+    // The wasm-opt wasm-pack downloads and runs on the module (binaryen release number).
+    wasmOptVersion: execFileSync(opts.wasmOpt, ["--version"], { encoding: "utf8" }).trim().replace(/^wasm-opt\s+version\s+/, ""),
+    // Absolute paths of the build host are mapped away so that the module (panic messages, file names) does not carry them.
+    rustflags: opts.rustflags,
+    buildCommand: "CARGO_PROFILE_RELEASE_OPT_LEVEL=s RUSTFLAGS=<rustflags> wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp)",
     buildHost: opts.host ?? `${process.platform}-${process.arch}`,
     artifacts: describeArtifacts(target),
   };

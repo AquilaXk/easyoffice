@@ -44,6 +44,13 @@ function checkProvenanceFields(provenance, config) {
   if (typeof command !== "string" || !command.includes("wasm-pack") || !command.includes("--target web")) {
     errors.push(`${PROVENANCE_REL}: buildCommand must record the wasm-pack invocation`);
   }
+  // Reproducibility (PD-403): the flags, the binaryen release and the path remapping of the build are recorded.
+  if (typeof provenance.rustflags !== "string" || !provenance.rustflags.includes("--remap-path-prefix=")) {
+    errors.push(`${PROVENANCE_REL}: rustflags must record the --remap-path-prefix flags of the build`);
+  }
+  if (typeof provenance.wasmOptVersion !== "string" || provenance.wasmOptVersion === "") {
+    errors.push(`${PROVENANCE_REL}: wasmOptVersion must record the wasm-opt release`);
+  }
   return errors;
 }
 

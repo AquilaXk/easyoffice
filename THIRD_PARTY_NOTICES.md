@@ -34,6 +34,84 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## JPEG code of the rhwp checkout (Independent JPEG Group terms, PD-403)
+
+This software is based in part on the work of the Independent JPEG Group.
+
+rhwp 0.9.1 links two vendored JPEG crates into the rhwp WebAssembly module, into the desktop shell and into the Quick Look extension: `rhwp-jpeg-encoder` (license `(MIT OR Apache-2.0) AND IJG`, a copy of the `jpeg-encoder` crate whose forward DCT is ported from mozjpeg and the x86 SIMD extension of the IJG library) and `rhwp-zune-jpeg` (license `(MIT OR Apache-2.0 OR Zlib) AND IJG`, a copy of the `zune-jpeg` crate that carries the IJG README). The IJG part of each stays under the IJG conditions below; the rest keeps the MIT, Apache-2.0 or Zlib terms of its crate. The sources and their license files are in the pinned checkout: `third_party/rhwp/vendor/rhwp-jpeg-encoder/LICENSE-IJG` (the conditions below, with `LICENSE-MIT` and `LICENSE-APACHE` next to it) and `third_party/rhwp/vendor/rhwp-zune-jpeg/README.ijg` (the IJG README with the same conditions, with `LICENSE-MIT`, `LICENSE-APACHE` and `LICENSE-ZLIB`). Nothing of either crate is changed here, so condition (1) of the conditions is met by those files and (2) by the sentence above. The documentation also states that the executable code of the program contains work of the Independent JPEG Group.
+
+```text
+This software is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+All Rights Reserved except as specified below.
+
+Permission is hereby granted to use, copy, modify, and distribute this
+software (or portions thereof) for any purpose, without fee, subject to these
+conditions:
+(1) If any part of the source code for this software is distributed, then this
+README file must be included, with this copyright and no-warranty notice
+unaltered; and any additions, deletions, or changes to the original files
+must be clearly indicated in accompanying documentation.
+(2) If only executable code is distributed, then the accompanying
+documentation must state that "this software is based in part on the work of
+the Independent JPEG Group".
+(3) Permission for use of this software is granted only if the user accepts
+full responsibility for any undesirable consequences; the authors accept
+NO LIABILITY for damages of any kind.
+
+These conditions apply to any software derived from or based on the IJG code,
+not just to the unmodified library.  If you use our work, you ought to
+acknowledge us.
+
+Permission is NOT granted for the use of any IJG author's name or company name
+in advertising or publicity relating to this software or products derived from
+it. This software may be referred to only as "the Independent JPEG Group's
+software".
+
+We specifically permit and encourage the use of this software as the basis of
+commercial products, provided that all warranty or liability claims are
+assumed by the product vendor.
+```
+
+## Font data inside the rhwp WebAssembly module (GUST Font License, URW metrics, PD-403)
+
+The rhwp 0.9.1 module in `vendor/rhwp-core/rhwp_bg.wasm` embeds two kinds of font data. Neither is a font file that the editor installs or shows as a face for the user's text.
+
+**Latin Modern Math (GUST Font License).** `src/renderer/equation/variable_outline.rs` includes `assets/fonts/LatinModernMath-VariableOutline-subset.otf` of the rhwp checkout, with the outlines of the upright A-Z and a-z and the italic a-z of Latin Modern Math 1.959 (Copyright 2012-2014 B. Jackowski, P. Strzelczyk, P. Pianowski), for drawing equations. The file is a derived work in the sense of the license: hints and the MATH, GSUB and GPOS tables are removed, and the family, full and PostScript names are changed to `RHWP LMM Variable Outline` as the license requests, with the original copyright and license name records kept. The manifest is `third_party/rhwp/assets/fonts/MANIFEST-RHWP-LMM-VariableOutline.txt` and the license text `third_party/rhwp/assets/fonts/LatinModernMath-GUST-FONT-LICENSE.txt`. The GUST Font License (preliminary version of 2006-09-30) reads:
+
+```text
+This is a preliminary version (2006-09-30), barring acceptance from
+the LaTeX Project Team and other feedback, of the GUST Font License.
+(GUST is the Polish TeX Users Group, http://www.gust.org.pl)
+
+For the most recent version of this license see
+http://www.gust.org.pl/fonts/licenses/GUST-FONT-LICENSE.txt
+or
+http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt
+
+This work may be distributed and/or modified under the conditions
+of the LaTeX Project Public License, either version 1.3c of this
+license or (at your option) any later version.
+
+Please also observe the following clause:
+1) it is requested, but not legally required, that derived works be
+   distributed only after changing the names of the fonts comprising this
+   work and given in an accompanying "manifest", and that the
+   files comprising the Work, as listed in the manifest, also be given
+   new names. Any exceptions to this request are also given in the
+   manifest.
+
+   We recommend the manifest be given in a separate file named
+   MANIFEST-<fontid>.txt, where <fontid> is some unique identification
+   of the font family. If a separate "readme" file accompanies the Work,
+   we recommend a name of the form README-<fontid>.txt.
+
+The latest version of the LaTeX Project Public License is in
+http://www.latex-project.org/lppl.txt and version 1.3c or later
+is part of all distributions of LaTeX version 2006/05/20 or later.
+```
+
+**Nimbus Roman advance widths (numbers only).** `src/renderer/font_metric_nimbus_roman.rs` holds the horizontal advance width of each character of the four upright Nimbus Roman faces of URW Base35 (Copyright 2015 URW Software; 2013, 2014 (URW)++ Design & Development; the fonts are distributed under the GNU Affero General Public License version 3 with a font exception), as plain integers per Unicode value, read from the installed faces by a script. No font program, outline, hint or name table is included, and the numbers are facts about the faces used to lay out text the same way, not a copy of the fonts. The provenance (file hashes, name records) is `third_party/rhwp/data/font-metrics/nimbus-roman/source.json` and the notice of the font distribution is kept unaltered in `third_party/rhwp/data/font-metrics/nimbus-roman/URW-FONT-NOTICE.txt`. No other GPL, AGPL or LGPL code is linked into the module (see the generated list below, every crate offers a permissive license).
+
 ## iwork crate (MIT, reference implementation of the Pages table merge formula store)
 
 Source: https://crates.io/crates/iwork (version 0.4.0, `src/table.rs` `merges_from_owner`, `FORMAT.md` sections 5 and 8).
@@ -10938,7 +11016,7 @@ The desktop shell (`crates/easyoffice-desktop`, not the engine crates) depends o
 
 ## Desktop shell first-page preview crates (start-window cards, PD-142)
 
-The desktop shell (`crates/easyoffice-desktop`, not the engine crates) depends on the rhwp crate of the pinned submodule `third_party/rhwp` (MIT, Copyright (c) 2025-2026 Edward Kim, see the rhwp section; consumed unmodified through a `[patch.crates-io]` path entry, without the `native-skia` feature) to lay out the first page of a Hangul document that has no preview picture; `usvg`, `resvg` and `tiny-skia` (already in the shell, PD-132) draw it. The lock file gains 93 packages (rhwp, its three workspace crates and their dependencies; checked with `cargo metadata --locked`, which also lists packages for platforms other than this one). Their licenses, by SPDX expression: `MIT OR Apache-2.0` (60 with the `Apache-2.0 OR MIT` spelling), `MIT` (12, among them `rhwp`, the `rhwp-*` crates and `cfb`), `MIT/Apache-2.0` (3), `MIT OR Apache-2.0 OR Zlib` (4, the `zune-*` crates), `BSD-3-Clause` (`curve25519-dalek`, `ed25519-dalek`, `subtle`), `BSD-3-Clause OR Apache-2.0` (`moxcms`, `pxfm`), `BSD-2-Clause OR Apache-2.0 OR MIT` (`zerocopy`, `zerocopy-derive`), and one each of `CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception` (`blake3`), `Unlicense OR MIT` (`byteorder-lite`), `CC0-1.0 OR MIT-0 OR Apache-2.0` (`constant_time_eq`), `(Apache-2.0 OR MIT) AND BSD-3-Clause` (`encoding_rs`), `MIT OR Apache-2.0 OR BSD-1-Clause` (`fiat-crypto`), `MIT OR Apache-2.0 OR WTFPL` (`pcx`) and `Apache-2.0` (`zopfli`). Every expression offers a permissive license; none is GPL, AGPL or LGPL.
+The desktop shell (`crates/easyoffice-desktop`, not the engine crates) depends on the rhwp crate of the pinned submodule `third_party/rhwp` (MIT, Copyright (c) 2025-2026 Edward Kim, see the rhwp section; consumed unmodified through a `[patch.crates-io]` path entry, without the `native-skia` feature) to lay out the first page of a Hangul document that has no preview picture; `usvg`, `resvg` and `tiny-skia` (already in the shell, PD-132) draw it. With rhwp 0.9.1 (PD-403) the normal-dependency closure of the rhwp crate is 245 packages (`cargo metadata --locked`, all platforms, so it also counts packages for platforms other than this one; many are shared with the sections below). Their licenses, by SPDX expression: `MIT OR Apache-2.0` (120), `Apache-2.0 OR MIT` (35, among them `resvg`, `usvg`, `svgtypes` and `read-fonts`), `MIT` (33, among them `rhwp`, `cfb`, `quick-xml`, `rhwp-codec-resource`, `rhwp-contracts`, `rhwp-ooxml-chart` and `rhwp-password-crypto`), `BSD-3-Clause` (9: `ed25519-dalek`, `curve25519-dalek`, `subtle`, `alloc-no-stdlib`, `alloc-stdlib`, `tiny-skia` and `tiny-skia-path` in two versions each), `MIT/Apache-2.0` (7), `Unicode-3.0` (4: `yoke`, `zerofrom` and their derive crates), `MIT OR Apache-2.0 OR Zlib` (4, the `zune-*` crates), `Unlicense OR MIT` (3), `Zlib` (3: `foldhash`, `slotmap`, `zlib-rs`), `Zlib OR Apache-2.0 OR MIT` (3: `bytemuck`, `bytemuck_derive`, `tinyvec`), `(MIT OR Apache-2.0) AND Unicode-3.0` (2), `Apache-2.0` (2: `zopfli` and `ureq`, see below), `CC0-1.0 OR MIT-0 OR Apache-2.0` (2), `MIT OR Zlib OR Apache-2.0` (2, `miniz_oxide`), `BSD-3-Clause OR Apache-2.0` (2), `BSD-2-Clause OR Apache-2.0 OR MIT` (2), and one each of `CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception` (`blake3`), `(Apache-2.0 OR MIT) AND BSD-3-Clause` (`encoding_rs`), `MIT OR Apache-2.0 OR WTFPL` (`pcx`), `(MIT OR Apache-2.0) AND IJG` (`rhwp-jpeg-encoder`), `(MIT OR Apache-2.0 OR Zlib) AND IJG` (`rhwp-zune-jpeg`), `BSD-3-Clause/MIT` (`brotli-decompressor`), `BSD-2-Clause` (`arrayref`), `0BSD OR MIT OR Apache-2.0` (`adler2`), `Apache-2.0 OR BSL-1.0` (`ryu`), `MIT OR Apache-2.0 OR LGPL-2.1-or-later` (`r-efi`, UEFI targets only, used under MIT), `MIT OR Apache-2.0 OR BSD-1-Clause` (`fiat-crypto`) and `Apache-2.0 / MIT` (`fnv`). Every expression offers a permissive license; none requires GPL, AGPL or LGPL terms. The two IJG-licensed crates carry the notice in the section "JPEG code of the rhwp checkout" above. rhwp links the `ureq` 3 HTTP client with a TLS stack only to download web fonts; the product replaces it with `vendor/ureq-offline` (this repository's own stand-in, Apache-2.0, every request fails), so no HTTP client or TLS library of rhwp is in the lock files.
 
 ## Desktop shell PDF editing crates (PD-170)
 
@@ -11125,7 +11203,7 @@ SOFTWARE.
 
 ## Quick Look extension crates (macOS preview and thumbnail, PD-140)
 
-`apps/quicklook/rust` (its own Cargo workspace, linked into the two `.appex` bundles as a static library) depends on the rhwp crate of the pinned submodule `third_party/rhwp` (MIT, Copyright (c) 2025-2026 Edward Kim, see the rhwp section; consumed unmodified, without the `native-skia` feature), on `usvg`, `resvg`, `tiny-skia`, `svg2pdf` (rhwp's vendored copy, `vendor/svg2pdf`) and `pdf-writer` (the crates of the desktop shell section above; `resvg` and `tiny-skia` are the versions that draw the preview picture of saved files, PD-132), and on `crates/easyoffice-desktop/src/pdf_font_fallbacks.rs`, which it includes as a module. 187 crates are in the closure (`cargo metadata --locked` for `aarch64-apple-darwin`, normal dependencies, Rust 1.98). Their licenses, by SPDX expression: `MIT OR Apache-2.0` (123 including the `Apache-2.0 OR MIT` spelling), `MIT` (25 plus 5 spelled `MIT/Apache-2.0`), `BSD-3-Clause` (`curve25519-dalek`, `ed25519-dalek`, `subtle`, `tiny-skia`, `tiny-skia-path`), `Zlib` or `Zlib OR Apache-2.0 OR MIT` (11 with `zune-core`, `zune-jpeg`, `bytemuck`, `tinyvec`, `miniz_oxide`, `slotmap`, `zlib-rs`), `Unlicense OR MIT` (`byteorder`, `byteorder-lite`, `memchr`), `BSD-3-Clause OR Apache-2.0` (`moxcms`, `pxfm`), `BSD-2-Clause` (`arrayref`) or `BSD-2-Clause OR Apache-2.0 OR MIT` (`zerocopy`), `(MIT OR Apache-2.0) AND Unicode-3.0` (`unicode-ident`, `unicode-properties`), `(Apache-2.0 OR MIT) AND BSD-3-Clause` (`encoding_rs`), `Apache-2.0` (`zopfli`), and one each of `0BSD OR MIT OR Apache-2.0` (`adler2`), `Apache-2.0 OR BSL-1.0` (`ryu`), `MIT OR Apache-2.0 OR WTFPL` (`pcx`), `CC0-1.0 OR MIT-0 OR Apache-2.0` (`constant_time_eq`), `CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception` (`blake3`) and `Apache-2.0 / MIT` (`fnv`). Every expression offers a permissive license; none is GPL, AGPL or LGPL. The license texts of these crates travel in their source packages, as for the crates counted above.
+`apps/quicklook/rust` (its own Cargo workspace, linked into the two `.appex` bundles as a static library) depends on the rhwp crate of the pinned submodule `third_party/rhwp` (MIT, Copyright (c) 2025-2026 Edward Kim, see the rhwp section; consumed unmodified, without the `native-skia` feature), on `usvg`, `resvg`, `tiny-skia`, `svg2pdf` (rhwp's vendored copy, `vendor/svg2pdf`) and `pdf-writer` (the crates of the desktop shell section above; `resvg` and `tiny-skia` are the versions that draw the preview picture of saved files, PD-132), and on `crates/easyoffice-desktop/src/pdf_font_fallbacks.rs`, which it includes as a module. With rhwp 0.9.1 (PD-403) 224 crates are in the closure (`cargo metadata --locked` for `aarch64-apple-darwin`, normal dependencies, root crate `easyoffice-quicklook-ffi`, Rust 1.98). Their licenses, by SPDX expression: `MIT OR Apache-2.0` (105), `Apache-2.0 OR MIT` (34, among them `resvg`, `usvg` and `svgtypes`), `MIT` (31, among them `rhwp`, `fontdb`, `rustybuzz`, `imagesize` and the `rhwp-*` crates), `BSD-3-Clause` (8: `curve25519-dalek`, `ed25519-dalek`, `subtle`, `alloc-no-stdlib`, `tiny-skia` and `tiny-skia-path` in two versions each), `MIT/Apache-2.0` (5), `Apache-2.0` (4: this repository's `easyoffice-quicklook-ffi` and `easyoffice-formats`, `zopfli`, and the offline `ureq` stand-in), `MIT OR Apache-2.0 OR Zlib` (4, the `zune-*` crates), `Unicode-3.0` (4: `yoke`, `zerofrom` and their derive crates), `Zlib OR Apache-2.0 OR MIT` (3: `bytemuck`, `bytemuck_derive`, `tinyvec`), `Zlib` (3: `slotmap`, `zlib-rs`, `foldhash`), `Unlicense OR MIT` (3), `(MIT OR Apache-2.0) AND Unicode-3.0` (2), `MIT OR Zlib OR Apache-2.0` (2, `miniz_oxide`), `BSD-3-Clause OR Apache-2.0` (2), `BSD-2-Clause OR Apache-2.0 OR MIT` (2), `CC0-1.0 OR MIT-0 OR Apache-2.0` (2), and one each of `BSD-2-Clause` (`arrayref`), `0BSD OR MIT OR Apache-2.0` (`adler2`), `CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception` (`blake3`), `(Apache-2.0 OR MIT) AND BSD-3-Clause` (`encoding_rs`), `MIT OR Apache-2.0 OR WTFPL` (`pcx`), `(MIT OR Apache-2.0) AND IJG` (`rhwp-jpeg-encoder`), `(MIT OR Apache-2.0 OR Zlib) AND IJG` (`rhwp-zune-jpeg`), `BSD-3-Clause/MIT` (`brotli-decompressor`), `Apache-2.0 / MIT` (`fnv`) and `Apache-2.0 OR BSL-1.0` (`ryu`). Every expression offers a permissive license; none requires GPL, AGPL or LGPL terms. The IJG notice is in the section "JPEG code of the rhwp checkout" above; the HTTP client of rhwp is replaced by the offline stand-in `vendor/ureq-offline`, so no TLS library is linked. The license texts of these crates travel in their source packages, as for the crates counted above.
 
 ## Desktop shell MPL-2.0 crates (linked unmodified)
 
