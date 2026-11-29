@@ -469,11 +469,15 @@ impl SheetEngine {
         let mut mean = 0.0f64;
         let mut m2 = 0.0f64;
         self.visit_args_streaming(std::slice::from_ref(&args[0]), ctx, depth, |v| {
-            if let EvaluatedCellValue::Number(x) = v {
-                count += 1;
-                let delta = x - mean;
-                mean += delta / (count as f64);
-                m2 += delta * (x - mean);
+            match v {
+                EvaluatedCellValue::Error(e) => return Err(e),
+                EvaluatedCellValue::Number(x) => {
+                    count += 1;
+                    let delta = x - mean;
+                    mean += delta / (count as f64);
+                    m2 += delta * (x - mean);
+                }
+                _ => {}
             }
             Ok(())
         })?;
@@ -518,47 +522,35 @@ impl SheetEngine {
     ) -> Result<EvaluatedCellValue, FormulaError> {
         check_arity(args, 2, 2)?;
         let mut fv = self.eval_strict_num_arg(&args[0], ctx, depth)?;
-        if let Some(spec) = self.extract_streaming_range_ctx(&args[1], ctx, depth)? {
-            let (ref sheet_opt, min_r, min_c, rows, cols, transposed) = spec;
-            let total = rows.saturating_mul(cols);
-            let target_sheet = self.resolve_sheet_ref(sheet_opt.as_deref(), ctx);
-            let max_r = min_r + (rows as u32).saturating_sub(1);
-            let max_c = min_c + (cols as u32).saturating_sub(1);
-            let pop_count = target_sheet.map_or(total, |ts| {
-                ts.cell_index().count_in_range(min_r, max_r, min_c, max_c)
-            });
-            let mut apply = |v: EvaluatedCellValue| -> Result<(), FormulaError> {
-                match v {
-                    EvaluatedCellValue::Number(r) => fv *= 1.0 + r,
-                    EvaluatedCellValue::Empty => {}
-                    EvaluatedCellValue::Text(_) | EvaluatedCellValue::Boolean(_) => {
-                        return Err(FormulaError::Value);
-                    }
-                    EvaluatedCellValue::Error(e) => return Err(e),
+        let sched_arg = &args[1];
+        let mut apply_cell = |v: EvaluatedCellValue| -> Result<(), FormulaError> {
+            match v {
+                EvaluatedCellValue::Number(r) => fv *= 1.0 + r,
+                EvaluatedCellValue::Empty => {}
+                EvaluatedCellValue::Text(_) | EvaluatedCellValue::Boolean(_) => {
+                    return Err(FormulaError::Value);
                 }
-                Ok(())
-            };
-            if !transposed
-                && (pop_count == 0 || (total > 64 && total > pop_count.saturating_mul(2)))
-            {
-                if pop_count > 0 {
-                    for coord in target_sheet
-                        .unwrap()
-                        .cell_index()
-                        .range_coords(min_r, max_r, min_c, max_c)
-                    {
-                        apply(self.eval_sheet_coord(sheet_opt.as_deref(), coord, ctx, depth))?;
-                    }
-                }
-            } else {
-                for dr in 0..rows {
-                    for dc in 0..cols {
-                        apply(self.eval_streaming_cell(&spec, dr, dc, ctx, depth)?)?;
-                    }
-                }
+                EvaluatedCellValue::Error(e) => return Err(e),
             }
+            Ok(())
+        };
+        if let Expr::Array(lit) = sched_arg.peeled() {
+            for v in &lit.data {
+                apply_cell(v.clone())?;
+            }
+        } else if self
+            .extract_streaming_range_ctx(sched_arg, ctx, depth)?
+            .is_some()
+            || self.matrix_expr(sched_arg, ctx, depth)?.is_some()
+        {
+            self.visit_args_streaming(
+                std::slice::from_ref(sched_arg),
+                ctx,
+                depth,
+                &mut apply_cell,
+            )?;
         } else {
-            let r = self.eval_strict_num_arg(&args[1], ctx, depth)?;
+            let r = self.eval_strict_num_arg(sched_arg, ctx, depth)?;
             fv *= 1.0 + r;
         }
         finite_num(fv)
@@ -891,6 +883,24 @@ mod tests {
         assert_eq!(
             s.evaluate_formula_str("=INTRATE(40000, 40100, 1000, 1050, 99)"),
             EvaluatedCellValue::Error(FormulaError::Num)
+        );
+
+        // FVSCHEDULE with array/SEQUENCE & Z.TEST error propagation
+        let EvaluatedCellValue::Number(fv) =
+            s.evaluate_formula_str("=FVSCHEDULE(1, {0.09, 0.11, 0.1})")
+        else {
+            panic!("expected FVSCHEDULE number");
+        };
+        assert!((fv - 1.33089).abs() < 1e-12);
+        let EvaluatedCellValue::Number(fv_seq) =
+            s.evaluate_formula_str("=FVSCHEDULE(10, SEQUENCE(2, 1, 0.1, 0.1))")
+        else {
+            panic!("expected FVSCHEDULE SEQUENCE number");
+        };
+        assert!((fv_seq - 13.2).abs() < 1e-12);
+        assert_eq!(
+            s.evaluate_formula_str("=Z.TEST({1, #DIV/0!, 3}, 2)"),
+            EvaluatedCellValue::Error(FormulaError::DivByZero)
         );
     }
 }

@@ -111,6 +111,47 @@ impl SheetEngine {
         Ok(out)
     }
 
+    fn visit_cash_flows(
+        &self,
+        exprs: &[Expr],
+        ctx: &mut EvalContext<'_>,
+        depth: usize,
+        mut on_cf: impl FnMut(f64) -> Result<(), FormulaError>,
+    ) -> Result<(), FormulaError> {
+        let mut push_cell = |v: EvaluatedCellValue| -> Result<(), FormulaError> {
+            match v {
+                EvaluatedCellValue::Error(e) => Err(e),
+                EvaluatedCellValue::Number(n) if n.is_finite() => on_cf(n),
+                EvaluatedCellValue::Number(_) => Err(FormulaError::Num),
+                EvaluatedCellValue::Empty
+                | EvaluatedCellValue::Text(_)
+                | EvaluatedCellValue::Boolean(_) => Ok(()),
+            }
+        };
+        for arg in exprs {
+            let peeled = arg.peeled();
+            if matches!(peeled, Expr::Missing) {
+                push_cell(EvaluatedCellValue::Number(0.0))?;
+                continue;
+            }
+            if let Expr::Array(lit) = peeled {
+                for v in &lit.data {
+                    push_cell(v.clone())?;
+                }
+                continue;
+            }
+            if self.extract_streaming_range_ctx(arg, ctx, depth)?.is_some()
+                || self.matrix_expr(arg, ctx, depth)?.is_some()
+            {
+                self.visit_args_streaming(std::slice::from_ref(arg), ctx, depth, &mut push_cell)?;
+            } else {
+                let n = self.eval_arg_num(arg, ctx, depth)?;
+                push_cell(EvaluatedCellValue::Number(n))?;
+            }
+        }
+        Ok(())
+    }
+
     fn collect_cash_flows(
         &self,
         exprs: &[Expr],
@@ -118,42 +159,10 @@ impl SheetEngine {
         depth: usize,
     ) -> Result<Vec<f64>, FormulaError> {
         let mut cfs = Vec::new();
-        for arg in exprs {
-            let peeled = arg.peeled();
-            if matches!(peeled, Expr::Missing) {
-                cfs.push(0.0);
-                continue;
-            }
-            let is_ref_or_arr = matches!(
-                peeled,
-                Expr::Range(_)
-                    | Expr::SheetRange(_)
-                    | Expr::SheetSpan(_)
-                    | Expr::Array(_)
-                    | Expr::SpillRef(_)
-                    | Expr::Cell(_)
-                    | Expr::SheetCell(_)
-                    | Expr::Name(_)
-            );
-            if is_ref_or_arr {
-                for v in self.eval_range_vec(arg, ctx, depth)? {
-                    match v {
-                        EvaluatedCellValue::Error(e) => return Err(e),
-                        EvaluatedCellValue::Number(n) if n.is_finite() => cfs.push(n),
-                        EvaluatedCellValue::Number(_) => return Err(FormulaError::Num),
-                        EvaluatedCellValue::Empty
-                        | EvaluatedCellValue::Text(_)
-                        | EvaluatedCellValue::Boolean(_) => {}
-                    }
-                }
-            } else {
-                let n = self.eval_arg_num(arg, ctx, depth)?;
-                if !n.is_finite() {
-                    return Err(FormulaError::Num);
-                }
-                cfs.push(n);
-            }
-        }
+        self.visit_cash_flows(exprs, ctx, depth, |n| {
+            cfs.push(n);
+            Ok(())
+        })?;
         Ok(cfs)
     }
 
@@ -214,13 +223,13 @@ impl SheetEngine {
             return Err(FormulaError::DivByZero);
         }
         let inv = 1.0 / (1.0 + rate);
-        let cfs = self.collect_cash_flows(&args[1..], ctx, depth)?;
         let mut factor = inv;
         let mut sum = NeumaierSum::new();
-        for c in cfs {
+        self.visit_cash_flows(&args[1..], ctx, depth, |c| {
             sum.add(c * factor);
             factor *= inv;
-        }
+            Ok(())
+        })?;
         finite_num(sum.total())
     }
 
@@ -231,7 +240,12 @@ impl SheetEngine {
         if cfs.is_empty() || !cfs.iter().any(|&v| v > 0.0) || !cfs.iter().any(|&v| v < 0.0) {
             return Err(FormulaError::Num);
         }
-        let scale = cfs.iter().map(|c| c.abs()).sum::<f64>().max(1.0);
+        let scale = cfs.iter().map(|c| c.abs()).sum::<f64>();
+        let scale = if scale.is_finite() {
+            scale
+        } else {
+            cfs.iter().map(|c| c.abs()).fold(0.0_f64, f64::max)
+        };
         finite_num(solve_newton_brent(guess, scale, |r| irr_eval(&cfs, r))?)
     }
 
@@ -244,7 +258,12 @@ impl SheetEngine {
         if !nper.is_finite() || nper <= 0.0 {
             return Err(FormulaError::Num);
         }
-        let scale = (pv.abs() + (pmt * nper).abs() + fv.abs()).max(1.0);
+        let sum_scale = pv.abs() + (pmt * nper).abs() + fv.abs();
+        let scale = if sum_scale.is_finite() {
+            sum_scale
+        } else {
+            pv.abs().max((pmt * nper).abs()).max(fv.abs())
+        };
         finite_num(solve_newton_brent(guess, scale, |r| {
             tvm_eval(nper, pmt, pv, fv, pay_type, r)
         })?)
@@ -428,7 +447,12 @@ impl SheetEngine {
             .iter()
             .map(|&d| (d - d0) / DAYS_PER_YEAR_XIRR)
             .collect();
-        let scale = cfs.iter().map(|c| c.abs()).sum::<f64>().max(1.0);
+        let sum_scale = cfs.iter().map(|c| c.abs()).sum::<f64>();
+        let scale = if sum_scale.is_finite() {
+            sum_scale
+        } else {
+            cfs.iter().map(|c| c.abs()).fold(0.0_f64, f64::max)
+        };
         finite_num(solve_newton_brent(guess, scale, |r| {
             xirr_eval(&cfs, &years, r)
         })?)
@@ -522,19 +546,15 @@ impl SheetEngine {
         if q == 0.0 {
             return Err(FormulaError::DivByZero);
         }
-        let (mut p, mut scale, mut steps) = (10u128, 10.0, 0usize);
-        while (p as f64) < q {
-            let Some(next) = p.checked_mul(10) else {
-                scale = 10.0_f64.powi((steps as i32) + 2);
-                if !scale.is_finite() {
-                    return Err(FormulaError::Num);
-                }
-                break;
-            };
-            p = next;
-            scale = p as f64;
-            steps += 1;
-            if steps > 38 {
+        let mut exp = 0i32;
+        let mut scale = 1.0_f64;
+        while scale < q {
+            exp += 1;
+            if exp > 308 {
+                return Err(FormulaError::Num);
+            }
+            scale = 10.0_f64.powi(exp);
+            if !scale.is_finite() {
                 return Err(FormulaError::Num);
             }
         }
@@ -710,5 +730,38 @@ mod tests {
             eval("=NOMINAL(-0.05, 4)"),
             EvaluatedCellValue::Error(FormulaError::Num)
         );
+        // Tiny cash-flow scale, degenerate zero RATE, DOLLARDE(x, 1), and missing NPV args
+        assert_near("=IRR({-1E-12, 2E-12})", 1.0, 1e-12);
+        assert_near("=RATE(10, 0, 0, 0)", 0.1, 1e-12);
+        assert_near("=DOLLARDE(1.5, 1)", 1.5, 1e-12);
+        assert_near("=DOLLARFR(1.5, 1)", 1.5, 1e-12);
+        assert_eq!(
+            eval("=DOLLARDE(1.5, 0.5)"),
+            EvaluatedCellValue::Error(FormulaError::DivByZero)
+        );
+        assert_near("=NPV(0.1, 100, , 300)", 100.0 / 1.1 + 300.0 / 1.331, 1e-11);
+
+        // Dynamic OFFSET / SEQUENCE / sparse whole-sheet range streaming
+        let mut sheet = SheetEngine::new("DynStream");
+        sheet.set_cell("A1", "-100").unwrap();
+        sheet.set_cell("A2", "60").unwrap();
+        sheet.set_cell("A3", "60").unwrap();
+        let dyn_npv = match sheet.evaluate_formula_str("=NPV(0.1, OFFSET(A1, 1, 0, 2, 1))") {
+            EvaluatedCellValue::Number(n) => n,
+            other => panic!("unexpected OFFSET NPV result: {other:?}"),
+        };
+        assert!((dyn_npv - (60.0 / 1.1 + 60.0 / 1.21)).abs() < 1e-11);
+        assert!(matches!(
+            sheet.evaluate_formula_str("=IRR(OFFSET(A1, 0, 0, 3, 1))"),
+            EvaluatedCellValue::Number(n) if (n - 0.1306623862918075).abs() < 1e-9
+        ));
+        assert!(matches!(
+            sheet.evaluate_formula_str("=NPV(0.1, SEQUENCE(3, 1, 100, 100))"),
+            EvaluatedCellValue::Number(n) if (n - (100.0 / 1.1 + 200.0 / 1.21 + 300.0 / 1.331)).abs() < 1e-10
+        ));
+        assert!(matches!(
+            sheet.evaluate_formula_str("=NPV(0.1, A2:XFD1048576)"),
+            EvaluatedCellValue::Number(n) if (n - dyn_npv).abs() < 1e-11
+        ));
     }
 }

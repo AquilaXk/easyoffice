@@ -16,8 +16,8 @@
 
 use crate::functions_coupon::{
     check_coupon_span, check_frequency_basis, coupon_days, coupon_schedule, days_by_basis,
-    is_sheet_month_end, month_parts, set_year_raw, shift_months_eom_checked, shift_months_raw,
-    year_of, MAX_COUPON_PERIODS,
+    is_sheet_month_end, month_parts, shift_months_eom_checked, shift_months_raw,
+    MAX_COUPON_PERIODS,
 };
 use crate::functions_fin_args::ArgRule;
 use crate::functions_fin_solver::solve_rate_by_guess;
@@ -184,7 +184,30 @@ impl OddFirstSchedule {
     }
 }
 
-struct OddLastSchedule {
+/// Single-bracket contribution of `[a, b]` inside quasi-coupon period `[q_lo, q_hi]` of basis length `period_len`.
+#[inline]
+fn quasi_bracket_fraction(
+    a: i64,
+    b: i64,
+    q_lo: i64,
+    q_hi: i64,
+    period_len: f64,
+    basis: i64,
+) -> f64 {
+    if q_hi <= a || q_lo >= b {
+        0.0
+    } else if a >= q_lo && b <= q_hi {
+        days_by_basis(a, b, basis).0 / period_len
+    } else if a >= q_lo {
+        days_by_basis(a, q_hi, basis).0 / period_len
+    } else if b <= q_hi {
+        days_by_basis(q_lo, b, basis).0 / period_len
+    } else {
+        1.0
+    }
+}
+
+struct OddLastBond {
     settlement: i64,
     maturity: i64,
     last_interest: i64,
@@ -194,78 +217,31 @@ struct OddLastSchedule {
     basis: i64,
 }
 
-impl OddLastSchedule {
-    fn coupon_date(&self) -> Fallible<i64> {
+impl OddLastBond {
+    /// Accumulates `(A_i, DC_i, DSC_i)` — accrued, full stub-span, and remaining-to-maturity
+    /// quasi-coupon fractions — in a single forward pass anchored at `last_interest` per SIA
+    /// Standard Securities Calculation Methods (Odd Last Coupon).
+    fn quasi_fractions(&self) -> Fallible<(f64, f64, f64)> {
         let step = 12 / self.frequency;
-        let mut date = set_year_raw(self.last_interest, year_of(self.maturity));
-        if date > self.maturity {
-            date = set_year_raw(date, year_of(date) - 1);
-        }
-        let mut steps = 0_i64;
-        while date < self.maturity {
-            steps += 1;
-            if steps > MAX_COUPON_PERIODS + 2 {
-                return Err(FormulaError::Num);
+        let (i_dt, s_dt, m_dt) = (self.last_interest, self.settlement, self.maturity);
+        let (mut ai, mut dci, mut dsci) = (0.0, 0.0, 0.0);
+        let mut q_lo = i_dt;
+        for k in 1..=(MAX_COUPON_PERIODS + 2) {
+            let q_hi = shift_months_raw(i_dt, k * step);
+            let period_len = coupon_days(q_lo, q_hi, self.frequency, self.basis)?;
+            ai += quasi_bracket_fraction(i_dt, s_dt, q_lo, q_hi, period_len, self.basis);
+            dci += quasi_bracket_fraction(i_dt, m_dt, q_lo, q_hi, period_len, self.basis);
+            dsci += quasi_bracket_fraction(s_dt, m_dt, q_lo, q_hi, period_len, self.basis);
+            if q_hi >= m_dt {
+                return Ok((ai, dci, dsci));
             }
-            date = shift_months_raw(date, step);
+            q_lo = q_hi;
         }
-        Ok(date)
-    }
-
-    /// Fraction of quasi-coupon periods between `start` and `end`, counted from `coupon`.
-    fn period_fraction(&self, start: i64, end: i64, coupon: i64) -> Fallible<f64> {
-        let step = 12 / self.frequency;
-        let (frequency, basis) = (self.frequency, self.basis);
-        let mut date = set_year_raw(coupon, year_of(start));
-        if date < start {
-            date = set_year_raw(date, year_of(date) + 1);
-        }
-        let mut back_steps = 0_i64;
-        while date > start {
-            back_steps += 1;
-            if back_steps > MAX_COUPON_PERIODS + 2 {
-                return Err(FormulaError::Num);
-            }
-            date = shift_months_raw(date, -step);
-        }
-        let early = date;
-        let late = shift_months_raw(date, step);
-        if late >= end {
-            return Ok(
-                days_by_basis(start, end, basis).0 / coupon_days(early, late, frequency, basis)?
-            );
-        }
-        let mut result =
-            days_by_basis(start, late, basis).0 / coupon_days(early, late, frequency, basis)?;
-        let mut early_walk = late;
-        let mut late_walk = shift_months_raw(late, step);
-        let mut fwd_steps = 0_i64;
-        while late_walk < end {
-            fwd_steps += 1;
-            if fwd_steps > MAX_COUPON_PERIODS + 2 {
-                return Err(FormulaError::Num);
-            }
-            early_walk = shift_months_raw(early_walk, step);
-            late_walk = shift_months_raw(late_walk, step);
-            result += 1.0;
-        }
-        result += days_by_basis(early_walk, end, basis).0
-            / coupon_days(early_walk, late_walk, frequency, basis)?;
-        Ok(result)
-    }
-
-    /// `(fAi, fDCi, fDSCi)` stub period fractions per SIA odd-last-coupon specification.
-    fn fractions(&self) -> Fallible<(f64, f64, f64)> {
-        let coupon = self.coupon_date()?;
-        Ok((
-            self.period_fraction(self.last_interest, self.settlement, coupon)?,
-            self.period_fraction(self.last_interest, self.maturity, coupon)?,
-            self.period_fraction(self.settlement, self.maturity, coupon)?,
-        ))
+        Err(FormulaError::Num)
     }
 
     fn price(&self, yld: f64) -> Fallible<f64> {
-        let (ai, dci, dsci) = self.fractions()?;
+        let (ai, dci, dsci) = self.quasi_fractions()?;
         let f = self.frequency as f64;
         let denom = yld * dsci + f;
         if denom <= 0.0 || !denom.is_finite() {
@@ -281,9 +257,9 @@ impl OddLastSchedule {
     }
 
     fn yield_for(&self, price: f64) -> Fallible<f64> {
-        let (ai, dci, dsci) = self.fractions()?;
+        let (ai, dci, dsci) = self.quasi_fractions()?;
         let f = self.frequency as f64;
-        let denom = dsci * price + 100.0 * self.rate * ai * dsci / f;
+        let denom = dsci * (price + 100.0 * self.rate * ai / f);
         if denom == 0.0 || !denom.is_finite() {
             return Err(FormulaError::Num);
         }
@@ -371,7 +347,7 @@ impl SheetEngine {
                 return Err(FormulaError::Num);
             }
             check_coupon_span(last_interest, maturity, frequency)?;
-            let odd = OddLastSchedule {
+            let odd = OddLastBond {
                 settlement,
                 maturity,
                 last_interest,
@@ -387,5 +363,51 @@ impl SheetEngine {
             }
         };
         Ok(EvaluatedCellValue::Number(result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn odd_last_and_first_roundtrip_and_bounds() {
+        let s = SheetEngine::new("OddBonds");
+        let EvaluatedCellValue::Number(p_last) = s.evaluate_formula_str(
+            "=ODDLPRICE(DATE(2024,4,30), DATE(2024,8,31), DATE(2024,2,29), 0.06, 0.05, 100, 2, 1)",
+        ) else {
+            panic!("expected ODDLPRICE number");
+        };
+        let EvaluatedCellValue::Number(y_last) = s.evaluate_formula_str(&format!(
+            "=ODDLYIELD(DATE(2024,4,30), DATE(2024,8,31), DATE(2024,2,29), 0.06, {p_last:.15}, 100, 2, 1)"
+        )) else {
+            panic!("expected ODDLYIELD number");
+        };
+        assert!((y_last - 0.05).abs() < 1e-12, "y_last={y_last}");
+
+        // Multi-period odd last coupon across leap year boundary
+        let EvaluatedCellValue::Number(p_multi) = s.evaluate_formula_str(
+            "=ODDLPRICE(DATE(2024,3,15), DATE(2025,6,15), DATE(2024,1,15), 0.06, 0.05, 100, 2, 0)",
+        ) else {
+            panic!("expected multi-period ODDLPRICE number");
+        };
+        let EvaluatedCellValue::Number(y_multi) = s.evaluate_formula_str(&format!(
+            "=ODDLYIELD(DATE(2024,3,15), DATE(2025,6,15), DATE(2024,1,15), 0.06, {p_multi:.15}, 100, 2, 0)"
+        )) else {
+            panic!("expected multi-period ODDLYIELD number");
+        };
+        assert!((y_multi - 0.05).abs() < 1e-12, "y_multi={y_multi}");
+
+        // Fail-closed over MAX_COUPON_PERIODS (250+ years quarterly) & Lotus serial 60 guard
+        assert_eq!(
+            s.evaluate_formula_str(
+                "=ODDLPRICE(DATE(1950,1,1), DATE(2300,1,1), DATE(1949,1,1), 0.05, 0.05, 100, 4, 0)"
+            ),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=ODDLPRICE(60, 366, 31, 0.08, 0.09, 100, 2, 1)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
     }
 }

@@ -725,13 +725,20 @@ impl SheetEngine {
         if ys.len() != xs.len() || ys.is_empty() {
             return Err(FormulaError::Na);
         }
-        // Single-pass Welford online cross-covariance accumulator (zero pair-Vec allocation).
-        let mut n = 0usize;
-        let mut mean_x = 0.0;
-        let mut mean_y = 0.0;
-        let mut s_xx = 0.0;
-        let mut s_yy = 0.0;
-        let mut s_xy = 0.0;
+        #[inline]
+        fn power2_shift(max_mag: f64) -> (i32, f64) {
+            if max_mag > 0.0 && !(1e-100..=1e100).contains(&max_mag) {
+                let exp = max_mag.abs().log2().round() as i32;
+                let inv = 2.0_f64.powi(-exp);
+                let fwd = 2.0_f64.powi(exp);
+                if inv.is_finite() && inv > 0.0 && fwd.is_finite() && fwd > 0.0 {
+                    return (exp, inv);
+                }
+            }
+            (0, 1.0)
+        }
+
+        let (mut max_x, mut max_y) = (0.0_f64, 0.0_f64);
         for (yv, xv) in ys.iter().zip(xs.iter()) {
             match (yv, xv) {
                 (EvaluatedCellValue::Error(e), _) | (_, EvaluatedCellValue::Error(e)) => {
@@ -741,19 +748,38 @@ impl SheetEngine {
                     if !x.is_finite() || !y.is_finite() {
                         return Err(FormulaError::Num);
                     }
-                    n += 1;
-                    let nf = n as f64;
-                    let dx = x - mean_x;
-                    let dy = y - mean_y;
-                    mean_x += dx / nf;
-                    mean_y += dy / nf;
-                    let dx2 = x - mean_x;
-                    let dy2 = y - mean_y;
-                    s_xx += dx * dx2;
-                    s_yy += dy * dy2;
-                    s_xy += dx * dy2;
+                    max_x = max_x.max(x.abs());
+                    max_y = max_y.max(y.abs());
                 }
                 _ => {}
+            }
+        }
+        let (exp_x, inv_x) = power2_shift(max_x);
+        let (exp_y, inv_y) = power2_shift(max_y);
+        let fwd_y = 2.0_f64.powi(exp_y);
+
+        // Single-pass Welford online cross-covariance accumulator on exponent-normalized values.
+        let mut n = 0usize;
+        let mut mean_x = 0.0;
+        let mut mean_y = 0.0;
+        let mut s_xx = 0.0;
+        let mut s_yy = 0.0;
+        let mut s_xy = 0.0;
+        for (yv, xv) in ys.iter().zip(xs.iter()) {
+            if let (EvaluatedCellValue::Number(y), EvaluatedCellValue::Number(x)) = (yv, xv) {
+                let xs_i = *x * inv_x;
+                let ys_i = *y * inv_y;
+                n += 1;
+                let nf = n as f64;
+                let dx = xs_i - mean_x;
+                let dy = ys_i - mean_y;
+                mean_x += dx / nf;
+                mean_y += dy / nf;
+                let dx2 = xs_i - mean_x;
+                let dy2 = ys_i - mean_y;
+                s_xx += dx * dx2;
+                s_yy += dy * dy2;
+                s_xy += dx * dy2;
             }
         }
         let min_pairs = if name == "STEYX" {
@@ -768,8 +794,14 @@ impl SheetEngine {
         }
         let nf = n as f64;
         match name {
-            "COVARIANCE.P" => number_result(s_xy / nf),
-            "COVARIANCE.S" => number_result(s_xy / ((n - 1) as f64)),
+            "COVARIANCE.P" => {
+                let scale = 2.0_f64.powi(exp_x.saturating_add(exp_y));
+                number_result((s_xy / nf) * scale)
+            }
+            "COVARIANCE.S" => {
+                let scale = 2.0_f64.powi(exp_x.saturating_add(exp_y));
+                number_result((s_xy / ((n - 1) as f64)) * scale)
+            }
             "CORREL" | "PEARSON" => {
                 if s_xx == 0.0 || s_yy == 0.0 {
                     return Err(FormulaError::DivByZero);
@@ -781,25 +813,28 @@ impl SheetEngine {
                 if s_xx == 0.0 || s_yy == 0.0 {
                     return Err(FormulaError::DivByZero);
                 }
-                number_result(((s_xy * s_xy) / (s_xx * s_yy)).clamp(0.0, 1.0))
+                let r = ((s_xy / s_xx.sqrt()) / s_yy.sqrt()).clamp(-1.0, 1.0);
+                number_result(r * r)
             }
             "STEYX" => {
                 if s_xx == 0.0 {
                     return Err(FormulaError::DivByZero);
                 }
                 let residual_ss = (s_yy - (s_xy * s_xy) / s_xx).max(0.0);
-                number_result((residual_ss / ((n - 2) as f64)).sqrt())
+                number_result((residual_ss / ((n - 2) as f64)).sqrt() * fwd_y)
             }
             "SLOPE" | "INTERCEPT" | "FORECAST" | "FORECAST.LINEAR" => {
                 if s_xx == 0.0 {
                     return Err(FormulaError::DivByZero);
                 }
-                let slope = s_xy / s_xx;
-                let intercept = mean_y - slope * mean_x;
+                let raw_slope = s_xy / s_xx;
                 match name {
-                    "SLOPE" => number_result(slope),
-                    "INTERCEPT" => number_result(intercept),
-                    _ => number_result(intercept + slope * forecast_x.unwrap_or(0.0)),
+                    "SLOPE" => number_result(raw_slope * 2.0_f64.powi(exp_y.saturating_sub(exp_x))),
+                    "INTERCEPT" => number_result(fwd_y * (mean_y - raw_slope * mean_x)),
+                    _ => {
+                        let fx = forecast_x.unwrap_or(0.0) * inv_x;
+                        number_result(fwd_y * (mean_y + raw_slope * (fx - mean_x)))
+                    }
                 }
             }
             _ => Err(FormulaError::Name),
@@ -878,5 +913,13 @@ mod tests {
         assert!((fc - (intercept + slope * 30.0)).abs() < 1e-12);
         assert!((fc - fc_lin).abs() < 1e-12);
         assert!((fc - 10.607253).abs() < 1e-5, "fc={fc}");
+
+        // Large-magnitude RSQ must not overflow s_xx * s_yy into infinity / #NUM!
+        let EvaluatedCellValue::Number(rsq_huge) =
+            s.evaluate_formula_str("=RSQ({1E+160, 2E+160, 3E+160}, {1E+160, 2E+160, 3E+160})")
+        else {
+            panic!("expected finite RSQ for 1E+160 scale");
+        };
+        assert!((rsq_huge - 1.0).abs() < 1e-12, "rsq_huge={rsq_huge}");
     }
 }

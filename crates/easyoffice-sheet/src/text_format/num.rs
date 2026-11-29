@@ -3,6 +3,7 @@
 
 use super::{dbnum, FormattedText, Section, Tok, MAX_FRACTION_DIGITS};
 use crate::coercion::format_general_number;
+use crate::FormulaError;
 
 /// Largest denominator width (in placeholders) a fraction code may request.
 const MAX_FRACTION_DEN_DIGITS: usize = 7;
@@ -54,12 +55,18 @@ pub(super) fn classify(section: &[Tok]) -> NumKind {
     NumKind::Digits(NumPlan::new(section))
 }
 
-pub(super) fn render(section: &Section, kind: &NumKind, value: f64, out: &mut FormattedText) {
+pub(super) fn render(
+    section: &Section,
+    kind: &NumKind,
+    value: f64,
+    out: &mut FormattedText,
+) -> Result<(), FormulaError> {
     match kind {
         NumKind::General => render_general(section, value, out),
         NumKind::Digits(plan) => render_digits(section, plan, value, out),
-        NumKind::Fraction(plan) => render_fraction(section, plan, value, out),
+        NumKind::Fraction(plan) => return render_fraction(section, plan, value, out),
     }
+    Ok(())
 }
 
 /// A non-negative number as its 15 significant decimal digits: `0.d0d1..d14 x 10^point`. The
@@ -534,17 +541,21 @@ impl FracPlan {
 /// computed cleanly via simple continued-fraction convergent recurrence (`h_k = a_k h_{k-1} + h_{k-2}`,
 /// `k_k = a_k k_{k-1} + k_{k-2}`), stopping immediately before `k_k > max_den` (ECMA-376 §18.8.31
 /// without semiconvergents, so `# ?/?` on `12.3` yields `12 1/3`).
-fn best_fraction(x: f64, max_den: u32) -> (u64, u64) {
+fn best_fraction(x: f64, max_den: u32) -> Result<(u64, u64), FormulaError> {
+    const U64_UPPER: f64 = 18_446_744_073_709_551_616.0;
+    if !(0.0..U64_UPPER).contains(&x) {
+        return Err(FormulaError::Num);
+    }
     let bound = u64::from(max_den.max(1));
     let (mut h_prev, mut k_prev) = (0u64, 1u64);
     let (mut h_cur, mut k_cur) = (1u64, 0u64);
     let mut rem = x;
     for _ in 0..MAX_FRACTION_STEPS {
-        if !rem.is_finite() || rem < 0.0 {
+        if !(0.0..U64_UPPER).contains(&rem) {
             break;
         }
         let floored = rem.floor();
-        if floored >= (u64::MAX as f64) {
+        if floored >= U64_UPPER {
             break;
         }
         let a = floored as u64;
@@ -565,18 +576,30 @@ fn best_fraction(x: f64, max_den: u32) -> (u64, u64) {
         }
         rem = 1.0 / frac;
     }
-    (h_cur, k_cur.max(1))
+    if k_cur == 0 {
+        return Err(FormulaError::Num);
+    }
+    Ok((h_cur, k_cur))
 }
 
-fn render_fraction(section: &Section, plan: &FracPlan, value: f64, out: &mut FormattedText) {
+fn render_fraction(
+    section: &Section,
+    plan: &FracPlan,
+    value: f64,
+    out: &mut FormattedText,
+) -> Result<(), FormulaError> {
+    const U64_UPPER: f64 = 18_446_744_073_709_551_616.0;
     let mixed = !plan.int_phs.is_empty();
     let (whole, numer, denom) = match plan.fixed_den {
         Some(den) => {
-            let scaled = (value * f64::from(den)).round() as u64;
-            split_fraction(scaled, u64::from(den), mixed)
+            let scaled_f = (value * f64::from(den)).round();
+            if !(0.0..U64_UPPER).contains(&scaled_f) {
+                return Err(FormulaError::Num);
+            }
+            split_fraction(scaled_f as u64, u64::from(den), mixed)
         }
         None => {
-            let (p, q) = best_fraction(value, plan.max_den());
+            let (p, q) = best_fraction(value, plan.max_den())?;
             split_fraction(p, q, mixed)
         }
     };
@@ -619,6 +642,7 @@ fn render_fraction(section: &Section, plan: &FracPlan, value: f64, out: &mut For
             _ => {}
         }
     }
+    Ok(())
 }
 
 /// `(whole, numerator, denominator)` of `p / q`; improper when the code has no integer part.

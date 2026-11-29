@@ -12,10 +12,10 @@
 //! Copyright 2023 EqualTo GmbH, Copyright 2023-present IronCalc contributors, Copyright 2026-present
 //! IronCalc GmbH. See `THIRD_PARTY_NOTICES.md`.
 //!
-//! Day-count conventions (US NASD 30/360, Act/Act, Act/360, Act/365, European 30E/360), month-end
-//! coupon schedules (`shift_months_eom` / `is_sheet_month_end`), and Macaulay duration are
-//! implemented cleanly from OASIS OpenFormula 1.3 §6.12 and SIA/ISDA securities standards; all
-//! coupon walks are bounded by [`MAX_COUPON_PERIODS`] (`#NUM!` above limit).
+//! Day-count conventions (`days_30_360` US NASD/Euro 30E/360 and O(1) Gregorian `days_actual_isda`),
+//! month-end coupon schedules (`shift_months_eom` / `is_sheet_month_end`), and Macaulay duration
+//! are implemented from OASIS OpenFormula 1.3 §4.11.7 / §6.12 and SIA/ISDA securities standards;
+//! all coupon walks are bounded by [`MAX_COUPON_PERIODS`] (`#NUM!` above limit).
 
 use crate::functions_date_fin::{civil_from_serial, serial_from_civil};
 use crate::functions_fin_args::ArgRule;
@@ -125,8 +125,8 @@ pub(crate) fn shift_months_eom_checked(serial: i64, months: i64, snap_eom: bool)
     }
 }
 
-/// Date-object month step without the month-end rule: a day past the end of the target month
-/// rolls into the following month (`setUTCMonth(getUTCMonth() + months)`).
+/// Calendar month step without end-of-month clamping: excess days beyond the target month
+/// length carry forward into the next month (`d - 1` days past target month day 1).
 pub(crate) fn shift_months_raw(serial: i64, months: i64) -> i64 {
     let p = ymd(serial);
     let index = p.y * 12 + p.m - 1 + months;
@@ -138,25 +138,10 @@ pub(crate) fn shift_months_raw(serial: i64, months: i64) -> i64 {
         - 1
 }
 
-/// Date-object year set (`setUTCFullYear`): February 29 of a common year rolls into March.
-pub(crate) fn set_year_raw(serial: i64, year: i64) -> i64 {
-    let p = ymd(serial);
-    serial_of(Ymd {
-        y: year,
-        m: p.m,
-        d: 1,
-    }) + p.d
-        - 1
-}
-
 /// `(year, month, day, days in the month)` of a serial number.
 pub(crate) fn month_parts(serial: i64) -> (i64, i64, i64, i64) {
     let p = ymd(serial);
     (p.y, p.m, p.d, days_in_month(p.y, p.m))
-}
-
-pub(crate) fn year_of(serial: i64) -> i64 {
-    ymd(serial).y
 }
 
 /// Rejects a stretch of dates that would take more than [`MAX_COUPON_PERIODS`] coupon steps.
@@ -168,52 +153,40 @@ pub(crate) fn check_coupon_span(start: i64, end: i64, frequency: i64) -> Fallibl
     Ok(())
 }
 
-/// `(days, days in the year)` between two serial numbers under `basis` (0..=4) per SIA/ISDA conventions:
-/// `0 = 30/360 US`, `1 = Act/Act`, `2 = Act/360`, `3 = Act/365`, `4 = 30E/360`.
+/// `(days, days in the year)` between two serial numbers under `basis` (0..=4) per SIA/ISDA and
+/// OASIS OpenFormula 1.3 §4.11.7 conventions:
+/// `0 = 30/360 US (NASD)`, `1 = Act/Act`, `2 = Act/360`, `3 = Act/365`, `4 = 30E/360 (Euro)`.
 pub(crate) fn days_by_basis(start: i64, end: i64, basis: i64) -> (f64, f64) {
     match basis {
-        0 => days_30_360_calc(start, end, true),
-        1 => days_actual(start, end),
+        0 => days_30_360(start, end, true),
+        1 => days_actual_isda(start, end),
         2 => ((end - start).abs() as f64, 360.0),
-        4 => days_30_360_calc(start, end, false),
+        4 => days_30_360(start, end, false),
         _ => ((end - start).abs() as f64, 365.0),
     }
 }
 
-fn days_30_360_calc(start: i64, end: i64, us_method: bool) -> (f64, f64) {
-    let (s, mut e) = (ymd(start), ymd(end));
-    let mut sd = s.d;
-    if us_method {
-        let start_feb_end = s.m == 2 && s.d == days_in_month(s.y, 2);
-        if start_feb_end || sd == 31 {
+fn days_30_360(start: i64, end: i64, us_nasd: bool) -> (f64, f64) {
+    let (s, e) = (ymd(start), ymd(end));
+    let (mut sd, mut ed) = (s.d, e.d);
+    if us_nasd {
+        let s_feb_end = s.m == 2 && s.d == days_in_month(s.y, 2);
+        let e_feb_end = e.m == 2 && e.d == days_in_month(e.y, 2);
+        if s_feb_end && e_feb_end {
+            ed = 30;
+        }
+        if s_feb_end || sd == 31 {
             sd = 30;
         }
-        if e.m == 2 && e.d == days_in_month(e.y, 2) && start_feb_end {
-            e.d = 30;
-        } else if e.d == 31 {
-            if sd < 30 {
-                e = ymd(end + 1);
-            } else {
-                e.d = 30;
-            }
+        if ed == 31 && sd >= 30 {
+            ed = 30;
         }
     } else {
         sd = sd.min(30);
-        e.d = e.d.min(30);
+        ed = ed.min(30);
     }
-    let forward = end >= start;
-    let years = (e.y - s.y) * 360;
-    let start_month = if forward { 30 - sd } else { -sd };
-    let end_month = if forward { e.d } else { e.d - 30 };
-    let middle = (if forward {
-        e.m - s.m - 1
-    } else {
-        e.m - s.m + 1
-    }) * 30;
-    (
-        (years + start_month + end_month + middle).abs() as f64,
-        360.0,
-    )
+    let diff = (e.y - s.y) * 360 + (e.m - s.m) * 30 + (ed - sd);
+    (diff.abs() as f64, 360.0)
 }
 
 /// US (NASD) 30/360 signed day count using SIA month-end rules; `modify_both` applies the
@@ -235,22 +208,23 @@ pub(crate) fn days_30_360_nasd(start: i64, end: i64, modify_both: bool) -> f64 {
     ((ey - sy) * 360 + (em - sm) * 30 + (ed - sd)) as f64
 }
 
-fn days_actual(start: i64, end: i64) -> (f64, f64) {
+#[inline]
+fn gregorian_leaps_through(y: i64) -> i64 {
+    y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400)
+}
+
+fn days_actual_isda(start: i64, end: i64) -> (f64, f64) {
     let (s, e) = (ymd(start), ymd(end));
     let total = (end - start).abs() as f64;
-    // the same day and month in a later year: a whole number of years of their real length
+    // Exact whole-year calendar anniversaries yield the exact average year length across the span.
     if end >= start && e.y > s.y && s.m == e.m && s.d == e.d {
         return (total, total / (e.y - s.y) as f64);
     }
-    let (first_year, last_year) = if e.y < s.y { (e.y, s.y) } else { (s.y, e.y) };
-    let mut first = serial_from_civil(first_year, 1, 1);
-    let last = serial_from_civil(last_year, 12, 31);
-    // the spreadsheet counts 1900 as 365 days, but its serial numbers span 366
-    if first_year == 1900 {
-        first += 1;
-    }
-    let years = (e.y - s.y).abs() + 1;
-    (total, (last - first + 1) as f64 / years as f64)
+    let (y_lo, y_hi) = if s.y <= e.y { (s.y, e.y) } else { (e.y, s.y) };
+    let years = y_hi - y_lo + 1;
+    let leap_days = gregorian_leaps_through(y_hi) - gregorian_leaps_through(y_lo - 1);
+    let total_year_days = years * 365 + leap_days;
+    (total, total_year_days as f64 / years as f64)
 }
 
 /// Days in the calendar year of `serial`; the spreadsheet counts 1900 as a leap year.

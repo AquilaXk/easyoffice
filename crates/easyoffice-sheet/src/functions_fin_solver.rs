@@ -14,14 +14,46 @@ const BRENT_MAX_ITERS: usize = 120;
 pub(crate) const RATE_MIN: f64 = -1.0 + 1e-9;
 pub(crate) const RATE_MAX: f64 = 1.0e6;
 pub(crate) const DEFAULT_GUESS: f64 = 0.1;
-const SOLVER_TOL: f64 = 1e-11;
+const SOLVER_TOL: f64 = 1e-13;
 const RESIDUAL_TOL_SCALE: f64 = 1e-6;
 pub(crate) const GUESS_BRACKET_STEPS: usize = 60;
 const BOND_SOLVER_EPS: f64 = 1e-7;
 
-const RATE_BRACKETS: [f64; 27] = [
-    -0.999_99, -0.999, -0.99, -0.95, -0.9, -0.8, -0.6, -0.4, -0.2, -0.1, -0.05, -0.01, -1e-5, 0.0,
-    1e-5, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 50.0, 500.0, 10_000.0,
+const RATE_BRACKETS: [f64; 29] = [
+    -0.999_99,
+    -0.999,
+    -0.99,
+    -0.95,
+    -0.9,
+    -0.8,
+    -0.6,
+    -0.4,
+    -0.2,
+    -0.1,
+    -0.05,
+    -0.01,
+    -1e-5,
+    0.0,
+    1e-5,
+    0.01,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1.0,
+    2.0,
+    5.0,
+    10.0,
+    50.0,
+    500.0,
+    10_000.0,
+    100_000.0,
+    1_000_000.0,
+];
+
+const YIELD_BRACKETS: [f64; 24] = [
+    -0.999_99, -0.999, -0.99, -0.95, -0.9, -0.8, -0.6, -0.4, -0.2, -0.1, -0.05, 0.0, 0.05, 0.1,
+    0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 50.0, 100.0, 1_000.0, 10_000.0,
 ];
 
 /// Neumaier compensated summation for discounted cash-flow series.
@@ -79,7 +111,7 @@ pub(crate) fn brent_solve(
     if fb == 0.0 {
         return Ok(Some(b));
     }
-    if fa * fb > 0.0 {
+    if (fa > 0.0 && fb > 0.0) || (fa < 0.0 && fb < 0.0) {
         return Ok(None);
     }
     let (mut c, mut fc) = (a, fa);
@@ -150,9 +182,10 @@ pub(crate) fn solve_newton_brent(
     scale: f64,
     eval_fn: impl Fn(f64) -> Option<(f64, f64)>,
 ) -> Result<f64, FormulaError> {
-    if !guess.is_finite() || guess <= RATE_MIN {
+    if !guess.is_finite() || guess <= RATE_MIN || !scale.is_finite() || scale < 0.0 {
         return Err(FormulaError::Num);
     }
+    let abs_scale = scale.max(f64::MIN_POSITIVE);
     let check_root =
         |r: f64| -> bool { eval_fn(r).is_some_and(|(v, _)| v.abs() <= scale * RESIDUAL_TOL_SCALE) };
     let mut r = guess;
@@ -163,7 +196,7 @@ pub(crate) fn solve_newton_brent(
         if v.abs() <= scale * SOLVER_TOL {
             return Ok(r);
         }
-        if dv.abs() <= DERIV_EPS {
+        if dv.abs() <= DERIV_EPS * abs_scale {
             break;
         }
         let step = v / dv;
@@ -176,27 +209,28 @@ pub(crate) fn solve_newton_brent(
             return Ok(r);
         }
     }
-    let mut prev_x = RATE_BRACKETS[0];
-    let mut prev_y = eval_fn(prev_x).map_or(f64::NAN, |(v, _)| v);
-    if prev_y == 0.0 {
-        return Ok(prev_x);
-    }
-    for &x in &RATE_BRACKETS[1..] {
+    let mut prev: Option<(f64, f64)> = None;
+    for &x in &RATE_BRACKETS {
         let y = eval_fn(x).map_or(f64::NAN, |(v, _)| v);
-        if y == 0.0 {
-            return Ok(x);
-        }
-        if prev_y.is_finite() && y.is_finite() && prev_y * y < 0.0 {
-            if let Ok(Some(root)) = brent_solve(prev_x, x, SOLVER_TOL, BRENT_MAX_ITERS, &|z| {
-                Ok(eval_fn(z).map(|(v, _)| v))
-            }) {
-                if check_root(root) {
-                    return Ok(root);
+        if y.is_finite() {
+            if y == 0.0 {
+                return Ok(x);
+            }
+            if let Some((px, py)) = prev {
+                if (py > 0.0 && y < 0.0) || (py < 0.0 && y > 0.0) {
+                    if let Ok(Some(root)) = brent_solve(px, x, SOLVER_TOL, BRENT_MAX_ITERS, &|z| {
+                        Ok(eval_fn(z).map(|(v, _)| v))
+                    }) {
+                        if check_root(root) {
+                            return Ok(root);
+                        }
+                    }
                 }
             }
+            prev = Some((x, y));
+        } else {
+            prev = None;
         }
-        prev_x = x;
-        prev_y = y;
     }
     Err(FormulaError::Num)
 }
@@ -251,16 +285,26 @@ pub(crate) fn bracket_and_brent_root(
         let mut hi = guess + 0.01;
         for _ in 0..GUESS_BRACKET_STEPS {
             lo = lo.max(MIN_YIELD + BOND_SOLVER_EPS);
-            let f_lo = f(lo)?;
+            let f_lo = match f(lo) {
+                Ok(v) => v,
+                Err(FormulaError::Num) => break,
+                Err(e) => return Err(e),
+            };
             if f_lo.abs() <= BOND_SOLVER_EPS {
                 return Ok(lo);
             }
-            let f_hi = f(hi)?;
+            let f_hi = match f(hi) {
+                Ok(v) => v,
+                Err(FormulaError::Num) => break,
+                Err(e) => return Err(e),
+            };
             if f_hi.abs() <= BOND_SOLVER_EPS {
                 return Ok(hi);
             }
-            let prod = f_lo * f_hi;
-            if prod.is_finite() && prod <= 0.0 {
+            if !f_lo.is_finite() || !f_hi.is_finite() {
+                break;
+            }
+            if (f_lo > 0.0 && f_hi < 0.0) || (f_lo < 0.0 && f_hi > 0.0) {
                 if let Some(root) =
                     brent_solve(lo, hi, 1e-12, BRENT_MAX_ITERS, &|z| Ok(Some(f(z)?)))?
                 {
@@ -271,22 +315,31 @@ pub(crate) fn bracket_and_brent_root(
                 }
                 break;
             }
-            if prod.is_nan() {
+            let span = hi - lo;
+            if !span.is_finite() {
                 break;
             }
-            let span = hi - lo;
             lo -= GROW_FACTOR * span;
             hi += GROW_FACTOR * span;
         }
     }
-    const HI: f64 = 100.0;
-    let f_hi = f(HI)?;
-    if f_hi.is_finite() {
-        for &lo in &[-0.9999_f64, -0.99, -0.95, -0.9, -0.5, 0.0] {
-            let f_lo = f(lo)?;
-            if f_lo.is_finite() && f_lo * f_hi <= 0.0 {
+    let mut prev: Option<(f64, f64)> = None;
+    for &x in &YIELD_BRACKETS {
+        let y = match f(x) {
+            Ok(v) if v.is_finite() => v,
+            Ok(_) | Err(FormulaError::Num) => {
+                prev = None;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        if y.abs() <= BOND_SOLVER_EPS {
+            return Ok(x);
+        }
+        if let Some((px, py)) = prev {
+            if (py > 0.0 && y < 0.0) || (py < 0.0 && y > 0.0) {
                 if let Some(root) =
-                    brent_solve(lo, HI, 1e-12, BRENT_MAX_ITERS, &|z| Ok(Some(f(z)?)))?
+                    brent_solve(px, x, 1e-12, BRENT_MAX_ITERS, &|z| Ok(Some(f(z)?)))?
                 {
                     let res = f(root)?;
                     if res.is_finite() && res.abs() <= 1e-4 {
@@ -295,6 +348,7 @@ pub(crate) fn bracket_and_brent_root(
                 }
             }
         }
+        prev = Some((x, y));
     }
     Err(FormulaError::Num)
 }

@@ -435,68 +435,53 @@ impl CompiledFormat {
         }
     }
 
-    /// Returns `(section_index, suppress_negative_sign)` for `num` per ECMA-376 Part 1 §18.8.31:
-    /// when explicit section conditions (`[>...]`, `[<...]`, etc.) are present, the first matching
-    /// condition selects that section (or the fallback catch-all section); otherwise the standard
-    /// positive / negative / zero section partitioning applies.
-    fn pick_numeric(&self, num: f64) -> (usize, bool) {
+    /// Selects `(section_index, suppress_negative_sign)` for `num` per ECMA-376 Part 1 §18.8.31.
+    /// Explicit section conditions (`[>...]`, `[<...]`, etc.) are evaluated left-to-right; when
+    /// none match, unmatched values route to the catch-all section, and section 1 suppresses the
+    /// unary `-` sign. Without explicit conditions, 1-section applies everywhere, 2-section splits
+    /// at `< 0`, and 3+-section partitions into (`> 0`, `< 0`, `== 0`).
+    fn select_section_for_number(&self, num: f64) -> (usize, bool) {
         let count = self.numeric_count;
-        let c0 = self.sections[0].cond;
-        let c1 = self
-            .sections
-            .get(1)
-            .filter(|_| count > 1)
-            .and_then(|s| s.cond);
-        if c0.is_some() || c1.is_some() {
-            let idx = self.select_conditional_section(num, c0, c1);
-            return (idx, idx == 1);
+        let guard_at = |i: usize| {
+            self.sections
+                .get(i)
+                .filter(|_| i < count)
+                .and_then(|s| s.cond)
+        };
+        let (g0, g1) = (guard_at(0), guard_at(1));
+        if g0.is_none() && g1.is_none() {
+            return match count {
+                1 => (0, false),
+                2 => (usize::from(num < 0.0), num < 0.0),
+                _ if num < 0.0 => (1, true),
+                _ if num == 0.0 => (2, false),
+                _ => (0, false),
+            };
         }
-        match count {
-            1 => (0, false),
-            2 => (usize::from(num < 0.0), num < 0.0),
-            _ => {
-                if num < 0.0 {
-                    (1, true)
-                } else if num == 0.0 {
-                    (2, false)
-                } else {
-                    (0, false)
+        let idx = if g0.is_some_and(|g| g.matches(num)) || count < 2 {
+            0
+        } else if g1.is_some_and(|g| g.matches(num)) {
+            1
+        } else {
+            match (g0.is_some(), g1.is_some()) {
+                (true, true) => usize::from(count > 2) + 1,
+                (true, false) => {
+                    if count > 2 && num >= 0.0 {
+                        2
+                    } else {
+                        1
+                    }
+                }
+                (false, _) => {
+                    if count > 2 && num <= 0.0 {
+                        2
+                    } else {
+                        0
+                    }
                 }
             }
-        }
-    }
-
-    fn select_conditional_section(&self, num: f64, c0: Option<Cond>, c1: Option<Cond>) -> usize {
-        let count = self.numeric_count;
-        if c0.is_some_and(|cond| cond.matches(num)) || count < 2 {
-            return 0;
-        }
-        if c1.is_some_and(|cond| cond.matches(num)) {
-            return 1;
-        }
-        match (c0, c1) {
-            (Some(_), Some(_)) => {
-                if count > 2 {
-                    2
-                } else {
-                    1
-                }
-            }
-            (Some(_), None) => {
-                if count > 2 && num >= 0.0 {
-                    2
-                } else {
-                    1
-                }
-            }
-            (None, _) => {
-                if count > 2 && num <= 0.0 {
-                    2
-                } else {
-                    0
-                }
-            }
-        }
+        };
+        (idx, idx == 1)
     }
 
     /// Renders a number; date/time codes reject serials outside `0..=2958465.99999` with `#VALUE!`.
@@ -504,7 +489,7 @@ impl CompiledFormat {
         if !num.is_finite() {
             return Err(FormulaError::Num);
         }
-        let (idx, abs) = self.pick_numeric(num);
+        let (idx, abs) = self.select_section_for_number(num);
         let section = &self.sections[idx];
         let mut out = FormattedText {
             color: section.color,
@@ -522,7 +507,7 @@ impl CompiledFormat {
                 if value < 0.0 {
                     out.push('-');
                 }
-                num::render(section, kind, value.abs(), &mut out);
+                num::render(section, kind, value.abs(), &mut out)?;
             }
         }
         Ok(out)
@@ -616,7 +601,7 @@ impl CompiledFormat {
         if self.is_text_only() || !num.is_finite() {
             return false;
         }
-        let (idx, _) = self.pick_numeric(num);
+        let (idx, _) = self.select_section_for_number(num);
         matches!(self.sections[idx].kind, SectionKind::Date)
     }
 }

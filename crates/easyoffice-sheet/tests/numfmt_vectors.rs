@@ -8,7 +8,7 @@
 use easyoffice_formats::builtin_code;
 use easyoffice_sheet::{
     code_shows_date, format_cell_value, format_number_styled, format_number_with_code,
-    format_text_value_with_code, EvaluatedCellValue, FormatColor, SheetEngine,
+    format_text_value_with_code, EvaluatedCellValue, FormatColor, FormulaError, SheetEngine,
 };
 use std::fs;
 
@@ -265,8 +265,10 @@ fn ecma376_implied_builtins_and_text_function_parity() {
 
 #[test]
 fn adversarial_malformed_format_codes_fail_closed() {
+    assert_eq!(format_cell_value("", "123.45").unwrap().text, "");
+    assert_eq!(format_number_with_code(123.45, "").unwrap(), "");
+    assert!(!code_shows_date("", 1.5));
     for bad_code in [
-        "",
         "0;0;0;0;0",
         "\"unterminated 0.00",
         &"0".repeat(300),
@@ -274,11 +276,44 @@ fn adversarial_malformed_format_codes_fail_closed() {
         "[>abc]0.00",
         "0*[",
     ] {
-        let _ = format_cell_value(bad_code, "123.45");
-        let _ = format_number_with_code(123.45, bad_code);
-        let _ = code_shows_date(bad_code, 1.5);
+        let cell = format_cell_value(bad_code, "123.45")
+            .expect("non-empty numeric format falls back cleanly without crashing");
+        assert!(!cell.text.is_empty(), "bad_code={bad_code:?}");
+        let formatted = format_number_with_code(123.45, bad_code)
+            .expect("malformed format falls back cleanly without error");
+        assert!(!formatted.is_empty(), "bad_code={bad_code:?}");
+        assert!(!code_shows_date(bad_code, 1.5), "bad_code={bad_code:?}");
     }
     assert!(format_number_with_code(f64::NAN, "0.00").is_err());
     assert!(format_number_with_code(f64::INFINITY, "#,##0").is_err());
     assert!(format_number_with_code(f64::NEG_INFINITY, "0%").is_err());
+
+    // Oversized fraction magnitudes must fail closed with #NUM! rather than clamping or saturating u64.
+    assert_eq!(
+        format_number_with_code(1.0e25, "# ?/?"),
+        Err(FormulaError::Num)
+    );
+    assert_eq!(
+        format_number_with_code(1.0e25, "# ?/16"),
+        Err(FormulaError::Num)
+    );
+    assert!(format_cell_value("# ?/?", "1e25").is_none());
+
+    let engine = SheetEngine::new("FracOverflow");
+    assert_eq!(
+        engine.evaluate_formula_str("=TEXT(1E+25, \"# ?/?\")"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+    assert_eq!(
+        engine.evaluate_formula_str("=TEXT(1E+25, \"# ?/16\")"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+    assert_eq!(
+        engine.evaluate_formula_str("=TEXT(-5, \"[Red][<0]0;[Blue][>100]0;0\")"),
+        EvaluatedCellValue::Text("-5".to_string())
+    );
+    assert_eq!(
+        engine.evaluate_formula_str("=TEXT(-50, \"[>100]0;0.00\")"),
+        EvaluatedCellValue::Text("50.00".to_string())
+    );
 }

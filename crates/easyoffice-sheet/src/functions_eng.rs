@@ -339,66 +339,39 @@ impl SheetEngine {
         }
         let mut total_n = 0u64;
         let mut acc = 1.0_f64;
+        let mut push_term = |x: f64| -> Result<(), FormulaError> {
+            let t = x.trunc();
+            if !t.is_finite() || !(0.0..=10_000.0).contains(&t) {
+                return Err(FormulaError::Num);
+            }
+            let k = t as u64;
+            total_n = total_n.checked_add(k).ok_or(FormulaError::Num)?;
+            acc *= binom_f64(total_n, k)?;
+            if !acc.is_finite() {
+                return Err(FormulaError::Num);
+            }
+            Ok(())
+        };
+        let mut push_cell = |cell_val: EvaluatedCellValue| -> Result<(), FormulaError> {
+            match cell_val {
+                EvaluatedCellValue::Error(e) => Err(e),
+                EvaluatedCellValue::Number(x) => push_term(x),
+                _ => Ok(()),
+            }
+        };
         for arg in args {
-            if let Some(spec) = self.extract_streaming_range_ctx(arg, ctx, depth)? {
-                let (ref sheet_opt, min_r, min_c, rows, cols, transposed) = spec;
-                let total = rows.saturating_mul(cols);
-                let target_sheet = self.resolve_sheet_ref(sheet_opt.as_deref(), ctx);
-                let max_r = min_r + (rows as u32).saturating_sub(1);
-                let max_c = min_c + (cols as u32).saturating_sub(1);
-                let pop_count = target_sheet.map_or(total, |ts| {
-                    ts.cell_index().count_in_range(min_r, max_r, min_c, max_c)
-                });
-                let mut process = |cell_val: EvaluatedCellValue| -> Result<(), FormulaError> {
-                    if let EvaluatedCellValue::Number(x) = cell_val {
-                        let t = x.trunc();
-                        if !t.is_finite() || !(0.0..=10_000.0).contains(&t) {
-                            return Err(FormulaError::Num);
-                        }
-                        let k = t as u64;
-                        total_n = total_n.checked_add(k).ok_or(FormulaError::Num)?;
-                        acc *= binom_f64(total_n, k)?;
-                        if !acc.is_finite() {
-                            return Err(FormulaError::Num);
-                        }
-                    }
-                    Ok(())
-                };
-                if !transposed
-                    && (pop_count == 0 || (total > 64 && total > pop_count.saturating_mul(2)))
-                {
-                    if pop_count > 0 {
-                        for coord in target_sheet
-                            .unwrap()
-                            .cell_index()
-                            .range_coords(min_r, max_r, min_c, max_c)
-                        {
-                            process(self.eval_sheet_coord(
-                                sheet_opt.as_deref(),
-                                coord,
-                                ctx,
-                                depth,
-                            ))?;
-                        }
-                    }
-                } else {
-                    for dr in 0..rows {
-                        for dc in 0..cols {
-                            process(self.eval_streaming_cell(&spec, dr, dc, ctx, depth)?)?;
-                        }
-                    }
+            let peeled = arg.peeled();
+            if let Expr::Array(lit) = peeled {
+                for v in &lit.data {
+                    push_cell(v.clone())?;
                 }
+            } else if self.extract_streaming_range_ctx(arg, ctx, depth)?.is_some()
+                || self.matrix_expr(arg, ctx, depth)?.is_some()
+            {
+                self.visit_args_streaming(std::slice::from_ref(arg), ctx, depth, &mut push_cell)?;
             } else {
-                let x = self.eval_arg_num(arg, ctx, depth)?.trunc();
-                if !x.is_finite() || !(0.0..=10_000.0).contains(&x) {
-                    return Err(FormulaError::Num);
-                }
-                let k = x as u64;
-                total_n = total_n.checked_add(k).ok_or(FormulaError::Num)?;
-                acc *= binom_f64(total_n, k)?;
-                if !acc.is_finite() {
-                    return Err(FormulaError::Num);
-                }
+                let x = self.eval_arg_num(arg, ctx, depth)?;
+                push_cell(EvaluatedCellValue::Number(x))?;
             }
         }
         finite_num(acc)
@@ -414,32 +387,42 @@ impl SheetEngine {
         let x = self.eval_arg_num(&args[0], ctx, depth)?;
         let n = self.eval_arg_num(&args[1], ctx, depth)?;
         let m = self.eval_arg_num(&args[2], ctx, depth)?;
-        let coeff_vals = if matches!(args[3], Expr::Range(_) | Expr::SheetRange(_)) {
-            self.eval_range_vec(&args[3], ctx, depth)?
-        } else {
-            vec![EvaluatedCellValue::Number(
-                self.eval_arg_num(&args[3], ctx, depth)?,
-            )]
-        };
-        let mut coeffs = Vec::with_capacity(coeff_vals.len());
-        for v in coeff_vals {
-            match v {
-                EvaluatedCellValue::Error(e) => return Err(e),
-                EvaluatedCellValue::Number(c) => coeffs.push(c),
-                _ => {}
-            }
-        }
-        if coeffs.is_empty() {
-            return Err(FormulaError::Value);
-        }
+        let coeff_arg = &args[3];
+        let peeled = coeff_arg.peeled();
+        let mut count = 0usize;
         let mut sum = 0.0_f64;
-        for (i, c) in coeffs.into_iter().enumerate() {
-            let exp = n + (i as f64) * m;
+        let mut add_coeff = |c: f64| -> Result<(), FormulaError> {
+            let exp = n + (count as f64) * m;
             let term = c * x.powf(exp);
             if !term.is_finite() {
                 return Err(FormulaError::Num);
             }
             sum += term;
+            count += 1;
+            Ok(())
+        };
+        let mut push_cell = |v: EvaluatedCellValue| -> Result<(), FormulaError> {
+            match v {
+                EvaluatedCellValue::Error(e) => Err(e),
+                EvaluatedCellValue::Number(c) => add_coeff(c),
+                _ => Ok(()),
+            }
+        };
+        if let Expr::Array(lit) = peeled {
+            for v in &lit.data {
+                push_cell(v.clone())?;
+            }
+        } else if self
+            .extract_streaming_range_ctx(coeff_arg, ctx, depth)?
+            .is_some()
+            || self.matrix_expr(coeff_arg, ctx, depth)?.is_some()
+        {
+            self.visit_args_streaming(std::slice::from_ref(coeff_arg), ctx, depth, &mut push_cell)?;
+        } else {
+            add_coeff(self.eval_arg_num(coeff_arg, ctx, depth)?)?;
+        }
+        if count == 0 {
+            return Err(FormulaError::Value);
         }
         finite_num(sum)
     }
@@ -886,6 +869,24 @@ mod tests {
         assert_eq!(
             s.evaluate_formula_str("=COMBINA(10, 3)"),
             EvaluatedCellValue::Number(220.0)
+        );
+
+        // SERIESSUM & MULTINOMIAL array/dynamic-range streaming & error propagation
+        assert_eq!(
+            s.evaluate_formula_str("=SERIESSUM(2, 1, 1, {1, 2, 3})"),
+            EvaluatedCellValue::Number(34.0)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=SERIESSUM(2, 1, 1, OFFSET(C1, 0, 0, 3, 1))"),
+            EvaluatedCellValue::Number(88.0)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=MULTINOMIAL({1, #DIV/0!})"),
+            EvaluatedCellValue::Error(FormulaError::DivByZero)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=MULTINOMIAL(SEQUENCE(3, 1, 1, 1))"),
+            EvaluatedCellValue::Number(60.0)
         );
     }
 }
