@@ -39,6 +39,13 @@
       return card.dataset.baseTransform ?? (card.dataset.baseTransform = card.style.transform || "");
     }
 
+    // The points of a motion path in pixels of the layer; an object stays where it is for a path that has no points.
+    function pathOffsets(a, L) {
+      const points = host.__EASYOFFICE_SLIDE_ANIM_PATH__?.sample(a.path) ?? [];
+      const px = points.map(([x, y]) => [x * L.width, y * L.height]);
+      return px.length > 0 ? px : [[0, 0]];
+    }
+
     function keyframes(card, a) {
       const base = baseTransform(card);
       const entering = a.class === "entrance";
@@ -55,6 +62,8 @@
         case "wipe": return both({ clipPath: DIRECTED_OFFSET[a.direction] || DIRECTED_OFFSET.bottom, visibility: "visible" }, { clipPath: OPEN, visibility: "visible" });
         case "zoom": return both({ transform: `${base} scale(0)`, visibility: "visible" }, { transform: `${base} scale(1)`, visibility: "visible" });
         case "spin": return [{ transform: base }, { transform: `${base} rotate(360deg)` }];
+        // 이동 경로 (PD-407): the object moves by the offset the path gives, in fractions of the slide size.
+        case "motionPath": return pathOffsets(a, L).map((p, i, all) => ({ transform: `${base} translate(${p[0]}px, ${p[1]}px)`, offset: all.length > 1 ? i / (all.length - 1) : 0 }));
         default: return [{ transform: base }, { transform: `${base} scale(${GROW})` }];
       }
     }
@@ -65,6 +74,10 @@
         if (a.class === "entrance") card.style.visibility = "visible";
         else if (a.class === "exit") card.style.visibility = "hidden";
         else if (a.effect === "growShrink") card.style.transform = `${baseTransform(card)} scale(${GROW})`;
+        else if (a.effect === "motionPath") {
+          const end = pathOffsets(a, layer.getBoundingClientRect()).at(-1);
+          card.style.transform = `${baseTransform(card)} translate(${end[0]}px, ${end[1]}px)`;
+        }
       }
     }
 
@@ -108,6 +121,22 @@
       }
     }
 
+    // A click on an object plays its triggered effects together and does not move the show on.
+    function bindTriggers(triggered) {
+      for (const trigger of new Set(triggered.map((a) => a.trigger))) {
+        const group = triggered.filter((a) => a.trigger === trigger);
+        for (const card of cardsOf(trigger)) {
+          // The static layer does not take the pointer; the object that triggers does.
+          card.style.cursor = "pointer";
+          card.style.pointerEvents = "auto";
+          card.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            play([group]);
+          });
+        }
+      }
+    }
+
     function finishRunning() {
       for (const anim of running) anim.finish();
       running = [];
@@ -118,13 +147,19 @@
       start(frame, shownSlide, { complete = false } = {}) {
         layer = frame.querySelector(".slide-canvas-layer--static");
         slide = shownSlide;
-        steps = layer && Array.isArray(slide.anims) ? clickSteps(slide.anims) : [];
+        const anims = layer && Array.isArray(slide.anims) ? slide.anims : [];
+        // The effects a click on an object starts (트리거) are not steps of the slide's own click sequence.
+        const sequence = anims.filter((a) => !a.trigger);
+        steps = clickSteps(sequence);
         index = 0;
         running = [];
-        if (steps.length === 0) return;
+        bindTriggers(anims.filter((a) => a.trigger));
+        if (steps.length === 0) {
+          if (anims.length > 0) settleUpTo(0);
+          return;
+        }
         settleUpTo(complete ? steps.length : 0);
-        const first = slide.anims[0];
-        if (!complete && first.start !== "onClick") {
+        if (!complete && sequence[0].start !== "onClick") {
           play(steps[0]);
           index = 1;
         }

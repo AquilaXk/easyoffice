@@ -10,6 +10,7 @@ import { docSteps } from "./doc.mjs";
 import { hwpInsertBelowSteps, hwpPointerSteps } from "./hwp.mjs";
 import { hwpMenuSteps } from "./hwp-menu.mjs";
 import { sheetSteps } from "./sheet.mjs";
+import { slideParitySteps } from "./slide-parity.mjs";
 import { findEngine, loadPlaywright, runSteps, startEngine, tempCaptureDir } from "./support.mjs";
 
 const captureDir = process.argv[2] || tempCaptureDir();
@@ -29,7 +30,7 @@ try {
       { module: "SHEET", steps: [...sheetSteps, ...sheetDialogSteps, ...copilotSheetPointerSteps, ...copilotRealSheetSteps] },
       { module: "DOC", steps: [...docSteps, ...copilotDocSteps, ...copilotRealDocSteps, ...docDialogSteps] },
       { module: "HWP", steps: [...hwpMenuSteps, ...hwpInsertBelowSteps, ...hwpPointerSteps] },
-      { module: "SLIDE", steps: [...copilotSlideSteps, ...copilotRealSlideSteps, ...slideDialogSteps] },
+      { module: "SLIDE", steps: [...slideParitySteps, ...copilotSlideSteps, ...copilotRealSlideSteps, ...slideDialogSteps] },
       { module: "BASE", steps: [...baseSteps, ...copilotBasePointerSteps, ...copilotRealBaseSteps, ...baseDialogSteps] },
       { module: "BOARD", steps: [...copilotBoardPointerSteps, ...copilotRealBoardSteps] },
       { module: "PDF", steps: pdfDialogSteps },

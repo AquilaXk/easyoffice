@@ -217,6 +217,13 @@ const SLIDE_DIALOGS = [
   ["머리글 및 바닥글", "slide-footer-dialog", [slideAct("header-footer")]],
   ["애니메이션 창", "slide-anim-dialog", [slideAct("anim-pane", { withElement: true, before: ["anim:entrance:fade"] })]],
   ["쇼 설정", "slide-show-dialog", [slideAct("show-setup")]],
+  // The question after a rehearsal opens only at the end of a show, so the step fills and opens it as the end does (`slide-rehearse.js`).
+  ["예행 연습", "slide-rehearse-dialog", [(page) => page.evaluate(() => {
+    document.getElementById("slide-rehearse-message").textContent = "슬라이드 쇼 총 시간은 0:01:23입니다. 새 슬라이드 시간을 저장하시겠습니까?";
+    window.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document).openDialog("slide-rehearse-dialog");
+  })]],
+  ["텍스트 효과", "slide-wa-dialog", [slideAct("text-effects", { withElement: true })]],
+  ["WordArt", "slide-wa-gallery", [slideAct("insert-wordart")]],
   ["화면 전환", "slide-trans-dialog", [slideAct("transition-dialog")]],
   ["색 구성표", "slide-colors-dialog", [slideAct("color-scheme")]],
   ["슬라이드 크기", "slide-size-dialog", [slideAct("slide-size")]],

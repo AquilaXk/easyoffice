@@ -144,9 +144,32 @@
 
   // ---- the dialog
 
-  const dialogState = { env: null, target: null, point: null, kit: null };
+  const dialogState = { env: null, target: null, point: null, kit: null, sink: null };
+
+  // The same dialog for the slide editor (PD-407): `sink(made)` takes `{ omml, text, changed }` of the equation instead of the
+  // document, which the dialog then does not touch.
+  async function openFor(document, latex, sink) {
+    ensureInstalled({ document });
+    const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document));
+    let port;
+    try {
+      port = await connect(document);
+    } catch {
+      return feedback(document, MSG_NO_LIBRARY);
+    }
+    port.postMessage({ type: "set", latex });
+    Object.assign(dialogState, { env: { document }, target: null, point: null, sink });
+    kit.note("doc-math-status", "");
+    const ok = document.getElementById("btn-doc-math-ok");
+    if (ok) ok.textContent = latex ? "확인" : "삽입(I)";
+    kit.openDialog("doc-math-dialog");
+    line.frame?.focus?.();
+    port.postMessage({ type: "focus" });
+    return true;
+  }
 
   async function openEquation(env, target) {
+    dialogState.sink = null;
     const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(env.document));
     const range = env.runs.currentRange();
     if (!target && !bodyBlock(env, range)) return feedback(env.document, MSG_BODY_ONLY);
@@ -195,6 +218,13 @@
     if (!answered.latex.trim()) return kit.note("doc-math-status", MSG_EMPTY);
     const made = host.__EASYOFFICE_DOC_MATH_CONVERT__.mathmlToOmml(answered.mathml);
     if (!made) return kit.note("doc-math-status", MSG_REFUSED);
+    if (dialogState.sink) {
+      const sink = dialogState.sink;
+      dialogState.sink = null;
+      kit.closeDialog("doc-math-dialog");
+      sink(made);
+      return;
+    }
     if (!target && env.editor.querySelectorAll(".eo-math").length >= MAX_EQUATIONS) return kit.note("doc-math-status", "수식은 문서에 " + MAX_EQUATIONS + "개까지 넣을 수 있습니다");
     if (!target && !(point && env.editor.contains(point.container) && bodyBlock(env, { startContainer: point.container, startOffset: point.offset, endContainer: point.container, endOffset: point.offset }))) {
       return kit.note("doc-math-status", MSG_BODY_ONLY);
@@ -246,5 +276,5 @@
   if (host.document?.readyState === "loading") host.document.addEventListener("DOMContentLoaded", start);
   else start();
 
-  host.__EASYOFFICE_DOC_MATH_EDIT__ = { selectedEquation, openEquation, applyEquation, onPortMessage, MAX_EQUATIONS };
+  host.__EASYOFFICE_DOC_MATH_EDIT__ = { selectedEquation, openEquation, openFor, applyEquation, onPortMessage, MAX_EQUATIONS };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

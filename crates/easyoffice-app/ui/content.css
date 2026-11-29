@@ -361,6 +361,30 @@
 .slide-sorter-thumb[data-orientation="portrait"] { aspect-ratio: 9 / 16; }
 .slide-sorter-thumb[data-aspect="4:3"][data-orientation="portrait"] { aspect-ratio: 3 / 4; }
 .slide-sorter-thumb[data-aspect="A4"][data-orientation="portrait"] { aspect-ratio: 210 / 297; }
+/* 개요 보기 (PD-407): one row per title and per line of body text */
+.slide-outline[hidden] { display: none; }
+.slide-outline { max-height: calc(100vh - 200px); overflow-y: auto; padding: var(--space-5); background: var(--doc-paper); color: var(--ui-text); font-size: 14px; line-height: 1.6; }
+.slide-outline-row { position: relative; min-height: 1.6em; padding: var(--space-1) var(--space-3); white-space: pre-wrap; outline: none; border-radius: var(--radius-sm); }
+.slide-outline-row[data-level="0"] { margin-top: var(--space-4); padding-left: 3em; font-size: 1.15em; font-weight: 600; }
+.slide-outline-row[data-level="0"]::before { content: attr(data-no); position: absolute; left: var(--space-3); width: 2em; text-align: right; font-weight: 400; color: var(--ui-text-secondary); }
+.slide-outline-row[data-level="1"] { margin-left: 3em; padding-left: 1.4em; }
+.slide-outline-row[data-level="1"]::before { content: "\2022"; position: absolute; left: 0.4em; color: var(--ui-text-secondary); }
+.slide-outline-row:focus { background: var(--ui-hover); }
+/* WordArt, equations and motion paths on the slide (PD-407) */
+.slide-el.is-warped { --slide-warp-text-color: inherit; }
+.slide-el.is-warped .slide-el-textbox, .slide-el.is-warped .slide-el-shape-text { color: transparent !important; -webkit-text-stroke: 0; text-shadow: none; }
+.slide-el.is-warped .slide-el-textbox:focus { color: var(--slide-warp-text-color) !important; }
+.slide-el.is-warped:focus-within .slide-warp-layer { display: none; }
+.slide-warp-layer { position: absolute; inset: 0; pointer-events: none; }
+.slide-warp { display: block; width: 100%; height: 100%; overflow: visible; }
+.slide-math { display: flex; align-items: center; justify-content: center; }
+.slide-path-draw { position: absolute; inset: 0; z-index: 30; cursor: crosshair; outline: none; }
+.slide-path-draw svg { display: block; width: 100%; height: 100%; }
+.slide-path-draw polyline { fill: none; stroke: var(--accent-strong); stroke-width: 3; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.slide-wa-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); }
+.slide-wa-style { display: flex; align-items: center; justify-content: center; min-height: 56px; padding: var(--space-2); background: var(--doc-paper); border: 1px solid var(--ui-border); border-radius: var(--radius-sm); cursor: pointer; }
+.slide-wa-style:hover, .slide-wa-style:focus-visible { border-color: var(--accent-strong); }
+.slide-wa-sample { font-size: 22px; font-weight: 700; line-height: 1.2; }
 .slide-show-frame { width: 100%; height: 100%; display: flex; flex-direction: column; padding: 6cqw 7cqw; box-sizing: border-box; }
 .slide-show-frame h2 { margin: 0 0 3cqw; font-size: 5.2cqw; line-height: 1.2; overflow-wrap: anywhere; }
 .slide-show-body { flex: 1 1 auto; min-height: 0; overflow: hidden; font-size: 3cqw; line-height: 1.5; }
@@ -369,6 +393,11 @@
 .slide-show[data-screen="white"] .slide-show-counter { color: #555; }
 .slide-show-exit { position: absolute; top: 10px; right: 12px; color: #ddd; background: rgba(0, 0, 0, 0.5); border: 1px solid #555; opacity: 0.35; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; }
 .slide-show-exit:hover, .slide-show-exit:focus-visible { opacity: 1; }
+.slide-rehearse-bar { position: absolute; top: 10px; left: 12px; display: flex; align-items: center; gap: 10px; padding: 4px 10px; color: #f2f2f2; background: rgba(20, 20, 24, 0.85); border: 1px solid #555; border-radius: 6px; font-size: 13px; }
+.slide-rehearse-bar[hidden] { display: none; }
+.slide-rehearse-btn { min-width: var(--control-height-sm); height: var(--control-height-sm); padding: 0 var(--button-padding-x); color: inherit; background: transparent; border: var(--button-border-width) solid #666; border-radius: var(--button-radius); cursor: pointer; }
+.slide-rehearse-btn[aria-pressed="true"] { background: #444; }
+.slide-rehearse-time { min-width: 4.5em; font-variant-numeric: tabular-nums; text-align: center; }
 .slide-show-presenter { position: absolute; right: 16px; bottom: 40px; width: min(380px, 44vw); padding: 12px; background: rgba(20, 20, 24, 0.92); color: #f2f2f2; border-radius: 8px; font-size: 13px; }
 .slide-show-presenter[hidden] { display: none; }
 .slide-show-presenter-row { margin: 0 0 6px; display: flex; gap: 8px; justify-content: space-between; white-space: nowrap; align-items: baseline; }

@@ -72,9 +72,28 @@
     return clampZoom(Math.min(availW / natW, stageH / natH) * 100);
   }
 
+  // 인쇄 모양 of a deck (PD-407): the list shows only for slides and holds the layouts of `slide-handout.js`.
+  function syncLayoutPicker() {
+    const group = $("pp-layout-group"), select = $("pp-layout"), handout = host.__EASYOFFICE_SLIDE_HANDOUT__;
+    if (!group || !select || !handout) return;
+    group.hidden = activeModuleCode() !== "SLIDE";
+    if (group.hidden) return;
+    if (select.dataset.filled !== "1") {
+      for (const { id, label } of handout.LAYOUTS) {
+        const option = doc.createElement("option");
+        option.value = id;
+        option.textContent = label;
+        select.appendChild(option);
+      }
+      select.dataset.filled = "1";
+    }
+    select.value = handout.layout();
+  }
+
   function applyToolbarAndSheetState() {
     const stage = $("print-preview-stage");
     if (!stage) return;
+    syncLayoutPicker();
     stage.dataset.arrangement = arrangement;
     const singleBtn = $("btn-pp-single");
     const spreadBtn = $("btn-pp-spread");
@@ -288,6 +307,11 @@
       });
     }
 
+    $("pp-layout")?.addEventListener("change", () => {
+      host.__EASYOFFICE_SLIDE_HANDOUT__?.setLayout($("pp-layout").value);
+      currentPage = 1;
+      void refreshNow();
+    });
     $("btn-pp-single")?.addEventListener("click", () => setArrangement("single"));
     $("btn-pp-spread")?.addEventListener("click", () => setArrangement("spread"));
     $("btn-pp-zoom-in")?.addEventListener("click", () => stepZoom(1));

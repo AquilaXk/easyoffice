@@ -389,6 +389,13 @@
 
 /* HWP printing (hwp-print.js, PD-104): the pages live in a hidden root that only the print output shows. */
 #eo-print-root { display: none; }
+/* 유인물·메모 페이지 (PD-407): slides in a grid on an A4 page, or one slide over its notes; the preview uses the same rules */
+.eo-print-handout-grid { display: grid; box-sizing: border-box; width: 100%; height: 100%; color: var(--ui-text); }
+.eo-print-handout-grid--notes { display: flex; flex-direction: column; gap: 6mm; }
+.eo-print-handout-cell { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; }
+.eo-print-handout-lines { display: flex; flex-direction: column; justify-content: space-evenly; }
+.eo-print-handout-lines hr { width: 100%; margin: 0; border: 0; border-top: 0.2mm solid var(--ui-text-secondary); }
+.eo-print-handout-notes { flex: 1; padding-top: 4mm; overflow: hidden; border-top: 0.2mm solid var(--ui-text-secondary); font-size: 11pt; line-height: 1.5; white-space: pre-wrap; }
 .eo-print-progress { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 12px; padding: 9px 14px; font-size: 12.5px; line-height: 1.45; color: var(--ui-text); background: var(--ui-bg-light); border: 1px solid var(--ui-border); border-radius: 8px; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.22)); }
 .eo-print-progress-cancel { box-sizing: border-box; height: var(--control-height-sm); padding: 0 var(--button-padding-x); font: inherit; font-size: var(--control-font-size); color: var(--ui-text); background: var(--ui-bg); border: var(--button-border-width) solid var(--ui-border); border-radius: var(--button-radius); cursor: pointer; }
 .eo-print-progress-cancel:hover { background: var(--ui-bg-light); }
@@ -796,6 +803,8 @@
 .print-preview-pane .eo-print-sheet td.eo-print-cf-hide[data-cf-icon] { text-align: center; }
 .print-preview-pane .eo-print-sheet td.eo-print-cf-hide[data-cf-icon]::before { margin-right: 0; }
 .print-preview-pane .slide-stage { width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; }
+/* A slide on a handout or notes page keeps the ratio of its page (the two rules above, and the print rule, fill the page with it) */
+#eo-print-root .eo-print-handout-slide .slide-stage, .print-preview-pane .eo-print-handout-slide .slide-stage { width: 100%; height: auto; aspect-ratio: var(--slide-ratio); border: var(--button-border-width) solid var(--ui-border); }
 .print-preview-pane .slide-lower-zone { overflow: hidden; }
 .print-preview-pane :is(.slide-title-zone h2, .slide-lower-zone p):empty::before { content: none; }
 .print-preview-pane .slide-el-handle { display: none; }

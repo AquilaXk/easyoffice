@@ -90,6 +90,11 @@
     // The clip a picture plays (PD-404): its id in the media registry of `slide-media.js`.
     const clip = kind === "image" ? host.__EASYOFFICE_SLIDE_MEDIA__?.clipOf(raw.mediaId) : null;
     if (clip) { out.mediaId = clip.id; out.mediaKind = clip.kind; }
+    // WordArt of a text (PD-407) and the equation of a text box.
+    const art = kind !== "image" ? host.__EASYOFFICE_SLIDE_WORDART__?.normalize(raw.wordArt) : null;
+    if (art) out.wordArt = art;
+    const math = kind === "textbox" ? host.__EASYOFFICE_SLIDE_MATH__?.normalize(raw.math) : null;
+    if (math) out.math = math;
     if (kind !== "image") {
       const para = normalizePara(raw.para);
       if (para) out.para = para;
@@ -109,7 +114,7 @@
     return [...face].length > 0 ? [...face].slice(0, MAX_FACE_CHARS).join("") : "";
   }
 
-  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind"];
+  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "wordArt", "math"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value
@@ -182,6 +187,8 @@
 
   // Text of an element: plain, or one block per paragraph when it has a bullet, line spacing or spacing.
   function paintText(document, node, el) {
+    // An equation is drawn as MathML (PD-407); one that cannot be drawn shows its linear text.
+    if (el.math && host.__EASYOFFICE_SLIDE_MATH__?.paint(document, node, el)) return;
     const para = el.para;
     const text = String(el.text ?? "");
     node.style.lineHeight = "";
@@ -246,6 +253,7 @@
       ring.style.borderColor = "#" + el.outline.color;
       card.appendChild(ring);
     }
+    host.__EASYOFFICE_SLIDE_WORDART__?.decorate(document, card, el, stage);
     if (interactive) {
       const handle = document.createElement("span");
       handle.className = "slide-el-rotate";

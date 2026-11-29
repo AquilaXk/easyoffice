@@ -10,7 +10,37 @@
     entrance: ["appear", "fade", "fly", "wipe", "zoom"],
     emphasis: ["spin", "growShrink"],
     exit: ["appear", "fade", "fly", "wipe", "zoom"],
+    path: ["motionPath"],
   });
+  // The motion path of an animation (PD-407), in the canonical text the file engine keeps (`canonical_motion_path`): `M x y`, then `L x y`
+  // and `C x1 y1 x2 y2 x y` segments, `Z`, and a last `E`; fractions of the slide size, at most 256 commands and 8,192 characters.
+  const MAX_PATH_COMMANDS = 256;
+  const MAX_PATH_CHARS = 8192;
+  const MAX_PATH_COORD = 20;
+  const PATH_ARGS = Object.freeze({ M: 2, L: 2, C: 6, Z: 0 });
+  function canonicalPath(raw) {
+    if (typeof raw !== "string" || raw.length > MAX_PATH_CHARS) return null;
+    const tokens = raw.trim().split(/\s+/);
+    const out = [];
+    let commands = 0, i = 0;
+    for (; i < tokens.length && tokens[i] !== "E"; i += 1) {
+      const cmd = tokens[i];
+      if (!Object.hasOwn(PATH_ARGS, cmd)) return null;
+      commands += 1;
+      if (commands > MAX_PATH_COMMANDS || (commands === 1 && cmd !== "M")) return null;
+      const args = [];
+      for (let k = 0; k < PATH_ARGS[cmd]; k += 1) {
+        const text = tokens[i + 1 + k];
+        const v = /^-?\d+(?:\.\d+)?$/.test(text ?? "") ? Number(text) : NaN;
+        if (!Number.isFinite(v) || Math.abs(v) > MAX_PATH_COORD) return null;
+        args.push(Math.round(v * 1e6) / 1e6 + 0);
+      }
+      i += PATH_ARGS[cmd];
+      out.push([cmd, ...args].join(" "));
+    }
+    // Nothing may follow the `E`.
+    return commands > 0 && (i === tokens.length || i === tokens.length - 1) ? out.join(" ") + " E" : null;
+  }
   const STARTS = new Set(["onClick", "withPrevious", "afterPrevious"]);
   const DIRECTIONS = new Set(["left", "right", "top", "bottom"]);
   const MAX_ANIM_MS = 60000;
@@ -77,10 +107,16 @@
   function normalizeAnims(raw) {
     return (Array.isArray(raw) ? raw : []).slice(0, 256).flatMap((a) => {
       if (!a || typeof a.target !== "string" || !CLASS_EFFECTS[a.class]?.includes(a.effect)) return [];
-      return [{
+      // A motion path effect has a path in the canonical text and no other effect has one (PD-407).
+      const path = a.effect === "motionPath" ? canonicalPath(a.path) : null;
+      if ((a.effect === "motionPath") !== (path !== null)) return [];
+      const out = {
         target: a.target, class: a.class, effect: a.effect, start: STARTS.has(a.start) ? a.start : "onClick",
         durationMs: asMs(a.durationMs, DEFAULT_ANIM_MS), delayMs: asMs(a.delayMs, 0), direction: DIRECTIONS.has(a.direction) ? a.direction : "bottom",
-      }];
+      };
+      if (path) out.path = path;
+      if (typeof a.trigger === "string" && a.trigger !== "") out.trigger = a.trigger;
+      return [out];
     });
   }
 
@@ -138,7 +174,8 @@
       }
     }
     const known = new Set([...elementIds, ...live.map((g) => g.id)]);
-    return { groups: live, anims: anims.filter((a) => known.has(a.target)) };
+    // An effect whose trigger shape is gone goes with it.
+    return { groups: live, anims: anims.filter((a) => known.has(a.target) && (!a.trigger || known.has(a.trigger))) };
   }
 
   function normalize(raw, elementIds) {
@@ -321,6 +358,6 @@
 
   host.__EASYOFFICE_SLIDE_EXT__ = {
     deckFields, deckWire, normalizeScheme,
-    CLASS_EFFECTS, clipBytes, normalize, hydrate, wire, pictureTable, registerPictures, resolvePictureRef, resolveBackgroundRef, prune, pruneRefs, paintStage, footerParts, backgroundCss, todayText,
+    CLASS_EFFECTS, canonicalPath, clipBytes, normalize, hydrate, wire, pictureTable, registerPictures, resolvePictureRef, resolveBackgroundRef, prune, pruneRefs, paintStage, footerParts, backgroundCss, todayText,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

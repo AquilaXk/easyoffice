@@ -5,8 +5,9 @@
   // emphasis, exit; start on click, with the previous or after the previous), and the "애니메이션 창"
   // dialog that lists them in order for changing the effect, the start, the side, the duration and
   // the delay, for moving them up and down and for removing them. The player is in slide-show-anim.js.
-  const CLASS_LABELS = Object.freeze({ entrance: "나타내기", emphasis: "강조", exit: "끝내기" });
+  const CLASS_LABELS = Object.freeze({ entrance: "나타내기", emphasis: "강조", exit: "끝내기", path: "이동 경로" });
   const EFFECT_LABELS = Object.freeze({
+    "path:motionPath": "사용자 지정 경로",
     "entrance:appear": "나타내기", "entrance:fade": "페이드", "entrance:fly": "날아오기", "entrance:wipe": "닦아내기", "entrance:zoom": "확대",
     "emphasis:spin": "회전", "emphasis:growShrink": "확대/축소",
     "exit:appear": "사라지기", "exit:fade": "페이드", "exit:fly": "날아가기", "exit:wipe": "닦아내기", "exit:zoom": "축소",
@@ -57,7 +58,22 @@
     // ---- 애니메이션 창 ---------------------------------------------------------------------------
 
     function describe(a, i) {
-      return `${i + 1}. ${targetLabel(a.target)} (${CLASS_LABELS[a.class]}: ${EFFECT_LABELS[effectKey(a)]}, ${START_LABELS[a.start]})`;
+      const trigger = a.trigger ? `, 트리거: ${targetLabel(a.trigger)}` : "";
+      return `${i + 1}. ${targetLabel(a.target)} (${CLASS_LABELS[a.class]}: ${EFFECT_LABELS[effectKey(a)]}, ${START_LABELS[a.start]}${trigger})`;
+    }
+
+    // 트리거 (PD-407): the effect starts with the slide's own clicks, or when the click of one of the slide's objects.
+    function fillTriggers(a) {
+      const select = $("slide-anim-trigger");
+      if (!select) return;
+      const objects = (slide()?.elements || []).filter((e) => e.id !== a.target);
+      select.replaceChildren(...[{ id: "", label: "슬라이드의 클릭 순서에 따라" }, ...objects.map((e) => ({ id: e.id, label: "다음을 클릭할 때 효과 시작: " + targetLabel(e.id) }))].map((o) => {
+        const option = document.createElement("option");
+        option.value = o.id;
+        option.textContent = o.label;
+        return option;
+      }));
+      kit.setSelect("slide-anim-trigger", a.trigger || "");
     }
 
     function renderList() {
@@ -72,12 +88,13 @@
         return li;
       }));
       const a = working[current];
-      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "btn-slide-anim-up", "btn-slide-anim-down", "btn-slide-anim-remove"]) {
+      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger", "btn-slide-anim-up", "btn-slide-anim-down", "btn-slide-anim-remove"]) {
         const el = $(id);
         if (el) el.disabled = !a;
       }
       if (!a) return;
       filling = true;
+      fillTriggers(a);
       kit.setSelect("slide-anim-effect", effectKey(a));
       kit.setSelect("slide-anim-start", a.start);
       kit.setSelect("slide-anim-direction", a.direction);
@@ -106,6 +123,11 @@
       const [cls, effect] = kit.val("slide-anim-effect").split(":");
       const ms = (id) => Math.round(Math.max(0, Math.min(60, Number(kit.val(id)) || 0)) * 1000);
       Object.assign(a, { class: cls, effect, start: kit.val("slide-anim-start"), direction: kit.val("slide-anim-direction") || "bottom", durationMs: ms("slide-anim-duration"), delayMs: ms("slide-anim-delay") });
+      // A path effect keeps its path (a line down when it had none), any other effect has none; the trigger is a click on another object.
+      if (effect === "motionPath") a.path ??= host.__EASYOFFICE_SLIDE_ANIM_PATH__.PRESETS.down;
+      else delete a.path;
+      if (kit.val("slide-anim-trigger")) a.trigger = kit.val("slide-anim-trigger");
+      else delete a.trigger;
       const li = $("slide-anim-list")?.children[current];
       if (li) li.textContent = describe(a, current);
       const direction = $("slide-anim-direction");
@@ -157,7 +179,7 @@
         current = Number(li.dataset.index);
         renderList();
       });
-      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay"]) $(id)?.addEventListener("change", readControls);
+      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger"]) $(id)?.addEventListener("change", readControls);
       $("btn-slide-anim-up")?.addEventListener("click", () => move(-1));
       $("btn-slide-anim-down")?.addEventListener("click", () => move(1));
       $("btn-slide-anim-remove")?.addEventListener("click", remove);

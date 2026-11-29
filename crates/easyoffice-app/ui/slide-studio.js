@@ -109,7 +109,7 @@
       moveSlide: (from, to) => moveSlide(from, to), setDeckSize: (...a) => setDeckSize(...a), startShow: (...a) => startShow(...a),
       buildFrame: (slide, idx) => buildSlideFrame(slide, idx), deckAspect: () => deckAspect(), deckOrientation: () => deckOrientation(),
     };
-    const extraTools = ["PAINTER", "FONT", "TABLE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
+    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
     const slideTools = [slideFormat, slidePage, slideAnim, ...extraTools];
     const showAnim = host.__EASYOFFICE_CREATE_SHOW_ANIM__?.();
     const timing = host.__EASYOFFICE_CREATE_SHOW_TIMING__?.();
@@ -582,8 +582,12 @@
       showAnim?.start(frame, slide, { complete: arrivedBack });
       arrivedBack = false;
       paintShowChrome();
-      cueAutoAdvance(slide);
+      // 예행 연습 times each slide and moves on by hand only (PD-407).
+      extraTools.forEach((m) => m?.onShow?.("slide", showIdx));
+      if (!rehearsing()) cueAutoAdvance(slide);
     }
+
+    const rehearsing = () => extraTools.some((m) => m?.isRehearsing?.() === true);
 
     // 쇼 설정: the show moves on by itself after the slide's wait (`advanceAfterMs`) unless it is set to move by hand.
     function cueAutoAdvance(slide) {
@@ -642,6 +646,7 @@
       showStartIdx = showIdx;
       showing = true;
       elapsedSeconds = 0;
+      options.onStart?.();
       returnFocusEl = document.activeElement;
       const overlay = byId("slide-show-overlay");
       delete overlay.dataset.screen;
@@ -669,6 +674,7 @@
       if (showIdx !== showStartIdx && deck[showIdx]) getPanels().switchToSlideIndex(showIdx);
       returnFocusEl?.focus?.();
       returnFocusEl = null;
+      extraTools.forEach((m) => m?.onShow?.("end"));
     }
 
     function goTo(idx) {
@@ -756,8 +762,9 @@
     function bindShow() {
       // A slide set to move on by timing only (마우스를 클릭할 때 off) does not take a click.
       byId("slide-show-viewport")?.addEventListener("click", () => {
-        if (!deck[showIdx]?.noClickAdvance) advance();
+        if (!deck[showIdx]?.noClickAdvance || rehearsing()) advance();
       });
+      host.__EASYOFFICE_SLIDE_SHOW_NEXT__ = () => { if (showing) advance(); };
       byId("slide-show-exit")?.addEventListener("click", () => endShow());
       document.addEventListener("fullscreenchange", () => {
         if (showing && fullscreenEntered && !document.fullscreenElement) endShow();

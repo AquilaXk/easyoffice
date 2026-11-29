@@ -597,7 +597,7 @@
       card.addEventListener("dblclick", (ev) => {
         ev.stopPropagation?.();
         selectElement(el.id);
-        if (el.kind === "textbox") {
+        if (el.kind === "textbox" && !el.math) {
           const box = card.querySelector(".slide-el-textbox");
           if (box) {
             fx.beginTextEdit(box, el, render);

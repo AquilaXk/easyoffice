@@ -363,6 +363,12 @@
       const orientation = slide.orientation === "portrait" ? "portrait" : deckOrientation;
       page.className = PAGE_CLASS + " " + paperClass;
       page.dataset.orientation = orientation;
+      page.appendChild(slideStage(slide, aspect, orientation, number));
+      return page;
+    }
+
+    // The stage of one slide as it is printed: its title, text, objects, background and footer.
+    function slideStage(slide, aspect, orientation, number) {
       const stage = document.createElement("div");
       stage.className = "slide-stage";
       host.__EASYOFFICE_SLIDE_STAGE_SIZE__.applyStageSize(stage, aspect, orientation);
@@ -388,8 +394,7 @@
       }
       const codec = host.__EASYOFFICE_SLIDE_CANVAS_CODEC__;
       host.__EASYOFFICE_SLIDE_EXT__?.paintStage(document, stage, slide, number, codec?.stageSizeOf?.(aspect, orientation) || { w: 960, h: 540 });
-      page.appendChild(stage);
-      return page;
+      return stage;
     }
 
     function buildSlides(rules) {
@@ -400,12 +405,22 @@
       const deckOrientation = slideDeckState[0].orientation === "portrait" ? "portrait" : "landscape";
       const [baseW, baseH] = custom ? [297, Math.round((297 * custom.h * 10) / custom.w) / 10] : SLIDE_PAPER_MM[aspect];
       const [widthMm, heightMm] = deckOrientation === "portrait" ? [baseH, baseW] : [baseW, baseH];
-      const paperClass = rules.classFor(widthMm, heightMm);
       // Hidden slides are not printed; a deck of nothing but hidden slides prints all of them. The slide
       // numbers still count the hidden ones.
       const numbered = slideDeckState.map((slide, i) => [slide, i]);
       const shown = numbered.filter(([slide]) => !slide.hidden);
-      return (shown.length > 0 ? shown : numbered).map(([slide, i]) => slidePage(slide, aspect, deckOrientation, paperClass, i));
+      const items = shown.length > 0 ? shown : numbered;
+      // 인쇄 모양 (PD-407): 메모 페이지 and 유인물 put the slides on A4 pages of their own (`slide-handout.js`).
+      const handout = host.__EASYOFFICE_SLIDE_HANDOUT__;
+      if (handout && handout.layout() !== "slides") {
+        const { w, h } = host.__EASYOFFICE_SLIDE_CANVAS_CODEC__.stageSizeOf(aspect, deckOrientation);
+        return handout.buildPages({
+          document, pageClass: PAGE_CLASS, paperClass: rules.classFor(handout.PAGE_MM.width, handout.PAGE_MM.height), items, ratio: w / h,
+          stageOf: (slide, i) => slideStage(slide, aspect, slide.orientation === "portrait" ? "portrait" : deckOrientation, i),
+        });
+      }
+      const paperClass = rules.classFor(widthMm, heightMm);
+      return items.map(([slide, i]) => slidePage(slide, aspect, deckOrientation, paperClass, i));
     }
 
     function buildPdf(rules) {
