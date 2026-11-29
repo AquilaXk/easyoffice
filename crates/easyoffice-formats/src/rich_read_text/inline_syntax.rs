@@ -37,8 +37,11 @@ pub(super) fn is_cm_punctuation(c: char) -> bool {
     matches!(
         c,
         '\u{00A1}'..='\u{00BF}'
+            | '\u{00D7}'
+            | '\u{00F7}'
             | '\u{02B0}'..='\u{036F}'
             | '\u{2000}'..='\u{206F}'
+            | '\u{20A0}'..='\u{20CF}'
             | '\u{2E00}'..='\u{2E7F}'
             | '\u{3000}'..='\u{303F}'
             | '\u{FE10}'..='\u{FE1F}'
@@ -196,7 +199,7 @@ pub(super) fn parse_inline_link_dest(after_bracket: &str) -> Option<(String, usi
         i += 1;
         let d_start = i;
         while i < limit && bytes[i] != b'>' {
-            if bytes[i] == b'\\' && i + 1 < limit {
+            if bytes[i] == b'\\' && i + 1 < limit && is_cm_ascii_punct(bytes[i + 1]) {
                 i += 2;
             } else if bytes[i] == b'<' || bytes[i] == b'\n' {
                 return None;
@@ -215,7 +218,7 @@ pub(super) fn parse_inline_link_dest(after_bracket: &str) -> Option<(String, usi
         let mut paren_depth = 0usize;
         while i < limit {
             let b = bytes[i];
-            if b == b'\\' && i + 1 < limit {
+            if b == b'\\' && i + 1 < limit && is_cm_ascii_punct(bytes[i + 1]) {
                 i += 2;
             } else if b == b'(' {
                 paren_depth += 1;
@@ -241,14 +244,15 @@ pub(super) fn parse_inline_link_dest(after_bracket: &str) -> Option<(String, usi
         rest[d_start..i].to_string()
     };
 
+    let ws_before = i;
     while i < limit && matches!(bytes[i], b' ' | b'\t' | b'\n') {
         i += 1;
     }
-    if i < limit && matches!(bytes[i], b'"' | b'\'' | b'(') {
+    if i > ws_before && i < limit && matches!(bytes[i], b'"' | b'\'' | b'(') {
         let close_ch = if bytes[i] == b'(' { b')' } else { bytes[i] };
         i += 1;
         while i < limit && bytes[i] != close_ch {
-            if bytes[i] == b'\\' && i + 1 < limit {
+            if bytes[i] == b'\\' && i + 1 < limit && is_cm_ascii_punct(bytes[i + 1]) {
                 i += 2;
             } else {
                 i += 1;

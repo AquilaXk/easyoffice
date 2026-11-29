@@ -292,3 +292,86 @@ fn hostile_excessive_lines_and_links_fail_closed() {
         EasyOfficeError::ResourceBudgetExceeded(_)
     ));
 }
+
+#[test]
+fn angle_scan_with_long_multibyte_utf8_and_link_title_spacing_do_not_panic_or_misparsed() {
+    // Valid UTF-8 exceeding MAX_INLINE_LINK_SCAN_BYTES (8192) with Korean 3-byte chars after '<'.
+    let long_ko = format!("<{}", "가".repeat(3_000));
+    let runs = try_parse_md_inline(&long_ko).expect("long multibyte angle text must not panic");
+    let full: String = runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(full, long_ko);
+
+    // CommonMark §6.3 requires whitespace between destination and title:
+    // `[link](<https://example.com>"title")` must NOT parse `[link]` as a link; `<https://...>`
+    // falls back to an autolink while `[link](` remains literal text.
+    let no_ws_title = parse_md_inline(r#"[link](<https://example.com>"title")"#);
+    assert!(
+        no_ws_title
+            .iter()
+            .any(|r| r.text == "[link](" && r.link.is_none()),
+        "missing whitespace before link title must not form [link]: {no_ws_title:?}"
+    );
+    let with_ws_title = parse_md_inline(r#"[link](<https://example.com> "title")"#);
+    assert_eq!(with_ws_title.len(), 1);
+    assert_eq!(with_ws_title[0].text, "link");
+    assert_eq!(
+        with_ws_title[0].link.as_deref(),
+        Some("https://example.com")
+    );
+
+    // Backslash before non-ASCII UTF-8 inside link dest must not mis-index UTF-8.
+    let utf8_backslash = parse_md_inline("[x](https://example.com/\\가나다)");
+    assert!(utf8_backslash
+        .iter()
+        .any(|r| r.link.as_deref() == Some("https://example.com/\\가나다")));
+}
+
+#[test]
+fn non_table_pipe_lines_blockquote_fence_exit_and_tab_after_quote_follow_commonmark() {
+    // Non-table paragraph with >1024 pipes followed by a line containing '|' and '-' must succeed.
+    let many_pipes = format!("{}\nsee | - note\n", "|a".repeat(1_500));
+    let blocks = read_markdown(&many_pipes).expect("non-table pipe paragraph must not fail");
+    assert_eq!(blocks.len(), 1);
+
+    // Pipe table with unclosed backtick in a cell must still split columns; matched code span keeps '|'.
+    let tbl_md = "| h1 | h2 |\n| --- | --- |\n| `unclosed | ok |\n";
+    let tbl_blocks = read_markdown(tbl_md).expect("unclosed backtick table row");
+    let RichBlock::Table(tbl) = &tbl_blocks[0] else {
+        panic!("expected table");
+    };
+    assert_eq!(tbl.rows[1], ["`unclosed", "ok"]);
+
+    // Exiting a blockquote ends an open fenced code block inside that blockquote.
+    let quote_fence = "> ```\n> inside\noutside **bold**\n";
+    let qf_blocks = read_markdown(quote_fence).expect("quote fence exit");
+    let qf_ps = paras(&qf_blocks);
+    assert_eq!(qf_ps.len(), 2, "expected 2 blocks, got {qf_blocks:?}");
+    assert_eq!(qf_ps[0].left_indent_twips, Some(720));
+    assert_eq!(qf_ps[0].plain_text(), "inside");
+    assert_eq!(qf_ps[1].left_indent_twips, None);
+    assert!(qf_ps[1].runs.iter().any(|r| r.text == "bold" && r.bold));
+
+    // CommonMark §2.2/§5.1: `>\t**bold**` leaves only 2 virtual leading spaces (paragraph, not code).
+    let tab_quote = ">\t**bold**\n";
+    let tq_blocks = read_markdown(tab_quote).expect("tab after blockquote");
+    let tq_ps = paras(&tq_blocks);
+    assert_eq!(tq_ps.len(), 1);
+    assert_eq!(tq_ps[0].left_indent_twips, Some(720));
+    assert!(tq_ps[0].runs.iter().any(|r| r.text == "bold" && r.bold));
+
+    // Indented code block single line exceeding MAX_INLINE_BYTES must fail closed.
+    let huge_indented = format!("    {}", "x".repeat(MAX_INLINE_BYTES + 10));
+    let ind_err = read_markdown(&huge_indented).unwrap_err();
+    assert!(matches!(
+        ind_err,
+        EasyOfficeError::ResourceBudgetExceeded(_)
+    ));
+
+    // Literal '>' inside a fenced code block (top-level and inside blockquote) stays verbatim.
+    let fenced_gt = "```\n> literal quote\n```\n\n> ```\n> > nested literal\n> ```\n";
+    let fg_blocks = read_markdown(fenced_gt).expect("fenced > lines");
+    let fg_ps = paras(&fg_blocks);
+    assert_eq!(fg_ps.len(), 2);
+    assert_eq!(fg_ps[0].plain_text(), "> literal quote");
+    assert_eq!(fg_ps[1].plain_text(), "> nested literal");
+}

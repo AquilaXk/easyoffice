@@ -3,11 +3,48 @@
 use super::inline::try_parse_md_inline_with_budget;
 use crate::rich_table::join_cell_paragraphs;
 use crate::{EasyOfficeError, TableCellLink};
+use std::collections::HashMap;
 
 /// Fail-Closed maximum columns in a single GFM pipe table.
 pub(crate) const MAX_TABLE_COLS: usize = 1_024;
 /// Fail-Closed cumulative cells (`rows * cols`) across tables in one document.
 pub(crate) const MAX_TABLE_CELLS: usize = 500_000;
+
+/// Fast pre-check: returns `true` only if `line` consists solely of GFM separator characters
+/// (`|`, `:`, `-`, space, tab) and contains at least one `|` and `-`.
+pub(super) fn looks_like_table_separator(line: &str) -> bool {
+    let mut has_pipe = false;
+    let mut has_dash = false;
+    for b in line.bytes() {
+        match b {
+            b'|' => has_pipe = true,
+            b'-' => has_dash = true,
+            b':' | b' ' | b'\t' => {}
+            _ => return false,
+        }
+    }
+    has_pipe && has_dash
+}
+
+fn last_backtick_positions(bytes: &[u8]) -> Option<HashMap<u32, usize>> {
+    if !bytes.contains(&b'`') {
+        return None;
+    }
+    let mut last_bt = HashMap::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            last_bt.insert((i - start) as u32, start);
+        } else {
+            i += 1;
+        }
+    }
+    Some(last_bt)
+}
 
 /// Splits a GFM pipe table row into trimmed raw cells, failing closed above `max_cols`.
 pub(super) fn split_pipe_row_bounded(
@@ -16,11 +53,12 @@ pub(super) fn split_pipe_row_bounded(
 ) -> Result<Vec<String>, EasyOfficeError> {
     let trimmed = raw.trim();
     let bytes = trimmed.as_bytes();
+    let last_bt = last_backtick_positions(bytes);
     let mut i = usize::from(bytes.first() == Some(&b'|'));
 
     let mut cells: Vec<String> = Vec::new();
     let mut cur = String::new();
-    let mut in_bt_len: Option<usize> = None;
+    let mut in_bt_len: Option<u32> = None;
     let mut ended_on_pipe = false;
 
     while i < bytes.len() {
@@ -31,10 +69,16 @@ pub(super) fn split_pipe_row_bounded(
             while i < bytes.len() && bytes[i] == b'`' {
                 i += 1;
             }
-            let run_len = i - start;
+            let run_len = (i - start) as u32;
             match in_bt_len {
                 Some(open_len) if open_len == run_len => in_bt_len = None,
-                None => in_bt_len = Some(run_len),
+                None if last_bt
+                    .as_ref()
+                    .and_then(|m| m.get(&run_len))
+                    .is_some_and(|&last_start| last_start >= i) =>
+                {
+                    in_bt_len = Some(run_len);
+                }
                 _ => {}
             }
             cur.push_str(&trimmed[start..i]);
@@ -81,21 +125,20 @@ pub(super) fn split_pipe_row_bounded(
     Ok(cells)
 }
 
-pub(super) fn is_table_separator_row(
-    line: &str,
-    expected_cols: usize,
-) -> Result<bool, EasyOfficeError> {
-    if expected_cols == 0 {
-        return Ok(false);
+/// Validates a GFM table separator line and returns its column count if valid.
+/// Fails closed if a separator-shaped line exceeds [`MAX_TABLE_COLS`].
+pub(super) fn parse_table_separator_cols(line: &str) -> Result<Option<usize>, EasyOfficeError> {
+    if !looks_like_table_separator(line) {
+        return Ok(None);
     }
     let cells = split_pipe_row_bounded(line, MAX_TABLE_COLS)?;
-    if cells.len() != expected_cols {
-        return Ok(false);
+    if cells.is_empty() {
+        return Ok(None);
     }
     for cell in &cells {
         let s = cell.trim();
         if s.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
         let left_colon = s.starts_with(':');
         let right_colon = s.ends_with(':') && s.len() >= 2;
@@ -103,10 +146,10 @@ pub(super) fn is_table_separator_row(
         let mid_end = s.len() - usize::from(right_colon);
         let mid = &s[mid_start..mid_end];
         if mid.is_empty() || !mid.bytes().all(|b| b == b'-') {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    Ok(true)
+    Ok(Some(cells.len()))
 }
 
 pub(super) fn append_table_row(

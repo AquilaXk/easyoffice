@@ -38,6 +38,18 @@ enum DelimKind {
 
 impl DelimKind {
     const COUNT: usize = 6;
+
+    #[inline]
+    const fn unit(self) -> &'static str {
+        match self {
+            Self::Star => "*",
+            Self::Under => "_",
+            Self::Tilde2 => "~~",
+            Self::Tilde1 => "~",
+            Self::Caret => "^",
+            Self::Eq2 => "==",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -410,19 +422,16 @@ impl<'a> InlineParser<'a> {
     fn push_delim(
         &mut self,
         kind: DelimKind,
-        unit: &'static str,
+        raw: &str,
         units: usize,
-        char_count: usize,
         can_open: bool,
         can_close: bool,
     ) -> Result<(), EasyOfficeError> {
         if !can_open && !can_close {
-            for _ in 0..units {
-                self.push_text(unit)?;
-            }
-            return Ok(());
+            return self.push_text(raw);
         }
-        self.total_delim_chars += char_count;
+        let unit = kind.unit();
+        self.total_delim_chars += units * unit.len();
         if self.delims.len() >= MAX_INLINE_DELIMS || self.total_delim_chars > MAX_INLINE_DELIM_CHARS
         {
             return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
@@ -459,40 +468,41 @@ impl<'a> InlineParser<'a> {
         after: char,
     ) -> Result<(), EasyOfficeError> {
         let (left, right) = flanking(before, after);
+        let raw = &self.src[start..start + run_len];
         match ch {
-            b'*' => self.push_delim(DelimKind::Star, "*", run_len, run_len, left, right),
+            b'*' => self.push_delim(DelimKind::Star, raw, run_len, left, right),
             b'_' => {
                 let can_open = left && (!right || is_cm_punctuation(before));
                 let can_close = right && (!left || is_cm_punctuation(after));
-                self.push_delim(DelimKind::Under, "_", run_len, run_len, can_open, can_close)
+                self.push_delim(DelimKind::Under, raw, run_len, can_open, can_close)
             }
             b'~' => {
                 if run_len == 1 {
                     let can_open = !after.is_whitespace();
                     let can_close = !before.is_whitespace();
-                    self.push_delim(DelimKind::Tilde1, "~", 1, 1, can_open, can_close)
+                    self.push_delim(DelimKind::Tilde1, raw, 1, can_open, can_close)
                 } else if run_len == 2 {
-                    self.push_delim(DelimKind::Tilde2, "~~", 1, 2, left, right)
+                    self.push_delim(DelimKind::Tilde2, raw, 1, left, right)
                 } else {
-                    self.push_text(&self.src[start..start + run_len])
+                    self.push_text(raw)
                 }
             }
             b'^' => {
                 if run_len == 1 {
                     let can_open = !after.is_whitespace();
                     let can_close = !before.is_whitespace();
-                    self.push_delim(DelimKind::Caret, "^", 1, 1, can_open, can_close)
+                    self.push_delim(DelimKind::Caret, raw, 1, can_open, can_close)
                 } else {
-                    self.push_text(&self.src[start..start + run_len])
+                    self.push_text(raw)
                 }
             }
             b'=' => {
                 if run_len == 2 {
                     let can_open = !after.is_whitespace();
                     let can_close = !before.is_whitespace();
-                    self.push_delim(DelimKind::Eq2, "==", 1, 2, can_open, can_close)
+                    self.push_delim(DelimKind::Eq2, raw, 1, can_open, can_close)
                 } else {
-                    self.push_text(&self.src[start..start + run_len])
+                    self.push_text(raw)
                 }
             }
             _ => unreachable!(),
@@ -504,7 +514,10 @@ impl<'a> InlineParser<'a> {
         start: usize,
     ) -> Result<Option<(usize, Atom)>, EasyOfficeError> {
         let rest = &self.src[start + 1..];
-        let limit = rest.len().min(MAX_INLINE_LINK_SCAN_BYTES);
+        let mut limit = rest.len().min(MAX_INLINE_LINK_SCAN_BYTES);
+        while !rest.is_char_boundary(limit) {
+            limit -= 1;
+        }
         let window = &rest[..limit];
         let Some(gt) = window.find('>') else {
             return Ok(None);

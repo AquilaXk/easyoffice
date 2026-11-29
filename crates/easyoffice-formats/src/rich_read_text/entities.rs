@@ -204,92 +204,34 @@ pub(super) fn decode_entity_str_at(src: &str) -> Option<(String, usize)> {
     Some((NAMED_ENTITIES[idx].1.to_string(), consumed))
 }
 
-/// Decodes a character entity or numeric reference starting at `chars[pos] == '&'`.
-/// Returns `(decoded_str, chars_consumed)` or `None` when not a valid reference.
-pub(super) fn decode_entity_at(chars: &[char], pos: usize) -> Option<(String, usize)> {
-    if chars.get(pos) != Some(&'&') {
-        return None;
-    }
-    let max_end = (pos + 35).min(chars.len());
-    let semi = (pos + 1..max_end).find(|&k| chars[k] == ';')?;
-    let body = &chars[pos + 1..semi];
-    if body.is_empty() {
-        return None;
-    }
-    let consumed = semi - pos + 1;
-    if body[0] == '#' {
-        if body.len() < 2 {
-            return None;
-        }
-        let code = if body[1] == 'x' || body[1] == 'X' {
-            let digits = &body[2..];
-            if digits.is_empty()
-                || digits.len() > 6
-                || !digits.iter().all(|c| c.is_ascii_hexdigit())
-            {
-                return None;
-            }
-            let mut val = 0u32;
-            for &d in digits {
-                val = val * 16 + d.to_digit(16)?;
-            }
-            val
-        } else {
-            let digits = &body[1..];
-            if digits.len() > 7 || !digits.iter().all(|c| c.is_ascii_digit()) {
-                return None;
-            }
-            let mut val = 0u32;
-            for &d in digits {
-                val = val * 10 + d.to_digit(10)?;
-            }
-            val
-        };
-        let ch = if code == 0 {
-            '\u{FFFD}'
-        } else {
-            char::from_u32(code).unwrap_or('\u{FFFD}')
-        };
-        return Some((ch.to_string(), consumed));
-    }
-    if body.len() < 2
-        || body.len() > 32
-        || !body[0].is_ascii_alphabetic()
-        || !body.iter().all(|c| c.is_ascii_alphanumeric())
-    {
-        return None;
-    }
-    let mut name_buf = [0u8; 32];
-    for (idx, &ch) in body.iter().enumerate() {
-        name_buf[idx] = ch as u8;
-    }
-    let name = std::str::from_utf8(&name_buf[..body.len()]).ok()?;
-    let idx = NAMED_ENTITIES
-        .binary_search_by_key(&name, |&(k, _)| k)
-        .ok()?;
-    Some((NAMED_ENTITIES[idx].1.to_string(), consumed))
-}
-
 /// Unescapes CommonMark backslash escapes and HTML entities in link destinations and titles.
 pub(super) fn unescape_link_text(raw: &str) -> String {
-    let chars: Vec<char> = raw.chars().collect();
+    if !raw.as_bytes().iter().any(|&b| b == b'\\' || b == b'&') {
+        return raw.to_string();
+    }
+    let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
     let mut i = 0usize;
-    while i < chars.len() {
-        if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1].is_ascii_punctuation() {
-            out.push(chars[i + 1]);
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
+            out.push(bytes[i + 1] as char);
             i += 2;
-        } else if chars[i] == '&' {
-            if let Some((decoded, len)) = decode_entity_at(&chars, i) {
+        } else if b == b'&' {
+            if let Some((decoded, len)) = decode_entity_str_at(&raw[i..]) {
                 out.push_str(&decoded);
                 i += len;
             } else {
                 out.push('&');
                 i += 1;
             }
-        } else {
-            out.push(chars[i]);
+        } else if b.is_ascii() {
+            out.push(b as char);
             i += 1;
+        } else {
+            let ch = raw[i..].chars().next().expect("valid utf8 boundary");
+            out.push(ch);
+            i += ch.len_utf8();
         }
     }
     out
@@ -306,18 +248,29 @@ mod tests {
 
     #[test]
     fn numeric_and_named_entities_follow_commonmark_rules() {
-        let decode = |s: &str| {
-            let chars: Vec<char> = s.chars().collect();
-            decode_entity_at(&chars, 0)
-        };
-        assert_eq!(decode("&amp;"), Some(("&".to_string(), 5)));
-        assert_eq!(decode("&mdash;"), Some(("\u{2014}".to_string(), 7)));
-        assert_eq!(decode("&#65;"), Some(("A".to_string(), 5)));
-        assert_eq!(decode("&#x1F600;"), Some(("\u{1F600}".to_string(), 9)));
-        assert_eq!(decode("&#0;"), Some(("\u{FFFD}".to_string(), 4)));
-        assert_eq!(decode("&#xD800;"), Some(("\u{FFFD}".to_string(), 8)));
-        assert_eq!(decode("&#9999999;"), Some(("\u{FFFD}".to_string(), 10)));
-        assert_eq!(decode("&#12345678;"), None);
-        assert_eq!(decode("&unknown;"), None);
+        assert_eq!(decode_entity_str_at("&amp;"), Some(("&".to_string(), 5)));
+        assert_eq!(
+            decode_entity_str_at("&mdash;"),
+            Some(("\u{2014}".to_string(), 7))
+        );
+        assert_eq!(decode_entity_str_at("&#65;"), Some(("A".to_string(), 5)));
+        assert_eq!(
+            decode_entity_str_at("&#x1F600;"),
+            Some(("\u{1F600}".to_string(), 9))
+        );
+        assert_eq!(
+            decode_entity_str_at("&#0;"),
+            Some(("\u{FFFD}".to_string(), 4))
+        );
+        assert_eq!(
+            decode_entity_str_at("&#xD800;"),
+            Some(("\u{FFFD}".to_string(), 8))
+        );
+        assert_eq!(
+            decode_entity_str_at("&#9999999;"),
+            Some(("\u{FFFD}".to_string(), 10))
+        );
+        assert_eq!(decode_entity_str_at("&#12345678;"), None);
+        assert_eq!(decode_entity_str_at("&unknown;"), None);
     }
 }

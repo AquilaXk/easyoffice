@@ -18,7 +18,7 @@ mod tests;
 
 use self::inline::{try_parse_md_inline_with_budget, MAX_INLINE_BYTES, MAX_LINKS_PER_DOC};
 use self::tables::{
-    append_table_row, is_table_separator_row, split_pipe_row_bounded, MAX_TABLE_COLS,
+    append_table_row, parse_table_separator_cols, split_pipe_row_bounded, MAX_TABLE_COLS,
 };
 use crate::{
     EasyOfficeError, RichBlock, RichListKind, RichListNumber, RichNumberEnclosure,
@@ -150,7 +150,7 @@ pub(crate) fn read_plain_text(text: &str) -> Result<Vec<RichBlock>, EasyOfficeEr
             )));
         }
         blocks.push(RichBlock::Paragraph(plain_paragraph(
-            line.into_owned(),
+            line.trim_end().to_string(),
             None,
         )));
     }
@@ -167,9 +167,9 @@ pub(crate) fn read_markdown(text: &str) -> Result<Vec<RichBlock>, EasyOfficeErro
     }
 
     let mut scanner = NormalizedLines::new(text);
-    let mut raw_lines: Vec<String> = Vec::new();
+    let mut raw_lines: Vec<std::borrow::Cow<'_, str>> = Vec::new();
     while let Some(line) = scanner.next_line()? {
-        raw_lines.push(line.into_owned());
+        raw_lines.push(line);
     }
 
     let mut blocks = Vec::new();
@@ -184,13 +184,12 @@ pub(crate) fn read_markdown(text: &str) -> Result<Vec<RichBlock>, EasyOfficeErro
 
     let mut idx = 0usize;
     while idx < raw_lines.len() {
-        let (quote_depth, after_quote) = strip_blockquote_markers(&raw_lines[idx])?;
-
-        // 1. Inside an open fenced code block.
+        // 1. Inside an open fenced code block: strip only up to `fence.quote_depth` markers so
+        // literal `>` inside code stays intact and dropping out of the blockquote closes the fence.
         if let Some(ref mut fence) = in_fence {
-            if quote_depth <= fence.quote_depth
-                && is_closing_fence(after_quote, fence.ch, fence.len)
-            {
+            let (fq_depth, fq_extra, fq_after) =
+                strip_up_to_n_blockquote_markers(&raw_lines[idx], fence.quote_depth);
+            if fq_depth < fence.quote_depth {
                 let mut completed = in_fence.take().expect("fence present");
                 if completed.text.ends_with('\n') {
                     completed.text.pop();
@@ -202,23 +201,42 @@ pub(crate) fn read_markdown(text: &str) -> Result<Vec<RichBlock>, EasyOfficeErro
                         quote_indent(completed.quote_depth),
                     )),
                 )?;
+            } else if is_closing_fence(fq_extra, fq_after, fence.ch, fence.len) {
+                let mut completed = in_fence.take().expect("fence present");
+                if completed.text.ends_with('\n') {
+                    completed.text.pop();
+                }
+                push_block(
+                    &mut blocks,
+                    RichBlock::Paragraph(plain_paragraph(
+                        completed.text,
+                        quote_indent(completed.quote_depth),
+                    )),
+                )?;
+                idx += 1;
+                continue;
             } else {
-                if fence.text.len() + after_quote.len() + 1 > MAX_INLINE_BYTES {
+                if fence.text.len() + fq_extra + fq_after.len() + 1 > MAX_INLINE_BYTES {
                     return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                         "코드 블록 크기가 허용 상한({MAX_INLINE_BYTES} bytes)을 초과했습니다."
                     )));
                 }
-                fence.text.push_str(after_quote);
+                for _ in 0..fq_extra {
+                    fence.text.push(' ');
+                }
+                fence.text.push_str(fq_after);
                 fence.text.push('\n');
+                idx += 1;
+                continue;
             }
-            idx += 1;
-            continue;
         }
+
+        let (quote_depth, extra_spaces, after_quote) = strip_blockquote_markers(&raw_lines[idx])?;
 
         // 2. Check Setext heading underline when a paragraph is open at the same quote depth.
         if let Some(ref para) = pending_para {
             if para.quote_depth == quote_depth {
-                if let Some(level) = parse_setext_underline(after_quote) {
+                if let Some(level) = parse_setext_underline(extra_spaces, after_quote) {
                     let completed = pending_para.take().expect("pending para");
                     let runs = try_parse_md_inline_with_budget(
                         completed.text.trim(),
@@ -252,18 +270,22 @@ pub(crate) fn read_markdown(text: &str) -> Result<Vec<RichBlock>, EasyOfficeErro
             continue;
         }
 
-        let leading = leading_columns(after_quote);
+        let leading = extra_spaces + leading_columns(after_quote);
 
         // 4. Indented code block continuation/start (when outside pending paragraph/list).
         if let Some(ref mut code) = indented_code {
             if quote_depth == code.quote_depth && leading >= 4 {
-                let body = strip_up_to_4_columns(after_quote);
-                if code.text.len() + body.len() + 1 > MAX_INLINE_BYTES {
+                let (rem_spaces, body) =
+                    strip_up_to_4_columns_with_extra(extra_spaces, after_quote);
+                if code.text.len() + rem_spaces + body.len() + 1 > MAX_INLINE_BYTES {
                     return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                         "들여쓴 코드 블록 크기가 허용 상한({MAX_INLINE_BYTES} bytes)을 초과했습니다."
                     )));
                 }
                 code.trailing_blanks = 0;
+                for _ in 0..rem_spaces {
+                    code.text.push(' ');
+                }
                 code.text.push_str(body);
                 code.text.push('\n');
                 idx += 1;
@@ -343,8 +365,16 @@ pub(crate) fn read_markdown(text: &str) -> Result<Vec<RichBlock>, EasyOfficeErro
         // 9. New indented code block (`>= 4` columns, cannot interrupt a paragraph or list item).
         if leading >= 4 && pending_para.is_none() && pending_list.is_none() {
             list_indents.clear();
-            let body = strip_up_to_4_columns(after_quote);
-            let mut text = String::with_capacity(body.len() + 1);
+            let (rem_spaces, body) = strip_up_to_4_columns_with_extra(extra_spaces, after_quote);
+            if rem_spaces + body.len() + 1 > MAX_INLINE_BYTES {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "들여쓴 코드 블록 크기가 허용 상한({MAX_INLINE_BYTES} bytes)을 초과했습니다."
+                )));
+            }
+            let mut text = String::with_capacity(rem_spaces + body.len() + 1);
+            for _ in 0..rem_spaces {
+                text.push(' ');
+            }
             text.push_str(body);
             text.push('\n');
             indented_code = Some(IndentedCode {
@@ -356,67 +386,78 @@ pub(crate) fn read_markdown(text: &str) -> Result<Vec<RichBlock>, EasyOfficeErro
             continue;
         }
 
-        // 10. GFM pipe table (header row + delimiter row with matching column count).
+        // 10. GFM pipe table (validate separator row first so non-table pipe paragraphs never trip MAX_TABLE_COLS).
         if idx + 1 < raw_lines.len() && after_quote.contains('|') {
-            let (next_q, next_after) = strip_blockquote_markers(&raw_lines[idx + 1])?;
-            if next_q == quote_depth && next_after.contains('|') && next_after.contains('-') {
-                let header_cells = split_pipe_row_bounded(after_quote, MAX_TABLE_COLS)?;
-                if is_table_separator_row(next_after, header_cells.len())? {
-                    flush_pending_para(&mut pending_para, &mut blocks, &mut links_remaining)?;
-                    flush_pending_list(&mut pending_list, &mut blocks, &mut links_remaining)?;
-                    list_indents.clear();
+            let (next_q, _next_extra, next_after) = strip_blockquote_markers(&raw_lines[idx + 1])?;
+            if next_q == quote_depth {
+                if let Some(sep_cols) = parse_table_separator_cols(next_after)? {
+                    if let Ok(header_cells) = split_pipe_row_bounded(after_quote, sep_cols) {
+                        if header_cells.len() == sep_cols {
+                            flush_pending_para(
+                                &mut pending_para,
+                                &mut blocks,
+                                &mut links_remaining,
+                            )?;
+                            flush_pending_list(
+                                &mut pending_list,
+                                &mut blocks,
+                                &mut links_remaining,
+                            )?;
+                            list_indents.clear();
 
-                    let col_count = header_cells.len();
-                    let mut rows: Vec<Vec<String>> = Vec::new();
-                    let mut table_links: Vec<TableCellLink> = Vec::new();
+                            let col_count = header_cells.len();
+                            let mut rows: Vec<Vec<String>> = Vec::new();
+                            let mut table_links: Vec<TableCellLink> = Vec::new();
 
-                    append_table_row(
-                        0,
-                        &header_cells,
-                        col_count,
-                        &mut rows,
-                        &mut table_links,
-                        &mut links_remaining,
-                        &mut total_table_cells,
-                    )?;
+                            append_table_row(
+                                0,
+                                &header_cells,
+                                col_count,
+                                &mut rows,
+                                &mut table_links,
+                                &mut links_remaining,
+                                &mut total_table_cells,
+                            )?;
 
-                    idx += 2;
-                    let mut row_idx = 1usize;
-                    while idx < raw_lines.len() {
-                        let (rq, rafter) = strip_blockquote_markers(&raw_lines[idx])?;
-                        if rq != quote_depth || rafter.trim().is_empty() {
-                            break;
+                            idx += 2;
+                            let mut row_idx = 1usize;
+                            while idx < raw_lines.len() {
+                                let (rq, rx, rafter) = strip_blockquote_markers(&raw_lines[idx])?;
+                                if rq != quote_depth || rafter.trim().is_empty() {
+                                    break;
+                                }
+                                let rlead = rx + leading_columns(rafter);
+                                if rlead <= 3
+                                    && (is_thematic_break(rafter)
+                                        || parse_fence_open(rafter).is_some()
+                                        || parse_atx_heading(rafter).is_some()
+                                        || parse_list_marker(rafter, rlead).is_some())
+                                {
+                                    break;
+                                }
+                                if !rafter.contains('|') {
+                                    break;
+                                }
+                                let body_cells = split_pipe_row_bounded(rafter, MAX_TABLE_COLS)?;
+                                append_table_row(
+                                    row_idx,
+                                    &body_cells,
+                                    col_count,
+                                    &mut rows,
+                                    &mut table_links,
+                                    &mut links_remaining,
+                                    &mut total_table_cells,
+                                )?;
+                                row_idx += 1;
+                                idx += 1;
+                            }
+
+                            let mut table = RichTable::from(rows);
+                            table.links = table_links;
+                            push_block(&mut blocks, RichBlock::Table(table))?;
+                            continue;
                         }
-                        let rlead = leading_columns(rafter);
-                        if rlead <= 3
-                            && (is_thematic_break(rafter)
-                                || parse_fence_open(rafter).is_some()
-                                || parse_atx_heading(rafter).is_some()
-                                || parse_list_marker(rafter, rlead).is_some())
-                        {
-                            break;
-                        }
-                        if !rafter.contains('|') {
-                            break;
-                        }
-                        let body_cells = split_pipe_row_bounded(rafter, MAX_TABLE_COLS)?;
-                        append_table_row(
-                            row_idx,
-                            &body_cells,
-                            col_count,
-                            &mut rows,
-                            &mut table_links,
-                            &mut links_remaining,
-                            &mut total_table_cells,
-                        )?;
-                        row_idx += 1;
-                        idx += 1;
                     }
-
-                    let mut table = RichTable::from(rows);
-                    table.links = table_links;
-                    push_block(&mut blocks, RichBlock::Table(table))?;
-                    continue;
                 }
             }
         }
@@ -583,33 +624,67 @@ fn flush_indented_code(
     )
 }
 
-/// Strips CommonMark §5.1 blockquote markers `>` and enforces [`MAX_QUOTE_DEPTH`].
-fn strip_blockquote_markers(mut s: &str) -> Result<(usize, &str), EasyOfficeError> {
-    let mut depth = 0usize;
-    loop {
-        let bytes = s.as_bytes();
-        let mut i = 0usize;
-        let mut cols = 0usize;
-        while i < bytes.len() && cols <= 3 && matches!(bytes[i], b' ' | b'\t') {
-            cols += if bytes[i] == b'\t' { 4 - (cols % 4) } else { 1 };
-            i += 1;
-        }
-        if cols <= 3 && i < bytes.len() && bytes[i] == b'>' {
-            depth += 1;
-            if depth > MAX_QUOTE_DEPTH {
-                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
-                    "인용문 중첩 깊이({depth})가 상한({MAX_QUOTE_DEPTH})을 초과했습니다."
-                )));
-            }
-            i += 1;
-            if i < bytes.len() && bytes[i] == b' ' {
-                i += 1;
-            }
-            s = &s[i..];
+#[inline]
+fn strip_one_blockquote_marker(s: &str, extra_spaces: usize) -> Option<(usize, &str)> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut cols = extra_spaces;
+    while i < bytes.len() && cols <= 3 && matches!(bytes[i], b' ' | b'\t') {
+        if bytes[i] == b'\t' {
+            let s_col = cols - extra_spaces;
+            cols += 4 - (s_col % 4);
         } else {
-            return Ok((depth, s));
+            cols += 1;
+        }
+        i += 1;
+    }
+    if cols > 3 || i >= bytes.len() || bytes[i] != b'>' {
+        return None;
+    }
+    let col_after_gt = cols + 1;
+    i += 1;
+    let mut next_extra = 0usize;
+    if i < bytes.len() {
+        if bytes[i] == b' ' {
+            i += 1;
+        } else if bytes[i] == b'\t' {
+            let tab_w = 4 - (col_after_gt % 4);
+            next_extra = tab_w.saturating_sub(1);
+            i += 1;
         }
     }
+    Some((next_extra, &s[i..]))
+}
+
+/// Strips CommonMark §5.1 blockquote markers `>` and enforces [`MAX_QUOTE_DEPTH`].
+fn strip_blockquote_markers(mut s: &str) -> Result<(usize, usize, &str), EasyOfficeError> {
+    let mut depth = 0usize;
+    let mut extra_spaces = 0usize;
+    while let Some((next_extra, rest)) = strip_one_blockquote_marker(s, extra_spaces) {
+        depth += 1;
+        if depth > MAX_QUOTE_DEPTH {
+            return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                "인용문 중첩 깊이({depth})가 상한({MAX_QUOTE_DEPTH})을 초과했습니다."
+            )));
+        }
+        extra_spaces = next_extra;
+        s = rest;
+    }
+    Ok((depth, extra_spaces, s))
+}
+
+fn strip_up_to_n_blockquote_markers(mut s: &str, max_depth: usize) -> (usize, usize, &str) {
+    let mut depth = 0usize;
+    let mut extra_spaces = 0usize;
+    while depth < max_depth {
+        let Some((next_extra, rest)) = strip_one_blockquote_marker(s, extra_spaces) else {
+            break;
+        };
+        depth += 1;
+        extra_spaces = next_extra;
+        s = rest;
+    }
+    (depth, extra_spaces, s)
 }
 
 #[inline]
@@ -631,10 +706,14 @@ fn skip_leading_ws(s: &str) -> &str {
 }
 
 #[inline]
-fn strip_up_to_4_columns(s: &str) -> &str {
+fn strip_up_to_4_columns_with_extra(extra: usize, s: &str) -> (usize, &str) {
+    if extra >= 4 {
+        return (extra - 4, s);
+    }
     let bytes = s.as_bytes();
     let mut i = 0usize;
-    let mut cols = 0usize;
+    let mut cols = extra;
+    let mut rem_spaces = 0usize;
     while i < bytes.len() && cols < 4 {
         match bytes[i] {
             b' ' => {
@@ -642,14 +721,18 @@ fn strip_up_to_4_columns(s: &str) -> &str {
                 i += 1;
             }
             b'\t' => {
-                let add = 4 - (cols % 4);
+                let s_col = cols - extra;
+                let add = 4 - (s_col % 4);
+                if cols + add > 4 {
+                    rem_spaces = (cols + add) - 4;
+                }
                 cols += add;
                 i += 1;
             }
             _ => break,
         }
     }
-    &s[i..]
+    (rem_spaces, &s[i..])
 }
 
 fn is_thematic_break(line: &str) -> bool {
@@ -672,8 +755,8 @@ fn is_thematic_break(line: &str) -> bool {
     count >= 3
 }
 
-fn parse_setext_underline(line: &str) -> Option<u8> {
-    if leading_columns(line) > 3 {
+fn parse_setext_underline(extra_spaces: usize, line: &str) -> Option<u8> {
+    if extra_spaces + leading_columns(line) > 3 {
         return None;
     }
     let trimmed = line.trim();
@@ -712,8 +795,8 @@ fn parse_fence_open(line: &str) -> Option<(u8, usize)> {
     Some((first, len))
 }
 
-fn is_closing_fence(line: &str, ch: u8, open_len: usize) -> bool {
-    if leading_columns(line) > 3 {
+fn is_closing_fence(extra_spaces: usize, line: &str, ch: u8, open_len: usize) -> bool {
+    if extra_spaces + leading_columns(line) > 3 {
         return false;
     }
     let trimmed = skip_leading_ws(line);
