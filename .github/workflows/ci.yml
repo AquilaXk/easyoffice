@@ -530,7 +530,8 @@ jobs:
   verify-windows:
     name: Verify Rust Core & Tauri Shell (Windows x64)
     runs-on: windows-latest
-    timeout-minutes: 50
+    # Cold build after the rhwp 0.9.1 bump ran past 50 min; the Rust cache saves only on success, so allow a cold run to finish once.
+    timeout-minutes: 75
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
