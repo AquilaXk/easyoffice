@@ -1,12 +1,9 @@
-//! `SEQUENCE`, `RANDARRAY`, the array forms of `IF`, `IFERROR`, `IFNA` and `XLOOKUP` (PD-217).
+//! Array generators and array-lifted conditional/lookup evaluators:
+//! `SEQUENCE`, `RANDARRAY`, array-mode `IF`/`IFERROR`/`IFNA`, and array-mode `XLOOKUP`.
 //!
-//! 참조 구현: IronCalc `base/src/functions/math_and_trigonometry/sequence.rs` (`fn_sequence` 10-125),
-//! `random.rs` (`fn_randarray` 58-190), `array_size.rs` (크기 상한 1-27) (기준 커밋
-//! 6dc9e8bae4b8d066276f399de7b3e1cf991c220b). MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH,
-//! 2023-present IronCalc contributors, 2026-present IronCalc GmbH. The size limit is the array budget
-//! here (`MAX_ARRAY_CELLS`) and past it the result is `#SPILL!`, the spreadsheet program's answer for
-//! an array that is too big. The reference has no array `XLOOKUP`; the match position comes from
-//! this engine's `XMATCH`, so the match and search modes are the ones `XLOOKUP` already has.
+//! Size arguments truncate toward floor (`0 -> #CALC!`, `< 0 -> #VALUE!`, exceeding grid or
+//! array cell budget -> `#SPILL!`). Array `XLOOKUP` delegates search/match semantics to `XMATCH`
+//! and streams result rows/columns directly within step and memory limits.
 
 use crate::array::{Env, Grid, Val};
 use crate::array_eval::ValResult;

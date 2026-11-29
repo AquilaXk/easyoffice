@@ -3,6 +3,7 @@
 
 use super::{dbnum, FormattedText, Section, Tok, MAX_FRACTION_DIGITS};
 use crate::coercion::format_general_number;
+use crate::sig_digits::format_scientific_stack;
 use crate::FormulaError;
 
 /// Largest denominator width (in placeholders) a fraction code may request.
@@ -79,8 +80,9 @@ struct Decimal {
 
 impl Decimal {
     fn of(v: f64) -> Self {
-        let text = format!("{:.*e}", SIGNIFICANT_DIGITS - 1, v);
-        let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
+        let mut raw = [0u8; 64];
+        let text = format_scientific_stack(v, SIGNIFICANT_DIGITS - 1, &mut raw).unwrap_or("0e0");
+        let (mantissa, exp) = text.split_once('e').unwrap_or((text, "0"));
         let mut digits = [0u8; SIGNIFICANT_DIGITS];
         for (slot, b) in digits
             .iter_mut()

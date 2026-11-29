@@ -1,22 +1,15 @@
-//! Spreadsheet-compatible number format codes for the `TEXT` worksheet function and cell display.
+//! ECMA-376 Part 1 §18.8.31 number format code compiler and renderer (`TEXT` and cell display).
 //!
-//! Supports literal text (quoted, backslash-escaped and bare characters such as `원`, `₩`, `$`),
-//! `0`/`#`/`?` digit placeholders with zero padding, thousands grouping and `,` scaling, `%`,
-//! scientific `E+`/`E-`, fractions (`# ?/?`, `?/16`), up to four `;` sections
-//! (positive;negative;zero;text) with `[>100]`-style conditions, `[Red]`/`[Color12]` colors,
-//! `@` text substitution, `General`, date/time codes (`yyyy`, `m`..`mmmmm`, `d`..`dddd`, `aaa`,
-//! `aaaa`, `h`/`hh`, `ss`, fractional seconds, `AM/PM`, `A/P`), elapsed `[h]`, `[m]`, `[s]`,
-//! `[$sym-LCID]` locales (Korean `412` gives `오전/오후`, `1월`, `월요일`), `[DBNum1-4]`
-//! numerals, `_x` width spacing and `*x` fill. Month and weekday names are English (en-US)
-//! unless the Korean locale or `aaa`/`aaaa` is used.
+//! Parses format codes cleanly in a single UTF-8 pass without intermediate character arrays:
+//! literals (quoted, backslash-escaped, and bare text), numeric placeholders (`0`, `#`, `?`,
+//! `,`, `.`, `%`, `E+`/`E-`, fractions), up to four `;`-separated conditional sections with
+//! `[>100]` comparisons, indexed/named colors, locales (`[$sym-LCID]`, Korean `412`),
+//! `[DBNum1-4]` East Asian numerals, `_x` spacing, `*x` fill, `@` text substitution, `General`,
+//! and calendar/elapsed date-time tokens (`yyyy`, `m`..`mmmmm`, `d`..`dddd`, `aaa`/`aaaa`,
+//! `h`/`hh`, `ss`, fractional seconds, `AM/PM`, `[h]`/`[m]`/`[s]`).
 //!
-//! A code is parsed once into a [`CompiledFormat`] (thread-local cache keyed by the code text);
-//! rendering then only walks pre-classified sections.
-//!
-//! Reference implementation: IronCalc `base/src/formatter` (MIT OR Apache-2.0) for the
-//! section/token model. Conditional section selection (ECMA-376 Part 1 §18.8.31), scientific
-//! exponent alignment, Stern-Brocot continued-fraction rational approximation, Korean date/weekday
-//! names, and `DBNum` glyph tables are implemented directly.
+//! Compiled codes are cached per thread ([`CompiledFormat`]) so formatting hot paths walk only
+//! pre-classified section plans.
 
 mod date;
 mod dbnum;
@@ -31,6 +24,9 @@ use crate::types::FormulaError;
 
 use num::NumKind;
 
+const MAX_FORMAT_BYTES: usize = 8192;
+const MAX_FORMAT_SECTIONS: usize = 16;
+const MAX_SECTION_TOKENS: usize = 2048;
 const MAX_FRACTION_DIGITS: usize = 10;
 const MAX_DATE_SERIAL: f64 = 2_958_466.0;
 const MAX_CACHED_FORMATS: usize = 256;
@@ -167,23 +163,25 @@ pub(crate) enum Tok {
     Cond(Cond),
     DbNum(u8),
     Locale(u32),
-    Section,
 }
 
-fn run_len(chars: &[char], start: usize, target: char) -> usize {
-    chars[start..]
+#[inline]
+fn ascii_run_len(bytes: &[u8], target_lower: u8) -> usize {
+    bytes
         .iter()
-        .take_while(|c| c.to_ascii_lowercase() == target)
+        .take_while(|&&b| b.to_ascii_lowercase() == target_lower)
         .count()
 }
 
 #[inline]
-fn starts_with_ci(chars: &[char], start: usize, pat: &str) -> bool {
-    start + pat.len() <= chars.len()
-        && pat
-            .bytes()
-            .zip(&chars[start..])
-            .all(|(p, &c)| c.is_ascii() && (c as u8).eq_ignore_ascii_case(&p))
+fn starts_with_ascii_ci(bytes: &[u8], pat: &[u8]) -> bool {
+    bytes.len() >= pat.len() && bytes[..pat.len()].eq_ignore_ascii_case(pat)
+}
+
+#[inline]
+fn next_utf8_char(s: &str, pos: usize) -> Option<(char, usize)> {
+    let ch = s.get(pos..)?.chars().next()?;
+    Some((ch, ch.len_utf8()))
 }
 
 fn parse_locale(text: &str) -> Option<u32> {
@@ -193,22 +191,34 @@ fn parse_locale(text: &str) -> Option<u32> {
     u32::from_str_radix(text, 16).ok()
 }
 
-fn parse_color(lower: &str) -> Option<FormatColor> {
-    if let Some((_, rgb)) = NAMED_COLORS.iter().find(|(name, _)| *name == lower) {
+fn parse_color(bracket: &str) -> Option<FormatColor> {
+    if let Some((_, rgb)) = NAMED_COLORS
+        .iter()
+        .find(|(name, _)| bracket.eq_ignore_ascii_case(name))
+    {
         return Some(FormatColor(*rgb));
     }
-    let index: u32 = lower.strip_prefix("color")?.parse().ok()?;
+    let suffix = bracket
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("color"))
+        .and_then(|_| bracket.get(5..))?;
+    let index: u32 = suffix.parse().ok()?;
     (1..=MAX_COLOR_INDEX)
         .contains(&index)
         .then(|| FormatColor(PALETTE[index as usize - 1]))
 }
 
-/// Translates the content of a `[...]` group into tokens; unknown groups are dropped.
+/// Decodes a `[...]` attribute group per ECMA-376 §18.8.31; unrecognized tags are ignored.
 fn push_bracket(content: &str, toks: &mut Vec<Tok>) {
-    let lower = content.to_ascii_lowercase();
-    for code in ['h', 'm', 's'] {
-        if !lower.is_empty() && lower.chars().all(|c| c == code) {
-            toks.push(Tok::Elapsed(code, lower.len()));
+    if let Some(code) = content
+        .as_bytes()
+        .first()
+        .copied()
+        .map(|b| b.to_ascii_lowercase())
+        .filter(|b| matches!(b, b'h' | b'm' | b's'))
+    {
+        if ascii_run_len(content.as_bytes(), code) == content.len() {
+            toks.push(Tok::Elapsed(code as char, content.len()));
             return;
         }
     }
@@ -220,123 +230,165 @@ fn push_bracket(content: &str, toks: &mut Vec<Tok>) {
         if let Some(lcid) = parse_locale(locale) {
             toks.push(Tok::Locale(lcid));
         }
-    } else if let Some(color) = parse_color(&lower) {
+    } else if let Some(color) = parse_color(content) {
         toks.push(Tok::Color(color));
     } else if let Some(cond) = Cond::parse(content) {
         toks.push(Tok::Cond(cond));
-    } else if let Some(kind) = lower
-        .strip_prefix("dbnum")
-        .and_then(|d| d.parse::<u32>().ok())
-        .filter(|k| (1..=MAX_DBNUM).contains(k))
+    } else if content.len() == 6
+        && content[..5].eq_ignore_ascii_case("dbnum")
+        && (b'1'..=b'0' + MAX_DBNUM as u8).contains(&content.as_bytes()[5])
     {
-        toks.push(Tok::DbNum(kind as u8));
+        toks.push(Tok::DbNum(content.as_bytes()[5] - b'0'));
     }
 }
 
-fn tokenize(fmt: &str) -> Vec<Tok> {
-    let chars: Vec<char> = fmt.chars().collect();
-    let mut toks = Vec::new();
-    let mut i = 0usize;
-    while i < chars.len() {
-        let ch = chars[i];
-        match ch {
-            '"' => {
-                let mut lit = String::new();
-                i += 1;
-                while i < chars.len() && chars[i] != '"' {
-                    lit.push(chars[i]);
-                    i += 1;
-                }
-                i += 1;
-                toks.push(Tok::Lit(lit));
-                continue;
+/// Scans `fmt` directly as UTF-8 bytes into bounded section token vectors per ECMA-376 §18.8.31.
+/// Formats exceeding safety limits (`MAX_FORMAT_BYTES`, `MAX_FORMAT_SECTIONS`, `MAX_SECTION_TOKENS`)
+/// return empty sections so untrusted inputs cannot cause unbounded work.
+fn parse_sections(fmt: &str) -> Vec<Vec<Tok>> {
+    if fmt.len() > MAX_FORMAT_BYTES {
+        return Vec::new();
+    }
+    let bytes = fmt.as_bytes();
+    let mut sections: Vec<Vec<Tok>> = vec![Vec::new()];
+    let mut pos = 0usize;
+
+    while pos < bytes.len() {
+        let cur = match sections.last_mut() {
+            Some(s) => s,
+            None => break,
+        };
+        if cur.len() >= MAX_SECTION_TOKENS {
+            return Vec::new();
+        }
+
+        let b = bytes[pos];
+        if b >= 0x80 {
+            if let Some((ch, len)) = next_utf8_char(fmt, pos) {
+                cur.push(Tok::Lit(ch.to_string()));
+                pos += len;
+            } else {
+                break;
             }
-            '\\' => {
-                if let Some(&next) = chars.get(i + 1) {
-                    toks.push(Tok::Lit(next.to_string()));
-                }
-                i += 2;
-                continue;
-            }
-            '_' => {
-                toks.push(Tok::Lit(" ".to_string()));
-                i += 2;
-                continue;
-            }
-            '*' => {
-                if let Some(&next) = chars.get(i + 1) {
-                    toks.push(Tok::Fill(next));
-                }
-                i += 2;
-                continue;
-            }
-            '[' => {
-                let close = chars[i + 1..].iter().position(|&c| c == ']');
-                if let Some(off) = close {
-                    let content: String = chars[i + 1..i + 1 + off].iter().collect();
-                    push_bracket(&content, &mut toks);
-                    i += off + 2;
+            continue;
+        }
+
+        let rest = &bytes[pos..];
+        match b {
+            b'"' => {
+                let start = pos + 1;
+                if let Some(close) = bytes[start..].iter().position(|&c| c == b'"') {
+                    cur.push(Tok::Lit(fmt[start..start + close].to_string()));
+                    pos = start + close + 1;
                 } else {
-                    toks.push(Tok::Lit("[".to_string()));
-                    i += 1;
+                    cur.push(Tok::Lit(fmt[start..].to_string()));
+                    pos = bytes.len();
                 }
-                continue;
             }
-            ';' => toks.push(Tok::Section),
-            '0' | '#' | '?' => toks.push(Tok::Digit(ch)),
-            '.' => toks.push(Tok::Dot),
-            ',' => toks.push(Tok::Comma),
-            '%' => toks.push(Tok::Percent),
-            '@' => toks.push(Tok::At),
-            '/' => toks.push(Tok::Slash),
-            'E' | 'e' if matches!(chars.get(i + 1), Some('+') | Some('-')) => {
-                toks.push(Tok::Exp(chars[i + 1] == '+'));
-                i += 2;
-                continue;
+            b'\\' => {
+                if let Some((ch, len)) = next_utf8_char(fmt, pos + 1) {
+                    cur.push(Tok::Lit(ch.to_string()));
+                    pos += 1 + len;
+                } else {
+                    pos = bytes.len();
+                }
             }
-            _ if starts_with_ci(&chars, i, "am/pm") => {
-                toks.push(Tok::AmPm(true, ch.is_ascii_lowercase()));
-                i += 5;
-                continue;
+            b'_' => {
+                cur.push(Tok::Lit(" ".to_string()));
+                pos += 1 + next_utf8_char(fmt, pos + 1).map_or(0, |(_, len)| len);
             }
-            _ if starts_with_ci(&chars, i, "a/p") => {
-                toks.push(Tok::AmPm(false, ch.is_ascii_lowercase()));
-                i += 3;
-                continue;
+            b'*' => {
+                if let Some((ch, len)) = next_utf8_char(fmt, pos + 1) {
+                    cur.push(Tok::Fill(ch));
+                    pos += 1 + len;
+                } else {
+                    pos = bytes.len();
+                }
             }
-            _ if starts_with_ci(&chars, i, "general") => {
-                toks.push(Tok::General);
-                i += 7;
-                continue;
+            b'[' => {
+                if let Some(close) = bytes[pos + 1..].iter().position(|&c| c == b']') {
+                    push_bracket(&fmt[pos + 1..pos + 1 + close], cur);
+                    pos += close + 2;
+                } else {
+                    cur.push(Tok::Lit("[".to_string()));
+                    pos += 1;
+                }
             }
-            'a' | 'A' if starts_with_ci(&chars, i, "aa") => {
-                let n = run_len(&chars, i, 'a');
+            b';' => {
+                if sections.len() >= MAX_FORMAT_SECTIONS {
+                    return Vec::new();
+                }
+                sections.push(Vec::new());
+                pos += 1;
+            }
+            b'0' | b'#' | b'?' => {
+                cur.push(Tok::Digit(b as char));
+                pos += 1;
+            }
+            b'.' => {
+                cur.push(Tok::Dot);
+                pos += 1;
+            }
+            b',' => {
+                cur.push(Tok::Comma);
+                pos += 1;
+            }
+            b'%' => {
+                cur.push(Tok::Percent);
+                pos += 1;
+            }
+            b'@' => {
+                cur.push(Tok::At);
+                pos += 1;
+            }
+            b'/' => {
+                cur.push(Tok::Slash);
+                pos += 1;
+            }
+            b'E' | b'e' if matches!(bytes.get(pos + 1), Some(b'+' | b'-')) => {
+                cur.push(Tok::Exp(bytes[pos + 1] == b'+'));
+                pos += 2;
+            }
+            _ if starts_with_ascii_ci(rest, b"am/pm") => {
+                cur.push(Tok::AmPm(true, b.is_ascii_lowercase()));
+                pos += 5;
+            }
+            _ if starts_with_ascii_ci(rest, b"a/p") => {
+                cur.push(Tok::AmPm(false, b.is_ascii_lowercase()));
+                pos += 3;
+            }
+            _ if starts_with_ascii_ci(rest, b"general") => {
+                cur.push(Tok::General);
+                pos += 7;
+            }
+            b'a' | b'A' if starts_with_ascii_ci(rest, b"aa") => {
+                let n = ascii_run_len(rest, b'a');
                 if n >= 3 {
-                    toks.push(Tok::KoDay(n));
+                    cur.push(Tok::KoDay(n));
                 } else {
-                    toks.push(Tok::Lit(chars[i..i + n].iter().collect()));
+                    cur.push(Tok::Lit(fmt[pos..pos + n].to_string()));
                 }
-                i += n;
-                continue;
+                pos += n;
             }
-            'y' | 'Y' | 'm' | 'M' | 'd' | 'D' | 'h' | 'H' | 's' | 'S' => {
-                let lower = ch.to_ascii_lowercase();
-                let n = run_len(&chars, i, lower);
-                toks.push(match lower {
-                    'y' => Tok::Year(n),
-                    'm' => Tok::Month(n),
-                    'd' => Tok::Day(n),
-                    'h' => Tok::Hour(n),
+            b'y' | b'Y' | b'm' | b'M' | b'd' | b'D' | b'h' | b'H' | b's' | b'S' => {
+                let lower = b.to_ascii_lowercase();
+                let n = ascii_run_len(rest, lower);
+                cur.push(match lower {
+                    b'y' => Tok::Year(n),
+                    b'm' => Tok::Month(n),
+                    b'd' => Tok::Day(n),
+                    b'h' => Tok::Hour(n),
                     _ => Tok::Second(n),
                 });
-                i += n;
-                continue;
+                pos += n;
             }
-            _ => toks.push(Tok::Lit(ch.to_string())),
+            _ => {
+                cur.push(Tok::Lit(fmt[pos..pos + 1].to_string()));
+                pos += 1;
+            }
         }
-        i += 1;
     }
-    toks
+    sections
 }
 
 fn is_date_tok(t: &Tok) -> bool {
@@ -410,15 +462,7 @@ pub struct CompiledFormat {
 
 impl CompiledFormat {
     pub fn compile(fmt: &str) -> Self {
-        let mut raw_sections = vec![Vec::new()];
-        for t in tokenize(fmt) {
-            if t == Tok::Section {
-                raw_sections.push(Vec::new());
-            } else if let Some(last) = raw_sections.last_mut() {
-                last.push(t);
-            }
-        }
-        let sections: Vec<Section> = raw_sections.into_iter().map(Section::new).collect();
+        let sections: Vec<Section> = parse_sections(fmt).into_iter().map(Section::new).collect();
         let text_idx = if sections.len() >= 4 {
             Some(3)
         } else {
@@ -451,7 +495,7 @@ impl CompiledFormat {
         let (g0, g1) = (guard_at(0), guard_at(1));
         if g0.is_none() && g1.is_none() {
             return match count {
-                1 => (0, false),
+                0 | 1 => (0, false),
                 2 => (usize::from(num < 0.0), num < 0.0),
                 _ if num < 0.0 => (1, true),
                 _ if num == 0.0 => (2, false),
@@ -490,7 +534,7 @@ impl CompiledFormat {
             return Err(FormulaError::Num);
         }
         let (idx, abs) = self.select_section_for_number(num);
-        let section = &self.sections[idx];
+        let section = self.sections.get(idx).ok_or(FormulaError::Value)?;
         let mut out = FormattedText {
             color: section.color,
             ..FormattedText::default()
@@ -525,7 +569,7 @@ impl CompiledFormat {
 
     /// Applies the text section (`@`) to a text value; without one the text is unchanged.
     pub fn render_text(&self, text: &str) -> FormattedText {
-        let Some(section) = self.text_idx.map(|i| &self.sections[i]) else {
+        let Some(section) = self.text_idx.and_then(|i| self.sections.get(i)) else {
             return FormattedText {
                 text: text.to_string(),
                 ..FormattedText::default()
@@ -602,7 +646,9 @@ impl CompiledFormat {
             return false;
         }
         let (idx, _) = self.select_section_for_number(num);
-        matches!(self.sections[idx].kind, SectionKind::Date)
+        self.sections
+            .get(idx)
+            .is_some_and(|s| matches!(s.kind, SectionKind::Date))
     }
 }
 

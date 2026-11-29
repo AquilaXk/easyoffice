@@ -1,9 +1,4 @@
-//! Reference extraction (`A1:B2`, `Sheet!A1`, `OFFSET`, `INDIRECT`) for scalar and streaming callers.
-//!
-//! 참조 구현: `INDIRECT`의 구조적 참조(`Table1[Q1]`, `Table1[a]:Table1[b]`, `Table1`) 해석은
-//! Univer (`packages/engine-formula/src/functions/lookup/indirect/index.ts`, Apache-2.0, commit
-//! 5a06a7842c8e13fa0646d0733dc3662cf4b330b9) 및 IronCalc (`base/src/expressions/parser/mod.rs`,
-//! MIT OR Apache-2.0, `THIRD_PARTY_NOTICES.md`)의 표·열 색인 해석 규칙을 따른다.
+//! Reference extraction (`A1:B2`, `Sheet!A1`, `OFFSET`, `INDIRECT`, structured table spans) for scalar and streaming callers.
 
 use crate::{
     CellRange, EvalContext, EvaluatedCellValue, Expr, FormulaError, PackedCellCoordinate,

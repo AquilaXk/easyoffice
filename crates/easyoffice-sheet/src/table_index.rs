@@ -1,21 +1,12 @@
-//! The tables of a workbook as formulas see them (PD-225): a structured reference such as `Table1[Q1]` is
-//! resolved when a formula is compiled, into the cells it stands for in the table's present range, so the
-//! dependency graph, the evaluator and the functions that look at the shape of an argument see plain
-//! references. A formula remembers the tables it names (a hash of each name, in the formula's
-//! [`NameUse`](crate::compile::NameUse)), so a change of one table compiles only the formulas that name it
-//! again, as a change of a defined name does (PD-214).
+//! Compile-time workbook table index for ECMA-376 structured references (`Table1[Q1]`, `[@Q1]`).
 //!
-//! 참조 구현: IronCalc `base/src/expressions/parser/mod.rs` lines 1189-1370 resolves a structured reference to
-//! a range while it parses, from the table list and the formula's cell (the first table of the name, the
-//! cells of the sheet of the table, `#This Row` as the formula's row), MIT OR Apache-2.0, commit
-//! 01b39c1ad26252f7b6c810440e8433a932daee07; Univer `table-reference-object.ts` resolves at calculation time
-//! with the current row. Here the same decision is taken at compile time with one hash lookup for the table
-//! and one for the column (`syntax and rows: easyoffice_formats::structured_ref`).
+//! Resolves structured references into concrete cell ranges during formula compilation so the
+//! dependency graph, evaluator, and shape-aware functions observe standard ranges. Each formula
+//! tracks table-name hashes via [`NameUse`](crate::compile::NameUse) for fine-grained invalidation.
 //!
-//! Modifications: a table is found by its name without case in one hash lookup and a column by a hash of its
-//! folded name; a reference inside a table that does not name it finds the table by the formula's cell; the
-//! tables of the workbook are bounded (the reader's counts) and a name that two sheets share belongs to the
-//! first sheet.
+//! Lookup performs case-insensitive hash lookup (with a 256-byte stack ASCII folding path), picks
+//! the first matching table in workbook sheet order on collision, resolves in-table `@` references
+//! from the formula cell's coordinates, and enforces workbook table/column count bounds.
 
 use crate::names::{name_key, NameKey};
 use crate::{CellRange, Expr, FastMap, FormulaError, PackedCellCoordinate, WorkbookEngine};

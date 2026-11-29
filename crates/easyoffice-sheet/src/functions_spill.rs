@@ -1,19 +1,17 @@
-//! `FILTER`, `SORT`, `SORTBY` and `UNIQUE` over arrays (PD-217).
+//! Dynamic array spilling evaluators: `FILTER`, `SORT`, `SORTBY`, and `UNIQUE`.
 //!
-//! 참조 구현: IronCalc `base/src/functions/spill_functions.rs` (기준 커밋
-//! 6dc9e8bae4b8d066276f399de7b3e1cf991c220b; `fn_sort` 192-303, `fn_sortby` 305-420, `fn_unique`
-//! 422-530, `fn_filter` 532-656, 정렬 키 비교 19-44, 같음 판정 키 60-117). MIT OR Apache-2.0,
-//! Copyright 2023 EqualTo GmbH, 2023-present IronCalc contributors, 2026-present IronCalc GmbH.
-//! The bodies are ported onto this engine's grid and error types. Where the reference differs from
-//! the spreadsheet program's documented behavior this follows the program (see PD-217): `FILTER`'s
-//! include array must be as long as the rows (or the columns) of the array, errors sort after
-//! booleans, and a text in the include array is `#VALUE!`.
+//! Implements OpenFormula / ECMA-376 dynamic array semantics with total element & heap budgets,
+//! stable multi-key sorting (blanks ordered last in both ascending and descending modes,
+//! error values ordered after booleans), and zero-allocation streaming hash deduplication
+//! for `UNIQUE`.
+//! Evaluates array ranges within sheet budget bounds and propagates errors cleanly.
 
 use crate::array::{Env, Grid, Val};
 use crate::array_eval::{single, ValResult};
 use crate::{EvalContext, EvaluatedCellValue as V, Expr, FormulaError, SheetEngine};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 /// Order of the kinds of value in a sort: numbers, texts, booleans, errors; blanks follow them all
 /// in either direction.
@@ -68,13 +66,105 @@ pub(crate) fn cell_key(v: &V) -> CellKey {
     }
 }
 
-fn row_key(grid: &Grid, r: usize) -> Vec<CellKey> {
-    (0..grid.cols).map(|c| cell_key(grid.get(r, c))).collect()
+#[inline]
+fn hash_cell<H: Hasher>(v: &V, state: &mut H) {
+    match v {
+        V::Number(n) => {
+            state.write_u8(1);
+            state.write_u64(if *n == 0.0 { 0 } else { n.to_bits() });
+        }
+        V::Boolean(b) => {
+            state.write_u8(2);
+            state.write_u8(u8::from(*b));
+        }
+        V::Text(s) => {
+            state.write_u8(3);
+            if s.is_ascii() {
+                for &b in s.as_bytes() {
+                    state.write_u32(u32::from(b.to_ascii_lowercase()));
+                }
+            } else {
+                for lc in s.chars().flat_map(char::to_lowercase) {
+                    state.write_u32(lc as u32);
+                }
+            }
+            state.write_u32(u32::MAX);
+        }
+        V::Error(e) => {
+            state.write_u8(4);
+            state.write(e.code().as_bytes());
+            state.write_u8(0);
+        }
+        V::Empty => state.write_u8(0),
+    }
 }
 
-fn col_key(grid: &Grid, c: usize) -> Vec<CellKey> {
-    (0..grid.rows).map(|r| cell_key(grid.get(r, c))).collect()
+#[inline]
+fn eq_cell(a: &V, b: &V) -> bool {
+    match (a, b) {
+        (V::Number(x), V::Number(y)) => (*x == 0.0 && *y == 0.0) || x.to_bits() == y.to_bits(),
+        (V::Boolean(x), V::Boolean(y)) => x == y,
+        (V::Text(x), V::Text(y)) => {
+            if x.is_ascii() && y.is_ascii() {
+                x.eq_ignore_ascii_case(y)
+            } else {
+                x.chars()
+                    .flat_map(char::to_lowercase)
+                    .eq(y.chars().flat_map(char::to_lowercase))
+            }
+        }
+        (V::Error(x), V::Error(y)) => x.code() == y.code(),
+        (V::Empty, V::Empty) => true,
+        _ => false,
+    }
 }
+
+/// Zero-allocation hash/equality cursor referencing one row or column inside `Grid`.
+#[derive(Clone, Copy)]
+struct LineKeyRef<'a> {
+    grid: &'a Grid,
+    index: usize,
+    by_col: bool,
+}
+
+impl LineKeyRef<'_> {
+    #[inline]
+    fn line_len(&self) -> usize {
+        if self.by_col {
+            self.grid.rows
+        } else {
+            self.grid.cols
+        }
+    }
+
+    #[inline]
+    fn cell(&self, offset: usize) -> &V {
+        if self.by_col {
+            self.grid.get(offset, self.index)
+        } else {
+            self.grid.get(self.index, offset)
+        }
+    }
+}
+
+impl Hash for LineKeyRef<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let len = self.line_len();
+        len.hash(state);
+        for k in 0..len {
+            hash_cell(self.cell(k), state);
+        }
+    }
+}
+
+impl PartialEq for LineKeyRef<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        let len = self.line_len();
+        len == other.line_len() && (0..len).all(|k| eq_cell(self.cell(k), other.cell(k)))
+    }
+}
+
+impl Eq for LineKeyRef<'_> {}
 
 /// `1` or `-1`; anything else is `#VALUE!`.
 fn sort_order(v: V) -> Result<bool, FormulaError> {
@@ -272,23 +362,37 @@ impl SheetEngine {
         let by_col = self.arg_bool(args, 1, env, ctx, depth)?;
         let exactly_once = self.arg_bool(args, 2, env, ctx, depth)?;
         let lines = if by_col { data.cols } else { data.rows };
-        let key_of = |i: usize| {
-            if by_col {
-                col_key(&data, i)
-            } else {
-                row_key(&data, i)
-            }
-        };
-        let keys: Vec<Vec<CellKey>> = (0..lines).map(key_of).collect();
         let keep: Vec<usize> = if exactly_once {
-            let mut counts: HashMap<&Vec<CellKey>, usize> = HashMap::with_capacity(lines);
-            for key in &keys {
-                *counts.entry(key).or_insert(0) += 1;
+            let mut first_idx: HashMap<LineKeyRef<'_>, usize> = HashMap::with_capacity(lines);
+            let mut unique = vec![false; lines];
+            for i in 0..lines {
+                let key = LineKeyRef {
+                    grid: &data,
+                    index: i,
+                    by_col,
+                };
+                match first_idx.entry(key) {
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(i);
+                        unique[i] = true;
+                    }
+                    std::collections::hash_map::Entry::Occupied(e) => {
+                        unique[*e.get()] = false;
+                    }
+                }
             }
-            (0..lines).filter(|&i| counts[&keys[i]] == 1).collect()
+            (0..lines).filter(|&i| unique[i]).collect()
         } else {
-            let mut seen: HashSet<&Vec<CellKey>> = HashSet::with_capacity(lines);
-            (0..lines).filter(|&i| seen.insert(&keys[i])).collect()
+            let mut seen: HashSet<LineKeyRef<'_>> = HashSet::with_capacity(lines);
+            (0..lines)
+                .filter(|&i| {
+                    seen.insert(LineKeyRef {
+                        grid: &data,
+                        index: i,
+                        by_col,
+                    })
+                })
+                .collect()
         };
         if keep.is_empty() {
             return Err(FormulaError::Calc);

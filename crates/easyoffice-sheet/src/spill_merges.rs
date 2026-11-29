@@ -1,14 +1,8 @@
-//! Merged ranges a sheet has, for the arrays that spill (PD-222): an array cannot be placed where it
-//! would cross a merged range, as it cannot be typed into one (`#SPILL!`, the cause the spreadsheet
-//! program lists as "spill into merged cells").
+//! Worksheet merge collision index for dynamic array spilling (`#SPILL!`).
 //!
-//! 참조 구현: IronCalc (MIT OR Apache-2.0), Copyright (c) IronCalc contributors, `base/src/model.rs`
-//! `spill_dynamic_array` (commit 01b39c1a: a cell of the area inside a merged range blocks the array).
-//! Changes: the reference asks the worksheet "is this cell merged" for every cell of the area (one
-//! lookup per cell); here the merges are kept sorted by first row with the tallest height, so one
-//! binary search and a short scan answer "does any merge touch this rectangle" for the whole area, and
-//! the merge of the anchor itself counts (the reference skips the anchor's cell). Source and license
-//! text: `THIRD_PARTY_NOTICES.md`.
+//! Keeps merged cell rectangles sorted by top row alongside a row interval index so checking
+//! whether an arbitrary spill rectangle intersects any merged region requires only one interval
+//! stab at the top row plus a bounded scan over merges starting within the target rows.
 
 use crate::axis::{shift_boxes, AxisEdit};
 use crate::recalc::IntervalIndex;

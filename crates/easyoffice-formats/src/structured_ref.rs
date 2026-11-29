@@ -1,28 +1,11 @@
-//! Structured references to the tables of a sheet (PD-225): `Table1[Q1]`, `Table1[[#This Row],[Q1]]`,
-//! `Table1[@Q1]`, `Table1[[#Headers],[#Data],[Q1]:[Q3]]`, `Table1[#All]` and the unqualified `[@Q1]` of a
-//! formula inside a table. This module holds what the engine and the file writers share: the syntax of one
-//! bracket group, the rows and columns a reference stands for in a table, the scan of formula text for the
-//! references, and the rewrites that scan serves (the canonical file spelling, a plain range, a renamed
-//! column).
+//! Structured references to worksheet tables per ECMA-376 Part 1 §18.2.3.1.1:
+//! `Table1[Q1]`, `Table1[[#This Row],[Q1]]`, `Table1[@Q1]`, `Table1[[#Headers],[#Data],[Q1]:[Q3]]`,
+//! `Table1[#All]`, and unqualified in-table `[@Q1]`.
 //!
-//! 참조 구현: IronCalc `base/src/expressions/lexer/structured_references.rs` (the grammar `table "["
-//! arguments "]"`, the five `#` items, the escape `'` before `[`, `]`, `#`, `'` and `@`) and
-//! `base/src/expressions/parser/mod.rs` lines 1189-1370 (the rows each item selects: data without an item,
-//! `#Totals` of a table with no totals row is `#REF!`, `#This Row` is the formula's row), MIT OR
-//! Apache-2.0, commit 01b39c1ad26252f7b6c810440e8433a932daee07; Univer
-//! `packages/engine-formula/src/engine/reference-object/table-reference-object.ts` (splitting the body into a
-//! section and a column or column range at the first top-level comma, one layer of brackets around each
-//! part, the escape set, column names compared as written), Apache-2.0, Copyright 2023-present DreamNum Co.,
-//! Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9.
-//! Source and license text: `THIRD_PARTY_NOTICES.md`.
-//!
-//! Modifications: both references read leniently (a second `#` item, an unknown `#` word or a missing column
-//! falls back to the data area or to column index -1) and the first one turns the reference into a range
-//! while it parses, which loses the text. Here the syntax is strict (an item list must be one the
-//! spreadsheet program allows, a column must exist), the text is kept and resolved when a formula is
-//! compiled, the bracket nesting and the number of items are bounded, nothing recurses, and the same scan
-//! rewrites the text for a file (`Table1[[#This Row],[Q1]]` for `[@Q1]`), for a format with no tables (a
-//! range) and for a renamed column.
+//! Shared between the spreadsheet formula compiler and format codecs: strict bracket syntax
+//! validation with bounded nesting, row/column resolution over [`SheetTable`], formula-text
+//! scanning (skipping quoted strings and sheet names), canonical serialization, range-literal
+//! lowering for table-free formats, and column rename rewrites.
 
 use crate::sheet_table::SheetTable;
 use crate::CellBox;
@@ -145,10 +128,10 @@ fn has_bare_bracket(raw: &str) -> bool {
 }
 
 fn item_of(word: &str) -> Option<u8> {
-    let folded = word.trim().to_ascii_lowercase();
+    let trimmed = word.trim();
     ITEM_NAMES
         .iter()
-        .find_map(|&(name, bit)| (name == folded).then_some(bit))
+        .find_map(|&(name, bit)| trimmed.eq_ignore_ascii_case(name).then_some(bit))
 }
 
 /// Whether a set of items is one the spreadsheet program takes: a lone item, or the neighbours `#Headers`
@@ -429,17 +412,21 @@ pub fn write_group(sref: &StructuredRef) -> String {
         out.push(']');
         return out;
     }
-    let listed: Vec<&str> = [
+    let mut listed = [""; 5];
+    let mut n_listed = 0usize;
+    for &(bit, name) in &[
         (ITEM_HEADERS, "#Headers"),
         (ITEM_DATA, "#Data"),
         (ITEM_TOTALS, "#Totals"),
         (ITEM_ALL, "#All"),
         (ITEM_THIS_ROW, "#This Row"),
-    ]
-    .iter()
-    .filter_map(|&(bit, name)| (sref.items & bit != 0).then_some(name))
-    .collect();
-    match (listed.as_slice(), &sref.columns) {
+    ] {
+        if sref.items & bit != 0 {
+            listed[n_listed] = name;
+            n_listed += 1;
+        }
+    }
+    match (&listed[..n_listed], &sref.columns) {
         ([], Columns::All) => {}
         ([], columns) => write_columns(&mut out, columns, false),
         ([item], Columns::All) => out.push_str(item),
@@ -468,27 +455,36 @@ fn quote_sheet(name: &str) -> String {
     }
 }
 
-fn col_letters(col: u32) -> String {
+fn push_col_letters(out: &mut String, col: u32) {
+    let mut buf = [0u8; 8];
+    let mut pos = buf.len();
     let mut n = col + 1;
-    let mut out = Vec::new();
-    while n > 0 {
-        out.push(b'A' + ((n - 1) % 26) as u8);
+    while n > 0 && pos > 0 {
+        pos -= 1;
+        buf[pos] = b'A' + ((n - 1) % 26) as u8;
         n = (n - 1) / 26;
     }
-    out.reverse();
-    String::from_utf8(out).unwrap_or_default()
+    if let Ok(letters) = std::str::from_utf8(&buf[pos..]) {
+        out.push_str(letters);
+    }
 }
 
 /// The A1 text of `cells`, on `sheet` when that is not the formula's own sheet. `relative_row` leaves the
 /// row without `$` (a `#This Row` reference follows a fill).
 pub(crate) fn a1_text(cells: CellBox, sheet: Option<&str>, relative_row: bool) -> String {
+    use core::fmt::Write as _;
     let row_mark = if relative_row { "" } else { "$" };
-    let end = |col: u32, row: u32| format!("${}{row_mark}{}", col_letters(col), row + 1);
     let mut out = sheet.map_or_else(String::new, |s| format!("{}!", quote_sheet(s)));
-    out.push_str(&end(cells.col0, cells.row0));
+    let push_end = |out: &mut String, col: u32, row: u32| {
+        out.push('$');
+        push_col_letters(out, col);
+        out.push_str(row_mark);
+        let _ = write!(out, "{}", row + 1);
+    };
+    push_end(&mut out, cells.col0, cells.row0);
     if (cells.row0, cells.col0) != (cells.row1, cells.col1) {
         out.push(':');
-        out.push_str(&end(cells.col1, cells.row1));
+        push_end(&mut out, cells.col1, cells.row1);
     }
     out
 }

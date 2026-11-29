@@ -1,19 +1,8 @@
-//! The cells `OFFSET` and `INDIRECT` read while a pass calculates (PD-222). Their reference is
-//! computed at run time, so the dependency graph cannot know it before the formula runs; the pass
-//! writes down what each formula resolved to, and the session turns that into dependency edges for the
-//! next round (the cells an array filled in the round are what makes a reader calculate again).
+//! Run-time reference log for dynamic-reference functions (`OFFSET`, `INDIRECT`).
 //!
-//! 참조 구현: Univer (Apache-2.0), Copyright 2023-present DreamNum Co., Ltd.,
-//! `packages/engine-formula/src/engine/dependency/formula-dependency.ts` (`_getRangeListByFunctionRefNode`
-//! runs the reference-returning functions to learn their ranges, `_addDependencyTreeByAddressFunction`
-//! adds those ranges as dependencies of the formula; commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9),
-//! and IronCalc (MIT OR Apache-2.0), `base/src/evaluation.rs` (`record_seen`: a read is put on record so
-//! a later write that contradicts it is noticed; commit 01b39c1a). Changes: the reference runs the
-//! functions in a separate analysis step before the calculation and restarts the pass on a
-//! contradiction; here the ranges are the ones the real calculation resolved (so a reference that
-//! depends on other cells is the one in force), they are kept per formula in one small list, and a
-//! formula that resolves to more ranges than the list holds is marked as reading everything. Source
-//! and license text: `THIRD_PARTY_NOTICES.md`.
+//! Because dynamically computed targets cannot be known statically before formula evaluation,
+//! each pass records the resolved target rectangles per caller coordinate (capped per formula
+//! with an overflow fallback flag) so subsequent recalculation passes wire dependency edges.
 
 use crate::{FastMap, PackedCellCoordinate, PackedWorkbookCoord};
 

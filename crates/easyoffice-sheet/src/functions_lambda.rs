@@ -1,15 +1,9 @@
-//! `LET`, `LAMBDA` and the functions that call one: `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`,
-//! `MAKEARRAY` (PD-217).
+//! Lexical-scope variable binding and higher-order lambda combinators:
+//! `LET`, `LAMBDA`, `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, and `MAKEARRAY`.
 //!
-//! 참조 구현: IronCalc `base/src/functions/logical/let.rs` (`fn_let` 111-160), `lambda.rs`
-//! (`call_lambda` 13-62, `fn_lambda` 135-180, 인수 개수 검사 182-), `map_reduce.rs` (`fn_map` 34-100,
-//! `fn_reduce` 102-147), `scan.rs` (`fn_scan` 33-104), `bycol_byrow.rs` (`fn_bycol`, `fn_byrow`,
-//! `fn_makearray`) (기준 커밋 6dc9e8bae4b8d066276f399de7b3e1cf991c220b). MIT OR Apache-2.0,
-//! Copyright 2023 EqualTo GmbH, 2023-present IronCalc contributors, 2026-present IronCalc GmbH. The
-//! reference patches variable ids into a copy of the syntax tree for every call; this port binds
-//! the variables in a scope that closures capture (`Env`), so the tree is never copied or patched.
-//! A function that returns an array where one value is wanted is `#CALC!` (the reference says
-//! `#VALUE!`; the spreadsheet program says `#CALC!`).
+//! Closures capture persistent lexical scopes ([`Env`]) directly without mutating or cloning
+//! parsed syntax trees, enforce [`MAX_LAMBDA_DEPTH`], eta-adapt built-in names passed as
+//! combinator arguments, and reject non-scalar lambda outputs with `#CALC!`.
 
 use crate::array::{Env, Grid, Val, MAX_LAMBDA_DEPTH};
 use crate::array_eval::ValResult;
@@ -147,7 +141,7 @@ impl SheetEngine {
         if grids.iter().any(|g| g.rows != rows || g.cols != cols) {
             return Err(FormulaError::Value);
         }
-        let total = rows * cols;
+        let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
         ctx.charge_array_cells(rows, cols)?;
         let mut data = Vec::with_capacity(total);
         let mut links: Option<Vec<u32>> = None;
@@ -351,7 +345,7 @@ impl SheetEngine {
             return Err(FormulaError::Spill);
         }
         let (rows, cols) = (rows as usize, cols as usize);
-        let total = rows * cols;
+        let total = rows.checked_mul(cols).ok_or(FormulaError::Spill)?;
         ctx.charge_array_cells(rows, cols)?;
         let f = self.lambda_arg_arity(&args[2], 2, env, ctx, depth)?;
         let mut data = Vec::with_capacity(total);

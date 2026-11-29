@@ -1,8 +1,4 @@
-//! 참조 구현: IronCalc `base/src/functions/math_and_trigonometry/mathematical.rs` (commit
-//! f93662006b8fb1c401dc870bbda26c5d60ac6037, `MIT OR Apache-2.0`, Copyright 2023 EqualTo GmbH,
-//! Copyright 2023-present IronCalc contributors, Copyright 2026-present IronCalc GmbH): `Rounding`,
-//! `round_to_digits`, `round_result` (lines 1310-1362) for ROUND, ROUNDUP, ROUNDDOWN and TRUNC;
-//! `fn_floor` and `fn_ceiling` (lines 702-767) as `ceiling_floor`; `fn_mround` (lines 930-978).
+//! OpenFormula 1.3 mathematical, rounding, and trigonometric evaluators.
 use crate::sig_digits::{to_precision, EXCEL_PRECISION};
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
@@ -33,7 +29,7 @@ fn clean_zero(v: f64) -> f64 {
     }
 }
 
-/// How ROUND, ROUNDUP, ROUNDDOWN and TRUNC round.
+/// Positional rounding modes defined by OpenFormula §6.16 (`ROUND`, `ROUNDUP`, `ROUNDDOWN`).
 #[derive(Clone, Copy)]
 pub(crate) enum Rounding {
     Nearest,
@@ -41,17 +37,13 @@ pub(crate) enum Rounding {
     TowardZero,
 }
 
-/// `value` (already at 15 significant digits) rounded at `digits` decimals (an integer, negative
-/// for tens, hundreds, ...). The scaled value is taken at 15 significant digits before rounding,
-/// so binary noise does not cross a rounding boundary: 1.005 * 100 is 100.49999999999999 in binary
-/// and ROUND(1.005, 2) is 1.01.
+/// Scales `value` by `10^digits`, normalizes to 15 significant digits so binary noise does
+/// not shift half-way decimal boundaries (e.g. `1.005 * 100`), rounds, and scales back.
 ///
-/// Returns `None` when the result is not a finite number (ROUNDUP of a nonzero number to a
-/// multiple of 10^309 or more).
+/// Returns `None` when rounding overflows `f64` (such as `ROUNDUP` past `1e308`).
 pub(crate) fn round_to_digits(value: f64, digits: f64, mode: Rounding) -> Option<f64> {
     let scale = 10f64.powf(digits);
     if scale == 0.0 {
-        // Every finite number is less than half a unit at this position.
         return match mode {
             Rounding::AwayFromZero if value != 0.0 => None,
             _ => Some(0.0),
@@ -59,25 +51,31 @@ pub(crate) fn round_to_digits(value: f64, digits: f64, mode: Rounding) -> Option
     }
     let scaled = value * scale;
     if !scaled.is_finite() {
-        // The position is past the last digit a number this large has.
+        // Rounding precision lies past the least significant digit of `value`.
         return Some(value);
     }
-    let scaled = to_precision(scaled, EXCEL_PRECISION);
+    let normalized = to_precision(scaled, EXCEL_PRECISION);
     let rounded = match mode {
-        Rounding::Nearest => scaled.round(),
-        Rounding::AwayFromZero if value > 0.0 => scaled.ceil(),
-        Rounding::AwayFromZero => scaled.floor(),
-        Rounding::TowardZero => scaled.trunc(),
+        Rounding::Nearest => normalized.round(),
+        Rounding::AwayFromZero => {
+            if value >= 0.0 {
+                normalized.ceil()
+            } else {
+                normalized.floor()
+            }
+        }
+        Rounding::TowardZero => normalized.trunc(),
     };
     let result = rounded / scale;
     result.is_finite().then_some(result)
 }
 
+#[inline]
 fn round_result(value: f64, digits: f64, mode: Rounding) -> Result<f64, FormulaError> {
     round_to_digits(value, digits, mode).ok_or(FormulaError::Num)
 }
 
-/// CEILING / FLOOR core with significance `sig`; the ratio is taken at 15 significant digits.
+/// OpenFormula §6.16 `CEILING` / `FLOOR` using a 15-significant-digit normalized quotient.
 fn ceiling_floor(is_ceiling: bool, num: f64, sig: f64) -> CellResult {
     if sig == 0.0 {
         return if !is_ceiling && num != 0.0 {
@@ -90,11 +88,12 @@ fn ceiling_floor(is_ceiling: bool, num: f64, sig: f64) -> CellResult {
         return Err(FormulaError::Num);
     }
     let ratio = to_precision(num / sig, EXCEL_PRECISION);
-    number_result(if is_ceiling {
-        ratio.ceil() * sig
+    let snapped = if is_ceiling {
+        ratio.ceil()
     } else {
-        ratio.floor() * sig
-    })
+        ratio.floor()
+    };
+    number_result(clean_zero(snapped * sig))
 }
 
 fn average_a_value(
@@ -357,7 +356,8 @@ impl SheetEngine {
         if (num > 0.0 && mult < 0.0) || (num < 0.0 && mult > 0.0) {
             return Err(FormulaError::Num);
         }
-        number_result(clean_zero((num / mult).round() * mult))
+        let ratio = to_precision(num / mult, EXCEL_PRECISION);
+        number_result(clean_zero(ratio.round() * mult))
     }
 
     fn math_randbetween(

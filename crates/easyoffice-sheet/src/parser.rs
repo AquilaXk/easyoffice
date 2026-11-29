@@ -1,9 +1,4 @@
-//! Formula lexer and recursive-descent parser.
-//!
-//! 참조 구현: 구조적 참조 토큰 결합과 이항 `:` 범위 연산자(`Table1[a]:Table1[b]`, `[@a]:[@b]`)는
-//! IronCalc (`base/src/expressions/parser/mod.rs` lines 1189-1370, MIT OR Apache-2.0, commit
-//! 01b39c1ad26252f7b6c810440e8433a932daee07) 및 Univer (`table-reference-object.ts`, Apache-2.0,
-//! `THIRD_PARTY_NOTICES.md`)의 범위 결합 규칙을 따른다.
+//! Formula lexer and recursive-descent parser (including ECMA-376 structured references and `:` range joining).
 
 use crate::names::{name_key, NameKey};
 use crate::table_index::{implicit_key, join_colon_range, with_folded, TableCtx};

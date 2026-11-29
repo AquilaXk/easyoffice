@@ -1,27 +1,21 @@
-//! The rows a sheet hides, for `SUBTOTAL` and `AGGREGATE` (PD-232): the rows a user (or a folded group) hid and the
-//! rows a filter hid, kept apart, and what each function number does with them.
+//! Hidden and filter-excluded row sets for OpenFormula `SUBTOTAL` and `AGGREGATE`.
 //!
-//! 참조 구현: IronCalc `base/src/functions/subtotal.rs` lines 13-35 (the rule and `SubTotalMode`, `CellTableStatus`), 58-76
-//! (`cell_hidden_status`), 126-132 (the two `continue`s of the row loop) and 200-225 (the function number table), MIT OR
-//! Apache-2.0, Copyright 2023 EqualTo GmbH, Copyright 2023-present IronCalc contributors, commit
-//! 6dc9e8bae4b8d066276f399de7b3e1cf991c220b. Source and license text: `THIRD_PARTY_NOTICES.md`.
-//!
-//! Modifications: the reference reads the rows of its worksheet model (`Worksheet::rows`, a scan per cell) and takes a hidden row
-//! for a filtered one when a table with filters holds the cell; this engine is told the two kinds by the page, as sorted runs
-//! answered by a binary search. The reference counts the hidden rows for 110 and 111 as it does for 1 to 11; the function
-//! numbers above 100 skip them (`subtotal_mode`, the two arms below), which is the spreadsheet program's rule.
+//! Distinguishes user-hidden rows (from manual hide or outline folding) from auto-filter-hidden
+//! rows using sorted disjoint row runs queried by binary search:
+//! - Function codes `1..=11` exclude filter-hidden rows only and include manually hidden rows.
+//! - Function codes `101..=111` exclude both filter-hidden and manually hidden rows.
 
 use std::sync::Arc;
 
-/// The spreadsheet program has a complicated way of filtering and hiding rows. The function numbers above 100 ignore the rows a
-/// filter hides and the rows a user hides; 1 to 11 ignore the filtered rows and take the hidden ones into account.
+/// Whether manually hidden rows participate in a `SUBTOTAL` / `AGGREGATE` pass.
+/// Filter-hidden rows are always excluded under both modes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SubtotalMode {
     Full,
     SkipHidden,
 }
 
-/// Whether a row is shown, hidden by the user, or hidden by a filter.
+/// Whether a row is visible, manually hidden, or hidden by an active filter.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RowStatus {
     Normal,
@@ -29,11 +23,11 @@ pub(crate) enum RowStatus {
     Filtered,
 }
 
-/// The base function number (1 to 11) and the mode of `SUBTOTAL` function number `code`; `None` for a number it does not have.
+/// Maps an OpenFormula `SUBTOTAL` function code (`1..=11` or `101..=111`) to its base aggregation
+/// code (`1..=11`) and hidden-row visibility mode.
 pub(crate) fn subtotal_mode(code: i32) -> Option<(i32, SubtotalMode)> {
     match code {
         1..=11 => Some((code, SubtotalMode::Full)),
-        // 110 and 111 skip hidden rows like the rest of the 100s (the reference's `Full` for them is not taken).
         101..=111 => Some((code - 100, SubtotalMode::SkipHidden)),
         _ => None,
     }

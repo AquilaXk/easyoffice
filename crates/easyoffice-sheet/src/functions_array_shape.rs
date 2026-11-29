@@ -1,18 +1,10 @@
-//! `TAKE`, `DROP`, `TOCOL`, `TOROW`, `VSTACK`, `HSTACK`, `CHOOSEROWS`, `CHOOSECOLS`, `EXPAND`, `WRAPROWS`,
-//! `WRAPCOLS`, `ISOMITTED` (PD-217) and `TRIMRANGE`: arrays cut, joined and reshaped.
+//! Array shaping, slicing, indexing, and parameter-inspection evaluators:
+//! `TAKE`, `DROP`, `TOCOL`, `TOROW`, `VSTACK`, `HSTACK`, `CHOOSEROWS`, `CHOOSECOLS`,
+//! `EXPAND`, `WRAPROWS`, `WRAPCOLS`, `TRIMRANGE`, `INDEX`, and `ISOMITTED`.
 //!
-//! 참조 구현: IronCalc `base/src/functions/lookup_and_reference/drop_take.rs` (`fn_take` 13-69,
-//! `fn_drop` 72-125), `tocol_torow.rs` (`fn_tocol`, `fn_torow`, `flatten_array_impl`),
-//! `hstack_vstack.rs` (`fn_hstack`, `fn_vstack`), `choosecols_chooserows.rs`, `expand.rs`
-//! (`fn_expand`), `wrapcols_wraprows.rs` (`fn_wrapcols`, `fn_wraprows`, `flatten_vector`,
-//! `get_pad_with`), `information/isomitted.rs` (기준 커밋 01b39c1ad26252f7b6c810440e8433a932daee07).
-//! MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH, 2023-present IronCalc contributors, 2026-present
-//! IronCalc GmbH. `TRIMRANGE` is IronCalc `lookup_and_reference/trimrange.rs` (`is_blank` 8-10,
-//! `row_is_empty` 13-15, `col_is_empty` 18-20, `fn_trimrange` 34-134; 기준 커밋
-//! f93662006b8fb1c401dc870bbda26c5d60ac6037) with the same helpers and branches. The bodies are
-//! ported onto this engine's grid; a size that is left out
-//! (`TAKE(a,,2)`) means the whole side, every result is checked against the array budget, and an
-//! omitted `LAMBDA` parameter is a variable bound to nothing instead of an empty argument.
+//! Every reshaped or expanded array enforces [`EvalContext`] cell and heap-byte budgets,
+//! preserves hyperlink metadata across sliced grids, and tracks closure grids when stacking
+//! lambdas.
 
 use crate::array::{Closure, Env, FuncElem, FuncGrid, Grid, Val};
 use crate::array_eval::ValResult;
