@@ -183,14 +183,82 @@ fn xlsx_and_ods_files_convert_to_csv_and_pdf_with_their_number_formats() {
     }
 }
 
+fn build_biff8_date_formats_xls() -> Vec<u8> {
+    fn rec(out: &mut Vec<u8>, opcode: u16, data: &[u8]) {
+        out.extend_from_slice(&opcode.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        out.extend_from_slice(data);
+    }
+    fn ustr(out: &mut Vec<u8>, s: &str) {
+        let u: Vec<u16> = s.encode_utf16().collect();
+        out.extend_from_slice(&(u.len() as u16).to_le_bytes());
+        out.push(0x01);
+        for c in u {
+            out.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    let mut wb = Vec::with_capacity(512);
+    let mut bof_globals = [0u8; 16];
+    bof_globals[0..2].copy_from_slice(&0x0600u16.to_le_bytes());
+    bof_globals[2..4].copy_from_slice(&0x0005u16.to_le_bytes());
+    rec(&mut wb, 0x0809, &bof_globals);
+    rec(&mut wb, 0x0022, &0u16.to_le_bytes()); // DATEMODE 1900
+
+    for (ifmt, code) in [
+        (164u16, "m/d/yy"),
+        (165, "yyyy-mm-dd"),
+        (166, "dddd, mmmm d, yyyy"),
+        (167, "dd/mm/yy"),
+    ] {
+        let mut f = Vec::new();
+        f.extend_from_slice(&ifmt.to_le_bytes());
+        ustr(&mut f, code);
+        rec(&mut wb, 0x041E, &f);
+    }
+    rec(&mut wb, 0x00E0, &[0u8; 20]); // XF 0
+    for ifmt in [15u16, 164, 165, 166, 167] {
+        let mut xf = [0u8; 20];
+        xf[2..4].copy_from_slice(&ifmt.to_le_bytes());
+        rec(&mut wb, 0x00E0, &xf);
+    }
+    let mut bs = vec![0, 0, 0, 0, 0, 0, 2, 0];
+    bs.extend_from_slice(b"S1");
+    let pos_at = wb.len() + 4;
+    rec(&mut wb, 0x0085, &bs);
+    rec(&mut wb, 0x000A, &[]);
+
+    let bof_off = wb.len() as u32;
+    wb[pos_at..pos_at + 4].copy_from_slice(&bof_off.to_le_bytes());
+    let mut bof_sheet = [0u8; 16];
+    bof_sheet[0..2].copy_from_slice(&0x0600u16.to_le_bytes());
+    bof_sheet[2..4].copy_from_slice(&0x0010u16.to_le_bytes());
+    rec(&mut wb, 0x0809, &bof_sheet);
+
+    let labels = ["US date", "US date", "UK date", "UK date", "UK date"];
+    for (row, label) in labels.iter().enumerate() {
+        let r = row as u16;
+        let mut lbl = Vec::new();
+        lbl.extend_from_slice(&r.to_le_bytes());
+        lbl.extend_from_slice(&0u16.to_le_bytes());
+        lbl.extend_from_slice(&0u16.to_le_bytes());
+        ustr(&mut lbl, label);
+        rec(&mut wb, 0x0204, &lbl);
+
+        let mut num = Vec::with_capacity(14);
+        num.extend_from_slice(&r.to_le_bytes());
+        num.extend_from_slice(&1u16.to_le_bytes());
+        num.extend_from_slice(&((row + 1) as u16).to_le_bytes());
+        num.extend_from_slice(&39304.0f64.to_le_bytes());
+        rec(&mut wb, 0x0203, &num);
+    }
+    rec(&mut wb, 0x000A, &[]);
+    easyoffice_formats::Ole2ContainerCodec::pack(&[("Workbook".to_string(), wb)]).unwrap()
+}
+
 #[test]
 fn an_xls_file_converts_to_csv_with_the_formats_it_carries() {
-    let path = format!(
-        "{}/../easyoffice-sheet/tests/data/xls_formats/DateFormats.xls",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let bytes = std::fs::read(path).expect("fixture");
-    let text = String::from_utf8(direct(&bytes, "DateFormats.xls", "csv")).unwrap();
+    let bytes = build_biff8_date_formats_xls();
+    let text = String::from_utf8(direct(&bytes, "dates.xls", "csv")).unwrap();
     let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
     assert_eq!(
         lines,

@@ -1,34 +1,37 @@
 //! `.ppt` (MS-PPT, binary presentation format 97-2003) stream writer.
 //!
-//! The document container, environment and main master come from a blank-presentation template
-//! (see `assets/legacy/` and `THIRD_PARTY_NOTICES.md`). The writer adds one slide container per
-//! slide (title and body placeholders with their text in the shape), lists them in a
-//! `SlideListWithText`, rebuilds the drawing group for the new drawings, and ends the stream with a
-//! persist directory and a user edit atom that the `Current User` stream points at. The nested
-//! EasyOffice payload (title, notes, theme, transition) is kept in one private top-level record that
-//! no persist directory entry refers to, so a save/open round trip stays lossless.
+//! Generates the `PowerPoint Document` and `Current User` streams directly from `[MS-PPT]` and
+//! `[MS-ODRAW]`: `DocumentContainer` (`DocumentAtom`, `Environment`, `DrawingGroup`, master and
+//! slide `SlideListWithText`, `EndDocument`), `MainMasterContainer` with 8-slot `ColorSchemeAtom`
+//! and Escher background, `SlideContainer` per slide with title/body placeholders,
+//! `PersistDirectoryAtom`, `UserEditAtom`, and `CurrentUserAtom`. An EasyOffice-private top-level
+//! record outside the persist directory preserves notes, themes, and transitions losslessly.
 
-use crate::ole2_codec::{read_u16_le, read_u32_le};
+use crate::ole2_codec::read_u32_le;
 use crate::{EasyOfficeError, LegacyOle2Codec, LegacyPptPayload, LegacyPptSlide};
 
-const PPT_TEMPLATE: &[u8] = include_bytes!("../assets/legacy/ppt_document.bin");
-
-/// Private top-level record type; not defined by MS-PPT, never referenced by a persist entry.
+/// Private top-level record type; not defined by MS-PPT and omitted from `PersistDirectoryAtom`.
 pub(crate) const RT_EASYOFFICE_PRIVATE: u16 = 0x7EA0;
 
+const RT_DOCUMENT_ATOM: u16 = 0x03E9;
 const RT_END_DOCUMENT: u16 = 0x03EA;
+const RT_ENVIRONMENT: u16 = 0x03F2;
 const RT_MAIN_MASTER: u16 = 0x03F8;
 const RT_DRAWING_GROUP: u16 = 0x040B;
 const RT_PP_DRAWING: u16 = 0x040C;
+const RT_FONT_COLLECTION: u16 = 0x07D5;
 const RT_COLOR_SCHEME: u16 = 0x07F0;
-const RT_PERSIST_DIRECTORY: u16 = 0x1772;
+const RT_OE_PLACEHOLDER: u16 = 0x0BC3;
 const RT_USER_EDIT: u16 = 0x0FF5;
 const RT_CURRENT_USER: u16 = 0x0FF6;
+const RT_FONT_ENTITY_ATOM: u16 = 0x0FB7;
+const RT_PERSIST_DIRECTORY: u16 = 0x1772;
+
 const ESCHER_DGG_CONTAINER: u16 = 0xF000;
-const ESCHER_FDGG: u16 = 0xF006;
 const ESCHER_DG_CONTAINER: u16 = 0xF002;
 const ESCHER_SPGR_CONTAINER: u16 = 0xF003;
 const ESCHER_SP_CONTAINER: u16 = 0xF004;
+const ESCHER_FDGG: u16 = 0xF006;
 const ESCHER_DG: u16 = 0xF008;
 const ESCHER_SPGR: u16 = 0xF009;
 const ESCHER_SP: u16 = 0xF00A;
@@ -36,29 +39,24 @@ const ESCHER_OPT: u16 = 0xF00B;
 const ESCHER_CLIENT_TEXTBOX: u16 = 0xF00D;
 const ESCHER_CLIENT_ANCHOR: u16 = 0xF010;
 const ESCHER_CLIENT_DATA: u16 = 0xF011;
-const RT_OE_PLACEHOLDER: u16 = 0x0BC3;
+const ESCHER_SPLIT_MENU_COLORS: u16 = 0xF11E;
 
-const SLIDE_ID_BASE: u32 = 256;
+const MASTER_PERSIST_ID: u32 = 2;
 const FIRST_SLIDE_PERSIST_ID: u32 = 3;
+const SLIDE_ID_BASE: u32 = 256;
 const MASTER_SLIDE_ID: u32 = 0x8000_0000;
 const MAX_PERSIST_PER_ENTRY: usize = 4000;
-/// Escher shape type "rectangle" and the shape flags HaveAnchor | HasShapeType.
+const MAX_DRAWING_ID: usize = 4096;
+
+/// Escher shape type rectangle and `OfficeArtFSP` flags (`[MS-ODRAW] §2.2.40`).
 const MSOSPT_RECTANGLE: u16 = 1;
-const SP_FLAGS_PLACEHOLDER: u32 = 0x0A00;
-const SP_FLAGS_GROUP: u32 = 0x0005;
+const SP_FLAGS_GROUP: u32 = 0x0005; // fGroup | fPatriarch
+const SP_FLAGS_PLACEHOLDER: u32 = 0x0A00; // fHaveAnchor | fHaveSpt
+const SP_FLAGS_BACKGROUND: u32 = 0x0C00; // fBackground | fHaveSpt
+
+/// MS-PPT 576-dpi master-unit placeholder client anchors (`top, left, right, bottom` i16 LE).
 const TITLE_ANCHOR: [u8; 8] = [0xAD, 0x00, 0x20, 0x01, 0x60, 0x15, 0x7D, 0x03];
 const BODY_ANCHOR: [u8; 8] = [0xF0, 0x03, 0x20, 0x01, 0x60, 0x15, 0x13, 0x0F];
-
-struct Rec<'a> {
-    ver_inst: u16,
-    rec_type: u16,
-    body: &'a [u8],
-    raw: &'a [u8],
-}
-
-fn corrupt(msg: &str) -> EasyOfficeError {
-    EasyOfficeError::CorruptedContainer(format!("PPT 템플릿 {msg}"))
-}
 
 fn to_u32(n: usize) -> Result<u32, EasyOfficeError> {
     u32::try_from(n).map_err(|_| {
@@ -66,36 +64,6 @@ fn to_u32(n: usize) -> Result<u32, EasyOfficeError> {
             "PPT 레코드가 형식 상한을 초과했습니다.".to_string(),
         )
     })
-}
-
-fn split_records(data: &[u8]) -> Result<Vec<Rec<'_>>, EasyOfficeError> {
-    let mut out = Vec::new();
-    let mut off = 0usize;
-    while off < data.len() {
-        let body_start = off
-            .checked_add(8)
-            .filter(|e| *e <= data.len())
-            .ok_or_else(|| corrupt("헤더 절단"))?;
-        let len = read_u32_le(data, off + 4)? as usize;
-        let end = body_start
-            .checked_add(len)
-            .filter(|e| *e <= data.len())
-            .ok_or_else(|| corrupt("레코드 경계 초과"))?;
-        out.push(Rec {
-            ver_inst: read_u16_le(data, off)?,
-            rec_type: read_u16_le(data, off + 2)?,
-            body: &data[body_start..end],
-            raw: &data[off..end],
-        });
-        off = end;
-    }
-    Ok(out)
-}
-
-fn find<'a, 'b>(recs: &'b [Rec<'a>], rec_type: u16) -> Result<&'b Rec<'a>, EasyOfficeError> {
-    recs.iter()
-        .find(|r| r.rec_type == rec_type)
-        .ok_or_else(|| corrupt("필수 레코드 누락"))
 }
 
 fn put(
@@ -118,7 +86,7 @@ fn rec_bytes(ver: u8, inst: u16, rec_type: u16, body: &[u8]) -> Result<Vec<u8>, 
     Ok(v)
 }
 
-/// Appends a record whose first header word is written verbatim (historic nested layout).
+/// Appends a record using a verbatim header word for backward-compatible nested private payloads.
 fn put_raw(
     buf: &mut Vec<u8>,
     word: u16,
@@ -132,7 +100,7 @@ fn put_raw(
     Ok(())
 }
 
-/// Nested EasyOffice payload (title, slides with notes/theme/transition) in the original layout.
+/// Nested EasyOffice payload (title, slides with notes, theme, transition) for lossless reopening.
 fn nested_payload(payload: &LegacyPptPayload) -> Result<Vec<u8>, EasyOfficeError> {
     let chars = LegacyOle2Codec::RT_TEXT_CHARS_ATOM;
     let mut doc_children = Vec::new();
@@ -163,7 +131,6 @@ fn nested_payload(payload: &LegacyPptPayload) -> Result<Vec<u8>, EasyOfficeError
     Ok(out)
 }
 
-/// Text shown by a placeholder: no CR inside a title, `\r` between body paragraphs.
 fn clean_text(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -179,14 +146,14 @@ fn utf16le(text: &str) -> Vec<u8> {
 }
 
 fn opt_props(lt_xid: u32) -> Vec<u8> {
-    // lTxid, no fill, no line, no shadow (sorted by property id).
+    // Sorted by pid: lTxid, fillBoolProperties (no fill), lineBoolProperties (no line), shadow (none).
     let props: [(u16, u32); 4] = [
         (0x0080, lt_xid),
         (0x01BF, 0x0010_0000),
         (0x01FF, 0x0008_0000),
         (0x023F, 0x0002_0000),
     ];
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(props.len() * 6);
     for (id, val) in props {
         out.extend_from_slice(&id.to_le_bytes());
         out.extend_from_slice(&val.to_le_bytes());
@@ -202,13 +169,13 @@ fn sp_container(
     text_type: u32,
     text: &str,
 ) -> Result<Vec<u8>, EasyOfficeError> {
-    let mut sp = Vec::new();
+    let mut sp = Vec::with_capacity(8);
     sp.extend_from_slice(&spid.to_le_bytes());
     sp.extend_from_slice(&SP_FLAGS_PLACEHOLDER.to_le_bytes());
     let mut kids = rec_bytes(2, MSOSPT_RECTANGLE, ESCHER_SP, &sp)?;
     kids.extend(rec_bytes(3, 4, ESCHER_OPT, &opt_props(spid))?);
     kids.extend(rec_bytes(0, 0, ESCHER_CLIENT_ANCHOR, anchor)?);
-    let mut oe = Vec::new();
+    let mut oe = Vec::with_capacity(8);
     oe.extend_from_slice(&placement_id.to_le_bytes());
     oe.extend_from_slice(&[placeholder, 0, 0, 0]);
     let data = rec_bytes(0, 0, RT_OE_PLACEHOLDER, &oe)?;
@@ -229,35 +196,78 @@ fn sp_container(
     rec_bytes(0xF, 0, ESCHER_SP_CONTAINER, &kids)
 }
 
-struct MasterParts {
-    color_scheme: Vec<u8>,
-    background: Vec<u8>,
+/// Default 8-slot `ColorSchemeAtom` (`0x07F0`, `recInstance = 1`, `[MS-PPT] §2.4.17`).
+fn default_color_scheme() -> Result<Vec<u8>, EasyOfficeError> {
+    const COLORS: [u32; 8] = [
+        0x00FF_FFFF, // background
+        0x0000_0000, // text and lines
+        0x0080_8080, // shadows
+        0x0000_0000, // title text
+        0x00E3_E0BB, // fills
+        0x0099_3333, // accent
+        0x0099_9900, // accent and hyperlink
+        0x0000_CC99, // accent and followed hyperlink
+    ];
+    let mut body = Vec::with_capacity(32);
+    for c in COLORS {
+        body.extend_from_slice(&c.to_le_bytes());
+    }
+    rec_bytes(0, 1, RT_COLOR_SCHEME, &body)
 }
 
-fn master_parts(master_body: &[u8]) -> Result<MasterParts, EasyOfficeError> {
-    let kids = split_records(master_body)?;
-    let color_scheme = kids
-        .iter()
-        .find(|r| r.rec_type == RT_COLOR_SCHEME && (r.ver_inst >> 4) == 1)
-        .ok_or_else(|| corrupt("색 구성표 누락"))?
-        .raw
-        .to_vec();
-    let drawing = split_records(find(&kids, RT_PP_DRAWING)?.body)?;
-    let dg = split_records(find(&drawing, ESCHER_DG_CONTAINER)?.body)?;
-    let background = dg
-        .iter()
-        .rev()
-        .find(|r| r.rec_type == ESCHER_SP_CONTAINER)
-        .ok_or_else(|| corrupt("배경 도형 누락"))?
-        .raw
-        .to_vec();
-    if background.len() < 20 {
-        return Err(corrupt("배경 도형 절단"));
+/// Escher background rectangle `SpContainer` (`[MS-ODRAW] §2.2.14` & `§2.3.13`).
+fn background_sp_container(spid: u32) -> Result<Vec<u8>, EasyOfficeError> {
+    let mut sp = Vec::with_capacity(8);
+    sp.extend_from_slice(&spid.to_le_bytes());
+    sp.extend_from_slice(&SP_FLAGS_BACKGROUND.to_le_bytes());
+    let mut kids = rec_bytes(2, MSOSPT_RECTANGLE, ESCHER_SP, &sp)?;
+    // Properties sorted strictly by pid per OfficeArtFOPT (`[MS-ODRAW] §2.2.9`).
+    let opt_props: [(u16, u32); 6] = [
+        (0x0181, 0x0800_0000), // fillColor: scheme index 0 (background)
+        (0x0183, 0x0800_0005), // fillBackColor: scheme index 5
+        (0x01BF, 0x0012_0012), // fillBoolProperties: fFilled | fillUseRect + fUse masks
+        (0x01FF, 0x0008_0000), // lineBoolProperties: fUsefLine=1, fLine=0
+        (0x0304, 0x0000_0009), // bWMode = msobwWhite
+        (0x033F, 0x0001_0001), // shapeBooleanProperties: fBackground | fUsefBackground
+    ];
+    let mut opt = Vec::with_capacity(opt_props.len() * 6);
+    for (id, val) in opt_props {
+        opt.extend_from_slice(&id.to_le_bytes());
+        opt.extend_from_slice(&val.to_le_bytes());
     }
-    Ok(MasterParts {
-        color_scheme,
-        background,
-    })
+    kids.extend(rec_bytes(3, opt_props.len() as u16, ESCHER_OPT, &opt)?);
+    rec_bytes(0xF, 0, ESCHER_SP_CONTAINER, &kids)
+}
+
+/// Builds `MainMasterContainer` (`0x03F8`, `[MS-PPT] §2.5.1`).
+fn main_master_container(color_scheme: &[u8]) -> Result<Vec<u8>, EasyOfficeError> {
+    let mut slide_atom = Vec::with_capacity(24);
+    slide_atom.extend_from_slice(&1u32.to_le_bytes()); // geom: title/body
+    slide_atom.extend_from_slice(&[1, 2, 7, 9, 8, 0, 0, 0]); // rgPlaceholderTypes
+    slide_atom.extend_from_slice(&0u32.to_le_bytes()); // masterIdRef
+    slide_atom.extend_from_slice(&0u32.to_le_bytes()); // notesIdRef
+    slide_atom.extend_from_slice(&0u16.to_le_bytes()); // slideFlags
+    slide_atom.extend_from_slice(&0u16.to_le_bytes());
+
+    let mut dg_atom = Vec::with_capacity(8);
+    dg_atom.extend_from_slice(&1u32.to_le_bytes()); // cSp (non-group background shape)
+    dg_atom.extend_from_slice(&1025u32.to_le_bytes()); // spidCur
+    let mut dg_body = rec_bytes(0, 1, ESCHER_DG, &dg_atom)?;
+
+    let mut group = rec_bytes(1, 0, ESCHER_SPGR, &[0u8; 16])?;
+    let mut gsp = Vec::with_capacity(8);
+    gsp.extend_from_slice(&1024u32.to_le_bytes());
+    gsp.extend_from_slice(&SP_FLAGS_GROUP.to_le_bytes());
+    group.extend(rec_bytes(2, 0, ESCHER_SP, &gsp)?);
+    let spgr_kids = rec_bytes(0xF, 0, ESCHER_SP_CONTAINER, &group)?;
+    dg_body.extend(rec_bytes(0xF, 0, ESCHER_SPGR_CONTAINER, &spgr_kids)?);
+    dg_body.extend(background_sp_container(1025)?);
+    let dg = rec_bytes(0xF, 0, ESCHER_DG_CONTAINER, &dg_body)?;
+
+    let mut body = rec_bytes(2, 0, LegacyOle2Codec::RT_SLIDE_ATOM, &slide_atom)?;
+    body.extend_from_slice(color_scheme);
+    body.extend(rec_bytes(0xF, 0, RT_PP_DRAWING, &dg)?);
+    rec_bytes(0xF, 0, RT_MAIN_MASTER, &body)
 }
 
 struct SlideShapes {
@@ -267,12 +277,12 @@ struct SlideShapes {
 fn slide_container(
     index: usize,
     slide: &LegacyPptSlide,
-    parts: &MasterParts,
+    color_scheme: &[u8],
 ) -> Result<(Vec<u8>, SlideShapes), EasyOfficeError> {
-    let drawing_id = u32::try_from(index)
-        .ok()
-        .and_then(|i| i.checked_add(2))
-        .filter(|d| *d < 4096)
+    let drawing_id = index
+        .checked_add(2)
+        .filter(|d| *d < MAX_DRAWING_ID)
+        .and_then(|d| u32::try_from(d).ok())
         .ok_or_else(|| {
             EasyOfficeError::ResourceBudgetExceeded(
                 "PPT 슬라이드 개수가 형식 상한을 초과했습니다.".to_string(),
@@ -287,7 +297,7 @@ fn slide_container(
         .join("\r");
     let has_body = !slide.bullets.is_empty();
 
-    let mut slide_atom = Vec::new();
+    let mut slide_atom = Vec::with_capacity(24);
     slide_atom.extend_from_slice(&(if has_body { 1u32 } else { 7u32 }).to_le_bytes());
     let mut placeholders = [0u8; 8];
     placeholders[0] = 0x0D;
@@ -302,7 +312,7 @@ fn slide_container(
 
     let mut group = Vec::new();
     group.extend(rec_bytes(1, 0, ESCHER_SPGR, &[0u8; 16])?);
-    let mut group_sp = Vec::new();
+    let mut group_sp = Vec::with_capacity(8);
     group_sp.extend_from_slice(&base.to_le_bytes());
     group_sp.extend_from_slice(&SP_FLAGS_GROUP.to_le_bytes());
     group.extend(rec_bytes(2, 0, ESCHER_SP, &group_sp)?);
@@ -328,75 +338,75 @@ fn slide_container(
         spids_used += 1;
     }
 
-    let mut dg_body = Vec::new();
-    let mut dg_atom = Vec::new();
+    let mut dg_atom = Vec::with_capacity(8);
     dg_atom.extend_from_slice(&(spids_used - 1).to_le_bytes());
     dg_atom.extend_from_slice(&(base + spids_used - 1).to_le_bytes());
-    dg_body.extend(rec_bytes(
+    let mut dg_body = rec_bytes(
         0,
         u16::try_from(drawing_id).unwrap_or(0),
         ESCHER_DG,
         &dg_atom,
-    )?);
+    )?;
     dg_body.extend(rec_bytes(0xF, 0, ESCHER_SPGR_CONTAINER, &spgr_kids)?);
-    let mut bg = parts.background.clone();
-    bg[16..20].copy_from_slice(&(base + 1).to_le_bytes());
-    dg_body.extend(bg);
+    dg_body.extend(background_sp_container(base + 1)?);
 
     let dg_container = rec_bytes(0xF, 0, ESCHER_DG_CONTAINER, &dg_body)?;
     let mut body = rec_bytes(2, 0, LegacyOle2Codec::RT_SLIDE_ATOM, &slide_atom)?;
     body.extend(rec_bytes(0xF, 0, RT_PP_DRAWING, &dg_container)?);
-    body.extend_from_slice(&parts.color_scheme);
+    body.extend_from_slice(color_scheme);
     Ok((
         rec_bytes(0xF, 0, LegacyOle2Codec::RT_SLIDE, &body)?,
         SlideShapes { spids_used },
     ))
 }
 
-/// Drawing group with one cluster per drawing (master = drawing 1, slide `i` = drawing `i + 2`).
-fn drawing_group(template: &Rec<'_>, shapes: &[SlideShapes]) -> Result<Vec<u8>, EasyOfficeError> {
-    if shapes.is_empty() {
-        return Ok(template.raw.to_vec());
-    }
-    let outer = split_records(template.body)?;
-    let dgg = find(&outer, ESCHER_DGG_CONTAINER)?;
-    let kids = split_records(dgg.body)?;
-    let old = find(&kids, ESCHER_FDGG)?;
-    if old.body.len() < 16 {
-        return Err(corrupt("드로잉 그룹 절단"));
-    }
-    let master_csp = read_u32_le(old.body, 8)?;
-    let master_used = read_u32_le(old.body, 20)?;
-    let mut clusters: Vec<(u32, u32)> = vec![(1, master_used)];
-    let mut csp = master_csp;
+/// Builds `DrawingGroupContainer` (`[MS-PPT] §2.4.18` & `[MS-ODRAW] §2.2.48`).
+fn drawing_group(shapes: &[SlideShapes]) -> Result<Vec<u8>, EasyOfficeError> {
+    const MASTER_SPIDS_USED: u32 = 2;
+    let mut clusters: Vec<(u32, u32)> = vec![(1, MASTER_SPIDS_USED)];
+    let mut csp: u32 = 1; // background shape on master
     for (i, s) in shapes.iter().enumerate() {
         clusters.push((to_u32(i + 2)?, s.spids_used));
         csp = csp.saturating_add(s.spids_used - 1);
     }
     let last = clusters.len() as u32;
     let last_used = clusters[clusters.len() - 1].1;
-    let mut fdgg = Vec::new();
-    fdgg.extend_from_slice(&(last * 1024 + last_used).to_le_bytes());
-    fdgg.extend_from_slice(&(last + 1).to_le_bytes());
-    fdgg.extend_from_slice(&csp.to_le_bytes());
-    fdgg.extend_from_slice(&last.to_le_bytes());
+    let mut fdgg = Vec::with_capacity(16 + clusters.len() * 8);
+    fdgg.extend_from_slice(&(last * 1024 + last_used).to_le_bytes()); // spidMax
+    fdgg.extend_from_slice(&(last + 1).to_le_bytes()); // cidcl
+    fdgg.extend_from_slice(&csp.to_le_bytes()); // cspSaved
+    fdgg.extend_from_slice(&last.to_le_bytes()); // cdgSaved
     for (dg, used) in &clusters {
         fdgg.extend_from_slice(&dg.to_le_bytes());
         fdgg.extend_from_slice(&used.to_le_bytes());
     }
     let mut dgg_body = rec_bytes(0, 0, ESCHER_FDGG, &fdgg)?;
-    for k in kids.iter().filter(|r| r.rec_type != ESCHER_FDGG) {
-        dgg_body.extend_from_slice(k.raw);
+    const SPLIT_MENU_COLORS: [u32; 4] = [0x0800_0004, 0x0800_0001, 0x0800_0002, 0x1000_00F7];
+    let mut split_bytes = Vec::with_capacity(16);
+    for c in SPLIT_MENU_COLORS {
+        split_bytes.extend_from_slice(&c.to_le_bytes());
     }
+    dgg_body.extend(rec_bytes(0, 4, ESCHER_SPLIT_MENU_COLORS, &split_bytes)?);
     let dgg_rec = rec_bytes(0xF, 0, ESCHER_DGG_CONTAINER, &dgg_body)?;
     rec_bytes(0xF, 0, RT_DRAWING_GROUP, &dgg_rec)
 }
 
+fn master_slide_list() -> Result<Vec<u8>, EasyOfficeError> {
+    let mut atom = Vec::with_capacity(20);
+    atom.extend_from_slice(&MASTER_PERSIST_ID.to_le_bytes());
+    atom.extend_from_slice(&0u32.to_le_bytes());
+    atom.extend_from_slice(&0u32.to_le_bytes());
+    atom.extend_from_slice(&MASTER_SLIDE_ID.to_le_bytes());
+    atom.extend_from_slice(&0u32.to_le_bytes());
+    let rec = rec_bytes(0, 0, LegacyOle2Codec::RT_SLIDE_PERSIST_ATOM, &atom)?;
+    rec_bytes(0xF, 1, LegacyOle2Codec::RT_SLIDE_LIST_WITH_TEXT, &rec)
+}
+
 fn slide_list(count: usize) -> Result<Vec<u8>, EasyOfficeError> {
-    let mut body = Vec::new();
+    let mut body = Vec::with_capacity(count * 28);
     for i in 0..count {
         let i = to_u32(i)?;
-        let mut atom = Vec::new();
+        let mut atom = Vec::with_capacity(20);
         atom.extend_from_slice(&(FIRST_SLIDE_PERSIST_ID + i).to_le_bytes());
         atom.extend_from_slice(&0u32.to_le_bytes());
         atom.extend_from_slice(&0u32.to_le_bytes());
@@ -413,22 +423,44 @@ fn slide_list(count: usize) -> Result<Vec<u8>, EasyOfficeError> {
     rec_bytes(0xF, 0, LegacyOle2Codec::RT_SLIDE_LIST_WITH_TEXT, &body)
 }
 
-fn document_container(
-    doc: &Rec<'_>,
-    slides: usize,
-    shapes: &[SlideShapes],
-) -> Result<Vec<u8>, EasyOfficeError> {
-    let mut body = Vec::new();
-    for child in split_records(doc.body)? {
-        if child.rec_type == RT_END_DOCUMENT && slides > 0 {
-            body.extend(slide_list(slides)?);
-        }
-        if child.rec_type == RT_DRAWING_GROUP {
-            body.extend(drawing_group(&child, shapes)?);
-        } else {
-            body.extend_from_slice(child.raw);
-        }
+/// Builds `Environment` (`0x03F2`, `[MS-PPT] §2.4.12`) containing fallback `Arial` `FontEntityAtom`.
+fn environment_container() -> Result<Vec<u8>, EasyOfficeError> {
+    let mut font = [0u8; 68];
+    let face = utf16le("Arial");
+    font[..face.len()].copy_from_slice(&face);
+    font[64] = 0; // lfCharSet = ANSI_CHARSET
+    font[67] = 0x22; // lfPitchAndFamily: FF_SWISS (0x20) | VARIABLE_PITCH (0x02)
+    let fcoll = rec_bytes(
+        0xF,
+        0,
+        RT_FONT_COLLECTION,
+        &rec_bytes(0, 0, RT_FONT_ENTITY_ATOM, &font)?,
+    )?;
+    rec_bytes(0xF, 0, RT_ENVIRONMENT, &fcoll)
+}
+
+fn document_container(slides: usize, shapes: &[SlideShapes]) -> Result<Vec<u8>, EasyOfficeError> {
+    let mut doc_atom = Vec::with_capacity(40);
+    doc_atom.extend_from_slice(&5760i32.to_le_bytes()); // slideSize.cx (10 in * 576 master units)
+    doc_atom.extend_from_slice(&4320i32.to_le_bytes()); // slideSize.cy (7.5 in)
+    doc_atom.extend_from_slice(&4320i32.to_le_bytes()); // notesSize.cx
+    doc_atom.extend_from_slice(&5760i32.to_le_bytes()); // notesSize.cy
+    doc_atom.extend_from_slice(&5i32.to_le_bytes()); // serverZoom.numer
+    doc_atom.extend_from_slice(&10i32.to_le_bytes()); // serverZoom.denom
+    doc_atom.extend_from_slice(&0u32.to_le_bytes()); // notesMasterPersistIdRef
+    doc_atom.extend_from_slice(&0u32.to_le_bytes()); // handoutMasterPersistIdRef
+    doc_atom.extend_from_slice(&1u16.to_le_bytes()); // firstSlideNumber
+    doc_atom.extend_from_slice(&0u16.to_le_bytes()); // slideSizeType (on-screen 4:3)
+    doc_atom.extend_from_slice(&[0, 0, 0, 1]); // fSaveWithFonts, fOmitTitlePlace, fRightToLeft, fShowComments
+
+    let mut body = rec_bytes(1, 0, RT_DOCUMENT_ATOM, &doc_atom)?;
+    body.extend(environment_container()?);
+    body.extend(drawing_group(shapes)?);
+    body.extend(master_slide_list()?);
+    if slides > 0 {
+        body.extend(slide_list(slides)?);
     }
+    body.extend(rec_bytes(0, 0, RT_END_DOCUMENT, &[])?);
     rec_bytes(0xF, 0, LegacyOle2Codec::RT_DOCUMENT, &body)
 }
 
@@ -436,22 +468,22 @@ fn document_container(
 pub(crate) fn build_ppt_streams(
     payload: &LegacyPptPayload,
 ) -> Result<(Vec<u8>, Vec<u8>), EasyOfficeError> {
-    let top = split_records(PPT_TEMPLATE)?;
-    let doc = find(&top, LegacyOle2Codec::RT_DOCUMENT)?;
-    let master = find(&top, RT_MAIN_MASTER)?;
-    let parts = master_parts(master.body)?;
+    let color_scheme = default_color_scheme()?;
+    let master = main_master_container(&color_scheme)?;
 
-    let mut slide_bytes = Vec::new();
-    let mut shapes = Vec::new();
+    let mut slide_bytes = Vec::with_capacity(payload.slides.len());
+    let mut shapes = Vec::with_capacity(payload.slides.len());
     for (i, slide) in payload.slides.iter().enumerate() {
-        let (bytes, s) = slide_container(i, slide, &parts)?;
+        let (bytes, s) = slide_container(i, slide, &color_scheme)?;
         slide_bytes.push(bytes);
         shapes.push(s);
     }
 
-    let mut stream = document_container(doc, payload.slides.len(), &shapes)?;
-    let mut offsets: Vec<u32> = vec![0, to_u32(stream.len())?];
-    stream.extend_from_slice(master.raw);
+    let mut stream = document_container(payload.slides.len(), &shapes)?;
+    let mut offsets: Vec<u32> = Vec::with_capacity(2 + slide_bytes.len());
+    offsets.push(0);
+    offsets.push(to_u32(stream.len())?);
+    stream.extend_from_slice(&master);
     for bytes in &slide_bytes {
         offsets.push(to_u32(stream.len())?);
         stream.extend_from_slice(bytes);
@@ -483,26 +515,27 @@ pub(crate) fn build_ppt_streams(
     } else {
         SLIDE_ID_BASE + slide_count - 1
     };
-    let mut ue = Vec::new();
+    let mut ue = Vec::with_capacity(28);
     ue.extend_from_slice(&last_slide_id.to_le_bytes());
     ue.extend_from_slice(&0x106Du16.to_le_bytes());
     ue.extend_from_slice(&[0, 3]); // minor 0, major 3
-    ue.extend_from_slice(&0u32.to_le_bytes()); // offsetLastEdit: none, the stream is self-contained
+    ue.extend_from_slice(&0u32.to_le_bytes()); // offsetLastEdit
     ue.extend_from_slice(&persist_dir_offset.to_le_bytes());
     ue.extend_from_slice(&1u32.to_le_bytes()); // docPersistIdRef
-    ue.extend_from_slice(&(FIRST_SLIDE_PERSIST_ID - 1 + slide_count).to_le_bytes()); // persist id seed
+    ue.extend_from_slice(&(FIRST_SLIDE_PERSIST_ID - 1 + slide_count).to_le_bytes()); // maxPersistId
     ue.extend_from_slice(&1u16.to_le_bytes()); // lastViewType: normal
     ue.extend_from_slice(&0u16.to_le_bytes());
     put(&mut stream, 0, 0, RT_USER_EDIT, &ue)?;
 
+    let _ = read_u32_le(&stream, user_edit_offset as usize)?;
     Ok((stream, current_user(user_edit_offset)?))
 }
 
 fn current_user(offset_to_current_edit: u32) -> Result<Vec<u8>, EasyOfficeError> {
     const USER: &str = "EasyOffice";
-    let mut body = Vec::new();
+    let mut body = Vec::with_capacity(24 + USER.len());
     body.extend_from_slice(&0x14u32.to_le_bytes());
-    body.extend_from_slice(&0xE391_C05Fu32.to_le_bytes()); // header token: not encrypted
+    body.extend_from_slice(&0xE391_C05Fu32.to_le_bytes()); // headerToken (not encrypted)
     body.extend_from_slice(&offset_to_current_edit.to_le_bytes());
     body.extend_from_slice(&(USER.len() as u16).to_le_bytes());
     body.extend_from_slice(&0x03F4u16.to_le_bytes()); // docFileVersion
@@ -576,5 +609,55 @@ pub fn ppt_legacy_slides_loss(slides: &[crate::DecodedSlide]) -> PptSaveLoss {
             .filter(|(_, _, n)| !n.trim().is_empty())
             .count(),
         ..PptSaveLoss::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn environment_font_and_background_shape_match_specs() {
+        let env = environment_container().unwrap();
+        // Environment (8) -> FontCollection (8) -> FontEntityAtom (8) -> 68-byte body at 24.
+        assert_eq!(u16::from_le_bytes([env[10], env[11]]), RT_FONT_COLLECTION);
+        assert_eq!(u16::from_le_bytes([env[18], env[19]]), RT_FONT_ENTITY_ATOM);
+        assert_eq!(env[24 + 64], 0); // ANSI_CHARSET
+        assert_eq!(env[24 + 67], 0x22); // FF_SWISS | VARIABLE_PITCH
+
+        let bg = background_sp_container(1025).unwrap();
+        // OPT starts after SpContainer hdr (8) + FSP hdr (8) + FSP body (8) = 24; OPT header is 8 -> props at 32.
+        let mut found_fill = false;
+        let mut found_bg_flag = false;
+        for chunk in bg[32..].chunks_exact(6) {
+            let pid = u16::from_le_bytes([chunk[0], chunk[1]]);
+            let val = u32::from_le_bytes([chunk[2], chunk[3], chunk[4], chunk[5]]);
+            if pid == 0x01BF {
+                assert_eq!(val, 0x0012_0012);
+                found_fill = true;
+            } else if pid == 0x033F {
+                assert_eq!(val, 0x0001_0001);
+                found_bg_flag = true;
+            }
+        }
+        assert!(found_fill && found_bg_flag);
+    }
+
+    #[test]
+    fn oversize_slide_count_fails_closed() {
+        let payload = LegacyPptPayload {
+            title: "overflow".to_string(),
+            slides: (0..MAX_DRAWING_ID)
+                .map(|_| LegacyPptSlide {
+                    title: String::new(),
+                    bullets: Vec::new(),
+                    notes: String::new(),
+                    theme: String::new(),
+                    transition: String::new(),
+                })
+                .collect(),
+        };
+        let err = build_ppt_streams(&payload).unwrap_err();
+        assert!(matches!(err, EasyOfficeError::ResourceBudgetExceeded(_)));
     }
 }

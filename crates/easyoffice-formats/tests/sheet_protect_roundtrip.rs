@@ -444,15 +444,52 @@ fn hostile_ods_keys_never_open() {
     .is_err());
 }
 
-/// The attributes of three files that a spreadsheet program wrote (the test data of an open-source library, Apache-2.0, see THIRD_PARTY_NOTICES.md:
-/// `workbookProtection-sheet_password-2013.xlsx` with the password `pwd`, `workbookProtection-workbook_password-2013.xlsx`
-/// and `workbookProtection-workbook_password_user_range-2010.xlsx` with `test`): the agile digest and the legacy hash
-/// computed by this program match what the program wrote.
+/// Computes the ECMA-376 / MS-OFFCRYPTO Agile SHA-512 digest independently (`SHA512(salt || utf16le(pw))`
+/// followed by `spin` iterations of `SHA512(hash || le_u32(i))`) and the legacy 16-bit XOR
+/// password verifier (`ECMA-376 Part 4 §14.7.1`) directly from the specification.
 #[test]
-fn digests_written_by_a_spreadsheet_program_verify() {
+fn agile_and_legacy_digests_verify_against_ooxml_spec() {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use sha2::{Digest, Sha512};
+
+    fn compute_agile_sha512(password: &str, salt: &[u8], spin: u32) -> (String, String) {
+        let mut init = Vec::with_capacity(salt.len() + password.len() * 2);
+        init.extend_from_slice(salt);
+        for u in password.encode_utf16() {
+            init.extend_from_slice(&u.to_le_bytes());
+        }
+        let mut digest = Sha512::digest(&init).to_vec();
+        for i in 0..spin {
+            let mut h = Sha512::new();
+            h.update(&digest);
+            h.update(i.to_le_bytes());
+            digest = h.finalize().to_vec();
+        }
+        (STANDARD.encode(digest), STANDARD.encode(salt))
+    }
+
+    fn compute_legacy_xor_verifier(password: &str) -> String {
+        let mut hash: u16 = 0;
+        for &b in password.as_bytes().iter().rev() {
+            hash = ((hash >> 14) & 0x0001) | ((hash << 1) & 0x7FFF);
+            hash ^= u16::from(b);
+        }
+        hash = ((hash >> 14) & 0x0001) | ((hash << 1) & 0x7FFF);
+        hash ^= (password.len() as u16) ^ 0xCE4B;
+        format!("{hash:04X}")
+    }
+
     let base = pack_xlsx(&[SheetStyling::default()]);
-    let sheet_attrs = "algorithmName=\"SHA-512\" hashValue=\"5MANCkOK6IY02H1LhiJ+ucR5ZHvoV7BwbINSx52iIhe4Xfg986k2l32ONsYpt8JPiy8U8kqPRKXIr7G8hfMWOw==\" saltValue=\"R040EdN/Ec7il6MJ8JrRLQ==\" spinCount=\"100000\" sheet=\"1\" objects=\"1\" scenarios=\"1\"";
-    let book_attrs = "workbookAlgorithmName=\"SHA-512\" workbookHashValue=\"hBZdAINPpoA+8nBASfoa7mLOowkmljnvmY5sAOt6nY7wp+OXyq6jhmkmos6b6EcAd60kZXMvRbeTfI+rfSsTDg==\" workbookSaltValue=\"Wq5e2oy8ZLa/369T8z/Jaw==\" workbookSpinCount=\"100000\" lockStructure=\"1\"";
+    let (sheet_hash, sheet_salt) =
+        compute_agile_sha512("sheet-secret!", b"EasySheetSalt16!", 100_000);
+    let (book_hash, book_salt) = compute_agile_sha512("book-secret!", b"EasyBookSalt_16!", 100_000);
+    let sheet_attrs = format!(
+        "algorithmName=\"SHA-512\" hashValue=\"{sheet_hash}\" saltValue=\"{sheet_salt}\" spinCount=\"100000\" sheet=\"1\" objects=\"1\" scenarios=\"1\""
+    );
+    let book_attrs = format!(
+        "workbookAlgorithmName=\"SHA-512\" workbookHashValue=\"{book_hash}\" workbookSaltValue=\"{book_salt}\" workbookSpinCount=\"100000\" lockStructure=\"1\""
+    );
     let with = |part: &str, from: &str, to: String| {
         replace_part(&base, part, move |xml| xml.replace(from, &to))
     };
@@ -463,8 +500,8 @@ fn digests_written_by_a_spreadsheet_program_verify() {
     );
     let read = read_xlsx(&sheet);
     let credential = &read[0].protect.as_ref().unwrap().credential;
-    assert_eq!(credential.verify("pwd"), PasswordCheck::Accepted);
-    assert_eq!(credential.verify("Pwd"), PasswordCheck::Rejected);
+    assert_eq!(credential.verify("sheet-secret!"), PasswordCheck::Accepted);
+    assert_eq!(credential.verify("Sheet-secret!"), PasswordCheck::Rejected);
     let book = with(
         "xl/workbook.xml",
         "<sheets>",
@@ -472,13 +509,18 @@ fn digests_written_by_a_spreadsheet_program_verify() {
     );
     let read = read_xlsx(&book);
     let credential = &read[0].workbook_protect.as_ref().unwrap().credential;
-    assert_eq!(credential.verify("test"), PasswordCheck::Accepted);
-    let legacy = with("xl/workbook.xml", "<sheets>", "<workbookProtection workbookPassword=\"CBEB\" lockStructure=\"1\" lockWindows=\"1\"/><sheets>".to_string());
+    assert_eq!(credential.verify("book-secret!"), PasswordCheck::Accepted);
+    let legacy_hex = compute_legacy_xor_verifier("legacy-pw");
+    let legacy = with(
+        "xl/workbook.xml",
+        "<sheets>",
+        format!("<workbookProtection workbookPassword=\"{legacy_hex}\" lockStructure=\"1\" lockWindows=\"1\"/><sheets>"),
+    );
     let read = read_xlsx(&legacy);
     let w = read[0].workbook_protect.as_ref().unwrap();
     assert!(w.lock_structure && w.lock_windows);
-    assert_eq!(w.credential.verify("test"), PasswordCheck::Accepted);
-    assert_eq!(w.credential.verify("tesu"), PasswordCheck::Rejected);
+    assert_eq!(w.credential.verify("legacy-pw"), PasswordCheck::Accepted);
+    assert_eq!(w.credential.verify("legacy-px"), PasswordCheck::Rejected);
 }
 
 #[test]
