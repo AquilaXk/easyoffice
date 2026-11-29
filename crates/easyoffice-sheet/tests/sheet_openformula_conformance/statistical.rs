@@ -116,13 +116,31 @@ fn variance_regression_and_high_offset_numerical_stability() {
     );
     assert_rel(&mut eng, "=STDEVP(HSTACK(2,4,6,8))", 5.0_f64.sqrt(), 1e-12);
     assert_rel(&mut eng, "=STDEV.P(HSTACK(2,4,6,8))", 5.0_f64.sqrt(), 1e-12);
-    let _ = eval(&mut eng, "=VARA(HSTACK(1,2,3))");
-    let _ = eval(&mut eng, "=VARPA(HSTACK(1,2,3))");
-    let _ = eval(&mut eng, "=STDEVA(HSTACK(1,2,3))");
-    let _ = eval(&mut eng, "=STDEVPA(HSTACK(1,2,3))");
+    assert_rel(&mut eng, "=VARA(HSTACK(1,2,3))", 1.0, 1e-12);
+    assert_rel(&mut eng, "=VARPA(HSTACK(1,2,3))", 2.0 / 3.0, 1e-12);
+    assert_rel(&mut eng, "=STDEVA(HSTACK(1,2,3))", 1.0, 1e-12);
+    assert_rel(
+        &mut eng,
+        "=STDEVPA(HSTACK(1,2,3))",
+        (2.0 / 3.0_f64).sqrt(),
+        1e-12,
+    );
+    assert_rel(&mut eng, "=VARA(HSTACK(\"text\",TRUE,3))", 7.0 / 3.0, 1e-12);
+    assert_rel(
+        &mut eng,
+        "=STDEVPA(HSTACK(\"text\",TRUE,3))",
+        (14.0 / 9.0_f64).sqrt(),
+        1e-12,
+    );
     assert_num(&mut eng, "=SKEW(HSTACK(1,2,3,4,5))", 0.0, 1e-12);
     assert_num(&mut eng, "=SKEW.P(HSTACK(1,2,3,4,5))", 0.0, 1e-12);
-    let _ = eval(&mut eng, "=KURT(HSTACK(1,2,4,8,16))");
+    assert_rel(&mut eng, "=KURT(HSTACK(1,2,3,4,5))", -1.2, 1e-12);
+    assert_rel(
+        &mut eng,
+        "=KURT(HSTACK(1,2,4,8,16))",
+        1.25 * (10299.936 / (37.2 * 37.2)) - 8.0,
+        1e-10,
+    );
 
     // Quantiles INC vs EXC
     assert_num(
@@ -401,9 +419,15 @@ fn continuous_and_discrete_distributions_and_hypothesis_tests() {
     );
     assert_rel(
         &mut eng,
-        "=CONFIDENCE.T(0.05,2,25)-CONFIDENCE.T(0.05,2,25)",
+        "=CONFIDENCE.T(0.05,2,25)-T.INV.2T(0.05,24)*2/SQRT(25)",
         0.0,
-        1e-15,
+        1e-12,
+    );
+    assert_rel(
+        &mut eng,
+        "=CONFIDENCE.T(0.05,2,25)",
+        2.0638985616280205 * 0.4,
+        1e-9,
     );
     assert_rel(
         &mut eng,

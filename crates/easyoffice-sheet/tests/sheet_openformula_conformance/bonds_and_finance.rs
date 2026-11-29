@@ -79,7 +79,13 @@ fn cashflows_and_depreciation_identities() {
         eng.set_cell(&format!("A{r}"), v).unwrap();
     }
     assert_rel(&mut eng, "=NPV(IRR(A1:A4),A2:A4)+A1", 0.0, 1e-9);
-    let _ = eval(&mut eng, "=MIRR(A1:A4,0.08,0.1)");
+    // MIRR: FV_pos(0.1) = 300*1.21 + 450*1.1 + 500 = 1358; |PV_neg| = 1000 -> (1.358)^(1/3) - 1
+    assert_rel(
+        &mut eng,
+        "=MIRR(A1:A4,0.08,0.1)",
+        (1358.0_f64 / 1000.0).powf(1.0 / 3.0) - 1.0,
+        1e-12,
+    );
 
     // XIRR / XNPV consistency
     for (r, d) in [
@@ -103,8 +109,8 @@ fn cashflows_and_depreciation_identities() {
         1e-12,
     );
     assert_rel(&mut eng, "=VDB(10000,1000,5,0,5)", 9000.0, 1e-9);
-    let _ = eval(&mut eng, "=DB(10000,1000,5,1)");
-    let _ = eval(&mut eng, "=DDB(10000,1000,5,1)");
+    assert_rel(&mut eng, "=DB(10000,1000,5,1)", 3690.0, 1e-9);
+    assert_rel(&mut eng, "=DDB(10000,1000,5,1)", 4000.0, 1e-12);
     assert_rel(
         &mut eng,
         "=AMORLINC(2400,DATE(2024,1,1),DATE(2024,12,31),300,1,0.15,1)",
@@ -205,9 +211,12 @@ fn securities_coupons_and_price_yield_roundtrips() {
         0.06,
         1e-8,
     );
-    let _ = eval(
+    // US 30/360: 2024-01-01 to 2024-04-01 = 90 days -> 1000 * 0.06 * 90 / 360 = 15
+    assert_rel(
         &mut eng,
         "=ACCRINT(DATE(2024,1,1),DATE(2024,7,1),DATE(2024,4,1),0.06,1000,2,0)",
+        15.0,
+        1e-12,
     );
     assert_rel(
         &mut eng,
@@ -223,7 +232,13 @@ fn securities_coupons_and_price_yield_roundtrips() {
         (0.05 * 90.0 / 360.0) / (1.0 - 0.05 * 90.0 / 360.0) * (360.0 / 90.0),
         1e-8,
     );
-    let _ = eval(&mut eng, "=TBILLEQ(DATE(2024,1,2),DATE(2024,4,1),0.05)");
+    // DSM = 90 <= 182 -> (365 * 0.05) / (360 - 0.05 * 90)
+    assert_rel(
+        &mut eng,
+        "=TBILLEQ(DATE(2024,1,2),DATE(2024,4,1),0.05)",
+        (365.0 * 0.05) / (360.0 - 0.05 * 90.0),
+        1e-12,
+    );
     // Odd period bonds: PRICE & YIELD roundtrips (maturity aligned on semi-annual first_coupon cycle)
     assert_rel(
         &mut eng,

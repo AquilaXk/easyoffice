@@ -116,7 +116,12 @@ fn aggregations_dot_products_and_lu_matrix_identities() {
         0.0,
     );
     assert_rel(&mut eng, "=PERCENTOF(A1:A2,A1:A3)", 0.5, 1e-12);
-    let _ = eval(&mut eng, "=RAND()");
+    match eval(&mut eng, "=RAND()") {
+        crate::EvaluatedCellValue::Number(v) => {
+            assert!((0.0..1.0).contains(&v), "RAND out of range: {v}")
+        }
+        other => panic!("expected RAND number, got {other:?}"),
+    }
     assert_num(&mut eng, "=RANDBETWEEN(5,5)", 5.0, 0.0);
 
     // Partial-pivoted Doolittle LU handles zero leading pivot [[0,1],[1,0]] and A * A^-1 == I_3

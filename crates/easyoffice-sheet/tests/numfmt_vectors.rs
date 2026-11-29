@@ -297,3 +297,133 @@ fn adversarial_malformed_format_codes_fail_closed() {
         EvaluatedCellValue::Text("50.00".to_string())
     );
 }
+
+#[test]
+fn ecma376_zero_padding_integer() {
+    assert_eq!(format_number_with_code(7.0, "0000").unwrap(), "0007");
+}
+#[test]
+fn ecma376_hash_suppresses_leading_zero() {
+    assert_eq!(format_number_with_code(0.45, "#.00").unwrap(), ".45");
+}
+#[test]
+fn ecma376_question_mark_pads_trailing_zero() {
+    assert_eq!(format_number_with_code(3.5, "0.??").unwrap(), "3.5 ");
+}
+#[test]
+fn ecma376_thousands_trailing_comma_scales_1000() {
+    assert_eq!(
+        format_number_with_code(2_500_000.0, "#,##0,").unwrap(),
+        "2,500"
+    );
+}
+#[test]
+fn ecma376_double_trailing_comma_scales_millions() {
+    assert_eq!(
+        format_number_with_code(7_500_000.0, "0.0,,\"M\"").unwrap(),
+        "7.5M"
+    );
+}
+#[test]
+fn ecma376_percent_single_and_double() {
+    assert_eq!(format_number_with_code(0.125, "0.0%").unwrap(), "12.5%");
+}
+#[test]
+fn ecma376_scientific_lowercase_e() {
+    assert_eq!(
+        format_number_with_code(1234.0, "0.00e+00").unwrap(),
+        "1.23E+03"
+    );
+}
+#[test]
+fn ecma376_scientific_negative_sign_omitted_positive() {
+    assert_eq!(format_number_with_code(4200.0, "0.0E-0").unwrap(), "4.2E3");
+}
+#[test]
+fn ecma376_fraction_quarter() {
+    assert_eq!(format_number_with_code(2.25, "# ?/?").unwrap(), "2 1/4");
+}
+#[test]
+fn ecma376_fraction_fixed_denom_16() {
+    assert_eq!(format_number_with_code(0.5, "?/16").unwrap(), "8/16");
+    assert_eq!(format_number_with_code(0.5, "??/16").unwrap(), " 8/16");
+}
+#[test]
+fn ecma376_fraction_zero_suppressed_with_hash() {
+    assert_eq!(format_number_with_code(5.0, "# ?/?").unwrap(), "5    ");
+}
+#[test]
+fn ecma376_negative_second_section_drops_minus() {
+    assert_eq!(
+        format_number_with_code(-12.3, "0.0;(0.0)").unwrap(),
+        "(12.3)"
+    );
+}
+#[test]
+fn ecma376_zero_third_section_literal() {
+    assert_eq!(format_number_with_code(0.0, "0;0;\"-\"").unwrap(), "-");
+}
+#[test]
+fn ecma376_text_fourth_section_substituted() {
+    assert_eq!(
+        format_cell_value("0;0;0;\"txt:\"@", "ab").unwrap().text,
+        "txt:ab"
+    );
+}
+#[test]
+fn ecma376_conditional_lte_threshold() {
+    assert_eq!(
+        format_number_with_code(50.0, "[<=50]\"Low\";\"High\"").unwrap(),
+        "Low"
+    );
+}
+#[test]
+fn ecma376_elapsed_hours_over_24() {
+    assert_eq!(format_number_with_code(1.5, "[h]:mm").unwrap(), "36:00");
+}
+#[test]
+fn ecma376_elapsed_minutes_over_60() {
+    assert_eq!(format_number_with_code(0.125, "[m]:ss").unwrap(), "180:00");
+}
+#[test]
+fn ecma376_elapsed_seconds() {
+    assert_eq!(format_number_with_code(0.01, "[ss]").unwrap(), "864");
+}
+#[test]
+fn ecma376_am_pm_noon_rollover() {
+    assert_eq!(
+        format_number_with_code(0.5, "h:mm AM/PM").unwrap(),
+        "12:00 PM"
+    );
+}
+#[test]
+fn ecma376_am_pm_midnight_rollover() {
+    assert_eq!(
+        format_number_with_code(0.0, "h:mm AM/PM").unwrap(),
+        "12:00 AM"
+    );
+}
+#[test]
+fn ecma376_date_mmmmm_single_letter_month() {
+    assert_eq!(format_number_with_code(45351.0, "mmmmm").unwrap(), "F");
+}
+#[test]
+fn ecma376_builtin_id_14_short_date() {
+    assert_eq!(
+        format_number_with_code(45351.0, builtin_code(14).unwrap()).unwrap(),
+        "2024-02-29"
+    );
+}
+#[test]
+fn ecma376_escaped_backslash_literal() {
+    assert_eq!(format_number_with_code(9.0, "0\\kg").unwrap(), "9kg");
+    assert_eq!(format_number_with_code(9.0, "0\\h").unwrap(), "9h");
+}
+#[test]
+fn ecma376_oversized_format_string_fails_closed() {
+    let huge = "0".repeat(20_000);
+    assert_eq!(
+        format_number_with_code(1.0, &huge),
+        Err(FormulaError::Value)
+    );
+}

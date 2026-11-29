@@ -3,13 +3,21 @@
 //! identities, and EC Council Regulation 2866/98.
 
 mod array_and_dynamic;
+mod array_cases;
 mod bonds_and_finance;
 mod date_and_time;
+mod date_cases;
+mod eng_cases;
 mod engineering;
+mod fin_cases;
+mod logic_lookup_cases;
 mod logical_and_lookup;
 mod math_and_matrix;
+mod math_cases;
+mod stat_cases;
 mod statistical;
 mod text_and_regex;
+mod text_cases;
 
 use easyoffice_sheet::{EvaluatedCellValue, FormulaError, SheetEngine};
 

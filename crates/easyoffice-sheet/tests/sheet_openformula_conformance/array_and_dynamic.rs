@@ -1,4 +1,4 @@
-use super::{assert_bool, assert_err, assert_num, assert_text, eval};
+use super::{assert_bool, assert_err, assert_num, assert_text};
 use easyoffice_sheet::{FormulaError, SheetEngine};
 
 #[test]
@@ -112,7 +112,11 @@ fn lambda_let_combinators_and_trimrange() {
     assert_num(&mut eng, "=ROWS(TRIMRANGE(A1:E6))", 2.0, 1e-12);
     assert_num(&mut eng, "=COLUMNS(TRIMRANGE(A1:E6))", 2.0, 1e-12);
     assert_num(&mut eng, "=ROWS(RANDARRAY(3,2,1,10,TRUE))", 3.0, 1e-12);
-    let _ = eval(&mut eng, "=RANDARRAY(2,2,0,1,FALSE)");
+    assert_bool(
+        &mut eng,
+        "=LET(r,RANDARRAY(2,2,0,1,FALSE),AND(ROWS(r)=2,COLUMNS(r)=2,MIN(r)>=0,MAX(r)<=1))",
+        true,
+    );
 }
 
 #[test]

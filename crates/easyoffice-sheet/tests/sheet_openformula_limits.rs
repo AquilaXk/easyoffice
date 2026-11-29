@@ -113,3 +113,160 @@ fn regex_and_text_split_work_and_spill_bounds_fail_closed() {
         EvaluatedCellValue::Error(FormulaError::Value)
     );
 }
+
+#[test]
+fn besselj_negative_order_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=BESSELJ(1.0,-1)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn besseli_negative_order_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=BESSELI(1.0,-2)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn besselk_nonpositive_x_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=BESSELK(0,0)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+    assert_eq!(
+        eng.evaluate_formula_str("=BESSELK(-0.1,0)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn bessely_nonpositive_x_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=BESSELY(0,0)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+    assert_eq!(
+        eng.evaluate_formula_str("=BESSELY(-1,2)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn bessel_excessive_order_exceeding_cap_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=BESSELJ(1.0,100001)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn hypergeom_over_max_population_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=HYPGEOM.DIST(1,5,5,10000000001,TRUE)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn binom_span_limit_fails_closed_or_uses_incomplete_beta() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=BINOM.DIST(5,10,1.5,TRUE)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+    assert_eq!(
+        eng.evaluate_formula_str("=BINOM.DIST(-1,10,0.5,TRUE)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn irr_divergent_all_positive_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=IRR({10,20,30})"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn rate_invalid_zero_periods_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=RATE(0,-100,1000)"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn deep_formula_nesting_exceeding_max_parse_depth_fails_closed() {
+    let eng = SheetEngine::new("L");
+    let deep = format!("={}1{}", "(".repeat(260), ")".repeat(260));
+    assert_eq!(
+        eng.evaluate_formula_str(&deep),
+        EvaluatedCellValue::Error(FormulaError::Value)
+    );
+}
+
+#[test]
+fn sequence_exceeding_cell_budget_fails_with_spill() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=ROWS(SEQUENCE(500000,10))"),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+}
+
+#[test]
+fn makearray_exceeding_cell_budget_fails_with_spill() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=ROWS(MAKEARRAY(2000,2000,LAMBDA(r,c,1)))"),
+        EvaluatedCellValue::Error(FormulaError::Spill)
+    );
+}
+
+#[test]
+fn lambda_mutual_self_recursion_caps_with_num() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=LET(f,LAMBDA(self,n,IF(n<=0,0,self(self,n-1))),f(f,200))"),
+        EvaluatedCellValue::Error(FormulaError::Num)
+    );
+}
+
+#[test]
+fn cell_text_overflow_in_rept_fails_with_value() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=REPT(\"a\",40000)"),
+        EvaluatedCellValue::Error(FormulaError::Value)
+    );
+}
+
+#[test]
+fn arraytotext_overflow_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=ARRAYTOTEXT(EXPAND(\"abcdef\",1000,10,\"abcdef\"))"),
+        EvaluatedCellValue::Error(FormulaError::Value)
+    );
+}
+
+#[test]
+fn bahttext_at_1e15_and_above_fails_closed() {
+    let eng = SheetEngine::new("L");
+    assert_eq!(
+        eng.evaluate_formula_str("=BAHTTEXT(1000000000000000)"),
+        EvaluatedCellValue::Error(FormulaError::Value)
+    );
+}
