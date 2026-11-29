@@ -31,7 +31,7 @@ test("the pointer is the collaborator arrow with the one label", async () => {
   assert.equal(layer.getAttribute("aria-hidden"), "true");
   const polygons = layer.querySelectorAll("polygon");
   assert.equal(polygons.length, 2, "a white outline and the body");
-  for (const polygon of polygons) assert.equal(polygon.getAttribute("points"), "0,0 0,14 4,9 11,8");
+  for (const polygon of polygons) assert.equal(polygon.getAttribute("points"), "0,0 0,16 4,12 7,17 9,16 6,11 12,9");
   assert.equal(layer.querySelector(".eo-copilot-label").textContent, "코파일럿");
   assert.equal(layer.textContent.trim(), "코파일럿", "no other wording");
 });
@@ -67,13 +67,13 @@ test("a pointer outside the view sticks to the edge, dims and drops its label", 
   cursor.show();
   cursor.place(5000, -40);
   const pointer = document.querySelector(".eo-copilot-pointer");
-  assert.equal(pointer.style.transform, "translate(989px, 0px)", "clamped to width - 11 and 0");
+  assert.equal(pointer.style.transform, "translate(986px, 0px)", "clamped to width - 14 and 0");
   assert.ok(pointer.classList.contains("is-off"));
   assert.equal(document.querySelector(".eo-copilot-label").hidden, true);
   cursor.place(200, 200);
   assert.ok(!pointer.classList.contains("is-off"));
   assert.equal(document.querySelector(".eo-copilot-label").hidden, false);
-  assert.deepEqual(api.clampPointer(-1, 700, 1000, 700), { x: 0, y: 686, isOutOfBounds: true });
+  assert.deepEqual(api.clampPointer(-1, 700, 1000, 700), { x: 0, y: 682, isOutOfBounds: true });
   assert.equal(api.clampPointer(0, 0, 1000, 700).isOutOfBounds, false);
 });
 
@@ -99,20 +99,20 @@ test("the selection highlight draws one box per rectangle and the caret one bar"
   assert.equal(document.getElementById("eo-copilot-cursor-layer").hidden, true);
 });
 
-test("the animation controller runs one animation per key with the time between frames", () => {
+test("the tween runner interpolates until completion and replaces active tweens", () => {
   const clock = createFakeClock();
-  const controller = api.createAnimationController({ scheduler: clock, now: clock.now });
+  const runner = api.createTweenRunner({ scheduler: clock, now: clock.now });
   const deltas = [];
-  controller.start("a", ({ deltaTime, state }) => {
-    deltas.push(deltaTime);
-    return deltas.length < 4 ? { n: (state?.n ?? 0) + 1 } : null;
-  });
-  controller.start("a", () => assert.fail("the same key is not started twice"));
-  assert.equal(controller.running("a"), true);
+  let finished = false;
+  runner.start(48, (_progress, deltaMs) => {
+    deltas.push(deltaMs);
+    return true;
+  }, { onFinish: () => { finished = true; } });
+  assert.equal(runner.isRunning(), true);
   clock.drain();
-  assert.deepEqual(deltas.slice(0, 2), [0, 0], "the start call and the first frame carry no delta");
-  assert.ok(deltas.slice(2).every((d) => d === 16));
-  assert.equal(controller.running("a"), false);
+  assert.deepEqual(deltas, [0, 16, 16, 16]);
+  assert.equal(finished, true);
+  assert.equal(runner.isRunning(), false);
   assert.equal(clock.pending, 0);
 });
 

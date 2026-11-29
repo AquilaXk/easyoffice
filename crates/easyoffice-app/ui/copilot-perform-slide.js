@@ -1,12 +1,7 @@
-// 참조 구현: 같은 폴더의 `copilot-cursor.js`(excalidraw 협업자 포인터), `copilot-typing.js`(타자기 상태 기계), `copilot-timeline.js`(이진 최소 힙 타이머·시퀀스
-// 시각 읽기, 몸짓 `gesture`·`click`·`hold`가 쓴다)를 슬라이드에 엮는다.
-// `copilot-perform.js`가 문서·시트 연출과 함께 부르는 슬라이드 쪽 부품이다: 어느 연산이 어떤 연출 단계가 되는지(`collect`), 중간에 멈추면 연산을 어디서
-// 자르는지(`cut`), 단계마다 포인터가 하는 일(`createDrivers`)을 둔다. 포인터·타이핑·되돌리기 도구는 `copilot-perform.js`가 `session`으로 건넨다.
-//
-// 개체(글상자·도형·그림·표·차트)를 놓는 몸짓은 excalidraw(MIT, Copyright (c) 2020 Excalidraw, 커밋 2c3dcc06, `packages/excalidraw/components/App.tsx`)의
-// 도형 그리기 순서를 따른다: 누른 자리에 새 개체를 만들고(`createGenericElementOnPointerDown`, 8820-8887), 끄는 만큼 키우고(`dragNewElement` 호출, 11114·11183),
-// 손을 떼면 개체가 놓인다(`onPointerUpFromPointerDownHandler`, 9454부터). 코드는 옮기지 않았고 몸짓의 순서만 같다. THIRD_PARTY_NOTICES.md에 적었다.
-// 화면에 그리는 임시 개체는 슬라이드 캔버스가 쓰는 `buildElementDom`과 `positionElementDom`(`slide-canvas.js`)을 그대로 부른다.
+// EasyOffice 코파일럿 슬라이드 연출기 (`copilot-cursor.js`·`copilot-typing.js`·`copilot-timeline.js` 기반).
+// `copilot-perform.js`가 문서·시트 연출과 함께 호출하는 슬라이드 단계 플래너(`collect`)·중단 절단(`cut`)·드라이버(`createDrivers`)다.
+// 새 개체(글상자·도형·그림·표·차트) 배치는 EasyOffice 자체 슬라이드 캔버스(`buildElementDom`·`positionElementDom`, `slide-canvas.js`)를 사용해
+// 포인터 누르기(시작 위치) → 드래그 크기 확장 → 포인터 놓기(안착) 순으로 시각화한다 (PD-304).
 
 (function (host) {
   "use strict";

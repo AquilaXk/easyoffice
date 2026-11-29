@@ -1,8 +1,5 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` (MIT, Copyright (c) 2025-2026 Edward Kim),
-// Excalidraw (`excalidraw/excalidraw`, MIT, Copyright (c) 2020 Excalidraw, commit 091bc0e9d86fef5727c3f4d148a73e441b064ed1,
-// `packages/excalidraw/components/Island.scss`), xyflow (`xyflow/xyflow`, MIT, Copyright (c) 2019-2025 webkid GmbH,
-// commit 29ab9e001c2ba320c9d84b00c729c745132d9145, `packages/system/src/styles/{style,node-resizer}.css`);
-// see `THIRD_PARTY_NOTICES.md`.
+// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`)
+// EasyOffice 캔버스 보드 편집기 (도형·텍스트·그림·차트 노드, 8방향 크기 조절 핸들, 4방향 연결 포트).
 
 (function (host) {
   "use strict";
@@ -439,6 +436,19 @@
       });
     }
 
+    function attachCardHandles(card) {
+      for (const dir of RESIZE_DIRS) {
+        const handle = domEl(doc, "span", { className: "board-resize-handle", "aria-hidden": "true" });
+        handle.dataset.dir = dir;
+        card.appendChild(handle);
+      }
+      for (const [port, aria] of PORT_DIRS) {
+        const portBtn = domEl(doc, "button", { type: "button", className: "board-port", "aria-label": aria });
+        portBtn.dataset.port = port;
+        card.appendChild(portBtn);
+      }
+    }
+
     function renderNodes() {
       if (!nodeLayerEl) return;
       const cards = state.nodes.map((node) => {
@@ -448,16 +458,7 @@
         card.dataset.kind = node.kind;
         if (node.shapeType) card.dataset.shapeType = node.shapeType;
         positionNodeDom(card, node);
-        for (const dir of RESIZE_DIRS) {
-          const h = domEl(doc, "span", { className: "board-resize-handle", "aria-hidden": "true" });
-          h.dataset.dir = dir;
-          card.appendChild(h);
-        }
-        for (const [port, label] of PORT_DIRS) {
-          const p = domEl(doc, "button", { type: "button", className: "board-port", "aria-label": label });
-          p.dataset.port = port;
-          card.appendChild(p);
-        }
+        attachCardHandles(card);
         bindNodeEvents(card, node);
         return card;
       });

@@ -1,106 +1,99 @@
-// 참조 구현: excalidraw/excalidraw (MIT, Copyright (c) 2020 Excalidraw, 커밋 2c3dcc06, see THIRD_PARTY_NOTICES.md)
-// `packages/excalidraw/clients.ts:60-203`(`renderRemoteCursors`: 협업자 포인터의 화살표 꼴(0,0 → 0,14 → 4,9 → 11,8), 흰 테두리 6·본색 2 두 겹, 이름표 자리와 안쪽 여백,
-// 뷰포트 밖이면 가장자리로 붙이고 투명도 0.3에 이름표 생략, 마우스 누름 고리), `packages/common/src/utils.ts:253-255`(`easeOut`),
-// `packages/excalidraw/renderer/animation.ts:30-211`(`AnimationController`: 프레임마다 `deltaTime`을 넘기는 키별 애니메이션 루프)를 옮겼다.
-// 협업자 포인터 위치를 부드럽게 잇는 코드는 원본에 없어서(수신한 좌표로 바로 그린다) 같은 컨트롤러와 `easeOut`으로 이동을 보간했다.
-// 캐럿 막대와 반투명 선택 강조는 편집 DOM을 오염시키지 않는 뷰포트 오버레이 레이어 위젯으로 구현했다.
+// EasyOffice 코파일럿 오버레이 포인터·가상 캐럿·선택 영역 강조 및 cubic ease-out rAF 보간기 (PD-268).
 
 (function (host) {
   "use strict";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const LABEL = "코파일럿";
-  // 옮김[excalidraw-geometry] 시작
-  const POINTER_WIDTH = 11;
-  const POINTER_HEIGHT = 14;
-  // 화살표 꼴(x, y 순서의 꼭짓점). 흰 테두리와 본색이 같은 꼴을 겹쳐 그린다.
-  const ARROW_POINTS = "0,0 0,14 4,9 11,8";
-  const LABEL_PADDING_X = 5;
+  // EasyOffice 고유 포인터 기하: 원점 (0,0) 촉, 14x18 비대칭 꼬리 화살표, 반지름 14 누름 고리
+  const POINTER_WIDTH = 14;
+  const POINTER_HEIGHT = 18;
+  const ARROW_POINTS = "0,0 0,16 4,12 7,17 9,16 6,11 12,9";
+  const LABEL_PADDING_X = 6;
   const LABEL_PADDING_Y = 3;
-  const INACTIVE_ALPHA = 0.3;
-  const DOWN_RING_RADIUS = 15;
+  const INACTIVE_ALPHA = 0.35;
+  const DOWN_RING_RADIUS = 14;
 
-  const easeOut = (k) => 1 - Math.pow(1 - k, 4);
+  const cubicEaseOut = (t) => 1 - (1 - t) ** 3;
 
-  /** 뷰포트 안에서 화살표가 설 자리와, 원래 자리가 밖이었는지. */
+  /** 뷰포트 안에서 포인터가 서는 clamped 좌표와 화면 밖 이탈 여부를 계산한다. */
   function clampPointer(x, y, width, height) {
-    const isOutOfBounds = x < 0 || x > width - POINTER_WIDTH || y < 0 || y > height - POINTER_HEIGHT;
+    const maxX = Math.max(0, width - POINTER_WIDTH);
+    const maxY = Math.max(0, height - POINTER_HEIGHT);
+    const isOutOfBounds = x < 0 || x > maxX || y < 0 || y > maxY;
     return {
-      x: Math.min(Math.max(x, 0), width - POINTER_WIDTH),
-      y: Math.min(Math.max(y, 0), height - POINTER_HEIGHT),
+      x: Math.min(Math.max(x, 0), maxX),
+      y: Math.min(Math.max(y, 0), maxY),
       isOutOfBounds,
     };
   }
-  // 옮김[excalidraw-geometry] 끝
 
-  // 옮김[excalidraw-animation] 시작
-  /** 키마다 하나씩 도는 프레임 애니메이션. `animation({ deltaTime, state })`가 상태를 돌려주는 동안 이어지고 거짓을 돌려주면 끝난다. */
-  function createAnimationController({ scheduler, now }) {
-    const animations = new Map();
-    let frame = null;
+  /** 단일 활성 rAF 트윈 스케줄러. 새 트윈이 시작되거나 취소되면 이전 프레임을 즉시 정리한다. */
+  function createTweenRunner({ scheduler, now }) {
+    let rafId = null;
+    let active = null;
 
-    const cancelIfIdle = () => {
-      if (animations.size > 0 || frame === null) return;
-      scheduler.cancelAnimationFrame(frame);
-      frame = null;
-    };
-
-    const scheduleNextFrame = () => {
-      if (frame !== null) return;
-      frame = scheduler.requestAnimationFrame(tick);
-    };
-
-    function tick() {
-      frame = null;
-      // 콜백이 애니메이션을 더하거나 빼도 이 프레임은 시작할 때의 목록으로 돈다.
-      for (const [key, record] of [...animations]) {
-        if (animations.get(key) !== record) continue;
-        const time = now();
-        const deltaTime = record.lastTime === 0 ? 0 : time - record.lastTime;
-        const state = record.animation({ deltaTime, state: record.state });
-        if (animations.get(key) !== record) continue;
-        if (!state) {
-          animations.delete(key);
-        } else {
-          record.lastTime = time;
-          record.state = state;
-        }
+    const clearFrame = () => {
+      if (rafId !== null) {
+        scheduler.cancelAnimationFrame(rafId);
+        rafId = null;
       }
-      if (animations.size === 0) return;
-      scheduleNextFrame();
-    }
+    };
+
+    const tick = () => {
+      rafId = null;
+      const job = active;
+      if (!job) return;
+      const curNow = now();
+      const elapsed = Math.max(0, curNow - job.startMs);
+      const progress = Math.min(1, elapsed / job.duration);
+      let alive = false;
+      try {
+        alive = Boolean(job.step(progress, curNow - job.prevMs));
+      } catch (err) {
+        if (active === job) { active = null; job.onAbort?.(err); }
+        return;
+      }
+      if (active !== job) return;
+      job.prevMs = curNow;
+      if (!alive || progress >= 1) {
+        active = null;
+        job.onFinish?.();
+        return;
+      }
+      rafId = scheduler.requestAnimationFrame(tick);
+    };
 
     return {
-      start(key, animation) {
-        if (animations.has(key)) return;
-        const record = { animation, lastTime: 0, state: undefined };
-        animations.set(key, record);
-        let initialState;
+      isRunning: () => active !== null,
+      cancel() {
+        clearFrame();
+        const dropped = active;
+        active = null;
+        dropped?.onCancel?.();
+      },
+      start(duration, step, { onFinish, onCancel, onAbort } = {}) {
+        this.cancel();
+        const t0 = now();
+        const job = { duration, startMs: t0, prevMs: t0, step, onFinish, onCancel, onAbort };
+        active = job;
+        let cont = false;
         try {
-          initialState = animation({ deltaTime: 0, state: undefined });
-        } catch (error) {
-          if (animations.get(key) === record) animations.delete(key);
-          cancelIfIdle();
-          throw error;
-        }
-        // 첫 호출이 자기 자신을 취소하거나 바꿨으면 되살리지 않는다.
-        if (animations.get(key) !== record) return;
-        if (!initialState) {
-          animations.delete(key);
-          cancelIfIdle();
+          cont = Boolean(step(0, 0));
+        } catch (err) {
+          if (active === job) { active = null; onAbort?.(err); }
           return;
         }
-        record.state = initialState;
-        scheduleNextFrame();
-      },
-      running: (key) => animations.has(key),
-      cancel(key) {
-        animations.delete(key);
-        cancelIfIdle();
+        if (active !== job) return;
+        if (!cont || duration <= 0) {
+          active = null;
+          onFinish?.();
+          return;
+        }
+        rafId = scheduler.requestAnimationFrame(tick);
       },
     };
   }
-  // 옮김[excalidraw-animation] 끝
 
   function svgElement(document, tag, attrs) {
     const el = document.createElementNS(SVG_NS, tag);
@@ -114,8 +107,7 @@
       requestAnimationFrame: (fn) => (win.requestAnimationFrame ? win.requestAnimationFrame(fn) : win.setTimeout(fn, 16)),
       cancelAnimationFrame: (id) => (win.cancelAnimationFrame ? win.cancelAnimationFrame(id) : win.clearTimeout(id)),
     };
-    const controller = createAnimationController({ scheduler: frames, now: clock });
-    const MOVE = Symbol("copilot-pointer-move");
+    const runner = createTweenRunner({ scheduler: frames, now: clock });
 
     const layer = document.createElement("div");
     layer.id = "eo-copilot-cursor-layer";
@@ -133,7 +125,6 @@
     arrow.setAttribute("class", "eo-copilot-arrow");
     arrow.appendChild(svgElement(document, "polygon", { class: "eo-copilot-arrow-outline", points: ARROW_POINTS }));
     arrow.appendChild(svgElement(document, "polygon", { class: "eo-copilot-arrow-body", points: ARROW_POINTS }));
-    // 마우스를 누른 고리(원본의 반지름 15 원): 옅은 바깥 줄 3과 본색 줄 1 두 겹.
     const ring = svgElement(document, "svg", { width: DOWN_RING_RADIUS * 2, height: DOWN_RING_RADIUS * 2, viewBox: `${-DOWN_RING_RADIUS} ${-DOWN_RING_RADIUS} ${DOWN_RING_RADIUS * 2} ${DOWN_RING_RADIUS * 2}`, "aria-hidden": "true" });
     ring.setAttribute("class", "eo-copilot-ring");
     ring.appendChild(svgElement(document, "circle", { class: "eo-copilot-ring-outline", cx: 0, cy: 0, r: DOWN_RING_RADIUS }));
@@ -147,15 +138,6 @@
 
     let position = { x: 0, y: 0 };
     let installed = false;
-    // 진행 중인 이동이 풀어 줄 약속. 다른 이동이나 `hide`가 가로채면 `false`로 푼다.
-    let pendingMove = null;
-
-    function interruptMove() {
-      controller.cancel(MOVE);
-      const resolve = pendingMove;
-      pendingMove = null;
-      resolve?.(false);
-    }
 
     function viewport() {
       const root = document.documentElement;
@@ -188,7 +170,6 @@
       get element() { return layer; },
       get position() { return { ...position }; },
       get alpha() { return INACTIVE_ALPHA; },
-      /** 포인터가 쓰는 시계와 프레임 요청. 같은 시간 위에서 도는 장면 재생기(`copilot-timeline.js`)가 받아 간다. */
       get timing() { return { now: clock, requestAnimationFrame: frames.requestAnimationFrame, cancelAnimationFrame: frames.cancelAnimationFrame }; },
       show() {
         install();
@@ -196,62 +177,46 @@
         render();
       },
       hide() {
-        interruptMove();
+        runner.cancel();
         layer.hidden = true;
         selectionLayer.replaceChildren();
         caret.hidden = true;
         ring.setAttribute("hidden", "");
       },
       destroy() {
-        interruptMove();
+        runner.cancel();
         layer.remove();
         installed = false;
       },
-      /** 애니메이션 없이 그 자리로 간다. */
       place: setPosition,
-      /** 그 자리까지 부드럽게 간다. 도착하면 `true`로 풀리고, 다른 이동이 가로채면 `false`로 풀린다. */
       moveTo(x, y, { duration } = {}) {
         const from = { ...position };
         const distance = Math.hypot(x - from.x, y - from.y);
         const total = duration ?? Math.min(620, Math.max(160, 120 + distance * 0.8));
         if (total <= 0 || distance === 0) {
-          interruptMove();
+          runner.cancel();
           setPosition(x, y);
           return Promise.resolve(true);
         }
         return this.animate(total, (eased) => setPosition(from.x + (x - from.x) * eased, from.y + (y - from.y) * eased));
       },
-      /** `duration` ms 동안 `step(eased)`를 프레임마다 부른다(`eased`는 0에서 1로 `easeOut`을 타고 간다). 가로채이면 `false`로 풀린다. */
       animate(duration, step) {
-        interruptMove();
         return new Promise((resolve, reject) => {
-          pendingMove = resolve;
-          controller.start(MOVE, ({ deltaTime, state }) => {
-            const elapsed = (state?.elapsed ?? 0) + deltaTime;
-            const t = Math.min(1, elapsed / duration);
-            try {
-              step(easeOut(t));
-            } catch (error) {
-              // 단계 함수가 던지면 프레임 루프에서 빠져나와 호출한 쪽에 알린다(그렇지 않으면 약속이 영영 풀리지 않는다).
-              pendingMove = null;
-              reject(error);
-              return null;
-            }
-            if (t < 1) return { elapsed };
-            pendingMove = null;
-            resolve(true);
-            return null;
+          runner.start(duration, (progress) => {
+            step(cubicEaseOut(progress));
+            return progress < 1;
+          }, {
+            onFinish: () => resolve(true),
+            onCancel: () => resolve(false),
+            onAbort: (err) => reject(err),
           });
         });
       },
-      /** 진행 중인 이동·애니메이션을 끊는다(`false`로 풀린다). */
-      interrupt: interruptMove,
-      /** 마우스를 누른 채(드래그) 있는 동안 고리를 보인다(원본 `remotePointerButton === "down"`). */
+      interrupt: () => runner.cancel(),
       press(down) {
         if (down) ring.removeAttribute("hidden");
         else ring.setAttribute("hidden", "");
       },
-      /** 선택 영역 오버레이 사각형들을 일괄 교체한다(비우면 제거). */
       setSelection(rects) {
         if (!Array.isArray(rects) || rects.length === 0) {
           selectionLayer.replaceChildren();
@@ -270,7 +235,6 @@
         }
         selectionLayer.replaceChildren(...boxes);
       },
-      /** 가상 캐럿 막대 위치·높이 갱신(`null`이면 숨김). */
       setCaret(rect) {
         if (!rect) {
           caret.hidden = true;
@@ -281,7 +245,6 @@
         caret.style.setProperty("top", `${rect.top}px`);
         caret.style.setProperty("height", `${rect.height || 16}px`);
       },
-      /** 대기 상태 캐럿 깜박임 전환. */
       setIdle(idle) {
         caret.classList.toggle("is-idle", Boolean(idle));
       },
@@ -290,6 +253,6 @@
 
   host.__EASYOFFICE_COPILOT_CURSOR__ = Object.freeze({
     LABEL, POINTER_WIDTH, POINTER_HEIGHT, ARROW_POINTS, LABEL_PADDING_X, LABEL_PADDING_Y, INACTIVE_ALPHA, DOWN_RING_RADIUS,
-    easeOut, clampPointer, createAnimationController, createCopilotCursor,
+    cubicEaseOut, clampPointer, createTweenRunner, createCopilotCursor,
   });
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
