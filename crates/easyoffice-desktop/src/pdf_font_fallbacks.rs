@@ -333,7 +333,7 @@ impl<'a> ExpansionMemo<'a> {
             return expand_into(value, &mut self.scratch).then_some(self.scratch.as_str());
         }
         let from = self.arena.len();
-        let range = expand_into(value, &mut self.arena).then(|| (from, self.arena.len()));
+        let range = expand_into(value, &mut self.arena).then_some((from, self.arena.len()));
         self.known.insert(value, range);
         range.map(|(from, to)| &self.arena[from..to])
     }
