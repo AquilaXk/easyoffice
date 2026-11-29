@@ -437,6 +437,8 @@
     }
 
     function syncLayer() {
+      // The sparklines in the cells follow the data as the charts do (PD-406).
+      host.__EASYOFFICE_SHEET_SPARK__?.repaintView();
       const layer = $("sheet-chart-layer");
       if (!layer) return;
       if (getActiveModule && getActiveModule() !== "SHEET") {

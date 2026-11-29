@@ -22,5 +22,9 @@ pub const SHEET_ITEMS: &[MenuItemSpec] = &[
     sa!("sheet:view-formulas", "수식 표시", "view-formulas"),
     sa!("sheet:adv-filter", "고급 필터…", "adv-filter"),
     sa!("sheet:goal-seek", "목표값 찾기…", "goal-seek"),
+    sa!("sheet:consolidate", "통합…", "consolidate"),
+    sa!("sheet:spark-line", "꺾은선형", "spark-line"),
+    sa!("sheet:spark-column", "열", "spark-column"),
+    sa!("sheet:spark-winloss", "승패", "spark-winloss"),
     sa!("sheet:cell-styles", "셀 스타일…", "cell-styles"),
 ];

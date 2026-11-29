@@ -123,6 +123,10 @@
     // 데이터 > 고급 필터 and 데이터 > 가상 분석 > 목표값 찾기 (PD-400).
     const advFilter = host.__EASYOFFICE_CREATE_SHEET_ADV_FILTER__?.({ ...deps, kit, say, getFilter: () => filter }) ?? null;
     const goalSeek = host.__EASYOFFICE_CREATE_SHEET_GOAL_SEEK__?.({ ...deps, kit, say }) ?? null;
+    // 데이터 > 통합 (PD-406).
+    const consolidateUi = host.__EASYOFFICE_CREATE_SHEET_CONSOLIDATE_UI__?.({ ...deps, kit, say }) ?? null;
+    // 삽입 > 스파크라인 and the 스파크라인 bar (PD-406).
+    const sparkUi = host.__EASYOFFICE_CREATE_SHEET_SPARK_UI__?.({ ...deps, kit, say }) ?? null;
     // 서식 > 셀 스타일 (PD-400).
     const cellStyles = host.__EASYOFFICE_CREATE_SHEET_CELL_STYLES__?.({ ...deps, kit, say }) ?? null;
     // 편집 > 지우기 (PD-400).
@@ -185,6 +189,24 @@
       }
     }
 
+    // The sparklines of the other sheets that read the edited one, as `{ sheet: [[group, item, data]] }` (PD-406).
+    function otherSparklineRefs(name) {
+      const spark = host.__EASYOFFICE_SHEET_SPARK_STORE__;
+      const out = {};
+      for (const sheet of Object.keys(sheetDataStore)) {
+        const list = sheet === name || !spark ? [] : spark.readersOf(name, sheet, layoutApi.sparklinesOf(sheet));
+        if (list.length > 0) out[sheet] = list;
+      }
+      return out;
+    }
+
+    function applySparklineRefs(refs) {
+      for (const [sheet, moved] of Object.entries(refs || {})) {
+        const sp = layoutApi.sparklinesOf(sheet);
+        if (sp && Array.isArray(moved)) layoutApi.setSparklines(sheet, host.__EASYOFFICE_SHEET_SPARK_STORE__.applyMoved(sp, moved));
+      }
+    }
+
     function layoutRequest(name) {
       const json = layoutApi.toJson(layoutApi.get(name) || { merges: [], hiddenRows: [], hiddenCols: [] });
       const rules = {};
@@ -213,6 +235,8 @@
         chartRefs: otherChartRefs(name),
         images: (json.images || []).map(({ data, ...rest }) => rest),
         notes: json.notes || [],
+        sparklines: json.sparklines || null,
+        sparklineRefs: otherSparklineRefs(name),
         widths: pairsOf(grid.getAllWidths()[name]),
         rules,
         // The in-workbook targets of the cell links move with the cells (PD-218).
@@ -293,6 +317,7 @@
       const kept = layoutApi.get(name);
       layoutApi.setSheet(name, { ...answer, freeze: kept?.freeze, tabColor: kept?.tabColor, hidden: kept?.hidden, defaultColWidth: kept?.defaultColWidth, defaultColPx: kept?.defaultColPx });
       applyChartRefs(answer.chartRefs);
+      applySparklineRefs(answer.sparklineRefs);
       const widths = {};
       for (const [col, px] of Array.isArray(answer.widths) ? answer.widths : []) widths[col] = px;
       grid.replaceAllWidths({ ...grid.getAllWidths(), [name]: widths });
@@ -587,6 +612,8 @@
       ...(painter?.actions || {}),
       ...(advFilter?.actions || {}),
       ...(goalSeek?.actions || {}),
+      ...(consolidateUi?.actions || {}),
+      ...(sparkUi?.actions || {}),
       ...(cellStyles?.actions || {}),
       "tab-add": () => tabs.insert(null),
       "tab-color": () => Promise.resolve(tabMenu.openColor(getActiveSheetName())),
@@ -774,6 +801,7 @@
       tableUi.bind();
       mediaUi?.bind();
       noteUi?.bind();
+      sparkUi?.bind();
       rowResize.bind();
       sizeDialogs?.ensureBound();
       textColumnsUi?.ensureBound();
@@ -839,6 +867,7 @@
       outlineUi.render();
       tableUi.sync();
       viewOptions?.refresh();
+      sparkUi?.sync();
       syncLayers();
     }
 

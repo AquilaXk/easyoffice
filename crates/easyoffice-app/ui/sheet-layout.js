@@ -24,23 +24,20 @@
   const MAX_IMAGES_PER_SHEET = 64, MAX_IMAGES_WORKBOOK = 256, MAX_SINGLE_IMAGE_BYTES = 32 * 1024 * 1024, MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024;
   const MAX_NOTES_PER_SHEET = 4096, MAX_NOTES_WORKBOOK = 16384, MAX_NOTE_AUTHOR_BYTES = 256, MAX_NOTE_TEXT_BYTES = 32768, EMU_PER_PX = 9525;
   const CHART_TYPES = Object.freeze(["column", "bar", "line", "pie", "scatter", "doughnut", "radar", "bubble", "stock", "combo"]);
-  const CHART_TYPE_SET = new Set(CHART_TYPES);
-  const CHART_LEGENDS = Object.freeze(["right", "bottom", "top", "none", "left"]);
-  const CHART_LEGEND_SET = new Set(CHART_LEGENDS);
+  const CHART_LEGENDS = Object.freeze(["right", "bottom", "top", "none", "left"]), CHART_TYPE_SET = new Set(CHART_TYPES), CHART_LEGEND_SET = new Set(CHART_LEGENDS);
   const BLOCK = 64, TALL_BLOCKS = 4096, DEFAULT_COL_PX = 72, MIN_COL_PX = 8, MAX_DEFAULT_COL_PX = 2000; // the last three: PD-305, PD-306, `default_col_px`
 
-  const bySheet = Object.create(null);
+  const bySheet = Object.create(null), listeners = [];
   let version = 0;
-  const listeners = [];
 
   function blank() {
-    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], notes: [], noteMap: null, index: null, rows: null };
+    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], notes: [], sparklines: null, noteMap: null, index: null, rows: null };
   }
 
   const entry = (name) => bySheet[name] || (bySheet[name] = blank());
 
   function isEmpty(l) {
-    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.notes.length);
+    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.notes.length && !l.sparklines);
   }
 
   function touch() {
@@ -327,6 +324,7 @@
     if (layout.pivots?.length) out.pivots = structuredClone(layout.pivots);
     if (layout.images?.length) out.images = structuredClone(layout.images);
     if (layout.notes?.length) out.notes = structuredClone(layout.notes);
+    if (layout.sparklines) out.sparklines = structuredClone(layout.sparklines);
     return out;
   }
 
@@ -591,6 +589,7 @@
         : [];
     layout.images = imagesFromJson(json?.images);
     layout.notes = notesFromJson(json?.notes);
+    layout.sparklines = Array.isArray(json?.sparklines?.groups) && json.sparklines.groups.length > 0 ? structuredClone(json.sparklines) : null; // PD-406
     return layout;
   }
 
@@ -963,6 +962,7 @@
   const defaultRowHeightOf = (name) => bySheet[name]?.defaultRowHeight ?? null;
   const setDefaultRowHeight = (name, pt) => setView(name, "defaultRowHeight", host.__EASYOFFICE_SHEET_ROW_HEIGHT__.defaultFromJson([pt]));
   const setOutline = (name, outline) => setView(name, "outline", outline && Object.keys(outline).length > 0 ? outline : null);
+  const sparklinesOf = (name) => bySheet[name]?.sparklines || null, setSparklines = (name, value) => setView(name, "sparklines", Array.isArray(value?.groups) && value.groups.length > 0 ? value : null); // the engine's `sparklines` JSON, null for none (PD-406)
 
   // ---- how a row or column edit moves a position (the engine moves the formulas) -----------------
   // `edit` is `{ axis: "row"|"col", op: "insert"|"delete", at, count }`, `at` 1-based.
@@ -991,7 +991,7 @@
     colHidden, hiddenColRuns, freezeOf, setFreeze, tabColorOf, setTabColor, hiddenOf, veryHiddenOf, setHiddenSheet,
     outlineOf, setOutline, rowHeightsOf, setRowHeights, defaultRowHeightOf, setDefaultRowHeight, defaultColPxOf: (name) => bySheet[name]?.defaultColPx || host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.colPx() || DEFAULT_COL_PX, DEFAULT_COL_PX, pageOf, setPage, protectOf, setProtect, unlockedOf, setUnlocked,
     getAll, replaceAll, setSheet, toJson, chartsOf, setCharts, pivotsOf, setPivots, pivotBox, pivotsIn, pivotAt,
-    imagesOf, setImages, notesOf, setNotes, noteAtRef, parseImageHeader, normalizeImageAnchor, trimUtf8,
+    imagesOf, setImages, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, parseImageHeader, normalizeImageAnchor, trimUtf8,
     MAX_MERGES, MAX_CHARTS_PER_SHEET, MAX_CHART_SERIES, CHART_TYPES, CHART_LEGENDS,
     MAX_IMAGES_PER_SHEET, MAX_IMAGES_WORKBOOK, MAX_SINGLE_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES,
     MAX_NOTES_PER_SHEET, MAX_NOTES_WORKBOOK, MAX_NOTE_AUTHOR_BYTES, MAX_NOTE_TEXT_BYTES, EMU_PER_PX,

@@ -337,6 +337,7 @@
       paintLook(td);
       host.__EASYOFFICE_SHEET_TABLE_STYLE__?.paintTd(td, getSheetName());
       host.__EASYOFFICE_SHEET_RULES__?.paintTd(td, getSheetName());
+      host.__EASYOFFICE_SHEET_SPARK__?.paintTd(td, getSheetName());
     }
 
     function createTd(ref, r, c) {
@@ -669,6 +670,7 @@
       const tbody = tbodyEl();
       if (!tbody) return [];
       seedDomMaps();
+      host.__EASYOFFICE_SHEET_SPARK__?.invalidate();
       const tds = [];
       for (const td of tdByPacked.values()) {
         paintTd(td, getEntry(td.dataset.cell), isTyping ? isTyping(td) : false);

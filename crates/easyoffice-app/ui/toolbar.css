@@ -137,12 +137,12 @@
 .tb-scroll-nav-prev { left: 4px; }
 .tb-scroll-nav-next { right: 4px; }
 .tb-scroll-nav[hidden] { display: none; }
-#doc-style-bar.tb-scrollable, #sheet-table-bar.tb-scrollable, #sheet-pivot-bar.tb-scrollable,
+#doc-style-bar.tb-scrollable, #sheet-table-bar.tb-scrollable, #sheet-pivot-bar.tb-scrollable, #sheet-spark-bar.tb-scrollable,
 #slide-toolbar.tb-scrollable, #pdf-toolbar.tb-scrollable, #base-toolbar.tb-scrollable, #board-toolbar.tb-scrollable {
   overflow: hidden;
   gap: 0;
 }
-#doc-style-bar.tb-scrollable .tb-scroll-track, #sheet-pivot-bar.tb-scrollable .tb-scroll-track {
+#doc-style-bar.tb-scrollable .tb-scroll-track, #sheet-pivot-bar.tb-scrollable .tb-scroll-track, #sheet-spark-bar.tb-scrollable .tb-scroll-track {
   align-items: center;
   gap: var(--space-3);
 }
@@ -160,6 +160,7 @@
 #doc-style-bar.tb-scrollable:has(> .tb-scroll-nav-prev:not([hidden])),
 #sheet-table-bar.tb-scrollable:has(> .tb-scroll-nav-prev:not([hidden])),
 #sheet-pivot-bar.tb-scrollable:has(> .tb-scroll-nav-prev:not([hidden])),
+#sheet-spark-bar.tb-scrollable:has(> .tb-scroll-nav-prev:not([hidden])),
 #slide-toolbar.tb-scrollable:has(> .tb-scroll-nav-prev:not([hidden])),
 #pdf-toolbar.tb-scrollable:has(> .tb-scroll-nav-prev:not([hidden])),
 #base-toolbar.tb-scrollable:has(> .tb-scroll-nav-prev:not([hidden])),
@@ -171,6 +172,7 @@
 #doc-style-bar.tb-scrollable:has(> .tb-scroll-nav-next:not([hidden])),
 #sheet-table-bar.tb-scrollable:has(> .tb-scroll-nav-next:not([hidden])),
 #sheet-pivot-bar.tb-scrollable:has(> .tb-scroll-nav-next:not([hidden])),
+#sheet-spark-bar.tb-scrollable:has(> .tb-scroll-nav-next:not([hidden])),
 #slide-toolbar.tb-scrollable:has(> .tb-scroll-nav-next:not([hidden])),
 #pdf-toolbar.tb-scrollable:has(> .tb-scroll-nav-next:not([hidden])),
 #base-toolbar.tb-scrollable:has(> .tb-scroll-nav-next:not([hidden])),

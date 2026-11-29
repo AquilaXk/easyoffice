@@ -293,6 +293,14 @@
               </div>
               <div class="md-item" data-studio-menu-cmd="insert-shape" role="menuitem" tabindex="-1"><span class="md-label">도형</span></div>
               <div class="md-item" data-studio-menu-cmd="insert-chart" role="menuitem" tabindex="-1"><span class="md-label">차트</span></div>
+              <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">스파크라인</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="스파크라인">
+                  <button type="button" class="md-item" data-sheet-act="spark-line" role="menuitem" tabindex="-1"><span class="md-label">꺾은선형</span></button>
+                  <button type="button" class="md-item" data-sheet-act="spark-column" role="menuitem" tabindex="-1"><span class="md-label">열</span></button>
+                  <button type="button" class="md-item" data-sheet-act="spark-winloss" role="menuitem" tabindex="-1"><span class="md-label">승패</span></button>
+                </div>
+              </div>
               <div class="md-item" data-studio-menu-cmd="mod-symbol" role="menuitem" tabindex="-1"><span class="md-label">기호</span></div>
               <div class="md-item" data-studio-menu-cmd="insert-link" role="menuitem" tabindex="-1"><span class="md-label">하이퍼링크</span><span class="md-shortcut">Ctrl+K</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="link-remove" role="menuitem" tabindex="-1"><span class="md-label">하이퍼링크 제거</span></div>
@@ -836,6 +844,7 @@
               <div class="md-sep"></div>
               <div class="md-item" data-sheet-act="dedupe-dialog" role="menuitem" tabindex="-1"><span class="md-label">중복된 항목 제거…</span></div>
               <div class="md-item" data-sheet-act="text-to-columns" role="menuitem" tabindex="-1"><span class="md-label">텍스트 나누기…</span></div>
+              <div class="md-item" data-sheet-act="consolidate" role="menuitem" tabindex="-1"><span class="md-label">통합…</span></div>
               <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">가상 분석</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="가상 분석">
@@ -1325,6 +1334,39 @@
                 <button type="button" class="tb-btn" data-pivot-act="source">데이터 원본 변경</button>
                 <button type="button" class="tb-btn" data-pivot-act="slicer">슬라이서 삽입</button>
                 <button type="button" class="tb-btn" data-pivot-act="delete">삭제</button>
+              </div>
+            </div>
+            <div id="sheet-spark-bar" class="eo-doc-style-bar sheet-table-bar sheet-spark-bar" role="toolbar" aria-label="스파크라인 도구줄" hidden>
+              <span class="sb-size-unit sheet-table-bar-tab">스파크라인</span>
+              <div class="tb-group" role="group" aria-label="스파크라인">
+                <button type="button" class="tb-btn" data-spark-act="edit">데이터 편집</button>
+              </div>
+              <div class="tb-group" role="group" aria-label="종류">
+                <button type="button" class="tb-btn" data-spark-kind="line" aria-pressed="false">꺾은선형</button>
+                <button type="button" class="tb-btn" data-spark-kind="column" aria-pressed="false">열</button>
+                <button type="button" class="tb-btn" data-spark-kind="winloss" aria-pressed="false">승패</button>
+              </div>
+              <div class="sb-field-grid sheet-table-options" role="group" aria-label="표시">
+                <label class="dialog-checkbox"><input type="checkbox" data-spark-opt="high" /> 높은 점</label>
+                <label class="dialog-checkbox"><input type="checkbox" data-spark-opt="low" /> 낮은 점</label>
+                <label class="dialog-checkbox"><input type="checkbox" data-spark-opt="negative" /> 음수 점</label>
+                <label class="dialog-checkbox"><input type="checkbox" data-spark-opt="first" /> 첫째 점</label>
+                <label class="dialog-checkbox"><input type="checkbox" data-spark-opt="last" /> 마지막 점</label>
+                <label class="dialog-checkbox"><input type="checkbox" data-spark-opt="markers" /> 표식</label>
+              </div>
+              <div class="tb-group" role="group" aria-label="스타일">
+                <div id="sheet-spark-color-host" class="sb-color-host">
+                  <button class="tb-btn" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="스파크라인 색">스파크라인 색 <span class="eo-chevron" aria-hidden="true"></span></button>
+                  <input id="sheet-spark-color" type="color" value="#376092" aria-label="스파크라인 색" />
+                  <div id="sheet-spark-color-palette" class="sb-hl-palette" hidden></div>
+                </div>
+                <button type="button" class="tb-btn" data-spark-act="marker-colors">표식 색</button>
+              </div>
+              <div class="tb-group" role="group" aria-label="그룹">
+                <button type="button" class="tb-btn" data-spark-act="group">그룹</button>
+                <button type="button" class="tb-btn" data-spark-act="ungroup">그룹 해제</button>
+                <button type="button" class="tb-btn" data-spark-act="clear">선택한 스파크라인 지우기</button>
+                <button type="button" class="tb-btn" data-spark-act="clear-group">선택한 스파크라인 그룹 지우기</button>
               </div>
             </div>
             <div id="sheet-formula-bar" class="formula-bar eo-doc-style-bar" role="toolbar" aria-label="수식 입력줄 도구줄">
@@ -3046,6 +3088,65 @@
       </div>
     </dialog>
 
+    <dialog id="sheet-consolidate-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-consolidate-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-consolidate-title">통합</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-consolidate-fn">함수</label><select id="sheet-consolidate-fn" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-consolidate-ref">참조</label><input id="sheet-consolidate-ref" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-stack">
+            <span id="sheet-consolidate-list-label" class="dialog-label">모든 참조</span>
+            <ul id="sheet-consolidate-list" class="dialog-list" role="listbox" aria-labelledby="sheet-consolidate-list-label"></ul>
+          </div>
+          <div class="dialog-stack" role="group" aria-label="사용할 레이블">
+            <span class="dialog-label">사용할 레이블</span>
+            <label class="dialog-checkbox"><input id="sheet-consolidate-top" type="checkbox" /> 첫 행</label>
+            <label class="dialog-checkbox"><input id="sheet-consolidate-left" type="checkbox" /> 왼쪽 열</label>
+          </div>
+          <p id="sheet-consolidate-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-consolidate-add" type="button" class="dialog-btn">추가</button>
+          <button id="btn-sheet-consolidate-delete" type="button" class="dialog-btn">삭제</button>
+          <button id="btn-sheet-consolidate-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-spark-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-spark-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-spark-title">스파크라인 만들기</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-spark-data">데이터 범위</label><input id="sheet-spark-data" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-spark-place">위치 범위</label><input id="sheet-spark-place" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <p id="sheet-spark-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-spark-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-spark-markers-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-spark-markers-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-spark-markers-title">표식 색</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label">음수 점</label><div id="sheet-spark-mc-negative-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="음수 점" aria-label="음수 점"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="sheet-spark-mc-negative" type="color" value="#d00000" aria-label="음수 점" /><div id="sheet-spark-mc-negative-palette" class="sb-hl-palette" hidden></div></div></div>
+          <div class="dialog-row"><label class="dialog-label">표식</label><div id="sheet-spark-mc-markers-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="표식" aria-label="표식"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="sheet-spark-mc-markers" type="color" value="#d00000" aria-label="표식" /><div id="sheet-spark-mc-markers-palette" class="sb-hl-palette" hidden></div></div></div>
+          <div class="dialog-row"><label class="dialog-label">높은 점</label><div id="sheet-spark-mc-high-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="높은 점" aria-label="높은 점"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="sheet-spark-mc-high" type="color" value="#d00000" aria-label="높은 점" /><div id="sheet-spark-mc-high-palette" class="sb-hl-palette" hidden></div></div></div>
+          <div class="dialog-row"><label class="dialog-label">낮은 점</label><div id="sheet-spark-mc-low-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="낮은 점" aria-label="낮은 점"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="sheet-spark-mc-low" type="color" value="#d00000" aria-label="낮은 점" /><div id="sheet-spark-mc-low-palette" class="sb-hl-palette" hidden></div></div></div>
+          <div class="dialog-row"><label class="dialog-label">첫째 점</label><div id="sheet-spark-mc-first-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="첫째 점" aria-label="첫째 점"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="sheet-spark-mc-first" type="color" value="#d00000" aria-label="첫째 점" /><div id="sheet-spark-mc-first-palette" class="sb-hl-palette" hidden></div></div></div>
+          <div class="dialog-row"><label class="dialog-label">마지막 점</label><div id="sheet-spark-mc-last-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="마지막 점" aria-label="마지막 점"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="sheet-spark-mc-last" type="color" value="#d00000" aria-label="마지막 점" /><div id="sheet-spark-mc-last-palette" class="sb-hl-palette" hidden></div></div></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-spark-markers-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="sheet-advfilter-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-advfilter-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="sheet-advfilter-title">고급 필터</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
@@ -4513,6 +4614,12 @@
     <script src="./sheet-pick-list.js"></script>
     <script src="./sheet-subtotal.js"></script>
     <script src="./sheet-subtotal-ui.js"></script>
+    <script src="./sheet-consolidate.js"></script>
+    <script src="./sheet-consolidate-ui.js"></script>
+    <script src="./sheet-spark-svg.js"></script>
+    <script src="./sheet-spark-store.js"></script>
+    <script src="./sheet-spark-paint.js"></script>
+    <script src="./sheet-spark-ui.js"></script>
     <script src="./sheet-clear-ui.js"></script>
     <script src="./sheet-format-painter.js"></script>
     <script src="./sheet-adv-filter.js"></script>

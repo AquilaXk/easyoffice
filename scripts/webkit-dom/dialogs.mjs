@@ -28,6 +28,18 @@ async function typeColumn(page) {
 }
 
 const wait = (selector) => (page) => page.waitForSelector(selector);
+/** A line sparkline in F1 over A1:A3, selected, so the 스파크라인 bar and its 표식 색 dialog exist. */
+async function makeSparkline(page) {
+  await page.evaluate(() => {
+    document.querySelector('[data-sheet-act="spark-line"]').click();
+    document.getElementById("sheet-spark-data").value = "A1:A3";
+    document.getElementById("sheet-spark-place").value = "F1";
+    document.getElementById("btn-sheet-spark-ok").click();
+  });
+  await page.waitForSelector('#pane-sheet td[data-cell="F1"][data-spark]');
+  await page.click('#pane-sheet td[data-cell="F1"]');
+  await page.waitForSelector("#sheet-spark-bar:not([hidden])");
+}
 /** A real pointer click, for the buttons that a script `click()` does not reach (the table tab's). */
 const press = (selector) => (page) => page.click(selector);
 /** The filter panel of A1 (a column with a header), then its "조건 필터…" row. */
@@ -75,6 +87,9 @@ const SHEET_DIALOGS = [
   ["부분합", "sheet-subtotal-dialog", [typeColumn, click('[data-sheet-act="subtotal"]')]],
   ["중복된 항목 제거", "sheet-table-dedupe-dialog", [typeColumn, click('[data-sheet-act="dedupe-dialog"]')]],
   ["텍스트 나누기", "sheet-text-columns-dialog", [typeColumn, click('[data-sheet-act="text-to-columns"]')]],
+  ["통합", "sheet-consolidate-dialog", [typeColumn, click('[data-sheet-act="consolidate"]')]],
+  ["스파크라인 만들기", "sheet-spark-dialog", [typeColumn, click('[data-sheet-act="spark-line"]')]],
+  ["스파크라인 표식 색", "sheet-spark-markers-dialog", [typeColumn, makeSparkline, click('[data-spark-act="marker-colors"]')]],
   ["고급 필터", "sheet-advfilter-dialog", [typeColumn, click('[data-sheet-act="adv-filter"]')]],
   ["셀 스타일", "sheet-cellstyle-dialog", [click('[data-sheet-act="cell-styles"]')]],
   ["새 셀 스타일", "sheet-newcellstyle-dialog", [click('[data-sheet-act="cell-styles"]'), click("#btn-sheet-cellstyle-new")]],

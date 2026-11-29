@@ -575,6 +575,8 @@ select:focus-visible,
 /* The `[Red]` section is the theme's negative color (4.5:1 or more on the cell, light and dark). */
 .sheet-grid td.nf-red { color: var(--ui-danger); }
 .sheet-grid td[data-cf] { color: var(--cf-fg, var(--cell-fg, var(--ts-fg, inherit))); background-image: var(--cf-bar, none); }
+/* A sparkline (PD-406) is the cell's background picture, over the data bar and under the text; the selection's and the range's fills keep their colour. */
+.sheet-grid td[data-spark]:not(.editing) { background-image: var(--spark-image, none), var(--cf-bar, none); background-repeat: no-repeat; background-size: 100% 100%, var(--cf-bar-size, 100% 100%); background-position: 0 0, var(--cf-bar-pos, 0 0); }
 .sheet-grid td.cf-bold { font-weight: 700; }
 .sheet-grid td.cf-italic { font-style: italic; }
 .sheet-grid td.cf-underline { text-decoration: underline; }

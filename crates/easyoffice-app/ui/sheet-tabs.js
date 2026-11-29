@@ -316,6 +316,7 @@
         next.sheetColumnWidths = renamedKey(next.sheetColumnWidths, sheet, to);
         next.sheetRules = renamedKey(next.sheetRules, sheet, to);
         next.sheetLayout = renamedKey(next.sheetLayout, sheet, to);
+        host.__EASYOFFICE_SHEET_SPARK_STORE__?.retargetLayouts(next.sheetLayout, sheet, to);
         next.sheetOrder = next.sheetOrder.map((n) => (n === sheet ? to : n));
         if (next.activeSheetName === sheet) next.activeSheetName = to;
         strip.renameInGroup(sheet, to);
@@ -360,6 +361,8 @@
       let pairs = [];
       if (next.sheetLayout[sheet]) {
         const { hidden, veryHidden, ...kept } = structuredClone(next.sheetLayout[sheet]);
+        // The copy's sparklines read the copy's own data (PD-406).
+        if (kept.sparklines) kept.sparklines = host.__EASYOFFICE_SHEET_SPARK_STORE__.retargeted(kept.sparklines, sheet, name);
         // Table names are unique in the workbook: the copy's tables get names of their own (PD-224).
         if (kept.tables) {
           const sourceTables = kept.tables;

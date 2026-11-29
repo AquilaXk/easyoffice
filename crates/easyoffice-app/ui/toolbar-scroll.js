@@ -138,6 +138,7 @@
     "doc-style-bar",
     "sheet-table-bar",
     "sheet-pivot-bar",
+    "sheet-spark-bar",
     "slide-toolbar",
     "pdf-toolbar",
     "base-toolbar",

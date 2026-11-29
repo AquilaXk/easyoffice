@@ -554,6 +554,7 @@
         rulesUi?.syncArrow();
         rulesUi?.syncClearMenu();
         host.__EASYOFFICE_SHEET_TABLE_BAR__?.sync();
+        host.__EASYOFFICE_SHEET_SPARK_BAR__?.sync();
         host.__EASYOFFICE_SHEET_NOTE__?.syncLayer();
       },
       onFormatKey: (kind) => void format.formatRange(kind).catch(() => {}),
