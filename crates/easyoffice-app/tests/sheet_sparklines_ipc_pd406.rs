@@ -39,7 +39,8 @@ fn the_groups_round_trip_through_xlsx() {
     assert!(opened.contains(r#""markers":true,"high":true"#));
     assert!(opened.contains(r#""min":["custom",0],"max":["group"]"#));
     assert!(opened.contains(r#""colors":["112233","d00000","000000""#));
-    assert!(opened.contains(r#"["시트!A1:E1","F1"],["시트!A2:E2","F2"]"#));
+    // A name that is not ASCII goes out quoted, by the one policy of the page, whether or not the request quoted it.
+    assert!(opened.contains(r#"["'시트'!A1:E1","F1"],["'시트'!A2:E2","F2"]"#));
 }
 
 #[test]
