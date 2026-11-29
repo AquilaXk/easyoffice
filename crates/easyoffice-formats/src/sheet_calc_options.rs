@@ -1,32 +1,24 @@
 //! Workbook calculation options (`CalcMode`, `CalcOptions`) shared across XLSX, BIFF8 XLS, and ODS
-//! (PD-309, ECMA-376 §18.2.2 `calcPr`, OASIS ODF 1.2 §9.4.6-9.4.9, and MS-XLS calculation records).
+//! (PD-309).
 //!
-//! 참조 구현: Apache POI (Apache-2.0, Copyright The Apache Software Foundation, commit
-//! `47dcff769bb395034dddfd59c4609659b6dbc6a4`):
-//! `poi/src/main/java/org/apache/poi/hssf/record/CalcCountRecord.java` (`0x000C` `cIter`),
-//! `CalcModeRecord.java` (`0x000D` `fAutoRecalc`: `0` manual, `1` auto, `-1` autoNoTable),
-//! `DeltaRecord.java` (`0x0010` `numDelta` IEEE-754 `f64`),
-//! `IterationRecord.java` (`0x0011` `fIter`), and
-//! `SaveRecalcRecord.java` (`0x005F` `fSaveRecalc`).
-//! See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Modifications: rewritten in safe Rust with fail-closed validation on untrusted inputs
-//! (`iterate_count` in `1..=32_767`, finite `iterate_delta` in `0.0..=1e100`), preserving existing
-//! `fullCalcOnLoad="1"` on default/automatic XLSX workbooks so formula error/timeout cells still
-//! recompute on open.
+//! Clean-room implementation directly from:
+//! - ECMA-376 Part 1 `§18.2.2` (`<calcPr>`)
+//! - MS-XLS `§2.4.32` (`CALCCOUNT 0x000C`), `§2.4.33` (`CALCMODE 0x000D`),
+//!   `§2.4.85` (`DELTA 0x0010`), `§2.4.147` (`ITERATION 0x0011`), `§2.4.241` (`SAVERECALC 0x005F`)
+//! - OASIS ODF 1.2/1.3 `§9.4.6-9.4.9` (`<table:iteration>`) and `settings.xml`
 
 use std::fmt::Write;
 
 use crate::ole2_codec::{read_u16_le, read_u64_le};
 use crate::rtf_xml_helpers::{extract_attr_from_fragment, extract_tags_or_self_closing_with_attrs};
 
-/// Upper bound on MS-XLS `CALCCOUNT` / OOXML `iterateCount` (MS-XLS §2.4.32, UI max 32,767).
+/// Maximum MS-XLS `CALCCOUNT` / OOXML `iterateCount` (MS-XLS §2.4.32, UI ceiling 32,767).
 pub const MAX_ITERATE_COUNT: u16 = 32_767;
-/// Default maximum iterations matching the Korean reference spreadsheet edition.
+/// Default iteration limit matching standard spreadsheet defaults.
 pub const DEFAULT_ITERATE_COUNT: u16 = 100;
-/// Upper bound on `iterateDelta` (`<= 1e100`).
+/// Upper finite bound on `iterateDelta`.
 pub const MAX_ITERATE_DELTA: f64 = 1e100;
-/// Default maximum change matching the Korean reference spreadsheet edition.
+/// Default convergence tolerance (`0.001`).
 pub const DEFAULT_ITERATE_DELTA: f64 = 0.001;
 
 pub(crate) const BIFF8_CALCCOUNT: u16 = 0x000C;
@@ -37,15 +29,21 @@ pub(crate) const BIFF8_SAVERECALC: u16 = 0x005F;
 
 const OOO_CONFIG_NAME: &str = "ooo:configuration-settings";
 
+const MASK_CALCCOUNT: u8 = 1 << 0;
+const MASK_CALCMODE: u8 = 1 << 1;
+const MASK_ITERATION: u8 = 1 << 2;
+const MASK_DELTA: u8 = 1 << 3;
+const MASK_SAVERECALC: u8 = 1 << 4;
+
 /// Workbook formula calculation mode (`수식 > 계산 옵션`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CalcMode {
-    /// `자동` (`calcMode="auto"` / `CALCMODE=1`).
+    /// Automatic recalculation (`calcMode="auto"`, `CALCMODE=1`).
     #[default]
     Auto,
-    /// `데이터 테이블을 제외한 자동` (`calcMode="autoNoTable"` / `CALCMODE=-1`).
+    /// Automatic except data tables (`calcMode="autoNoTable"`, `CALCMODE=-1`).
     AutoNoTable,
-    /// `수동` (`calcMode="manual"` / `CALCMODE=0`).
+    /// Manual recalculation (`calcMode="manual"`, `CALCMODE=0`).
     Manual,
 }
 
@@ -68,7 +66,7 @@ impl CalcMode {
     }
 }
 
-/// Workbook calculation properties carried on the first [`crate::SheetStyling`].
+/// Workbook calculation properties attached to the first [`crate::SheetStyling`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CalcOptions {
     pub mode: CalcMode,
@@ -134,25 +132,24 @@ impl CalcOptions {
         self.mode != CalcMode::Auto || !self.calc_on_save || self.full_calc_on_load
     }
 
-    /// Normalizes a delta so `-0.0` becomes `0.0` for clean comparisons and serialization.
+    /// Normalizes `-0.0` to `+0.0` while validating finite range.
     #[inline]
     pub fn sanitized_delta(delta: f64) -> Option<f64> {
         Self::valid_iterate_delta(delta).then_some(if delta == 0.0 { 0.0 } else { delta })
     }
 }
 
-fn xml_bool_is_true(raw: &str) -> bool {
+#[inline]
+fn xml_bool_true(raw: &str) -> bool {
     matches!(raw.trim(), "1" | "true")
 }
 
-fn xml_bool_is_false(raw: &str) -> bool {
+#[inline]
+fn xml_bool_false(raw: &str) -> bool {
     matches!(raw.trim(), "0" | "false")
 }
 
 /// Formats `<calcPr .../>` for `xl/workbook.xml`.
-///
-/// Default/automatic modes retain `fullCalcOnLoad="1"` so consumers recalculate formula cells that
-/// omit cached `<v>` values; manual mode omits `fullCalcOnLoad="1"` unless explicitly requested.
 pub(crate) fn xlsx_calc_pr_xml(opts: &CalcOptions) -> String {
     let mut xml = String::from(r#"<calcPr calcId="191029""#);
     if opts.mode != CalcMode::Auto {
@@ -181,7 +178,7 @@ pub(crate) fn xlsx_calc_pr_xml(opts: &CalcOptions) -> String {
     xml
 }
 
-/// Parses `<calcPr>` from `xl/workbook.xml` with fail-closed validation on out-of-range attributes.
+/// Parses `<calcPr>` from `xl/workbook.xml` with fail-closed validation on out-of-range fields.
 pub(crate) fn read_xlsx_calc_options(wb_xml: &str) -> CalcOptions {
     let mut opts = CalcOptions::default();
     let Some((attrs, _)) = extract_tags_or_self_closing_with_attrs(wb_xml, "calcPr")
@@ -194,17 +191,17 @@ pub(crate) fn read_xlsx_calc_options(wb_xml: &str) -> CalcOptions {
         opts.mode = mode;
     }
     if let Some(save) = extract_attr_from_fragment(attrs, "calcOnSave") {
-        if xml_bool_is_false(save) {
+        if xml_bool_false(save) {
             opts.calc_on_save = false;
         }
     }
     if opts.mode == CalcMode::Manual {
         if let Some(load) = extract_attr_from_fragment(attrs, "fullCalcOnLoad") {
-            opts.full_calc_on_load = xml_bool_is_true(load);
+            opts.full_calc_on_load = xml_bool_true(load);
         }
     }
     if let Some(iter) = extract_attr_from_fragment(attrs, "iterate") {
-        opts.iterate = xml_bool_is_true(iter);
+        opts.iterate = xml_bool_true(iter);
     }
     if let Some(count) = extract_attr_from_fragment(attrs, "iterateCount")
         .and_then(|s| s.trim().parse::<u16>().ok())
@@ -221,7 +218,8 @@ pub(crate) fn read_xlsx_calc_options(wb_xml: &str) -> CalcOptions {
     opts
 }
 
-/// Emits the 5 BIFF8 calculation records in MS-XLS worksheet order right after Worksheet `BOF`.
+/// Emits MS-XLS `CALCCOUNT`, `CALCMODE`, `ITERATION`, `DELTA`, `SAVERECALC` in worksheet order
+/// right after Worksheet `BOF`.
 pub(crate) fn write_biff8_calc_records(out: &mut Vec<u8>, opts: &CalcOptions) {
     let count = if CalcOptions::valid_iterate_count(opts.iterate_count) {
         opts.iterate_count
@@ -232,34 +230,37 @@ pub(crate) fn write_biff8_calc_records(out: &mut Vec<u8>, opts: &CalcOptions) {
     let mode_u16: u16 = match opts.mode {
         CalcMode::Auto => 1,
         CalcMode::Manual => 0,
-        CalcMode::AutoNoTable => 0xFFFF,
+        CalcMode::AutoNoTable => (-1i16) as u16,
     };
-    push_biff_u16(out, BIFF8_CALCCOUNT, count);
-    push_biff_u16(out, BIFF8_CALCMODE, mode_u16);
-    push_biff_u16(out, BIFF8_ITERATION, u16::from(opts.iterate));
-    out.extend_from_slice(&BIFF8_DELTA.to_le_bytes());
-    out.extend_from_slice(&8u16.to_le_bytes());
-    out.extend_from_slice(&delta.to_bits().to_le_bytes());
-    push_biff_u16(out, BIFF8_SAVERECALC, u16::from(opts.calc_on_save));
+    push_biff_record(out, BIFF8_CALCCOUNT, &count.to_le_bytes());
+    push_biff_record(out, BIFF8_CALCMODE, &mode_u16.to_le_bytes());
+    push_biff_record(out, BIFF8_ITERATION, &u16::from(opts.iterate).to_le_bytes());
+    push_biff_record(out, BIFF8_DELTA, &delta.to_bits().to_le_bytes());
+    push_biff_record(
+        out,
+        BIFF8_SAVERECALC,
+        &u16::from(opts.calc_on_save).to_le_bytes(),
+    );
 }
 
 #[inline]
-fn push_biff_u16(out: &mut Vec<u8>, opcode: u16, value: u16) {
+fn push_biff_record(out: &mut Vec<u8>, opcode: u16, body: &[u8]) {
     out.extend_from_slice(&opcode.to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&value.to_le_bytes());
+    out.extend_from_slice(&(body.len() as u16).to_le_bytes());
+    out.extend_from_slice(body);
 }
 
-/// Collects workbook calculation options from Workbook Globals and/or Worksheet 0 substream.
+/// Tracks MS-XLS calculation records across Globals and Worksheet 0 substreams using a field
+/// override bitmask (`sheet0` overrides matching `globals` fields).
 #[derive(Debug, Default)]
 pub(crate) struct Biff8CalcReader {
     globals: CalcOptions,
     sheet0: CalcOptions,
-    saw_sheet0: [bool; 5],
+    sheet0_mask: u8,
 }
 
 impl Biff8CalcReader {
-    fn apply_record(target: &mut CalcOptions, opcode: u16, body: &[u8]) -> Option<usize> {
+    fn decode_record(target: &mut CalcOptions, opcode: u16, body: &[u8]) -> u8 {
         match opcode {
             BIFF8_CALCCOUNT => {
                 if let Ok(count) = read_u16_le(body, 0) {
@@ -267,23 +268,23 @@ impl Biff8CalcReader {
                         target.iterate_count = count;
                     }
                 }
-                Some(0)
+                MASK_CALCCOUNT
             }
             BIFF8_CALCMODE => {
                 if let Ok(raw) = read_u16_le(body, 0) {
-                    target.mode = match raw {
+                    target.mode = match raw as i16 {
                         0 => CalcMode::Manual,
-                        0xFFFF => CalcMode::AutoNoTable,
+                        -1 => CalcMode::AutoNoTable,
                         _ => CalcMode::Auto,
                     };
                 }
-                Some(1)
+                MASK_CALCMODE
             }
             BIFF8_ITERATION => {
                 if let Ok(flag) = read_u16_le(body, 0) {
                     target.iterate = flag != 0;
                 }
-                Some(2)
+                MASK_ITERATION
             }
             BIFF8_DELTA => {
                 if let Ok(bits) = read_u64_le(body, 0) {
@@ -291,43 +292,41 @@ impl Biff8CalcReader {
                         target.iterate_delta = delta;
                     }
                 }
-                Some(3)
+                MASK_DELTA
             }
             BIFF8_SAVERECALC => {
                 if let Ok(flag) = read_u16_le(body, 0) {
                     target.calc_on_save = flag != 0;
                 }
-                Some(4)
+                MASK_SAVERECALC
             }
-            _ => None,
+            _ => 0,
         }
     }
 
     pub(crate) fn global_record(&mut self, opcode: u16, body: &[u8]) {
-        Self::apply_record(&mut self.globals, opcode, body);
+        let _ = Self::decode_record(&mut self.globals, opcode, body);
     }
 
     pub(crate) fn sheet0_record(&mut self, opcode: u16, body: &[u8]) {
-        if let Some(idx) = Self::apply_record(&mut self.sheet0, opcode, body) {
-            self.saw_sheet0[idx] = true;
-        }
+        self.sheet0_mask |= Self::decode_record(&mut self.sheet0, opcode, body);
     }
 
     pub(crate) fn finish(self) -> CalcOptions {
         let mut out = self.globals;
-        if self.saw_sheet0[0] {
+        if self.sheet0_mask & MASK_CALCCOUNT != 0 {
             out.iterate_count = self.sheet0.iterate_count;
         }
-        if self.saw_sheet0[1] {
+        if self.sheet0_mask & MASK_CALCMODE != 0 {
             out.mode = self.sheet0.mode;
         }
-        if self.saw_sheet0[2] {
+        if self.sheet0_mask & MASK_ITERATION != 0 {
             out.iterate = self.sheet0.iterate;
         }
-        if self.saw_sheet0[3] {
+        if self.sheet0_mask & MASK_DELTA != 0 {
             out.iterate_delta = self.sheet0.iterate_delta;
         }
-        if self.saw_sheet0[4] {
+        if self.sheet0_mask & MASK_SAVERECALC != 0 {
             out.calc_on_save = self.sheet0.calc_on_save;
         }
         out

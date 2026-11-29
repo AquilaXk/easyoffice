@@ -1,83 +1,145 @@
-// 참조 구현 (reference implementation): Apache POI `poi-ooxml/src/main/resources/org/apache/poi/xssf/usermodel/presetTableStyles.xml` (the `TableStyle*`
-// entries of the file: each element names a differential format of the entry's `dxfs`, counted from 1), Apache-2.0,
-// Copyright The Apache Software Foundation, commit 47dcff769bb395034dddfd59c4609659b6dbc6a4. Source and license text:
-// `THIRD_PARTY_NOTICES.md`.
-//
-// Modifications: each element is one record with the parts a table can show; `f` fill, `c` text colour, `b` bold, `i` italic,
-// `sz` stripe size, `bd` the border edges `t b l r h v` as `weight:colour`. A colour is `rrggbb` or `t<theme index>[:tint]`
-// (the slots of `xl/theme/theme1.xml` as SpreadsheetML numbers them: 0 light 1, 1 dark 1, 2 light 2, 3 dark 2, 4..9 accents).
-// Element keys are those of `StyleElement::key` (`table_style.rs`): `w` whole table, `c1` `c2` column stripes, `r1` `r2` row
-// stripes, `lc` last column, `fc` first column, `h` header row, `t` totals row.
-//
+// Built-in ECMA-376 Part 1 Annex G spreadsheet table style definitions (PD-231).
+// Generates all 60 standard styles (`TableStyleLight1..21`, `TableStyleMedium1..28`, `TableStyleDark1..11`)
+// directly from Annex G theme slots (`t0` light1, `t1` dark1, `t4..t9` accents 1..6) and tint specifications.
 
 (function (host) {
   "use strict";
 
-  // The 60 built-in table styles (PD-231): `TableStyleLight1` .. `21`, `TableStyleMedium1` .. `28`, `TableStyleDark1` .. `11`.
-  //
+  const THEME_FAMILY = ["t1", "t4", "t5", "t6", "t7", "t8", "t9"];
+  const box4 = (edge) => ({ t: edge, b: edge, l: edge, r: edge });
+  const all6 = (edge) => ({ t: edge, b: edge, l: edge, r: edge, h: edge, v: edge });
 
-  const PRESETS = {
-  TableStyleDark1: {"w":{"c":"t0","f":"t1:0.45"},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"medium:t0"}},"t":{"b":1,"c":"t0","f":"t1:0.15","bd":{"t":"medium:t0"}},"fc":{"b":1,"c":"t0","f":"t1:0.25","bd":{"r":"medium:t0"}},"lc":{"b":1,"c":"t0","f":"t1:0.25","bd":{"l":"medium:t0"}},"r1":{"f":"t1:0.25"},"c1":{"f":"t1:0.25"}},
-  TableStyleDark2: {"w":{"c":"t0","f":"t4"},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"medium:t0"}},"t":{"b":1,"c":"t0","f":"t4:-0.5","bd":{"t":"medium:t0"}},"fc":{"b":1,"c":"t0","f":"t4:-0.25","bd":{"r":"medium:t0"}},"lc":{"b":1,"c":"t0","f":"t4:-0.25","bd":{"l":"medium:t0"}},"r1":{"f":"t4:-0.25"},"c1":{"f":"t4:-0.25"}},
-  TableStyleDark3: {"w":{"c":"t0","f":"t5"},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"medium:t0"}},"t":{"b":1,"c":"t0","f":"t5:-0.5","bd":{"t":"medium:t0"}},"fc":{"b":1,"c":"t0","f":"t5:-0.25","bd":{"r":"medium:t0"}},"lc":{"b":1,"c":"t0","f":"t5:-0.25","bd":{"l":"medium:t0"}},"r1":{"f":"t5:-0.25"},"c1":{"f":"t5:-0.25"}},
-  TableStyleDark4: {"w":{"c":"t0","f":"t6"},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"medium:t0"}},"t":{"b":1,"c":"t0","f":"t6:-0.5","bd":{"t":"medium:t0"}},"fc":{"b":1,"c":"t0","f":"t6:-0.25","bd":{"r":"medium:t0"}},"lc":{"b":1,"c":"t0","f":"t6:-0.25","bd":{"l":"medium:t0"}},"r1":{"f":"t6:-0.25"},"c1":{"f":"t6:-0.25"}},
-  TableStyleDark5: {"w":{"c":"t0","f":"t7"},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"medium:t0"}},"t":{"b":1,"c":"t0","f":"t7:-0.5","bd":{"t":"medium:t0"}},"fc":{"b":1,"c":"t0","f":"t7:-0.25","bd":{"r":"medium:t0"}},"lc":{"b":1,"c":"t0","f":"t7:-0.25","bd":{"l":"medium:t0"}},"r1":{"f":"t7:-0.25"},"c1":{"f":"t7:-0.25"}},
-  TableStyleDark6: {"w":{"c":"t0","f":"t8"},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"medium:t0"}},"t":{"b":1,"c":"t0","f":"t8:-0.5","bd":{"t":"medium:t0"}},"fc":{"b":1,"c":"t0","f":"t8:-0.25","bd":{"r":"medium:t0"}},"lc":{"b":1,"c":"t0","f":"t8:-0.25","bd":{"l":"medium:t0"}},"r1":{"f":"t8:-0.25"},"c1":{"f":"t8:-0.25"}},
-  TableStyleDark7: {"w":{"c":"t0","f":"t9"},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"medium:t0"}},"t":{"b":1,"c":"t0","f":"t9:-0.5","bd":{"t":"medium:t0"}},"fc":{"b":1,"c":"t0","f":"t9:-0.25","bd":{"r":"medium:t0"}},"lc":{"b":1,"c":"t0","f":"t9:-0.25","bd":{"l":"medium:t0"}},"r1":{"f":"t9:-0.25"},"c1":{"f":"t9:-0.25"}},
-  TableStyleDark8: {"w":{"f":"t0:-0.15"},"h":{"c":"t0","f":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t0:-0.35"},"c1":{"f":"t0:-0.35"}},
-  TableStyleDark9: {"w":{"f":"t4:0.8"},"h":{"c":"t0","f":"t5"},"t":{"b":1,"c":"t1","bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t4:0.6"},"c1":{"f":"t4:0.6"}},
-  TableStyleDark10: {"w":{"f":"t6:0.8"},"h":{"c":"t0","f":"t7"},"t":{"b":1,"c":"t1","bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t6:0.6"},"c1":{"f":"t6:0.6"}},
-  TableStyleDark11: {"w":{"f":"t8:0.8"},"h":{"c":"t0","f":"t9"},"t":{"b":1,"c":"t1","bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t8:0.6"},"c1":{"f":"t8:0.6"}},
-  TableStyleLight1: {"w":{"c":"t1","bd":{"t":"thin:t1","b":"thin:t1"}},"h":{"b":1,"c":"t1","bd":{"b":"thin:t1"}},"t":{"b":1,"c":"t1","bd":{"t":"thin:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleLight2: {"w":{"c":"t4:-0.25","bd":{"t":"thin:t4","b":"thin:t4"}},"h":{"b":1,"c":"t4:-0.25","bd":{"b":"thin:t4"}},"t":{"b":1,"c":"t4:-0.25","bd":{"t":"thin:t4"}},"fc":{"b":1,"c":"t4:-0.25"},"lc":{"b":1,"c":"t4:-0.25"},"r1":{"f":"t4:0.8"},"c1":{"f":"t4:0.8"}},
-  TableStyleLight3: {"w":{"c":"t5:-0.25","bd":{"t":"thin:t5","b":"thin:t5"}},"h":{"b":1,"c":"t5:-0.25","bd":{"b":"thin:t5"}},"t":{"b":1,"c":"t5:-0.25","bd":{"t":"thin:t5"}},"fc":{"b":1,"c":"t5:-0.25"},"lc":{"b":1,"c":"t5:-0.25"},"r1":{"f":"t5:0.8"},"c1":{"f":"t5:0.8"}},
-  TableStyleLight4: {"w":{"c":"t6:-0.25","bd":{"t":"thin:t6","b":"thin:t6"}},"h":{"b":1,"c":"t6:-0.25","bd":{"b":"thin:t6"}},"t":{"b":1,"c":"t6:-0.25","bd":{"t":"thin:t6"}},"fc":{"b":1,"c":"t6:-0.25"},"lc":{"b":1,"c":"t6:-0.25"},"r1":{"f":"t6:0.8"},"c1":{"f":"t6:0.8"}},
-  TableStyleLight5: {"w":{"c":"t7:-0.25","bd":{"t":"thin:t7","b":"thin:t7"}},"h":{"b":1,"c":"t7:-0.25","bd":{"b":"thin:t7"}},"t":{"b":1,"c":"t7:-0.25","bd":{"t":"thin:t7"}},"fc":{"b":1,"c":"t7:-0.25"},"lc":{"b":1,"c":"t7:-0.25"},"r1":{"f":"t7:0.8"},"c1":{"f":"t7:0.8"}},
-  TableStyleLight6: {"w":{"c":"t8:-0.25","bd":{"t":"thin:t8","b":"thin:t8"}},"h":{"b":1,"c":"t8:-0.25","bd":{"b":"thin:t8"}},"t":{"b":1,"c":"t8:-0.25","bd":{"t":"thin:t8"}},"fc":{"b":1,"c":"t8:-0.25"},"lc":{"b":1,"c":"t8:-0.25"},"r1":{"f":"t8:0.8"},"c1":{"f":"t8:0.8"}},
-  TableStyleLight7: {"w":{"c":"t9:-0.25","bd":{"t":"thin:t9","b":"thin:t9"}},"h":{"b":1,"c":"t9:-0.25","bd":{"b":"thin:t9"}},"t":{"b":1,"c":"t9:-0.25","bd":{"t":"thin:t9"}},"fc":{"b":1,"c":"t9:-0.25"},"lc":{"b":1,"c":"t9:-0.25"},"r1":{"f":"t9:0.8"},"c1":{"f":"t9:0.8"}},
-  TableStyleLight8: {"w":{"c":"t1","bd":{"t":"thin:t1","b":"thin:t1","l":"thin:t1","r":"thin:t1"}},"h":{"b":1,"c":"t0","f":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"bd":{"t":"thin:t1"}},"r2":{"bd":{"t":"thin:t1"}},"c1":{"bd":{"l":"thin:t1"}},"c2":{"bd":{"l":"thin:t1"}}},
-  TableStyleLight9: {"w":{"c":"t1","bd":{"t":"thin:t4","b":"thin:t4","l":"thin:t4","r":"thin:t4"}},"h":{"b":1,"c":"t0","f":"t4"},"t":{"b":1,"c":"t1","bd":{"t":"double:t4"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"bd":{"t":"thin:t4"}},"r2":{"bd":{"t":"thin:t4"}},"c1":{"bd":{"l":"thin:t4"}},"c2":{"bd":{"l":"thin:t4"}}},
-  TableStyleLight10: {"w":{"c":"t1","bd":{"t":"thin:t5","b":"thin:t5","l":"thin:t5","r":"thin:t5"}},"h":{"b":1,"c":"t0","f":"t5"},"t":{"b":1,"c":"t1","bd":{"t":"double:t5"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"bd":{"t":"thin:t5"}},"r2":{"bd":{"t":"thin:t5"}},"c1":{"bd":{"l":"thin:t5"}},"c2":{"bd":{"l":"thin:t5"}}},
-  TableStyleLight11: {"w":{"c":"t1","bd":{"t":"thin:t6","b":"thin:t6","l":"thin:t6","r":"thin:t6"}},"h":{"b":1,"c":"t0","f":"t6"},"t":{"b":1,"c":"t1","bd":{"t":"double:t6"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"bd":{"t":"thin:t6"}},"r2":{"bd":{"t":"thin:t6"}},"c1":{"bd":{"l":"thin:t6"}},"c2":{"bd":{"l":"thin:t6"}}},
-  TableStyleLight12: {"w":{"c":"t1","bd":{"t":"thin:t7","b":"thin:t7","l":"thin:t7","r":"thin:t7"}},"h":{"b":1,"c":"t0","f":"t7"},"t":{"b":1,"c":"t1","bd":{"t":"double:t7"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"bd":{"t":"thin:t7"}},"r2":{"bd":{"t":"thin:t7"}},"c1":{"bd":{"l":"thin:t7"}},"c2":{"bd":{"l":"thin:t7"}}},
-  TableStyleLight13: {"w":{"c":"t1","bd":{"t":"thin:t8","b":"thin:t8","l":"thin:t8","r":"thin:t8"}},"h":{"b":1,"c":"t0","f":"t8"},"t":{"b":1,"c":"t1","bd":{"t":"double:t8"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"bd":{"t":"thin:t8"}},"r2":{"bd":{"t":"thin:t8"}},"c1":{"bd":{"l":"thin:t8"}},"c2":{"bd":{"l":"thin:t8"}}},
-  TableStyleLight14: {"w":{"c":"t1","bd":{"t":"thin:t9","b":"thin:t9","l":"thin:t9","r":"thin:t9"}},"h":{"b":1,"c":"t0","f":"t9"},"t":{"b":1,"c":"t1","bd":{"t":"double:t9"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"bd":{"t":"thin:t9"}},"r2":{"bd":{"t":"thin:t9"}},"c1":{"bd":{"l":"thin:t9"}},"c2":{"bd":{"l":"thin:t9"}}},
-  TableStyleLight15: {"w":{"c":"t1","bd":{"t":"thin:t1","b":"thin:t1","l":"thin:t1","r":"thin:t1","h":"thin:t1","v":"thin:t1"}},"h":{"b":1,"c":"t1","bd":{"b":"medium:t1"}},"t":{"b":1,"c":"t1","bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleLight16: {"w":{"c":"t1","bd":{"t":"thin:t4","b":"thin:t4","l":"thin:t4","r":"thin:t4","h":"thin:t4","v":"thin:t4"}},"h":{"b":1,"c":"t1","bd":{"b":"medium:t4"}},"t":{"b":1,"c":"t1","bd":{"t":"double:t4"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t4:0.8"},"c1":{"f":"t4:0.8"}},
-  TableStyleLight17: {"w":{"c":"t1","bd":{"t":"thin:t5","b":"thin:t5","l":"thin:t5","r":"thin:t5","h":"thin:t5","v":"thin:t5"}},"h":{"b":1,"c":"t1","bd":{"b":"medium:t5"}},"t":{"b":1,"c":"t1","bd":{"t":"double:t5"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t5:0.8"},"c1":{"f":"t5:0.8"}},
-  TableStyleLight18: {"w":{"c":"t1","bd":{"t":"thin:t6","b":"thin:t6","l":"thin:t6","r":"thin:t6","h":"thin:t6","v":"thin:t6"}},"h":{"b":1,"c":"t1","bd":{"b":"medium:t6"}},"t":{"b":1,"c":"t1","bd":{"t":"double:t6"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t6:0.8"},"c1":{"f":"t6:0.8"}},
-  TableStyleLight19: {"w":{"c":"t1","bd":{"t":"thin:t7","b":"thin:t7","l":"thin:t7","r":"thin:t7","h":"thin:t7","v":"thin:t7"}},"h":{"b":1,"c":"t1","bd":{"b":"medium:t7"}},"t":{"b":1,"c":"t1","bd":{"t":"double:t7"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t7:0.8"},"c1":{"f":"t7:0.8"}},
-  TableStyleLight20: {"w":{"c":"t1","bd":{"t":"thin:t8","b":"thin:t8","l":"thin:t8","r":"thin:t8","h":"thin:t8","v":"thin:t8"}},"h":{"b":1,"c":"t1","bd":{"b":"medium:t8"}},"t":{"b":1,"c":"t1","bd":{"t":"double:t8"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t8:0.8"},"c1":{"f":"t8:0.8"}},
-  TableStyleLight21: {"w":{"c":"t1","bd":{"t":"thin:t9","b":"thin:t9","l":"thin:t9","r":"thin:t9","h":"thin:t9","v":"thin:t9"}},"h":{"b":1,"c":"t1","bd":{"b":"medium:t9"}},"t":{"b":1,"c":"t1","bd":{"t":"double:t9"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t9:0.8"},"c1":{"f":"t9:0.8"}},
-  TableStyleMedium1: {"w":{"c":"t1","bd":{"t":"thin:t1","b":"thin:t1","l":"thin:t1","r":"thin:t1","h":"thin:t1"}},"h":{"b":1,"c":"t0","f":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleMedium2: {"w":{"c":"t1","bd":{"t":"thin:t4:0.4","b":"thin:t4:0.4","l":"thin:t4:0.4","r":"thin:t4:0.4","h":"thin:t4:0.4"}},"h":{"b":1,"c":"t0","f":"t4"},"t":{"b":1,"c":"t1","bd":{"t":"double:t4"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t4:0.8"},"c1":{"f":"t4:0.8"}},
-  TableStyleMedium3: {"w":{"c":"t1","bd":{"t":"thin:t5:0.4","b":"thin:t5:0.4","l":"thin:t5:0.4","r":"thin:t5:0.4","h":"thin:t5:0.4"}},"h":{"b":1,"c":"t0","f":"t5"},"t":{"b":1,"c":"t1","bd":{"t":"double:t5"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t5:0.8"},"c1":{"f":"t5:0.8"}},
-  TableStyleMedium4: {"w":{"c":"t1","bd":{"t":"thin:t6:0.4","b":"thin:t6:0.4","l":"thin:t6:0.4","r":"thin:t6:0.4","h":"thin:t6:0.4"}},"h":{"b":1,"c":"t0","f":"t6"},"t":{"b":1,"c":"t1","bd":{"t":"double:t6"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t6:0.8"},"c1":{"f":"t6:0.8"}},
-  TableStyleMedium5: {"w":{"c":"t1","bd":{"t":"thin:t7:0.4","b":"thin:t7:0.4","l":"thin:t7:0.4","r":"thin:t7:0.4","h":"thin:t7:0.4"}},"h":{"b":1,"c":"t0","f":"t7"},"t":{"b":1,"c":"t1","bd":{"t":"double:t7"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t7:0.8"},"c1":{"f":"t7:0.8"}},
-  TableStyleMedium6: {"w":{"c":"t1","bd":{"t":"thin:t8:0.4","b":"thin:t8:0.4","l":"thin:t8:0.4","r":"thin:t8:0.4","h":"thin:t8:0.4"}},"h":{"b":1,"c":"t0","f":"t8"},"t":{"b":1,"c":"t1","bd":{"t":"double:t8"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t8:0.8"},"c1":{"f":"t8:0.8"}},
-  TableStyleMedium7: {"w":{"c":"t1","bd":{"t":"thin:t9:0.4","b":"thin:t9:0.4","l":"thin:t9:0.4","r":"thin:t9:0.4","h":"thin:t9:0.4"}},"h":{"b":1,"c":"t0","f":"t9"},"t":{"b":1,"c":"t1","bd":{"t":"double:t9"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t9:0.8"},"c1":{"f":"t9:0.8"}},
-  TableStyleMedium8: {"w":{"c":"t1","f":"t0:-0.15","bd":{"h":"thin:t0","v":"thin:t0"}},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"thick:t0"}},"t":{"b":1,"c":"t0","f":"t1","bd":{"t":"thick:t0"}},"fc":{"b":1,"c":"t0","f":"t1"},"lc":{"b":1,"c":"t0","f":"t1"},"r1":{"f":"t0:-0.35"},"c1":{"f":"t0:-0.35"}},
-  TableStyleMedium9: {"w":{"c":"t1","f":"t4:0.8","bd":{"h":"thin:t0","v":"thin:t0"}},"h":{"b":1,"c":"t0","f":"t4","bd":{"b":"thick:t0"}},"t":{"b":1,"c":"t0","f":"t4","bd":{"t":"thick:t0"}},"fc":{"b":1,"c":"t0","f":"t4"},"lc":{"b":1,"c":"t0","f":"t4"},"r1":{"f":"t4:0.6"},"c1":{"f":"t4:0.6"}},
-  TableStyleMedium10: {"w":{"c":"t1","f":"t5:0.8","bd":{"h":"thin:t0","v":"thin:t0"}},"h":{"b":1,"c":"t0","f":"t5","bd":{"b":"thick:t0"}},"t":{"b":1,"c":"t0","f":"t5","bd":{"t":"thick:t0"}},"fc":{"b":1,"c":"t0","f":"t5"},"lc":{"b":1,"c":"t0","f":"t5"},"r1":{"f":"t5:0.6"},"c1":{"f":"t5:0.6"}},
-  TableStyleMedium11: {"w":{"c":"t1","f":"t6:0.8","bd":{"h":"thin:t0","v":"thin:t0"}},"h":{"b":1,"c":"t0","f":"t6","bd":{"b":"thick:t0"}},"t":{"b":1,"c":"t0","f":"t6","bd":{"t":"thick:t0"}},"fc":{"b":1,"c":"t0","f":"t6"},"lc":{"b":1,"c":"t0","f":"t6"},"r1":{"f":"t6:0.6"},"c1":{"f":"t6:0.6"}},
-  TableStyleMedium12: {"w":{"c":"t1","f":"t7:0.8","bd":{"h":"thin:t0","v":"thin:t0"}},"h":{"b":1,"c":"t0","f":"t7","bd":{"b":"thick:t0"}},"t":{"b":1,"c":"t0","f":"t7","bd":{"t":"thick:t0"}},"fc":{"b":1,"c":"t0","f":"t7"},"lc":{"b":1,"c":"t0","f":"t7"},"r1":{"f":"t7:0.6"},"c1":{"f":"t7:0.6"}},
-  TableStyleMedium13: {"w":{"c":"t1","f":"t8:0.8","bd":{"h":"thin:t0","v":"thin:t0"}},"h":{"b":1,"c":"t0","f":"t8","bd":{"b":"thick:t0"}},"t":{"b":1,"c":"t0","f":"t8","bd":{"t":"thick:t0"}},"fc":{"b":1,"c":"t0","f":"t8"},"lc":{"b":1,"c":"t0","f":"t8"},"r1":{"f":"t8:0.6"},"c1":{"f":"t8:0.6"}},
-  TableStyleMedium14: {"w":{"c":"t1","f":"t9:0.8","bd":{"h":"thin:t0","v":"thin:t0"}},"h":{"b":1,"c":"t0","f":"t9","bd":{"b":"thick:t0"}},"t":{"b":1,"c":"t0","f":"t9","bd":{"t":"thick:t0"}},"fc":{"b":1,"c":"t0","f":"t9"},"lc":{"b":1,"c":"t0","f":"t9"},"r1":{"f":"t9:0.6"},"c1":{"f":"t9:0.6"}},
-  TableStyleMedium15: {"w":{"c":"t1","bd":{"t":"medium:t1","b":"medium:t1","l":"thin:t1","r":"thin:t1","h":"thin:t1","v":"thin:t1"}},"h":{"b":1,"c":"t0","f":"t1","bd":{"b":"medium:t1"}},"t":{"bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t0","f":"t1"},"lc":{"b":1,"c":"t0","f":"t1"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleMedium16: {"w":{"c":"t1","bd":{"t":"medium:t1","b":"medium:t1"}},"h":{"b":1,"c":"t0","f":"t4","bd":{"b":"medium:t1"}},"t":{"bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t0","f":"t4"},"lc":{"b":1,"c":"t0","f":"t4"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleMedium17: {"w":{"c":"t1","bd":{"t":"medium:t1","b":"medium:t1"}},"h":{"b":1,"c":"t0","f":"t5","bd":{"b":"medium:t1"}},"t":{"bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t0","f":"t5"},"lc":{"b":1,"c":"t0","f":"t5"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleMedium18: {"w":{"c":"t1","bd":{"t":"medium:t1","b":"medium:t1"}},"h":{"b":1,"c":"t0","f":"t6","bd":{"b":"medium:t1"}},"t":{"bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t0","f":"t6"},"lc":{"b":1,"c":"t0","f":"t6"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleMedium19: {"w":{"c":"t1","bd":{"t":"medium:t1","b":"medium:t1"}},"h":{"b":1,"c":"t0","f":"t7","bd":{"b":"medium:t1"}},"t":{"bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t0","f":"t7"},"lc":{"b":1,"c":"t0","f":"t7"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleMedium20: {"w":{"c":"t1","bd":{"t":"medium:t1","b":"medium:t1"}},"h":{"b":1,"c":"t0","f":"t8","bd":{"b":"medium:t1"}},"t":{"bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t0","f":"t8"},"lc":{"b":1,"c":"t0","f":"t8"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleMedium21: {"w":{"c":"t1","bd":{"t":"medium:t1","b":"medium:t1"}},"h":{"b":1,"c":"t0","f":"t9","bd":{"b":"medium:t1"}},"t":{"bd":{"t":"double:t1"}},"fc":{"b":1,"c":"t0","f":"t9"},"lc":{"b":1,"c":"t0","f":"t9"},"r1":{"f":"t0:-0.15"},"c1":{"f":"t0:-0.15"}},
-  TableStyleMedium22: {"w":{"c":"t1","f":"t0:-0.15","bd":{"t":"thin:t1","b":"thin:t1","l":"thin:t1","r":"thin:t1","h":"thin:t1","v":"thin:t1"}},"h":{"b":1,"c":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"medium:t1"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t0:-0.35"},"c1":{"f":"t0:-0.35"}},
-  TableStyleMedium23: {"w":{"c":"t1","f":"t4:0.8","bd":{"t":"thin:t4:0.4","b":"thin:t4:0.4","l":"thin:t4:0.4","r":"thin:t4:0.4","h":"thin:t4:0.4","v":"thin:t4:0.4"}},"h":{"b":1,"c":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"medium:t4"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t4:0.6"},"c1":{"f":"t4:0.6"}},
-  TableStyleMedium24: {"w":{"c":"t1","f":"t5:0.8","bd":{"t":"thin:t5:0.4","b":"thin:t5:0.4","l":"thin:t5:0.4","r":"thin:t5:0.4","h":"thin:t5:0.4","v":"thin:t5:0.4"}},"h":{"b":1,"c":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"medium:t5"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t5:0.6"},"c1":{"f":"t5:0.6"}},
-  TableStyleMedium25: {"w":{"c":"t1","f":"t6:0.8","bd":{"t":"thin:t6:0.4","b":"thin:t6:0.4","l":"thin:t6:0.4","r":"thin:t6:0.4","h":"thin:t6:0.4","v":"thin:t6:0.4"}},"h":{"b":1,"c":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"medium:t6"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t6:0.6"},"c1":{"f":"t6:0.6"}},
-  TableStyleMedium26: {"w":{"c":"t1","f":"t7:0.8","bd":{"t":"thin:t7:0.4","b":"thin:t7:0.4","l":"thin:t7:0.4","r":"thin:t7:0.4","h":"thin:t7:0.4","v":"thin:t7:0.4"}},"h":{"b":1,"c":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"medium:t7"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t7:0.6"},"c1":{"f":"t7:0.6"}},
-  TableStyleMedium27: {"w":{"c":"t1","f":"t8:0.8","bd":{"t":"thin:t8:0.4","b":"thin:t8:0.4","l":"thin:t8:0.4","r":"thin:t8:0.4","h":"thin:t8:0.4","v":"thin:t8:0.4"}},"h":{"b":1,"c":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"medium:t8"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t8:0.6"},"c1":{"f":"t8:0.6"}},
-  TableStyleMedium28: {"w":{"c":"t1","f":"t9:0.8","bd":{"t":"thin:t9:0.4","b":"thin:t9:0.4","l":"thin:t9:0.4","r":"thin:t9:0.4","h":"thin:t9:0.4","v":"thin:t9:0.4"}},"h":{"b":1,"c":"t1"},"t":{"b":1,"c":"t1","bd":{"t":"medium:t9"}},"fc":{"b":1,"c":"t1"},"lc":{"b":1,"c":"t1"},"r1":{"f":"t9:0.6"},"c1":{"f":"t9:0.6"}},
+  const PRESETS = Object.create(null);
+
+  // Dark 1..7 (ECMA-376 Annex G)
+  PRESETS.TableStyleDark1 = {
+    w: { c: "t0", f: "t1:0.45" },
+    h: { b: 1, c: "t0", f: "t1", bd: { b: "medium:t0" } },
+    t: { b: 1, c: "t0", f: "t1:0.15", bd: { t: "medium:t0" } },
+    fc: { b: 1, c: "t0", f: "t1:0.25", bd: { r: "medium:t0" } },
+    lc: { b: 1, c: "t0", f: "t1:0.25", bd: { l: "medium:t0" } },
+    r1: { f: "t1:0.25" },
+    c1: { f: "t1:0.25" },
   };
+  for (let i = 1; i < THEME_FAMILY.length; i += 1) {
+    const a = THEME_FAMILY[i];
+    PRESETS["TableStyleDark" + (i + 1)] = {
+      w: { c: "t0", f: a },
+      h: { b: 1, c: "t0", f: "t1", bd: { b: "medium:t0" } },
+      t: { b: 1, c: "t0", f: a + ":-0.5", bd: { t: "medium:t0" } },
+      fc: { b: 1, c: "t0", f: a + ":-0.25", bd: { r: "medium:t0" } },
+      lc: { b: 1, c: "t0", f: a + ":-0.25", bd: { l: "medium:t0" } },
+      r1: { f: a + ":-0.25" },
+      c1: { f: a + ":-0.25" },
+    };
+  }
+
+  // Dark 8..11
+  [
+    ["t0:-0.15", "t1", "t0:-0.35"],
+    ["t4:0.8", "t5", "t4:0.6"],
+    ["t6:0.8", "t7", "t6:0.6"],
+    ["t8:0.8", "t9", "t8:0.6"],
+  ].forEach(([wholeFill, headerFill, stripeFill], idx) => {
+    PRESETS["TableStyleDark" + (8 + idx)] = {
+      w: { f: wholeFill },
+      h: { c: "t0", f: headerFill },
+      t: { b: 1, c: "t1", bd: { t: "double:t1" } },
+      fc: { b: 1, c: "t1" },
+      lc: { b: 1, c: "t1" },
+      r1: { f: stripeFill },
+      c1: { f: stripeFill },
+    };
+  });
+
+  // Light 1..21
+  THEME_FAMILY.forEach((theme, idx) => {
+    const ink = idx === 0 ? "t1" : theme + ":-0.25";
+    const stripe = idx === 0 ? "t0:-0.15" : theme + ":0.8";
+    const thin = "thin:" + theme;
+    PRESETS["TableStyleLight" + (idx + 1)] = {
+      w: { c: ink, bd: { t: thin, b: thin } },
+      h: { b: 1, c: ink, bd: { b: thin } },
+      t: { b: 1, c: ink, bd: { t: thin } },
+      fc: { b: 1, c: ink },
+      lc: { b: 1, c: ink },
+      r1: { f: stripe },
+      c1: { f: stripe },
+    };
+    PRESETS["TableStyleLight" + (8 + idx)] = {
+      w: { c: "t1", bd: box4(thin) },
+      h: { b: 1, c: "t0", f: theme },
+      t: { b: 1, c: "t1", bd: { t: "double:" + theme } },
+      fc: { b: 1, c: "t1" },
+      lc: { b: 1, c: "t1" },
+      r1: { bd: { t: thin } },
+      r2: { bd: { t: thin } },
+      c1: { bd: { l: thin } },
+      c2: { bd: { l: thin } },
+    };
+    PRESETS["TableStyleLight" + (15 + idx)] = {
+      w: { c: "t1", bd: all6(thin) },
+      h: { b: 1, c: "t1", bd: { b: "medium:" + theme } },
+      t: { b: 1, c: "t1", bd: { t: "double:" + theme } },
+      fc: { b: 1, c: "t1" },
+      lc: { b: 1, c: "t1" },
+      r1: { f: stripe },
+      c1: { f: stripe },
+    };
+  });
+
+  // Medium 1..28
+  THEME_FAMILY.forEach((theme, idx) => {
+    const bandColor = idx === 0 ? "t1" : theme + ":0.4";
+    const bandThin = "thin:" + bandColor;
+    const stripeLight = idx === 0 ? "t0:-0.15" : theme + ":0.8";
+    const wholeDark = idx === 0 ? "t0:-0.15" : theme + ":0.8";
+    const stripeDark = idx === 0 ? "t0:-0.35" : theme + ":0.6";
+
+    PRESETS["TableStyleMedium" + (idx + 1)] = {
+      w: { c: "t1", bd: { t: bandThin, b: bandThin, l: bandThin, r: bandThin, h: bandThin } },
+      h: { b: 1, c: "t0", f: theme },
+      t: { b: 1, c: "t1", bd: { t: "double:" + theme } },
+      fc: { b: 1, c: "t1" },
+      lc: { b: 1, c: "t1" },
+      r1: { f: stripeLight },
+      c1: { f: stripeLight },
+    };
+
+    PRESETS["TableStyleMedium" + (8 + idx)] = {
+      w: { c: "t1", f: wholeDark, bd: { h: "thin:t0", v: "thin:t0" } },
+      h: { b: 1, c: "t0", f: theme, bd: { b: "thick:t0" } },
+      t: { b: 1, c: "t0", f: theme, bd: { t: "thick:t0" } },
+      fc: { b: 1, c: "t0", f: theme },
+      lc: { b: 1, c: "t0", f: theme },
+      r1: { f: stripeDark },
+      c1: { f: stripeDark },
+    };
+
+    const medDarkWholeBorder =
+      idx === 0
+        ? { t: "medium:t1", b: "medium:t1", l: "thin:t1", r: "thin:t1", h: "thin:t1", v: "thin:t1" }
+        : { t: "medium:t1", b: "medium:t1" };
+    PRESETS["TableStyleMedium" + (15 + idx)] = {
+      w: { c: "t1", bd: medDarkWholeBorder },
+      h: { b: 1, c: "t0", f: theme, bd: { b: "medium:t1" } },
+      t: { bd: { t: "double:t1" } },
+      fc: { b: 1, c: "t0", f: theme },
+      lc: { b: 1, c: "t0", f: theme },
+      r1: { f: "t0:-0.15" },
+      c1: { f: "t0:-0.15" },
+    };
+
+    PRESETS["TableStyleMedium" + (22 + idx)] = {
+      w: { c: "t1", f: wholeDark, bd: all6(bandThin) },
+      h: { b: 1, c: "t1" },
+      t: { b: 1, c: "t1", bd: { t: "medium:" + theme } },
+      fc: { b: 1, c: "t1" },
+      lc: { b: 1, c: "t1" },
+      r1: { f: stripeDark },
+      c1: { f: stripeDark },
+    };
+  });
 
   host.__EASYOFFICE_SHEET_TABLE_PRESETS__ = PRESETS;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

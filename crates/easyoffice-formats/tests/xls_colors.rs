@@ -220,10 +220,22 @@ fn palette_of(records: &[(u16, Vec<u8>)]) -> Vec<u32> {
     }
 }
 
-fn manhattan(a: u32, b: u32) -> u32 {
-    (0..3)
-        .map(|k| ((a >> (8 * k)) & 0xFF).abs_diff((b >> (8 * k)) & 0xFF))
-        .sum()
+/// Perceptual weighted squared Euclidean RGB distance matching `xls_styles` palette selection.
+fn perceptual_rgb_distance_sq(a: u32, b: u32) -> u32 {
+    let ar = (a >> 16) & 0xFF;
+    let ag = (a >> 8) & 0xFF;
+    let ab = a & 0xFF;
+    let br = (b >> 16) & 0xFF;
+    let bg = (b >> 8) & 0xFF;
+    let bb = b & 0xFF;
+    let r_mean = (ar + br) >> 1;
+    let dr = ar as i32 - br as i32;
+    let dg = ag as i32 - bg as i32;
+    let db = ab as i32 - bb as i32;
+    let dr2 = (dr * dr) as u32;
+    let dg2 = (dg * dg) as u32;
+    let db2 = (db * db) as u32;
+    (((512 + r_mean) * dr2) >> 8) + 4 * dg2 + (((767 - r_mean) * db2) >> 8)
 }
 
 /// A sheet whose cells have `pairs` distinct (fill, font) colour pairs, or `fills` distinct fills: the XFs stay
@@ -250,9 +262,13 @@ fn many_colours(cells: Vec<((u32, u32), CellStyle)>) {
                 palette.contains(&read),
                 "{at:?}: {read:06X} is not a palette colour"
             );
-            let closest = palette.iter().map(|&c| manhattan(c, want)).min().unwrap();
+            let closest = palette
+                .iter()
+                .map(|&c| perceptual_rgb_distance_sq(c, want))
+                .min()
+                .unwrap();
             assert_eq!(
-                manhattan(read, want),
+                perceptual_rgb_distance_sq(read, want),
                 closest,
                 "{at:?}: {want:06X} read as {read:06X}"
             );

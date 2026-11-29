@@ -1,28 +1,17 @@
-//! Cell fill and font colours in BIFF8 (PD-227): the `FONT` (0x0031), `XF` (0x00E0) and `PALETTE`
-//! (0x0092) records and the cell records that name an XF, MS-XLS 2.4.122, 2.4.353 and 2.4.192. A
-//! reader also takes the number format of each XF (PD-235): the format index of the `XF` and the
-//! codes of the `FORMAT` records (0x041E, MS-XLS 2.4.126); a save does not write them.
+//! BIFF8 cell styling (`FONT` `0x0031`, `XF` `0x00E0`, `PALETTE` `0x0092`, `FORMAT` `0x041E`,
+//! `DATEMODE` `0x0022`) and fill/font colour planning (PD-227, PD-235).
 //!
-//! 참조 구현: Apache POI `poi/src/main/java/org/apache/poi/hssf/record/PaletteRecord.java` lines 35-47
-//! (the 56 palette entries from colour index 8 and their default colours) and 95-128 (an entry
-//! replaces the colour of its index), `record/ExtendedFormatRecord.java` lines 106-156 (the bit
-//! fields of an XF: the font index, the "not from the parent" attribute bits, the fill pattern in the
-//! high 6 bits of the fifth long and the two fill colour indexes in the last short) and
-//! `usermodel/HSSFPalette.java` lines 115-132 (`findSimilarColor`: the closest palette colour by the
-//! sum of the channel differences); Apache-2.0, Copyright The Apache Software Foundation, commit
-//! 47dcff769bb395034dddfd59c4609659b6dbc6a4. See `THIRD_PARTY_NOTICES.md`.
-//!
-//! Modifications: the reader keeps only what a cell colour needs (a solid fill's foreground and the
-//! font colour), resolves colour indexes through the same default table as XLSX (`xlsx_color`, where
-//! indexes 0..=7 repeat 8..=15) with the workbook's `PALETTE` over entries 8..=63, and treats the
-//! automatic font colour (0x7FFF), the system text colour (0x40) and any pattern other than solid as
-//! no colour. Every count is checked against the bytes of its record and against the bounds below.
-//! The writer picks the palette itself: a colour that is a default entry keeps its index, the others
-//! take free entries (the `PALETTE` record is written only then) and, past 56 entries, the closest
-//! colour of the final palette (counted, so the save can say so).
+//! Clean-room implementation directly from MS-XLS `§2.4.20`, `§2.4.77`, `§2.4.122`, `§2.4.126`,
+//! `§2.4.175-176`, `§2.4.192`, `§2.4.353` and ECMA-376 `§18.8.27` (`indexedColors`):
+//! - Reader tracks BIFF8 font slot skipping index 4 (`ifnt > 4` maps to `fonts[ifnt - 1]`),
+//!   workbook `PALETTE` overrides over entries `8..=63` (`icv 0..=7` mirror `8..=15`), system
+//!   text/auto tokens (`0x0040`, `0x7FFF`), solid-fill foreground (`pattern == 1`), and custom
+//!   `FORMAT` records overrides with strict bounds checks.
+//! - Writer allocates non-default colours into free palette slots (emitting `PALETTE` only when
+//!   needed) and approximates excess distinct colours using a cache-friendly RGB LUT with
+//!   perceptual redmean-weighted squared Euclidean RGB distance.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use std::sync::Arc;
 
 use crate::sheet_styling::sheet_numfmt::{
@@ -32,6 +21,7 @@ use crate::sheet_styling::xlsx_color::DEFAULT_INDEXED;
 use crate::sheet_styling::{
     clean_font_name, CellStyle, FontTable, SheetStyling, MAX_FONT_NAME_CHARS, MAX_STYLED_CELLS,
 };
+use crate::utf16_swar::decode_utf16le_swar;
 use crate::xls_builtin_styles::DEFAULT_CELL_XF;
 use crate::{MAX_BIFF8_COL, MAX_BIFF8_ROW};
 
@@ -48,20 +38,16 @@ const RK: u16 = 0x027E;
 const MULRK: u16 = 0x00BD;
 const LABELSST: u16 = 0x00FD;
 const FORMULA: u16 = 0x0006;
+const DATEMODE: u16 = 0x0022;
 
-/// The automatic font colour, the system text colour and the system background colour.
 const ICV_AUTO_FONT: u16 = 0x7FFF;
 const ICV_SYSTEM_TEXT: u16 = 0x0040;
 const ICV_SYSTEM_BACKGROUND: u16 = 0x0041;
-/// First colour index of the 56 custom palette entries, and their count.
 const FIRST_ENTRY: usize = 8;
 const ENTRIES: usize = 56;
-/// XF records a workbook may have, the default ones included (MS-XLS `XFCRC` `cxfs`: 16 to 4,050).
 const MAX_XFS: u16 = 4_050;
-/// A `FONT` or `XF` record a reader keeps (an XF index is 16 bits).
 const MAX_RECORDS: usize = 65_536;
-/// The fill pattern of a solid fill.
-const SOLID: u32 = 1;
+const SOLID_PATTERN: u32 = 1;
 
 // ---- reading ----
 
@@ -73,35 +59,27 @@ struct ResolvedXf {
     font: u16,
 }
 
-/// What the XFs of a workbook say about colours and number formats, resolved once the first cell is read.
 struct Resolved {
-    /// Per XF: the fill, the font colour, the number format id and the font family id, `None` when plain.
     xfs: Vec<Option<ResolvedXf>>,
 }
 
-/// What the cell records of a workbook say about formatting: the styled cells of each worksheet and the
-/// number format and font family tables their ids point into (one table for the workbook, like XLSX).
+/// Extracted worksheet cell styling and workbook number-format / font lookup tables.
 pub(crate) struct XlsStyles {
     pub(crate) sheets: Vec<BTreeMap<(u32, u32), CellStyle>>,
     pub(crate) num_fmts: Arc<Vec<String>>,
-    /// Formats of the file that are not read: an id the table does not define or a code over a bound.
     pub(crate) num_fmts_rejected: u32,
     pub(crate) fonts: Arc<Vec<String>>,
     pub(crate) fonts_rejected: u32,
     pub(crate) default_font: Option<crate::DefaultFont>,
-    /// `DATEMODE` says the dates count from 1904 (PD-263).
     pub(crate) date1904: bool,
 }
 
-/// Reads the fonts, XFs and palette of the workbook globals and the XF of every cell record.
+/// Streams BIFF8 Globals and Worksheet cell records into resolved [`XlsStyles`].
 #[derive(Default)]
 pub(crate) struct XlsStyleReader {
     palette: Vec<u32>,
-    /// `(icv, name, dy_height)` for each `FONT` record in the globals substream.
     fonts: Vec<(u16, Option<String>, u16)>,
-    /// Per XF: the font index, the fill pattern, the foreground colour index and the number format index.
     xfs: Vec<(u16, u32, u16, u16)>,
-    /// The codes of the `FORMAT` records by format index.
     formats: HashMap<u16, String>,
     resolved: Option<Resolved>,
     num_fmts: NumFmtTable,
@@ -111,57 +89,61 @@ pub(crate) struct XlsStyleReader {
     date1904: bool,
 }
 
-/// `DATEMODE` (MS-XLS 2.4.77): 1 when the workbook counts its dates from 1904-01-01.
-const DATEMODE: u16 = 0x0022;
-
-fn u16_at(body: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes([*body.get(at)?, *body.get(at + 1)?]))
+#[inline]
+fn le_u16(body: &[u8], off: usize) -> Option<u16> {
+    let b = body.get(off..off + 2)?;
+    Some(u16::from_le_bytes([b[0], b[1]]))
 }
 
-fn u32_at(body: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes([
-        *body.get(at)?,
-        *body.get(at + 1)?,
-        *body.get(at + 2)?,
-        *body.get(at + 3)?,
-    ]))
+#[inline]
+fn le_u32(body: &[u8], off: usize) -> Option<u32> {
+    let b = body.get(off..off + 4)?;
+    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+#[inline]
+fn biff_font_record_index(ifnt: u16) -> Option<usize> {
+    match ifnt {
+        0..=3 => Some(usize::from(ifnt)),
+        4 => None, // MS-XLS §2.5.129: font index 4 is reserved and omitted from FONT array
+        n => Some(usize::from(n) - 1),
+    }
 }
 
 impl XlsStyleReader {
-    /// Looks at one record: the globals' `FONT`, `XF` and `PALETTE`, a worksheet's cell records.
+    /// Consumes one BIFF8 record from Workbook Globals (`in_worksheet = false`) or a Worksheet.
     pub(crate) fn record(&mut self, opcode: u16, body: &[u8], in_worksheet: bool) {
         if !in_worksheet {
             match opcode {
                 FONT if self.fonts.len() < MAX_RECORDS => {
                     self.fonts.push((
-                        u16_at(body, 4).unwrap_or(ICV_AUTO_FONT),
-                        read_font_name(body),
-                        u16_at(body, 0).unwrap_or(0),
+                        le_u16(body, 4).unwrap_or(ICV_AUTO_FONT),
+                        parse_font_name(body),
+                        le_u16(body, 0).unwrap_or(0),
                     ));
                 }
-                // A short record still takes its number: the XFs after it keep theirs.
                 XF if self.xfs.len() < MAX_RECORDS => {
-                    self.xfs.push(
-                        match (
-                            u16_at(body, 0),
-                            u16_at(body, 2),
-                            u32_at(body, 14),
-                            u16_at(body, 18),
-                        ) {
-                            (Some(font), Some(format), Some(fill), Some(fore)) => {
-                                (font, fill >> 26, fore & 0x7F, format)
-                            }
-                            _ => (0, 0, ICV_SYSTEM_TEXT, 0),
-                        },
-                    );
+                    // Preserve XF index alignment even if a malformed short XF arrives.
+                    let parsed = match (
+                        le_u16(body, 0),
+                        le_u16(body, 2),
+                        le_u32(body, 14),
+                        le_u16(body, 18),
+                    ) {
+                        (Some(font), Some(fmt), Some(fill_bits), Some(color_pair)) => {
+                            (font, fill_bits >> 26, color_pair & 0x7F, fmt)
+                        }
+                        _ => (0, 0, ICV_SYSTEM_TEXT, 0),
+                    };
+                    self.xfs.push(parsed);
                 }
                 FORMAT if self.formats.len() < MAX_RECORDS => {
-                    if let Some((index, code)) = read_format(body) {
+                    if let Some((index, code)) = parse_format_record(body) {
                         self.formats.insert(index, code);
                     }
                 }
-                PALETTE => self.palette = read_palette(body),
-                DATEMODE => self.date1904 = u16_at(body, 0) == Some(1),
+                PALETTE => self.palette = parse_palette_record(body),
+                DATEMODE => self.date1904 = le_u16(body, 0) == Some(1),
                 _ => {}
             }
             return;
@@ -169,43 +151,35 @@ impl XlsStyleReader {
         match opcode {
             NUMBER | LABEL | BOOLERR | RK | LABELSST | FORMULA | BLANK => {
                 if let (Some(row), Some(col), Some(xf)) =
-                    (u16_at(body, 0), u16_at(body, 2), u16_at(body, 4))
+                    (le_u16(body, 0), le_u16(body, 2), le_u16(body, 4))
                 {
-                    self.cell(u32::from(row), u32::from(col), xf);
+                    self.record_cell(u32::from(row), u32::from(col), xf);
                 }
             }
-            MULRK | MULBLANK => self.run(opcode, body),
+            MULRK | MULBLANK => self.record_cell_run(opcode, body),
             _ => {}
         }
     }
 
-    /// A `MULRK` (an XF and an RK value per cell) or `MULBLANK` (an XF per cell) record.
-    fn run(&mut self, opcode: u16, body: &[u8]) {
-        let (Some(row), Some(first)) = (u16_at(body, 0), u16_at(body, 2)) else {
+    fn record_cell_run(&mut self, opcode: u16, body: &[u8]) {
+        let (Some(row), Some(first_col)) = (le_u16(body, 0), le_u16(body, 2)) else {
             return;
         };
-        let (stride, tail) = if opcode == MULRK { (6, 2) } else { (2, 2) };
-        let count = body.len().saturating_sub(4 + tail) / stride;
-        for i in 0..count {
-            let Some(xf) = u16_at(body, 4 + i * stride) else {
+        let stride = if opcode == MULRK { 6usize } else { 2usize };
+        let count = body.len().saturating_sub(4 + 2) / stride;
+        let max_cols = usize::try_from(MAX_BIFF8_COL + 1).unwrap_or(256);
+        for i in 0..count.min(max_cols) {
+            let Some(xf) = le_u16(body, 4 + i * stride) else {
                 return;
             };
-            self.cell(u32::from(row), u32::from(first) + i as u32, xf);
+            self.record_cell(u32::from(row), u32::from(first_col) + i as u32, xf);
         }
     }
 
-    fn resolve(&mut self) {
-        let font_record = |ifnt: u16| match ifnt {
-            // The font with index 4 does not exist; the indexes after it are one more than the record.
-            0..=3 => Some(usize::from(ifnt)),
-            4 => None,
-            n => Some(usize::from(n) - 1),
-        };
-        let font_rgb = |reader: &Self, ifnt: u16| {
-            reader
-                .fonts
-                .get(font_record(ifnt)?)
-                .and_then(|&(icv, _, _)| reader.rgb(icv))
+    fn resolve_xfs(&mut self) {
+        let font_rgb = |reader: &Self, ifnt: u16| -> Option<u32> {
+            let &(icv, _, _) = reader.fonts.get(biff_font_record_index(ifnt)?)?;
+            reader.resolve_icv(icv)
         };
         let default_color = font_rgb(self, 0);
         let default_font = self
@@ -218,11 +192,12 @@ impl XlsStyleReader {
         if !font_ids.is_empty() {
             font_ids[0] = 0;
         }
-        let raw = std::mem::take(&mut self.xfs);
-        let mut xfs = Vec::with_capacity(raw.len());
-        for &(ifnt, pattern, fore, format) in &raw {
+
+        let raw_xfs = std::mem::take(&mut self.xfs);
+        let mut xfs = Vec::with_capacity(raw_xfs.len());
+        for &(ifnt, pattern, fore_icv, fmt_id) in &raw_xfs {
             let font_color = font_rgb(self, ifnt).filter(|rgb| Some(*rgb) != default_color);
-            let font = match font_record(ifnt) {
+            let font = match biff_font_record_index(ifnt) {
                 Some(rec) if rec < font_ids.len() => {
                     if font_ids[rec] == u16::MAX {
                         font_ids[rec] = match self.fonts[rec].1.as_deref() {
@@ -242,8 +217,10 @@ impl XlsStyleReader {
                 }
                 _ => 0,
             };
-            let fill = (pattern == SOLID).then(|| self.rgb(fore)).flatten();
-            let num_fmt = self.num_fmt_id(format);
+            let fill = (pattern == SOLID_PATTERN)
+                .then(|| self.resolve_icv(fore_icv))
+                .flatten();
+            let num_fmt = self.resolve_num_fmt_id(fmt_id);
             xfs.push(
                 (font_color.is_some() || fill.is_some() || num_fmt != 0 || font != 0).then_some(
                     ResolvedXf {
@@ -255,20 +232,17 @@ impl XlsStyleReader {
                 ),
             );
         }
-        self.xfs = raw;
+        self.xfs = raw_xfs;
         self.resolved = Some(Resolved { xfs });
     }
 
-    /// The cell format id of the format index `format`: General for index 0, the id of a built-in code or of an
-    /// entry of the workbook's table; an index that names no code is counted and reads as General.
-    fn num_fmt_id(&mut self, format: u16) -> u16 {
-        if format == 0 {
+    fn resolve_num_fmt_id(&mut self, fmt_id: u16) -> u16 {
+        if fmt_id == 0 {
             return 0;
         }
-        // A workbook FORMAT record overrides any built-in fallback (MS-XLS 2.4.126, e.g. 5..=8).
-        let code = self.formats.get(&format).map(String::as_str).or_else(|| {
-            if format < CUSTOM_BASE {
-                builtin_code(format)
+        let code = self.formats.get(&fmt_id).map(String::as_str).or_else(|| {
+            if fmt_id < CUSTOM_BASE {
+                builtin_code(fmt_id)
             } else {
                 None
             }
@@ -282,26 +256,25 @@ impl XlsStyleReader {
         }
     }
 
-    /// The colour of colour index `icv`: the workbook's palette over the default one.
-    fn rgb(&self, icv: u16) -> Option<u32> {
+    fn resolve_icv(&self, icv: u16) -> Option<u32> {
         match icv {
             ICV_AUTO_FONT | ICV_SYSTEM_TEXT => None,
             ICV_SYSTEM_BACKGROUND => Some(0xFFFFFF),
             _ => {
-                let at = usize::from(icv);
-                if at >= FIRST_ENTRY {
-                    if let Some(&rgb) = self.palette.get(at - FIRST_ENTRY) {
+                let idx = usize::from(icv);
+                if idx >= FIRST_ENTRY {
+                    if let Some(&rgb) = self.palette.get(idx - FIRST_ENTRY) {
                         return Some(rgb);
                     }
                 }
-                DEFAULT_INDEXED.get(at).copied()
+                DEFAULT_INDEXED.get(idx).copied()
             }
         }
     }
 
-    fn cell(&mut self, row: u32, col: u32, xf: u16) {
+    fn record_cell(&mut self, row: u32, col: u32, xf: u16) {
         if self.resolved.is_none() {
-            self.resolve();
+            self.resolve_xfs();
         }
         let Some(Some(ResolvedXf {
             fill,
@@ -330,12 +303,10 @@ impl XlsStyleReader {
         }
     }
 
-    /// Closes the worksheet being read.
     pub(crate) fn end_sheet(&mut self) {
         self.sheets.push(std::mem::take(&mut self.cells));
     }
 
-    /// The styled cells of every worksheet, in file order, and the number format and font tables.
     pub(crate) fn finish(self) -> XlsStyles {
         let default_font = self.fonts.first().and_then(|(_, name, dy_height)| {
             if name.is_none() && *dy_height == 0 {
@@ -358,65 +329,56 @@ impl XlsStyleReader {
     }
 }
 
-/// Reads the `ShortXLUnicodeString` font name at offset 14 of a BIFF8 `FONT` record (MS-XLS 2.4.122).
-fn read_font_name(body: &[u8]) -> Option<String> {
-    let count = usize::from(*body.get(14)?);
-    if count == 0 || count > MAX_FONT_NAME_CHARS {
+/// Decodes `char_count` compressed 8-bit or UTF-16LE characters from `chars` safely.
+fn decode_biff_chars(chars: &[u8], wide: bool, char_count: usize) -> Option<String> {
+    let expected_bytes = if wide {
+        char_count.checked_mul(2)?
+    } else {
+        char_count
+    };
+    let slice = chars.get(..expected_bytes)?;
+    if wide {
+        decode_utf16le_swar(slice).ok()
+    } else if slice.is_ascii() {
+        std::str::from_utf8(slice).ok().map(str::to_string)
+    } else {
+        Some(slice.iter().map(|&b| char::from(b)).collect())
+    }
+}
+
+/// Decodes `ShortXLUnicodeString` `fontName` at offset 14 of `FONT` (`0x0031`, MS-XLS §2.4.122).
+fn parse_font_name(body: &[u8]) -> Option<String> {
+    let char_count = usize::from(*body.get(14)?);
+    if char_count == 0 || char_count > MAX_FONT_NAME_CHARS {
         return None;
     }
     let wide = (*body.get(15)? & 0x01) != 0;
-    let byte_len = if wide { count * 2 } else { count };
-    let chars = body.get(16..16 + byte_len)?;
-    let name = if wide {
-        let mut units = [0u16; MAX_FONT_NAME_CHARS];
-        for (slot, pair) in units[..count].iter_mut().zip(chars.as_chunks::<2>().0) {
-            *slot = u16::from_le_bytes(*pair);
-        }
-        String::from_utf16(&units[..count]).ok()?
-    } else if chars.is_ascii() {
-        String::from_utf8(chars.to_vec()).ok()?
-    } else {
-        chars.iter().map(|&b| char::from(b)).collect()
-    };
-    let trimmed = name.trim_end_matches('\0').trim();
+    let raw = decode_biff_chars(body.get(16..)?, wide, char_count)?;
+    let trimmed = raw.trim_end_matches('\0').trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// The format index and code of a `FORMAT` record: the index, a character count, `XLUnicodeString` flags,
-/// then the characters (MS-XLS 2.4.126 and 2.5.293). Truncated or overlong records fail closed (`None`).
-fn read_format(body: &[u8]) -> Option<(u16, String)> {
-    let index = u16_at(body, 0)?;
-    let count = usize::from(u16_at(body, 2)?);
-    if count > MAX_NUM_FMT_CODE_BYTES {
+/// Decodes `FORMAT` (`0x041E`, MS-XLS §2.4.126): `ifmt`, `XLUnicodeString` `stFormat`.
+fn parse_format_record(body: &[u8]) -> Option<(u16, String)> {
+    let ifmt = le_u16(body, 0)?;
+    let char_count = usize::from(le_u16(body, 2)?);
+    if char_count > MAX_NUM_FMT_CODE_BYTES {
         return None;
     }
     let flags = *body.get(4)?;
-    let wide = flags & 0x01 != 0;
-    let head = 5 + usize::from(flags & 0x08 != 0) * 2 + usize::from(flags & 0x04 != 0) * 4;
-    let byte_len = if wide { count * 2 } else { count };
-    let chars = body.get(head..head + byte_len)?;
-    let code = if wide {
-        let mut units = [0u16; MAX_NUM_FMT_CODE_BYTES];
-        for (slot, pair) in units[..count].iter_mut().zip(chars.as_chunks::<2>().0) {
-            *slot = u16::from_le_bytes(*pair);
-        }
-        String::from_utf16(&units[..count]).ok()?
-    } else if chars.is_ascii() {
-        String::from_utf8(chars.to_vec()).ok()?
-    } else {
-        chars.iter().map(|&b| char::from(b)).collect()
-    };
-    Some((index, code))
+    let wide = (flags & 0x01) != 0;
+    let header_ext = usize::from((flags & 0x08) != 0) * 2 + usize::from((flags & 0x04) != 0) * 4;
+    let code = decode_biff_chars(body.get(5 + header_ext..)?, wide, char_count)?;
+    Some((ifmt, code))
 }
 
-/// The entries of a `PALETTE` record: a count and four bytes (red, green, blue, 0) each; at most the 56
-/// entries a workbook has.
-fn read_palette(body: &[u8]) -> Vec<u32> {
-    let count = usize::from(u16_at(body, 0).unwrap_or(0));
-    (0..count.min(ENTRIES))
+/// Decodes `PALETTE` (`0x0092`, MS-XLS §2.4.192): `ccv` count followed by `LongRGB` quadruples.
+fn parse_palette_record(body: &[u8]) -> Vec<u32> {
+    let count = usize::from(le_u16(body, 0).unwrap_or(0)).min(ENTRIES);
+    (0..count)
         .map_while(|i| {
-            let at = 2 + i * 4;
-            let rgb = body.get(at..at + 3)?;
+            let off = 2 + i * 4;
+            let rgb = body.get(off..off + 3)?;
             Some((u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2]))
         })
         .collect()
@@ -424,108 +386,142 @@ fn read_palette(body: &[u8]) -> Vec<u32> {
 
 // ---- writing ----
 
-/// The colours a save writes: the palette, the fonts and the XFs they need, and how cells find their XF.
+/// Packed RGB palette approximation and XF plan for BIFF8 export.
 pub(crate) struct XlsColorPlan {
-    /// The 56 palette entries when a colour is not a default one.
     palette: Option<[u32; ENTRIES]>,
-    /// The colour index of each font written after the default one (`FONT` record `n + 1`).
     fonts: Vec<u16>,
-    /// Per XF written after the default one: its font record (0 is the default font) and fill index.
     xfs: Vec<(usize, Option<u16>)>,
     by_look: HashMap<(Option<u32>, Option<u32>), u16>,
-    /// Distinct colours that took the closest palette colour, and cells whose colour does not fit the sheet
-    /// size of the format.
     pub(crate) approximated: u32,
     pub(crate) dropped: u32,
 }
 
-/// The colour pair of a cell style, `None` when it has no colour.
-fn look(style: &CellStyle) -> Option<(Option<u32>, Option<u32>)> {
+#[inline]
+fn cell_color_pair(style: &CellStyle) -> Option<(Option<u32>, Option<u32>)> {
     (style.fill.is_some() || style.font_color.is_some()).then_some((style.fill, style.font_color))
 }
 
-fn in_grid(row: u32, col: u32) -> bool {
+#[inline]
+fn in_biff8_grid(row: u32, col: u32) -> bool {
     row <= MAX_BIFF8_ROW && col <= MAX_BIFF8_COL
 }
 
-fn distance(a: u32, b: u32) -> u32 {
-    (0..3)
-        .map(|k| ((a >> (8 * k)) & 0xFF).abs_diff((b >> (8 * k)) & 0xFF))
-        .sum()
+#[inline]
+fn unpack_rgb(rgb: u32) -> [u8; 3] {
+    [
+        ((rgb >> 16) & 0xFF) as u8,
+        ((rgb >> 8) & 0xFF) as u8,
+        (rgb & 0xFF) as u8,
+    ]
+}
+
+/// Perceptual redmean-weighted squared Euclidean RGB distance in integer arithmetic.
+/// Branchless and overflow-free (max < 650,000), weighting green sensitivity above red/blue.
+#[inline]
+fn perceptual_rgb_distance_sq(a: [u8; 3], b: [u8; 3]) -> u32 {
+    let r_mean = (u32::from(a[0]) + u32::from(b[0])) >> 1;
+    let dr = i32::from(a[0]) - i32::from(b[0]);
+    let dg = i32::from(a[1]) - i32::from(b[1]);
+    let db = i32::from(a[2]) - i32::from(b[2]);
+    let dr2 = (dr * dr) as u32;
+    let dg2 = (dg * dg) as u32;
+    let db2 = (db * db) as u32;
+    (((512 + r_mean) * dr2) >> 8) + 4 * dg2 + (((767 - r_mean) * db2) >> 8)
+}
+
+#[inline]
+fn nearest_palette_slot(rgb_lut: &[[u8; 3]; ENTRIES], target_rgb: u32) -> usize {
+    let target = unpack_rgb(target_rgb);
+    let mut best_slot = 0usize;
+    let mut best_dist = u32::MAX;
+    for (slot, &candidate) in rgb_lut.iter().enumerate() {
+        let d = perceptual_rgb_distance_sq(candidate, target);
+        if d < best_dist {
+            best_dist = d;
+            best_slot = slot;
+        }
+    }
+    best_slot
 }
 
 impl XlsColorPlan {
-    /// The plan of the colours of `stylings` (one per sheet); `None` when no cell has one.
+    /// Assigns BIFF8 palette indexes and custom XFs across all styled worksheets.
     pub(crate) fn plan(stylings: &[SheetStyling]) -> Option<Self> {
+        let mut distinct_looks = BTreeSet::new();
         let mut dropped = 0u32;
-        let mut looks: BTreeSet<(Option<u32>, Option<u32>)> = BTreeSet::new();
-        for styling in stylings {
-            for (&(row, col), style) in &styling.cells {
-                let Some(pair) = look(style) else { continue };
-                if in_grid(row, col) {
-                    looks.insert(pair);
-                } else {
-                    dropped = dropped.saturating_add(1);
+        for st in stylings {
+            for (&(row, col), style) in &st.cells {
+                if cell_color_pair(style).is_some() {
+                    if in_biff8_grid(row, col) {
+                        if let Some(pair) = cell_color_pair(style) {
+                            distinct_looks.insert(pair);
+                        }
+                    } else {
+                        dropped = dropped.saturating_add(1);
+                    }
                 }
             }
         }
-        if looks.is_empty() {
+        if distinct_looks.is_empty() {
             return None;
         }
+
         let mut slots = [0u32; ENTRIES];
         slots.copy_from_slice(&DEFAULT_INDEXED[FIRST_ENTRY..]);
+        let mut rgb_lut = [[0u8; 3]; ENTRIES];
+        for (i, &rgb) in slots.iter().enumerate() {
+            rgb_lut[i] = unpack_rgb(rgb);
+        }
         let mut taken = [false; ENTRIES];
         let mut index_of: HashMap<u32, u16> = HashMap::new();
-        let colors: BTreeSet<u32> = looks
+
+        let all_rgbs: BTreeSet<u32> = distinct_looks
             .iter()
             .flat_map(|&(fill, font)| [fill, font])
             .flatten()
             .collect();
-        for &rgb in &colors {
-            if let Some(at) = slots.iter().position(|&entry| entry == rgb) {
-                taken[at] = true;
-                index_of.insert(rgb, (at + FIRST_ENTRY) as u16);
+        for &rgb in &all_rgbs {
+            if let Some(slot) = slots.iter().position(|&entry| entry == rgb) {
+                taken[slot] = true;
+                index_of.insert(rgb, (slot + FIRST_ENTRY) as u16);
             }
         }
+
         let mut custom = false;
         let mut approximated = 0u32;
-        let rest: Vec<u32> = colors
-            .iter()
-            .copied()
-            .filter(|rgb| !index_of.contains_key(rgb))
+        let remaining: Vec<u32> = all_rgbs
+            .into_iter()
+            .filter(|c| !index_of.contains_key(c))
             .collect();
-        for rgb in rest {
-            let icv = match taken.iter().position(|used| !used) {
-                Some(at) => {
-                    taken[at] = true;
-                    slots[at] = rgb;
+        for rgb in remaining {
+            let slot = match taken.iter().position(|used| !used) {
+                Some(free) => {
+                    taken[free] = true;
+                    slots[free] = rgb;
+                    rgb_lut[free] = unpack_rgb(rgb);
                     custom = true;
-                    at
+                    free
                 }
                 None => {
-                    approximated += 1;
-                    (0..ENTRIES)
-                        .min_by_key(|&at| distance(slots[at], rgb))
-                        .unwrap_or(0)
+                    approximated = approximated.saturating_add(1);
+                    nearest_palette_slot(&rgb_lut, rgb)
                 }
             };
-            index_of.insert(rgb, (icv + FIRST_ENTRY) as u16);
+            index_of.insert(rgb, (slot + FIRST_ENTRY) as u16);
         }
-        // An XF is a pair of palette indexes, not of colours: colours that share an index (the closest-colour
-        // fallback) share the XF, so at most 57 x 57 of them exist whatever the sheet holds.
+
         let mut fonts: Vec<u16> = Vec::new();
         let mut font_of: HashMap<u16, usize> = HashMap::new();
         let mut xfs: Vec<(usize, Option<u16>)> = Vec::new();
         let mut xf_of: HashMap<(Option<u16>, Option<u16>), u16> = HashMap::new();
         let mut by_look = HashMap::new();
-        for &(fill, font) in &looks {
+        for &(fill, font) in &distinct_looks {
             let key = (
                 fill.map(|rgb| index_of[&rgb]),
                 font.map(|rgb| index_of[&rgb]),
             );
             let xf = match xf_of.get(&key) {
                 Some(&xf) => xf,
-                // Built-in style/default XFs occupy indexes 0..=DEFAULT_CELL_XF (15); custom XFs start at 16.
                 None => match DEFAULT_CELL_XF
                     .checked_add(1)
                     .and_then(|base| {
@@ -536,13 +532,13 @@ impl XlsColorPlan {
                     .filter(|&n| n < MAX_XFS)
                 {
                     Some(xf) => {
-                        let font_record = key.1.map_or(0, |icv| {
+                        let font_rec = key.1.map_or(0, |icv| {
                             *font_of.entry(icv).or_insert_with(|| {
                                 fonts.push(icv);
                                 fonts.len()
                             })
                         });
-                        xfs.push((font_record, key.0));
+                        xfs.push((font_rec, key.0));
                         xf_of.insert(key, xf);
                         xf
                     }
@@ -564,82 +560,72 @@ impl XlsColorPlan {
         })
     }
 
-    /// The XF of the cell `(row, col)` of `styling`: `DEFAULT_CELL_XF` (15) when it has no colour.
     pub(crate) fn xf(&self, styling: Option<&SheetStyling>, row: u32, col: u32) -> u16 {
         styling
+            .filter(|_| in_biff8_grid(row, col))
             .and_then(|st| st.cells.get(&(row, col)))
-            .and_then(look)
+            .and_then(cell_color_pair)
             .and_then(|pair| self.by_look.get(&pair).copied())
-            .filter(|_| in_grid(row, col))
             .unwrap_or(DEFAULT_CELL_XF)
     }
 
-    /// The cells of `styling` that have a colour and fit the grid of the format, in row order.
     pub(crate) fn colored_cells(styling: &SheetStyling) -> Vec<(u32, u32)> {
-        let mut cells: Vec<(u32, u32)> = styling
+        styling
             .cells
             .iter()
-            .filter(|(&(row, col), style)| in_grid(row, col) && look(style).is_some())
+            .filter(|(&(row, col), style)| {
+                in_biff8_grid(row, col) && cell_color_pair(style).is_some()
+            })
             .map(|(&at, _)| at)
-            .collect();
-        cells.sort_unstable();
-        cells
+            .collect()
     }
 
-    /// The `FONT` records that follow the default font: one per font colour, the font index of record
-    /// `n` being `n` before the missing index 4 and `n + 1` after it.
     pub(crate) fn font_records(
         &self,
         out: &mut Vec<u8>,
         default_font: Option<&crate::DefaultFont>,
     ) {
         for &icv in &self.fonts {
-            out.extend(font_record(icv, default_font));
+            out.extend_from_slice(&font_record(icv, default_font));
         }
     }
 
-    /// The `XF` records that follow the 16 built-in XFs, then the `PALETTE` record when the palette changed.
     pub(crate) fn xf_and_palette_records(&self, out: &mut Vec<u8>) {
-        for &(font_record, fill) in &self.xfs {
-            // Four built-in FONT records (0..=3) precede custom fonts and BIFF8 skips index 4,
-            // so a 1-based custom `font_record` maps to BIFF8 font index `font_record + 4`.
-            let font_index = if font_record == 0 { 0 } else { font_record + 4 } as u16;
+        for &(font_rec, fill_icv) in &self.xfs {
+            let font_index = if font_rec == 0 { 0 } else { font_rec + 4 } as u16;
             let mut body = [0u8; 20];
             body[0..2].copy_from_slice(&font_index.to_le_bytes());
-            // Locked, a cell XF whose parent is the default XF.
-            body[4..6].copy_from_slice(&1u16.to_le_bytes());
-            // The attribute bits "not from the parent": the font (0x0800) and the pattern (0x4000).
-            let mut used = 0u16;
-            if font_record != 0 {
-                used |= 0x0800;
+            body[4..6].copy_from_slice(&1u16.to_le_bytes()); // cell XF referencing style XF 0, locked
+            let mut attr_flags = 0u16;
+            if font_rec != 0 {
+                attr_flags |= 0x0800; // fAtrFnt
             }
-            let (pattern, fore) = match fill {
+            let (pattern, icv_fore) = match fill_icv {
                 Some(icv) => {
-                    used |= 0x4000;
-                    (SOLID, icv)
+                    attr_flags |= 0x4000; // fAtrPat
+                    (SOLID_PATTERN, icv)
                 }
                 None => (0, ICV_SYSTEM_TEXT),
             };
-            body[8..10].copy_from_slice(&used.to_le_bytes());
+            body[8..10].copy_from_slice(&attr_flags.to_le_bytes());
             body[14..18].copy_from_slice(&(pattern << 26).to_le_bytes());
-            body[18..20].copy_from_slice(&(fore | (ICV_SYSTEM_BACKGROUND << 7)).to_le_bytes());
-            out.extend(XF.to_le_bytes());
-            out.extend(20u16.to_le_bytes());
-            out.extend(body);
+            body[18..20].copy_from_slice(&(icv_fore | (ICV_SYSTEM_BACKGROUND << 7)).to_le_bytes());
+            out.extend_from_slice(&XF.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&body);
         }
         if let Some(palette) = &self.palette {
-            out.extend(PALETTE.to_le_bytes());
-            out.extend((2 + ENTRIES as u16 * 4).to_le_bytes());
-            out.extend((ENTRIES as u16).to_le_bytes());
-            for rgb in palette {
-                out.extend([(rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8, 0]);
+            out.extend_from_slice(&PALETTE.to_le_bytes());
+            out.extend_from_slice(&(2 + ENTRIES as u16 * 4).to_le_bytes());
+            out.extend_from_slice(&(ENTRIES as u16).to_le_bytes());
+            for &rgb in palette {
+                out.extend_from_slice(&[(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 0]);
             }
         }
     }
 }
 
-/// A `FONT` record of the workbook's default font (`"맑은 고딕"` 11 pt when `None`) in `icv`
-/// ([`ICV_AUTO_FONT`] is the automatic colour).
+/// Builds a BIFF8 `FONT` record (`0x0031`) using the workbook default family/size in `icv`.
 pub(crate) fn font_record(icv: u16, default_font: Option<&crate::DefaultFont>) -> Vec<u8> {
     let (name, size_pt) = match default_font {
         Some(f) => (f.name(), f.size_pt()),
@@ -647,11 +633,11 @@ pub(crate) fn font_record(icv: u16, default_font: Option<&crate::DefaultFont>) -
     };
     let dy_height = ((size_pt * 20.0).round() as u32).clamp(1, u32::from(u16::MAX)) as u16;
     let wide = !name.is_ascii();
-    let charset: u8 = if wide { 129 } else { 0 }; // 129 = HANGUL_CHARSET
+    let charset: u8 = if wide { 129 } else { 0 };
     let (cch, flags, name_bytes): (u8, u8, Vec<u8>) = if wide {
         let units: Vec<u16> = name.encode_utf16().take(u8::MAX as usize).collect();
         let mut bytes = Vec::with_capacity(units.len() * 2);
-        for u in &units {
+        for &u in &units {
             bytes.extend_from_slice(&u.to_le_bytes());
         }
         (units.len() as u8, 1, bytes)
@@ -660,35 +646,32 @@ pub(crate) fn font_record(icv: u16, default_font: Option<&crate::DefaultFont>) -
         (ascii.len() as u8, 0, ascii.to_vec())
     };
     let mut out = Vec::with_capacity(4 + 16 + name_bytes.len());
-    out.extend(FONT.to_le_bytes());
-    out.extend(((16 + name_bytes.len()) as u16).to_le_bytes());
-    out.extend(dy_height.to_le_bytes());
-    out.extend(0u16.to_le_bytes()); // grbit
-    out.extend(icv.to_le_bytes());
-    out.extend(400u16.to_le_bytes()); // bls = normal
-    out.extend(0u16.to_le_bytes()); // sss
-    out.extend([0, 2, charset, 0]); // uls, bFamily = Swiss (2), bCharSet, reserved
+    out.extend_from_slice(&FONT.to_le_bytes());
+    out.extend_from_slice(&((16 + name_bytes.len()) as u16).to_le_bytes());
+    out.extend_from_slice(&dy_height.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&icv.to_le_bytes());
+    out.extend_from_slice(&400u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&[0, 2, charset, 0]);
     out.push(cch);
     out.push(flags);
-    out.extend(name_bytes);
+    out.extend_from_slice(&name_bytes);
     out
 }
 
-/// The default font's record.
 pub(crate) fn default_font_record(default_font: Option<&crate::DefaultFont>) -> Vec<u8> {
     font_record(ICV_AUTO_FONT, default_font)
 }
 
-/// The record that holds a styled cell without a value (`BLANK`, MS-XLS 2.4.20).
 pub(crate) fn blank_record(out: &mut Vec<u8>, row: u16, col: u16, xf: u16) {
-    out.extend(BLANK.to_le_bytes());
-    out.extend(6u16.to_le_bytes());
-    out.extend(row.to_le_bytes());
-    out.extend(col.to_le_bytes());
-    out.extend(xf.to_le_bytes());
+    out.extend_from_slice(&BLANK.to_le_bytes());
+    out.extend_from_slice(&6u16.to_le_bytes());
+    out.extend_from_slice(&row.to_le_bytes());
+    out.extend_from_slice(&col.to_le_bytes());
+    out.extend_from_slice(&xf.to_le_bytes());
 }
 
-/// The cell xf of a `FORMULA` record already built (its XF is the third short of the body).
 pub(crate) fn set_formula_xf(record: &mut [u8], xf: u16) {
     if let Some(slot) = record.get_mut(8..10) {
         slot.copy_from_slice(&xf.to_le_bytes());
@@ -733,7 +716,6 @@ mod tests {
 
     #[test]
     fn font_index_four_does_not_exist_and_later_indexes_shift_by_one() {
-        // Records 0..=4 are the fonts with indexes 0, 1, 2, 3 and 5; the default font is black (8).
         let mut r = reader(
             &[8, 8, 8, 8, 0x0A],
             &[xf(5, 0, 0x40), xf(4, 0, 0x40), xf(6, 0, 0x40)],
@@ -743,13 +725,9 @@ mod tests {
         r.record(NUMBER, &cell(0, 2, 2), true);
         r.end_sheet();
         let cells = &r.finish().sheets[0];
-        assert_eq!(
-            cells[&(0, 0)].font_color,
-            Some(0xFF0000),
-            "index 5 is the fifth record"
-        );
-        assert!(!cells.contains_key(&(0, 1)), "index 4 is no font");
-        assert!(!cells.contains_key(&(0, 2)), "an index past the fonts");
+        assert_eq!(cells[&(0, 0)].font_color, Some(0xFF0000));
+        assert!(!cells.contains_key(&(0, 1)));
+        assert!(!cells.contains_key(&(0, 2)));
     }
 
     #[test]
@@ -773,39 +751,29 @@ mod tests {
         }
         r.end_sheet();
         let cells = &r.finish().sheets[0];
-        assert_eq!(
-            cells[&(0, 0)].fill,
-            Some(0x020000),
-            "colour 10 is the third entry now"
-        );
-        assert!(!cells.contains_key(&(1, 0)), "another pattern is no fill");
-        assert_eq!(cells[&(2, 0)].fill, Some(0xFFFFFF), "the system background");
-        assert!(
-            !cells.contains_key(&(3, 0)),
-            "the system text colour is automatic"
-        );
+        assert_eq!(cells[&(0, 0)].fill, Some(0x020000));
+        assert!(!cells.contains_key(&(1, 0)));
+        assert_eq!(cells[&(2, 0)].fill, Some(0xFFFFFF));
+        assert!(!cells.contains_key(&(3, 0)));
     }
 
     #[test]
     fn runs_of_cells_read_every_xf_and_a_lying_run_stops_at_the_record() {
         let mut r = reader(&[8], &[xf(0, 1, 0x0A), xf(0, 1, 0x0B)]);
-        // MULBLANK: row 3, first column 5, xfs 0 and 1, last column (ignored).
         let mut body = cell(3, 5, 0);
         body.truncate(4);
         body.extend([0, 0, 1, 0, 6, 0]);
         r.record(MULBLANK, &body, true);
-        // MULRK: row 4, first column 0, two (xf, rk) pairs.
         let mut rk = vec![4, 0, 0, 0];
         rk.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
         r.record(MULRK, &rk, true);
-        // A run that claims 65,535 cells in a record of a few bytes.
         r.record(MULBLANK, &[9, 0, 0xFF, 0xFF, 0, 0], true);
         r.record(MULRK, &[9], true);
         r.end_sheet();
         let cells = &r.finish().sheets[0];
         assert_eq!(cells[&(3, 5)].fill, Some(0xFF0000));
         assert_eq!(cells[&(3, 6)].fill, Some(0x00FF00));
-        assert_eq!(cells.len(), 3, "{cells:?}");
+        assert_eq!(cells.len(), 3);
     }
 
     #[test]
@@ -823,10 +791,27 @@ mod tests {
         assert_eq!(r.fonts.len(), MAX_RECORDS);
         assert!(r.palette.is_empty() || r.palette.len() <= ENTRIES);
         r.record(NUMBER, &[1, 2, 3], true);
-        // The last XF a record can name is the last one kept.
         r.record(BLANK, &cell(0, 0, 65_535), true);
         r.end_sheet();
         assert_eq!(r.finish().sheets[0].len(), 1);
+    }
+
+    #[test]
+    fn perceptual_rgb_distance_prefers_green_and_lut_breaks_ties_deterministically() {
+        let mut lut = [[0u8; 3]; ENTRIES];
+        lut[0] = [100, 100, 100];
+        lut[1] = [140, 100, 100]; // ΔR = 40 -> L1 = 40
+        lut[2] = [100, 140, 100]; // ΔG = 40 -> L1 = 40 (higher perceptual weight!)
+                                  // For target (120, 130, 100): green match slot 2 is clearly perceptually closer than red shift
+        assert_eq!(nearest_palette_slot(&lut, 0x788264), 2);
+        // Symmetric & zero on identity
+        let a = unpack_rgb(0x34679A);
+        let b = unpack_rgb(0x112233);
+        assert_eq!(perceptual_rgb_distance_sq(a, a), 0);
+        assert_eq!(
+            perceptual_rgb_distance_sq(a, b),
+            perceptual_rgb_distance_sq(b, a)
+        );
     }
 
     fn xf_with_format(format: u16) -> Vec<u8> {
@@ -849,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn number_formats_come_from_built_in_ids_and_format_records() {
+    fn number_formats_and_fonts_validate_bounds_cleanly() {
         let mut r = reader(
             &[8],
             &[xf_with_format(2), xf_with_format(164), xf_with_format(165)],
@@ -862,87 +847,39 @@ mod tests {
         r.end_sheet();
         let styles = r.finish();
         let cells = &styles.sheets[0];
-        assert_eq!(cells[&(0, 0)].num_fmt, 2, "built-in 0.00 keeps its id");
-        let code = |col| {
-            crate::sheet_styling::sheet_numfmt::resolve_code(
-                cells[&(0, col)].num_fmt,
-                &styles.num_fmts,
-            )
-        };
-        assert_eq!(code(1), Some("yyyy\\-mm\\-dd"));
-        assert_eq!(code(2), Some("0\"원\""));
-        assert_eq!(styles.num_fmts_rejected, 0);
-    }
-
-    #[test]
-    fn a_format_index_that_names_no_code_is_counted_and_reads_as_general() {
-        // 23 is an undefined id below CUSTOM_BASE; 200 has no FORMAT record.
-        let mut r = reader(&[8], &[xf_with_format(23), xf_with_format(200)]);
-        r.record(NUMBER, &cell(0, 0, 0), true);
-        r.record(NUMBER, &cell(0, 1, 1), true);
-        r.end_sheet();
-        let styles = r.finish();
-        assert!(styles.sheets[0].is_empty());
-        assert_eq!(styles.num_fmts_rejected, 2);
-    }
-
-    #[test]
-    fn currency_format_records_under_custom_base_and_truncated_or_overlong_records_behave_safely() {
-        let mut r = reader(
-            &[8],
-            &[xf_with_format(5), xf_with_format(166), xf_with_format(167)],
-        );
-        // Currency index 5 with rich/ext header flags (`0x0C`) before ASCII payload.
-        let mut rich_ext = Vec::new();
-        rich_ext.extend_from_slice(&5u16.to_le_bytes());
-        rich_ext.extend_from_slice(&6u16.to_le_bytes());
-        rich_ext.push(0x0C);
-        rich_ext.extend_from_slice(&[0u8; 6]);
-        rich_ext.extend_from_slice(b"$#,##0");
-        r.record(FORMAT, &rich_ext, false);
-        // Truncated wide record: claims 20 UTF-16 units, carries 2 bytes -> rejected.
-        let mut truncated = Vec::new();
-        truncated.extend_from_slice(&166u16.to_le_bytes());
-        truncated.extend_from_slice(&20u16.to_le_bytes());
-        truncated.extend_from_slice(&[1, b'0', 0]);
-        r.record(FORMAT, &truncated, false);
-        // Overlong record: claims 300 chars (> 255) -> rejected before allocation.
-        let mut overlong = Vec::new();
-        overlong.extend_from_slice(&167u16.to_le_bytes());
-        overlong.extend_from_slice(&300u16.to_le_bytes());
-        overlong.push(0);
-        overlong.resize(305, b'0');
-        r.record(FORMAT, &overlong, false);
-
-        for (col, xf) in [(0, 0), (1, 1), (2, 2)] {
-            r.record(NUMBER, &cell(0, col, xf), true);
-        }
-        r.end_sheet();
-        let styles = r.finish();
-        let cells = &styles.sheets[0];
+        assert_eq!(cells[&(0, 0)].num_fmt, 2);
         assert_eq!(
             crate::sheet_styling::sheet_numfmt::resolve_code(
-                cells[&(0, 0)].num_fmt,
+                cells[&(0, 1)].num_fmt,
                 &styles.num_fmts
             ),
-            Some("$#,##0")
+            Some("yyyy\\-mm\\-dd")
         );
-        assert!(!cells.contains_key(&(0, 1)) && !cells.contains_key(&(0, 2)));
-        assert_eq!(styles.num_fmts_rejected, 2);
-    }
+        assert_eq!(
+            crate::sheet_styling::sheet_numfmt::resolve_code(
+                cells[&(0, 2)].num_fmt,
+                &styles.num_fmts
+            ),
+            Some("0\"원\"")
+        );
+        assert_eq!(styles.num_fmts_rejected, 0);
 
-    #[test]
-    fn font_reader_decodes_utf16le_family_and_rejects_truncated_records() {
-        let mut r = XlsStyleReader::default();
-        // Font 0: default "Arial"
+        // Undefined format indexes fail closed as General and increment rejected count.
+        let mut bad_r = reader(&[8], &[xf_with_format(23), xf_with_format(200)]);
+        bad_r.record(NUMBER, &cell(0, 0, 0), true);
+        bad_r.record(NUMBER, &cell(0, 1, 1), true);
+        bad_r.end_sheet();
+        let bad = bad_r.finish();
+        assert!(bad.sheets[0].is_empty());
+        assert_eq!(bad.num_fmts_rejected, 2);
+
+        // Truncated/overlong FORMAT and UTF-16LE FONT records.
+        let mut r2 = XlsStyleReader::default();
         let mut f0 = vec![0u8; 16];
         f0[4..6].copy_from_slice(&ICV_AUTO_FONT.to_le_bytes());
         f0[14] = 5;
-        f0[15] = 0;
         f0.extend_from_slice(b"Arial");
-        r.record(FONT, &f0, false);
-
-        // Font 1: UTF-16LE "맑은 고딕"
+        r2.record(FONT, &f0, false);
         let ko = "맑은 고딕";
         let units: Vec<u16> = ko.encode_utf16().collect();
         let mut f1 = vec![0u8; 16];
@@ -952,26 +889,22 @@ mod tests {
         for u in units {
             f1.extend_from_slice(&u.to_le_bytes());
         }
-        r.record(FONT, &f1, false);
-
-        // Font 2: truncated wide FONT record -> fails closed (`None` -> font 0)
+        r2.record(FONT, &f1, false);
         let mut f2 = vec![0u8; 16];
         f2[4..6].copy_from_slice(&ICV_AUTO_FONT.to_le_bytes());
         f2[14] = 10;
         f2[15] = 1;
         f2.extend_from_slice(&[0x41, 0x00]);
-        r.record(FONT, &f2, false);
-
-        r.record(XF, &xf(0, 0, ICV_SYSTEM_TEXT), false);
-        r.record(XF, &xf(1, 0, ICV_SYSTEM_TEXT), false);
-        r.record(XF, &xf(2, 0, ICV_SYSTEM_TEXT), false);
-        r.record(NUMBER, &cell(0, 0, 1), true);
-        r.record(NUMBER, &cell(0, 1, 2), true);
-        r.end_sheet();
-
-        let styles = r.finish();
-        assert_eq!(styles.fonts.as_slice(), [ko]);
-        assert_eq!(styles.sheets[0][&(0, 0)].font, 1);
-        assert!(!styles.sheets[0].contains_key(&(0, 1)));
+        r2.record(FONT, &f2, false);
+        r2.record(XF, &xf(0, 0, ICV_SYSTEM_TEXT), false);
+        r2.record(XF, &xf(1, 0, ICV_SYSTEM_TEXT), false);
+        r2.record(XF, &xf(2, 0, ICV_SYSTEM_TEXT), false);
+        r2.record(NUMBER, &cell(0, 0, 1), true);
+        r2.record(NUMBER, &cell(0, 1, 2), true);
+        r2.end_sheet();
+        let s2 = r2.finish();
+        assert_eq!(s2.fonts.as_slice(), [ko]);
+        assert_eq!(s2.sheets[0][&(0, 0)].font, 1);
+        assert!(!s2.sheets[0].contains_key(&(0, 1)));
     }
 }

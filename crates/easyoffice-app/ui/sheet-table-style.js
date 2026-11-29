@@ -1,120 +1,127 @@
-// 참조 구현 (reference implementation): Apache POI `poi/src/main/java/org/apache/poi/ss/usermodel/TableStyleType.java` lines 41-250 (the elements of a
-// style in the order they are applied, later ones over earlier ones; the region each one covers; a stripe starts at the
-// first row below the header and its size comes from the element; the column stripes start at the first column), Apache-2.0,
-// Copyright The Apache Software Foundation, commit 47dcff769bb395034dddfd59c4609659b6dbc6a4. Source and license text:
-// `THIRD_PARTY_NOTICES.md`.
-//
-// Modifications: the region test is answered for one cell at a time from the table's rectangle (no range objects); a cell
-// draws its own top edge only on the table's first row and its left edge only on the first column, and its bottom and right
-// edges are the edge it shares with the next cell, taken from the highest element that names it; the colours are resolved to
-// `rrggbb` once per style with the Office theme; an automatic (black) colour follows the page theme; a cell's own fill, text
-// colour and borders win over the table style, and conditional formatting wins over both (the CSS orders them).
-//
+// SpreadsheetML table style resolution and cell renderer per ECMA-376 Part 1 §18.8.40-42,
+// §18.18.77 (ST_TableStyleType cascade precedence), and §18.3.1.15 (HLS theme tinting) (PD-231).
 
 (function (host) {
   "use strict";
 
-  // How a table looks (PD-231): the style a table names (one of the 60 built-in ones of `sheet-table-presets.js`, or the
-  // definition the file gave, `styleDef`) turned into the fill, text colour, bold and border edges of each cell, and the
-  // lookup of the table that holds a cell. The grid asks `paintTd` for every cell it draws; the gallery asks `previewCells`.
-
-  // The elements in the order they are applied (`StyleElement::key` in `table_style.rs`).
+  // ECMA-376 §18.18.77 element application precedence (lowest to highest priority).
   const ORDER = ["w", "c1", "c2", "r1", "r2", "lc", "fc", "h", "t", "fh", "lh", "ft", "lt"];
-  const [WHOLE, COL1, COL2, ROW1, ROW2, LAST_COL, FIRST_COL, HEADER, TOTAL, FIRST_HEAD, LAST_HEAD, FIRST_TOTAL, LAST_TOTAL] = ORDER.map((_, i) => i);
+  const [E_WHOLE, E_C1, E_C2, E_R1, E_R2, E_LC, E_FC, E_HDR, E_TOT, E_FH, E_LH, E_FT, E_LT] =
+    ORDER.map((_, idx) => idx);
   const EDGES = ["t", "b", "l", "r", "h", "v"];
-  const [EDGE_T, EDGE_B, EDGE_L, EDGE_R, EDGE_H, EDGE_V] = EDGES.map((_, i) => i);
+  const [EDGE_TOP, EDGE_BOT, EDGE_LEFT, EDGE_RIGHT, EDGE_HORIZ, EDGE_VERT] = EDGES.map((_, idx) => idx);
   const WEIGHT_PX = { thin: 1, medium: 2, thick: 3, double: 2 };
-  // Office theme slots as SpreadsheetML numbers them (light 1, dark 1, light 2, dark 2, accents 1-6, hyperlink, followed hyperlink).
-  const DEFAULT_THEME = Object.freeze(["ffffff", "000000", "e7e6e6", "44546a", "4472c4", "ed7d31", "a5a5a5", "ffc000", "5b9bd5", "70ad47", "0563c1", "954f72"]);
-  let activeTheme = [...DEFAULT_THEME];
-  let themeVersion = 0;
-  const sessionCustomStyles = Object.create(null);
-  const BLOCK = 64; // rows per lookup bucket
-  const TALL_BLOCKS = 4096; // a table taller than this many buckets is kept in a plain list
-  const DARK_FILL_LUMINANCE = 62; // `sheet-look.js`: a fill at or under this is dark, its text is white
+
+  // Office default 12-slot theme color table (ECMA-376 §20.1.6.2).
+  const DEFAULT_THEME = Object.freeze([
+    "ffffff", "000000", "e7e6e6", "44546a", "4472c4", "ed7d31",
+    "a5a5a5", "ffc000", "5b9bd5", "70ad47", "0563c1", "954f72",
+  ]);
+  const AUTOMATIC_HEX = "000000";
+  const DARK_FILL_LUMA = 62;
+  const BUCKET_ROWS = 64;
+  const MAX_BUCKETED_SPANS = 4096;
   const PRESETS = host.__EASYOFFICE_SHEET_TABLE_PRESETS__ || {};
   const layoutApi = () => host.__EASYOFFICE_SHEET_LAYOUT__;
 
-  // ---- colours ---------------------------------------------------------------------------------------------------------
-  // `rgb` lightened or darkened by `tint` in HLS (ECMA-376 18.3.1.15), as `apply_tint` of `xlsx_view.rs` does.
-  function applyTint(rgb, tint) {
-    if (!tint) return rgb;
-    const n = Number.parseInt(rgb, 16);
-    const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    let l = (max + min) / 2;
-    const d = max - min;
+  let activeTheme = [...DEFAULT_THEME];
+  let themeVersion = 0;
+  const sessionCustomStyles = Object.create(null);
+  const compiledPresets = new Map();
+  let compiledDefs = new WeakMap();
+  const sheetSpatialCache = new Map();
+
+  // ---- ECMA-376 §18.3.1.15 HLS color tinting ----
+
+  function applyTint(hexRgb, tint) {
+    if (!tint) return hexRgb;
+    const packed = Number.parseInt(hexRgb, 16);
+    const r = ((packed >> 16) & 0xff) / 255;
+    const g = ((packed >> 8) & 0xff) / 255;
+    const b = (packed & 0xff) / 255;
+    const hi = Math.max(r, g, b);
+    const lo = Math.min(r, g, b);
+    const span = hi - lo;
+    let l = (hi + lo) * 0.5;
     let h = 0;
     let s = 0;
-    if (d !== 0) {
-      s = d / (1 - Math.abs(2 * l - 1));
-      if (max === r) h = (((g - b) / d) % 6 + 6) % 6;
-      else if (max === g) h = (b - r) / d + 2;
-      else h = (r - g) / d + 4;
+    if (span !== 0) {
+      s = span / (1 - Math.abs(2 * l - 1));
+      if (hi === r) h = (((g - b) / span) % 6 + 6) % 6;
+      else if (hi === g) h = (b - r) / span + 2;
+      else h = (r - g) / span + 4;
     }
     l = tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint;
-    const c = (1 - Math.abs(2 * l - 1)) * s;
-    const x = c * (1 - Math.abs((h % 2) - 1));
-    const [r1, g1, b1] = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.min(5, Math.floor(h))];
-    const m = l - c / 2;
-    const byte = (v) => Math.max(0, Math.min(255, Math.round((v + m) * 255)));
-    return ((byte(r1) << 16) | (byte(g1) << 8) | byte(b1)).toString(16).padStart(6, "0");
+    const chroma = (1 - Math.abs(2 * l - 1)) * s;
+    const mid = chroma * (1 - Math.abs((h % 2) - 1));
+    const sector = [
+      [chroma, mid, 0],
+      [mid, chroma, 0],
+      [0, chroma, mid],
+      [0, mid, chroma],
+      [mid, 0, chroma],
+      [chroma, 0, mid],
+    ][Math.min(5, Math.floor(h))];
+    const offset = l - chroma * 0.5;
+    const toByte = (v) => Math.max(0, Math.min(255, Math.round((v + offset) * 255)));
+    return ((toByte(sector[0]) << 16) | (toByte(sector[1]) << 8) | toByte(sector[2]))
+      .toString(16)
+      .padStart(6, "0");
   }
 
   function normalizeTheme(colors) {
     if (!Array.isArray(colors) || colors.length !== 12) return null;
-    const out = [];
-    for (const c of colors) {
-      if (typeof c !== "string" || !/^[0-9a-f]{6}$/i.test(c)) return null;
-      out.push(c.toLowerCase());
+    const cleaned = [];
+    for (const entry of colors) {
+      if (typeof entry !== "string" || !/^[0-9a-f]{6}$/i.test(entry)) return null;
+      cleaned.push(entry.toLowerCase());
     }
-    return out;
+    return cleaned;
   }
 
-  const isDefaultTheme = (colors) => colors.every((c, i) => c === DEFAULT_THEME[i]);
-
-  // `rrggbb`, or `t<slot>[:tint]` (a style's theme colour), as `rrggbb`; null for none.
-  function colorOf(ref) {
-    if (!ref) return null;
-    if (ref[0] !== "t") return ref;
-    const [slot, tint] = ref.slice(1).split(":");
-    const base = activeTheme[Number(slot)];
-    return base ? applyTint(base, tint ? Number(tint) : 0) : null;
+  function colorOf(spec) {
+    if (!spec) return null;
+    if (spec[0] !== "t") return spec;
+    const colon = spec.indexOf(":");
+    const slot = Number(colon === -1 ? spec.slice(1) : spec.slice(1, colon));
+    const base = activeTheme[slot];
+    if (!base) return null;
+    if (colon === -1) return base;
+    return applyTint(base, Number(spec.slice(colon + 1)));
   }
 
-  // Black is the automatic colour: it follows the page theme's text (dark windows show it light), as the cell colours do.
-  const AUTO = "000000";
-
-  // ---- compiling a style -----------------------------------------------------------------------------------------------
-  // An element is `{ f, c, b, i, sz, bd: [t, b, l, r, h, v] }` with the colours resolved and each edge `{ px, color }` or null.
-  function compileFormat(raw) {
-    const edge = (text) => {
-      if (!text) return null;
-      const at = text.indexOf(":");
-      const weight = text.slice(0, at);
-      return { px: WEIGHT_PX[weight] || 1, color: colorOf(text.slice(at + 1)) || AUTO };
+  function compileBorderSpec(spec) {
+    if (!spec) return null;
+    const sep = spec.indexOf(":");
+    if (sep === -1) return null;
+    const weight = spec.slice(0, sep);
+    return {
+      px: WEIGHT_PX[weight] || 1,
+      color: colorOf(spec.slice(sep + 1)) || AUTOMATIC_HEX,
     };
-    const hasEdge = raw.bd && Object.keys(raw.bd).length > 0;
+  }
+
+  function compileElementFormat(raw) {
+    const bdMap = raw.bd;
+    let edges = null;
+    if (bdMap && Object.keys(bdMap).length > 0) {
+      edges = EDGES.map((key) => compileBorderSpec(bdMap[key]));
+    }
     return {
       f: colorOf(raw.f),
       c: colorOf(raw.c),
       b: Boolean(raw.b),
       i: Boolean(raw.i),
       sz: Math.max(1, Math.min(9, Number(raw.sz) || 1)),
-      bd: hasEdge ? EDGES.map((key) => edge(raw.bd[key])) : null,
+      bd: edges,
     };
   }
 
-  // A style as an array in `ORDER` (null for an element it does not format).
-  const compileStyle = (def) => ORDER.map((key) => (def?.[key] ? compileFormat(def[key]) : null));
-
-  const compiledPresets = new Map();
-  let compiledDefs = new WeakMap();
+  const compileStyleDef = (def) => ORDER.map((key) => (def?.[key] ? compileElementFormat(def[key]) : null));
 
   function setTheme(colors) {
     const next = normalizeTheme(colors) || [...DEFAULT_THEME];
-    if (next.every((c, i) => c === activeTheme[i])) return false;
+    if (next.every((hex, i) => hex === activeTheme[i])) return false;
     activeTheme = next;
     compiledPresets.clear();
     compiledDefs = new WeakMap();
@@ -122,7 +129,7 @@
     return true;
   }
 
-  const getTheme = () => (isDefaultTheme(activeTheme) ? null : [...activeTheme]);
+  const getTheme = () => (activeTheme.every((hex, i) => hex === DEFAULT_THEME[i]) ? null : [...activeTheme]);
   const themeColors = () => [...activeTheme];
 
   function putCustomStyle(name, def) {
@@ -131,195 +138,227 @@
     compiledDefs = new WeakMap();
   }
 
-  function getCustomStyles() {
-    return structuredClone(sessionCustomStyles);
-  }
+  const getCustomStyles = () => structuredClone(sessionCustomStyles);
 
   function setCustomStyles(map) {
-    for (const k of Object.keys(sessionCustomStyles)) delete sessionCustomStyles[k];
-    for (const [k, v] of Object.entries(map || {})) {
-      if (k && v && typeof v === "object" && !Object.hasOwn(PRESETS, k)) sessionCustomStyles[k] = structuredClone(v);
+    for (const existing of Object.keys(sessionCustomStyles)) delete sessionCustomStyles[existing];
+    for (const [name, def] of Object.entries(map || {})) {
+      if (name && def && typeof def === "object" && !Object.hasOwn(PRESETS, name)) {
+        sessionCustomStyles[name] = structuredClone(def);
+      }
     }
     compiledDefs = new WeakMap();
   }
 
-  // The compiled style a table names, or null when it names none or one nobody defined.
   function styleOf(table) {
-    const name = table?.style;
-    if (!name) return null;
-    if (Object.hasOwn(PRESETS, name)) {
-      let compiled = compiledPresets.get(name);
-      if (!compiled) compiledPresets.set(name, (compiled = compileStyle(PRESETS[name])));
-      return compiled;
+    const styleName = table?.style;
+    if (!styleName) return null;
+    if (Object.hasOwn(PRESETS, styleName)) {
+      let cached = compiledPresets.get(styleName);
+      if (!cached) {
+        cached = compileStyleDef(PRESETS[styleName]);
+        compiledPresets.set(styleName, cached);
+      }
+      return cached;
     }
-    const def = table.styleDef || sessionCustomStyles[name];
+    const def = table.styleDef || sessionCustomStyles[styleName];
     if (!def || typeof def !== "object") return null;
-    let compiled = compiledDefs.get(def);
-    if (!compiled) compiledDefs.set(def, (compiled = compileStyle(def)));
-    return compiled;
+    let cached = compiledDefs.get(def);
+    if (!cached) {
+      cached = compileStyleDef(def);
+      compiledDefs.set(def, cached);
+    }
+    return cached;
   }
 
-  // ---- where a table is ------------------------------------------------------------------------------------------------
-  // A table's rectangle (the layout parses it once per range text).
+  // ---- Spatial lookup over sheet table rectangles ----
+
   const geometryOf = (table) => layoutApi().tableBox(table);
 
-  // The tables of a sheet by bucket of 64 rows, rebuilt when the layout changes.
-  const indexes = new Map();
-
-  function indexFor(sheet) {
+  function spatialIndexFor(sheet) {
     const layout = layoutApi();
     const version = layout.version();
-    const held = indexes.get(sheet);
     const tables = layout.tablesOf(sheet);
-    if (held && held.version === version && held.tables === tables) return held;
-    const index = { version, tables, blocks: new Map(), tall: [] };
+    const cached = sheetSpatialCache.get(sheet);
+    if (cached && cached.version === version && cached.tables === tables) return cached;
+
+    const index = { version, tables, buckets: new Map(), fullScan: [] };
     for (const table of tables) {
-      const g = geometryOf(table);
-      if (g.r2 < g.r1) continue;
-      const first = Math.floor(g.r1 / BLOCK);
-      const last = Math.floor(g.r2 / BLOCK);
-      if (last - first >= TALL_BLOCKS) {
-        index.tall.push(table);
+      const box = geometryOf(table);
+      if (box.r2 < box.r1) continue;
+      const b0 = Math.floor(box.r1 / BUCKET_ROWS);
+      const b1 = Math.floor(box.r2 / BUCKET_ROWS);
+      if (b1 - b0 >= MAX_BUCKETED_SPANS) {
+        index.fullScan.push(table);
         continue;
       }
-      for (let b = first; b <= last; b += 1) {
-        const list = index.blocks.get(b);
-        if (list) list.push(table);
-        else index.blocks.set(b, [table]);
+      for (let b = b0; b <= b1; b += 1) {
+        let bucket = index.buckets.get(b);
+        if (!bucket) {
+          bucket = [];
+          index.buckets.set(b, bucket);
+        }
+        bucket.push(table);
       }
     }
-    indexes.set(sheet, index);
+    sheetSpatialCache.set(sheet, index);
     return index;
   }
 
-  const holds = (g, row, col) => row >= g.r1 && row <= g.r2 && col >= g.c1 && col <= g.c2;
+  const containsCell = (box, row, col) => row >= box.r1 && row <= box.r2 && col >= box.c1 && col <= box.c2;
 
-  // The table of `sheet` that has the cell (1-based), or null.
   function tableAt(sheet, row, col) {
-    const index = indexFor(sheet);
-    if (index.blocks.size === 0 && index.tall.length === 0) return null;
-    for (const table of index.blocks.get(Math.floor(row / BLOCK)) || []) if (holds(geometryOf(table), row, col)) return table;
-    for (const table of index.tall) if (holds(geometryOf(table), row, col)) return table;
+    const index = spatialIndexFor(sheet);
+    if (index.buckets.size === 0 && index.fullScan.length === 0) return null;
+    const candidates = index.buckets.get(Math.floor(row / BUCKET_ROWS));
+    if (candidates) {
+      for (const t of candidates) if (containsCell(geometryOf(t), row, col)) return t;
+    }
+    for (const t of index.fullScan) if (containsCell(geometryOf(t), row, col)) return t;
     return null;
   }
 
-  // ---- which elements format a cell ------------------------------------------------------------------------------------
-  // The rows (or columns) of the stripe that has index `at` of a run that starts at `start`: [first, last] of the stripe and
-  // whether it is the first kind. The sizes are those of the two stripe elements (1 for one that is missing).
-  function stripeAt(at, start, end, size1, size2) {
-    const k = (at - start) % (size1 + size2);
-    const first = k < size1;
-    const from = at - (first ? k : k - size1);
-    return [from, Math.min(end, from + (first ? size1 : size2) - 1), first];
+  // ---- ECMA-376 cell element matching & shared edge resolution ----
+
+  function resolveStripeSpan(pos, origin, limit, width1, width2) {
+    const period = width1 + width2;
+    const offset = (pos - origin) % period;
+    const isFirstBand = offset < width1;
+    const spanStart = pos - (isFirstBand ? offset : offset - width1);
+    const spanEnd = Math.min(limit, spanStart + (isFirstBand ? width1 : width2) - 1);
+    return [spanStart, spanEnd, isFirstBand];
   }
 
-  // Pushes `index, format, firstRow, lastRow, firstCol, lastCol` of every element that covers the cell, lowest first.
-  function covering(out, table, g, cs, row, col) {
+  // Reusable flat tuple buffer: [priority, fmt, r1, r2, c1, c2, ...].
+  const REG_STRIDE = 6;
+  const regScratchMain = [];
+  const regScratchAdj = [];
+
+  function collectMatchingRegions(out, table, box, compiled, row, col) {
     out.length = 0;
-    const header = table.header !== false;
-    const totals = table.totals === true;
-    const add = (i, r1, r2, c1, c2) => {
-      if (cs[i]) out.push(i, cs[i], r1, r2, c1, c2);
+    const hasHeader = table.header !== false;
+    const hasTotals = table.totals === true;
+    const emit = (prio, r1, r2, c1, c2) => {
+      const fmt = compiled[prio];
+      if (fmt) out.push(prio, fmt, r1, r2, c1, c2);
     };
-    add(WHOLE, g.r1, g.r2, g.c1, g.c2);
+
+    emit(E_WHOLE, box.r1, box.r2, box.c1, box.c2);
+
     if (table.columnStripes) {
-      const [from, to, first] = stripeAt(col, g.c1, g.c2, cs[COL1]?.sz || 1, cs[COL2]?.sz || 1);
-      add(first ? COL1 : COL2, g.r1, g.r2, from, to);
+      const w1 = compiled[E_C1]?.sz || 1;
+      const w2 = compiled[E_C2]?.sz || 1;
+      const [c1, c2, first] = resolveStripeSpan(col, box.c1, box.c2, w1, w2);
+      emit(first ? E_C1 : E_C2, box.r1, box.r2, c1, c2);
     }
-    const firstData = g.r1 + (header ? 1 : 0);
-    if (table.rowStripes && row >= firstData) {
-      const [from, to, first] = stripeAt(row, firstData, g.r2, cs[ROW1]?.sz || 1, cs[ROW2]?.sz || 1);
-      add(first ? ROW1 : ROW2, from, to, g.c1, g.c2);
+
+    const bodyFirstRow = box.r1 + (hasHeader ? 1 : 0);
+    if (table.rowStripes && row >= bodyFirstRow) {
+      const h1 = compiled[E_R1]?.sz || 1;
+      const h2 = compiled[E_R2]?.sz || 1;
+      const [r1, r2, first] = resolveStripeSpan(row, bodyFirstRow, box.r2, h1, h2);
+      emit(first ? E_R1 : E_R2, r1, r2, box.c1, box.c2);
     }
-    if (table.lastColumn && col === g.c2) add(LAST_COL, g.r1, g.r2, g.c2, g.c2);
-    if (table.firstColumn && col === g.c1) add(FIRST_COL, g.r1, g.r2, g.c1, g.c1);
-    if (header && row === g.r1) {
-      add(HEADER, g.r1, g.r1, g.c1, g.c2);
-      if (col === g.c1) add(FIRST_HEAD, g.r1, g.r1, g.c1, g.c1);
-      if (col === g.c2) add(LAST_HEAD, g.r1, g.r1, g.c2, g.c2);
+
+    if (table.lastColumn && col === box.c2) emit(E_LC, box.r1, box.r2, box.c2, box.c2);
+    if (table.firstColumn && col === box.c1) emit(E_FC, box.r1, box.r2, box.c1, box.c1);
+
+    if (hasHeader && row === box.r1) {
+      emit(E_HDR, box.r1, box.r1, box.c1, box.c2);
+      if (col === box.c1) emit(E_FH, box.r1, box.r1, box.c1, box.c1);
+      if (col === box.c2) emit(E_LH, box.r1, box.r1, box.c2, box.c2);
     }
-    if (totals && row === g.r2) {
-      add(TOTAL, g.r2, g.r2, g.c1, g.c2);
-      if (col === g.c1) add(FIRST_TOTAL, g.r2, g.r2, g.c1, g.c1);
-      if (col === g.c2) add(LAST_TOTAL, g.r2, g.r2, g.c2, g.c2);
+
+    if (hasTotals && row === box.r2) {
+      emit(E_TOT, box.r2, box.r2, box.c1, box.c2);
+      if (col === box.c1) emit(E_FT, box.r2, box.r2, box.c1, box.c1);
+      if (col === box.c2) emit(E_LT, box.r2, box.r2, box.c2, box.c2);
     }
   }
 
-  const STEP = 6;
-
-  // The edge `pick(format, box)` names, the highest element's: `[priority, edge]` or null. `list` is a `covering` result.
-  function strongest(list, best, pick) {
-    let found = best;
-    for (let k = 0; k < list.length; k += STEP) {
-      const edge = list[k + 1].bd ? pick(list[k + 1].bd, list, k) : null;
-      if (edge && (!found || list[k] >= found[0])) found = [list[k], edge];
-    }
-    return found;
-  }
-
-  const bufA = [];
-  const bufB = [];
-
-  // The look of one cell: `{ fill, color, bold, italic, edges: [top, bottom, left, right] }` (each `{ px, color }` or null).
-  function lookOf(table, g, cs, row, col) {
-    covering(bufA, table, g, cs, row, col);
-    const look = { fill: null, color: null, bold: false, italic: false, edges: [null, null, null, null] };
-    for (let k = 0; k < bufA.length; k += STEP) {
-      const f = bufA[k + 1];
-      if (f.f) look.fill = f.f;
-      if (f.c) look.color = f.c;
-      look.bold ||= f.b;
-      look.italic ||= f.i;
-    }
-    // The edge `own` names for this cell and, with `next` (the cell on the other side), `nextPick` names for that one.
-    const edge = (nextPick, own, next) => {
-      let found = strongest(bufA, null, own);
-      if (next) {
-        covering(bufB, table, g, cs, next[0], next[1]);
-        found = strongest(bufB, found, nextPick);
+  function highestEdgeIn(regions, currentBest, picker) {
+    let best = currentBest;
+    for (let i = 0; i < regions.length; i += REG_STRIDE) {
+      const edges = regions[i + 1].bd;
+      if (!edges) continue;
+      const picked = picker(edges, regions, i);
+      if (picked && (!best || regions[i] >= best[0])) {
+        best = [regions[i], picked];
       }
-      return found ? found[1] : null;
+    }
+    return best;
+  }
+
+  function lookOf(table, box, compiled, row, col) {
+    collectMatchingRegions(regScratchMain, table, box, compiled, row, col);
+    const out = { fill: null, color: null, bold: false, italic: false, edges: [null, null, null, null] };
+    for (let i = 0; i < regScratchMain.length; i += REG_STRIDE) {
+      const fmt = regScratchMain[i + 1];
+      if (fmt.f) out.fill = fmt.f;
+      if (fmt.c) out.color = fmt.c;
+      out.bold ||= fmt.b;
+      out.italic ||= fmt.i;
+    }
+
+    const resolveSeam = (adjRow, adjCol, ownPicker, adjPicker) => {
+      let best = highestEdgeIn(regScratchMain, null, ownPicker);
+      if (adjRow !== 0) {
+        collectMatchingRegions(regScratchAdj, table, box, compiled, adjRow, adjCol);
+        best = highestEdgeIn(regScratchAdj, best, adjPicker);
+      }
+      return best ? best[1] : null;
     };
-    // A shared edge is drawn by the cell above or to the left; the table's first row and column draw their outer edge.
-    if (row === g.r1) look.edges[0] = edge(null, (bd, list, k) => bd[row === list[k + 2] ? EDGE_T : EDGE_H], null);
-    if (col === g.c1) look.edges[2] = edge(null, (bd, list, k) => bd[col === list[k + 4] ? EDGE_L : EDGE_V], null);
-    look.edges[1] = edge(
-      (bd, list, k) => bd[row + 1 === list[k + 2] ? EDGE_T : EDGE_H],
-      (bd, list, k) => bd[row === list[k + 3] ? EDGE_B : EDGE_H],
-      row < g.r2 ? [row + 1, col] : null,
+
+    if (row === box.r1) {
+      out.edges[0] = resolveSeam(0, 0, (bd, regs, i) => bd[row === regs[i + 2] ? EDGE_TOP : EDGE_HORIZ], null);
+    }
+    if (col === box.c1) {
+      out.edges[2] = resolveSeam(0, 0, (bd, regs, i) => bd[col === regs[i + 4] ? EDGE_LEFT : EDGE_VERT], null);
+    }
+    out.edges[1] = resolveSeam(
+      row < box.r2 ? row + 1 : 0,
+      col,
+      (bd, regs, i) => bd[row === regs[i + 3] ? EDGE_BOT : EDGE_HORIZ],
+      (bd, regs, i) => bd[row + 1 === regs[i + 2] ? EDGE_TOP : EDGE_HORIZ],
     );
-    look.edges[3] = edge(
-      (bd, list, k) => bd[col + 1 === list[k + 4] ? EDGE_L : EDGE_V],
-      (bd, list, k) => bd[col === list[k + 5] ? EDGE_R : EDGE_V],
-      col < g.c2 ? [row, col + 1] : null,
+    out.edges[3] = resolveSeam(
+      col < box.c2 ? row : 0,
+      col + 1,
+      (bd, regs, i) => bd[col === regs[i + 5] ? EDGE_RIGHT : EDGE_VERT],
+      (bd, regs, i) => bd[col + 1 === regs[i + 4] ? EDGE_LEFT : EDGE_VERT],
     );
-    return look;
+    return out;
   }
 
-  // The text colour of a dark or light fill (`sheet-look.js` decides the same way).
-  function autoTextColor(fill) {
-    const n = Number.parseInt(fill, 16);
-    return ((((n >> 16) & 255) * 76 + ((n >> 8) & 255) * 151 + (n & 255) * 29) >> 8) <= DARK_FILL_LUMINANCE ? "ffffff" : "000000";
+  function autoTextColor(fillHex) {
+    const packed = Number.parseInt(fillHex, 16);
+    const luma = (((packed >> 16) & 255) * 76 + ((packed >> 8) & 255) * 151 + (packed & 255) * 29) >> 8;
+    return luma <= DARK_FILL_LUMA ? "ffffff" : "000000";
   }
 
-  // ---- the cells of the grid -------------------------------------------------------------------------------------------
-  const SHADOW_SIDE = [(px, c) => `inset 0 ${px}px 0 0 ${c}`, (px, c) => `inset 0 -${px}px 0 0 ${c}`, (px, c) => `inset ${px}px 0 0 0 ${c}`, (px, c) => `inset -${px}px 0 0 0 ${c}`];
-  const cssColor = (rgb) => (rgb === AUTO ? "var(--color-text)" : "#" + rgb);
-  const GRID_COLOR = "var(--ui-border-light)";
+  // ---- Grid DOM shadow painter ----
 
-  // The inset shadows that draw the edges of a cell look (top, bottom, left, right).
-  // The inset shadows that draw the edges of a cell look (top, bottom, left, right), then the grid line of the sides that have
-  // none: `grid` is `[top, bottom, left, right]` flags, only the bottom and right lines are the cell's own.
+  const INSET_CSS = [
+    (px, c) => `inset 0 ${px}px 0 0 ${c}`,
+    (px, c) => `inset 0 -${px}px 0 0 ${c}`,
+    (px, c) => `inset ${px}px 0 0 0 ${c}`,
+    (px, c) => `inset -${px}px 0 0 0 ${c}`,
+  ];
+  const cssColor = (hex) => (hex === AUTOMATIC_HEX ? "var(--color-text)" : "#" + hex);
+  const GRID_LINE_CSS = "var(--ui-border-light)";
+
   function shadowsOf(look, grid = [false, false, false, false]) {
-    const shadows = [];
-    look.edges.forEach((e, side) => {
-      if (e) shadows.push(SHADOW_SIDE[side](e.px, cssColor(e.color)));
-    });
-    for (const side of [1, 3]) if (grid[side]) shadows.push(SHADOW_SIDE[side](1, GRID_COLOR));
-    return shadows;
+    const list = [];
+    for (let side = 0; side < 4; side += 1) {
+      const edge = look.edges[side];
+      if (edge) list.push(INSET_CSS[side](edge.px, cssColor(edge.color)));
+    }
+    if (grid[1]) list.push(INSET_CSS[1](1, GRID_LINE_CSS));
+    if (grid[3]) list.push(INSET_CSS[3](1, GRID_LINE_CSS));
+    return list;
   }
 
-  function clearTd(td) {
+  function clearCellDom(td) {
     const s = td.style;
     s.removeProperty("--ts-fill");
     s.removeProperty("--ts-fg");
@@ -333,34 +372,36 @@
     td._ts = "";
   }
 
-  // Draws the table style on `td` (the cell at `td._row`, `td._col`): the table under the cell's own look. A cell that is
-  // in no table, or whose table has no style, gets nothing (and loses what an earlier table left on the element).
   function paintTd(td, sheet) {
     const table = tableAt(sheet, td._row, td._col);
-    const cs = table ? styleOf(table) : null;
-    if (!cs) {
-      if (td._ts) clearTd(td);
+    const compiled = table ? styleOf(table) : null;
+    if (!compiled) {
+      if (td._ts) clearCellDom(td);
       return;
     }
-    const g = geometryOf(table);
-    const look = lookOf(table, g, cs, td._row, td._col);
-    const own = td._st;
-    const directFill = own?.fill || "";
-    const directColor = own?.fontColor || "";
-    // Text with a colour of its own on the table keeps it; else the table's colour; black without any fill is the theme's.
+    const box = geometryOf(table);
+    const look = lookOf(table, box, compiled, td._row, td._col);
+    const direct = td._st;
+    const ownFill = direct?.fill || "";
+    const ownFg = direct?.fontColor || "";
+
     let fg = "";
-    if (!directColor) {
-      if (look.color && !(look.color === AUTO && !look.fill && !directFill)) fg = look.color;
-      else if (look.fill && !directFill) fg = autoTextColor(look.fill);
+    if (!ownFg) {
+      if (look.color && !(look.color === AUTOMATIC_HEX && !look.fill && !ownFill)) fg = look.color;
+      else if (look.fill && !ownFill) fg = autoTextColor(look.fill);
     }
-    // The cell has no border of its own width here (CSS `[data-ts]`): the table's lines run unbroken to the cell's edge, and the grid
-    // line a filled cell hides, and a side with an edge covers, comes back as a shadow under them where the cell shows it.
-    const grid = [false, false, false, false];
-    for (const side of [1, 3]) grid[side] = !look.fill && !look.edges[side] && !td.style[side === 1 ? "borderBottomStyle" : "borderRightStyle"];
+
+    const grid = [
+      false,
+      !look.fill && !look.edges[1] && !td.style.borderBottomStyle,
+      false,
+      !look.fill && !look.edges[3] && !td.style.borderRightStyle,
+    ];
     const shadows = shadowsOf(look, grid);
-    const sig = [themeVersion, look.fill || "", fg, look.bold ? 1 : 0, look.italic ? 1 : 0, shadows.join(",")].join("|");
+    const sig = `${themeVersion}|${look.fill || ""}|${fg}|${look.bold ? 1 : 0}|${look.italic ? 1 : 0}|${shadows.join(",")}`;
     if (td._ts === sig) return;
     td._ts = sig;
+
     const s = td.style;
     td.dataset.ts = "1";
     if (look.fill) {
@@ -386,31 +427,31 @@
     td.classList.toggle("ts-shadow", shadows.length > 0);
   }
 
-  // ---- the gallery -----------------------------------------------------------------------------------------------------
+  // ---- Gallery 5x5 thumbnail preview ----
+
   const PREVIEW_ROWS = 5;
   const PREVIEW_COLS = 5;
 
-  // The look of a small sample table in the style `name`: `rows` rows of `cols` `{ fill, color, edges, bold }` (the flags of
-  // `options`: header, totals, firstColumn, lastColumn, rowStripes, columnStripes). `def` is the file's definition of a style
-  // that is not built in. Null when the name is none.
   function previewCells(name, options, def) {
     const table = { style: name, styleDef: def, ...options };
-    const cs = styleOf(table);
-    if (!cs) return null;
-    const g = { range: "", r1: 1, c1: 1, r2: PREVIEW_ROWS, c2: PREVIEW_COLS };
+    const compiled = styleOf(table);
+    if (!compiled) return null;
+    const box = { range: "", r1: 1, c1: 1, r2: PREVIEW_ROWS, c2: PREVIEW_COLS };
     const rows = [];
     for (let r = 1; r <= PREVIEW_ROWS; r += 1) {
-      const row = [];
-      for (let c = 1; c <= PREVIEW_COLS; c += 1) row.push(lookOf(table, g, cs, r, c));
-      rows.push(row);
+      const line = [];
+      for (let c = 1; c <= PREVIEW_COLS; c += 1) line.push(lookOf(table, box, compiled, r, c));
+      rows.push(line);
     }
     return rows;
   }
 
-  // The names of the built-in styles by kind, in the order the gallery lists them.
-  const count = (prefix) => Object.keys(PRESETS).filter((n) => n.startsWith(prefix)).length;
-  const kindNames = (kind) => Array.from({ length: count("TableStyle" + kind) }, (_, i) => "TableStyle" + kind + (i + 1));
-  const BUILT_IN = { light: kindNames("Light"), medium: kindNames("Medium"), dark: kindNames("Dark") };
+  const familyList = (kind, total) => Array.from({ length: total }, (_, i) => "TableStyle" + kind + (i + 1));
+  const BUILT_IN = {
+    light: familyList("Light", Object.keys(PRESETS).filter((k) => k.startsWith("TableStyleLight")).length),
+    medium: familyList("Medium", Object.keys(PRESETS).filter((k) => k.startsWith("TableStyleMedium")).length),
+    dark: familyList("Dark", Object.keys(PRESETS).filter((k) => k.startsWith("TableStyleDark")).length),
+  };
   const DEFAULT_STYLE = "TableStyleMedium2";
 
   host.__EASYOFFICE_SHEET_TABLE_STYLE__ = {

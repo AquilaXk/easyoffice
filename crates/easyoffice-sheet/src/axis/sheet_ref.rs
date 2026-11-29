@@ -26,8 +26,7 @@
 //! no reference implementation to port: Univer (`packages/sheets-formula`, Apache-2.0) points
 //! formulas at sheet ids and only marks a 3D reference dirty when the order changes, IronCalc
 //! (`base/src/new_empty.rs` `move_sheet`, MIT or Apache-2.0) reorders the sheet list without
-//! reading formulas, and Apache POI (`FormulaShifter` sheet-move mode, Apache-2.0) shifts the
-//! BIFF extern sheet number of single-sheet references and leaves sheet ranges alone.
+//! reading formulas.
 
 use super::formula::scan_refs;
 

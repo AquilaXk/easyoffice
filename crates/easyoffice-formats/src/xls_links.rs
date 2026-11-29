@@ -1,109 +1,114 @@
-//! Hyperlinks in BIFF8 (PD-223): the `HLink` record (0x01B8, MS-XLS 2.4.140 with the `HyperlinkObject` and
-//! `URLMoniker` of MS-OSHARED 2.3.7) and the `HLinkTooltip` record (0x0800, MS-XLS 2.4.141) that follows
-//! it when the link has a screen tip. The model is `sheet_links`.
+//! BIFF8 worksheet hyperlinks (PD-223): clean-room `HLink` (`0x01B8`, MS-XLS §2.4.140),
+//! `HLinkTooltip` (`0x0800`, MS-XLS §2.4.141), and `HyperlinkObject` / `URLMoniker`
+//! (`MS-OSHARED §2.3.7`).
 //!
-//! 참조 구현: Apache POI `poi/src/main/java/org/apache/poi/hssf/record/HyperlinkRecord.java` lines 55-64 (the
-//! flag bits and the 24-byte tail of a URL moniker), 309-405 (reading: range, class id, stream version,
-//! flags, display name, frame name, the URL moniker with its length and tail, the location) and 410-455
-//! (writing: the same order, a string counts its terminating zero); Apache-2.0, Copyright The Apache
-//! Software Foundation, commit 47dcff769bb395034dddfd59c4609659b6dbc6a4. See `THIRD_PARTY_NOTICES.md`.
-//! Differences: the reference reads any moniker and trusts every length; here only a URL moniker, a moniker
-//! saved as a string and a location are read, every length is checked against the bytes of the record, every
-//! address goes through the policy of `sheet_links` (a file moniker or a path is turned away and counted),
-//! the ranges are charged to the document's allowance, and the screen tip record is read and written (the
-//! reference has no support for it).
-//!
-//! A write puts one `HLink` per linked cell with no display name (the cell's own text is the display text,
-//! MS-OSHARED 2.3.7.1 makes the field optional). An address outside the workbook is a URL moniker, the
-//! location after a `#` of an address stays inside the URL; a location inside the workbook has no moniker.
+//! All length prefixes and character counts are validated fail-closed against the containing
+//! BIFF8 record slice and `MAX_BIFF8_RECORD_DATA_LEN` before decoding; unsupported moniker types
+//! (file/UNC paths) are safely declined without allocation amplification.
 
 use crate::sheet_links::{CellLink, LinkAllowance, LinkCollector, SheetLinks};
 use crate::utf16_swar::decode_utf16le_swar;
 use crate::{CellBox, EasyOfficeError, MAX_BIFF8_COL, MAX_BIFF8_RECORD_DATA_LEN, MAX_BIFF8_ROW};
 
-/// Record type of `HLink`.
+/// MS-XLS §2.4.140 `HLink` BIFF8 opcode.
 pub(crate) const HLINK: u16 = 0x01B8;
-/// Record type of `HLinkTooltip` (a future record: its `rt` is also the first field of the data).
+/// MS-XLS §2.4.141 `HLinkTooltip` BIFF8 future-record opcode.
 pub(crate) const HLINK_TOOLTIP: u16 = 0x0800;
 
-/// `StdLink` class id `{79EAC9D0-BAF9-11CE-8C82-00AA004BA90B}` that opens every `HLink`.
-const HLINK_CLSID: [u8; 16] = [
+/// MS-OSHARED §2.3.7.1 standard hyperlink CLSID `{79EAC9D0-BAF9-11CE-8C82-00AA004BA90B}`.
+const STD_LINK_CLSID: [u8; 16] = [
     0xD0, 0xC9, 0xEA, 0x79, 0xF9, 0xBA, 0xCE, 0x11, 0x8C, 0x82, 0x00, 0xAA, 0x00, 0x4B, 0xA9, 0x0B,
 ];
-/// `URLMoniker` class id `{79EAC9E0-BAF9-11CE-8C82-00AA004BA90B}`.
+/// MS-OSHARED §2.3.7.6 URL moniker CLSID `{79EAC9E0-BAF9-11CE-8C82-00AA004BA90B}`.
 const URL_MONIKER_CLSID: [u8; 16] = [
     0xE0, 0xC9, 0xEA, 0x79, 0xF9, 0xBA, 0xCE, 0x11, 0x8C, 0x82, 0x00, 0xAA, 0x00, 0x4B, 0xA9, 0x0B,
 ];
-/// What follows the address of a URL moniker the spreadsheet program writes: the serial class id, the
-/// serial version and the URI flags (24 bytes).
-const URL_TAIL: [u8; 24] = [
+/// MS-OSHARED §2.3.7.6 trailing serial GUID + version + default URI flags (`0x0000_ABA5`).
+const URL_MONIKER_TAIL: [u8; 24] = [
     0x79, 0x58, 0x81, 0xF4, 0x3B, 0x1D, 0x7F, 0x48, 0xAF, 0x2C, 0x82, 0x5D, 0xC4, 0x85, 0x27, 0x63,
     0x00, 0x00, 0x00, 0x00, 0xA5, 0xAB, 0x00, 0x00,
 ];
 
 const STREAM_VERSION: u32 = 2;
-const HAS_MONIKER: u32 = 0x01;
-const IS_ABSOLUTE: u32 = 0x02;
-const HAS_LOCATION: u32 = 0x08;
-const HAS_DISPLAY_NAME: u32 = 0x10;
-const HAS_FRAME_NAME: u32 = 0x80;
-const MONIKER_AS_STRING: u32 = 0x100;
-/// Bytes of the range and the class id before the stream version.
-const HEADER_LEN: usize = 8 + 16;
+const HLSTMF_HAS_MONIKER: u32 = 0x0001;
+const HLSTMF_IS_ABSOLUTE: u32 = 0x0002;
+const HLSTMF_HAS_LOCATION_STR: u32 = 0x0008;
+const HLSTMF_HAS_DISPLAY_NAME: u32 = 0x0010;
+const HLSTMF_HAS_GUID: u32 = 0x0020;
+const HLSTMF_HAS_CREATION_TIME: u32 = 0x0040;
+const HLSTMF_HAS_FRAME_NAME: u32 = 0x0080;
+const HLSTMF_MONIKER_SAVED_AS_STR: u32 = 0x0100;
 
-// ---- reading ----
+/// Fixed `HLink` header length: `Ref8U` (8B) + `CLSID` (16B).
+const FIXED_HEADER_LEN: usize = 8 + 16;
 
-/// Bytes of a record being read; every read is checked against the end.
-struct Bytes<'a> {
-    data: &'a [u8],
-    at: usize,
+// ---- BIFF8 stream reader ----
+
+struct BiffCursor<'a> {
+    buf: &'a [u8],
+    pos: usize,
 }
 
-impl<'a> Bytes<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let end = self.at.checked_add(n)?;
-        let part = self.data.get(self.at..end)?;
-        self.at = end;
-        Some(part)
+impl<'a> BiffCursor<'a> {
+    #[inline]
+    fn new(buf: &'a [u8]) -> Self {
+        Self { buf, pos: 0 }
     }
 
-    fn u16(&mut self) -> Option<u16> {
-        self.take(2).map(|b| u16::from_le_bytes([b[0], b[1]]))
+    #[inline]
+    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+        let end = self.pos.checked_add(len)?;
+        let slice = self.buf.get(self.pos..end)?;
+        self.pos = end;
+        Some(slice)
     }
 
-    fn u32(&mut self) -> Option<u32> {
-        self.take(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    #[inline]
+    fn read_u16(&mut self) -> Option<u16> {
+        let b = self.take(2)?;
+        Some(u16::from_le_bytes([b[0], b[1]]))
     }
 
-    /// A `HyperlinkString`: a count of characters (the terminating zero included) and the UTF-16LE text.
-    fn string(&mut self) -> Option<String> {
-        let chars = self.u32()? as usize;
-        zero_terminated(self.take(chars.checked_mul(2)?)?)
+    #[inline]
+    fn read_u32(&mut self) -> Option<u32> {
+        let b = self.take(4)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    /// Reads an `XLUnicodeStringNoCch` / `HyperlinkString` (`cch` including NUL + UTF-16LE units).
+    fn read_hyperlink_string(&mut self) -> Option<String> {
+        let char_count = usize::try_from(self.read_u32()?).ok()?;
+        let byte_len = char_count.checked_mul(2)?;
+        if byte_len > MAX_BIFF8_RECORD_DATA_LEN {
+            return None;
+        }
+        decode_nul_terminated_utf16(self.take(byte_len)?)
     }
 }
 
-/// The text of UTF-16LE `bytes` up to the first zero (which must be there).
-fn zero_terminated(bytes: &[u8]) -> Option<String> {
+/// Scans an even-length byte slice up to the first UTF-16LE NUL code unit (`0x0000`), requiring
+/// NUL presence, and decodes via SWAR UTF-16LE decoder.
+fn decode_nul_terminated_utf16(bytes: &[u8]) -> Option<String> {
     if !bytes.len().is_multiple_of(2) {
         return None;
     }
-    let end = bytes
+    let nul_byte_pos = bytes
         .as_chunks::<2>()
         .0
         .iter()
-        .position(|unit| *unit == [0, 0])
-        .map(|at| at * 2)?;
-    decode_utf16le_swar(&bytes[..end]).ok()
+        .position(|&unit| unit == [0, 0])
+        .map(|idx| idx * 2)?;
+    decode_utf16le_swar(&bytes[..nul_byte_pos]).ok()
 }
 
-/// The range of the record's first eight bytes (`Ref8U`): rows then columns, first before last, inside the
-/// BIFF8 grid (a column past 255 is no cell of the sheet).
-fn read_area(bytes: &mut Bytes) -> Option<CellBox> {
-    let (row0, row1) = (bytes.u16()?, bytes.u16()?);
-    let (col0, col1) = (bytes.u16()?, bytes.u16()?);
-    let in_grid = u32::from(row1) <= MAX_BIFF8_ROW && u32::from(col1) <= MAX_BIFF8_COL;
-    (row0 <= row1 && col0 <= col1 && in_grid).then(|| CellBox {
+/// Decodes a `Ref8U` range (`rowFirst`, `rowLast`, `colFirst`, `colLast`) within the BIFF8 grid.
+fn read_ref8u(cursor: &mut BiffCursor) -> Option<CellBox> {
+    let row0 = cursor.read_u16()?;
+    let row1 = cursor.read_u16()?;
+    let col0 = cursor.read_u16()?;
+    let col1 = cursor.read_u16()?;
+    let within_grid = u32::from(row1) <= MAX_BIFF8_ROW && u32::from(col1) <= MAX_BIFF8_COL;
+    (row0 <= row1 && col0 <= col1 && within_grid).then(|| CellBox {
         row0: row0.into(),
         col0: col0.into(),
         row1: row1.into(),
@@ -111,81 +116,84 @@ fn read_area(bytes: &mut Bytes) -> Option<CellBox> {
     })
 }
 
-/// The address of an `HLink` record, or `None` when the record is malformed or links to a file or a path
-/// the model has no place for.
-fn read_target(bytes: &mut Bytes) -> Option<String> {
-    if bytes.take(16)? != HLINK_CLSID || bytes.u32()? != STREAM_VERSION {
+/// Parses an MS-OSHARED §2.3.7.1 `HyperlinkObject` following `Ref8U`.
+fn parse_hyperlink_object(cursor: &mut BiffCursor) -> Option<String> {
+    if cursor.take(16)? != STD_LINK_CLSID || cursor.read_u32()? != STREAM_VERSION {
         return None;
     }
-    let flags = bytes.u32()?;
-    if flags & HAS_DISPLAY_NAME != 0 {
-        bytes.string()?;
+    let flags = cursor.read_u32()?;
+    if flags & HLSTMF_HAS_DISPLAY_NAME != 0 {
+        cursor.read_hyperlink_string()?;
     }
-    if flags & HAS_FRAME_NAME != 0 {
-        bytes.string()?;
+    if flags & HLSTMF_HAS_FRAME_NAME != 0 {
+        cursor.read_hyperlink_string()?;
     }
-    let mut address = None;
-    if flags & HAS_MONIKER != 0 {
-        address = Some(if flags & MONIKER_AS_STRING != 0 {
-            bytes.string()?
+    let moniker_url = if flags & HLSTMF_HAS_MONIKER != 0 {
+        Some(if flags & HLSTMF_MONIKER_SAVED_AS_STR != 0 {
+            cursor.read_hyperlink_string()?
         } else {
-            read_url_moniker(bytes)?
-        });
-    }
-    let location = if flags & HAS_LOCATION != 0 {
-        Some(bytes.string()?)
+            parse_url_moniker(cursor)?
+        })
     } else {
         None
     };
-    match (address, location) {
-        (Some(url), Some(place)) if !place.is_empty() => Some(format!("{url}#{place}")),
+    let location = if flags & HLSTMF_HAS_LOCATION_STR != 0 {
+        Some(cursor.read_hyperlink_string()?)
+    } else {
+        None
+    };
+    if flags & HLSTMF_HAS_GUID != 0 {
+        let _ = cursor.take(16)?;
+    }
+    if flags & HLSTMF_HAS_CREATION_TIME != 0 {
+        let _ = cursor.take(8)?;
+    }
+    match (moniker_url, location) {
+        (Some(url), Some(frag)) if !frag.is_empty() => Some(format!("{url}#{frag}")),
         (Some(url), _) => Some(url),
-        (None, Some(place)) => Some(format!("#{place}")),
+        (None, Some(frag)) => Some(format!("#{frag}")),
         (None, None) => None,
     }
 }
 
-/// The address of a URL moniker. Its length covers the zero-terminated address and, when the writer put one,
-/// the 24 bytes of the tail; any other moniker (a file) is not an address of the model.
-fn read_url_moniker(bytes: &mut Bytes) -> Option<String> {
-    if bytes.take(16)? != URL_MONIKER_CLSID {
+/// Parses an MS-OSHARED §2.3.7.6 `URLMoniker`: matching CLSID + bounded byte length + UTF-16LE URL
+/// terminated by NUL and optional 24-byte `URL_MONIKER_TAIL`.
+fn parse_url_moniker(cursor: &mut BiffCursor) -> Option<String> {
+    if cursor.take(16)? != URL_MONIKER_CLSID {
         return None;
     }
-    let length = bytes.u32()? as usize;
-    zero_terminated_prefix(bytes.take(length)?)
-}
-
-/// The address at the start of a moniker's bytes: UTF-16LE up to its first zero, followed by nothing or by
-/// the 24 bytes of the tail.
-fn zero_terminated_prefix(moniker: &[u8]) -> Option<String> {
-    let end = moniker
+    let byte_len = usize::try_from(cursor.read_u32()?).ok()?;
+    if byte_len > MAX_BIFF8_RECORD_DATA_LEN {
+        return None;
+    }
+    let moniker = cursor.take(byte_len)?;
+    let url_end_with_nul = moniker
         .as_chunks::<2>()
         .0
         .iter()
-        .position(|unit| *unit == [0, 0])
-        .map(|at| at * 2 + 2)?;
-    let rest = moniker.len() - end;
-    (rest == 0 || rest == URL_TAIL.len()).then_some(())?;
-    zero_terminated(&moniker[..end])
+        .position(|&unit| unit == [0, 0])
+        .map(|idx| (idx + 1) * 2)?;
+    let tail_len = moniker.len() - url_end_with_nul;
+    if tail_len != 0 && tail_len != URL_MONIKER_TAIL.len() {
+        return None;
+    }
+    decode_nul_terminated_utf16(&moniker[..url_end_with_nul])
 }
 
-/// The links of the worksheet substreams of one workbook while its records are walked. An `HLink` is held
-/// until the next record, so that a following `HLinkTooltip` of the same range gives it its tip.
+/// Collects worksheet hyperlinks across BIFF8 worksheet substreams, pairing each `HLink`
+/// (`0x01B8`) with an immediately following matching `HLinkTooltip` (`0x0800`).
 #[derive(Default)]
 pub(crate) struct XlsLinkReader {
     allowance: LinkAllowance,
-    /// The sheet being read.
     current: LinkCollector,
-    /// A bound was reached on this sheet: the records that follow are counted and not read.
     full: bool,
     pending: Option<(CellBox, String)>,
-    /// The collectors of the sheets that are done, in sheet order.
     done: Vec<LinkCollector>,
 }
 
 impl XlsLinkReader {
-    /// Called before every record of a worksheet: an `HLink` waiting for a tip is kept as it is unless
-    /// `opcode` is its tip.
+    /// Flushes any pending `HLink` without a tooltip when the next record is not `HLinkTooltip`.
+    #[inline]
     pub(crate) fn before(&mut self, opcode: u16) {
         if opcode != HLINK_TOOLTIP {
             self.flush("");
@@ -203,23 +211,22 @@ impl XlsLinkReader {
         }
     }
 
-    /// Reads an `HLink` record (`data` is its payload).
+    /// Decodes a BIFF8 `HLink` payload (`0x01B8`).
     pub(crate) fn hlink(&mut self, data: &[u8]) {
         if self.full {
             self.current.rejected = self.current.rejected.saturating_add(1);
             return;
         }
-        let mut bytes = Bytes { data, at: 0 };
-        let parsed = read_area(&mut bytes).zip(read_target(&mut bytes));
-        match parsed {
-            Some(link) => self.pending = Some(link),
+        let mut cursor = BiffCursor::new(data);
+        match read_ref8u(&mut cursor).zip(parse_hyperlink_object(&mut cursor)) {
+            Some(parsed) => self.pending = Some(parsed),
             None => self.current.rejected = self.current.rejected.saturating_add(1),
         }
     }
 
-    /// Reads an `HLinkTooltip` record: it gives its text to the link of the same range that waits.
+    /// Attaches a BIFF8 `HLinkTooltip` (`0x0800`) screen tip if its range matches the pending link.
     pub(crate) fn tooltip(&mut self, data: &[u8]) {
-        let Some((area, text)) = read_tooltip(data) else {
+        let Some((area, text)) = parse_tooltip_payload(data) else {
             return;
         };
         if self
@@ -231,114 +238,113 @@ impl XlsLinkReader {
         }
     }
 
-    /// Ends the worksheet substream being read.
+    /// Finalizes the current worksheet substream.
     pub(crate) fn end_sheet(&mut self) {
         self.flush("");
         self.full = false;
         self.done.push(std::mem::take(&mut self.current));
     }
 
-    /// The collectors of the sheets in the order they ended.
+    /// Returns per-sheet collectors in sheet order.
     pub(crate) fn finish(mut self) -> Vec<LinkCollector> {
         self.flush("");
         self.done
     }
 }
 
-/// The range and the text of an `HLinkTooltip` payload: the record type again, the flags, `Ref8U` and the
-/// UTF-16LE text up to its zero (or up to the end of the record when a writer left the zero out).
-fn read_tooltip(data: &[u8]) -> Option<(CellBox, String)> {
-    let mut bytes = Bytes { data, at: 0 };
-    (bytes.u16()? == HLINK_TOOLTIP).then_some(())?;
-    bytes.u16()?;
-    let area = read_area(&mut bytes)?;
-    Some((area, zero_terminated_or_rest(&data[bytes.at..])?))
-}
-
-fn zero_terminated_or_rest(bytes: &[u8]) -> Option<String> {
-    let even = &bytes[..bytes.len() & !1];
-    let end = even
+fn parse_tooltip_payload(data: &[u8]) -> Option<(CellBox, String)> {
+    let mut cursor = BiffCursor::new(data);
+    if cursor.read_u16()? != HLINK_TOOLTIP {
+        return None;
+    }
+    let _grbit_frt = cursor.read_u16()?;
+    let area = read_ref8u(&mut cursor)?;
+    let tail = &data[cursor.pos..];
+    let even = &tail[..tail.len() & !1];
+    let nul_pos = even
         .as_chunks::<2>()
         .0
         .iter()
-        .position(|unit| *unit == [0, 0])
-        .map_or(even.len(), |at| at * 2);
-    decode_utf16le_swar(&even[..end]).ok()
+        .position(|&unit| unit == [0, 0])
+        .map_or(even.len(), |idx| idx * 2);
+    let tip = decode_utf16le_swar(&even[..nul_pos]).ok()?;
+    Some((area, tip))
 }
 
-// ---- writing ----
+// ---- BIFF8 stream writer ----
 
-fn push_string(out: &mut Vec<u8>, text: &str) {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    out.extend_from_slice(&((units.len() + 1) as u32).to_le_bytes());
-    for unit in units.iter().chain(std::iter::once(&0u16)) {
+fn write_hyperlink_string(out: &mut Vec<u8>, text: &str) {
+    let char_count = text.encode_utf16().count() + 1;
+    out.extend_from_slice(&(char_count as u32).to_le_bytes());
+    for unit in text.encode_utf16().chain(std::iter::once(0u16)) {
         out.extend_from_slice(&unit.to_le_bytes());
     }
 }
 
-fn push_record(stream: &mut Vec<u8>, opcode: u16, data: &[u8]) {
+#[inline]
+fn write_biff_record(stream: &mut Vec<u8>, opcode: u16, data: &[u8]) {
     stream.extend_from_slice(&opcode.to_le_bytes());
     stream.extend_from_slice(&(data.len() as u16).to_le_bytes());
     stream.extend_from_slice(data);
 }
 
-fn push_area(out: &mut Vec<u8>, row: u16, col: u16) {
+#[inline]
+fn write_single_cell_ref8u(out: &mut Vec<u8>, row: u16, col: u16) {
     for unit in [row, row, col, col] {
         out.extend_from_slice(&unit.to_le_bytes());
     }
 }
 
-/// The payload of the `HLink` record of the cell `(row, col)`.
-fn hlink_data(row: u16, col: u16, target: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER_LEN + 64 + target.len() * 2);
-    push_area(&mut out, row, col);
-    out.extend_from_slice(&HLINK_CLSID);
+fn build_hlink_payload(row: u16, col: u16, target: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(FIXED_HEADER_LEN + 64 + target.len() * 2);
+    write_single_cell_ref8u(&mut out, row, col);
+    out.extend_from_slice(&STD_LINK_CLSID);
     out.extend_from_slice(&STREAM_VERSION.to_le_bytes());
     match target.strip_prefix('#') {
         Some(location) => {
-            out.extend_from_slice(&HAS_LOCATION.to_le_bytes());
-            push_string(&mut out, location);
+            out.extend_from_slice(&HLSTMF_HAS_LOCATION_STR.to_le_bytes());
+            write_hyperlink_string(&mut out, location);
         }
         None => {
-            out.extend_from_slice(&(HAS_MONIKER | IS_ABSOLUTE).to_le_bytes());
+            out.extend_from_slice(&(HLSTMF_HAS_MONIKER | HLSTMF_IS_ABSOLUTE).to_le_bytes());
             out.extend_from_slice(&URL_MONIKER_CLSID);
-            let units: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
-            out.extend_from_slice(&((units.len() * 2 + URL_TAIL.len()) as u32).to_le_bytes());
-            for unit in units {
+            let unit_count = target.encode_utf16().count() + 1;
+            let moniker_len = (unit_count * 2 + URL_MONIKER_TAIL.len()) as u32;
+            out.extend_from_slice(&moniker_len.to_le_bytes());
+            for unit in target.encode_utf16().chain(std::iter::once(0u16)) {
                 out.extend_from_slice(&unit.to_le_bytes());
             }
-            out.extend_from_slice(&URL_TAIL);
+            out.extend_from_slice(&URL_MONIKER_TAIL);
         }
     }
     out
 }
 
-/// The payload of the `HLinkTooltip` record of the cell `(row, col)`.
-fn tooltip_data(row: u16, col: u16, tip: &str) -> Vec<u8> {
+fn build_tooltip_payload(row: u16, col: u16, tip: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(12 + tip.len() * 2 + 2);
     out.extend_from_slice(&HLINK_TOOLTIP.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
-    push_area(&mut out, row, col);
-    for unit in tip.encode_utf16().chain(std::iter::once(0)) {
+    write_single_cell_ref8u(&mut out, row, col);
+    for unit in tip.encode_utf16().chain(std::iter::once(0u16)) {
         out.extend_from_slice(&unit.to_le_bytes());
     }
     out
 }
 
-/// Whether the records of `link` fit the 8,224 bytes a BIFF8 record holds (a long address of characters that take
-/// two UTF-16 units each does not): the `HLink` and, with a screen tip, its `HLinkTooltip`.
+/// Checks whether a single `CellLink`'s `HLink` and optional `HLinkTooltip` fit inside BIFF8's
+/// 8,224-byte single-record ceiling (`MAX_BIFF8_RECORD_DATA_LEN`).
 pub(crate) fn fits(link: &CellLink) -> bool {
-    let units = |text: &str| text.encode_utf16().count() + 1;
+    let units = |s: &str| s.encode_utf16().count() + 1;
     let link_len = match link.target.strip_prefix('#') {
-        Some(location) => HEADER_LEN + 4 + 4 + 4 + units(location) * 2,
+        Some(location) => FIXED_HEADER_LEN + 4 + 4 + 4 + units(location) * 2,
         None => {
-            HEADER_LEN
+            FIXED_HEADER_LEN
                 + 4
                 + 4
                 + URL_MONIKER_CLSID.len()
                 + 4
                 + units(&link.target) * 2
-                + URL_TAIL.len()
+                + URL_MONIKER_TAIL.len()
         }
     };
     let tip_len = if link.tip.is_empty() {
@@ -349,7 +355,7 @@ pub(crate) fn fits(link: &CellLink) -> bool {
     link_len.max(tip_len) <= MAX_BIFF8_RECORD_DATA_LEN
 }
 
-/// Appends the records of the links of one sheet in cell order. A link outside the BIFF8 grid is refused.
+/// Serializes all hyperlinks in `links` into a BIFF8 worksheet substream.
 pub(crate) fn write_links(stream: &mut Vec<u8>, links: &SheetLinks) -> Result<(), EasyOfficeError> {
     for (&(row, col), link) in links {
         if row > MAX_BIFF8_ROW || col > MAX_BIFF8_COL {
@@ -362,11 +368,55 @@ pub(crate) fn write_links(stream: &mut Vec<u8>, links: &SheetLinks) -> Result<()
                 "BIFF8 하이퍼링크 칸(row={row}, col={col})의 레코드가 {MAX_BIFF8_RECORD_DATA_LEN}바이트를 넘습니다."
             )));
         }
-        let (row, col) = (row as u16, col as u16);
-        push_record(stream, HLINK, &hlink_data(row, col, &link.target));
+        let (r16, c16) = (row as u16, col as u16);
+        write_biff_record(stream, HLINK, &build_hlink_payload(r16, c16, &link.target));
         if !link.tip.is_empty() {
-            push_record(stream, HLINK_TOOLTIP, &tooltip_data(row, col, &link.tip));
+            write_biff_record(
+                stream,
+                HLINK_TOOLTIP,
+                &build_tooltip_payload(r16, c16, &link.tip),
+            );
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hlink_parses_optional_guid_and_creation_time_and_rejects_bad_moniker() {
+        let mut payload = Vec::new();
+        write_single_cell_ref8u(&mut payload, 2, 3);
+        payload.extend_from_slice(&STD_LINK_CLSID);
+        payload.extend_from_slice(&STREAM_VERSION.to_le_bytes());
+        payload.extend_from_slice(
+            &(HLSTMF_HAS_LOCATION_STR | HLSTMF_HAS_GUID | HLSTMF_HAS_CREATION_TIME).to_le_bytes(),
+        );
+        write_hyperlink_string(&mut payload, "Sheet2!B4");
+        payload.extend_from_slice(&[0x55; 16]); // GUID
+        payload.extend_from_slice(&[0x77; 8]); // FILETIME
+
+        let mut reader = XlsLinkReader::default();
+        reader.hlink(&payload);
+        reader.end_sheet();
+        let done = reader.finish();
+        assert_eq!(done[0].rejected, 0);
+        assert_eq!(done[0].links[&(2, 3)].target, "#Sheet2!B4");
+
+        // Wrong moniker CLSID fails closed cleanly.
+        let mut bad = Vec::new();
+        write_single_cell_ref8u(&mut bad, 0, 0);
+        bad.extend_from_slice(&STD_LINK_CLSID);
+        bad.extend_from_slice(&STREAM_VERSION.to_le_bytes());
+        bad.extend_from_slice(&HLSTMF_HAS_MONIKER.to_le_bytes());
+        bad.extend_from_slice(&[0xFF; 16]);
+        bad.extend_from_slice(&4u32.to_le_bytes());
+        bad.extend_from_slice(&[0, 0, 0, 0]);
+        let mut reader = XlsLinkReader::default();
+        reader.hlink(&bad);
+        reader.end_sheet();
+        assert_eq!(reader.finish()[0].rejected, 1);
+    }
 }

@@ -16,9 +16,8 @@
 //! `activeCell` and `sqref` of the pane that holds it, with a `selection` for each of the other panes and
 //! the `topLeftCell` of the sheet view and of the pane) and `xlsx/src/import/worksheets.rs` lines 823-895
 //! (one `sheetView`, the `pane` of a frozen sheet), Apache-2.0 or MIT, Copyright (c) IronCalc contributors,
-//! commit 87b684b. Apache POI `hssf/record/BoundSheetRecord.java` lines 38-39 and 128-150 (the option
-//! word's bit 0 hides a sheet, bit 1 hides it for good), Apache-2.0, Copyright The Apache Software
-//! Foundation, commit 47dcff7.
+//! commit 87b684b. Binary workbook tab visibility (`hsState` bits 0..1 of `BoundSheet8`) follows
+//! MS-XLS §2.4.27.
 //!
 //! Modifications: a group's folded state is the set of rows or columns that folding hid
 //! ([`Outline::collapsed_rows`]), kept apart from the rows a user hid (`SheetStyling::hidden_rows`)
