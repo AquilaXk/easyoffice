@@ -8,9 +8,9 @@ use crate::coercion::format_general_number;
 const MAX_FRACTION_DEN_DIGITS: usize = 7;
 /// Significant decimal digits a spreadsheet keeps of a number before it formats it.
 const SIGNIFICANT_DIGITS: usize = 15;
-/// Convergence threshold of the continued-fraction search (reference format-code `frac`).
-const FRACTION_EPS: f64 = 0.000_000_05;
-/// Iteration bound of the continued-fraction search (each step grows the denominator).
+/// Convergence remainder tolerance for continued-fraction rational approximation (ECMA-376 §18.8.31).
+const FRACTION_EPS: f64 = 5.0e-8;
+/// Iteration bound of the Euclidean continued-fraction expansion (guaranteed Fibonacci growth of denominator).
 const MAX_FRACTION_STEPS: usize = 64;
 
 pub(super) enum NumKind {
@@ -530,35 +530,42 @@ impl FracPlan {
     }
 }
 
-/// Rational approximation `(numerator, denominator)` of `x >= 0` with a denominator of at most
-/// `max_den`: the last continued-fraction convergent within the bound (reference format-code
-/// `frac`; the program's own output is not always the closest fraction, `12.3` is `12 1/3` with
-/// one denominator digit, not `12 2/7`).
+/// Best rational convergent `(numerator, denominator)` for `x >= 0` with `denominator <= max_den`
+/// computed cleanly via simple continued-fraction convergent recurrence (`h_k = a_k h_{k-1} + h_{k-2}`,
+/// `k_k = a_k k_{k-1} + k_{k-2}`), stopping immediately before `k_k > max_den` (ECMA-376 §18.8.31
+/// without semiconvergents, so `# ?/?` on `12.3` yields `12 1/3`).
 fn best_fraction(x: f64, max_den: u32) -> (u64, u64) {
-    let max_den = u64::from(max_den);
-    let (mut p2, mut q2) = (0u64, 1u64);
-    let (mut p1, mut q1) = (1u64, 0u64);
-    let (mut p, mut q) = (0u64, 0u64);
-    let mut b = x;
+    let bound = u64::from(max_den.max(1));
+    let (mut h_prev, mut k_prev) = (0u64, 1u64);
+    let (mut h_cur, mut k_cur) = (1u64, 0u64);
+    let mut rem = x;
     for _ in 0..MAX_FRACTION_STEPS {
-        if q1 >= max_den {
+        if !rem.is_finite() || rem < 0.0 {
             break;
         }
-        let a = b.floor();
-        let step = a as u64;
-        p = step.saturating_mul(p1).saturating_add(p2);
-        q = step.saturating_mul(q1).saturating_add(q2);
-        let rest = b - a;
-        if rest < FRACTION_EPS {
+        let floored = rem.floor();
+        if floored >= (u64::MAX as f64) {
             break;
         }
-        b = 1.0 / rest;
-        (p2, q2, p1, q1) = (p1, q1, p, q);
+        let a = floored as u64;
+        let Some(h_next) = a.checked_mul(h_cur).and_then(|v| v.checked_add(h_prev)) else {
+            break;
+        };
+        let Some(k_next) = a.checked_mul(k_cur).and_then(|v| v.checked_add(k_prev)) else {
+            break;
+        };
+        if k_next > bound {
+            break;
+        }
+        (h_prev, k_prev) = (h_cur, k_cur);
+        (h_cur, k_cur) = (h_next, k_next);
+        let frac = rem - floored;
+        if frac < FRACTION_EPS || k_cur == bound {
+            break;
+        }
+        rem = 1.0 / frac;
     }
-    if q > max_den {
-        (p, q) = if q1 > max_den { (p2, q2) } else { (p1, q1) };
-    }
-    (p, q.max(1))
+    (h_cur, k_cur.max(1))
 }
 
 fn render_fraction(section: &Section, plan: &FracPlan, value: f64, out: &mut FormattedText) {

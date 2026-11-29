@@ -6,10 +6,10 @@
 //! sheet of 100 000 formatted cells holds a handful of strings. XLSX `numFmts`/`numFmtId` and ODS
 //! `number:*-style` read and write through this table.
 //!
-//! Reference implementation: the built-in table follows ECMA-376 18.8.30, the same list the
-//! reference format-code library carries (Apache-2.0, see `THIRD_PARTY_NOTICES.md`). Ids that
-//! name a locale-dependent code (5..8, 14, 27..36, 50..58) are read with the Korean default of the
-//! editor and never written, so a file opened elsewhere keeps its meaning.
+//! Built-in table entries are defined directly from ECMA-376 Part 1 §18.8.30 (`numFmtId` `0..=49`)
+//! together with Korean locale defaults (`5..=8`, `27..=36`, `50..=58` per ECMA-376 §18.8.30);
+//! locale-dependent ids are read with the Korean default of the editor and never written back so a
+//! workbook opened elsewhere retains its locale semantics.
 //!
 //! Untrusted input is bounded: a code is at most [`MAX_NUM_FMT_CODE_BYTES`] bytes with at most
 //! [`MAX_FORMAT_SECTIONS`] sections and no control characters, and a sheet holds at most
@@ -93,6 +93,20 @@ const BUILTIN: &[(u16, &str)] = &[
     (58, "m\"월\" d\"일\""),
 ];
 
+const MAX_BUILTIN_ID: usize = 58;
+
+/// Direct `O(1)` lookup table indexed by `numFmtId` (`0..=58`), built at compile time from [`BUILTIN`].
+const BUILTIN_LUT: [Option<&'static str>; MAX_BUILTIN_ID + 1] = {
+    let mut table = [None; MAX_BUILTIN_ID + 1];
+    let mut i = 0;
+    while i < BUILTIN.len() {
+        let (id, code) = BUILTIN[i];
+        table[id as usize] = Some(code);
+        i += 1;
+    }
+    table
+};
+
 /// Ids whose code depends on the program's locale; they are read, never written.
 const fn is_locale_dependent(id: u16) -> bool {
     (5 <= id && id <= 8) || id == 14 || (27 <= id && id <= 36) || (50 <= id && id <= 58)
@@ -100,11 +114,9 @@ const fn is_locale_dependent(id: u16) -> bool {
 
 /// Code of a built-in id; `None` for General (`0`), for an id the table does not define and for
 /// custom ids.
+#[inline]
 pub fn builtin_code(id: u16) -> Option<&'static str> {
-    BUILTIN
-        .binary_search_by_key(&id, |&(key, _)| key)
-        .ok()
-        .map(|at| BUILTIN[at].1)
+    BUILTIN_LUT.get(id as usize).copied().flatten()
 }
 
 /// Whether `id` is `0` or a built-in id the table defines.

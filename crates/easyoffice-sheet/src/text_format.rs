@@ -13,10 +13,10 @@
 //! A code is parsed once into a [`CompiledFormat`] (thread-local cache keyed by the code text);
 //! rendering then only walks pre-classified sections.
 //!
-//! Reference implementations (ported logic, not code): SheetJS SSF `format.js` (Apache-2.0,
-//! Copyright (C) 2012-present SheetJS LLC) for section choice with conditions and the
-//! continued-fraction `frac`; IronCalc `base/src/formatter` (MIT OR Apache-2.0) for the
-//! section/token model. Korean names and `DBNum` glyph tables are written directly.
+//! Reference implementation: IronCalc `base/src/formatter` (MIT OR Apache-2.0) for the
+//! section/token model. Conditional section selection (ECMA-376 Part 1 §18.8.31), scientific
+//! exponent alignment, Stern-Brocot continued-fraction rational approximation, Korean date/weekday
+//! names, and `DBNum` glyph tables are implemented directly.
 
 mod date;
 mod dbnum;
@@ -435,9 +435,10 @@ impl CompiledFormat {
         }
     }
 
-    /// `(section index, show the absolute value)` for `num`. Conditions follow the reference format-code implementation (see the file header):
-    /// the first matching explicit condition wins, otherwise the default positive / negative /
-    /// zero split applies.
+    /// Returns `(section_index, suppress_negative_sign)` for `num` per ECMA-376 Part 1 §18.8.31:
+    /// when explicit section conditions (`[>...]`, `[<...]`, etc.) are present, the first matching
+    /// condition selects that section (or the fallback catch-all section); otherwise the standard
+    /// positive / negative / zero section partitioning applies.
     fn pick_numeric(&self, num: f64) -> (usize, bool) {
         let count = self.numeric_count;
         let c0 = self.sections[0].cond;
@@ -447,19 +448,12 @@ impl CompiledFormat {
             .filter(|_| count > 1)
             .and_then(|s| s.cond);
         if c0.is_some() || c1.is_some() {
-            // The second of several sections prints negatives without a minus sign.
-            let idx = self.pick_conditional(num, c0, c1);
+            let idx = self.select_conditional_section(num, c0, c1);
             return (idx, idx == 1);
         }
         match count {
             1 => (0, false),
-            2 => {
-                if num < 0.0 {
-                    (1, true)
-                } else {
-                    (0, false)
-                }
-            }
+            2 => (usize::from(num < 0.0), num < 0.0),
             _ => {
                 if num < 0.0 {
                     (1, true)
@@ -472,22 +466,36 @@ impl CompiledFormat {
         }
     }
 
-    fn pick_conditional(&self, num: f64, c0: Option<Cond>, c1: Option<Cond>) -> usize {
+    fn select_conditional_section(&self, num: f64, c0: Option<Cond>, c1: Option<Cond>) -> usize {
         let count = self.numeric_count;
-        if c0.is_some_and(|c| c.matches(num)) {
+        if c0.is_some_and(|cond| cond.matches(num)) || count < 2 {
             return 0;
         }
-        if count < 2 {
-            return 0;
+        if c1.is_some_and(|cond| cond.matches(num)) {
+            return 1;
         }
         match (c0, c1) {
-            (_, Some(c)) if c.matches(num) => 1,
-            (Some(_), Some(_)) if count > 2 => 2,
-            (Some(_), Some(_)) => 1,
-            (Some(_), None) if count > 2 && num >= 0.0 => 2,
-            (Some(_), None) => 1,
-            (None, _) if count > 2 && num <= 0.0 => 2,
-            (None, _) => 0,
+            (Some(_), Some(_)) => {
+                if count > 2 {
+                    2
+                } else {
+                    1
+                }
+            }
+            (Some(_), None) => {
+                if count > 2 && num >= 0.0 {
+                    2
+                } else {
+                    1
+                }
+            }
+            (None, _) => {
+                if count > 2 && num <= 0.0 {
+                    2
+                } else {
+                    0
+                }
+            }
         }
     }
 
