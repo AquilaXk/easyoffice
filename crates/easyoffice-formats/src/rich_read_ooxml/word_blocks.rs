@@ -6,11 +6,11 @@
 use super::*;
 use crate::rich_image_layout::RichImageWrap;
 use crate::rich_word_blocks::{
-    normalize_tab_stops, RichBorderLine, RichBorderStyle, RichColumnLook, RichDropCap,
-    RichNarrowColumn, RichParaBorders, RichStyleDef, RichTabAlign, RichTabLeader, RichTabStop,
-    RichTextBox, MAX_BORDER_EIGHTHS, MAX_BORDER_SPACE_PT, MAX_COLUMNS, MAX_COLUMN_TWIPS, MAX_MATHS,
-    MAX_MATH_BYTES, MAX_MATH_DEPTH, MAX_MATH_NODES, MAX_TAB_STOPS, MAX_TEXT_BOXES,
-    MAX_TEXT_BOX_PARAGRAPHS,
+    normalize_tab_stops, RichBorderLine, RichBorderStyle, RichBoxFormat, RichColumnLook,
+    RichDropCap, RichNarrowColumn, RichParaBorders, RichStyleDef, RichTabAlign, RichTabLeader,
+    RichTabStop, RichTextBox, RichTextDirection, MAX_BORDER_EIGHTHS, MAX_BORDER_SPACE_PT,
+    MAX_COLUMNS, MAX_COLUMN_TWIPS, MAX_DROP_CAP_DISTANCE_TWIPS, MAX_MATHS, MAX_MATH_BYTES,
+    MAX_MATH_DEPTH, MAX_MATH_NODES, MAX_TAB_STOPS, MAX_TEXT_BOXES, MAX_TEXT_BOX_PARAGRAPHS,
 };
 use crate::{normalize_hex_color, RichAlignment};
 
@@ -306,7 +306,19 @@ pub(super) fn apply_ppr(top: &mut ParaState, name: &str, attrs: &Attrs<'_>) {
             };
             // No `w:lines` is the word processor's three; a count that is not a small number is no drop cap.
             let lines = attr(attrs, "w:lines").map_or(Some(3), |v| v.trim().parse::<u8>().ok());
-            top.word.drop_cap = lines.and_then(|lines| RichDropCap { lines, in_margin }.checked());
+            // `w:hSpace` (twips) is the distance from the text; a larger one reads as the widest the model keeps, and a
+            // value that is no number reads as none.
+            let distance_twips = attr(attrs, "w:hSpace")
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .map_or(0, |d| d.min(u64::from(MAX_DROP_CAP_DISTANCE_TWIPS)) as u16);
+            top.word.drop_cap = lines.and_then(|lines| {
+                RichDropCap {
+                    lines,
+                    in_margin,
+                    distance_twips,
+                }
+                .checked()
+            });
         }
         _ => {}
     }
@@ -351,12 +363,21 @@ pub(super) fn has_text_box(events: &[XmlEvent<'_>]) -> bool {
     })
 }
 
-/// A length of a VML `style` (`width:150pt`) in EMU.
-fn vml_length_emu(style: &str, key: &str) -> Option<u32> {
-    let value = style.split(';').find_map(|item| {
+/// The value of `key` in a VML `style` (`width:150pt;height:40pt`).
+fn vml_style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
+    style.split(';').find_map(|item| {
         let (k, v) = item.split_once(':')?;
         (k.trim() == key).then(|| v.trim())
-    })?;
+    })
+}
+
+/// A length of a VML `style` (`width:150pt`) in EMU.
+fn vml_length_emu(style: &str, key: &str) -> Option<u32> {
+    vml_value_emu(vml_style_value(style, key)?)
+}
+
+/// A VML length (`150pt`, `1.5in`) in EMU.
+fn vml_value_emu(value: &str) -> Option<u32> {
     let split = value.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
     let number: f64 = value[..split].parse().ok()?;
     let per_unit = match &value[split..] {
@@ -378,6 +399,44 @@ struct BoxLook {
     wrap: RichImageWrap,
     fill: Option<String>,
     border: bool,
+    format: RichBoxFormat,
+}
+
+/// An outline width in EMU as eighths of a point; a width past the bounds of [`RichBoxFormat`] reads as the nearest bound.
+fn emu_to_eighths(emu: u64) -> u8 {
+    ((emu.min(u64::from(u32::MAX)) * 8 + 6_350) / 12_700).clamp(2, u64::from(MAX_BORDER_EIGHTHS))
+        as u8
+}
+
+/// The line of an outline from the name of a dash (VML `dashstyle`, DrawingML `a:prstDash`): the dotted ones, the solid one and
+/// every dash.
+fn dash_of(name: &str) -> RichBorderStyle {
+    let name = name.to_ascii_lowercase();
+    if name == "solid" {
+        RichBorderStyle::Single
+    } else if name.contains("dot") && !name.contains("dash") {
+        RichBorderStyle::Dotted
+    } else {
+        RichBorderStyle::Dashed
+    }
+}
+
+/// The direction of the text from the flow of a VML `v:textbox` style or the `vert` of a `a:bodyPr`.
+fn flow_direction(style: Option<&str>, vert: Option<&str>) -> RichTextDirection {
+    match (style, vert) {
+        (_, Some("vert270")) => RichTextDirection::Rotate270,
+        (_, Some("vert" | "eaVert")) => RichTextDirection::Rotate90,
+        (Some(style), _)
+            if vml_style_value(style, "layout-flow").is_some_and(|f| f.starts_with("vertical")) =>
+        {
+            if vml_style_value(style, "mso-layout-flow-alt") == Some("bottom-to-top") {
+                RichTextDirection::Rotate270
+            } else {
+                RichTextDirection::Rotate90
+            }
+        }
+        _ => RichTextDirection::Horizontal,
+    }
 }
 
 fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
@@ -387,14 +446,20 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
         wrap: RichImageWrap::Square,
         fill: None,
         border: true,
+        format: RichBoxFormat::default(),
     };
     let (mut behind, mut none_wrap, mut in_ln, mut seen_shape) = (false, false, 0usize, false);
+    // The content of the box is not its look: what lies between `w:txbxContent` and its end is skipped (the shape's own `w10:wrap`
+    // and the `a:bodyPr` of a drawing come after it).
+    let mut in_content = 0usize;
     for event in events {
         match event {
             XmlEvent::Start {
                 name: "w:txbxContent",
                 ..
-            } => break,
+            } => in_content += 1,
+            XmlEvent::End("w:txbxContent") => in_content = in_content.saturating_sub(1),
+            _ if in_content > 0 => {}
             XmlEvent::Start { name, attrs } => match *name {
                 "wp:anchor" => {
                     behind = attr(attrs, "behindDoc").is_some_and(|v| toggle_on(Some(v.as_ref())))
@@ -409,10 +474,34 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                 }
                 "wp:wrapNone" => none_wrap = true,
                 "wp:wrapTopAndBottom" => look.wrap = RichImageWrap::TopBottom,
-                "a:ln" => in_ln += 1,
+                "a:ln" => {
+                    in_ln += 1;
+                    if let Some(w) = attr(attrs, "w").and_then(|v| v.trim().parse::<u64>().ok()) {
+                        look.format.outline_eighths = Some(emu_to_eighths(w));
+                    }
+                }
                 "a:noFill" if in_ln > 0 => look.border = false,
+                "a:prstDash" if in_ln > 0 => {
+                    look.format.outline_dash =
+                        dash_of(attr(attrs, "val").as_deref().unwrap_or("solid"));
+                }
+                "a:srgbClr" if in_ln > 0 && look.format.outline_color.is_none() => {
+                    look.format.outline_color =
+                        attr(attrs, "val").as_deref().and_then(normalize_hex_color)
+                }
                 "a:srgbClr" if in_ln == 0 && look.fill.is_none() => {
                     look.fill = attr(attrs, "val").as_deref().and_then(normalize_hex_color)
+                }
+                "a:bodyPr" | "wps:bodyPr" => {
+                    look.format.direction = flow_direction(None, attr(attrs, "vert").as_deref());
+                }
+                "v:stroke" => {
+                    if let Some(dash) = attr(attrs, "dashstyle") {
+                        look.format.outline_dash = dash_of(&dash);
+                    }
+                }
+                "v:textbox" => {
+                    look.format.direction = flow_direction(attr(attrs, "style").as_deref(), None);
                 }
                 "w10:wrap" => match attr(attrs, "type").as_deref() {
                     Some("topAndBottom") => look.wrap = RichImageWrap::TopBottom,
@@ -429,6 +518,11 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                     look.fill = attr(attrs, "fillcolor")
                         .and_then(|c| normalize_hex_color(c.trim_start_matches('#')));
                     look.border = attr(attrs, "stroked").as_deref() != Some("f");
+                    look.format.outline_color = attr(attrs, "strokecolor")
+                        .and_then(|c| normalize_hex_color(c.trim_start_matches('#')));
+                    look.format.outline_eighths = attr(attrs, "strokeweight")
+                        .and_then(|w| vml_value_emu(w.trim()))
+                        .map(|emu| emu_to_eighths(u64::from(emu)));
                 }
                 _ => {}
             },
@@ -522,6 +616,7 @@ impl DocxWalker {
             wrap: look.wrap,
             fill: look.fill,
             border: look.border,
+            format: look.format,
         }
         .checked();
         match (boxed, self.paras.last_mut()) {

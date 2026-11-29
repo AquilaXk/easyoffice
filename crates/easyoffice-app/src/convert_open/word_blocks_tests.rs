@@ -156,3 +156,58 @@ fn a_style_name_is_taken_without_the_white_space_around_it_and_a_reserved_one_re
         assert!(save(&styles(reserved)).is_err(), "{reserved}");
     }
 }
+
+/// PD-405: the distance of a drop cap and the outline and text direction of a text box.
+fn formatted_payload() -> String {
+    payload()
+        .replace(
+            "\"dropCap\":{\"lines\":3,\"margin\":false}",
+            "\"dropCap\":{\"lines\":3,\"margin\":false,\"distance\":283}",
+        )
+        .replace(
+            "\"fill\":\"FFEEAA\",\"border\":true,",
+            "\"fill\":\"FFEEAA\",\"border\":true,\"outlineColor\":\"2563EB\",\"outlineEighths\":12,\"outlineDash\":\"dashed\",\"direction\":\"rotate270\",",
+        )
+}
+
+#[test]
+fn the_drop_cap_distance_and_the_text_box_look_survive_a_docx_save_and_the_open_json() {
+    let json = reopen(&save(&formatted_payload()).unwrap());
+    for expected in [
+        "\"dropCap\":{\"lines\":3,\"margin\":false,\"distance\":283}",
+        "\"fill\":\"FFEEAA\",\"outlineColor\":\"2563EB\",\"outlineEighths\":12,\"outlineDash\":\"dashed\",\"direction\":\"rotate270\",\"paragraphs\":[",
+    ] {
+        assert!(json.contains(expected), "{expected}: {json}");
+    }
+    // A box and a drop cap with none of it write none of it.
+    let plain = reopen(&save(&payload()).unwrap());
+    for absent in [
+        "\"distance\"",
+        "outlineColor",
+        "outlineEighths",
+        "outlineDash",
+        "\"direction\"",
+    ] {
+        assert!(!plain.contains(absent), "{absent}: {plain}");
+    }
+}
+
+#[test]
+fn a_distance_or_an_outline_past_the_bounds_rejects_the_save() {
+    let good = formatted_payload();
+    for (from, to) in [
+        ("\"distance\":283", "\"distance\":2881"),
+        ("\"distance\":283", "\"distance\":-1"),
+        ("\"outlineEighths\":12", "\"outlineEighths\":1"),
+        ("\"outlineEighths\":12", "\"outlineEighths\":97"),
+        ("\"outlineColor\":\"2563EB\"", "\"outlineColor\":\"blue\""),
+        ("\"outlineDash\":\"dashed\"", "\"outlineDash\":\"double\""),
+        ("\"outlineDash\":\"dashed\"", "\"outlineDash\":\"wavy\""),
+        ("\"direction\":\"rotate270\"", "\"direction\":\"upside\""),
+    ] {
+        assert!(
+            save(&good.replace(from, to)).is_err(),
+            "{to} must be refused"
+        );
+    }
+}

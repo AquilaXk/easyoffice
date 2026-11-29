@@ -41,6 +41,8 @@ pub const MAX_CUSTOM_STYLES: usize = 64;
 pub const MAX_STYLE_NAME_CHARS: usize = 64;
 /// Most lines a drop cap spans (Word's own range is 1 to 10; one line is no drop).
 pub const MAX_DROP_CAP_LINES: u8 = 10;
+/// Widest distance of a drop cap from the text, in twips (2 in; Word's own dialog stops well below).
+pub const MAX_DROP_CAP_DISTANCE_TWIPS: u16 = 2_880;
 /// Most columns of a section.
 pub const MAX_COLUMNS: u8 = 16;
 /// Widest column, in twips (22 in, the widest page the model keeps).
@@ -230,19 +232,22 @@ impl RichParaBorders {
     }
 }
 
-/// A drop cap: the paragraph holds the large first letters and the next paragraph wraps around them.
+/// A drop cap: the paragraph holds the large first letters and the next paragraph wraps around them. The font of the letter is
+/// the font of the run of its paragraph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RichDropCap {
     /// Lines the letter is as tall as, 2 to [`MAX_DROP_CAP_LINES`].
     pub lines: u8,
     /// `margin` (the letter is out in the margin) instead of `drop` (inside the text).
     pub in_margin: bool,
+    /// Distance between the letter and the text, in twips (`w:framePr w:hSpace`), at most [`MAX_DROP_CAP_DISTANCE_TWIPS`].
+    pub distance_twips: u16,
 }
 
 impl RichDropCap {
     pub fn checked(self) -> Option<Self> {
-        (2..=MAX_DROP_CAP_LINES)
-            .contains(&self.lines)
+        ((2..=MAX_DROP_CAP_LINES).contains(&self.lines)
+            && self.distance_twips <= MAX_DROP_CAP_DISTANCE_TWIPS)
             .then_some(self)
     }
 }
@@ -285,6 +290,59 @@ impl RichColumnLook {
     }
 }
 
+/// The direction the text of a box runs (DOCX `v:textbox` `layout-flow`, `a:bodyPr` `vert`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RichTextDirection {
+    #[default]
+    Horizontal,
+    /// All text turned 90 degrees to the right (`vert`).
+    Rotate90,
+    /// All text turned 270 degrees (`vert270`).
+    Rotate270,
+}
+
+impl RichTextDirection {
+    pub const ALL: [Self; 3] = [Self::Horizontal, Self::Rotate90, Self::Rotate270];
+
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::Horizontal => "horizontal",
+            Self::Rotate90 => "rotate90",
+            Self::Rotate270 => "rotate270",
+        }
+    }
+
+    pub fn from_wire_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|d| d.wire_name() == name)
+    }
+}
+
+/// How the outline and the text of a text box look beyond the fill: the line color, width and dash, and the text direction.
+/// The default is what a box has when a file says nothing (a black 0.75 pt line when `border` is on).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct RichBoxFormat {
+    /// Outline color (six upper-case hex digits); `None` is the automatic color.
+    pub outline_color: Option<String>,
+    /// Outline width in eighths of a point (`2` to [`MAX_BORDER_EIGHTHS`]); `None` is the default width.
+    pub outline_eighths: Option<u8>,
+    /// The line of the outline: `Single` (solid), `Dashed` or `Dotted`; the double line is not one a box has.
+    pub outline_dash: RichBorderStyle,
+    pub direction: RichTextDirection,
+}
+
+impl RichBoxFormat {
+    /// Whether the format is within bounds: no width, color or line a file should not give.
+    pub fn is_valid(&self) -> bool {
+        self.outline_color
+            .as_deref()
+            .is_none_or(|c| crate::normalize_hex_color(c).as_deref() == Some(c))
+            && self
+                .outline_eighths
+                .is_none_or(|w| (2..=MAX_BORDER_EIGHTHS).contains(&w))
+            && self.outline_dash != RichBorderStyle::Double
+    }
+}
+
 /// A text box anchored to a paragraph: its own paragraphs, its size and how the text goes around it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RichTextBox {
@@ -296,6 +354,8 @@ pub struct RichTextBox {
     pub fill: Option<String>,
     /// Whether the box has its outline.
     pub border: bool,
+    /// The outline's color, width and dash and the direction of the text.
+    pub format: RichBoxFormat,
 }
 
 impl RichTextBox {
@@ -306,6 +366,7 @@ impl RichTextBox {
             || !side.contains(&self.height_emu)
             || self.paragraphs.len() > MAX_TEXT_BOX_PARAGRAPHS
             || self.wrap == RichImageWrap::Inline
+            || !self.format.is_valid()
         {
             return None;
         }
@@ -500,8 +561,14 @@ pub(crate) fn docx_custom_styles_xml(styles: &[RichStyleDef]) -> String {
 /// `w:framePr` of a drop cap paragraph, as the word processor writes it (the paragraph is a frame that the text wraps around).
 pub(crate) fn docx_frame_pr_xml(cap: Option<RichDropCap>) -> String {
     cap.map_or(String::new(), |c| {
+        // `w:hSpace` is the horizontal distance between the frame and the text around it (ECMA-376 17.3.1.11).
+        let distance = if c.distance_twips > 0 {
+            format!(" w:hSpace=\"{}\"", c.distance_twips)
+        } else {
+            String::new()
+        };
         format!(
-            "<w:framePr w:dropCap=\"{}\" w:lines=\"{}\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"text\"/>",
+            "<w:framePr w:dropCap=\"{}\" w:lines=\"{}\"{distance} w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"text\"/>",
             if c.in_margin { "margin" } else { "drop" },
             c.lines
         )
@@ -582,6 +649,28 @@ pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str)
         format!(" fillcolor=\"#{c}\"")
     });
     let stroke = if b.border { "t" } else { "f" };
+    // The outline of the shape (`strokecolor`, `strokeweight` and the dash of `v:stroke`, ECMA-376 Part 4 14.1.2.20) and the
+    // flow of the text in the box (`layout-flow`, 14.1.2.22, with `mso-layout-flow-alt` for the text turned 270 degrees).
+    let f = &b.format;
+    let line = f
+        .outline_color
+        .as_deref()
+        .map_or(String::new(), |c| format!(" strokecolor=\"#{c}\""))
+        + &f.outline_eighths.map_or(String::new(), |w| {
+            format!(" strokeweight=\"{}pt\"", f64::from(w) / 8.0)
+        });
+    let dash = match f.outline_dash {
+        RichBorderStyle::Dashed => "<v:stroke dashstyle=\"dash\"/>",
+        RichBorderStyle::Dotted => "<v:stroke dashstyle=\"dot\"/>",
+        _ => "",
+    };
+    let flow = match f.direction {
+        RichTextDirection::Horizontal => "",
+        RichTextDirection::Rotate90 => " style=\"layout-flow:vertical\"",
+        RichTextDirection::Rotate270 => {
+            " style=\"layout-flow:vertical;mso-layout-flow-alt:bottom-to-top\""
+        }
+    };
     format!(
         concat!(
             "<w:r><w:pict xmlns:v=\"{vml}\" xmlns:o=\"{office}\" xmlns:w10=\"{w10}\">",
@@ -589,7 +678,7 @@ pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str)
             "<v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>",
             "<v:shape id=\"eo_textbox_{index}\" type=\"#_x0000_t202\" ",
             "style=\"position:absolute;margin-left:0;margin-top:0;width:{w};height:{h};z-index:{z};mso-wrap-style:square\"",
-            "{fill} stroked=\"{stroke}\"><v:textbox><w:txbxContent>{paras}</w:txbxContent></v:textbox>",
+            "{fill}{line} stroked=\"{stroke}\">{dash}<v:textbox{flow}><w:txbxContent>{paras}</w:txbxContent></v:textbox>",
             "<w10:wrap type=\"{wrap}\"/></v:shape></w:pict></w:r>"
         ),
         vml = VML_NAMESPACE,
@@ -600,7 +689,10 @@ pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str)
         h = pt(b.height_emu),
         z = z,
         fill = fill,
+        line = line,
         stroke = stroke,
+        dash = dash,
+        flow = flow,
         paras = paragraphs,
         wrap = wrap,
     )

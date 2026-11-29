@@ -1,8 +1,9 @@
 //! The paragraph and block parts of the structured document JSON (PD-401), both ways.
 //!
 //! Paragraph: `"tabs"` (`[{"pos","align","leader"}]`), `"border"` (`top`/`right`/`bottom`/`left` of `{"style","eighths",
-//! "color","space"}`), `"shade"` (fill color), `"dropCap"` (`{"lines","margin"}`), `"columnBreak"`, `"columnLook"`
-//! (`{"separator","narrow"}`), `"textBoxes"` (`[{"widthEmu","heightEmu","wrap","fill","border","paragraphs"}]`) and
+//! "color","space"}`), `"shade"` (fill color), `"dropCap"` (`{"lines","margin","distance"}`, the distance in twips), `"columnBreak"`, `"columnLook"`
+//! (`{"separator","narrow"}`), `"textBoxes"` (`[{"widthEmu","heightEmu","wrap","fill","border","outlineColor",
+//! "outlineEighths","outlineDash","direction","paragraphs"}]`) and
 //! `"styleName"`. Run: `"math"` (the OMML of an equation). Document: `"styles"` (the styles of the user) and
 //! `"docColumnSeparator"` / `"docColumnNarrow"` next to `"docColumns"`. A value that is not one the formats keep (see
 //! `easyoffice_formats::rich_word_blocks`) rejects the save instead of being dropped.
@@ -12,10 +13,10 @@ use std::fmt::Write;
 use easyoffice_formats::json_out::push_json_string as push_json_str;
 use easyoffice_formats::rich_word_blocks::{
     checked_omml, is_reserved_style_name, normalize_tab_stops, RichBorderLine, RichBorderStyle,
-    RichColumnLook, RichDropCap, RichNarrowColumn, RichParaBorders, RichParagraphWord,
-    RichStyleDef, RichTabAlign, RichTabLeader, RichTabStop, RichTextBox, MAX_CUSTOM_STYLES,
-    MAX_MATHS, MAX_TAB_POSITION_TWIPS, MAX_TAB_STOPS, MAX_TEXT_BOXES, MAX_TEXT_BOX_EMU,
-    MAX_TEXT_BOX_PARAGRAPHS,
+    RichBoxFormat, RichColumnLook, RichDropCap, RichNarrowColumn, RichParaBorders,
+    RichParagraphWord, RichStyleDef, RichTabAlign, RichTabLeader, RichTabStop, RichTextBox,
+    RichTextDirection, MAX_CUSTOM_STYLES, MAX_MATHS, MAX_TAB_POSITION_TWIPS, MAX_TAB_STOPS,
+    MAX_TEXT_BOXES, MAX_TEXT_BOX_EMU, MAX_TEXT_BOX_PARAGRAPHS,
 };
 use easyoffice_formats::{
     EasyOfficeError, RichAlignment, RichDocument, RichImageWrap, RichParagraph, RichRun,
@@ -125,10 +126,13 @@ fn parse_drop_cap(obj: &JsonObject) -> Result<Option<RichDropCap>, EasyOfficeErr
     RichDropCap {
         lines: opt_bounded(cap, "lines", 0, 255)?.unwrap_or(3) as u8,
         in_margin: opt_bool(cap, "margin")?,
+        distance_twips: opt_bounded(cap, "distance", 0, i64::from(u16::MAX))?.unwrap_or(0) as u16,
     }
     .checked()
     .map(Some)
-    .ok_or_else(|| invalid("구조화 저장: 'dropCap.lines'는 2~10이어야 합니다."))
+    .ok_or_else(|| {
+        invalid("구조화 저장: 'dropCap'의 줄 수는 2~10, 거리는 2880 twips 이하여야 합니다.")
+    })
 }
 
 /// `"columnLook"` of a paragraph, or the document's `"docColumnSeparator"` and `"docColumnNarrow"`.
@@ -194,9 +198,17 @@ fn parse_text_box(item: &JsonObject, budget: &mut Budget) -> Result<RichTextBox,
             .unwrap_or(RichImageWrap::Square),
         fill: opt_color(item, "fill")?,
         border: opt_bool(item, "border")?,
+        format: RichBoxFormat {
+            outline_color: opt_color(item, "outlineColor")?,
+            outline_eighths: opt_bounded(item, "outlineEighths", 0, 255)?.map(|w| w as u8),
+            outline_dash: enum_of(item, "outlineDash", RichBorderStyle::from_wire_name)?
+                .unwrap_or_default(),
+            direction: enum_of(item, "direction", RichTextDirection::from_wire_name)?
+                .unwrap_or_default(),
+        },
     }
     .checked()
-    .ok_or_else(|| invalid("구조화 저장: 텍스트 상자의 크기가 범위를 벗어났습니다."))
+    .ok_or_else(|| invalid("구조화 저장: 텍스트 상자의 크기나 윤곽선이 범위를 벗어났습니다."))
 }
 
 /// What a paragraph of the payload carries of PD-401.
@@ -344,9 +356,13 @@ pub(crate) fn write_paragraph_blocks(
     if let Some(cap) = w.drop_cap {
         let _ = write!(
             out,
-            ",\"dropCap\":{{\"lines\":{},\"margin\":{}}}",
+            ",\"dropCap\":{{\"lines\":{},\"margin\":{}",
             cap.lines, cap.in_margin
         );
+        if cap.distance_twips > 0 {
+            let _ = write!(out, ",\"distance\":{}", cap.distance_twips);
+        }
+        out.push('}');
     }
     if w.column_break_before {
         out.push_str(",\"columnBreak\":true");
@@ -373,6 +389,19 @@ pub(crate) fn write_paragraph_blocks(
             );
             if let Some(fill) = &b.fill {
                 let _ = write!(out, ",\"fill\":\"{fill}\"");
+            }
+            let f = &b.format;
+            if let Some(color) = &f.outline_color {
+                let _ = write!(out, ",\"outlineColor\":\"{color}\"");
+            }
+            if let Some(w) = f.outline_eighths {
+                let _ = write!(out, ",\"outlineEighths\":{w}");
+            }
+            if f.outline_dash != RichBorderStyle::Single {
+                let _ = write!(out, ",\"outlineDash\":\"{}\"", f.outline_dash.wire_name());
+            }
+            if f.direction != RichTextDirection::Horizontal {
+                let _ = write!(out, ",\"direction\":\"{}\"", f.direction.wire_name());
             }
             out.push_str(",\"paragraphs\":[");
             for (j, inner) in b.paragraphs.iter().enumerate() {

@@ -20,17 +20,22 @@ pub const MAX_PROPERTY_BYTES: usize = 1024;
 pub const MAX_LINE_NUMBER_VALUE: u32 = 31_680;
 
 /// The fields a document keeps; any other instruction (`INCLUDETEXT`, `DDE`, `MACROBUTTON`, `HYPERLINK`, ...) is read as its
-/// result text only.
-const FIELD_VERBS: [&str; 4] = ["DATE", "TIME", "REF", "SEQ"];
+/// result text only. `PAGEREF` is the page of a bookmark (ECMA-376 17.16.5.45); `REF` with the `\p` switch is the position
+/// (above or below) of it (17.16.5.50).
+const FIELD_VERBS: [&str; 5] = ["DATE", "TIME", "REF", "SEQ", "PAGEREF"];
 
-/// The instruction text of a field the document keeps: the verb (`DATE`, `TIME`, `REF`, `SEQ`) and its switches with the
-/// white space collapsed. `None` for any other instruction, an over-long one and one with a control character.
+/// The instruction text of a field the document keeps: the verb (`DATE`, `TIME`, `REF`, `SEQ`, `PAGEREF`) and its switches with
+/// the white space collapsed. `None` for any other instruction, an over-long one, one with a control character and a
+/// `PAGEREF` whose target is not a bookmark name of ours (the `_Toc` ones of a table of contents are the reader's own).
 pub fn safe_field_code(instruction: &str) -> Option<String> {
     let collapsed = instruction.split_whitespace().collect::<Vec<_>>().join(" ");
-    let verb = collapsed.split(' ').next()?;
+    let mut words = collapsed.split(' ');
+    let verb = words.next()?;
     if collapsed.len() > MAX_FIELD_CODE_BYTES
         || !FIELD_VERBS.iter().any(|v| verb.eq_ignore_ascii_case(v))
         || collapsed.chars().any(char::is_control)
+        || (verb.eq_ignore_ascii_case("PAGEREF")
+            && words.next().and_then(safe_bookmark_name).is_none())
     {
         return None;
     }
@@ -241,6 +246,27 @@ mod tests {
             assert_eq!(safe_field_code(hostile), None, "{hostile:?}");
         }
         assert_eq!(safe_field_code(&format!("REF {}", "a".repeat(300))), None);
+    }
+
+    #[test]
+    fn a_page_reference_names_one_bookmark_of_ours_and_a_position_reference_keeps_its_switch() {
+        assert_eq!(
+            safe_field_code("pageref _Ref123456789 \\h").as_deref(),
+            Some("PAGEREF _Ref123456789 \\h")
+        );
+        assert_eq!(
+            safe_field_code("REF _Ref123 \\p \\h").as_deref(),
+            Some("REF _Ref123 \\p \\h")
+        );
+        // The entries of a table of contents point at `_Toc` bookmarks the reader splits off by itself; a page reference with
+        // no target or a target Word would refuse reads as the result text only.
+        assert_eq!(safe_field_code("PAGEREF _Toc123 \\h"), None);
+        assert_eq!(safe_field_code("PAGEREF"), None);
+        assert_eq!(safe_field_code("PAGEREF 1abc"), None);
+        assert_eq!(
+            safe_field_code(&format!("PAGEREF {}", "a".repeat(41))),
+            None
+        );
     }
 
     #[test]

@@ -212,6 +212,7 @@ fn a_drop_cap_paragraph_keeps_its_lines_and_side() {
     cap.word.drop_cap = Some(RichDropCap {
         lines: 3,
         in_margin: false,
+        distance_twips: 0,
     });
     let doc = doc_of(vec![cap, paragraph("나다라마바사")]);
     let xml = part(&encode(&doc, DocumentFormat::Docx), "word/document.xml");
@@ -224,7 +225,8 @@ fn a_drop_cap_paragraph_keeps_its_lines_and_side() {
         paragraphs(&back)[0].word.drop_cap,
         Some(RichDropCap {
             lines: 3,
-            in_margin: false
+            in_margin: false,
+            distance_twips: 0
         })
     );
     assert_eq!(paragraphs(&back)[1].word.drop_cap, None);
@@ -325,6 +327,7 @@ fn text_box(texts: &[&str]) -> RichTextBox {
         wrap: RichImageWrap::Square,
         fill: Some("FFEEAA".to_string()),
         border: true,
+        format: Default::default(),
     }
 }
 
@@ -586,6 +589,7 @@ fn the_paragraph_features_are_a_loss_for_the_formats_that_have_none() {
     p.word.drop_cap = Some(RichDropCap {
         lines: 2,
         in_margin: true,
+        distance_twips: 0,
     });
     let doc = doc_of(vec![p]);
     for format in [
