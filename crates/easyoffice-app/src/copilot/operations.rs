@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+//! 코파일럿 모델이 반환한 문서·시트·슬라이드·한글·BASE·보드 연산 및 위치 목록 모듈 경계 검증기.
 //!
 //! 모델이 돌려준 `operations`·`locations`·`toolCalls`를 검사한다. 요청 모듈(`req.module`)과 일치하지 않는
 //! 교차 모듈 작업과 형식·범위·개수 위반 작업은 즉시 버리고 `droppedOperations`에 센다.

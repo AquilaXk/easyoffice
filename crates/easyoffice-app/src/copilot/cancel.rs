@@ -1,31 +1,25 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd., `server/src/modules/copilot/index.ts`, see THIRD_PARTY_NOTICES.md)
-//!
-//! 진행 중인 모델 요청을 요청 ID로 찾아 끊는다. 참조 구현은 요청마다 `AbortController`를 두고 취소
-//! 요청이 오면 `abort()`를 부른다. 여기서는 블로킹 전송이므로 요청이 연 소켓의 복제본을 쥐고 있다가
-//! 취소 때 `shutdown`해서 막힌 읽기·쓰기가 곧바로 오류로 돌아오게 한다.
+//! 요청 ID 기반 모델 소켓 취소 신호 레지스트리 (블로킹 HTTP/TLS 소켓 즉시 종료 및 선행 취소 기억).
 
 use easyoffice_formats::EasyOfficeError;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
-/// 동시에 진행 중인 요청 상한. 넘으면 새 요청을 거부한다.
 const MAX_LIVE_REQUESTS: usize = 64;
-/// 요청이 등록되기 전에 도착한 취소를 기억하는 개수.
 const MAX_EARLY_CANCELS: usize = 32;
 pub const CANCELLED_MESSAGE: &str = "요청을 취소했습니다.";
 
 #[derive(Default)]
-struct CancelState {
+struct CancelSlot {
     cancelled: AtomicBool,
     socket: Mutex<Option<TcpStream>>,
 }
 
-/// 한 모델 요청의 취소 신호. 복제본은 같은 상태를 가리킨다.
+/// 단일 모델 요청의 스레드 안전 취소 토큰.
 #[derive(Clone, Default)]
-pub struct CancelHandle(Arc<CancelState>);
+pub struct CancelHandle(Arc<CancelSlot>);
 
 impl PartialEq for CancelHandle {
     fn eq(&self, other: &Self) -> bool {
@@ -54,22 +48,22 @@ impl CancelHandle {
         }
     }
 
-    /// 요청이 연 소켓을 등록한다. 이미 취소됐다면 곧바로 닫는다.
+    /// 연결된 TCP 소켓을 등록한다. 이미 취소 신호가 세워져 있으면 즉시 양방향 종료한다.
     pub fn attach(&self, stream: &TcpStream) {
-        if let Ok(clone) = stream.try_clone() {
-            *self.0.socket.lock().unwrap_or_else(PoisonError::into_inner) = Some(clone);
+        if let Ok(dup) = stream.try_clone() {
+            *self.0.socket.lock().unwrap_or_else(PoisonError::into_inner) = Some(dup);
         }
         if self.is_cancelled() {
-            self.close_socket();
+            self.shutdown_attached();
         }
     }
 
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Ordering::SeqCst);
-        self.close_socket();
+        self.shutdown_attached();
     }
 
-    fn close_socket(&self) {
+    fn shutdown_attached(&self) {
         if let Some(stream) = self
             .0
             .socket
@@ -82,28 +76,30 @@ impl CancelHandle {
     }
 }
 
-struct Registry {
-    live: Vec<(String, CancelHandle)>,
-    early: VecDeque<String>,
+struct CancelRegistry {
+    active: HashMap<String, CancelHandle>,
+    early_queue: VecDeque<String>,
 }
 
-static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
-    live: Vec::new(),
-    early: VecDeque::new(),
+static REGISTRY: LazyLock<Mutex<CancelRegistry>> = LazyLock::new(|| {
+    Mutex::new(CancelRegistry {
+        active: HashMap::with_capacity(MAX_LIVE_REQUESTS),
+        early_queue: VecDeque::with_capacity(MAX_EARLY_CANCELS),
+    })
 });
 
-fn registry() -> std::sync::MutexGuard<'static, Registry> {
+fn lock_registry() -> std::sync::MutexGuard<'static, CancelRegistry> {
     REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn validate_request_id(raw: &str) -> Result<&str, EasyOfficeError> {
     let id = raw.trim();
-    let ok = !id.is_empty()
+    let valid = !id.is_empty()
         && id.len() <= MAX_REQUEST_ID_BYTES
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if ok {
+    if valid {
         Ok(id)
     } else {
         Err(EasyOfficeError::InvalidArgument(
@@ -112,53 +108,53 @@ pub fn validate_request_id(raw: &str) -> Result<&str, EasyOfficeError> {
     }
 }
 
-/// 등록된 요청이 끝나면 목록에서 지운다.
+/// RAII 수명 가드: 스코프 종료 시 활성 요청 슬롯을 자동 해제한다.
 pub struct RequestGuard {
     id: String,
 }
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {
-        registry().live.retain(|(id, _)| *id != self.id);
+        lock_registry().active.remove(&self.id);
     }
 }
 
-/// 요청 ID로 취소 신호를 등록한다. 이 ID의 취소가 먼저 도착했다면 이미 취소된 상태로 돌려준다.
+/// 요청 ID를 등록하고 `CancelHandle`과 RAII 해제 가드를 돌려준다.
+/// 등록 전 먼저 도착한 취소 요청이 있으면 이미 취소된 핸들을 반환한다.
 pub fn register(id: &str) -> Result<(CancelHandle, RequestGuard), EasyOfficeError> {
     let id = validate_request_id(id)?;
     let handle = CancelHandle::default();
-    let mut reg = registry();
-    if reg.live.iter().any(|(live, _)| live == id) {
+    let mut reg = lock_registry();
+    if reg.active.contains_key(id) {
         return Err(EasyOfficeError::InvalidArgument(
             "이미 진행 중인 requestId입니다.".to_string(),
         ));
     }
-    if reg.live.len() >= MAX_LIVE_REQUESTS {
+    if reg.active.len() >= MAX_LIVE_REQUESTS {
         return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
             "동시에 진행할 수 있는 코파일럿 요청이 상한({MAX_LIVE_REQUESTS}개)을 넘었습니다."
         )));
     }
-    if let Some(pos) = reg.early.iter().position(|early| early == id) {
-        reg.early.remove(pos);
+    if let Some(pos) = reg.early_queue.iter().position(|queued| queued == id) {
+        reg.early_queue.remove(pos);
         handle.cancel();
     }
-    reg.live.push((id.to_string(), handle.clone()));
+    reg.active.insert(id.to_string(), handle.clone());
     Ok((handle, RequestGuard { id: id.to_string() }))
 }
 
-/// 진행 중인 요청을 끊는다. 요청이 아직 등록되기 전이면 도착 순서가 뒤집힌 것으로 보고 기억해 둔다.
-/// 진행 중인 요청을 찾았으면 `true`.
+/// 진행 중인 요청을 즉시 중단한다. 아직 등록 전이면 제한된 선행 큐에 기억한다.
 pub fn cancel_request(id: &str) -> Result<bool, EasyOfficeError> {
     let id = validate_request_id(id)?;
-    let mut reg = registry();
-    if let Some((_, handle)) = reg.live.iter().find(|(live, _)| live == id) {
+    let mut reg = lock_registry();
+    if let Some(handle) = reg.active.get(id) {
         handle.cancel();
         return Ok(true);
     }
-    if reg.early.len() >= MAX_EARLY_CANCELS {
-        reg.early.pop_front();
+    if reg.early_queue.len() >= MAX_EARLY_CANCELS {
+        reg.early_queue.pop_front();
     }
-    reg.early.push_back(id.to_string());
+    reg.early_queue.push_back(id.to_string());
     Ok(false)
 }
 

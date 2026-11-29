@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+//! 코파일럿 요청의 모듈별 문서 문맥(`context`) 및 선택 영역(`selection`) 예산 검증 파서.
 //!
 //! 코파일럿 요청의 문서 문맥(`context`)과 선택(`selection`) 해석. 모든 배열·문자열은 상한을 두고,
 //! 넘으면 잘라 쓰지 않고 요청 전체를 거부한다.

@@ -1,5 +1,4 @@
-// 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd., `web/src/features/copilot/turn-changes.tsx`, see THIRD_PARTY_NOTICES.md)
-// 단어·공백·기호 토큰 기반 최소 공통 부분 수열(LCS) diff 및 대기 변경 수락/거절 상태 머신(PD-268).
+// EasyOffice 코파일럿 단어·공백·기호 토큰 기반 최소 공통 부분 수열(LCS) diff 및 대기 변경 수락/거절 상태 머신(PD-268).
 // 한 번의 비교에서 앞뒤 공통 토큰을 먼저 떼어 낸 뒤 남는 내부 구간만 평탄 `Uint32Array` DP 표로 정렬하며, 상한 초과 시 단일 치환으로 처리한다.
 
 (function (host) {

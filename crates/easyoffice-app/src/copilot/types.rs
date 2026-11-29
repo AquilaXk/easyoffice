@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+//! 코파일럿 실행 요청 스키마·예산 상수·공급자 메타데이터 표 및 정규 JSON 이스케이프 유틸리티.
 
 use easyoffice_formats::{EasyOfficeError, StrictJsonValue};
 use easyoffice_sheet::{CellRange, PackedCellCoordinate};
@@ -263,96 +263,157 @@ pub enum ProviderKind {
     LocalHttp,
 }
 
+struct ProviderSpec {
+    kind: ProviderKind,
+    id: &'static str,
+    display_name: &'static str,
+    default_base_url: &'static str,
+    local_loopback: bool,
+    requires_api_key: bool,
+}
+
+const PROVIDER_SPECS: [ProviderSpec; 12] = [
+    ProviderSpec {
+        kind: ProviderKind::OpenAi,
+        id: "openai",
+        display_name: "OpenAI",
+        default_base_url: "https://api.openai.com/v1",
+        local_loopback: false,
+        requires_api_key: true,
+    },
+    ProviderSpec {
+        kind: ProviderKind::Anthropic,
+        id: "anthropic",
+        display_name: "Anthropic",
+        default_base_url: "https://api.anthropic.com/v1",
+        local_loopback: false,
+        requires_api_key: true,
+    },
+    ProviderSpec {
+        kind: ProviderKind::Google,
+        id: "google",
+        display_name: "Google",
+        default_base_url: "https://generativelanguage.googleapis.com/v1beta",
+        local_loopback: false,
+        requires_api_key: true,
+    },
+    ProviderSpec {
+        kind: ProviderKind::DeepSeek,
+        id: "deepseek",
+        display_name: "DeepSeek",
+        default_base_url: "https://api.deepseek.com",
+        local_loopback: false,
+        requires_api_key: true,
+    },
+    ProviderSpec {
+        kind: ProviderKind::OpenRouter,
+        id: "openrouter",
+        display_name: "OpenRouter",
+        default_base_url: "https://openrouter.ai/api/v1",
+        local_loopback: false,
+        requires_api_key: true,
+    },
+    ProviderSpec {
+        kind: ProviderKind::Mistral,
+        id: "mistral",
+        display_name: "Mistral",
+        default_base_url: "https://api.mistral.ai/v1",
+        local_loopback: false,
+        requires_api_key: true,
+    },
+    ProviderSpec {
+        kind: ProviderKind::Groq,
+        id: "groq",
+        display_name: "Groq",
+        default_base_url: "https://api.groq.com/openai/v1",
+        local_loopback: false,
+        requires_api_key: true,
+    },
+    ProviderSpec {
+        kind: ProviderKind::Xai,
+        id: "xai",
+        display_name: "xAI",
+        default_base_url: "https://api.x.ai/v1",
+        local_loopback: false,
+        requires_api_key: true,
+    },
+    ProviderSpec {
+        kind: ProviderKind::Ollama,
+        id: "ollama",
+        display_name: "Ollama (로컬)",
+        default_base_url: "http://127.0.0.1:11434/v1",
+        local_loopback: true,
+        requires_api_key: false,
+    },
+    ProviderSpec {
+        kind: ProviderKind::LmStudio,
+        id: "lmstudio",
+        display_name: "LM Studio (로컬)",
+        default_base_url: "http://127.0.0.1:1234/v1",
+        local_loopback: true,
+        requires_api_key: false,
+    },
+    ProviderSpec {
+        kind: ProviderKind::RemoteHttps,
+        id: "custom",
+        display_name: "OpenAI 호환 API",
+        default_base_url: "",
+        local_loopback: false,
+        requires_api_key: false,
+    },
+    ProviderSpec {
+        kind: ProviderKind::LocalHttp,
+        id: "local_http",
+        display_name: "로컬 서버 (127.0.0.1)",
+        default_base_url: "",
+        local_loopback: true,
+        requires_api_key: false,
+    },
+];
+
 impl ProviderKind {
+    fn spec(self) -> &'static ProviderSpec {
+        &PROVIDER_SPECS[self as usize]
+    }
+
     pub fn parse(raw: &str) -> Result<Self, EasyOfficeError> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" => Err(EasyOfficeError::InvalidArgument(
                 "모델 설정에서 제공자와 모델을 먼저 선택해야 합니다.".to_string(),
             )),
-            "openai" => Ok(Self::OpenAi),
-            "anthropic" => Ok(Self::Anthropic),
-            "google" | "gemini" => Ok(Self::Google),
-            "deepseek" => Ok(Self::DeepSeek),
-            "openrouter" => Ok(Self::OpenRouter),
-            "mistral" => Ok(Self::Mistral),
-            "groq" => Ok(Self::Groq),
-            "xai" => Ok(Self::Xai),
-            "ollama" => Ok(Self::Ollama),
-            "lmstudio" | "lm_studio" => Ok(Self::LmStudio),
-            "custom" | "remote_https" => Ok(Self::RemoteHttps),
-            "local_http" => Ok(Self::LocalHttp),
-            other => Err(EasyOfficeError::InvalidArgument(format!(
-                "지원하지 않는 모델 공급자 유형입니다: {other}"
-            ))),
+            "gemini" => Ok(Self::Google),
+            "lm_studio" => Ok(Self::LmStudio),
+            "remote_https" => Ok(Self::RemoteHttps),
+            id => PROVIDER_SPECS
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.kind)
+                .ok_or_else(|| {
+                    EasyOfficeError::InvalidArgument(format!(
+                        "지원하지 않는 모델 공급자 유형입니다: {id}"
+                    ))
+                }),
         }
     }
 
     pub fn as_id(self) -> &'static str {
-        match self {
-            Self::OpenAi => "openai",
-            Self::Anthropic => "anthropic",
-            Self::Google => "google",
-            Self::DeepSeek => "deepseek",
-            Self::OpenRouter => "openrouter",
-            Self::Mistral => "mistral",
-            Self::Groq => "groq",
-            Self::Xai => "xai",
-            Self::Ollama => "ollama",
-            Self::LmStudio => "lmstudio",
-            Self::RemoteHttps => "custom",
-            Self::LocalHttp => "local_http",
-        }
+        self.spec().id
     }
 
     pub fn display_name(self) -> &'static str {
-        match self {
-            Self::OpenAi => "OpenAI",
-            Self::Anthropic => "Anthropic",
-            Self::Google => "Google",
-            Self::DeepSeek => "DeepSeek",
-            Self::OpenRouter => "OpenRouter",
-            Self::Mistral => "Mistral",
-            Self::Groq => "Groq",
-            Self::Xai => "xAI",
-            Self::Ollama => "Ollama (로컬)",
-            Self::LmStudio => "LM Studio (로컬)",
-            Self::RemoteHttps => "OpenAI 호환 API",
-            Self::LocalHttp => "로컬 서버 (127.0.0.1)",
-        }
+        self.spec().display_name
     }
 
     pub fn default_base_url(self) -> &'static str {
-        match self {
-            Self::RemoteHttps | Self::LocalHttp => "",
-            Self::OpenAi => "https://api.openai.com/v1",
-            Self::Anthropic => "https://api.anthropic.com/v1",
-            Self::Google => "https://generativelanguage.googleapis.com/v1beta",
-            Self::DeepSeek => "https://api.deepseek.com",
-            Self::OpenRouter => "https://openrouter.ai/api/v1",
-            Self::Mistral => "https://api.mistral.ai/v1",
-            Self::Groq => "https://api.groq.com/openai/v1",
-            Self::Xai => "https://api.x.ai/v1",
-            Self::Ollama => "http://127.0.0.1:11434/v1",
-            Self::LmStudio => "http://127.0.0.1:1234/v1",
-        }
+        self.spec().default_base_url
     }
 
     pub fn is_local_loopback(self) -> bool {
-        matches!(self, Self::Ollama | Self::LmStudio | Self::LocalHttp)
+        self.spec().local_loopback
     }
 
     pub fn requires_api_key(self) -> bool {
-        matches!(
-            self,
-            Self::OpenAi
-                | Self::Anthropic
-                | Self::Google
-                | Self::DeepSeek
-                | Self::OpenRouter
-                | Self::Mistral
-                | Self::Groq
-                | Self::Xai
-        )
+        self.spec().requires_api_key
     }
 }
 

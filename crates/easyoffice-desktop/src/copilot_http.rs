@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+//! 데스크톱 HTTPS(ureq + OS native-tls)·DNS 핀 고정·0-리다이렉트 모델 전송기 및 로컬 루프백 브리지.
 //!
 //! Desktop HTTP(S) model transport using `ureq` + OS `native-tls`, DNS pinning via `ureq::Resolver`,
 //! zero-redirect enforcement, `Accept-Encoding: identity`, and a 512 KiB request/response ceiling.

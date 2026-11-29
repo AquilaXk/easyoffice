@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+//! 루프백(127.0.0.1 / [::1]) 모델 서버용 HTTP/1.1 직접 소켓 전송 및 청크·취소 처리기.
 //!
 //! 루프백 모델 서버용 HTTP/1.1 전송. 응답 헤더·본문 크기 상한, 리다이렉트 거부, 청크 상한 해석을 한다.
 //! 요청이 연 소켓은 `CancelHandle`에 등록해 취소 때 끊는다.

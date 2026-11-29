@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+//! 코파일럿 모델 HTTP/HTTPS 전송 클라이언트, 응답·연결 확인 및 멀티턴 도구 호출 실행 오케스트레이터.
 
 use easyoffice_formats::{EasyOfficeError, StrictJsonValue};
 

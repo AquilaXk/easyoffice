@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.), continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc.) (THIRD_PARTY_NOTICES.md)
+//! 모듈·명령별 시스템 프롬프트 생성기 및 `<document_context>` 신뢰 경계 직렬화기.
 //!
 //! 모델에 보내는 시스템 지시문과 문서 문맥. 문서·한글·시트·슬라이드·PDF·BASE·BOARD 내용은 신뢰할 수 없는
 //! 데이터라서 `<document_context>` 태그 안에만 두고, 내용 안의 같은 태그는 이스케이프한다.

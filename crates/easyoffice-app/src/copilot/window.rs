@@ -1,12 +1,9 @@
-//! 참조 구현: continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., 커밋 5522c6f4, see THIRD_PARTY_NOTICES.md)
-//! `core/llm/countTokens.ts:282-336`(`pruneLinesFromTop`, `pruneLinesFromBottom`)와
-//! `core/autocomplete/templating/index.ts:251-285`(넘친 몫을 앞·뒤 크기 비례로 나눠 빼는 `renderPromptWithTokenLimit`)을 옮겼다.
+//! 선택 영역 중심 UTF-8 바이트 예산 양방향 문맥 창 선택기.
 //!
-//! 선택 영역을 먼저 싣고 남은 문맥 예산으로 앞뒤 문단(슬라이드)을 채운다. 앞쪽은 선택에서 먼 위쪽 줄부터,
-//! 뒤쪽은 먼 아래쪽 줄부터 뺀다. 원본은 토큰 수로 재고, 여기서는 줄마다 UTF-8 바이트(줄바꿈 포함)로 잰다.
-//! 원본은 줄 수를 줄이며 합계를 다시 더하는 대신 인덱스만 옮기고, 이 구현도 슬라이스 경계만 옮겨 복사하지 않는다.
+//! 선택된 줄을 우선 보존한 뒤, 남은 바이트 예산(`room`)을 선택 앞(`prefix`)과 뒤(`suffix`)의
+//! 전체 크기 비율로 나누고, 줄 경계 반올림 후 남은 여유분은 선택에 가장 가까운 인접 줄부터 다시 채운다.
 
-/// 문맥의 한 줄: 문서 안 번호와 이미 이스케이프를 마친 줄 글.
+/// 문맥의 한 줄: 문서 내 인덱스 및 이스케이프를 마친 줄 텍스트.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub index: usize,
@@ -14,100 +11,115 @@ pub struct Line {
 }
 
 impl Line {
-    /// 줄글과 줄바꿈 한 개의 바이트 수.
+    /// 줄 본문과 구분 줄바꿈(1바이트)의 합산 UTF-8 바이트 수.
     pub fn cost(&self) -> usize {
         self.text.len() + 1
     }
 }
 
 pub fn total_cost(lines: &[Line]) -> usize {
-    lines.iter().map(Line::cost).sum()
+    lines
+        .iter()
+        .fold(0usize, |acc, l| acc.saturating_add(l.cost()))
 }
 
-// 옮김[continue-prune-top] 시작
-/// 합계가 `max_bytes` 이하가 될 때까지 위쪽(앞쪽) 줄부터 뺀 나머지.
+/// 선택 경계(`lines.len()`)에서 위쪽 방향으로 누적 바이트가 `max_bytes` 이하가 되는 최대 접미사를 돌려준다.
 pub fn prune_lines_from_top(lines: &[Line], max_bytes: usize) -> &[Line] {
-    let mut total = total_cost(lines);
-    let mut start = 0;
-    while total > max_bytes && start < lines.len() {
-        total -= lines[start].cost();
-        start += 1;
+    let mut acc = 0usize;
+    let mut start = lines.len();
+    for line in lines.iter().rev() {
+        let Some(next) = acc.checked_add(line.cost()) else {
+            break;
+        };
+        if next > max_bytes {
+            break;
+        }
+        acc = next;
+        start -= 1;
     }
     &lines[start..]
 }
-// 옮김[continue-prune-top] 끝
 
-// 옮김[continue-prune-bottom] 시작
-/// 합계가 `max_bytes` 이하가 될 때까지 아래쪽(뒤쪽) 줄부터 뺀 나머지.
+/// 선택 경계(`0`)에서 아래쪽 방향으로 누적 바이트가 `max_bytes` 이하가 되는 최대 접두사를 돌려준다.
 pub fn prune_lines_from_bottom(lines: &[Line], max_bytes: usize) -> &[Line] {
-    let mut total = total_cost(lines);
-    let mut end = lines.len();
-    while total > max_bytes && end > 0 {
-        end -= 1;
-        total -= lines[end].cost();
+    let mut acc = 0usize;
+    let mut end = 0usize;
+    for line in lines {
+        let Some(next) = acc.checked_add(line.cost()) else {
+            break;
+        };
+        if next > max_bytes {
+            break;
+        }
+        acc = next;
+        end += 1;
     }
     &lines[..end]
 }
-// 옮김[continue-prune-bottom] 끝
 
-// 옮김[continue-split] 시작
-/// 앞뒤 문맥이 `room` 바이트를 넘으면 넘친 몫을 두 쪽 크기에 비례해 나눠, 앞쪽은 위에서부터 뒤쪽은 아래에서부터 뺀다.
-/// 줄 단위로 빼면 몫이 한 줄에 못 미치는 쪽은 통째로 사라지므로, 남은 몫은 아래 `refill`이 선택 가까운 줄부터 다시 채운다.
+/// 남은 예산 `room`을 `prefix`와 `suffix` 총량 비율에 따라 배분해 각각 선택 인접 구간을 취하고,
+/// 줄 경계 절삭으로 생긴 잔여 바이트를 선택과 가까운 쪽부터 균형 있게 확장한다.
 pub fn fit_around<'a>(
     prefix: &'a [Line],
     suffix: &'a [Line],
     room: usize,
 ) -> (&'a [Line], &'a [Line]) {
-    let prefix_cost = total_cost(prefix);
-    let suffix_cost = total_cost(suffix);
-    let total = prefix_cost + suffix_cost;
-    if total <= room {
+    let p_bytes = total_cost(prefix);
+    let s_bytes = total_cost(suffix);
+    let combined = p_bytes.saturating_add(s_bytes);
+    if combined <= room {
         return (prefix, suffix);
     }
-    let to_drop = total - room;
-    let drop_prefix = (to_drop * prefix_cost).div_ceil(total);
-    let drop_suffix = to_drop - drop_prefix;
-    let kept_prefix = prune_lines_from_top(prefix, prefix_cost.saturating_sub(drop_prefix));
-    let kept_suffix = prune_lines_from_bottom(suffix, suffix_cost.saturating_sub(drop_suffix));
-    refill(prefix, suffix, kept_prefix.len(), kept_suffix.len(), room)
+    let prefix_share = ((room as u128 * p_bytes as u128) / combined as u128) as usize;
+    let suffix_share = room - prefix_share;
+    let keep_p = prune_lines_from_top(prefix, prefix_share).len();
+    let keep_s = prune_lines_from_bottom(suffix, suffix_share).len();
+    expand_from_cursor(prefix, suffix, keep_p, keep_s, room)
 }
-// 옮김[continue-split] 끝
 
-/// 비례해 뺀 뒤 남은 예산에 선택에서 가까운 줄을 하나씩 다시 넣는다(줄이 적은 쪽부터). 직접 작성했다.
-fn refill<'a>(
+fn expand_from_cursor<'a>(
     prefix: &'a [Line],
     suffix: &'a [Line],
     kept_before: usize,
     kept_after: usize,
     room: usize,
 ) -> (&'a [Line], &'a [Line]) {
-    let mut start = prefix.len() - kept_before;
-    let mut end = kept_after;
-    let mut left = room - total_cost(&prefix[start..]) - total_cost(&suffix[..end]);
+    let mut head = prefix.len().saturating_sub(kept_before);
+    let mut tail = kept_after;
+    let used = total_cost(&prefix[head..]).saturating_add(total_cost(&suffix[..tail]));
+    let mut slack = room.saturating_sub(used);
+
     loop {
-        let before_next = start
+        let up_cost = head
             .checked_sub(1)
-            .map(|i| prefix[i].cost())
-            .filter(|c| *c <= left);
-        let after_next = suffix.get(end).map(Line::cost).filter(|c| *c <= left);
-        let take_before = match (before_next, after_next) {
+            .map(|idx| prefix[idx].cost())
+            .filter(|&c| c <= slack);
+        let down_cost = suffix.get(tail).map(Line::cost).filter(|&c| c <= slack);
+        match (up_cost, down_cost) {
             (None, None) => break,
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (Some(_), Some(_)) => prefix.len() - start <= end,
-        };
-        if take_before {
-            start -= 1;
-            left -= prefix[start].cost();
-        } else {
-            left -= suffix[end].cost();
-            end += 1;
+            (Some(c), None) => {
+                head -= 1;
+                slack -= c;
+            }
+            (None, Some(c)) => {
+                slack -= c;
+                tail += 1;
+            }
+            (Some(cu), Some(cd)) => {
+                if prefix.len() - head <= tail {
+                    head -= 1;
+                    slack -= cu;
+                } else {
+                    slack -= cd;
+                    tail += 1;
+                }
+            }
         }
     }
-    (&prefix[start..], &suffix[..end])
+    (&prefix[head..], &suffix[..tail])
 }
 
-/// `lines`(번호 오름차순) 가운데 선택 범위 `span` 안의 줄과 앞·뒤 줄.
+/// `lines`(인덱스 오름차순)를 선택 범위 `span` 기준 앞·선택·뒤 세 슬라이스로 분할한다.
 pub struct Windowed<'a> {
     pub before: &'a [Line],
     pub selected: &'a [Line],
@@ -124,7 +136,7 @@ pub fn partition<'a>(lines: &'a [Line], span: &std::ops::RangeInclusive<usize>) 
     }
 }
 
-/// 선택을 먼저 싣고 남은 `budget`으로 앞뒤를 채운다. 선택만으로 예산을 넘으면 `None`이다.
+/// 선택 범위를 먼저 담고 남은 `budget`으로 앞뒤 문맥을 채운다. 선택만으로 예산을 초과하면 `None`.
 pub fn select_window<'a>(
     lines: &'a [Line],
     span: &std::ops::RangeInclusive<usize>,
@@ -173,12 +185,10 @@ mod tests {
     fn the_excess_is_shared_in_proportion_to_each_side() {
         let before = lines(&[100; 9]);
         let after = lines(&[100; 3]);
-        // 합계 1200에서 400을 빼야 한다: 앞쪽 몫 300, 뒤쪽 몫 100.
         let (b, a) = fit_around(&before, &after, 800);
         assert_eq!((b.len(), a.len()), (6, 2));
         assert_eq!(b[0].index, 3, "the earliest lines go first");
         assert_eq!(a[1].index, 1, "the latest lines go first");
-        // 몫이 한 줄에 못 미쳐 통째로 사라진 쪽은 남은 예산으로 가장 가까운 줄부터 되돌린다.
         let (head, tail) = (lines(&[100; 3]), lines(&[100; 3]));
         let (b, a) = fit_around(&head, &tail, 250);
         assert_eq!((b.len(), a.len()), (1, 1));

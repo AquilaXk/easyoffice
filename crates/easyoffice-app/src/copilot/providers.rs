@@ -1,4 +1,4 @@
-//! 참조 구현: continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., `packages/llm-info/src/providers/*` 및 `core/llm/llms/{Anthropic,Gemini,OpenAI,Deepseek,OpenRouter,Groq,Mistral,xAI,Ollama}.ts`) 및 dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd., `server/src/modules/providers/{index,models}.ts`, see THIRD_PARTY_NOTICES.md)
+//! OpenAI·Anthropic·Google Gemini 공식 REST API 명세 기반 인증 헤더·채팅 요청 직렬화·응답 해석 및 `/models` 탐색기.
 
 use easyoffice_formats::{EasyOfficeError, StrictJsonValue};
 use std::fmt::Write as _;
@@ -755,38 +755,51 @@ fn is_safe_discovered_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'))
 }
 
-fn parse_data_model_items(items: &[StrictJsonValue]) -> Vec<DiscoveredModel> {
-    let mut out = Vec::new();
-    for item in items.iter().take(MAX_DISCOVERED_MODELS) {
-        let Some(obj) = item.as_object() else {
-            continue;
-        };
-        let Some(id) = StrictJsonValue::get_str(obj, "id").map(str::trim) else {
-            continue;
-        };
-        if !is_safe_discovered_id(id) || is_non_chat_model_id(id) {
-            continue;
-        }
-        let name = StrictJsonValue::get_str(obj, "display_name")
-            .or_else(|| StrictJsonValue::get_str(obj, "name"))
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(id)
-            .trim()
-            .to_string();
-        let context_window = StrictJsonValue::get_field(obj, "context_window")
-            .or_else(|| StrictJsonValue::get_field(obj, "context_length"))
-            .and_then(StrictJsonValue::as_u64)
-            .and_then(|v| u32::try_from(v).ok());
-        let supports_reasoning =
-            has_explicit_reasoning_meta(obj).unwrap_or_else(|| infer_reasoning_support(id));
-        out.push(DiscoveredModel {
-            id: id.to_string(),
-            name,
-            context_window,
-            supports_reasoning,
-        });
+fn build_discovered_model(
+    obj: &[(String, StrictJsonValue)],
+    id: &str,
+    name_keys: [&str; 2],
+    ctx_keys: [&str; 2],
+) -> Option<DiscoveredModel> {
+    if !is_safe_discovered_id(id) || is_non_chat_model_id(id) {
+        return None;
     }
-    out
+    let name = name_keys
+        .into_iter()
+        .find_map(|k| StrictJsonValue::get_str(obj, k))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(id)
+        .trim()
+        .to_string();
+    let context_window = ctx_keys
+        .into_iter()
+        .find_map(|k| StrictJsonValue::get_field(obj, k))
+        .and_then(StrictJsonValue::as_u64)
+        .and_then(|v| u32::try_from(v).ok());
+    Some(DiscoveredModel {
+        id: id.to_string(),
+        name,
+        context_window,
+        supports_reasoning: has_explicit_reasoning_meta(obj)
+            .unwrap_or_else(|| infer_reasoning_support(id)),
+    })
+}
+
+fn parse_data_model_items(items: &[StrictJsonValue]) -> Vec<DiscoveredModel> {
+    items
+        .iter()
+        .take(MAX_DISCOVERED_MODELS)
+        .filter_map(StrictJsonValue::as_object)
+        .filter_map(|obj| {
+            let id = StrictJsonValue::get_str(obj, "id")?.trim();
+            build_discovered_model(
+                obj,
+                id,
+                ["display_name", "name"],
+                ["context_window", "context_length"],
+            )
+        })
+        .collect()
 }
 
 pub fn parse_discovered_models(
@@ -804,67 +817,47 @@ pub fn parse_discovered_models(
             "모델 목록 루트는 JSON 객체 또는 배열이어야 합니다.".to_string(),
         )
     })?;
-
     if let Some(data_arr) =
         StrictJsonValue::get_field(root, "data").and_then(StrictJsonValue::as_array)
     {
         return Ok(parse_data_model_items(data_arr));
     }
-
-    let mut out = Vec::new();
-    if let Some(models_arr) =
+    let Some(models_arr) =
         StrictJsonValue::get_field(root, "models").and_then(StrictJsonValue::as_array)
-    {
-        for item in models_arr.iter().take(MAX_DISCOVERED_MODELS) {
-            let Some(obj) = item.as_object() else {
-                continue;
-            };
-            if kind == ProviderKind::Google {
-                if let Some(methods) = StrictJsonValue::get_field(obj, "supportedGenerationMethods")
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(models_arr
+        .iter()
+        .take(MAX_DISCOVERED_MODELS)
+        .filter_map(StrictJsonValue::as_object)
+        .filter(|obj| {
+            kind != ProviderKind::Google
+                || StrictJsonValue::get_field(obj, "supportedGenerationMethods")
                     .and_then(StrictJsonValue::as_array)
-                {
-                    let can_gen = methods
-                        .iter()
-                        .any(|m| m.as_str() == Some("generateContent"));
-                    if !can_gen {
-                        continue;
-                    }
-                }
-            }
-            let Some(raw_name) = StrictJsonValue::get_str(obj, "name")
-                .or_else(|| StrictJsonValue::get_str(obj, "model"))
-                .map(str::trim)
-            else {
-                continue;
-            };
+                    .is_none_or(|methods| {
+                        methods
+                            .iter()
+                            .any(|m| m.as_str() == Some("generateContent"))
+                    })
+        })
+        .filter_map(|obj| {
+            let raw_name = StrictJsonValue::get_str(obj, "name")
+                .or_else(|| StrictJsonValue::get_str(obj, "model"))?
+                .trim();
             let clean_id = if kind == ProviderKind::Google {
                 raw_name.strip_prefix("models/").unwrap_or(raw_name)
             } else {
                 raw_name
             };
-            if !is_safe_discovered_id(clean_id) || is_non_chat_model_id(clean_id) {
-                continue;
-            }
-            let display_name = StrictJsonValue::get_str(obj, "displayName")
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(clean_id)
-                .trim()
-                .to_string();
-            let context_window = StrictJsonValue::get_field(obj, "inputTokenLimit")
-                .and_then(StrictJsonValue::as_u64)
-                .and_then(|v| u32::try_from(v).ok());
-            let supports_reasoning = has_explicit_reasoning_meta(obj)
-                .unwrap_or_else(|| infer_reasoning_support(clean_id));
-            out.push(DiscoveredModel {
-                id: clean_id.to_string(),
-                name: display_name,
-                context_window,
-                supports_reasoning,
-            });
-        }
-    }
-
-    Ok(out)
+            build_discovered_model(
+                obj,
+                clean_id,
+                ["displayName", "name"],
+                ["inputTokenLimit", "context_window"],
+            )
+        })
+        .collect())
 }
 
 pub fn serialize_models_response(

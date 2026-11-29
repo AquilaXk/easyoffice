@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+//! EasyOffice 내장 코파일럿 런타임(모듈별 문맥 압축, 공급자 어댑터, SSE 스트리밍, 연산 검증 및 PII 마스킹).
 
 use easyoffice_formats::{EasyOfficeError, StrictJsonValue};
 

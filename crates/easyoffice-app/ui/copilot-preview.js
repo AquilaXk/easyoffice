@@ -1,8 +1,5 @@
-// 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd., 커밋 3dfa757d, see THIRD_PARTY_NOTICES.md)
-// `web/src/features/copilot/turn-changes.tsx:84-141`(`ChangeDetails`의 변경 목록: 항목마다 위치 이름표와 종류 표지(추가·삭제·변경), 필드별 이전·이후 두 칸, "더 보기" 상한)와
-// `:309-318`(위치로 가기 단추)를 바닐라 DOM으로 옮겼다. 이전·이후 칸 글에는 단어 diff(`copilot-diff.js`)로 삭제·삽입 표시를 얹고,
-// 표시 색은 문서의 변경 추적 표시(`ins.eo-rev-ins`, `del.eo-rev-del`)의 토큰을 그대로 쓴다(`copilot.css`).
-// 원본은 저장된 파일 버전 둘을 비교한 결과를 그리지만 여기서는 모델 연산에서 바뀔 곳을 읽는다. 그 읽기, 문서 위 삭제·삽입 덧씌움, 적용 전 문서 상태 지문은 직접 썼다.
+// EasyOffice 코파일럿 변경 미리 보기 패널(연산 대상 위치·종류 표지·이전/이후 토큰 diff)·문서 덧씌움·적용 전 지문 검사기 (PD-268).
+// diff 본문에는 `copilot-diff.js`의 LCS 결과를 얹고, 편집 DOM을 오염시키지 않기 위해 `.doc-scroll-container` 위 오버레이에 그린다.
 //
 // 덧씌움은 편집 DOM 밖(`.doc-scroll-container`)에 그린다. 편집 DOM에 표시를 넣으면 저장·인쇄·찾기·되돌리기 기록이 그 표시를 문서 글로 읽는다.
 
@@ -231,54 +228,52 @@
       });
     }
 
-    // 옮김[turn-changes] 시작
-    const KIND_LABELS = { replace: "변경", insert: "추가", format: "서식", mask: "가림" };
+    const KIND_LABELS = Object.freeze({ replace: "변경", insert: "추가", format: "서식", mask: "가림" });
 
-    function side(name, caption, segments, keep) {
-      const box = document.createElement("div");
-      box.className = "eo-copilot-change-side";
-      box.dataset.side = name;
-      const title = document.createElement("div");
-      title.className = "eo-copilot-change-caption";
-      title.textContent = caption;
-      const text = document.createElement("div");
-      text.className = "eo-copilot-diff";
-      for (const node of segmentNodes(segments.filter((s) => s.kind === "equal" || s.kind === keep))) text.appendChild(node);
-      box.appendChild(title);
-      box.appendChild(text);
-      return box;
-    }
-
-    /** 패널의 변경 목록 한 항목: 위치 단추와 종류 표지, 이전·이후 칸(삭제·삽입 표시가 얹힌다). */
-    function renderEntry(entry, onLocate) {
-      const row = document.createElement("section");
-      row.className = "eo-copilot-change";
-      const head = document.createElement("div");
-      head.className = "eo-copilot-change-head";
-      const where = document.createElement("button");
-      where.type = "button";
-      where.className = "eo-copilot-change-label";
-      where.textContent = entry.label;
-      where.addEventListener("click", () => onLocate?.(entry.location));
-      const kind = document.createElement("span");
-      kind.className = "eo-copilot-change-kind";
-      kind.textContent = KIND_LABELS[entry.kind] || "";
-      head.appendChild(where);
-      head.appendChild(kind);
-      row.appendChild(head);
-      if (entry.segments.length > 0) {
-        if (entry.kind === "replace") row.appendChild(side("before", "이전", entry.segments, "delete"));
-        row.appendChild(side("after", "이후", entry.segments, "insert"));
+    function appendDiffPane(card, sideKey, title, segments, diffKind) {
+      const pane = document.createElement("div");
+      pane.className = "eo-copilot-change-side";
+      pane.dataset.side = sideKey;
+      const cap = document.createElement("div");
+      cap.className = "eo-copilot-change-caption";
+      cap.textContent = title;
+      const body = document.createElement("div");
+      body.className = "eo-copilot-diff";
+      for (const node of segmentNodes(segments.filter((seg) => seg.kind === "equal" || seg.kind === diffKind))) {
+        body.appendChild(node);
       }
-      return row;
+      pane.appendChild(cap);
+      pane.appendChild(body);
+      card.appendChild(pane);
     }
 
-    // 옮김[turn-changes] 끝
+    function buildChangeCard(entry, onLocate) {
+      const card = document.createElement("section");
+      card.className = "eo-copilot-change";
+      const bar = document.createElement("div");
+      bar.className = "eo-copilot-change-head";
+      const locBtn = document.createElement("button");
+      locBtn.type = "button";
+      locBtn.className = "eo-copilot-change-label";
+      locBtn.textContent = entry.label;
+      locBtn.addEventListener("click", () => onLocate?.(entry.location));
+      const badge = document.createElement("span");
+      badge.className = "eo-copilot-change-kind";
+      badge.textContent = KIND_LABELS[entry.kind] || "";
+      bar.appendChild(locBtn);
+      bar.appendChild(badge);
+      card.appendChild(bar);
+      if (entry.segments.length > 0) {
+        if (entry.kind === "replace") appendDiffPane(card, "before", "이전", entry.segments, "delete");
+        appendDiffPane(card, "after", "이후", entry.segments, "insert");
+      }
+      return card;
+    }
 
     function renderList(changes, onLocate) {
       const list = document.createElement("div");
       list.className = "eo-copilot-changes";
-      for (const entry of changes.entries) list.appendChild(renderEntry(entry, onLocate));
+      for (const entry of changes.entries) list.appendChild(buildChangeCard(entry, onLocate));
       if (changes.omitted > 0) {
         const more = document.createElement("div");
         more.className = "eo-copilot-change-more";

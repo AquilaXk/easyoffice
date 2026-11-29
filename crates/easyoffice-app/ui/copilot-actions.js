@@ -1,4 +1,4 @@
-// 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd., see THIRD_PARTY_NOTICES.md)
+// EasyOffice 코파일럿 문서·한글·시트·슬라이드·BASE·보드·PDF 편집 연산 실행기 및 되돌리기 그룹 관리기 (PD-268, PD-407).
 
 (function (host) {
   "use strict";

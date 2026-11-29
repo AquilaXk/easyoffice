@@ -1,4 +1,4 @@
-// 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+// EasyOffice 코파일럿 우측 패널 컨트롤러(폭 리사이저·대화 스레드·모드 선택기·실행 루프·연출기 오케스트레이션) (PD-253, PD-388).
 
 (function (host) {
   "use strict";
@@ -805,57 +805,37 @@
     }
 
     function bindResizer() {
-      const resizer = byId("copilot-resizer");
-      const shell = byId("eo-copilot-shell");
+      const resizer = byId("copilot-resizer"), shell = byId("eo-copilot-shell");
       if (!resizer || !shell) return;
-
-      const finishDrag = (cancel) => {
+      const KEY_STEP_WIDTH = { ArrowLeft: (s) => panelWidth + s, ArrowRight: (s) => panelWidth - s, Home: () => MIN_WIDTH, End: () => MAX_WIDTH, Enter: () => DEFAULT_WIDTH };
+      const endDrag = (revert) => {
         if (!dragState) return;
         const prev = dragState;
         dragState = null;
         delete shell.dataset.resizing;
-        if (cancel) applyWidthStyle(prev.startWidth);
-        if (resizer.hasPointerCapture?.(prev.pointerId)) {
-          resizer.releasePointerCapture?.(prev.pointerId);
-        }
+        if (revert) applyWidthStyle(prev.startWidth);
+        if (resizer.hasPointerCapture?.(prev.pointerId)) resizer.releasePointerCapture?.(prev.pointerId);
       };
-
       resizer.addEventListener("pointerdown", (ev) => {
         if (ev.isPrimary === false || (ev.button ?? 0) !== 0) return;
         ev.preventDefault();
         resizer.focus?.();
-        const pointerId = ev.pointerId ?? 1;
-        resizer.setPointerCapture?.(pointerId);
-        dragState = { pointerId, startX: ev.clientX ?? 0, startWidth: panelWidth };
+        const pid = ev.pointerId ?? 1;
+        resizer.setPointerCapture?.(pid);
+        dragState = { pointerId: pid, startX: ev.clientX ?? 0, startWidth: panelWidth };
         shell.dataset.resizing = "true";
       });
       resizer.addEventListener("pointermove", (ev) => {
-        if (!dragState || (ev.pointerId ?? 1) !== dragState.pointerId) return;
-        const delta = dragState.startX - (ev.clientX ?? 0);
-        applyWidthStyle(dragState.startWidth + delta);
+        if (dragState && (ev.pointerId ?? 1) === dragState.pointerId) applyWidthStyle(dragState.startWidth + (dragState.startX - (ev.clientX ?? 0)));
       });
-      resizer.addEventListener("pointerup", () => finishDrag(false));
-      resizer.addEventListener("pointercancel", () => finishDrag(true));
-      resizer.addEventListener("lostpointercapture", () => finishDrag(false));
+      resizer.addEventListener("pointerup", () => endDrag(false));
+      resizer.addEventListener("pointercancel", () => endDrag(true));
+      resizer.addEventListener("lostpointercapture", () => endDrag(false));
       resizer.addEventListener("dblclick", () => applyWidthStyle(DEFAULT_WIDTH));
       resizer.addEventListener("keydown", (ev) => {
-        if (ev.key === "Escape" && dragState) {
-          ev.preventDefault();
-          finishDrag(true);
-          return;
-        }
-        const step = ev.shiftKey ? 40 : 20;
-        const map = {
-          ArrowLeft: panelWidth + step,
-          ArrowRight: panelWidth - step,
-          Home: MIN_WIDTH,
-          End: MAX_WIDTH,
-          Enter: DEFAULT_WIDTH,
-        };
-        if (Object.hasOwn(map, ev.key)) {
-          ev.preventDefault();
-          applyWidthStyle(map[ev.key]);
-        }
+        if (ev.key === "Escape" && dragState) { ev.preventDefault(); endDrag(true); return; }
+        const compute = KEY_STEP_WIDTH[ev.key];
+        if (compute) { ev.preventDefault(); applyWidthStyle(compute(ev.shiftKey ? 40 : 20)); }
       });
     }
 

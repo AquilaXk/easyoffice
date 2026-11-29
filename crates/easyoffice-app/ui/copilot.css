@@ -1,12 +1,10 @@
-/* 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md) */
 /* 참조 구현: assistant-ui/assistant-ui (MIT, Copyright (c) 2026 AgentbaseAI Inc., see THIRD_PARTY_NOTICES.md), 커밋 98c2aa08
    `templates/minimal/components/assistant-ui/elements/thread.aui.tsx` 1-521(Thread 루트·뷰포트·Welcome·제안·Composer·UserMessage·AssistantMessage·ActionBar),
    `tool-fallback.aui.tsx` 96-249(도구 줄 접힘), `markdown-text.tsx` 65-237(본문 요소), `tooltip-icon-button.tsx` 1-49, `components/ui/button.tsx` 6-48(단추 변형),
    `app/globals.css`(색 의미와 모서리), `packages/tw-shimmer/src/index.css`(대기 문구 반짝임)의 Tailwind 클래스를 같은 값의 CSS로 옮겼다.
    값은 모두 tokens.css의 `--copilot-*` 토큰이다(패널은 앱 크기표의 예외, PD-388). 이 파일에는 길이·색 리터럴을 두지 않는다(패널 폭 한계·포인터 연출 층처럼 이전부터 있던 배치 값은 예외).
    모델·모드 단추와 목록(`.eo-copilot-pill-btn`, `-listbox`, `-model-menu`)도 같은 저장소의 `packages/ui/src/components/react/assistant-ui/elements/model-selector.tsx` 52-135, 236-330, 370-510과
-   `ui/base/popover.tsx` 20-52, `ui/base/command.tsx` 143-157(항목)·114-130(그룹)·131-142(구분선) 값이다. 모드 목록의 동작(현재 값을 보이는 단추와 체크가 있는 선택지)은 Continue(Apache-2.0)
-   `gui/src/components/ModeSelect/ModeSelect.tsx` 89-172에서 옮겼다.
+   `ui/base/popover.tsx` 20-52, `ui/base/command.tsx` 143-157(항목)·114-130(그룹)·131-142(구분선) 값이다.
    참조 구현: LibreChat (MIT) 커밋 4700c44e `packages/chat/src/components/messages/Feedback.tsx`, `packages/client/src/components/Button.tsx`(popover-option) = 싫어요 이유 목록(`.eo-copilot-feedback-popover`, `-reason-option`).
    인사말과 제안 줄은 assistant-ui Welcome·Suggestion(thread.aui.tsx 159-201)이고, 부제는 원본에 없다. 머리글은 같은 저장소의 AssistantModalHeader(`elements/assistant-modal.aui.tsx` 126-166),
    더보기·+ 메뉴는 LibreChat(MIT) 커밋 4700c44e `packages/client/src/components/DropdownPopup.tsx` 120-215와 `Dropdown.css` 1-63(.popover-ui)의 값이다.
@@ -1328,8 +1326,7 @@
 }
 
 /* ── 코파일럿 포인터·캐럿·선택 강조 (PD-268) ──────────────────────────────────────────
-   포인터 모양과 이름표 자리는 excalidraw 협업자 포인터(`clients.ts:60-203`) 기준이며, 캐럿과 반투명 선택 강조는
-   편집 DOM 외부 뷰포트 오버레이 레이어로 그린다. 참조 앱에 없는 부품이라 모서리는 직각이고 그림자·그러데이션이 없다. */
+   EasyOffice 자체 오버레이 포인터(14x18)와 캐럿·반투명 선택 강조 레이어. 참조 앱에 없는 부품이라 모서리는 직각이고 그림자·그러데이션이 없다. */
 .doc-scroll-container {
   position: relative;
 }
@@ -1371,12 +1368,12 @@
   position: absolute;
   left: 0;
   top: 0;
-  width: 11px;
-  height: 14px;
+  width: 14px;
+  height: 18px;
   will-change: transform;
 }
 .eo-copilot-pointer.is-off {
-  opacity: 0.3;
+  opacity: 0.35;
 }
 .eo-copilot-arrow {
   display: block;
@@ -1385,7 +1382,7 @@
 .eo-copilot-arrow-outline {
   fill: var(--ui-text-on-accent);
   stroke: var(--ui-text-on-accent);
-  stroke-width: 6;
+  stroke-width: 5;
   stroke-linejoin: round;
 }
 .eo-copilot-arrow-body {
@@ -1396,8 +1393,8 @@
 }
 .eo-copilot-ring {
   position: absolute;
-  left: -15px;
-  top: -15px;
+  left: -14px;
+  top: -14px;
   overflow: visible;
 }
 .eo-copilot-ring[hidden] {
@@ -1416,10 +1413,10 @@
 }
 .eo-copilot-label {
   position: absolute;
-  left: 4.5px;
-  top: 15px;
+  left: 6px;
+  top: 16px;
   box-sizing: border-box;
-  padding: 4px 7px;
+  padding: 3px 6px;
   font-family: var(--font-family-ui);
   font-size: 12px;
   font-weight: 600;

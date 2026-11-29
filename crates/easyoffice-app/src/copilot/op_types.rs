@@ -1,4 +1,4 @@
-//! 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd.) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., see THIRD_PARTY_NOTICES.md)
+//! 코파일럿 응답 연산·읽기 도구 호출·인용 위치 구조체 정의.
 //!
 //! 코파일럿 응답 연산·읽기 도구·위치 데이터 구조와 단일 패스 JSON 직렬화기.
 

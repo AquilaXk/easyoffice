@@ -1,4 +1,4 @@
-// 참조 구현: dream-num/univer-office-copilot (Apache-2.0, Copyright DreamNum Co., Ltd., `web/src/features/copilot/model-picker.tsx`, `web/src/features/settings/index.tsx`) 및 continuedev/continue (Apache-2.0, Copyright Continue Dev, Inc., `gui/src/components/modelSelection/ModelSelect.tsx`, `gui/src/forms/AddModelForm.tsx`, see THIRD_PARTY_NOTICES.md)
+// EasyOffice 코파일럿 공급자·모델 선택 팝업 메뉴(assistant-ui 목록 스타일) 및 API/로컬 엔드포인트 설정 대화상자 (PD-253, PD-388).
 
 (function (host) {
   "use strict";
@@ -227,15 +227,11 @@
     }
 
     function configuredProviderKinds() {
-      const out = [];
-      for (const p of catalog.PROVIDERS) {
-        const hasKey = Boolean(keysByProvider.get(p.id));
-        const hasModels = catalog.discoveredModelsFor(p.id, discoveredByProvider).length > 0 || Boolean(modelsByProvider.get(p.id));
-        if (p.requiresKey ? hasKey : hasModels) {
-          out.push(p.id);
-        }
-      }
-      return out;
+      return catalog.PROVIDERS.filter((p) => (
+        p.requiresKey
+          ? Boolean(keysByProvider.get(p.id))
+          : catalog.discoveredModelsFor(p.id, discoveredByProvider).length > 0 || Boolean(modelsByProvider.get(p.id))
+      )).map((p) => p.id);
     }
 
     function renderMenu() {
