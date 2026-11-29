@@ -19,6 +19,7 @@ mod id_set;
 mod interval;
 pub(crate) use interval::IntervalIndex;
 mod names;
+mod range_index;
 mod rule_session;
 mod spill_api;
 mod structure;

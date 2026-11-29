@@ -91,7 +91,7 @@ impl DynamicReads {
 
     /// Adds to `dirty` the formulas that read one of the cells `seeds` through `OFFSET` or `INDIRECT`.
     pub(super) fn mark_readers(
-        &self,
+        &mut self,
         seeds: &[(u16, PackedCellCoordinate)],
         dirty: &mut IdSet,
         is_live: &impl Fn(u32) -> bool,
