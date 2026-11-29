@@ -11086,30 +11086,13 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### FormulaJS (MIT)
-
-Source: https://github.com/formulajs/formulajs (`@formulajs/formulajs`).
-`crates/easyoffice-sheet/src/functions_complex.rs`, `crates/easyoffice-sheet/src/functions_date_fin.rs`, `crates/easyoffice-sheet/src/functions_eng.rs`, and `crates/easyoffice-sheet/src/functions_fin.rs` implement spreadsheet mathematical, engineering, statistical, date, financial, and complex-number semantics in safe Rust following the FormulaJS reference specifications.
-
-```
-The MIT License (MIT)
-
-Copyright (c) Sutoiku, Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### PDF standard font metrics (Helvetica widths)
 
 `crates/easyoffice-formats/src/pdf_text_wrap.rs` holds the glyph advance widths of the PDF base-14 Helvetica font for ASCII codes 32 to 126 (thousandths of the font size), as published in the Core 14 AFM font metrics files (Copyright (c) 1985, 1987, 1989, 1990, 1997 Adobe Systems Incorporated). The metrics notice allows use, copying and distribution for any purpose without charge as long as the copyright notices are kept; only the numbers are used, no font program or AFM file is included.
 
-### SheetJS SSF and IronCalc number formatter (Apache-2.0; MIT OR Apache-2.0)
+### IronCalc number formatter (MIT OR Apache-2.0)
 
-Sources: https://github.com/SheetJS/sheetjs (`packages/ssf/ssf.js`, Apache License 2.0, Copyright (C) 2012-present SheetJS LLC) and https://github.com/ironcalc/IronCalc (`base/src/formatter`, used under the MIT license). `crates/easyoffice-sheet/src/text_format*` re-implements, in safe Rust, the SSF section choice with `[>100]`-style conditions and its continued-fraction search for `# ?/?` codes, and follows IronCalc's split of a format code into sections and tokens. No locale data is taken from either project; the Korean month, weekday and AM/PM names and the `DBNum` glyph tables are written directly. `crates/easyoffice-formats/src/sheet_numfmt.rs` takes the list of built-in format ids and their codes (ECMA-376 18.8.30, the SSF `table`) for reading and writing XLSX `numFmtId`. The full Apache License 2.0 text is reproduced in the generated section above. Number format in every output (PD-235): `crates/easyoffice-sheet/src/text_format/num.rs` `best_fraction` ports SSF `frac` (`ssf.js` lines 129-146, the convergent loop with the `0.00000005` stop and the fallback to the previous convergent when the denominator passes the bound; the earlier extension with the closest semiconvergent is removed because the program's own output does not use it), and the scientific exponent rule (a multiple of the integer placeholder count, `ssf.js` `write_num_exp` lines 351-376) is written over the 15-digit decimal text of the value instead of a floating-point division. Test vectors: `crates/easyoffice-sheet/tests/data/ssf/` holds SSF `test/comma.tsv` and `exp.tsv` unchanged, every 997th row of `dates.tsv` and every 4093rd row of `times.tsv`, and `fraction.json`, `implied.json`, `oddities.json` and `is_date.json` flattened to tab separated rows (Apache License 2.0, Copyright (C) 2012-present SheetJS LLC, https://github.com/SheetJS/ssf commit 0df2ab980280401609eb6ea6b67c70d792ad73ca, the project of the same name that kept the vectors), and `en_examples.tsv` holds the English-locale cases of IronCalc `base/src/formatter/test/test_en_examples.rs`, `test_general.rs`, `test_scientific.rs` and `test_time.rs` flattened the same way (MIT OR Apache-2.0, Copyright (c) IronCalc contributors, commit 53c00566515e3d67bf9b7bd2205db16771ea66e8). BIFF8 `FORMAT`/`XF` record layout and synthetic number-format test fixtures follow MS-XLS §2.4.126 / §2.4.353 directly.
+Source: https://github.com/ironcalc/IronCalc (`base/src/formatter`, commit `53c00566515e3d67bf9b7bd2205db16771ea66e8`, MIT OR Apache-2.0, Copyright (c) IronCalc contributors; used under MIT). `crates/easyoffice-sheet/src/text_format.rs` follows IronCalc's split of a format code into sections and tokens. Conditional section selection, scientific exponent alignment, continued-fraction rational approximation (`best_fraction`), ECMA-376 Part 1 §18.8.30 built-in format id tables (`crates/easyoffice-formats/src/sheet_numfmt.rs`), Korean month/weekday/AM-PM names, and `DBNum` glyph tables are implemented directly from ECMA-376 Part 1 §18.8.30–31. Test vectors: `crates/easyoffice-sheet/tests/data/ssf/en_examples.tsv` retains the English-locale test rows of IronCalc `base/src/formatter/test/test_en_examples.rs`, `test_general.rs`, `test_scientific.rs`, and `test_time.rs` alongside ECMA-376 §18.8.30–31 test vectors written directly in `crates/easyoffice-sheet/tests/numfmt_vectors.rs`. BIFF8 `FORMAT`/`XF` record layout and synthetic number-format test fixtures follow MS-XLS §2.4.126 / §2.4.353 directly.
 
 ### Univer sheets conditional formatting (Apache-2.0)
 
@@ -11322,16 +11305,16 @@ SOFTWARE.
 
 `crates/easyoffice-sheet/src/functions_filterxml.rs` uses `roxmltree` 0.21 (`MIT OR Apache-2.0`, already resolved in the workspace lock file and documented above) unmodified with `allow_dtd: false` and `nodes_limit: 16_384` after running `XmlSanitizer::validate_safe_xml`. The XPath 1.0 lexer/parser (`crates/easyoffice-sheet/src/xpath_ast.rs`) and bounded XPath 1.0 evaluator (`crates/easyoffice-sheet/src/functions_filterxml.rs`, `functions_filterxml_core.rs`) are original cleanroom code implementing the W3C XPath 1.0 specification.
 
-### IronCalc financial day-count and bond functions and ExcelFinancialFunctions (MIT OR Apache-2.0; MIT)
+### IronCalc financial day-count and bond functions (MIT OR Apache-2.0)
 
-Sources: https://github.com/ironcalc/IronCalc (commit `f93662006b8fb1c401dc870bbda26c5d60ac6037`, MIT OR Apache-2.0, used under MIT, Copyright 2023 EqualTo GmbH, Copyright 2023-present IronCalc contributors, Copyright 2026-present IronCalc GmbH) and https://github.com/fsprojects/ExcelFinancialFunctions (`bonds.fs`, `oddbonds.fs`, `daycountbasis.fs`, MIT License, Copyright (c) 2013 Luca Bolognese).
+Source: https://github.com/ironcalc/IronCalc (commit `f93662006b8fb1c401dc870bbda26c5d60ac6037`, MIT OR Apache-2.0, used under MIT, Copyright 2023 EqualTo GmbH, Copyright 2023-present IronCalc contributors, Copyright 2026-present IronCalc GmbH).
 
-Nothing is vendored or linked at runtime; for `PD-323`, `crates/easyoffice-sheet/src/functions_coupon.rs`, `functions_bond.rs`, and `functions_odd.rs` port the following algorithms into this engine's `i64` serial date representation with `MAX_COUPON_PERIODS` step budgets:
+Nothing is vendored or linked at runtime; for `PD-323`, `crates/easyoffice-sheet/src/functions_coupon.rs`, `functions_bond.rs`, and `functions_odd.rs` incorporate the following IronCalc coupon-schedule structures into this engine's `i64` serial date representation with `MAX_COUPON_PERIODS` step budgets (while day-count rules, `YIELD`/`ODDFYIELD` safeguarded Newton/Brent root-finding, `ACCRINT`, and odd-period stub equations follow SIA/ISDA and OASIS OpenFormula 1.3 §6.12 directly):
 
-- `base/src/functions/financial/calendar.rs` lines 182-221 (`is_last_day_of_month`, `unchecked_add_months`, `add_months`) into `is_last_day_of_month_1900`, `unchecked_add_months_1900`, and `checked_add_months_1900` in `functions_coupon.rs`.
-- `base/src/functions/financial/financial_bonds.rs` lines 34-58, 111-130, 205-250, 433-457, and 1463-1480 (`find_pcd_ncd`, `coupdays_actual`, `days_30_360_us_both`, `fn_coupdaysnc` US 30/360 difference rule) into `coupon_schedule`, `coupdays_actual`, `days_30_360_us_psa`, and `eval_coupon_func` in `functions_coupon.rs`.
-- `base/src/functions/financial/accrint.rs` lines 20-268 and `financial_bonds.rs` lines 749-772 (`compute_accrint` and fixed-range `[-0.9999, 100.0]` yield bisection fallback) into `compute_accrint` and `bisect_wide` in `functions_bond.rs`.
-- `base/src/functions/financial/financial_bonds.rs` lines 476-616 (`coup_number` and `compute_oddfprice` long odd first period) into `coup_number_whole` and `OddFirst::new` in `functions_odd.rs`.
+- `base/src/functions/financial/calendar.rs` lines 182-221 (`is_last_day_of_month`, `unchecked_add_months`, `add_months`) adapted into `is_sheet_month_end`, `shift_months_eom`, and `shift_months_eom_checked` in `functions_coupon.rs`.
+- `base/src/functions/financial/financial_bonds.rs` lines 34-58, 111-130, 205-250, 433-457, and 1463-1480 (`find_pcd_ncd`, `coupdays_actual`, `days_30_360_us_both`, `fn_coupdaysnc` US 30/360 difference rule) adapted into `coupon_schedule`, `actual_coupon_period_days`, `days_30_360_nasd`, and `eval_coupon_func` in `functions_coupon.rs`.
+- `base/src/functions/financial/accrint.rs` lines 20-268 into `compute_accrued_interest` in `functions_bond.rs`.
+- `base/src/functions/financial/financial_bonds.rs` lines 476-616 (`coup_number` and `compute_oddfprice` long odd first period) into `whole_coupon_periods` and `OddFirstSchedule::from_params` in `functions_odd.rs`.
 - Reference test suites `base/src/test/test_fn_accrint.rs`, `test_fn_bond_functions.rs`, `test_fn_coupon_dates.rs`, and `test_fn_oddfprice.rs` into `crates/easyoffice-sheet/tests/sheet_ironcalc_cases/` and `crates/easyoffice-sheet/tests/sheet_fin_daycount.rs`.
 
 ```
@@ -11350,30 +11333,6 @@ furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2013 Luca Bolognese
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
