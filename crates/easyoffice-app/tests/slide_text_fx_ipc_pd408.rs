@@ -143,6 +143,19 @@ fn hostile_values_refuse_the_save() {
         &save_req("", &one, &ok_anim("")),
         "a motion path effect without a path",
     );
+    // The bound is 256 commands (the closing `E` is not one): 256 save and 257 do not.
+    let fits = format!("M 0 0 {}E", "L 0.1 0.1 ".repeat(255));
+    let anims_ok = ok_anim(&format!(r#","path":"{fits}""#));
+    assert!(EasyOfficeIpcRouter::dispatch(
+        "convert_document_format",
+        &save_req("", &one, &anims_ok)
+    )
+    .is_ok());
+    let one_more = format!("M 0 0 {}E", "L 0.1 0.1 ".repeat(256));
+    refused(
+        &save_req("", &one, &ok_anim(&format!(r#","path":"{one_more}""#))),
+        "257 commands",
+    );
     let many = format!("M 0 0 {}E", "L 0.1 0.1 ".repeat(300));
     refused(
         &save_req("", &one, &ok_anim(&format!(r#","path":"{many}""#))),

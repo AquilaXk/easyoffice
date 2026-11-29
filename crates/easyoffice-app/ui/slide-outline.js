@@ -24,6 +24,20 @@
     // The slides as they were when the rows were drawn, so a row finds its slide by the number it carries.
     let origin = [];
     let sessionOpen = false;
+    // True when the deck has more rows than `MAX_ROWS` or a line longer than `MAX_ROW_CHARS`: reading the rows back would cut the rest
+    // away, so such a deck is not edited here (nothing is cut, nothing is written).
+    let readOnly = false;
+
+    const tooBig = () => {
+      let rows = 0;
+      for (const slide of deck) {
+        rows += 1;
+        if ([...String(slide.title ?? "").split("\n"), ...String(slide.lower ?? "").split("\n")].some((t) => t.length > MAX_ROW_CHARS)) return true;
+        if (slide.lower) rows += String(slide.lower).split("\n").length;
+        if (rows > MAX_ROWS) return true;
+      }
+      return false;
+    };
 
     const isActive = () => $("slide-outline") !== null && !$("slide-outline").hidden;
     const rowsOf = () => [...($("slide-outline")?.children ?? [])];
@@ -34,8 +48,11 @@
       row.dataset.level = String(level);
       row.dataset.src = String(src);
       if (level === 0) row.dataset.no = String(index + 1);
-      row.setAttribute("contenteditable", "plaintext-only");
+      // A deck the list cannot take whole is shown to be read (`render` sets `readOnly`); the rows then hold nothing to type into.
+      if (readOnly) row.tabIndex = 0;
+      else row.setAttribute("contenteditable", "plaintext-only");
       row.setAttribute("role", "textbox");
+      row.setAttribute("aria-readonly", String(readOnly));
       row.setAttribute("aria-label", level === 0 ? "슬라이드 " + (index + 1) + " 제목" : "슬라이드 " + (index + 1) + " 내용");
       row.textContent = text;
       return row;
@@ -45,12 +62,17 @@
       const list = $("slide-outline");
       if (!list) return;
       origin = [...deck];
+      const wasReadOnly = readOnly;
+      readOnly = tooBig();
+      list.dataset.readonly = readOnly ? "1" : "0";
+      if (readOnly && !wasReadOnly) say("이 덱은 개요에서 편집하기에 줄이 너무 많거나 깁니다. 개요는 읽기만 할 수 있습니다");
       const rows = [];
-      deck.forEach((slide, i) => {
+      for (const [i, slide] of deck.entries()) {
+        if (rows.length >= MAX_ROWS) break;
         rows.push(makeRow(0, slide.title || "", i, i));
-        if (slide.lower) for (const line of String(slide.lower).split("\n")) rows.push(makeRow(1, line, i, i));
-      });
-      list.replaceChildren(...rows.slice(0, MAX_ROWS));
+        if (slide.lower) for (const line of String(slide.lower).split("\n")) if (rows.length < MAX_ROWS) rows.push(makeRow(1, line, i, i));
+      }
+      list.replaceChildren(...rows);
       if (focusAt >= 0) rows[focusAt]?.focus();
     }
 
@@ -67,7 +89,8 @@
     function readRows() {
       const entries = [];
       for (const row of rowsOf()) {
-        const text = String(row.textContent ?? "").replace(/\r?\n/g, " ").slice(0, MAX_ROW_CHARS);
+        // No cut here: a row cannot hold more than `MAX_ROW_CHARS` (`onBeforeInput`) and a deck with more is read-only.
+        const text = String(row.textContent ?? "").replace(/\r?\n/g, " ");
         const first = row.dataset.level === "0";
         if (first || entries.length === 0) entries.push({ src: first ? row.dataset.src : NEW, row: first ? row : null, title: first ? text : "", lines: first ? [] : [text] });
         else entries.at(-1).lines.push(text);
@@ -104,8 +127,22 @@
 
     // Typing changes the text of rows, never their number or order, so the slides keep their place and their rows keep their number.
     function onInput() {
+      if (readOnly) return;
       beginSession();
       commit(readRows());
+    }
+
+    // A row does not take what would make it longer than `MAX_ROW_CHARS`: the typing or the paste is refused whole.
+    function onBeforeInput(ev) {
+      const row = ev.target?.closest?.(".slide-outline-row");
+      if (!row || !String(ev.inputType ?? "").startsWith("insert")) return;
+      if (readOnly) return ev.preventDefault();
+      const added = ev.data ?? ev.dataTransfer?.getData?.("text/plain") ?? "";
+      const selected = String(host.getSelection?.()?.toString() ?? "").length;
+      if (String(row.textContent ?? "").length - selected + added.length > MAX_ROW_CHARS) {
+        ev.preventDefault();
+        say("한 줄은 " + MAX_ROW_CHARS + "자까지 넣을 수 있습니다");
+      }
     }
 
     // A structural change (a row added, removed or moved to another level): the rows are read, checked and drawn again, with the
@@ -131,6 +168,11 @@
       if (!row || ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
       const rows = rowsOf(), at = rows.indexOf(row), level = row.dataset.level === "0" ? 0 : 1;
       let handled = true;
+      // A read-only list is walked and left, never changed.
+      if (readOnly && !["ArrowUp", "ArrowDown", "Escape"].includes(ev.key)) {
+        if (ev.key === "Enter" || ev.key === "Tab" || ev.key === "Backspace" || ev.key === "Delete") say("이 덱은 개요에서 편집할 수 없습니다");
+        return;
+      }
       if (ev.key === "Enter" && !ev.shiftKey) {
         if (rows.length >= MAX_ROWS) return say("개요의 줄 수 한도를 넘었습니다");
         const added = makeRow(level, "", NEW, 0);
@@ -178,6 +220,7 @@
     function bind() {
       const list = $("slide-outline");
       if (!list) return;
+      list.addEventListener("beforeinput", onBeforeInput);
       list.addEventListener("input", onInput);
       list.addEventListener("keydown", onKey);
       list.addEventListener("focusout", (ev) => { if (!list.contains(ev.relatedTarget)) sessionOpen = false; });

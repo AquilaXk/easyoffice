@@ -321,10 +321,11 @@ impl UniversalFormatConverter {
         format: DocumentFormat,
     ) -> Result<(Vec<u8>, Vec<String>), EasyOfficeError> {
         let bytes = Self::encode_rich_slides(deck, format)?;
-        let warnings = if format == DocumentFormat::Ppt {
-            crate::ppt_save_loss(deck).warnings()
-        } else {
-            Vec::new()
+        let warnings = match format {
+            DocumentFormat::Ppt => crate::ppt_save_loss(deck).warnings(),
+            // What ODP has no place for (PD-408): motion paths, triggers, WordArt, equations.
+            DocumentFormat::Odp => crate::odp_unsaved_extras_warnings(deck),
+            _ => Vec::new(),
         };
         Ok((bytes, warnings))
     }

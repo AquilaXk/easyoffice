@@ -168,6 +168,32 @@ export const slideParitySteps = [
     assert.match(await page.textContent("#status-command-feedback"), /개체가 있는 슬라이드/);
   }],
 
+  ["a line past 4,096 characters makes the outline read-only and nothing is cut away", async (page) => {
+    await page.evaluate(() => { document.getElementById("slide-lower-zone").textContent = "x".repeat(5000); });
+    await act(page, "view-outline");
+    await page.waitForSelector("#slide-outline:not([hidden]) .slide-outline-row");
+    assert.equal(await page.getAttribute("#slide-outline", "data-readonly"), "1");
+    assert.equal(await page.locator("#slide-outline [contenteditable]").count(), 0, "no row can be typed into");
+    await page.locator("#slide-outline .slide-outline-row").first().focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#slide-outline .slide-outline-row").count(), 2, "Enter adds no row");
+    assert.match(await page.textContent("#status-command-feedback"), /개요에서 편집할 수 없습니다|읽기만/);
+    await act(page, "view-normal");
+    assert.equal(await page.evaluate(() => window.__EASYOFFICE_SLIDE_CANVAS__.currentSlide().lower.length), 5000);
+  }],
+
+  ["a row of the outline takes 4,096 characters and refuses the one past them", async (page) => {
+    await page.evaluate(() => { document.getElementById("slide-lower-zone").textContent = "x".repeat(4095); });
+    await act(page, "view-outline");
+    await page.waitForSelector("#slide-outline:not([hidden]) .slide-outline-row");
+    assert.equal(await page.getAttribute("#slide-outline", "data-readonly"), "0");
+    await page.locator("#slide-outline .slide-outline-row").nth(1).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("ab");
+    assert.equal(await page.evaluate(() => document.querySelectorAll("#slide-outline .slide-outline-row")[1].textContent.length), 4096);
+    assert.equal(await page.evaluate(() => window.__EASYOFFICE_SLIDE_CANVAS__.currentSlide().lower.length), 4096, "the deck holds what the row holds");
+  }],
+
   ["a rehearsal keeps the time of each slide shown and 예 sets the waits of the slides", async (page) => {
     await page.evaluate(() => document.getElementById("btn-slide-duplicate")?.click());
     await act(page, "rehearse");

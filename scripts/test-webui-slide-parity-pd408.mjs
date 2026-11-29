@@ -108,6 +108,13 @@ test("a motion path is kept in the canonical text the engine keeps, and a hostil
   assert.equal(ext.canonicalPath("M 0 0 C 0.1 0.1 0.2 0.2 0.3 0.3 Z"), "M 0 0 C 0.1 0.1 0.2 0.2 0.3 0.3 Z E");
   for (const bad of ["", "L 0 0 E", "M 0 E", "M 0 0 X 1 1 E", "M 0 0 L NaN 0 E", "M 0 0 L 99 0 E", "M 0 0 E M 1 1", "m 0 0 E", "M 0 0 L 1e5 0 E", "M 0 0 L 0x10 0 E"]) assert.equal(ext.canonicalPath(bad), null, bad);
   assert.equal(ext.canonicalPath(`M 0 0 ${"L 0.1 0.1 ".repeat(300)}E`), null);
+  // The bound is 256 commands, the closing `E` not counted: the same as the engine's, with or without the `E`.
+  for (const end of ["", "E"]) {
+    const ok = ext.canonicalPath(`M 0 0 ${"L 0.1 0.1 ".repeat(255)}${end}`);
+    assert.ok(ok?.endsWith(" E"), "256 commands");
+    assert.equal(ext.canonicalPath(ok), ok, "the canonical text reads back as itself");
+    assert.equal(ext.canonicalPath(`M 0 0 ${"L 0.1 0.1 ".repeat(256)}${end}`), null, "257 commands");
+  }
   assert.equal(ext.canonicalPath("M 0 0 L 0.1 0.1 ".padEnd(9000, " ")), null);
   const anim = (extra) => ({ target: "a", class: "path", effect: "motionPath", ...extra });
   const out = ext.normalize({ anims: [anim({ path: "M 0 0 L 0.5 0 E" }), anim({}), anim({ path: "M 0 0 L 9e9 0 E" }), { target: "a", class: "entrance", effect: "fade", path: "M 0 0 E", trigger: "b" }] }, new Set(["a", "b"]));

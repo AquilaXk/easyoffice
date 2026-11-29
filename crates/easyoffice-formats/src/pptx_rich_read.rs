@@ -22,7 +22,7 @@ use crate::rich_slide::{
     emu_to_pt, normalize_table_rows, push_checked_slide_element, RichSlide, RichSlideDeck,
     SlideBox, SlideElement, MAX_SLIDE_TOTAL_IMAGE_BYTES,
 };
-use crate::rich_slide_ext::{charge_background, ElementFx};
+use crate::rich_slide_ext::{charge_background, ElementFx, MAX_DECK_EQUATIONS};
 use crate::rich_slide_guides::read_view_part;
 use crate::rich_slide_media::{ClipReads, MediaClip};
 use crate::rich_slide_table::{scan_spans, DRAWINGML};
@@ -137,6 +137,8 @@ struct SlideAccum {
     els: Vec<SlideElement>,
     total_el: usize,
     total_img_b: usize,
+    /// Equations read so far in the deck; past `MAX_DECK_EQUATIONS` the next ones are left out like any equation not kept.
+    total_math: usize,
     x: ExtAccum,
 }
 
@@ -441,8 +443,10 @@ fn dispatch_shape_subtree(
     let mut equation = None;
     let mut fx_events = sub;
     let maybe = match kind {
+        "AlternateContent" if acc.total_math >= MAX_DECK_EQUATIONS => None,
         "AlternateContent" => match read_alternate_math(sub, &fid, ctx, groups)? {
             Some(read) => {
+                acc.total_math += 1;
                 let fallback_bytes = read.math.fallback.as_ref().map_or(0, |i| i.bytes().len());
                 if acc.total_img_b.saturating_add(fallback_bytes) > MAX_SLIDE_TOTAL_IMAGE_BYTES {
                     return Err(EasyOfficeError::ResourceBudgetExceeded(
@@ -686,7 +690,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
     let mut theme_cache = PptxThemeCache::new(&entry_map, &mut budget)?;
     let mut media_cache = HashMap::new();
     let mut clips = ClipReads::default();
-    let (mut total_el, mut total_img_b) = (0usize, 0usize);
+    let (mut total_el, mut total_img_b, mut total_math) = (0usize, 0usize, 0usize);
     let mut seen_bg = HashSet::new();
     let mut slides = Vec::with_capacity(ordered_slides.len());
 
@@ -740,6 +744,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         let mut acc = SlideAccum {
             total_el,
             total_img_b,
+            total_math,
             ..SlideAccum::default()
         };
         let mut groups = Vec::new();
@@ -826,6 +831,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         }
         total_el = acc.total_el;
         total_img_b = acc.total_img_b;
+        total_math = acc.total_math;
         let mut s_title = acc.t_parts.join("\n");
         if s_title.is_empty() {
             if let Some(t) = extract_attr(s_xml, "<p:sld", "title") {

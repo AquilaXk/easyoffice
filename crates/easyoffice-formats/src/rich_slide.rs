@@ -655,7 +655,7 @@ impl RichSlideDeck {
         }
         check_text_len(&self.title, "프레젠테이션 제목")?;
         crate::rich_slide_guides::check_guides(&self.settings.guides)?;
-        let mut total_elements = 0usize;
+        let (mut total_elements, mut total_equations) = (0usize, 0usize);
         let (mut total_image_bytes, mut seen_bg) = (0usize, HashSet::new());
         let (mut total_media_bytes, mut seen_media) = (0usize, HashSet::new());
         for slide in &self.slides {
@@ -684,6 +684,13 @@ impl RichSlideDeck {
             }
             let ids: HashSet<&str> = slide.elements.iter().map(SlideElement::id).collect();
             slide.ext.validate(&ids)?;
+            total_equations += slide.ext.fx.iter().filter(|f| f.math.is_some()).count();
+            if total_equations > crate::rich_slide_ext::MAX_DECK_EQUATIONS {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "덱 전체 수식 수가 상한({})을 초과했습니다.",
+                    crate::rich_slide_ext::MAX_DECK_EQUATIONS
+                )));
+            }
             crate::rich_slide_media::check_slide_media(
                 &slide.elements,
                 &slide.ext,

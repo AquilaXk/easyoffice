@@ -17,9 +17,9 @@ use crate::{EasyOfficeError, RichImage};
 
 mod text_fx;
 pub use text_fx::{
-    canonical_motion_path, SlideMath, TextEffects, TextGlow, TextReflection, TextWarp, MAX_GLOW_PT,
-    MAX_PATH_CHARS, MAX_PATH_COMMANDS, MAX_PATH_COORD, MAX_REFLECTION_DIST_PT, MAX_WARP_ADJ,
-    MAX_WARP_ADJUSTS, TEXT_WARP_PRESETS,
+    canonical_motion_path, odp_unsaved_extras_warnings, SlideMath, TextEffects, TextGlow,
+    TextReflection, TextWarp, MAX_DECK_EQUATIONS, MAX_GLOW_PT, MAX_PATH_CHARS, MAX_PATH_COMMANDS,
+    MAX_PATH_COORD, MAX_REFLECTION_DIST_PT, MAX_WARP_ADJ, MAX_WARP_ADJUSTS, TEXT_WARP_PRESETS,
 };
 
 pub const MAX_SLIDE_GROUPS: usize = 64;

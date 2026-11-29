@@ -376,6 +376,162 @@ fn model_refuses_bad_paths_presets_and_triggers() {
 }
 
 #[test]
+fn a_path_of_256_commands_is_saved_and_opened_again() {
+    // `M` and 255 segments: the bound as the model checks it, with the `E` the file writes after them.
+    let path = format!("M 0 0 {}E", "L 0.1 0.1 ".repeat(255));
+    let mut a = anim("t1", AnimClass::Path, AnimEffect::MotionPath);
+    a.path = Some(path.clone());
+    let ext = SlideExt {
+        anims: vec![a],
+        ..SlideExt::default()
+    };
+    let deck = deck_of(vec![text_box("t1", "가")], ext);
+    deck.validate().expect("the canonical 256-command path");
+    let read = round_trip(&deck);
+    assert_eq!(
+        read.slides[0].ext.anims[0].path.as_deref(),
+        Some(path.as_str())
+    );
+    // One command more is refused by the model and left out of a file.
+    let long = format!("M 0 0 {}E", "L 0.1 0.1 ".repeat(256));
+    let mut b = anim("t1", AnimClass::Path, AnimEffect::MotionPath);
+    b.path = Some(long.clone());
+    let ext = SlideExt {
+        anims: vec![b],
+        ..SlideExt::default()
+    };
+    assert!(deck_of(vec![text_box("t1", "가")], ext).validate().is_err());
+    let bytes = OoxmlCodec::pack_pptx_rich(&deck, false).unwrap();
+    let hostile = rewrite_slide(&bytes, |xml| xml.replace(&path, &long));
+    let read = OoxmlCodec::unpack_pptx_rich(&hostile).unwrap();
+    assert!(read.slides[0].ext.anims.is_empty());
+}
+
+#[test]
+fn the_equations_of_a_deck_are_bounded_in_the_model_and_in_a_file() {
+    let math = SlideMath::checked(FRACTION, None).unwrap();
+    let slide = |n: usize| {
+        let elements: Vec<SlideElement> =
+            (0..n).map(|i| text_box(&format!("q{i}"), "ab")).collect();
+        let fx = (0..n)
+            .map(|i| {
+                let mut f = ElementFx::new(&format!("q{i}"));
+                f.math = Some(math.clone());
+                f
+            })
+            .collect();
+        RichSlide {
+            elements,
+            ext: SlideExt {
+                fx,
+                ..SlideExt::default()
+            },
+            ..RichSlide::default()
+        }
+    };
+    let deck = |slides: usize, per: usize| RichSlideDeck {
+        title: "수식".into(),
+        slides: (0..slides).map(|_| slide(per)).collect(),
+        ..RichSlideDeck::default()
+    };
+    let full = deck(10, 200);
+    full.validate().expect("2,000 equations");
+    assert!(deck(11, 200).validate().is_err(), "2,200 equations");
+    // A file with 5 more than the bound: the ones past it are left out, the file opens.
+    let bytes = OoxmlCodec::pack_pptx_rich(&full, false).unwrap();
+    let hostile = rewrite_slide(&bytes, |xml| {
+        let start = xml.find("<mc:AlternateContent").unwrap();
+        let end = xml.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len();
+        let block = xml[start..end].to_string();
+        xml.replace("</p:spTree>", &format!("{}</p:spTree>", block.repeat(5)))
+    });
+    let read = OoxmlCodec::unpack_pptx_rich(&hostile).unwrap();
+    let total: usize = read
+        .slides
+        .iter()
+        .map(|s| s.ext.fx.iter().filter(|f| f.math.is_some()).count())
+        .sum();
+    assert_eq!(total, 2_000);
+}
+
+#[test]
+fn a_later_run_does_not_change_the_wordart_of_the_first() {
+    let effects = TextEffects {
+        outline: Some(SlideOutline {
+            color: "C00000".into(),
+            width_pt: 1.0,
+        }),
+        ..TextEffects::default()
+    };
+    let deck = deck_of(
+        vec![text_box("w1", "가\n나")],
+        fx_of("w1", |f| f.text_fx = Some(effects.clone())),
+    );
+    let bytes = OoxmlCodec::pack_pptx_rich(&deck, false).unwrap();
+    // The second run gets another outline color: the text's effects are the first run's.
+    let hostile = rewrite_slide(&bytes, |xml| {
+        let at = xml.rfind("C00000").unwrap();
+        format!("{}0000FF{}", &xml[..at], &xml[at + 6..])
+    });
+    let read = OoxmlCodec::unpack_pptx_rich(&hostile).unwrap();
+    let got = read.slides[0]
+        .ext
+        .fx_of("w1")
+        .unwrap()
+        .text_fx
+        .as_ref()
+        .unwrap();
+    assert_eq!(got.outline.as_ref().unwrap().color, "C00000");
+}
+
+#[test]
+fn an_odp_save_says_what_it_leaves_out() {
+    let mut path = anim("t1", AnimClass::Path, AnimEffect::MotionPath);
+    path.path = Some("M 0 0 L 0.25 0.1 E".into());
+    let mut triggered = anim("t2", AnimClass::Entrance, AnimEffect::Fade);
+    triggered.trigger = Some("t1".into());
+    let mut ext = fx_of("t1", |f| {
+        f.math = SlideMath::checked(FRACTION, None);
+        f.text_fx = Some(TextEffects {
+            outline: Some(SlideOutline {
+                color: "C00000".into(),
+                width_pt: 1.0,
+            }),
+            ..TextEffects::default()
+        });
+    });
+    ext.anims = vec![path, triggered];
+    let deck = deck_of(vec![text_box("t1", "ab"), text_box("t2", "나")], ext);
+    let (_, warnings) =
+        easyoffice_formats::converter::UniversalFormatConverter::encode_rich_slides_with_warnings(
+            &deck,
+            easyoffice_formats::DocumentFormat::Odp,
+        )
+        .unwrap();
+    for needle in ["이동 경로 1개", "트리거 1개", "워드아트", "수식 1개"] {
+        assert!(
+            warnings.iter().any(|w| w.contains(needle)),
+            "{needle}: {warnings:?}"
+        );
+    }
+    let plain = deck_of(vec![text_box("t1", "가")], SlideExt::default());
+    let (_, none) =
+        easyoffice_formats::converter::UniversalFormatConverter::encode_rich_slides_with_warnings(
+            &plain,
+            easyoffice_formats::DocumentFormat::Odp,
+        )
+        .unwrap();
+    assert!(none.is_empty());
+    let (_, pptx) =
+        easyoffice_formats::converter::UniversalFormatConverter::encode_rich_slides_with_warnings(
+            &deck,
+            easyoffice_formats::DocumentFormat::Pptx,
+        )
+        .unwrap();
+    assert!(pptx.is_empty(), "PPTX keeps all of it");
+}
+
+#[test]
 fn odp_save_leaves_motion_paths_out_without_failing() {
     let mut path = anim("t1", AnimClass::Path, AnimEffect::MotionPath);
     path.path = Some("M 0 0 L 0.25 0.1 E".into());

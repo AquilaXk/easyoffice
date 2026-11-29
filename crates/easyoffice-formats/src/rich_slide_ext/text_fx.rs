@@ -104,12 +104,16 @@ impl TextWarp {
             return None;
         }
         let known = |n: &str| matches!(n, "adj" | "adj1" | "adj2");
-        adj.iter()
-            .all(|(n, v)| known(n) && v.abs() <= MAX_WARP_ADJ)
-            .then(|| Self {
-                preset: preset.to_string(),
-                adj: adj.to_vec(),
-            })
+        // `unsigned_abs`: `i32::MIN` has no `abs`. A guide named twice is refused, not read as the last one.
+        let unique = adj.len() < 2 || adj[0].0 != adj[1].0;
+        (unique
+            && adj
+                .iter()
+                .all(|(n, v)| known(n) && v.unsigned_abs() <= MAX_WARP_ADJ.unsigned_abs()))
+        .then(|| Self {
+            preset: preset.to_string(),
+            adj: adj.to_vec(),
+        })
     }
 }
 
@@ -197,6 +201,36 @@ impl SlideMath {
     }
 }
 
+/// Most equations a deck keeps: the word processor's bound on a document, for the same reason (every one is read and drawn).
+pub const MAX_DECK_EQUATIONS: usize = 2_000;
+
+/// What a save to ODP leaves out of a deck, one warning for each kind: the motion paths and the triggers (the ODP timeline has
+/// neither), the WordArt of the text, and the equations, which are saved as their linear text. Empty when there is none.
+pub fn odp_unsaved_extras_warnings(deck: &crate::RichSlideDeck) -> Vec<String> {
+    let (mut paths, mut triggers, mut art, mut equations) = (0usize, 0usize, 0usize, 0usize);
+    for slide in &deck.slides {
+        paths += slide.ext.anims.iter().filter(|a| a.path.is_some()).count();
+        triggers += slide
+            .ext
+            .anims
+            .iter()
+            .filter(|a| a.trigger.is_some())
+            .count();
+        art += slide.ext.fx.iter().filter(|f| f.text_fx.is_some()).count();
+        equations += slide.ext.fx.iter().filter(|f| f.math.is_some()).count();
+    }
+    [
+        (paths, "애니메이션 이동 경로 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
+        (triggers, "애니메이션 트리거 {}개는 ODP에 저장하지 못해 그 효과를 뺐습니다. PPTX로 저장하면 남습니다."),
+        (art, "워드아트(글자 변환·윤곽선·그림자·반사·네온) {}개는 ODP에 저장하지 못해 일반 글자로 저장했습니다."),
+        (equations, "수식 {}개는 ODP에 수식으로 저장하지 못해 글로만 저장했습니다. PPTX로 저장하면 남습니다."),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, text)| text.replace("{}", &n.to_string()))
+    .collect()
+}
+
 /// Most commands, characters and absolute coordinate of a motion path.
 pub const MAX_PATH_COMMANDS: usize = 256;
 pub const MAX_PATH_CHARS: usize = 8192;
@@ -221,14 +255,19 @@ pub fn canonical_motion_path(raw: &str) -> Option<String> {
             "Z" | "E" => 0,
             _ => return None,
         };
+        // The closing `E` is not a command of the path: the bound counts what is drawn, so the canonical text (the commands and
+        // one `E`) is read back as the same path at the bound.
+        if cmd == "E" {
+            if !moved {
+                return None;
+            }
+            break;
+        }
         commands += 1;
         if commands > MAX_PATH_COMMANDS || (!moved && cmd != "M") {
             return None;
         }
         moved = true;
-        if cmd == "E" {
-            break;
-        }
         out.push_str(cmd);
         for _ in 0..args {
             let v: f64 = tokens.next()?.parse().ok()?;
@@ -279,8 +318,43 @@ mod tests {
         assert_eq!(canonical_motion_path(&long), None);
     }
 
+    /// The bound counts the commands that are drawn: the same 256 are accepted with or without the `E`, 257 with or without it
+    /// are refused, and what is accepted is read back as itself (the canonical text is checked again by the model's validation).
+    #[test]
+    fn path_bound_is_256_commands_with_or_without_the_closing_e() {
+        let body = |n: usize| format!("M 0 0 {}", "L 0.1 0.1 ".repeat(n - 1));
+        for with_e in ["", "E"] {
+            let ok = canonical_motion_path(&format!("{}{with_e}", body(MAX_PATH_COMMANDS)))
+                .expect("256 commands");
+            assert!(ok.ends_with(" E"));
+            assert_eq!(
+                canonical_motion_path(&ok).as_deref(),
+                Some(ok.as_str()),
+                "canonical text reads back as itself"
+            );
+            assert_eq!(
+                canonical_motion_path(&format!("{}{with_e}", body(MAX_PATH_COMMANDS + 1))),
+                None,
+                "257 commands"
+            );
+        }
+    }
+
     #[test]
     fn warp_presets_and_adjusts_are_checked() {
+        assert!(
+            TextWarp::checked("textArchUp", &[("adj".into(), i32::MIN)]).is_none(),
+            "i32::MIN has no absolute value"
+        );
+        assert!(TextWarp::checked("textArchUp", &[("adj".into(), i32::MAX)]).is_none());
+        assert!(TextWarp::checked("textArchUp", &[("adj".into(), -MAX_WARP_ADJ)]).is_some());
+        assert!(
+            TextWarp::checked("textWave1", &[("adj1".into(), 1), ("adj1".into(), 2)]).is_none(),
+            "a guide named twice"
+        );
+        assert!(
+            TextWarp::checked("textWave1", &[("adj1".into(), 1), ("adj2".into(), 2)]).is_some()
+        );
         assert!(TextWarp::checked("textArchUp", &[("adj".into(), 10_800_000)]).is_some());
         assert!(TextWarp::checked("textArchUp", &[("adj".into(), 30_000_000)]).is_none());
         assert!(TextWarp::checked("textEvil", &[]).is_none());

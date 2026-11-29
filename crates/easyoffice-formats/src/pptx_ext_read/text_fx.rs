@@ -29,7 +29,8 @@ pub(crate) fn scan_text_fx(
     let mut fx = TextEffects::default();
     let mut stack: Vec<&str> = Vec::new();
     let mut warp: Option<(String, Vec<(String, i32)>)> = None;
-    let (mut rpr_seen, mut ln_w) = (false, None::<f64>);
+    // The first run's `a:rPr`: the depth it opened at while it is open, and whether it has been read (later runs' are not).
+    let (mut first_rpr, mut first_done, mut ln_w) = (None::<usize>, false, None::<f64>);
     let mut shadow: Option<SlideShadow> = None;
     for (i, ev) in events.iter().enumerate() {
         match ev {
@@ -37,7 +38,7 @@ pub(crate) fn scan_text_fx(
                 let ln = loc(name);
                 let parent = stack.last().copied().unwrap_or("");
                 // Only the first run's properties are the text's: `a:rPr` under `a:r`, once.
-                let in_rpr = rpr_seen && stack.contains(&"rPr");
+                let in_rpr = first_rpr.is_some();
                 match (ln, parent) {
                     ("prstTxWarp", "bodyPr") if warp.is_none() => {
                         warp = attr(attrs, "prst").map(|p| (p.into_owned(), Vec::new()));
@@ -50,8 +51,10 @@ pub(crate) fn scan_text_fx(
                             adj.push((name.into_owned(), v));
                         }
                     }
-                    ("rPr", "r") if !rpr_seen => rpr_seen = true,
-                    ("ln", "rPr") if rpr_seen => {
+                    ("rPr", "r") if !first_done && first_rpr.is_none() => {
+                        first_rpr = Some(stack.len());
+                    }
+                    ("ln", "rPr") if in_rpr => {
                         ln_w =
                             fnum(attrs, "w").map(|w| emu_to_pt(w).clamp(0.0, MAX_SLIDE_STROKE_PT));
                     }
@@ -120,6 +123,9 @@ pub(crate) fn scan_text_fx(
             }
             XmlEvent::End(_) => {
                 stack.pop();
+                if first_rpr == Some(stack.len()) {
+                    (first_rpr, first_done) = (None, true);
+                }
             }
             XmlEvent::Text(_) => {}
         }
