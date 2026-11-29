@@ -194,12 +194,117 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE
 ```
 
-## univer-office-copilot (Apache-2.0)
+## Apache ECharts (Apache-2.0)
 
-The per-turn change list of the copilot panel (`web/src/features/copilot/turn-changes.tsx`, commit `3dfa757d8643b6f3d2072daf5c4357d2c6a3f451`: the item list with a place label and a kind tag, the before and after sides of each item, the "show more" limit and the locate button, lines 84-141 and 309-318) was ported into `crates/easyoffice-app/ui/copilot-preview.js` as plain DOM and `copilot.css` (`PD-268`); the original compares two saved file versions, this one reads the places a model's operations will change.
+Source: https://github.com/apache/echarts (commit 34f4d927eafe; Copyright 2017-2025 The Apache Software Foundation). This product includes software developed at The Apache Software Foundation (https://www.apache.org/). Nothing is vendored or linked. PD-402 follows its layout rules in the SVG chart renderers: `src/chart/pie/pieLayout.ts` lines 35-150 and `src/util/layout.ts` `getCircleLayout` lines 225-251 (sector angles `value * 2π / sum`, inner and outer radius as percentages of half the smaller side) in `crates/easyoffice-app/ui/chart-kind-doughnut.js`; `src/coord/radar/Radar.ts` lines 130-170 (axis angles from the start angle, radius 75%, five splits) in `chart-kind-radar.js`; `src/chart/candlestick/candlestickLayout.ts` lines 60-118 and 256-277 (body between open and close, whisker between low and high, body half a band wide) in `chart-kind-stock.js`; the square-root symbol size of `src/chart/scatter/ScatterSeries.ts` in `chart-kind-bubble.js`. Only the formulas are reimplemented; no source text is copied. The full Apache License 2.0 text (see the Spectrum CSS entry below) applies identically.
+## PptxGenJS (MIT)
 
-Source: https://github.com/dream-num/univer-office-copilot (Copyright DreamNum Co., Ltd.).
-Nothing is vendored or linked at runtime; the right-hand Copilot sidebar interaction patterns (`web/src/app/copilot-panel.tsx` bounded pointer/keyboard width resizing, `web/src/features/copilot/assistant-ui/welcome.tsx` and `thread.tsx` empty-state examples, in-place update status chips, bottom-row composer layout, `web/src/features/copilot/model-picker.tsx` in-composer model & reasoning-effort picker, `web/src/features/settings/index.tsx` model settings dialog, and `server/src/modules/providers/{index,models,endpoint}.ts` SSRF validation and `/models` discovery) were adapted as plain JavaScript, token-driven CSS, and safe Rust in `crates/easyoffice-app/ui/{copilot.css,copilot-catalog.js,copilot-actions.js,copilot-model-ui.js,copilot-ui.js}`, `crates/easyoffice-app/src/copilot/`, and `crates/easyoffice-desktop/src/copilot_http.rs` (`PD-253`). The request-id keyed cancel of a running model request (`server/src/modules/copilot/index.ts`, one abort handle per request) is the design behind `crates/easyoffice-app/src/copilot/cancel.rs` (`PD-267`); the Rust version closes the request's socket instead of aborting a fetch, and no source lines were copied. Each adapted file starts with a header naming its source.
+Source: https://github.com/gitbrent/PptxGenJS (`src/gen-xml.ts`, `src/gen-objects.ts`, `src/pptxgen.ts`; Copyright (c) 2015-present Brent Ely; commit 3c9ec1b687c1). Nothing is vendored or linked. PD-402 follows its `LAYOUT_*` size table (`src/pptxgen.ts` lines 315-324) and the `p:sldSz` without a type (`src/gen-xml.ts` line 1802) in `crates/easyoffice-formats/src/rich_slide_aspect.rs`, and its table grid convention (`src/gen-xml.ts` lines 213-282: `gridSpan` and `rowSpan` on the origin cell, `hMerge` and `vMerge` on the covered cells) in `crates/easyoffice-formats/src/rich_slide_table.rs`. `crates/easyoffice-formats/src/pptx_ext_write.rs` and `crates/easyoffice-app/ui/slide-fx.js` follow its unit conventions and element shapes for slide extensions: rotation and angles in 60000ths of a degree, shadow blur and distance in EMU, shadow opacity in 1000ths of a percent, `spcPct` line spacing, `p:bg`, `a:outerShdw`, `a:buChar` and `a:buAutoNum`. It has no animation writer, so the `p:timing` skeleton is written to ECMA-376 19.5 instead. PD-398 follows its element names and attribute values for slide transitions (`p:transition`, `src/gen-xml.ts`) in `crates/easyoffice-formats/src/pptx_transition.rs` and its theme part (`a:clrScheme` slot order) in `pptx_deck_settings.rs`; nothing is copied.
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2015-present Brent Ely
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## reveal.js (MIT)
+
+Source: https://github.com/hakimel/reveal.js (`js/controllers/fragments.js`; Copyright (c) 2011-2024 Hakim El Hattab, http://hakim.se). Nothing is vendored or linked. `crates/easyoffice-app/ui/slide-show-anim.js` follows its stepping model for animations in the slide show: one step per "next", one step taken back per "previous", an element hidden until its step. The effects are Web Animations, and the steps follow the start modes of the file formats.
+
+PD-398 follows three more parts at commit e240e175232fa2de660a02bc0d7bf5f655b159bb (Copyright (C) 2011-2025 Hakim El Hattab): `js/controllers/overview.js` lines 98-135 and 230-253 (the cell scale `max(vmin / 5, 150) / vmin` and "a click leaves the overview and shows that slide") in `crates/easyoffice-app/ui/slide-overview.js`; `js/reveal.js` lines 2328-2398 (`cueAutoSlide`: the slide's own wait, no timer after the last slide unless `loop`) in `crates/easyoffice-app/ui/slide-show-timing.js`; `css/reveal.scss` lines 831-848 (slide), 896-916 (zoom) and 1068-1074 (fade) for the slide transition styles in `crates/easyoffice-app/ui/styles.css`. No code is copied: the structure, the constants and the formulas are followed.
+
+```
+Copyright (C) 2011-2024 Hakim El Hattab, http://hakim.se, and reveal.js contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Lucide (ISC; Feather icons MIT)
+
+Source: https://github.com/lucide-icons/lucide (`icons/chevron-down.svg`, `icons/chevron-up.svg`, Copyright (c) 2026 Lucide Icons and Contributors).
+Nothing is vendored or linked at runtime. The path data of the two chevrons (`m6 9 6 6 6-6`, `m18 15-6-6-6 6`, 24x24 grid, stroke 2, round caps and joins) is embedded as the mask images `--chevron-down-mask` and `--chevron-up-mask` in `crates/easyoffice-app/ui/toolbar.css` (PD-377) and draws every drop-down arrow and the stacked buttons of the number fields. Both icons are among the Lucide icons derived from Feather, so the MIT license below applies to them as well as the ISC license.
+The copilot panel (PD-388) adds the path data of `thumbs-up`, `thumbs-down`, `rotate-ccw`, `arrow-up`, `arrow-down`, `loader`, `circle-help`, `pen-tool` and the three dots of `ellipsis` (`icons/thumbs-up.svg`, `icons/thumbs-down.svg`, `icons/rotate-ccw.svg`, `icons/arrow-up.svg`, `icons/arrow-down.svg`, `icons/loader.svg`, `icons/circle-question-mark.svg`, `icons/pen-tool.svg`, `icons/ellipsis.svg`; `circle-alert` is the circle with the two strokes `M12 8v4` and `M12 16h.01`) to the icon set `crates/easyoffice-app/ui/icons.js`, drawn as inline stroke SVG on the 24x24 grid. The `stop` square there is a plain shape of this app.
+The word processor window's format painter (PD-395) adds the path data of `paintbrush` (`icons/paintbrush.svg`) to `crates/easyoffice-app/ui/icons.js`.
+
+```
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+The MIT License (MIT) (for the icons derived from Feather)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Spectrum CSS (Apache-2.0)
+
+Source: https://github.com/adobe/spectrum-css (`components/stepper/index.css`, `components/stepper/stories/template.js`, Copyright 2024 Adobe. All rights reserved.). The repository is archived (2026-10); its successor is https://github.com/adobe/spectrum-web-components (Apache-2.0).
+Nothing is vendored or linked at runtime. The structure of the Stepper (a number text field and a column of two stacked in-field buttons, as high as the field, each button a bordered fill on the field's border color with the line in front of the column and the one line between the buttons, and only the end-side corners rounded, `.spectrum-Stepper-buttons` lines 299-320 and `.spectrum-InfieldButton-fill` lines 176-232 of `components/infieldbutton/index.css`) is ported to plain DOM in `crates/easyoffice-app/ui/number-stepper.js` and to the rules `.eo-stepper*` at the end of `crates/easyoffice-app/ui/shell.css` (PD-377). Changed to fit: no Lit template, the colors and focus are the tokens of `tokens.css`, the buttons carry the Lucide chevrons above.
+Since PD-378 the control sizes of `tokens.css` are the values of the small (S) size, desktop scale, read from the pinned commit `70d3660a992a98837d8177d8c25dc5a282e8f361` of the same repository: `tokens/dist/json/tokens.json` (component heights, font sizes, edge-to-text, text-to-visual, spacing, corner radius, border width, chevron and checkbox sizes) and the S blocks of `components/{textfield,picker,stepper,checkbox,radio,button,buttongroup,fieldlabel,form,tabs}/index.css`. Only numbers are used, each with its token name and file line in `docs/design-system.md` 4-3. The full Apache License, Version 2.0 text applies identically:
 
 ```
                                  Apache License
@@ -379,253 +484,6 @@ Nothing is vendored or linked at runtime; the right-hand Copilot sidebar interac
 
    END OF TERMS AND CONDITIONS
 ```
-
-## continue (Apache-2.0)
-
-For the third copilot round (`PD-360`), native tool-calling request schemas and streaming delta assembly (`OpenAI` `tool_calls`, `Anthropic` `tool_use` with `input_json_delta` and official-host `cache_control`, `Google` `functionDeclarations`/`functionCall`, Gemini 3/4 `thinkingLevel`, and compact JSON-array fallback) were adapted into `crates/easyoffice-app/src/copilot/{providers,schema,stream}.rs` and `crates/easyoffice-desktop/src/copilot_http.rs`.
-
-For the second copilot round (`PD-268`, commit `5522c6f44ca0ac3528b37244818fbfa39b5af470`), `core/llm/countTokens.ts:282-336` (`pruneLinesFromTop`, `pruneLinesFromBottom`) and `core/autocomplete/templating/index.ts:251-285` (the excess shared between the text before and after the cursor in proportion to their sizes) were ported into `crates/easyoffice-app/src/copilot/window.rs` with bytes instead of tokens, so the selection is sent first and the paragraphs around it fill what is left of the context. The stream delta shapes (`packages/fetch/src/stream.ts:54-99` `parseDataLine`/`parseSseLine`, `core/llm/llms/OpenAI.ts:686`, `core/llm/llms/Anthropic.ts:346-360`) and the JSON-array stream of the Gemini endpoint (`core/llm/llms/Gemini.ts:369-455` `processGeminiResponse`) were ported into `crates/easyoffice-app/src/copilot/stream.rs`.
-
-Source: https://github.com/continuedev/continue (Copyright Continue Dev, Inc.).
-Nothing is vendored or linked at runtime; the company-by-company provider and model preset definitions (`packages/llm-info/src/providers/{openai,anthropic,gemini,mistral,xAI,ollama}.ts`) and the wire protocol adapters (`core/llm/llms/{Anthropic,Gemini,OpenAI,Deepseek,OpenRouter,Groq,Mistral,xAI,Ollama,LMStudio}.ts`: Anthropic `/v1/messages` with `x-api-key`, `anthropic-version`, alternating turn coalescing, and `thinking` token budgets; Google `/v1beta/models/{model}:generateContent` with `x-goog-api-key` header, `systemInstruction`, consecutive role merging, and `thinkingConfig`; OpenAI-compatible `/chat/completions` with `reasoning_effort` and `/models` discovery) were adapted into `crates/easyoffice-app/src/copilot/{providers,llm_client,types}.rs` and `crates/easyoffice-app/ui/copilot-catalog.js` (`PD-253`). Each adapted file starts with a header naming its source, and the full Apache License 2.0 text immediately above applies identically.
-
-```
-Copyright 2023-2026 Continue Dev, Inc.
-Licensed under the Apache License, Version 2.0 (see full text above).
-```
-
-## Excalidraw (MIT)
-
-For the second copilot round (`PD-268`, commit `2c3dcc06ec807e81ab9437eceb1a8f7a3c590743`), the collaborator pointer (`packages/excalidraw/clients.ts:60-203` `renderRemoteCursors`: the arrow with the vertices (0,0), (0,14), (4,9), (11,8), the white outline of width 6 under the body of width 2, the label position and padding, the edge clamp with the 0.3 opacity and the hidden label, the press ring of radius 15), `easeOut` (`packages/common/src/utils.ts:253-255`) and the keyed frame loop (`packages/excalidraw/renderer/animation.ts:30-211` `AnimationController`) were ported into `crates/easyoffice-app/ui/copilot-cursor.js` and `copilot.css` as an SVG pointer and a vanilla frame loop. The original draws a remote pointer where the received coordinates say; the glide between two places uses the same loop with `easeOut`.
-
-For the copilot's slide performance (`PD-304`, the same commit `2c3dcc06ec807e81ab9437eceb1a8f7a3c590743`), only the order of the gesture that puts a new shape down was followed in `crates/easyoffice-app/ui/copilot-perform-slide.js`: the new element is created where the pointer goes down (`packages/excalidraw/components/App.tsx:8820-8887` `createGenericElementOnPointerDown`), grows with the drag (`dragNewElement` calls at `:11114` and `:11183`), and stands selected when the pointer is released (`:9454` `onPointerUpFromPointerDownHandler`). No code was ported (0 lines); the box is drawn by the page's own slide canvas (`buildElementDom`).
-
-Source: https://github.com/excalidraw/excalidraw (commit `091bc0e9d86fef5727c3f4d148a73e441b064ed1`, Copyright (c) 2020 Excalidraw).
-Nothing is vendored or linked at runtime; the non-uniform obstacle-padded grid A* orthogonal elbow arrow router (`packages/element/src/elbowArrow.ts`: `BinaryHeap` with `rescoreElement`, 16-case `estimateSegmentCount` heuristic, reverse-heading prohibition `flipHeading`, segment midpoint obstacle rejection, `removeElbowArrowShortSegments`, and `getElbowArrowCornerPoints`) and the floating island surface layout (`packages/excalidraw/components/Island.scss`) were adapted into `crates/easyoffice-app/ui/{board-router.js,board-studio.js,board.css}` (`PD-260`).
-
-```
-MIT License
-
-Copyright (c) 2020 Excalidraw
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## Apache ECharts (Apache-2.0)
-
-Source: https://github.com/apache/echarts (commit 34f4d927eafe; Copyright 2017-2025 The Apache Software Foundation). This product includes software developed at The Apache Software Foundation (https://www.apache.org/). Nothing is vendored or linked. PD-402 follows its layout rules in the SVG chart renderers: `src/chart/pie/pieLayout.ts` lines 35-150 and `src/util/layout.ts` `getCircleLayout` lines 225-251 (sector angles `value * 2π / sum`, inner and outer radius as percentages of half the smaller side) in `crates/easyoffice-app/ui/chart-kind-doughnut.js`; `src/coord/radar/Radar.ts` lines 130-170 (axis angles from the start angle, radius 75%, five splits) in `chart-kind-radar.js`; `src/chart/candlestick/candlestickLayout.ts` lines 60-118 and 256-277 (body between open and close, whisker between low and high, body half a band wide) in `chart-kind-stock.js`; the square-root symbol size of `src/chart/scatter/ScatterSeries.ts` in `chart-kind-bubble.js`. Only the formulas are reimplemented; no source text is copied. The full Apache License 2.0 text above (see the univer-office-copilot entry) applies identically.
-## PptxGenJS (MIT)
-
-Source: https://github.com/gitbrent/PptxGenJS (`src/gen-xml.ts`, `src/gen-objects.ts`, `src/pptxgen.ts`; Copyright (c) 2015-present Brent Ely; commit 3c9ec1b687c1). Nothing is vendored or linked. PD-402 follows its `LAYOUT_*` size table (`src/pptxgen.ts` lines 315-324) and the `p:sldSz` without a type (`src/gen-xml.ts` line 1802) in `crates/easyoffice-formats/src/rich_slide_aspect.rs`, and its table grid convention (`src/gen-xml.ts` lines 213-282: `gridSpan` and `rowSpan` on the origin cell, `hMerge` and `vMerge` on the covered cells) in `crates/easyoffice-formats/src/rich_slide_table.rs`. `crates/easyoffice-formats/src/pptx_ext_write.rs` and `crates/easyoffice-app/ui/slide-fx.js` follow its unit conventions and element shapes for slide extensions: rotation and angles in 60000ths of a degree, shadow blur and distance in EMU, shadow opacity in 1000ths of a percent, `spcPct` line spacing, `p:bg`, `a:outerShdw`, `a:buChar` and `a:buAutoNum`. It has no animation writer, so the `p:timing` skeleton is written to ECMA-376 19.5 instead. PD-398 follows its element names and attribute values for slide transitions (`p:transition`, `src/gen-xml.ts`) in `crates/easyoffice-formats/src/pptx_transition.rs` and its theme part (`a:clrScheme` slot order) in `pptx_deck_settings.rs`; nothing is copied.
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2015-present Brent Ely
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## reveal.js (MIT)
-
-Source: https://github.com/hakimel/reveal.js (`js/controllers/fragments.js`; Copyright (c) 2011-2024 Hakim El Hattab, http://hakim.se). Nothing is vendored or linked. `crates/easyoffice-app/ui/slide-show-anim.js` follows its stepping model for animations in the slide show: one step per "next", one step taken back per "previous", an element hidden until its step. The effects are Web Animations, and the steps follow the start modes of the file formats.
-
-PD-398 follows three more parts at commit e240e175232fa2de660a02bc0d7bf5f655b159bb (Copyright (C) 2011-2025 Hakim El Hattab): `js/controllers/overview.js` lines 98-135 and 230-253 (the cell scale `max(vmin / 5, 150) / vmin` and "a click leaves the overview and shows that slide") in `crates/easyoffice-app/ui/slide-overview.js`; `js/reveal.js` lines 2328-2398 (`cueAutoSlide`: the slide's own wait, no timer after the last slide unless `loop`) in `crates/easyoffice-app/ui/slide-show-timing.js`; `css/reveal.scss` lines 831-848 (slide), 896-916 (zoom) and 1068-1074 (fade) for the slide transition styles in `crates/easyoffice-app/ui/styles.css`. No code is copied: the structure, the constants and the formulas are followed.
-
-```
-Copyright (C) 2011-2024 Hakim El Hattab, http://hakim.se, and reveal.js contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## xyflow (MIT)
-
-Source: https://github.com/xyflow/xyflow (commit `29ab9e001c2ba320c9d84b00c729c745132d9145`, Copyright (c) 2019-2025 webkid GmbH).
-Nothing is vendored or linked at runtime; the curvature-aware cubic Bezier edge control offset and midpoint calculation (`packages/system/src/utils/edges/bezier-edge.ts`: `calculateControlOffset`, `getControlWithCurvature`, `getBezierEdgeCenter`), smooth step corner rounding (`packages/system/src/utils/edges/smoothstep-edge.ts`: `getBend`), and node handle / resizer / bottom-left viewport controls chrome (`packages/system/src/styles/{style,node-resizer}.css`) were adapted into `crates/easyoffice-app/ui/{board-router.js,board-studio.js,board.css}` (`PD-260`).
-
-```
-MIT License
-
-Copyright (c) 2019-2025 webkid GmbH
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## TanStack Table (MIT)
-
-Source: https://github.com/TanStack/table (commit `1cfb2e57cbfecf25e3d4ee1bda32fbd65e4e0327`, Copyright (c) 2016 Tanner Linsley).
-Nothing is vendored or linked at runtime; the zero-allocation chunked alphanumeric comparator (`packages/table-core/src/features/row-sorting/sortFns.ts`: `compareAlphanumeric`, `findChunkEnd`, `compareNumericChunks`, `parseSmallInt`, `countRemainingChunks`), column filter predicates (`packages/table-core/src/features/column-filtering/filterFns.ts`), and grouped row model bucket folding (`packages/table-core/src/features/column-grouping/createGroupedRowModel.ts`) were adapted into `crates/easyoffice-app/ui/base-model.js` (`PD-259`).
-
-```
-MIT License
-
-Copyright (c) 2016 Tanner Linsley
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## glide-data-grid (MIT)
-
-Source: https://github.com/glideapps/glide-data-grid (commit `0875d78cc41535a39f8b417ff88ce1ebe129c7451` / `0875d78cc41535a39f8b417ff88ce1ebe129c363`, Copyright (c) 2021 typeguard, Inc.).
-Nothing is vendored or linked at runtime; the datasheet row marker cell, pill bubble badge cell, and trailing inline new-row cell surface patterns (`packages/core/src/cells/{bubble-cell,marker-cell,new-row-cell}.tsx`) were adapted into `crates/easyoffice-app/ui/{base-studio.js,base.css}` (`PD-259`).
-For the cell selection of the datasheet (`PD-294`) the key rules and the clipboard text were ported into `crates/easyoffice-app/ui/base-cell-nav.js` (and used by `base-cell-select.js`): which key is which action (`packages/core/src/data-editor/data-editor-keybindings.ts` 129-186 and `data-editor.tsx` 3188-3418 `handleFixedKeybindings`), the character test that starts an edit by typing (`data-editor.tsx` 3484-3530 `onKeyDown`), how a paste is cut at the end of the rows and columns (`data-editor.tsx` 3698-3745), the TSV text of a copy (`packages/core/src/data-editor/copy-paste.ts` 130-155 `escapeIfNeeded`, `createTextBuffer`) and the reading of quoted cells (`packages/core/src/data-editor/data-editor-fns.ts` 100-165 `descape`, `unquote`). The canvas, the range stack (`CompactSelection`, `adjustSelection`), Alt+arrow, row and column selection, fill and cut were not taken. A quote opens a quoted cell at the start of a cell only (the original also opens one in the middle of a cell and swallows the tabs and newlines up to the next quote), and a paste over the limits (8 MiB, 10,000 rows, 64 columns: those of the model) is refused whole (the original has no limit).
-
-```
-MIT License
-
-Copyright (c) 2021 typeguard, Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## Lucide (ISC; Feather icons MIT)
-
-Source: https://github.com/lucide-icons/lucide (`icons/chevron-down.svg`, `icons/chevron-up.svg`, Copyright (c) 2026 Lucide Icons and Contributors).
-Nothing is vendored or linked at runtime. The path data of the two chevrons (`m6 9 6 6 6-6`, `m18 15-6-6-6 6`, 24x24 grid, stroke 2, round caps and joins) is embedded as the mask images `--chevron-down-mask` and `--chevron-up-mask` in `crates/easyoffice-app/ui/toolbar.css` (PD-377) and draws every drop-down arrow and the stacked buttons of the number fields. Both icons are among the Lucide icons derived from Feather, so the MIT license below applies to them as well as the ISC license.
-The copilot panel (PD-388) adds the path data of `thumbs-up`, `thumbs-down`, `rotate-ccw`, `arrow-up`, `arrow-down`, `loader`, `circle-help`, `pen-tool` and the three dots of `ellipsis` (`icons/thumbs-up.svg`, `icons/thumbs-down.svg`, `icons/rotate-ccw.svg`, `icons/arrow-up.svg`, `icons/arrow-down.svg`, `icons/loader.svg`, `icons/circle-question-mark.svg`, `icons/pen-tool.svg`, `icons/ellipsis.svg`; `circle-alert` is the circle with the two strokes `M12 8v4` and `M12 16h.01`) to the icon set `crates/easyoffice-app/ui/icons.js`, drawn as inline stroke SVG on the 24x24 grid. The `stop` square there is a plain shape of this app.
-The word processor window's format painter (PD-395) adds the path data of `paintbrush` (`icons/paintbrush.svg`) to `crates/easyoffice-app/ui/icons.js`.
-
-```
-ISC License
-
-Copyright (c) 2026 Lucide Icons and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-The MIT License (MIT) (for the icons derived from Feather)
-
-Copyright (c) 2013-present Cole Bemis
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## Spectrum CSS (Apache-2.0)
-
-Source: https://github.com/adobe/spectrum-css (`components/stepper/index.css`, `components/stepper/stories/template.js`, Copyright 2024 Adobe. All rights reserved.). The repository is archived (2026-10); its successor is https://github.com/adobe/spectrum-web-components (Apache-2.0).
-Nothing is vendored or linked at runtime. The structure of the Stepper (a number text field and a column of two stacked in-field buttons, as high as the field, each button a bordered fill on the field's border color with the line in front of the column and the one line between the buttons, and only the end-side corners rounded, `.spectrum-Stepper-buttons` lines 299-320 and `.spectrum-InfieldButton-fill` lines 176-232 of `components/infieldbutton/index.css`) is ported to plain DOM in `crates/easyoffice-app/ui/number-stepper.js` and to the rules `.eo-stepper*` at the end of `crates/easyoffice-app/ui/shell.css` (PD-377). Changed to fit: no Lit template, the colors and focus are the tokens of `tokens.css`, the buttons carry the Lucide chevrons above. The full Apache License 2.0 text above applies identically.
-Since PD-378 the control sizes of `tokens.css` are the values of the small (S) size, desktop scale, read from the pinned commit `70d3660a992a98837d8177d8c25dc5a282e8f361` of the same repository: `tokens/dist/json/tokens.json` (component heights, font sizes, edge-to-text, text-to-visual, spacing, corner radius, border width, chevron and checkbox sizes) and the S blocks of `components/{textfield,picker,stepper,checkbox,radio,button,buttongroup,fieldlabel,form,tabs}/index.css`. Only numbers are used, each with its token name and file line in `docs/design-system.md` 4-3.
 
 ## Rust dependencies compiled into the rhwp WebAssembly module
 
@@ -11718,8 +11576,7 @@ SOFTWARE.
 Nothing here is vendored or linked at runtime. Each part is a short port into plain JavaScript, with the source named in the header of the file.
 
 - Feedback ratings and reasons (LibreChat, MIT, Copyright (c) 2026 LibreChat): `packages/data-provider/src/feedback.ts` lines 3-14 (the two ratings and the reason keys), 103-105 (`getTagsForRating`), 110-125 (a reason must fit its rating), 135-145 (`toMinimalFeedback`). Ported to `crates/easyoffice-app/ui/copilot-feedback.js`. Changed to fit: four fixed Korean reasons for the thumbs-down only (`inaccurate`, `not_matched` and `other` keep the key; `too_long` is this app's), the record lives only in the thread, and the rating becomes one line at the end of the next question (`withFeedbackNote` in `copilot-context-compact.js`).
-- Mode menu (Continue, Apache-2.0, Copyright Continue Dev, Inc.): `gui/src/components/ModeSelect/ModeSelect.tsx` lines 90-165 (a button showing the current mode over a list of options with a check on the chosen one). Ported to `crates/easyoffice-app/ui/copilot-popup-menu.js` and the mode menu of `index.html`. The full Apache License 2.0 text of the Continue entry above applies identically.
-- Model and mode list look (assistant-ui, commit `98c2aa0873e5c03a2ea6936f71a882785f0f9b07`, Copyright (c) 2026 AgentbaseAI Inc.; the license text is in the entry above): `packages/ui/src/components/react/assistant-ui/elements/model-selector.tsx` lines 52-135 (trigger `h-8 px-2.5 py-1.5 gap-2 rounded-md text-xs`, chevron `size-4 opacity-50`), 236-330 (content `w-72 rounded-xl p-0`, list), 370-420 (item `rounded-lg py-2 ps-3 pe-9`, name `font-medium`, description `text-xs`, check `end-3 top-2.5 size-4`), 440-510 (effort row `border-t px-3 py-2`, choices `rounded-md px-2 py-1 text-xs`), `ui/base/popover.tsx` lines 20-52 (`ring-1 ring-foreground/10 text-sm duration-100`, enter and exit by side), `ui/base/command.tsx` lines 100-157 (list `max-h-[300px]`, group `p-1` and heading `px-2 py-1.5 text-xs font-medium`, separator `h-px`, item). Written as the `--copilot-*` tokens of `tokens.css` and the rules `.eo-copilot-pill-btn`, `.eo-copilot-listbox` and `.eo-copilot-model-menu` of `copilot.css`. The same look is used for the mode list because the repository has no separate mode selector. An earlier version used Continue's `Listbox.tsx` sizes (11px rows); they were dropped for the repository's own selector. Not ported: the search box, the model icons, keyboard handling of the combobox.
+- Model and mode list look (assistant-ui, commit `98c2aa0873e5c03a2ea6936f71a882785f0f9b07`, Copyright (c) 2026 AgentbaseAI Inc.; the license text is in the entry above): `packages/ui/src/components/react/assistant-ui/elements/model-selector.tsx` lines 52-135 (trigger `h-8 px-2.5 py-1.5 gap-2 rounded-md text-xs`, chevron `size-4 opacity-50`), 236-330 (content `w-72 rounded-xl p-0`, list), 370-420 (item `rounded-lg py-2 ps-3 pe-9`, name `font-medium`, description `text-xs`, check `end-3 top-2.5 size-4`), 440-510 (effort row `border-t px-3 py-2`, choices `rounded-md px-2 py-1 text-xs`), `ui/base/popover.tsx` lines 20-52 (`ring-1 ring-foreground/10 text-sm duration-100`, enter and exit by side), `ui/base/command.tsx` lines 100-157 (list `max-h-[300px]`, group `p-1` and heading `px-2 py-1.5 text-xs font-medium`, separator `h-px`, item). Written as the `--copilot-*` tokens of `tokens.css` and the rules `.eo-copilot-pill-btn`, `.eo-copilot-listbox` and `.eo-copilot-model-menu` of `copilot.css`. The same look is used for the mode list because the repository has no separate mode selector. Not ported: the search box, the model icons, keyboard handling of the combobox.
 - More and + menus (LibreChat, commit `4700c44eb77c142b4f9f8b87476924f22890eb39`): `packages/client/src/components/DropdownPopup.tsx` lines 120-215 (menu items `flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-surface-hover`, icon `size-theme-icon me-2`, separator `my-1 h-px`) and `packages/client/src/components/Dropdown.css` lines 1-63 (`.popover-ui`: padding 0.5rem, 1px border, radius 0.7rem, shadow, 150ms scale 0.95 with a 0.5rem rise, 4px offset) and `theme/defaults.css` lines 259-288 (`--theme-menu-radius: 0.7rem`, `--theme-icon-size: 1rem`). The menus of this app (new chat, text prediction, model settings; example questions) take these values. Their items carry the icons `plus`, `text-cursor`, `settings` and `message-square` (Lucide, ISC). The `+` button itself is assistant-ui's `ComposerAddAttachment` (`templates/minimal/.../attachment.aui.tsx` lines 233-250).
 - Dislike reasons (LibreChat, commit `4700c44eb77c142b4f9f8b87476924f22890eb39`): `packages/chat/src/components/messages/Feedback.tsx` lines 24-66 and 68-224 (two rating buttons, a popover of reasons under the 싫어요 button with `gutter` 8, each reason an icon plus a label, after a rating only the chosen button stays), `packages/client/src/components/Button.tsx` lines 100-122, 160-164, 423 (`popover-option`: `h-auto p-2 gap-3 w-full justify-start rounded-theme-control`, chosen entry semibold), `packages/client/src/theme/defaults.css` lines 259-282 (`--theme-control-radius: 0.75rem`, `--theme-popover-radius: 1rem`), `packages/client/src/theme/parts.css` lines 297-327 (`animate-composer-popover`: opacity 190ms and scale 0.94 to 1 in 260ms on `cubic-bezier(0.32, 0.72, 0, 1)`). Ported to `copilot-thread-view.js` (list), `copilot-popup-menu.js` (`createAnchoredMenu`) and the `.eo-copilot-feedback-popover` and `.eo-copilot-reason-option` rules of `copilot.css`. Not ported: the thumbs-up reasons, the free-text dialog.
 
