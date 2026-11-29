@@ -45,10 +45,9 @@ pub fn is_public_ipv6(ip: Ipv6Addr) -> bool {
         return false;
     }
     match (segs[0], segs[1]) {
-        (0x2001, 0x0000) => false,                 // Teredo `2001::/32` (RFC 4380)
-        (0x2001, 0x0002) if segs[2] == 0 => false, // Benchmarking `2001:2::/48` (RFC 5180)
-        (0x2001, s1) if (s1 & 0xFFF0) == 0x0010 => false, // ORCHIDv1/v2 `2001:10::/28`..`2001:20::/28`
-        (0x2001, s1) if (s1 & 0xFFF0) == 0x0020 => false, // ORCHIDv2 `2001:20::/28` (RFC 7343)
+        // IETF Protocol Assignments `2001::/23` (RFC 2928·RFC 6890): Teredo(2001::/32), PCP/TURN(2001:1::/32),
+        // Benchmarking(2001:2::/48), AMT(2001:3::/32), AS112-v6(2001:4:112::/48), ORCHIDv1/v2, DET(2001:30::/28) 포함.
+        (0x2001, s1) if (s1 & 0xFE00) == 0 => false,
         (0x2001, 0x0DB8) => false, // Documentation `2001:db8::/32` (RFC 3849)
         (0x2002, _) => false,      // 6to4 `2002::/16` (RFC 3056, IPv4 터널 우회 차단)
         (0x3FFF, s1) if s1 <= 0x0FFF => false, // Documentation `3fff::/20` (RFC 9637)
@@ -541,6 +540,7 @@ mod tests {
         for raw in [
             "::",
             "::1",
+            "::127.0.0.1", // Deprecated IPv4-compatible IPv6
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
             "::ffff:10.0.0.1",
@@ -555,8 +555,12 @@ mod tests {
             "fe80::1",        // 링크-로컬
             "ff02::1",        // 멀티캐스트
             "2001::1",        // Teredo
+            "2001:1::1",      // RFC 7723 IETF Protocol Assignments
             "2001:2::1",      // Benchmarking
+            "2001:3::1",      // RFC 7450 AMT
+            "2001:4:112::1",  // RFC 7535 AS112-v6
             "2001:10::1",     // ORCHID
+            "2001:30::1",     // RFC 9374 DET
             "2001:db8::1",    // Documentation
             "2002:7f00:1::1", // 6to4 터널링된 루프백
             "3fff::1",        // RFC 9637 Documentation
@@ -583,6 +587,7 @@ mod tests {
             "https://metadata.internal/v1",
             "https://2130706433/v1",
             "https://0x7f000001/v1",
+            "https://0x7f.1/v1",
             "https://0177.0.0.1/v1",
             "https://100.64.0.1/v1",
             "https://169.254.169.254/v1",

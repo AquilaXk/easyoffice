@@ -234,44 +234,44 @@
       )).map((p) => p.id);
     }
 
-    function renderMenu() {
-      const groupEl = byId("copilot-model-menu-group");
-      if (!groupEl) return;
+    function createMenuHeading(title) {
+      const heading = document.createElement("div");
+      heading.className = "eo-copilot-menu-heading";
+      heading.textContent = title;
+      return heading;
+    }
 
-      const scrollWrap = document.createElement("div");
-      scrollWrap.className = "eo-copilot-menu-scroll";
-      const scrollItems = [];
-      const configuredKinds = configuredProviderKinds();
+    function resolveProviderMenuModels(kind) {
+      const list = [...catalog.discoveredModelsFor(kind, discoveredByProvider)];
+      const activeId = kind === providerKind ? providerModel : modelsByProvider.get(kind);
+      if (activeId && !list.some((m) => m.id === activeId)) {
+        list.unshift({
+          id: activeId,
+          name: activeId,
+          contextWindow: 0,
+          supportsReasoning: catalog.supportsReasoning(kind, activeId, discoveredByProvider),
+        });
+      }
+      return list;
+    }
 
-      // 1. Live-discovered models of each configured provider first (see THIRD_PARTY_NOTICES.md)
+    function buildConfiguredModelSections(configuredKinds) {
+      const items = [];
       for (const kind of configuredKinds) {
         const prov = catalog.getProvider(kind);
         if (!prov) continue;
-        const models = [...catalog.discoveredModelsFor(kind, discoveredByProvider)];
-        const activeSaved = kind === providerKind ? providerModel : modelsByProvider.get(kind);
-        if (activeSaved && !models.some((m) => m.id === activeSaved)) {
-          models.unshift({
-            id: activeSaved,
-            name: activeSaved,
-            contextWindow: 0,
-            supportsReasoning: catalog.supportsReasoning(kind, activeSaved, discoveredByProvider),
-          });
-        }
+        const models = resolveProviderMenuModels(kind);
         if (models.length === 0) continue;
 
-        const secHead = document.createElement("div");
-        secHead.className = "eo-copilot-menu-heading";
-        secHead.textContent = prov.label;
-        scrollItems.push(secHead);
-
-        const companyGroup = document.createElement("div");
-        companyGroup.className = "eo-copilot-company-list";
-        companyGroup.setAttribute("role", "group");
-        companyGroup.setAttribute("aria-label", prov.label);
+        items.push(createMenuHeading(prov.label));
+        const group = document.createElement("div");
+        group.className = "eo-copilot-company-list";
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", prov.label);
         for (const m of models) {
           const ctx = catalog.formatContextWindow(m.contextWindow);
           const sub = [m.id !== m.name ? m.id : "", ctx ? `${ctx} 컨텍스트` : ""].filter(Boolean).join(" · ");
-          appendMenuChoice(companyGroup, {
+          appendMenuChoice(group, {
             checked: providerKind === kind && providerModel === m.id,
             titleText: m.name,
             subText: sub,
@@ -279,114 +279,108 @@
             onSelect: () => selectProviderModel(kind, m.id),
           });
         }
-        scrollItems.push(companyGroup);
-        scrollItems.push(document.createElement("hr"));
+        items.push(group, document.createElement("hr"));
       }
+      return items;
+    }
 
-      // 2. 3-tier reasoning effort selector (낮음 / 보통 / 높음) when active model supports reasoning
-      if (catalog.supportsReasoning(providerKind, providerModel, discoveredByProvider)) {
-        const effHead = document.createElement("div");
-        effHead.className = "eo-copilot-menu-heading";
-        effHead.textContent = "추론 수준";
-        scrollItems.push(effHead);
-
-        const effGroup = document.createElement("div");
-        effGroup.className = "eo-copilot-effort-group";
-        effGroup.setAttribute("role", "group");
-        effGroup.setAttribute("aria-label", "추론 수준");
-        for (const eff of catalog.REASONING_EFFORTS) {
-          const effBtn = document.createElement("button");
-          effBtn.type = "button";
-          effBtn.setAttribute("role", "menuitemradio");
-          effBtn.setAttribute("aria-checked", reasoningEffort === eff.value ? "true" : "false");
-          effBtn.dataset.effortChoice = eff.value;
-          const labelSpan = document.createElement("span");
-          labelSpan.className = "eo-copilot-effort-label";
-          labelSpan.textContent = eff.label;
-          effBtn.appendChild(labelSpan);
-          effBtn.addEventListener("click", () => {
-            reasoningEffort = eff.value;
-            closeMenu(false);
-            syncModelButton();
-            onChanged?.();
-          });
-          effGroup.appendChild(effBtn);
-        }
-        scrollItems.push(effGroup);
-        scrollItems.push(document.createElement("hr"));
+    function buildEffortSection() {
+      if (!catalog.supportsReasoning(providerKind, providerModel, discoveredByProvider)) return [];
+      const group = document.createElement("div");
+      group.className = "eo-copilot-effort-group";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "추론 수준");
+      for (const eff of catalog.REASONING_EFFORTS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.setAttribute("role", "menuitemradio");
+        btn.setAttribute("aria-checked", reasoningEffort === eff.value ? "true" : "false");
+        btn.dataset.effortChoice = eff.value;
+        const span = document.createElement("span");
+        span.className = "eo-copilot-effort-label";
+        span.textContent = eff.label;
+        btn.appendChild(span);
+        btn.addEventListener("click", () => {
+          reasoningEffort = eff.value;
+          closeMenu(false);
+          syncModelButton();
+          onChanged?.();
+        });
+        group.appendChild(btn);
       }
+      return [createMenuHeading("추론 수준"), group, document.createElement("hr")];
+    }
 
-      // 3. Unconfigured cloud companies (API key setup) and local runners (live /models fetch)
-      const remainingItems = catalog.QUICK_PROVIDER_ITEMS.filter((it) => !configuredKinds.includes(it.kind));
-      if (remainingItems.length > 0) {
-        const baseHeading = document.createElement("div");
-        baseHeading.className = "eo-copilot-menu-heading";
-        baseHeading.textContent = configuredKinds.length > 0 ? "다른 제공자 연결" : "제공자 선택";
-        scrollItems.push(baseHeading);
-
-        const radioGroup = document.createElement("div");
-        radioGroup.setAttribute("role", "group");
-        radioGroup.setAttribute("aria-label", "제공자 선택");
-        for (const item of remainingItems) {
-          const prov = catalog.getProvider(item.kind);
-          if (!prov) continue;
-          const needsKey = prov.requiresKey && !keysByProvider.get(item.kind);
-          appendMenuChoice(radioGroup, {
-            checked: false,
-            titleText: item.title,
-            subText: item.subtitle,
-            hintText: needsKey ? "키 필요" : "로컬 조회",
-            dataset: { quickKind: item.kind },
-            onSelect: () => {
-              if (needsKey) {
-                closeMenu(false);
-                openDialog(item.kind);
-                return;
-              }
-              void handleQuickLocalSelect(item.kind);
-            },
-          });
-        }
-        scrollItems.push(radioGroup);
-      } else if (scrollItems.at(-1)?.tagName === "HR") {
-        scrollItems.pop();
+    function buildQuickProviderSection(configuredKinds) {
+      const remaining = catalog.QUICK_PROVIDER_ITEMS.filter((it) => !configuredKinds.includes(it.kind));
+      if (remaining.length === 0) return [];
+      const group = document.createElement("div");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "제공자 선택");
+      for (const item of remaining) {
+        const prov = catalog.getProvider(item.kind);
+        if (!prov) continue;
+        const needsKey = prov.requiresKey && !keysByProvider.get(item.kind);
+        appendMenuChoice(group, {
+          checked: false,
+          titleText: item.title,
+          subText: item.subtitle,
+          hintText: needsKey ? "키 필요" : "로컬 조회",
+          dataset: { quickKind: item.kind },
+          onSelect: () => {
+            if (needsKey) {
+              closeMenu(false);
+              openDialog(item.kind);
+              return;
+            }
+            void handleQuickLocalSelect(item.kind);
+          },
+        });
       }
+      return [createMenuHeading(configuredKinds.length > 0 ? "다른 제공자 연결" : "제공자 선택"), group];
+    }
 
+    function makeFooterButton(id, label, onClick) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = id;
+      btn.className = "eo-copilot-menu-action";
+      const txt = document.createElement("span");
+      txt.className = "eo-copilot-menu-action-label";
+      txt.textContent = label;
+      btn.appendChild(txt);
+      btn.addEventListener("click", onClick);
+      return btn;
+    }
+
+    function renderMenu() {
+      const groupEl = byId("copilot-model-menu-group");
+      if (!groupEl) return;
+
+      const scrollWrap = document.createElement("div");
+      scrollWrap.className = "eo-copilot-menu-scroll";
+      const configuredKinds = configuredProviderKinds();
+      const scrollItems = [
+        ...buildConfiguredModelSections(configuredKinds),
+        ...buildEffortSection(),
+        ...buildQuickProviderSection(configuredKinds),
+      ];
+      if (scrollItems.at(-1)?.tagName === "HR") scrollItems.pop();
       scrollWrap.replaceChildren(...scrollItems);
 
-      // 4. Pinned footer actions (never clipped by model list scroll; plain 13px/400 menu item hierarchy)
+      // 하단 고정 작업 영역: 스크롤에 잘리지 않도록 모델 목록과 분리한다.
       const footerWrap = document.createElement("div");
       footerWrap.className = "eo-copilot-menu-footer";
-
       const activeProv = catalog.getProvider(providerKind);
       if (activeProv && (!activeProv.requiresKey || keysByProvider.get(providerKind))) {
-        const refreshBtn = document.createElement("button");
-        refreshBtn.type = "button";
-        refreshBtn.id = "btn-copilot-menu-refresh";
-        refreshBtn.className = "eo-copilot-menu-action";
-        const refreshTxt = document.createElement("span");
-        refreshTxt.className = "eo-copilot-menu-action-label";
-        refreshTxt.textContent = "모델 목록 새로 고침";
-        refreshBtn.appendChild(refreshTxt);
-        refreshBtn.addEventListener("click", () => {
+        footerWrap.appendChild(makeFooterButton("btn-copilot-menu-refresh", "모델 목록 새로 고침", () => {
           void discoverModelsLive(providerKind, providerBaseUrl, keyFor(providerKind, providerBaseUrl), true);
-        });
-        footerWrap.appendChild(refreshBtn);
+        }));
       }
-
-      const manageBtn = document.createElement("button");
-      manageBtn.type = "button";
-      manageBtn.id = "btn-copilot-menu-manage";
-      manageBtn.className = "eo-copilot-menu-action";
-      const manageTxt = document.createElement("span");
-      manageTxt.className = "eo-copilot-menu-action-label";
-      manageTxt.textContent = "모델 설정…";
-      manageBtn.appendChild(manageTxt);
-      manageBtn.addEventListener("click", () => {
+      footerWrap.appendChild(makeFooterButton("btn-copilot-menu-manage", "모델 설정…", () => {
         closeMenu(false);
         openDialog();
-      });
-      footerWrap.appendChild(manageBtn);
+      }));
 
       groupEl.replaceChildren(scrollWrap, document.createElement("hr"), footerWrap);
       applyMenuRolesFallback(groupEl);

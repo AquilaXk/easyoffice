@@ -229,56 +229,50 @@
     }
 
     const KIND_LABELS = Object.freeze({ replace: "변경", insert: "추가", format: "서식", mask: "가림" });
+    const DIFF_PANE_SPECS = Object.freeze([
+      { side: "before", title: "이전", tokenKind: "delete", onlyReplace: true },
+      { side: "after", title: "이후", tokenKind: "insert", onlyReplace: false },
+    ]);
 
-    function appendDiffPane(card, sideKey, title, segments, diffKind) {
-      const pane = document.createElement("div");
-      pane.className = "eo-copilot-change-side";
-      pane.dataset.side = sideKey;
-      const cap = document.createElement("div");
-      cap.className = "eo-copilot-change-caption";
-      cap.textContent = title;
-      const body = document.createElement("div");
-      body.className = "eo-copilot-diff";
-      for (const node of segmentNodes(segments.filter((seg) => seg.kind === "equal" || seg.kind === diffKind))) {
-        body.appendChild(node);
-      }
-      pane.appendChild(cap);
-      pane.appendChild(body);
-      card.appendChild(pane);
+    function makeNode(tag, className, text) {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text !== undefined) el.textContent = text;
+      return el;
     }
 
-    function buildChangeCard(entry, onLocate) {
-      const card = document.createElement("section");
-      card.className = "eo-copilot-change";
-      const bar = document.createElement("div");
-      bar.className = "eo-copilot-change-head";
-      const locBtn = document.createElement("button");
-      locBtn.type = "button";
-      locBtn.className = "eo-copilot-change-label";
-      locBtn.textContent = entry.label;
-      locBtn.addEventListener("click", () => onLocate?.(entry.location));
-      const badge = document.createElement("span");
-      badge.className = "eo-copilot-change-kind";
-      badge.textContent = KIND_LABELS[entry.kind] || "";
-      bar.appendChild(locBtn);
-      bar.appendChild(badge);
-      card.appendChild(bar);
+    function createChangeCard(entry, onLocate) {
+      const card = makeNode("section", "eo-copilot-change");
+      const header = makeNode("div", "eo-copilot-change-head");
+      const locateBtn = makeNode("button", "eo-copilot-change-label", entry.label);
+      locateBtn.type = "button";
+      locateBtn.addEventListener("click", () => onLocate?.(entry.location));
+      header.appendChild(locateBtn);
+      header.appendChild(makeNode("span", "eo-copilot-change-kind", KIND_LABELS[entry.kind] || ""));
+      card.appendChild(header);
+
       if (entry.segments.length > 0) {
-        if (entry.kind === "replace") appendDiffPane(card, "before", "이전", entry.segments, "delete");
-        appendDiffPane(card, "after", "이후", entry.segments, "insert");
+        for (const spec of DIFF_PANE_SPECS) {
+          if (spec.onlyReplace && entry.kind !== "replace") continue;
+          const pane = makeNode("div", "eo-copilot-change-side");
+          pane.dataset.side = spec.side;
+          pane.appendChild(makeNode("div", "eo-copilot-change-caption", spec.title));
+          const body = makeNode("div", "eo-copilot-diff");
+          for (const node of segmentNodes(entry.segments.filter((s) => s.kind === "equal" || s.kind === spec.tokenKind))) {
+            body.appendChild(node);
+          }
+          pane.appendChild(body);
+          card.appendChild(pane);
+        }
       }
       return card;
     }
 
     function renderList(changes, onLocate) {
-      const list = document.createElement("div");
-      list.className = "eo-copilot-changes";
-      for (const entry of changes.entries) list.appendChild(buildChangeCard(entry, onLocate));
+      const list = makeNode("div", "eo-copilot-changes");
+      for (const entry of changes.entries) list.appendChild(createChangeCard(entry, onLocate));
       if (changes.omitted > 0) {
-        const more = document.createElement("div");
-        more.className = "eo-copilot-change-more";
-        more.textContent = `외 ${changes.omitted}건`;
-        list.appendChild(more);
+        list.appendChild(makeNode("div", "eo-copilot-change-more", `외 ${changes.omitted}건`));
       }
       return list;
     }

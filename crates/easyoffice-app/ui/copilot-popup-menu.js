@@ -58,12 +58,13 @@
 
   function createPopupMenu({ document, trigger, menu, placement = "down", align = "end", gap = GAP_PX, onOpen }) {
     const view = document.defaultView || host;
-    let open = false;
-    const enabledItems = () => Array.from(menu.querySelectorAll("button")).filter((btn) => !btn.disabled && !btn.hidden);
+    let isOpen = false;
+    const focusableButtons = () =>
+      Array.from(menu.querySelectorAll("button")).filter((btn) => !btn.disabled && !btn.hidden);
 
     function close(restoreFocus = false) {
-      if (!open) return;
-      open = false;
+      if (!isOpen) return;
+      isOpen = false;
       menu.hidden = true;
       trigger.setAttribute("aria-expanded", "false");
       if (restoreFocus) trigger.focus?.();
@@ -71,31 +72,39 @@
 
     function show() {
       onOpen?.();
-      open = true;
+      isOpen = true;
       menu.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
       placeMenu({ view, menu, box: trigger.getBoundingClientRect(), preferred: placement, gap, align });
-      enabledItems()[0]?.focus?.();
+      focusableButtons()[0]?.focus?.();
     }
 
-    trigger.addEventListener("click", () => (open ? close(false) : show()));
+    function moveMenuFocus(key) {
+      const items = focusableButtons();
+      if (items.length === 0) return;
+      const cur = items.indexOf(document.activeElement);
+      let nextIdx = 0;
+      if (key === "End") nextIdx = items.length - 1;
+      else if (key === "ArrowDown") nextIdx = cur < 0 ? 0 : (cur + 1) % items.length;
+      else if (key === "ArrowUp") nextIdx = cur <= 0 ? items.length - 1 : cur - 1;
+      items[nextIdx].focus?.();
+    }
+
+    trigger.addEventListener("click", () => (isOpen ? close(false) : show()));
     menu.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") {
         ev.preventDefault();
         close(true);
         return;
       }
-      if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-      const list = enabledItems();
-      if (list.length === 0) return;
-      ev.preventDefault();
-      const idx = list.indexOf(document.activeElement);
-      const step = ev.key === "ArrowDown" ? 1 : -1;
-      list[(idx + step + list.length) % list.length].focus?.();
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Home" || ev.key === "End") {
+        ev.preventDefault();
+        moveMenuFocus(ev.key);
+      }
     });
-    bindMenuDismiss({ document, view, menu, getTrigger: () => trigger, isOpen: () => open, close });
+    bindMenuDismiss({ document, view, menu, getTrigger: () => trigger, isOpen: () => isOpen, close });
 
-    return { close, isOpen: () => open };
+    return { close, isOpen: () => isOpen };
   }
 
   /**

@@ -23,38 +23,29 @@ pub fn total_cost(lines: &[Line]) -> usize {
         .fold(0usize, |acc, l| acc.saturating_add(l.cost()))
 }
 
+fn count_fitting_lines<'a, I>(lines: I, budget: usize) -> usize
+where
+    I: IntoIterator<Item = &'a Line>,
+{
+    lines
+        .into_iter()
+        .scan(0usize, |acc, line| {
+            *acc = acc.checked_add(line.cost())?;
+            (*acc <= budget).then_some(())
+        })
+        .count()
+}
+
 /// 선택 경계(`lines.len()`)에서 위쪽 방향으로 누적 바이트가 `max_bytes` 이하가 되는 최대 접미사를 돌려준다.
 pub fn prune_lines_from_top(lines: &[Line], max_bytes: usize) -> &[Line] {
-    let mut acc = 0usize;
-    let mut start = lines.len();
-    for line in lines.iter().rev() {
-        let Some(next) = acc.checked_add(line.cost()) else {
-            break;
-        };
-        if next > max_bytes {
-            break;
-        }
-        acc = next;
-        start -= 1;
-    }
-    &lines[start..]
+    let keep = count_fitting_lines(lines.iter().rev(), max_bytes);
+    &lines[lines.len() - keep..]
 }
 
 /// 선택 경계(`0`)에서 아래쪽 방향으로 누적 바이트가 `max_bytes` 이하가 되는 최대 접두사를 돌려준다.
 pub fn prune_lines_from_bottom(lines: &[Line], max_bytes: usize) -> &[Line] {
-    let mut acc = 0usize;
-    let mut end = 0usize;
-    for line in lines {
-        let Some(next) = acc.checked_add(line.cost()) else {
-            break;
-        };
-        if next > max_bytes {
-            break;
-        }
-        acc = next;
-        end += 1;
-    }
-    &lines[..end]
+    let keep = count_fitting_lines(lines.iter(), max_bytes);
+    &lines[..keep]
 }
 
 /// 남은 예산 `room`을 `prefix`와 `suffix` 총량 비율에 따라 배분해 각각 선택 인접 구간을 취하고,
@@ -64,59 +55,45 @@ pub fn fit_around<'a>(
     suffix: &'a [Line],
     room: usize,
 ) -> (&'a [Line], &'a [Line]) {
-    let p_bytes = total_cost(prefix);
-    let s_bytes = total_cost(suffix);
-    let combined = p_bytes.saturating_add(s_bytes);
-    if combined <= room {
+    let before_bytes = total_cost(prefix);
+    let after_bytes = total_cost(suffix);
+    let total_bytes = before_bytes.saturating_add(after_bytes);
+    if total_bytes <= room {
         return (prefix, suffix);
     }
-    let prefix_share = ((room as u128 * p_bytes as u128) / combined as u128) as usize;
-    let suffix_share = room - prefix_share;
-    let keep_p = prune_lines_from_top(prefix, prefix_share).len();
-    let keep_s = prune_lines_from_bottom(suffix, suffix_share).len();
-    expand_from_cursor(prefix, suffix, keep_p, keep_s, room)
-}
+    let before_quota = ((room as u128 * before_bytes as u128) / total_bytes as u128) as usize;
+    let after_quota = room - before_quota;
+    let mut left_start = prefix.len() - prune_lines_from_top(prefix, before_quota).len();
+    let mut right_end = prune_lines_from_bottom(suffix, after_quota).len();
 
-fn expand_from_cursor<'a>(
-    prefix: &'a [Line],
-    suffix: &'a [Line],
-    kept_before: usize,
-    kept_after: usize,
-    room: usize,
-) -> (&'a [Line], &'a [Line]) {
-    let mut head = prefix.len().saturating_sub(kept_before);
-    let mut tail = kept_after;
-    let used = total_cost(&prefix[head..]).saturating_add(total_cost(&suffix[..tail]));
-    let mut slack = room.saturating_sub(used);
+    let used = total_cost(&prefix[left_start..]).saturating_add(total_cost(&suffix[..right_end]));
+    let mut remaining = room.saturating_sub(used);
 
+    // 줄 단위로 버림된 잔여 바이트가 남아 있으면 선택 경계와 더 가까운 쪽부터 1줄씩 편입한다.
     loop {
-        let up_cost = head
+        let up_fit = left_start
             .checked_sub(1)
-            .map(|idx| prefix[idx].cost())
-            .filter(|&c| c <= slack);
-        let down_cost = suffix.get(tail).map(Line::cost).filter(|&c| c <= slack);
-        match (up_cost, down_cost) {
+            .map(|i| prefix[i].cost())
+            .filter(|&c| c <= remaining);
+        let down_fit = suffix
+            .get(right_end)
+            .map(Line::cost)
+            .filter(|&c| c <= remaining);
+        let take_up = match (up_fit, down_fit) {
             (None, None) => break,
-            (Some(c), None) => {
-                head -= 1;
-                slack -= c;
-            }
-            (None, Some(c)) => {
-                slack -= c;
-                tail += 1;
-            }
-            (Some(cu), Some(cd)) => {
-                if prefix.len() - head <= tail {
-                    head -= 1;
-                    slack -= cu;
-                } else {
-                    slack -= cd;
-                    tail += 1;
-                }
-            }
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (Some(_), Some(_)) => (prefix.len() - left_start) <= right_end,
+        };
+        if take_up {
+            left_start -= 1;
+            remaining -= up_fit.unwrap_or(0);
+        } else {
+            remaining -= down_fit.unwrap_or(0);
+            right_end += 1;
         }
     }
-    (&prefix[head..], &suffix[..tail])
+    (&prefix[left_start..], &suffix[..right_end])
 }
 
 /// `lines`(인덱스 오름차순)를 선택 범위 `span` 기준 앞·선택·뒤 세 슬라이스로 분할한다.

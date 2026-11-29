@@ -9,55 +9,65 @@ use super::stream_reply::{extract_emit_reply_prefix, PlainJsonGuard};
 use super::types::{ProviderKind, MAX_LLM_RESPONSE_BYTES, MAX_LLM_TOOL_CALLS};
 use super::usage::TokenUsage;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct ToolCallFragment {
-    slot: usize,
-    name: Option<String>,
-    args_piece: String,
+#[derive(Debug, PartialEq, Eq)]
+enum StreamAtom {
+    Usage(TokenUsage),
+    Text(String),
+    Thinking(String),
+    ToolStart { slot: usize, name: String },
+    ToolArgs { slot: usize, fragment: String },
+    FullToolCall { name: String, args_json: String },
+    Error(String),
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-struct StreamDelta {
-    text: String,
-    reasoning: String,
-    tool_chunks: Vec<ToolCallFragment>,
-    usage: Option<TokenUsage>,
-    error: Option<String>,
-    done: bool,
+struct StreamFrame {
+    atoms: Vec<StreamAtom>,
+    has_error: bool,
 }
 
-fn dispatch_event_delta(
+impl StreamFrame {
+    fn from_atoms(atoms: Vec<StreamAtom>) -> Self {
+        let has_error = atoms.iter().any(|a| matches!(a, StreamAtom::Error(_)));
+        Self { atoms, has_error }
+    }
+}
+
+fn decode_frame(
     kind: ProviderKind,
     event_name: &str,
     root: &[(String, StrictJsonValue)],
-) -> StreamDelta {
-    let mut delta = StreamDelta::default();
+) -> StreamFrame {
+    let mut atoms = Vec::with_capacity(4);
     if let Some(err) = StrictJsonValue::get_field(root, "error") {
-        delta.error = Some(error_message(err));
-        return delta;
+        let msg = err
+            .as_object()
+            .and_then(|o| StrictJsonValue::get_str(o, "message"))
+            .or_else(|| err.as_str())
+            .unwrap_or("모델 서버가 스트림 오류를 알렸습니다.");
+        atoms.push(StreamAtom::Error(msg.to_string()));
+        return StreamFrame::from_atoms(atoms);
     }
-    delta.usage = super::usage::extract_usage_from_root(kind, root);
+    if let Some(usage) = super::usage::extract_usage_from_root(kind, root) {
+        atoms.push(StreamAtom::Usage(usage));
+    }
     match kind {
-        ProviderKind::Anthropic => decode_anthropic_sse(root, event_name, &mut delta),
-        ProviderKind::Google => decode_gemini_chunk(root, &mut delta),
-        _ => decode_openai_sse(root, &mut delta),
+        ProviderKind::Anthropic => parse_anthropic_atoms(root, event_name, &mut atoms),
+        ProviderKind::Google => parse_gemini_atoms(root, &mut atoms),
+        _ => parse_openai_atoms(root, &mut atoms),
     }
-    delta
+    StreamFrame::from_atoms(atoms)
 }
 
-fn parse_sse_message_delta(kind: ProviderKind, event: &MessageEvent) -> Option<StreamDelta> {
+fn parse_sse_frame(kind: ProviderKind, event: &MessageEvent) -> Option<StreamFrame> {
     if event.data.trim() == "[DONE]" {
-        return Some(StreamDelta {
-            done: true,
-            ..StreamDelta::default()
-        });
+        return Some(StreamFrame::from_atoms(Vec::new()));
     }
     let parsed = StrictJsonValue::parse(&event.data).ok()?;
     let root = parsed.as_object()?;
-    Some(dispatch_event_delta(kind, event.event.as_ref(), root))
+    Some(decode_frame(kind, event.event.as_ref(), root))
 }
 
-fn decode_openai_sse(root: &[(String, StrictJsonValue)], delta: &mut StreamDelta) {
+fn parse_openai_atoms(root: &[(String, StrictJsonValue)], atoms: &mut Vec<StreamAtom>) {
     let Some(first_choice) = StrictJsonValue::get_field(root, "choices")
         .and_then(StrictJsonValue::as_array)
         .and_then(|arr| arr.first())
@@ -65,50 +75,59 @@ fn decode_openai_sse(root: &[(String, StrictJsonValue)], delta: &mut StreamDelta
     else {
         return;
     };
-    if let Some(payload) = StrictJsonValue::get_field(first_choice, "delta")
+    let Some(payload) = StrictJsonValue::get_field(first_choice, "delta")
         .or_else(|| StrictJsonValue::get_field(first_choice, "message"))
         .and_then(StrictJsonValue::as_object)
+    else {
+        return;
+    };
+    if let Some(text) = StrictJsonValue::get_str(payload, "content").filter(|s| !s.is_empty()) {
+        atoms.push(StreamAtom::Text(text.to_string()));
+    }
+    if let Some(thought) = StrictJsonValue::get_str(payload, "reasoning_content")
+        .or_else(|| StrictJsonValue::get_str(payload, "reasoning"))
+        .filter(|s| !s.is_empty())
     {
-        if let Some(text) = StrictJsonValue::get_str(payload, "content") {
-            delta.text.push_str(text);
-        }
-        if let Some(thought) = StrictJsonValue::get_str(payload, "reasoning_content")
-            .or_else(|| StrictJsonValue::get_str(payload, "reasoning"))
-        {
-            delta.reasoning.push_str(thought);
-        }
-        if let Some(calls) =
-            StrictJsonValue::get_field(payload, "tool_calls").and_then(StrictJsonValue::as_array)
-        {
-            for entry in calls.iter().filter_map(StrictJsonValue::as_object) {
-                let slot = StrictJsonValue::get_field(entry, "index")
-                    .and_then(StrictJsonValue::as_u64)
-                    .and_then(|n| usize::try_from(n).ok())
-                    .unwrap_or(0);
-                if slot >= MAX_LLM_TOOL_CALLS {
-                    continue;
-                }
-                if let Some(fn_obj) = StrictJsonValue::get_field(entry, "function")
-                    .and_then(StrictJsonValue::as_object)
-                {
-                    delta.tool_chunks.push(ToolCallFragment {
-                        slot,
-                        name: StrictJsonValue::get_str(fn_obj, "name").map(ToString::to_string),
-                        args_piece: StrictJsonValue::get_str(fn_obj, "arguments")
-                            .unwrap_or("")
-                            .to_string(),
-                    });
-                }
+        atoms.push(StreamAtom::Thinking(thought.to_string()));
+    }
+    if let Some(calls) =
+        StrictJsonValue::get_field(payload, "tool_calls").and_then(StrictJsonValue::as_array)
+    {
+        for entry in calls.iter().filter_map(StrictJsonValue::as_object) {
+            let slot = StrictJsonValue::get_field(entry, "index")
+                .and_then(StrictJsonValue::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            if slot >= MAX_LLM_TOOL_CALLS {
+                continue;
+            }
+            let Some(fn_obj) =
+                StrictJsonValue::get_field(entry, "function").and_then(StrictJsonValue::as_object)
+            else {
+                continue;
+            };
+            if let Some(name) = StrictJsonValue::get_str(fn_obj, "name") {
+                atoms.push(StreamAtom::ToolStart {
+                    slot,
+                    name: name.to_string(),
+                });
+            }
+            if let Some(piece) =
+                StrictJsonValue::get_str(fn_obj, "arguments").filter(|s| !s.is_empty())
+            {
+                atoms.push(StreamAtom::ToolArgs {
+                    slot,
+                    fragment: piece.to_string(),
+                });
             }
         }
     }
-    delta.done = StrictJsonValue::get_str(first_choice, "finish_reason").is_some();
 }
 
-fn decode_anthropic_sse(
+fn parse_anthropic_atoms(
     root: &[(String, StrictJsonValue)],
     event_name: &str,
-    delta: &mut StreamDelta,
+    atoms: &mut Vec<StreamAtom>,
 ) {
     let ev_type = StrictJsonValue::get_str(root, "type").unwrap_or(event_name);
     let block_idx = StrictJsonValue::get_field(root, "index")
@@ -117,247 +136,271 @@ fn decode_anthropic_sse(
         .unwrap_or(0);
     match ev_type {
         "content_block_start" if block_idx < MAX_LLM_TOOL_CALLS => {
-            if let Some(block) = StrictJsonValue::get_field(root, "content_block")
+            let Some(block) = StrictJsonValue::get_field(root, "content_block")
                 .and_then(StrictJsonValue::as_object)
-            {
-                if StrictJsonValue::get_str(block, "type") == Some("tool_use") {
-                    if let Some(name) = StrictJsonValue::get_str(block, "name") {
-                        delta.tool_chunks.push(ToolCallFragment {
-                            slot: block_idx,
-                            name: Some(name.to_string()),
-                            args_piece: String::new(),
-                        });
-                    }
+            else {
+                return;
+            };
+            if StrictJsonValue::get_str(block, "type") == Some("tool_use") {
+                if let Some(name) = StrictJsonValue::get_str(block, "name") {
+                    atoms.push(StreamAtom::ToolStart {
+                        slot: block_idx,
+                        name: name.to_string(),
+                    });
                 }
             }
         }
         "content_block_delta" => {
-            let Some(block_delta) =
+            let Some(delta) =
                 StrictJsonValue::get_field(root, "delta").and_then(StrictJsonValue::as_object)
             else {
                 return;
             };
-            match StrictJsonValue::get_str(block_delta, "type").unwrap_or("") {
-                "text_delta" => delta
-                    .text
-                    .push_str(StrictJsonValue::get_str(block_delta, "text").unwrap_or("")),
-                "thinking_delta" => delta
-                    .reasoning
-                    .push_str(StrictJsonValue::get_str(block_delta, "thinking").unwrap_or("")),
+            match StrictJsonValue::get_str(delta, "type").unwrap_or("") {
+                "text_delta" => {
+                    if let Some(t) =
+                        StrictJsonValue::get_str(delta, "text").filter(|s| !s.is_empty())
+                    {
+                        atoms.push(StreamAtom::Text(t.to_string()));
+                    }
+                }
+                "thinking_delta" => {
+                    if let Some(t) =
+                        StrictJsonValue::get_str(delta, "thinking").filter(|s| !s.is_empty())
+                    {
+                        atoms.push(StreamAtom::Thinking(t.to_string()));
+                    }
+                }
                 "input_json_delta" if block_idx < MAX_LLM_TOOL_CALLS => {
-                    if let Some(piece) = StrictJsonValue::get_str(block_delta, "partial_json") {
-                        delta.tool_chunks.push(ToolCallFragment {
+                    if let Some(piece) =
+                        StrictJsonValue::get_str(delta, "partial_json").filter(|s| !s.is_empty())
+                    {
+                        atoms.push(StreamAtom::ToolArgs {
                             slot: block_idx,
-                            name: None,
-                            args_piece: piece.to_string(),
+                            fragment: piece.to_string(),
                         });
                     }
                 }
                 _ => {}
             }
         }
-        "message_stop" => delta.done = true,
         _ => {}
     }
 }
 
-fn decode_gemini_chunk(root: &[(String, StrictJsonValue)], delta: &mut StreamDelta) {
-    let Some(candidate) = StrictJsonValue::get_field(root, "candidates")
+fn parse_gemini_atoms(root: &[(String, StrictJsonValue)], atoms: &mut Vec<StreamAtom>) {
+    let Some(parts) = StrictJsonValue::get_field(root, "candidates")
         .and_then(StrictJsonValue::as_array)
         .and_then(|c| c.first())
         .and_then(StrictJsonValue::as_object)
+        .and_then(|cand| StrictJsonValue::get_field(cand, "content"))
+        .and_then(StrictJsonValue::as_object)
+        .and_then(|content| StrictJsonValue::get_field(content, "parts"))
+        .and_then(StrictJsonValue::as_array)
     else {
         return;
     };
-    let parts = StrictJsonValue::get_field(candidate, "content")
-        .and_then(StrictJsonValue::as_object)
-        .and_then(|c| StrictJsonValue::get_field(c, "parts"))
-        .and_then(StrictJsonValue::as_array);
-    let mut call_ordinal = 0usize;
-    for part in parts
-        .into_iter()
-        .flatten()
-        .filter_map(StrictJsonValue::as_object)
-    {
+    let mut call_count = 0usize;
+    for part in parts.iter().filter_map(StrictJsonValue::as_object) {
         if let Some(txt) = StrictJsonValue::get_str(part, "text") {
-            let is_thought = StrictJsonValue::get_field(part, "thought")
+            let thought = StrictJsonValue::get_field(part, "thought")
                 .and_then(StrictJsonValue::as_bool)
                 .unwrap_or(false);
-            if is_thought {
-                delta.reasoning.push_str(txt);
+            atoms.push(if thought {
+                StreamAtom::Thinking(txt.to_string())
             } else {
-                delta.text.push_str(txt);
-            }
+                StreamAtom::Text(txt.to_string())
+            });
         }
         if let Some(fc) =
             StrictJsonValue::get_field(part, "functionCall").and_then(StrictJsonValue::as_object)
         {
-            if call_ordinal < MAX_LLM_TOOL_CALLS {
+            if call_count < MAX_LLM_TOOL_CALLS {
                 if let Some(name) = StrictJsonValue::get_str(fc, "name") {
-                    let args = StrictJsonValue::get_field(fc, "args")
+                    let args_json = StrictJsonValue::get_field(fc, "args")
                         .map_or_else(|| "{}".to_string(), StrictJsonValue::to_json_string);
-                    delta.tool_chunks.push(ToolCallFragment {
-                        slot: MAX_LLM_TOOL_CALLS + call_ordinal,
-                        name: Some(name.to_string()),
-                        args_piece: args,
+                    atoms.push(StreamAtom::FullToolCall {
+                        name: name.to_string(),
+                        args_json,
                     });
-                    call_ordinal += 1;
+                    call_count += 1;
                 }
             }
         }
     }
-    if StrictJsonValue::get_str(candidate, "finishReason").is_some() {
-        delta.done = true;
-    }
 }
 
-fn read_sse_deltas(
+fn read_sse_frames(
     kind: ProviderKind,
     decoder: &mut SseDecoder,
     mut chunk: &[u8],
-) -> Result<Vec<StreamDelta>, String> {
-    let mut deltas = Vec::new();
+) -> Result<Vec<StreamFrame>, String> {
+    let mut frames = Vec::new();
     while let Some(event) = decoder.next(&mut chunk) {
-        let SseEvent::Message(event) =
+        let SseEvent::Message(msg) =
             event.map_err(|_| "SSE 이벤트 하나가 허용 크기를 넘었습니다.".to_string())?
         else {
             continue;
         };
-        let Some(delta) = parse_sse_message_delta(kind, &event) else {
+        let Some(frame) = parse_sse_frame(kind, &msg) else {
             continue;
         };
-        let failed = delta.error.is_some();
-        deltas.push(delta);
+        let failed = frame.has_error;
+        frames.push(frame);
         if failed {
             break;
         }
     }
-    Ok(deltas)
+    Ok(frames)
 }
 
-fn error_message(err: &StrictJsonValue) -> String {
-    err.as_object()
-        .and_then(|o| StrictJsonValue::get_str(o, "message"))
-        .or_else(|| err.as_str())
-        .unwrap_or("모델 서버가 스트림 오류를 알렸습니다.")
-        .to_string()
+#[derive(Default)]
+enum ArrayScanPhase {
+    #[default]
+    SeekOpeningBracket,
+    BetweenElements,
+    InsideObject {
+        cursor: usize,
+        depth: usize,
+        in_string: bool,
+        escaped: bool,
+    },
 }
 
 /// RFC 8259 JSON 배열 스트림(`[obj1, obj2]`)을 청크 경계에 걸쳐 재스캔 없이 O(N) 단일 패스로 추출한다.
 #[derive(Default)]
 struct JsonArrayReader {
     buffer: Vec<u8>,
-    started: bool,
-    framer: JsonObjectFramer,
+    read_head: usize,
+    phase: ArrayScanPhase,
     #[cfg(test)]
     examined: usize,
 }
 
-#[derive(Default)]
-struct JsonObjectFramer {
-    cursor: usize,
-    brace_depth: usize,
-    in_string: bool,
-    escape_next: bool,
-}
-
-impl JsonObjectFramer {
-    fn advance_until_close(&mut self, buf: &[u8]) -> Option<usize> {
-        if buf.first() != Some(&b'{') {
-            return None;
+impl JsonArrayReader {
+    fn maybe_compact(&mut self) {
+        if self.read_head >= 4096 {
+            self.buffer.drain(..self.read_head);
+            self.read_head = 0;
         }
-        for (offset, &byte) in buf.iter().enumerate().skip(self.cursor) {
-            if self.in_string {
-                if self.escape_next {
-                    self.escape_next = false;
+    }
+
+    fn advance_delimiters(&mut self) {
+        let mut idx = self.read_head;
+        let len = self.buffer.len();
+        if matches!(self.phase, ArrayScanPhase::SeekOpeningBracket) {
+            while idx < len && self.buffer[idx].is_ascii_whitespace() {
+                idx += 1;
+            }
+            if idx < len {
+                if self.buffer[idx] == b'[' {
+                    idx += 1;
+                }
+                self.phase = ArrayScanPhase::BetweenElements;
+            }
+        }
+        if matches!(self.phase, ArrayScanPhase::BetweenElements) {
+            while idx < len {
+                let b = self.buffer[idx];
+                if b.is_ascii_whitespace() || b == b',' || b == b']' {
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        self.read_head = idx;
+        if self.read_head == self.buffer.len() {
+            self.buffer.clear();
+            self.read_head = 0;
+        }
+    }
+
+    fn scan_current_object(&mut self) -> Option<usize> {
+        let slice = &self.buffer[self.read_head..];
+        let ArrayScanPhase::InsideObject {
+            ref mut cursor,
+            ref mut depth,
+            ref mut in_string,
+            ref mut escaped,
+        } = self.phase
+        else {
+            return None;
+        };
+        #[cfg(test)]
+        {
+            self.examined += slice.len().saturating_sub(*cursor);
+        }
+        for (idx, &byte) in slice.iter().enumerate().skip(*cursor) {
+            if *in_string {
+                if *escaped {
+                    *escaped = false;
                 } else if byte == b'\\' {
-                    self.escape_next = true;
+                    *escaped = true;
                 } else if byte == b'"' {
-                    self.in_string = false;
+                    *in_string = false;
                 }
                 continue;
             }
             match byte {
-                b'"' => self.in_string = true,
-                b'{' => self.brace_depth += 1,
+                b'"' => *in_string = true,
+                b'{' => *depth += 1,
                 b'}' => {
-                    self.brace_depth = self.brace_depth.saturating_sub(1);
-                    if self.brace_depth == 0 {
-                        *self = Self::default();
-                        return Some(offset + 1);
+                    *depth = depth.saturating_sub(1);
+                    if *depth == 0 {
+                        self.phase = ArrayScanPhase::BetweenElements;
+                        return Some(idx + 1);
                     }
                 }
                 _ => {}
             }
         }
-        self.cursor = buf.len();
+        *cursor = slice.len();
         None
     }
-}
 
-fn parse_object(kind: ProviderKind, bytes: &[u8]) -> Option<StreamDelta> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let parsed = StrictJsonValue::parse(text).ok()?;
-    let object = parsed.as_object()?;
-    Some(dispatch_event_delta(kind, "", object))
-}
-
-impl JsonArrayReader {
-    fn skip_delimiters(&mut self) {
-        let mut drop_len = 0;
-        while !self.started {
-            match self.buffer.get(drop_len) {
-                Some(b) if b.is_ascii_whitespace() => drop_len += 1,
-                Some(b'[') => {
-                    drop_len += 1;
-                    self.started = true;
-                }
-                Some(_) => self.started = true,
-                None => break,
-            }
-        }
-        while self
-            .buffer
-            .get(drop_len)
-            .is_some_and(|b| b.is_ascii_whitespace() || *b == b',' || *b == b']')
-        {
-            drop_len += 1;
-        }
-        if drop_len > 0 {
-            self.buffer.drain(..drop_len);
-        }
-    }
-
-    fn push(&mut self, kind: ProviderKind, chunk: &[u8]) -> Result<Vec<StreamDelta>, &'static str> {
-        self.buffer.extend_from_slice(chunk);
-        if self.buffer.len() > MAX_LLM_RESPONSE_BYTES {
+    fn push(&mut self, kind: ProviderKind, chunk: &[u8]) -> Result<Vec<StreamFrame>, &'static str> {
+        self.maybe_compact();
+        let active_len = self.buffer.len().saturating_sub(self.read_head);
+        if active_len.saturating_add(chunk.len()) > MAX_LLM_RESPONSE_BYTES {
             return Err("모델 응답 크기가 허용 상한(512 KiB)을 초과했습니다.");
         }
-        let mut deltas = Vec::new();
+        self.buffer.extend_from_slice(chunk);
+        let mut frames = Vec::new();
         loop {
-            self.skip_delimiters();
-            if self.buffer.is_empty() {
-                break;
-            }
-            #[cfg(test)]
-            {
-                self.examined += self.buffer.len().saturating_sub(self.framer.cursor);
-            }
-            let Some(obj_end) = self.framer.advance_until_close(&self.buffer) else {
-                break;
-            };
-            if let Some(delta) = parse_object(kind, &self.buffer[..obj_end]) {
-                let is_err = delta.error.is_some();
-                deltas.push(delta);
-                self.buffer.drain(..obj_end);
-                if is_err {
+            if !matches!(self.phase, ArrayScanPhase::InsideObject { .. }) {
+                self.advance_delimiters();
+                if self.read_head >= self.buffer.len() {
                     break;
                 }
-            } else {
-                self.buffer.drain(..obj_end);
+                if self.buffer[self.read_head] != b'{' {
+                    break;
+                }
+                self.phase = ArrayScanPhase::InsideObject {
+                    cursor: 0,
+                    depth: 0,
+                    in_string: false,
+                    escaped: false,
+                };
+            }
+            let Some(obj_len) = self.scan_current_object() else {
+                break;
+            };
+            let obj_bytes = &self.buffer[self.read_head..self.read_head + obj_len];
+            let frame_opt = std::str::from_utf8(obj_bytes)
+                .ok()
+                .and_then(|txt| StrictJsonValue::parse(txt).ok())
+                .and_then(|val| val.as_object().map(|obj| decode_frame(kind, "", obj)));
+            self.read_head += obj_len;
+            if let Some(frame) = frame_opt {
+                let failed = frame.has_error;
+                frames.push(frame);
+                if failed {
+                    break;
+                }
             }
         }
-        Ok(deltas)
+        Ok(frames)
     }
 }
 
@@ -413,8 +456,35 @@ impl StreamAssembler {
         }
     }
 
+    fn apply_tool_start(&mut self, slot: usize, name: String) -> bool {
+        let is_emit = name == "emit_copilot_turn";
+        if let Some(existing) = self.tool_slots.iter_mut().find(|(s, _, _)| *s == slot) {
+            if existing.1.is_empty() {
+                existing.1 = name;
+            }
+            return existing.1 == "emit_copilot_turn";
+        }
+        if self.tool_slots.len() < MAX_LLM_TOOL_CALLS * 2 {
+            self.tool_slots.push((slot, name, String::new()));
+            return is_emit;
+        }
+        false
+    }
+
+    fn apply_tool_args(&mut self, slot: usize, fragment: String) -> bool {
+        self.tool_bytes = self.tool_bytes.saturating_add(fragment.len());
+        if let Some(existing) = self.tool_slots.iter_mut().find(|(s, _, _)| *s == slot) {
+            existing.2.push_str(&fragment);
+            return existing.1 == "emit_copilot_turn";
+        }
+        if self.tool_slots.len() < MAX_LLM_TOOL_CALLS * 2 {
+            self.tool_slots.push((slot, String::new(), fragment));
+        }
+        false
+    }
+
     pub fn feed(&mut self, chunk: &[u8]) -> Option<String> {
-        let deltas = match &mut self.wire {
+        let frames = match &mut self.wire {
             Wire::Auto(pre) => {
                 pre.extend_from_slice(chunk);
                 if pre.len() > MAX_LLM_RESPONSE_BYTES {
@@ -434,7 +504,7 @@ impl StreamAssembler {
                         }
                         _ => {
                             let mut decoder = SseDecoder::new();
-                            let res = read_sse_deltas(self.kind, &mut decoder, &initial);
+                            let res = read_sse_frames(self.kind, &mut decoder, &initial);
                             self.wire = Wire::Sse(decoder);
                             res
                         }
@@ -443,7 +513,7 @@ impl StreamAssembler {
                     Ok(Vec::new())
                 }
             }
-            Wire::Sse(decoder) => read_sse_deltas(self.kind, decoder, chunk),
+            Wire::Sse(decoder) => read_sse_frames(self.kind, decoder, chunk),
             Wire::JsonArray(reader) => reader.push(self.kind, chunk).map_err(str::to_string),
             Wire::PlainJson(seen) => {
                 *seen = seen.saturating_add(chunk.len());
@@ -456,52 +526,38 @@ impl StreamAssembler {
         };
         let mut added = String::new();
         let mut touched_emit = false;
-        match deltas {
-            Ok(deltas) => {
-                for delta in deltas {
+        match frames {
+            Ok(frames) => {
+                'outer: for frame in frames {
                     self.events += 1;
-                    if let Some(u) = delta.usage {
-                        self.usage.merge_latest(u);
-                        self.has_usage = true;
-                    }
-                    if let Some(err) = delta.error {
-                        self.failure = Some(err);
-                        break;
-                    }
-                    self.reasoning.push_str(&delta.reasoning);
-                    self.text.push_str(&delta.text);
-                    self.plain_guard
-                        .advance(&self.text, &delta.text, &mut added);
-                    for tc in delta.tool_chunks {
-                        self.tool_bytes = self.tool_bytes.saturating_add(tc.args_piece.len());
-                        if tc.slot >= MAX_LLM_TOOL_CALLS {
-                            if self.tool_slots.len() < MAX_LLM_TOOL_CALLS * 2 {
-                                let is_emit = tc.name.as_deref() == Some("emit_copilot_turn");
-                                self.tool_slots.push((
-                                    usize::MAX,
-                                    tc.name.unwrap_or_default(),
-                                    tc.args_piece,
-                                ));
-                                touched_emit |= is_emit;
+                    for atom in frame.atoms {
+                        match atom {
+                            StreamAtom::Usage(u) => {
+                                self.usage.merge_latest(u);
+                                self.has_usage = true;
                             }
-                        } else if let Some(existing) =
-                            self.tool_slots.iter_mut().find(|(s, _, _)| *s == tc.slot)
-                        {
-                            if let Some(name) = tc.name {
-                                if existing.1.is_empty() {
-                                    existing.1 = name;
+                            StreamAtom::Error(err) => {
+                                self.failure = Some(err);
+                                break 'outer;
+                            }
+                            StreamAtom::Thinking(t) => self.reasoning.push_str(&t),
+                            StreamAtom::Text(t) => {
+                                self.text.push_str(&t);
+                                self.plain_guard.advance(&self.text, &t, &mut added);
+                            }
+                            StreamAtom::ToolStart { slot, name } => {
+                                touched_emit |= self.apply_tool_start(slot, name);
+                            }
+                            StreamAtom::ToolArgs { slot, fragment } => {
+                                touched_emit |= self.apply_tool_args(slot, fragment);
+                            }
+                            StreamAtom::FullToolCall { name, args_json } => {
+                                self.tool_bytes = self.tool_bytes.saturating_add(args_json.len());
+                                if self.tool_slots.len() < MAX_LLM_TOOL_CALLS * 2 {
+                                    touched_emit |= name == "emit_copilot_turn";
+                                    self.tool_slots.push((usize::MAX, name, args_json));
                                 }
                             }
-                            existing.2.push_str(&tc.args_piece);
-                            if existing.1 == "emit_copilot_turn" {
-                                touched_emit = true;
-                            }
-                        } else if self.tool_slots.len() < MAX_LLM_TOOL_CALLS * 2 {
-                            let name = tc.name.unwrap_or_default();
-                            if name == "emit_copilot_turn" {
-                                touched_emit = true;
-                            }
-                            self.tool_slots.push((tc.slot, name, tc.args_piece));
                         }
                     }
                 }
