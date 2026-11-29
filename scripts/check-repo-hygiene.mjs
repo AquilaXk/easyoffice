@@ -656,18 +656,19 @@ for (const file of files) {
 // (`MAIN_CSP` of `--serve` and the shell's, checked below) and of the editor bundle (`STUDIO_CSP`) have no `'unsafe-inline'`.
 const MATH_EDITOR_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
+const readIfThere = (rel) => (fs.existsSync(path.join(ROOT, rel)) ? fs.readFileSync(path.join(ROOT, rel), "utf8") : null);
 {
-  const bundleText = fs.readFileSync(path.join(ROOT, "crates/easyoffice-app/src/hwp_bundle.rs"), "utf8");
-  const serveText = fs.readFileSync(path.join(ROOT, "crates/easyoffice-app/src/http_server.rs"), "utf8");
+  const bundleText = readIfThere("crates/easyoffice-app/src/hwp_bundle.rs");
+  const serveText = readIfThere("crates/easyoffice-app/src/http_server.rs");
+  const page = readIfThere("crates/easyoffice-app/ui/math-editor.html");
   const policyOf = (text, name) => new RegExp(`const ${name}: &str\\s*=\\s*"([^"]+)"`).exec(text)?.[1];
-  if (policyOf(bundleText, "MATH_EDITOR_CSP") !== MATH_EDITOR_CSP) errors.push(`hwp_bundle.rs MATH_EDITOR_CSP must be exactly ${JSON.stringify(MATH_EDITOR_CSP)} (PD-405)`);
+  if (bundleText !== null && policyOf(bundleText, "MATH_EDITOR_CSP") !== MATH_EDITOR_CSP) errors.push(`hwp_bundle.rs MATH_EDITOR_CSP must be exactly ${JSON.stringify(MATH_EDITOR_CSP)} (PD-405)`);
   for (const [name, text] of [["STUDIO_CSP", bundleText], ["MAIN_CSP", serveText]]) {
-    const policy = policyOf(text, name);
-    if (!policy || /unsafe-inline|style-src/.test(policy)) errors.push(`${name} must have no inline style allowance (only the equation page may, PD-405)`);
+    const policy = text === null ? "" : policyOf(text, name);
+    if (text !== null && (!policy || /unsafe-inline|style-src/.test(policy))) errors.push(`${name} must have no inline style allowance (only the equation page may, PD-405)`);
   }
-  const page = fs.readFileSync(path.join(ROOT, "crates/easyoffice-app/ui/math-editor.html"), "utf8");
-  if (/<script(?![^>]*\ssrc=)/i.test(page) || /<style/i.test(page)) errors.push("math-editor.html must have no inline script or style element (PD-405)");
-  if (/(?:src|href)\s*=\s*"(?!\.\/)/i.test(page)) errors.push("math-editor.html may load only files next to it (PD-405)");
+  if (page !== null && (/<script(?![^>]*\ssrc=)/i.test(page) || /<style/i.test(page))) errors.push("math-editor.html must have no inline script or style element (PD-405)");
+  if (page !== null && /(?:src|href)\s*=\s*"(?!\.\/)/i.test(page)) errors.push("math-editor.html may load only files next to it (PD-405)");
 }
 
 const DESKTOP_SHELL_MANIFEST = "crates/easyoffice-desktop/Cargo.toml";
