@@ -12171,6 +12171,49 @@ SOFTWARE.
 
 `crates/easyoffice-app/ui/sheet-adv-filter.js` takes no code. The two spreadsheet libraries that were searched (Univer, Apache-2.0, `packages/sheets-filter`, checked at its `dev` branch; FortuneSheet, MIT, `packages/core/src/modules/filter.ts`) filter one column by values and conditions and have no criteria range, so there was nothing to port. The meaning of the criteria range (the first row names list columns, the rows below are alternatives, the cells of a row all hold) follows the help of the open-source spreadsheet suite and of the Korean spreadsheet program; each criteria row is judged by the engine's existing auto filter conditions (`crates/easyoffice-sheet/src/filter`).
 
+## Spreadsheet window: data consolidation and sparklines (`PD-406`)
+
+### Data consolidation
+
+`crates/easyoffice-app/ui/sheet-consolidate.js` and `sheet-consolidate-ui.js` take no code. No library under an allowed licence was found for this command (`PD-400`), so it is written from the behaviour that the spreadsheet program's help page "여러 워크시트의 데이터 통합" describes (by position, or by category with the labels of the first row, the left column or both; a label found in one range only adds a row or a column; the function and the references are chosen in a dialog), and the numbers come from the engine's own `SUBTOTAL` (the same functions as 부분합). No source of the program or of a library was read for it.
+
+### jQuery Sparkline 2.1.3 (New BSD License)
+
+Source: https://github.com/gwatts/jquery.sparkline (commit `657f42892ee384691e2540fae1f04058da4145d5`: `src/chart-line.js` lines 163-347, `src/chart-bar.js` lines 59-145 and 193-254, `src/chart-tristate.js` lines 67-96). Adapted into `crates/easyoffice-app/ui/sheet-spark-svg.js` (`render`): the plot area, the rounded x position and the y position of a point of a line, the path that breaks at an empty value, the base line, bar height (`floor(height * |v - base| / range) + 1`) and the bars above and below it of a column chart, and the bars up and down and the thin line of a win/loss chart. Changes: the shapes are written as one SVG text and not as canvas calls; the bars share the width of the cell; the bounds, the eight colours and the point options are the sparkline group's of the XLSX extension; an empty cell is a gap, a zero or a span by the group's setting. Only the geometry was ported; the library's option system, canvas and VML drawing and event code were not.
+
+```
+New BSD License
+
+Copyright (c) 2012, Splunk Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+    * Neither the name of Splunk Inc nor the names of its contributors may
+      be used to endorse or promote products derived from this software without
+      specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT
+OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Sparkline XML (`x14:sparklineGroups`)
+
+`crates/easyoffice-formats/src/sheet_sparkline.rs` and `xlsx_sparklines.rs` take no code. The spreadsheet library openpyxl (MIT, version 3.1.5, already listed above) only names this worksheet extension's URI in its table of extension names (`openpyxl/xml/constants.py` line 117) and has no reader or writer for it (checked in the 3.1.5 wheel), so the element and attribute names, their defaults and the limits (`lineWeight` 0 to 1584 points, the date axis reference over one row or column) are those of the open specification of the extension, MS-XLSX 2.4.8 `sparklineGroups`, 2.6.6 `CT_SparklineGroups`, 2.6.7 `CT_SparklineGroup` and 2.6.8 `CT_Sparklines`. Unknown worksheet extensions are kept as written and written back.
+
 ## Copilot panel chat screen (assistant-ui, MIT; `PD-388`)
 
 Source: https://github.com/assistant-ui/assistant-ui at commit `98c2aa0873e5c03a2ea6936f71a882785f0f9b07` (Copyright (c) 2026 AgentbaseAI Inc.). Nothing is vendored or linked at runtime. The files were read into a scratch directory outside the repository; no script or build of them was run.
