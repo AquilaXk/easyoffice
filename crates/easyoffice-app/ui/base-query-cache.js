@@ -1,7 +1,4 @@
-// 참조 구현 (reference implementation): @tanstack/table-core (`TanStack/table`, MIT, Copyright (c) 2016 Tanner Linsley,
-// commit 1cfb2e57cbfecf25e3d4ee1bda32fbd65e4e0327; see `THIRD_PARTY_NOTICES.md`) 단계별 행 파이프라인
-// (`Core -> Filtered -> Sorted -> Grouped`) 구조 참조(이식 코드 0줄).
-// 이 파일은 EasyOffice 자체 코드다: BASE 데이터시트의 `queryTableView` 증분 갱신 캐시와 관계 의존 추적을 제공한다 (PD-317).
+// EasyOffice BASE 증분 쿼리 캐시 — 선택적 행 재평가, 이진 위치 갱신 및 관계 의존 무효화 (PD-317).
 
 (function (host) {
   "use strict";
@@ -10,7 +7,11 @@
   const cmpCode = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const isEmpty = (v) => v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
   const fieldsSig = (fields) => fields.map((f) => `${f.id}\0${f.name}\0${f.type}\0${f.formula || ""}\0${f.relationTableId || ""}\0${(f.options || []).join("\x01")}`).join("\x02");
-  const viewSig = (t) => JSON.stringify([t.filters || [], t.filterConjunction === "or" ? "or" : "and", t.sorts || [], t.groupByFieldId || ""]);
+  const viewSig = (t) => {
+    const fPart = (t.filters || []).map((r) => `${r?.fieldId || ""}\x03${r?.op || ""}\x03${String(r?.value ?? "")}`).join("\x04");
+    const sPart = (t.sorts || []).map((s) => `${s?.fieldId || ""}\x03${s?.dir === "desc" ? "d" : "a"}`).join("\x04");
+    return `${fPart}\x05${t.filterConjunction === "or" ? "or" : "and"}\x05${sPart}\x05${t.groupByFieldId || ""}`;
+  };
 
   function analyzeRelations(table, stateIndex) {
     const visited = new Set(), queue = [table.id], extDeps = new Set();

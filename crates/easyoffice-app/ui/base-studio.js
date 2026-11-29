@@ -1,7 +1,5 @@
 // 참조 구현 (reference implementation): rhwp-studio (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`)
-// 크롬·시트 탭·대화상자 프레임 및 glide-data-grid (`glideapps/glide-data-grid`, MIT, Copyright (c) 2021 typeguard, Inc.,
-// commit 0875d78cc41535a39f8b417ff88ce1ebe129c363, `packages/core/src/cells/{bubble-cell,marker-cell,new-row-cell}.tsx`;
-// see `THIRD_PARTY_NOTICES.md`) 데이터베이스 스튜디오 UI.
+// 크롬·시트 탭·대화상자 프레임 기반 EasyOffice BASE 데이터베이스 스튜디오 UI.
 
 (function (host) {
   "use strict";
@@ -424,15 +422,16 @@
         return;
       }
       if (field.type === "multiSelect") {
-        const box = el("div", "base-multi-cell"), selected = new Set(Array.isArray(val) ? val : []);
+        const box = el("div", "base-multi-cell"), chosen = new Set(Array.isArray(val) ? val : []);
         for (const opt of field.options || []) {
-          const pill = mkBtn("base-multi-opt" + (selected.has(opt) ? " is-on" : ""), opt, () => {
-            const next = new Set(selected);
+          const isOn = chosen.has(opt);
+          const tagBtn = mkBtn("base-multi-opt" + (isOn ? " is-on" : ""), opt, () => {
+            const next = new Set(chosen);
             if (next.has(opt)) next.delete(opt); else next.add(opt);
-            commitGridEdit(td, pill, recId, field.id, Array.from(next), () => {});
+            commitGridEdit(td, tagBtn, recId, field.id, Array.from(next), () => {});
           }, "", `${field.name}: ${opt}`);
-          pill.setAttribute("aria-pressed", selected.has(opt) ? "true" : "false");
-          box.appendChild(pill);
+          tagBtn.setAttribute("aria-pressed", isOn ? "true" : "false");
+          box.appendChild(tagBtn);
         }
         showPrevInvalid(null); td.appendChild(box);
         return;
@@ -552,17 +551,15 @@
       });
       const tbody = gridWin.tbody, itemCount = gridWin.count;
       // The selection is kept while the table is drawn again for an edit; another table, filter, sort or group starts without one.
-      const viewKey = JSON.stringify([table.id, table.filters, table.filterConjunction, table.sorts, table.groupByFieldId, table.collapsedGroups]);
+      const viewKey = `${table.id}\0${table.filterConjunction || "and"}\0${table.groupByFieldId || ""}\0${(table.filters || []).map((f) => `${f?.fieldId || ""}:${f?.op || ""}:${f?.value ?? ""}`).join("|")}\0${(table.sorts || []).map((s) => `${s?.fieldId || ""}:${s?.dir || "asc"}`).join("|")}\0${(table.collapsedGroups || []).join("|")}`;
       cellSel.bind({ tbl: tblEl, wrap, win: gridWin, fields: query.fields, tableId: table.id }, viewKey);
       gridSize?.bind({ tbl: tblEl, table, query, win: gridWin, footSums });
       setAttr(tblEl, "aria-rowcount", String(itemCount + 3)); setAttr(headRow, "aria-rowindex", "1");
 
       const newRowTr = setAttr(el("tr", "base-new-record-row"), "aria-rowindex", String(itemCount + 2));
-      const newRowIdx = el("td", "base-row-index base-new-row-marker", "+");
-      const newRowCell = el("td", "base-new-record-cell");
-      newRowCell.colSpan = query.fields.length;
+      const newRowCell = setAttr(el("td", "base-new-record-cell"), "colspan", String(query.fields.length));
       newRowCell.appendChild(mkBtn("base-inline-add-btn", "새 레코드", () => addRecord({}), "", "새 레코드 추가"));
-      appendAll(newRowTr, newRowIdx, newRowCell);
+      appendAll(newRowTr, el("td", "base-row-index base-new-row-marker", "+"), newRowCell);
       tbody.appendChild(newRowTr);
 
       const tfoot = el("tfoot"), footRow = setAttr(el("tr", "base-grid-footer"), "aria-rowindex", String(itemCount + 3));

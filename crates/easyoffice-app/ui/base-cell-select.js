@@ -1,7 +1,5 @@
-// 참조 구현 (reference implementation): 키 규칙과 글 처리는 `base-cell-nav.js`(glide-data-grid, MIT, Copyright (c) 2021 typeguard, Inc.),
-// 다중 범위·잘라내기·채우기·붙여넣기는 `base-clipboard.js`(glide-data-grid, MIT; Univer, Apache-2.0),
-// 스크롤 계산은 `base-virtual.js`의 자체 행 범위·오프셋 계산을 호출한다.
-// 이 파일은 EasyOffice 자체 코드다: 칸·다중범위·행·열 선택, 채우기 핸들, 키보드 이동, 복사·잘라내기·붙여넣기를 표 DOM에 잇는다 (PD-294, PD-316).
+// EasyOffice BASE 셀·다중 범위·행·열 선택 상태 기계, 채우기 핸들, 키보드 이동 및 클립보드 DOM 브리지 (PD-294, PD-316).
+// 키 규칙과 클립보드 직렬화는 `base-cell-nav.js`와 `base-clipboard.js`를, 행 창 오프셋은 `base-virtual.js`를 사용한다.
 
 (function (host) {
   "use strict";

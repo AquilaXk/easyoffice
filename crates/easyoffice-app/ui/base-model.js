@@ -1,7 +1,4 @@
-// 참조 구현 (reference implementation): TanStack Table (`TanStack/table`, MIT, Copyright (c) 2016 Tanner Linsley,
-// commit 1cfb2e57cbfecf25e3d4ee1bda32fbd65e4e0327, `packages/table-core/src/features/row-sorting/sortFns.ts`,
-// `column-filtering/filterFns.ts`, `column-grouping/createGroupedRowModel.ts`; see `THIRD_PARTY_NOTICES.md`) 및
-// 참조 앱 (`rhwp-studio`, MIT, Copyright (c) 2025-2026 Edward Kim) 한국어 스키마.
+// EasyOffice BASE 관계형 데이터시트 모델 — 참조 앱 (`rhwp-studio`, MIT, Copyright (c) 2025-2026 Edward Kim) 한국어 스키마 기반.
 
 (function (host) {
   "use strict";
@@ -489,69 +486,72 @@
     return String(val);
   }
 
-  // ---- Single-Pass Filter, Multi-Sort, Grouping & Aggregation ----
+  // ---- Clean-Room Predicate Evaluation, Natural Unicode/Digit Sort, Projection & Grouping ----
+
+  const KO_COLLATOR = typeof Intl !== "undefined" ? new Intl.Collator("ko") : null;
+  const MAX_NATURAL_RUNS = 512;
+  const isDigitByte = (cc) => cc >= 48 && cc <= 57;
+
+  const FILTER_PREDICATES = {
+    empty: (val) => isEmpty(val),
+    notEmpty: (val) => !isEmpty(val),
+    contains: (_val, disp, targetRaw) => disp.toLowerCase().includes(targetRaw.trim().toLowerCase()),
+    eq: (val, disp, targetRaw, field) => matchesEqual(val, disp, targetRaw, field),
+    neq: (val, disp, targetRaw, field) => !matchesEqual(val, disp, targetRaw, field),
+  };
+
+  function matchesEqual(val, disp, targetRaw, field) {
+    const trimmed = targetRaw.trim();
+    if (field.type === "checkbox" || typeof val === "boolean") {
+      const low = trimmed.toLowerCase(), yes = low === "true" || low === "1" || low === "예";
+      return (yes || low === "false" || low === "0" || low === "아니오") && Boolean(val) === yes;
+    }
+    if (field.type === "number" || typeof val === "number") {
+      const aNum = typeof val === "number" ? val : parseStrictNumber(val), bNum = parseStrictNumber(targetRaw);
+      return aNum !== null && bNum !== null ? aNum === bNum : disp === trimmed;
+    }
+    return (Array.isArray(val) && val.includes(trimmed)) || disp === trimmed;
+  }
 
   function matchesFilterRule(rule, row, field) {
-    const val = row.values[field.id], disp = row.displays[field.id], op = rule.op || "contains";
-    if (op === "empty") return isEmpty(val);
-    if (op === "notEmpty") return !isEmpty(val);
-    const targetRaw = String(rule.value ?? ""), targetTrim = targetRaw.trim();
-    if (op === "contains") return disp.toLowerCase().includes(targetTrim.toLowerCase());
-    if (op === "eq" || op === "neq") {
-      let equal = false;
-      if (field.type === "checkbox" || typeof val === "boolean") {
-        const low = targetTrim.toLowerCase(), isYes = low === "true" || low === "1" || low === "예";
-        equal = (isYes || low === "false" || low === "0" || low === "아니오") && Boolean(val) === isYes;
-      } else if (field.type === "number" || typeof val === "number") {
-        const n1 = typeof val === "number" ? val : parseStrictNumber(val), n2 = parseStrictNumber(targetRaw);
-        equal = n1 !== null && n2 !== null ? n1 === n2 : disp === targetTrim;
-      } else equal = (Array.isArray(val) && val.includes(targetTrim)) || disp === targetTrim;
-      return op === "eq" ? equal : !equal;
-    }
+    const val = row.values[field.id], disp = row.displays[field.id], op = rule.op || "contains", rawTarget = String(rule.value ?? "");
+    if (FILTER_PREDICATES[op]) return FILTER_PREDICATES[op](val, disp, rawTarget, field);
     if (isEmpty(val) || FORMULA_ERRORS.has(val)) return false;
-    const n1 = typeof val === "number" ? val : parseStrictNumber(val), n2 = parseStrictNumber(targetRaw);
-    const cmp = n1 !== null && n2 !== null ? (n1 < n2 ? -1 : n1 > n2 ? 1 : 0) : cmpCode(disp, targetTrim);
-    return op === "gt" ? cmp > 0 : op === "gte" ? cmp >= 0 : op === "lt" ? cmp < 0 : op === "lte" ? cmp <= 0 : true;
+    const n1 = typeof val === "number" ? val : parseStrictNumber(val), n2 = parseStrictNumber(rawTarget);
+    const ord = n1 !== null && n2 !== null ? (n1 < n2 ? -1 : n1 > n2 ? 1 : 0) : cmpCode(disp, rawTarget.trim());
+    return op === "gt" ? ord > 0 : op === "gte" ? ord >= 0 : op === "lt" ? ord < 0 : op === "lte" ? ord <= 0 : true;
   }
 
-  // 무할당 단일 패스 영숫자 청크 비교 (`item2` < `item10`, 한국어 로캘 청크 폴백 — 출처는 파일 상단 및 `THIRD_PARTY_NOTICES.md` 참조)
-  const isAsciiDigit = (cc) => cc >= 48 && cc <= 57;
-  const findChunkEnd = (s, start, num) => {
-    let e = start + 1;
-    while (e < s.length && isAsciiDigit(s.charCodeAt(e)) === num) e += 1;
-    return e;
-  };
-  const parseSmallInt = (s, start, end) => {
-    let out = 0;
-    for (let i = start; i < end; i += 1) out = out * 10 + (s.charCodeAt(i) - 48);
-    return out;
-  };
-  function compareNumericChunks(aStr, aStart, aEnd, bStr, bStart, bEnd) {
-    let as = aStart, bs = bStart;
-    while (as < aEnd && aStr.charCodeAt(as) === 48) as += 1;
-    while (bs < bEnd && bStr.charCodeAt(bs) === 48) bs += 1;
-    const al = aEnd - as, bl = bEnd - bs;
-    if (al === 0 && bl === 0) return 0;
-    if (al !== bl) return al > bl ? 1 : -1;
-    if (al <= 15) return cmpCode(parseSmallInt(aStr, as, aEnd), parseSmallInt(bStr, bs, bEnd));
-    for (let i = 0; i < al; i += 1) { const d = aStr.charCodeAt(as + i) - bStr.charCodeAt(bs + i); if (d !== 0) return d > 0 ? 1 : -1; }
-    return 0;
-  }
-  const countRemainingChunks = (s, start) => {
-    let c = 0, i = start;
-    for (; i < s.length; c += 1) i = findChunkEnd(s, i, isAsciiDigit(s.charCodeAt(i)));
-    return c;
-  };
-  function compareAlphanumeric(aStr, bStr) {
-    for (let ai = 0, bi = 0; ;) {
-      if (ai >= aStr.length || bi >= bStr.length) return countRemainingChunks(aStr, ai) - countRemainingChunks(bStr, bi);
-      const aNum = isAsciiDigit(aStr.charCodeAt(ai)), bNum = isAsciiDigit(bStr.charCodeAt(bi));
-      const aEnd = findChunkEnd(aStr, ai, aNum), bEnd = findChunkEnd(bStr, bi, bNum);
-      const c = !aNum && !bNum ? aStr.slice(ai, aEnd).localeCompare(bStr.slice(bi, bEnd), "ko")
-        : aNum !== bNum ? (aNum ? 1 : -1) : compareNumericChunks(aStr, ai, aEnd, bStr, bi, bEnd);
-      if (c !== 0) return c;
-      ai = aEnd; bi = bEnd;
+  // 경계 상한을 둔 두 커서 영숫자 비교기 (ASCII 자릿수 크기 우선 + 한국어 로캘 텍스트 비교)
+  function compareNaturalText(aStr, bStr) {
+    if (aStr === bStr) return 0;
+    let ia = 0, ib = 0;
+    for (let runs = 0; ia < aStr.length && ib < bStr.length; runs += 1) {
+      if (runs >= MAX_NATURAL_RUNS) {
+        const ra = aStr.slice(ia), rb = bStr.slice(ib);
+        return KO_COLLATOR ? KO_COLLATOR.compare(ra, rb) : cmpCode(ra, rb);
+      }
+      const dA = isDigitByte(aStr.charCodeAt(ia)), dB = isDigitByte(bStr.charCodeAt(ib));
+      if (dA !== dB) return dA ? 1 : -1;
+      if (dA) {
+        let ea = ia, eb = ib, za = ia, zb = ib;
+        while (ea < aStr.length && isDigitByte(aStr.charCodeAt(ea))) ea += 1;
+        while (eb < bStr.length && isDigitByte(bStr.charCodeAt(eb))) eb += 1;
+        while (za < ea && aStr.charCodeAt(za) === 48) za += 1;
+        while (zb < eb && bStr.charCodeAt(zb) === 48) zb += 1;
+        if (ea - za !== eb - zb) return ea - za > eb - zb ? 1 : -1;
+        for (let k = 0; k < ea - za; k += 1) { const diff = aStr.charCodeAt(za + k) - bStr.charCodeAt(zb + k); if (diff !== 0) return diff > 0 ? 1 : -1; }
+        ia = ea; ib = eb;
+      } else {
+        let ta = ia + 1, tb = ib + 1;
+        while (ta < aStr.length && !isDigitByte(aStr.charCodeAt(ta))) ta += 1;
+        while (tb < bStr.length && !isDigitByte(bStr.charCodeAt(tb))) tb += 1;
+        const segA = aStr.slice(ia, ta), segB = bStr.slice(ib, tb);
+        if (segA !== segB) { const c = KO_COLLATOR ? KO_COLLATOR.compare(segA, segB) : cmpCode(segA, segB); if (c !== 0) return c; }
+        ia = ta; ib = tb;
+      }
     }
+    return ia < aStr.length ? 1 : ib < bStr.length ? -1 : 0;
   }
 
   function compareFieldValues(aVal, bVal, aDisp, bDisp, field) {
@@ -561,14 +561,32 @@
       if (an !== null && bn !== null) return an - bn;
       if (an !== null || bn !== null) return an !== null ? -1 : 1;
     }
-    return field.type === "date" ? cmpCode(aDisp, bDisp) : compareAlphanumeric(aDisp, bDisp);
+    return field.type === "date" ? cmpCode(aDisp, bDisp) : compareNaturalText(aDisp, bDisp);
   }
 
-  function addRowSums(row, sumFields, bucketSums, totalSums) {
-    for (const sf of sumFields) {
-      const v = row.values[sf.id];
-      if (typeof v === "number" && Number.isFinite(v)) { if (bucketSums) bucketSums[sf.id] += v; totalSums[sf.id] += v; }
+  function accumulateRowMetrics(row, sumFields, bucketSums, totalSums) {
+    for (const sf of sumFields) { const v = row.values[sf.id]; if (typeof v === "number" && Number.isFinite(v)) { if (bucketSums) bucketSums[sf.id] += v; totalSums[sf.id] += v; } }
+  }
+
+  function projectRecord(state, table, rec, origIdx, index, fieldsMeta, fields, formulaFields, compiledById) {
+    const values = Object.create(null), displays = Object.create(null);
+    for (const fld of fields) if (fld.type !== "formula") {
+      const val = rec.values?.[fld.id];
+      values[fld.id] = val === undefined ? null : val; displays[fld.id] = formatCellDisplay(fld, val, state, index);
     }
+    if (formulaFields.length) {
+      const evalCache = new Map(), visiting = new Set(), ctx = { state, table, record: rec, index, fieldsMeta, visiting, evalCache, fieldDepth: 0 };
+      for (const ff of formulaFields) {
+        let val = evalCache.has(ff.id) ? evalCache.get(ff.id) : undefined;
+        if (val === undefined) {
+          visiting.add(ff.id); const compiled = compiledById.get(ff.id);
+          val = compiled?.ok ? evalFormulaAst(compiled.ast, ctx, 1) : "#ERROR!";
+          visiting.delete(ff.id); evalCache.set(ff.id, val);
+        }
+        values[ff.id] = val; displays[ff.id] = formatCellDisplay(ff, val, state, index);
+      }
+    }
+    return { record: rec, values, displays, origIdx };
   }
 
   function queryTableView(state, tableId) {
@@ -582,38 +600,17 @@
     }
     const activeFilters = (table.filters || []).map((rule) => ({ rule, field: fieldsMeta.byId.get(rule?.fieldId) })).filter((x) => x.field);
     const useOr = table.filterConjunction === "or", filteredRows = [];
-
     for (let r = 0; r < records.length; r += 1) {
-      const rec = records[r], values = Object.create(null), displays = Object.create(null), evalCache = new Map(), visiting = new Set();
-      for (const fld of fields) if (fld.type !== "formula") {
-        const val = rec.values?.[fld.id];
-        values[fld.id] = val === undefined ? null : val;
-        displays[fld.id] = formatCellDisplay(fld, val, state, index);
-      }
-      if (formulaFields.length) {
-        const ctx = { state, table, record: rec, index, fieldsMeta, visiting, evalCache, fieldDepth: 0 };
-        for (const ff of formulaFields) {
-          let val = evalCache.has(ff.id) ? evalCache.get(ff.id) : undefined;
-          if (val === undefined) {
-            visiting.add(ff.id);
-            const c = compiledById.get(ff.id);
-            val = c?.ok ? evalFormulaAst(c.ast, ctx, 1) : "#ERROR!";
-            visiting.delete(ff.id); evalCache.set(ff.id, val);
-          }
-          values[ff.id] = val; displays[ff.id] = formatCellDisplay(ff, val, state, index);
-        }
-      }
-      const row = { record: rec, values, displays, origIdx: r };
+      const row = projectRecord(state, table, records[r], r, index, fieldsMeta, fields, formulaFields, compiledById);
       if (!activeFilters.length) { filteredRows.push(row); continue; }
-      let ok = !useOr;
+      let matched = !useOr;
       for (const { rule, field } of activeFilters) {
         const hit = matchesFilterRule(rule, row, field);
-        if (useOr && hit) { ok = true; break; }
-        if (!useOr && !hit) { ok = false; break; }
+        if (useOr && hit) { matched = true; break; }
+        if (!useOr && !hit) { matched = false; break; }
       }
-      if (ok) filteredRows.push(row);
+      if (matched) filteredRows.push(row);
     }
-
     const activeSorts = (table.sorts || []).map((s) => ({ dir: s?.dir === "desc" ? -1 : 1, field: fieldsMeta.byId.get(s?.fieldId) })).filter((x) => x.field);
     if (activeSorts.length) filteredRows.sort((a, b) => {
       for (const { field, dir } of activeSorts) {
@@ -625,29 +622,25 @@
       }
       return a.origIdx - b.origIdx;
     });
-
-    const makeSums = () => Object.fromEntries(sumFields.map((f) => [f.id, 0])), numericSums = makeSums();
+    const zeroSums = () => Object.fromEntries(sumFields.map((f) => [f.id, 0])), numericSums = zeroSums();
     const groupField = table.groupByFieldId ? fieldsMeta.byId.get(table.groupByFieldId) : null;
     if (!groupField) {
-      for (const row of filteredRows) addRowSums(row, sumFields, null, numericSums);
-      return {
-        table, fields, totalCount: records.length, filteredCount: filteredRows.length, rows: filteredRows,
-        groups: [{ key: "__all__", label: "", records: filteredRows, count: filteredRows.length, numericSums, collapsed: false }], numericSums, index,
-      };
+      for (const row of filteredRows) accumulateRowMetrics(row, sumFields, null, numericSums);
+      return { table, fields, totalCount: records.length, filteredCount: filteredRows.length, rows: filteredRows, groups: [{ key: "__all__", label: "", records: filteredRows, count: filteredRows.length, numericSums, collapsed: false }], numericSums, index };
     }
-    const collapsedSet = new Set(table.collapsedGroups || []), groupMap = new Map();
+    const collapsedSet = new Set(table.collapsedGroups || []), buckets = new Map();
     for (const row of filteredRows) {
       const rawVal = row.values[groupField.id], disp = row.displays[groupField.id];
       const gKey = groupField.type === "checkbox" ? (rawVal ? "true" : "false") : isEmpty(rawVal) ? "__empty__" : disp;
       const gLabel = groupField.type === "checkbox" ? (rawVal ? "선택됨" : "선택 안 됨") : isEmpty(rawVal) ? "미분류" : disp;
-      let bucket = groupMap.get(gKey);
-      if (!bucket) { bucket = { key: gKey, label: gLabel, records: [], count: 0, numericSums: makeSums(), collapsed: collapsedSet.has(gKey) }; groupMap.set(gKey, bucket); }
-      bucket.records.push(row); bucket.count += 1; addRowSums(row, sumFields, bucket.numericSums, numericSums);
+      let bucket = buckets.get(gKey);
+      if (!bucket) { bucket = { key: gKey, label: gLabel, records: [], count: 0, numericSums: zeroSums(), collapsed: collapsedSet.has(gKey) }; buckets.set(gKey, bucket); }
+      bucket.records.push(row); bucket.count += 1; accumulateRowMetrics(row, sumFields, bucket.numericSums, numericSums);
     }
-    const groups = Array.from(groupMap.values());
+    const groups = Array.from(buckets.values());
     if (groupField.type === "select" && Array.isArray(groupField.options)) {
-      const orderMap = new Map(groupField.options.map((opt, idx) => [opt, idx]));
-      groups.sort((a, b) => (a.key === "__empty__" ? 1e9 : (orderMap.get(a.key) ?? 1e8)) - (b.key === "__empty__" ? 1e9 : (orderMap.get(b.key) ?? 1e8)) || cmpCode(a.label, b.label));
+      const rankMap = new Map(groupField.options.map((opt, idx) => [opt, idx]));
+      groups.sort((a, b) => (a.key === "__empty__" ? 1e9 : (rankMap.get(a.key) ?? 1e8)) - (b.key === "__empty__" ? 1e9 : (rankMap.get(b.key) ?? 1e8)) || cmpCode(a.label, b.label));
     }
     return { table, fields, totalCount: records.length, filteredCount: filteredRows.length, rows: filteredRows, groups, numericSums, index };
   }

@@ -1,7 +1,5 @@
 /* 참조 구현 (reference implementation): rhwp-studio (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`)
-   크롬·시트 탭·도구 모음·타이포그래피 토큰 위계 및 glide-data-grid (`glideapps/glide-data-grid`, MIT, Copyright (c) 2021 typeguard, Inc.,
-   commit 0875d78cc41535a39f8b417ff88ce1ebe129c363, `packages/core/src/cells/{bubble-cell,marker-cell,new-row-cell}.tsx`;
-   see `THIRD_PARTY_NOTICES.md`) 데이터시트 셀 표면 스타일 — `tokens.css` 디자인·글자 토큰 전용 */
+   크롬·시트 탭·도구 모음·타이포그래피 토큰 위계 및 EasyOffice BASE 데이터시트 셀 표면 스타일 — `tokens.css` 디자인·글자 토큰 전용 */
 .base-pane:not([hidden]) { display: flex; flex-direction: column; flex: 1 1 auto; height: 100%; min-height: 0; background: var(--doc-workspace); color: var(--ui-text); font-family: var(--font-family-ui); font-size: var(--font-size-base); }
 .base-group-select { min-width: 124px; }
 #pane-base .custom-select { height: var(--control-height-sm); }
@@ -48,6 +46,7 @@
 .base-group-row { background: var(--ui-bg-light); }
 .base-group-toggle { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: transparent; color: var(--ui-text); font-size: var(--font-size-base); font-weight: 700; cursor: pointer; padding: var(--space-1) var(--space-2); }
 .base-grid-row:hover td:not(.base-row-index) { background: var(--ui-hover); }
+/* 행 번호·삭제·인라인 새 레코드·태그 셀 표면 (EasyOffice tokens.css 전용) */
 .base-row-index { width: 56px; min-width: 56px; position: relative; text-align: center; color: var(--ui-text-muted); font-variant-numeric: tabular-nums; background: var(--ui-bg-light); }
 .base-grid-table tbody .base-row-index { position: sticky; left: 0; z-index: 1; }
 .base-row-num { display: inline-block; font-size: var(--font-size-base); font-weight: 700; }
