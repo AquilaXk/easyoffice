@@ -58,8 +58,11 @@ export function checkRhwpPatchRecord(root, patches) {
   return errors;
 }
 
+/** Blob ids are recorded over LF bytes, so no line-end conversion (Windows `core.autocrlf=true`) may touch the work tree. */
+export const LF_GIT_CONFIG = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
+
 function git(cwd, args, input) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+  return execFileSync("git", [...LF_GIT_CONFIG, ...args], { cwd, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
 }
 
 const blobOf = (dir, rel) => (fs.existsSync(path.join(dir, rel)) ? blobOid(fs.readFileSync(path.join(dir, rel))) : null);

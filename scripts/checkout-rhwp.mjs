@@ -17,10 +17,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { readConfig, resolveGitExecutable, sparseCheckoutPlan, verifyUpstream } from "./verify-rhwp-upstream.mjs";
-import { applyRhwpPatches, checkRhwpPatchRecord, loadRhwpPatches, resetPatchedFiles } from "./rhwp-local-patches.mjs";
+import { LF_GIT_CONFIG, applyRhwpPatches, checkRhwpPatchRecord, loadRhwpPatches, resetPatchedFiles } from "./rhwp-local-patches.mjs";
 
 function run(cwd, args) {
-  return execFileSync(resolveGitExecutable(), args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  return execFileSync(resolveGitExecutable(), [...LF_GIT_CONFIG, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 }
 
 function parseArgs(argv) {

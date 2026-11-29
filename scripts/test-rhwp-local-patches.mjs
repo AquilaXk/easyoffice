@@ -86,6 +86,17 @@ test("a diff whose line ends became CRLF (Windows checkout) still applies to the
   assert.equal(fs.readFileSync(path.join(dir, FILE), "utf8"), PATCHED_TEXT);
 });
 
+test("a work tree whose git config converts line ends to CRLF (Windows autocrlf) still gets the recorded result", () => {
+  const { root, dir } = makeSetup();
+  git(dir, "config", "core.autocrlf", "true");
+  const patches = loadRhwpPatches(root);
+  resetPatchedFiles(dir, patches);
+  applyRhwpPatches(root, dir, patches);
+  assert.equal(fs.readFileSync(path.join(dir, FILE), "utf8"), PATCHED_TEXT);
+  resetPatchedFiles(dir, patches);
+  assert.equal(fs.readFileSync(path.join(dir, FILE), "utf8"), BASE_TEXT);
+});
+
 test("the diffs are applied to the upstream file, again after a reset, and the result must be the recorded one", () => {
   const { root, dir } = makeSetup();
   const patches = loadRhwpPatches(root);
