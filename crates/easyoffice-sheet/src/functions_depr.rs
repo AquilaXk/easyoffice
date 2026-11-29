@@ -288,7 +288,7 @@ impl SheetEngine {
         let period_f = a.num(4)?.trunc();
         let rate = a.num(5)?;
         let basis = a.int_or(6, 0.0)? as i64;
-        if period_f < 0.0 || period_f > MAX_VDB_PERIODS {
+        if !(0.0..=MAX_VDB_PERIODS).contains(&period_f) {
             return Err(FormulaError::Num);
         }
         num(eval_amorlinc(
@@ -316,7 +316,7 @@ impl SheetEngine {
         let period_f = a.num(4)?.trunc();
         let rate = a.num(5)?;
         let basis = a.int_or(6, 0.0)? as i64;
-        if period_f < 0.0 || period_f > MAX_VDB_PERIODS {
+        if !(0.0..=MAX_VDB_PERIODS).contains(&period_f) {
             return Err(FormulaError::Num);
         }
         num(eval_amordegrc(

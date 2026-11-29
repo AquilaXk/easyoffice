@@ -14,6 +14,7 @@ use easyoffice_formats::HAlign;
 use std::borrow::Cow;
 
 type CellResult = Result<EvaluatedCellValue, FormulaError>;
+type RefTarget<'a> = (Option<Cow<'a, str>>, CellRange);
 
 #[inline]
 const fn host_system_token() -> &'static str {
@@ -78,7 +79,7 @@ impl SheetEngine {
         expr: &'a Expr,
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<Option<(Option<Cow<'a, str>>, CellRange)>, FormulaError> {
+    ) -> Result<Option<RefTarget<'a>>, FormulaError> {
         let ep = expr.peeled();
         if let Expr::SheetSpan(sp) = ep {
             if let Some(whole) = self.exact_quoted_sheet(sp, ctx) {

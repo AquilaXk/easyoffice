@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 #[inline]
-fn require_lambda<'a>(
+fn require_lambda(
     engine: &SheetEngine,
     expr: &Expr,
     env: &Env,
@@ -70,7 +70,7 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> ValResult {
-        if args.len() < 3 || args.len() % 2 == 0 {
+        if args.len() < 3 || args.len().is_multiple_of(2) {
             return Err(FormulaError::Value);
         }
         let mut scope = env.clone();

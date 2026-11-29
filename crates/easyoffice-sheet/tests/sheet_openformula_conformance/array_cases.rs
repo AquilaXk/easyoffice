@@ -299,7 +299,7 @@ fn trimrange_variants_trim_leading_and_trailing_blanks() {
 fn subtotal_all_eleven_function_codes_both_1_11_and_101_111() {
     let mut eng = SheetEngine::new("S");
     for (r_idx, v) in [2.0, 4.0, 6.0, 8.0].iter().enumerate() {
-        eng.set_cell(&format!("A{}", r_idx + 1), &v.to_string())
+        eng.set_cell(&format!("A{}", r_idx + 1), v.to_string())
             .unwrap();
     }
     let expected = [

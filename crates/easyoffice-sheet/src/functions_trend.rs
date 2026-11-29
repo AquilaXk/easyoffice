@@ -95,12 +95,14 @@ fn read_numeric_grid(
     Ok(rows)
 }
 
+type TrendInputs = (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>);
+
 /// Validates and aligns `(known_y, known_x, new_x)` shapes for `LINEST`/`LOGEST`/`TREND`/`GROWTH`.
 fn prepare_regression_inputs(
     y: Vec<Vec<f64>>,
     x_opt: Option<Vec<Vec<f64>>>,
     new_x_opt: Option<Vec<Vec<f64>>>,
-) -> Fallible<(Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<Vec<f64>>)> {
+) -> Fallible<TrendInputs> {
     let (yr, yc) = (y.len(), y[0].len());
     let y_is_vec = yr == 1 || yc == 1;
     let x = match x_opt {

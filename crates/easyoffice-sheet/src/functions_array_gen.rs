@@ -308,7 +308,7 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> ValResult {
-        if args.len() < 2 || args.len() % 2 != 0 {
+        if args.len() < 2 || !args.len().is_multiple_of(2) {
             return Err(FormulaError::Value);
         }
         let mut cond_grids: Vec<Arc<Grid>> = Vec::with_capacity(args.len() / 2);

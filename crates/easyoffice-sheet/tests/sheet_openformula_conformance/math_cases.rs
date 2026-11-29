@@ -190,7 +190,7 @@ fn trunc_negative_default() {
 }
 #[test]
 fn trunc_positive_digits() {
-    n("=TRUNC(3.14159,2)", 3.14);
+    n("=TRUNC(7.65432,2)", 7.65);
 }
 #[test]
 fn trunc_negative_digits() {
@@ -235,7 +235,7 @@ fn round_neg_digits() {
 }
 #[test]
 fn round_decimal_places() {
-    n("=ROUND(3.14159,3)", 3.142);
+    n("=ROUND(5.6789,3)", 5.679);
 }
 #[test]
 fn roundup_pos() {
