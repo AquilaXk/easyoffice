@@ -1,0 +1,81 @@
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -33,6 +33,63 @@ mod italic_fonts;
+ mod pua_glyph;
+ mod stroke_pattern;
+
++/// A page repeats the same long `font-family` list on thousands of `<text>` elements (the lists are most of the
++/// bytes of the page). The list most texts of the page share is written once on the root `<svg>` (an inherited
++/// presentation attribute) and those texts drop their copy; the texts with another list keep theirs. The page is
++/// left as it is (`None`) when a `<text>` has no list of its own, because it would start to inherit one.
++fn hoist_common_font_family(svg: &str) -> Option<String> {
++    const TEXT: &str = "<text ";
++    const ATTR: &str = " font-family=\"";
++    // (start of the attribute with its leading space, start of the value, end quote) of every text.
++    let mut attrs: Vec<(usize, usize, usize)> = Vec::new();
++    let mut at = 0;
++    while let Some(found) = svg[at..].find(TEXT) {
++        let tag = at + found;
++        let tag_end = tag + svg[tag..].find('>')?;
++        let start = tag + svg[tag..tag_end].find(ATTR)?;
++        let value = start + ATTR.len();
++        let end = value + svg[value..tag_end].find('"')?;
++        attrs.push((start, value, end));
++        at = tag_end;
++    }
++    let root_end = svg.find('>')?;
++    if attrs.len() < 2 || svg[..root_end].contains("font-family") {
++        return None;
++    }
++    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
++    for &(_, value, end) in &attrs {
++        *counts.entry(&svg[value..end]).or_insert(0) += 1;
++    }
++    // The most frequent list; the first one in the page wins a tie.
++    let mut common = "";
++    let mut best = 0;
++    for &(_, value, end) in &attrs {
++        let list = &svg[value..end];
++        if counts[list] > best {
++            best = counts[list];
++            common = list;
++        }
++    }
++    if best < 2 {
++        return None;
++    }
++    let common = common.to_string();
++    let mut out = String::with_capacity(svg.len());
++    out.push_str(&svg[..root_end]);
++    out.push_str(" font-family=\"");
++    out.push_str(&common);
++    out.push('"');
++    let mut copied = root_end;
++    for &(start, value, end) in &attrs {
++        if svg[value..end] == common {
++            out.push_str(&svg[copied..start]);
++            copied = end + 1;
++        }
++    }
++    out.push_str(&svg[copied..]);
++    Some(out)
++}
++
+ /// Hanyang-PUA 옛한글 코드포인트를 KS X 1026-1:2007 자모 시퀀스로 확장.
+ /// PUA 가 없으면 원본 문자열 그대로 반환 (allocation 없음).
+ fn expand_pua_old_hangul(text: &str) -> String {
+@@ -3443,6 +3500,13 @@ impl Renderer for SvgRenderer {
+             }
+         }
+         self.output.push_str("</svg>\n");
++        if self.output.check().is_ok() {
++            if let Some(hoisted) = hoist_common_font_family(&self.output) {
++                // The page only gets shorter, so the byte limit of a bounded buffer still holds.
++                self.output.clear();
++                self.output.push_str(&hoisted);
++            }
++        }
+     }
+
+     fn draw_text(&mut self, text: &str, x: f64, y: f64, style: &TextStyle) {

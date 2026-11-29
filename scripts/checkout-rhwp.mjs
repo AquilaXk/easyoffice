@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { readConfig, resolveGitExecutable, sparseCheckoutPlan, verifyUpstream } from "./verify-rhwp-upstream.mjs";
+import { applyRhwpPatches, checkRhwpPatchRecord, loadRhwpPatches, resetPatchedFiles } from "./rhwp-local-patches.mjs";
 
 function run(cwd, args) {
   return execFileSync(resolveGitExecutable(), args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -62,9 +63,16 @@ function main() {
   run(dir, ["sparse-checkout", "init", "--no-cone"]);
   run(dir, ["sparse-checkout", "set", "--no-cone", ...plan.sparse]);
   run(dir, fetchArgs);
+  // The local patches (PD-403) are taken off before the pin is checked out and put on again after it, so a patched
+  // file never blocks the checkout and a pin move always starts from the upstream file.
+  const patches = loadRhwpPatches(root);
+  const record = checkRhwpPatchRecord(root, patches);
+  if (record.length > 0) throw new Error(record.join("\n"));
+  resetPatchedFiles(dir, patches);
   run(dir, ["checkout", "-q", "--detach", config.commit]);
   const head = run(dir, ["rev-parse", "HEAD"]).trim();
   if (head !== config.commit) throw new Error(`checked out ${head}, expected ${config.commit}`);
+  applyRhwpPatches(root, dir, patches);
 
   const errors = verifyUpstream(root, { skipVendor: opts.skipVendorCheck });
   if (errors.length > 0) throw new Error(`verification failed:\n${errors.join("\n")}`);

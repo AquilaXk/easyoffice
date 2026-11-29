@@ -15,7 +15,9 @@
  * (config/rhwp-upstream.json), the override baseline, the rhwp version the desktop shell requires
  * (crates/easyoffice-desktop/Cargo.toml, and its Cargo.lock entry; a mismatch with the workspace
  * [patch.crates-io] would fail `cargo --locked`), the gitlink and the sparse checkout. A failed
- * write restores the pin files and the gitlink. The vendored WASM is never rebuilt here.
+ * write restores the pin files and the gitlink. The vendored WASM is never rebuilt here. A file of the checkout that
+ * carries a local patch (config/rhwp-local-patches.json, PD-403) must be unchanged upstream: a changed file refuses the
+ * update until the patches are merged by hand and the record is updated; the checkout applies the patches again.
  *
  * Reference implementation (MIT, Copyright (c) 2025-2026 Edward Kim) of the reference app:
  * scripts/update-rhwp-upstream.mjs (explicit-tag argument, tag-to-commit resolution, version
@@ -30,6 +32,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { normalizedSha256Text, MANIFEST_REL, studioFileRel } from "./hwp-studio-overrides.mjs";
 import { applySvg2pdf, planSvg2pdf, restoreSvg2pdf, SVG2PDF_DIR } from "./rhwp-svg2pdf.mjs";
+import { planRhwpPatches } from "./rhwp-local-patches.mjs";
 import {
   CONFIG_REL,
   LOCK_REL,
@@ -193,6 +196,7 @@ export function planUpdate({ root, tag, acceptOverrides, syncSvg2pdf = false, re
 
   const svg2pdf = planSvg2pdf({ root, remote, url: config.url, commit, sync: syncSvg2pdf });
   problems.push(...svg2pdf.problems);
+  problems.push(...planRhwpPatches({ root, remote, url: config.url, commit }));
 
   const shellManifest = fs.readFileSync(path.join(root, SHELL_MANIFEST_REL), "utf8");
   const nextShellManifest = withShellRhwpVersion(shellManifest, version);

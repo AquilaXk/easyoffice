@@ -48,6 +48,9 @@ function makeRepo({ commit = COMMIT, url = URL_OK, config = {}, gitlink = commit
   fs.writeFileSync(path.join(dir, ".gitmodules"), gitmodulesText(url));
   git(dir, "update-index", "--add", "--cacheinfo", `160000,${gitlink},third_party/rhwp`);
   fs.cpSync(path.join(REPO, "vendor/rhwp-core"), path.join(dir, "vendor/rhwp-core"), { recursive: true });
+  // The module's PROVENANCE names the local patches it was built with; the guard compares them with this record.
+  const patchRecord = path.join(REPO, "config/rhwp-local-patches.json");
+  if (fs.existsSync(patchRecord)) fs.copyFileSync(patchRecord, path.join(dir, "config/rhwp-local-patches.json"));
   for (const rel of [SHELL_MANIFEST_REL, ROOT_MANIFEST_REL]) {
     fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });
     fs.copyFileSync(path.join(REPO, rel), path.join(dir, rel));

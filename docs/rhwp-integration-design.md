@@ -262,6 +262,7 @@ rhwp 저장소는 **추적 파일 41,624개, 약 5.3 GB**다 `[확인]`(`git ls-
   - 재현이 되지 않으면 "CI 빌드 산출물 = 벤더 갱신 PR의 유일한 원천"으로 정책을 정한다(§8 Q10).
 - 주의: 경로 의존(`path = "../../third_party/rhwp"`)으로 빌드하면 툴체인은 **호출 디렉터리**의 것을 쓴다. 서브모듈의 `rust-toolchain.toml`은 적용되지 않으므로 6단계에서는 `cargo +1.93.1`을 명시해야 한다.
 
+- **로컬 패치(PD-403)**: 체크아웃은 읽기 전용이 원칙이지만 `config/rhwp-local-patches.json`에 적은 파일만 `patches/rhwp/*.patch`로 고친다(svg2pdf 복사본의 `config/svg2pdf-local-patches.json`과 같은 방식). 파일마다 업스트림 blob(`base`)과 패치 뒤 blob(`patched`)을 적고, `checkout-rhwp.mjs`가 고정 커밋을 받은 뒤 패치를 적용해 결과가 `patched`인지 확인한다. `verify-rhwp-upstream.mjs`는 수정된 파일이 목록의 파일이고 `patched`와 같을 때만 통과시킨다. `update-rhwp.mjs`는 새 커밋에서 패치된 파일이 `base`와 다르면 갱신을 거부한다(패치를 손으로 합치고 기록을 고친 뒤 다시 실행, 업스트림이 같은 수정을 했으면 패치를 뺀다). WASM은 패치된 체크아웃에서 빌드하고 `PROVENANCE.json`의 `localPatches`가 기록과 같아야 한다.
 - **업스트림 갱신 절차**: `node scripts/update-rhwp.mjs vX.Y.Z --dry-run`으로 계획(태그 → 커밋, 바뀌는 오버라이드)을 확인한 뒤 `--dry-run` 없이 실행한다. 명시 태그만 받고, 오버라이드가 맞춰 둔 업스트림 파일이 바뀌었으면 실패하므로 `apps/hwp-studio`를 다시 맞춘 뒤 `--accept-overrides`로 기준선을 갱신한다. 설정·gitlink·sparse 체크아웃만 바꾸고 벤더 WASM은 다시 빌드하지 않는다. 이어서 위 방법으로 WASM을 빌드해 `vendor-rhwp-core.mjs`로 `PROVENANCE.json`을 갱신하고 `verify-rhwp-upstream.mjs`·위생 가드를 통과시킨다(PD-076).
 
 ### 3.4 프런트엔드 번들과 자산 포함

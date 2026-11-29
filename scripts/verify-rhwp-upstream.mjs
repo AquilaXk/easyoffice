@@ -21,6 +21,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { checkVendorCore } from "./verify-rhwp-core.mjs";
+import { checkPatchedTree, loadRhwpPatches } from "./rhwp-local-patches.mjs";
 
 export const CONFIG_REL = "config/rhwp-upstream.json";
 export const SUBMODULE_PATH = "third_party/rhwp";
@@ -212,8 +213,10 @@ export function checkWorktree(root, config) {
     const head = git(dir, ["rev-parse", "HEAD"]).trim();
     if (head !== config.commit) errors.push(`${config.path} HEAD ${head} differs from pinned ${config.commit}`);
     const porcelain = git(dir, ["status", "--porcelain", "--ignored=no"]).trim();
-    if (porcelain) {
-      errors.push(`${config.path} work tree is modified (upstream must stay read-only):\n${porcelain.split("\n").slice(0, 10).join("\n")}`);
+    // The recorded local patches (config/rhwp-local-patches.json, PD-403) are the only modification allowed.
+    const modified = checkPatchedTree(dir, loadRhwpPatches(root), porcelain ? porcelain.split("\n") : []);
+    if (modified.length > 0) {
+      errors.push(`${config.path} work tree is modified (upstream stays read-only except for the recorded local patches):\n${modified.slice(0, 10).join("\n")}`);
     }
     const remote = git(dir, ["config", "--get", "remote.origin.url"]).trim();
     if (remote !== config.url) errors.push(`${config.path} origin '${remote}' differs from ${config.url}`);

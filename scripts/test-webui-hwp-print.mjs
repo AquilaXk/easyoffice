@@ -305,6 +305,13 @@ test("the sanitizer keeps what the page renderer writes and drops everything els
   assert.deepEqual([...group.children[0].attrs.keys()], ["d"], "a value may not point outside the page");
 });
 
+test("the font-family list on the root svg, where the rhwp patch of PD-403 writes the list most texts share, is kept", async () => {
+  const { internals } = setup({ pages: makePages(1) });
+  const tree = new El("svg", { viewBox: "0 0 10 10", "font-family": "'HCR Batang','Noto Serif KR',serif" }, [new El("text", { x: "0" })]);
+  internals.sanitizeSvg(tree);
+  assert.deepEqual([...tree.attrs.keys()], ["viewBox", "font-family"]);
+});
+
 test("a reference is kept only when it points inside the page or is a plain image", async () => {
   const { internals } = setup({ pages: makePages(1) });
   const hrefs = ["#a", "data:image/jpeg;base64,/9j/", "data:image/svg+xml;base64,PHN2Zz4=", "", "https://evil.example/a.png",

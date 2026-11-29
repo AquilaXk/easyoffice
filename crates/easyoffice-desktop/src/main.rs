@@ -803,4 +803,6 @@ mod pdf_edit_preserve_tests;
 #[cfg(test)]
 mod pdf_edit_tests;
 #[cfg(test)]
+mod pdf_font_family_hoist_tests;
+#[cfg(test)]
 mod perf_bench;

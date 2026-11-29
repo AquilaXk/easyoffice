@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { readConfig } from "./verify-rhwp-upstream.mjs";
+import { loadRhwpPatches, provenancePatches } from "./rhwp-local-patches.mjs";
 import { PROVENANCE_REL, REQUIRED_VENDOR_FILES, VENDOR_DIR_REL, checkVendorCore, describeArtifacts } from "./verify-rhwp-core.mjs";
 
 function parseArgs(argv) {
@@ -58,6 +59,8 @@ function main() {
     // Absolute paths of the build host are mapped away so that the module (panic messages, file names) does not carry them.
     rustflags: opts.rustflags,
     buildCommand: "CARGO_PROFILE_RELEASE_OPT_LEVEL=s RUSTFLAGS=<rustflags> wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp)",
+    // The local patches (config/rhwp-local-patches.json) that were on the checkout the module was built from.
+    localPatches: provenancePatches(loadRhwpPatches(root)),
     buildHost: opts.host ?? `${process.platform}-${process.arch}`,
     artifacts: describeArtifacts(target),
   };

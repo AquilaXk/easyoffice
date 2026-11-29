@@ -8,11 +8,20 @@
   "wasmOptVersion": "117 (version_117)",
   "rustflags": "--remap-path-prefix=<checkout>=/build/rhwp --remap-path-prefix=<CARGO_HOME>=/build/cargo --remap-path-prefix=<RUSTUP_HOME>=/build/rustup --remap-path-prefix=<target dir>=/build/target",
   "buildCommand": "CARGO_PROFILE_RELEASE_OPT_LEVEL=s RUSTFLAGS=<rustflags> wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp)",
+  "localPatches": [
+    {
+      "file": "src/renderer/svg.rs",
+      "patched": "e351aaed642beef09a4c6bba7cd683fd5569c909",
+      "patches": [
+        "PD-403"
+      ]
+    }
+  ],
   "buildHost": "macOS 26 arm64 (host toolchain 1.93.1-aarch64-apple-darwin)",
   "artifacts": {
     "rhwp_bg.wasm": {
-      "bytes": 15680356,
-      "sha256": "025e2b4f6f3e40d1520d652e7b54ffc8418d9ea8a0794008212a91ea5807daf3"
+      "bytes": 15684602,
+      "sha256": "68f9ee5931d007e1bb7c2a2719104deda85827feaabb1a8edf01996e2a4a4bc4"
     },
     "rhwp.js": {
       "bytes": 577464,

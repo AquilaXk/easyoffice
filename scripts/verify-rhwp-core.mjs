@@ -15,6 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadRhwpPatches, provenancePatches } from "./rhwp-local-patches.mjs";
 
 export const VENDOR_DIR_REL = "vendor/rhwp-core";
 export const PROVENANCE_REL = `${VENDOR_DIR_REL}/PROVENANCE.json`;
@@ -104,6 +105,11 @@ export function checkVendorCore(root, config) {
     return [`${PROVENANCE_REL} cannot be parsed: ${err.message}`];
   }
   const errors = [...checkProvenanceFields(provenance, config), ...checkArtifactEntries(provenance.artifacts)];
+  // The module must have been built from the sources the recorded local patches (PD-403) give.
+  const recorded = JSON.stringify(provenancePatches(loadRhwpPatches(root)));
+  if (JSON.stringify(provenance.localPatches ?? []) !== recorded) {
+    errors.push(`${PROVENANCE_REL}: localPatches ${JSON.stringify(provenance.localPatches ?? [])} differ from config/rhwp-local-patches.json ${recorded}; rebuild the module with the patches and run scripts/vendor-rhwp-core.mjs`);
+  }
   if (errors.length > 0) return errors;
   return checkArtifactFiles(dir, provenance.artifacts);
 }
