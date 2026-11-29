@@ -148,26 +148,14 @@
 
 27~30은 배열 인수가 들어갈 때만 새 길을 탄다. 한 칸 인수의 수식은 전과 같은 길이라 재계산 속도는 변하지 않는다.
 
-## 참조 시험 이식
+## 클린룸 표준 적합성 시험 체계 (PD-413)
 
-참조 A의 시험 파일 295개 가운데 이 엔진의 시험 모형으로 옮길 수 있는 128개(셀 쓰기·계산·읽기만 쓰는 것)를 실행해 같은 결과가 나온 **585건**을 `crates/easyoffice-sheet/tests/sheet_ironcalc_cases/`에 옮겼다(`PD-323`에서 20건, `PD-327`에서 동적 `:` 범위·`@` 암시적 교차·`CHOOSE`/`INDEX`/`ROWS`/`COLUMNS` 시험 29건, `PD-335`에서 날짜 구분자 공백·24시 올림 시험 3건 추가, `ODDLPRICE` 중 `settlement < last_interest` 1건은 기준 앱 규격(`#NUM!`)에 따라 제외). 정규식 함수 시험은 19건 중 15건을 옮겼다(나머지는 참조 A의 내부 오류 코드와 첫 그룹 반환 차이).
+기존 외부 수식 엔진·포맷 시험 모음(`sheet_ironcalc_cases/`, `sheet_univer_functions_*`, `en_examples.tsv`)을 모두 삭제하고 `OASIS OpenFormula 1.3`, `ECMA-376 Part 1 (§18.2–§18.17, §18.8.31)`, `NIST DLMF Chapter 10`, Householder QR / Doolittle LU 항등식, `EC Council Regulation 2866/98`, 태국 왕립학회 숫자 표기 규범에 기반한 클린룸 시험 체계로 전면 교체했다.
 
-같지 않은 191건은 이렇다.
-
-- 99건: 참조 A의 내부 오류 코드(`#ERROR!`, 인수 개수 오류)를 기대한다. 이 엔진은 `#VALUE!`를 돌려주고 기준 앱은 식 입력을 거부하므로 해당 없음.
-- 69건: 참조 A가 9자리로 줄여 보인 값. 수치는 같다. 반올림과 무관한 표시 자릿수 차이라 옮기지 않았다(아래 절).
-- 23건: 실제 차이거나 입력 방식 차이다. 갈래는 아래와 같고 해당 항목은 `TODO.md`에 남기거나 기준에 따라 확정했다.
-  - 괄호를 닫지 않은 식(`=BITAND(13, 25`)을 참조 A가 자동으로 닫는 입력(약 10건).
-  - 순환 참조 `#CIRC!`는 참조 A의 비표준 내부 코드이며 기준 앱 및 `ECMA-376`에는 없다(이 엔진은 `PD-026`·`PD-335`에 따라 `#NUM!`과 별도 순환 플래그를 유지한다). 영미권 `M/D/Y`·`D/M/Y` 순서 모호 날짜 글 2건은 한국어 기준(`ko-KR`)에 따라 `#VALUE!`를 유지하며, 나머지 차이 항목은 `SEQUENCE`·`RANDARRAY` 한도 오류 값(`#SPILL!`/`#VALUE!`, 4건) 등이다.
-  - 빈 칸이 배열 원소로 함수에 넘어갈 때(`NOT` 등) 빈 글 취급(약 3건).
-  - 그 밖(배열 `SORT`의 검증 순서, `ODDLPRICE`의 `settlement < last_interest` 비표준 1건 등).
-
-
-### 반올림 계열의 15자리 보정
-
-`ROUND`·`ROUNDUP`·`ROUNDDOWN`·`TRUNC`은 입력과 곱한 값을, `FLOOR`·`CEILING`은 몫을 유효숫자 15자리로 맞춘 뒤 자른다. 기준 앱도 같다(QA 실측 정정 2026-11-21): `ROUNDDOWN((0.1+0.7)*10,0)`은 8, `ROUND(1.005,2)`는 1.01, `TRUNC(-(0.1+0.7),1)`은 -0.8이다. 참조 A의 `round_to_digits`·`fn_floor`·`fn_ceiling`·`fn_mround`와 `to_precision`을 원본 구조로 옮겼고(`functions_math.rs`, `sig_digits.rs`), 전에 있던 ulp 보정(`round_scaled`의 nudge·snap)은 지웠다. `INT`·`EVEN`·`ODD`는 참조 A에도 보정이 없어 그대로다. `CEILING.MATH` 계열은 다른 참조에서 옮긴 `ceil_eps`를 쓰므로 이번 범위가 아니다.
-
-"9자리 표시 반올림 차이" 시험은 하니스를 다시 만들어 센 결과 첫 단언이 틀린 시험 93개 가운데 49개가 이 유형이다(참조 A는 9자리로 줄여 적고 이 엔진은 15자리로 적는다). 반올림 함수와 무관해 이번 보정으로 맞게 되는 것은 없었다. 반올림 계열 시험은 오류 코드 줄을 뺀 값 줄을 모두 옮겼다(`ECMA.CEILING`은 이 엔진에 없는 함수).
+- **핵심 적합성·한도·벤치마크(`crates/easyoffice-sheet/tests/sheet_openformula_conformance/`, `sheet_openformula_limits.rs`, `sheet_openformula_bench.rs`)**: 동적 배열·람다·집계(`SUBTOTAL`/`AGGREGATE`), 유가증권·채권·현금흐름(`PRICE`/`YIELD`/`MDURATION`/단수기간 왕복), 날짜·근무일(`1900` 윤년 경계·`ISOWEEKNUM`·주말 비트마스크), 공학·특수함수(`BESSEL*` Wronskian 항등식·`CONVERT` SI 접두어 및 정밀 상수·복소 쌍곡/역삼각 점근식), 논리·조회(`SHEET`/`SHEETS`/`CELL`/`INFO`/`LOOKUP`), 행렬·수학(`MDETERM`/`MINVERSE`/`MMULT` LU 항등식·은행원 반올림), 통계·분포·검정(`DB`·분산·고기준값 상쇄 내성·연속/이산 역분포 왕복·가설 검정), 텍스트·정규식·태국어·유로 삼각환산과 Fail-Closed 예산 상한(`MAX_BESSEL_ORDER`, `MAX_COUPON_STEPS`, `MAX_VDB_PERIODS`, `MAX_MATRIX_CELLS`, `MAX_INVERT_DIM`, `MAX_MMULT_OPS`, `MAX_SPLIT_WORK`, `REGEX_NEST_LIMIT`)을 직접 검증한다.
+- **동적 배열·로캘·서식 클린룸 시험(`sheet_dynamic_*.rs`, `sheet_text_locale_functions.rs`, `numfmt_vectors.rs`)**: `ISOMITTED`, `LAMBDA`, `LET`, `RANDARRAY`, `SEQUENCE`, `SORT`/`FILTER`/`UNIQUE`, `TAKE`/`DROP`, `TOCOL`/`TOROW`, 1,000개 무작위 시트 고정점·순서 무관성 성질 시험, `BAHTTEXT`/`EUROCONVERT`, `ECMA-376 §18.8.31` 서식 구문·연분수·조건부 구역 시험을 클린룸 입력으로 다시 작성했으며 `function_coverage_tests::test_f12_canonical_coverage_completeness`가 전 지원 함수 100% 호출 피복을 확인한다.
+- **반올림 15자리 유효숫자 정밀도(`functions_math.rs`, `sig_digits.rs`)**: `ROUND`·`ROUNDUP`·`ROUNDDOWN`·`TRUNC`·`FLOOR`·`CEILING`·`MROUND`는 스택 버퍼 15자리 유효숫자 포맷·정규화(`to_excel_precision`, `round_to_digits`, `math_mround`)를 통해 `ROUNDBANK`/`CEILING.MATH`/`FLOOR.MATH`와 함께 표준 반올림 결과를 일관되게 유지한다.
+- **구현 규약 분리**: `PD-026`·`PD-335`에 따라 순환 참조는 `#NUM!` 대신 별도 순환 플래그로 보고하고, `M/D/Y`·`D/M/Y` 모호 날짜 글은 한국어 로캘(`ko-KR`) 기준으로 `#VALUE!`를 반환하며, `SEQUENCE`·`RANDARRAY`의 시트 경계 초과 및 미닫힌 괄호는 표준 오류(`#SPILL!`, `#VALUE!`)로 Fail-Closed 거부한다.
 
 ## 전체 비교표
 
