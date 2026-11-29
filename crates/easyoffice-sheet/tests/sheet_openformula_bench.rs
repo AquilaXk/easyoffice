@@ -15,7 +15,7 @@ fn benchmark_matrix_regression_bessel_and_textsplit() {
     }
     let start = Instant::now();
     for _ in 0..50 {
-        let res = eng.evaluate_formula_str("=SUM(LINEST(B1:B256,A1:A256,TRUE,TRUE))");
+        let res = eng.evaluate_formula_str("=INDEX(LINEST(B1:B256,A1:A256,TRUE,TRUE),1,1)");
         assert!(matches!(res, EvaluatedCellValue::Number(_)));
         black_box(&res);
     }
