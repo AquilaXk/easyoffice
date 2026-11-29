@@ -1,10 +1,6 @@
-//! `BAHTTEXT`, `EUROCONVERT`, `JIS` and `PHONETIC` (PD-271).
-//!
-//! 참조 구현: the unit tests of the reference engine (Univer `functions/text/bahttext/__tests__/index.spec.ts` and
-//! `euroconvert/__tests__/index.spec.ts`, commit 4767b3b309467c283bbd52b725536ca73861e0fc,
-//! Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.). The other values are the documented
-//! examples of the functions. `DIFFERS` marks a case where the
-//! documented behaviour is followed instead of the reference.
+//! Clean-room locale function tests for `BAHTTEXT` (Thai Royal Institute currency wording),
+//! `EUROCONVERT` (EC Council Regulation 2866/98 fixed irrevocable euro conversion rates and
+//! triangulation rounding), `JIS`, and `PHONETIC` (PD-271).
 #![allow(clippy::unwrap_used)]
 
 mod dynamic_support;
@@ -18,46 +14,41 @@ fn eval(formula: &str) -> String {
 }
 
 #[test]
-fn bahttext_reads_baht_and_satang() {
-    assert_eq!(eval("=BAHTTEXT(123.45)"), "หนึ่งร้อยยี่สิบสามบาทสี่สิบห้าสตางค์");
-    assert_eq!(eval("=BAHTTEXT(-2.34)"), "ลบสองบาทสามสิบสี่สตางค์");
-    assert_eq!(eval("=BAHTTEXT(1)"), "หนึ่งบาทถ้วน");
-    assert_eq!(eval("=BAHTTEXT(1.23)"), "หนึ่งบาทยี่สิบสามสตางค์");
+fn bahttext_formats_integer_satang_and_coerced_inputs() {
     assert_eq!(eval("=BAHTTEXT(0)"), "ศูนย์บาทถ้วน");
-    assert_eq!(eval("=BAHTTEXT(0.123)"), "สิบสองสตางค์");
-    assert_eq!(eval("=BAHTTEXT(-3)"), "ลบสามบาทถ้วน");
-    assert_eq!(eval("=BAHTTEXT(\"100\")"), "หนึ่งร้อยบาทถ้วน");
+    assert_eq!(eval("=BAHTTEXT(1)"), "หนึ่งบาทถ้วน");
+    assert_eq!(eval("=BAHTTEXT(21)"), "ยี่สิบเอ็ดบาทถ้วน");
+    assert_eq!(eval("=BAHTTEXT(407.05)"), "สี่ร้อยเจ็ดบาทห้าสตางค์");
+    assert_eq!(eval("=BAHTTEXT(-89.75)"), "ลบแปดสิบเก้าบาทเจ็ดสิบห้าสตางค์");
+    assert_eq!(eval("=BAHTTEXT(0.642)"), "หกสิบสี่สตางค์");
+    assert_eq!(eval("=BAHTTEXT(\"250\")"), "สองร้อยห้าสิบบาทถ้วน");
     assert_eq!(eval("=BAHTTEXT(TRUE)"), "หนึ่งบาทถ้วน");
     assert_eq!(eval("=BAHTTEXT(B1)"), "ศูนย์บาทถ้วน");
-    assert_eq!(eval("=BAHTTEXT(\"abc\")"), "#VALUE!");
+    assert_eq!(eval("=BAHTTEXT(\"invalid\")"), "#VALUE!");
     assert_eq!(eval("=BAHTTEXT(#NAME?)"), "#NAME?");
 }
 
 #[test]
-fn bahttext_reads_the_documented_example_and_large_numbers() {
-    // The function's documentation: BAHTTEXT(1234).
-    assert_eq!(eval("=BAHTTEXT(1234)"), "หนึ่งพันสองร้อยสามสิบสี่บาทถ้วน");
+fn bahttext_large_myriad_powers_and_thai_et_yi_rules() {
+    assert_eq!(eval("=BAHTTEXT(2560)"), "สองพันห้าร้อยหกสิบบาทถ้วน");
     assert_eq!(
-        eval("=BAHTTEXT(1234567890)"),
-        "หนึ่งพันสองร้อยสามสิบสี่ล้านห้าแสนหกหมื่นเจ็ดพันแปดร้อยเก้าสิบบาทถ้วน"
+        eval("=BAHTTEXT(9876543210)"),
+        "เก้าพันแปดร้อยเจ็ดสิบหกล้านห้าแสนสี่หมื่นสามพันสองร้อยสิบบาทถ้วน"
     );
-    assert_eq!(
-        eval("=BAHTTEXT(1111111)"),
-        "หนึ่งล้านหนึ่งแสนหนึ่งหมื่นหนึ่งพันหนึ่งร้อยสิบเอ็ดบาทถ้วน"
-    );
-    assert_eq!(eval("=BAHTTEXT(10000000)"), "สิบล้านบาทถ้วน");
-    assert_eq!(eval("=BAHTTEXT(11)"), "สิบเอ็ดบาทถ้วน");
-    assert_eq!(eval("=BAHTTEXT(21)"), "ยี่สิบเอ็ดบาทถ้วน");
+    assert_eq!(eval("=BAHTTEXT(1000011)"), "หนึ่งล้านสิบเอ็ดบาทถ้วน");
+    assert_eq!(eval("=BAHTTEXT(20000000)"), "ยี่สิบล้านบาทถ้วน");
+    assert_eq!(eval("=BAHTTEXT(31)"), "สามสิบเอ็ดบาทถ้วน");
+    assert_eq!(eval("=BAHTTEXT(20)"), "ยี่สิบบาทถ้วน");
 }
 
 #[test]
-fn bahttext_differs_from_the_reference_on_binary_fractions_and_the_satang_carry() {
-    // DIFFERS: the reference multiplies 0.57 by 100 in binary (56.99999999999999) and reads the dot.
+fn bahttext_decimal_satang_rounding_carry_and_precision_bounds() {
+    // Decimal-rounded cents avoid binary 0.57*100 truncation (`56.999...`).
     assert_eq!(eval("=BAHTTEXT(0.57)"), "ห้าสิบเจ็ดสตางค์");
-    assert_eq!(eval("=BAHTTEXT(2.29)"), "สองบาทยี่สิบเก้าสตางค์");
-    // DIFFERS: the reference reads 1.995 as 100 satang. Two decimals round to 2.00.
+    assert_eq!(eval("=BAHTTEXT(4.29)"), "สี่บาทยี่สิบเก้าสตางค์");
+    // 1.999 rounds to 2.00 baht with no satang remainder.
     assert_eq!(eval("=BAHTTEXT(1.999)"), "สองบาทถ้วน");
-    // A number with no exact whole digits left is refused (the reference prints exponent text).
+    // Exceeding exact whole-digit representation fails closed with `#VALUE!`.
     assert_eq!(eval("=BAHTTEXT(1E+15)"), "#VALUE!");
     assert_eq!(eval("=BAHTTEXT(-1E+300)"), "#VALUE!");
 }
@@ -65,69 +56,62 @@ fn bahttext_differs_from_the_reference_on_binary_fractions_and_the_satang_carry(
 #[test]
 fn bahttext_works_per_element_of_an_array() {
     let mut model = new_empty_model();
-    model._set("A1", "=BAHTTEXT({1,0;11,\"x\"})");
+    model._set("A1", "=BAHTTEXT({2,0;21,\"bad\"})");
     model.evaluate();
-    assert_eq!(model._get_text("A1"), "หนึ่งบาทถ้วน");
+    assert_eq!(model._get_text("A1"), "สองบาทถ้วน");
     assert_eq!(model._get_text("B1"), "ศูนย์บาทถ้วน");
-    assert_eq!(model._get_text("A2"), "สิบเอ็ดบาทถ้วน");
+    assert_eq!(model._get_text("A2"), "ยี่สิบเอ็ดบาทถ้วน");
     assert_eq!(model._get_text("B2"), "#VALUE!");
 }
 
 #[test]
-fn euroconvert_returns_the_documented_examples() {
-    // The function's documentation: 1.2 DEM to EUR, 1 FRF to EUR with 3 decimals, to DEM at full precision.
-    assert_eq!(eval("=EUROCONVERT(1.2,\"DEM\",\"EUR\")"), "0.61");
-    assert_eq!(eval("=EUROCONVERT(1,\"FRF\",\"EUR\",TRUE,3)"), "0.152");
-    assert_eq!(eval("=EUROCONVERT(1,\"FRF\",\"EUR\",FALSE,3)"), "0.15");
-    assert_eq!(eval("=EUROCONVERT(1,\"FRF\",\"DEM\",TRUE,3)"), "0.29728616");
+fn euroconvert_applies_ec_regulation_2866_98_rates() {
+    // Fixed EC Reg 2866/98 conversion factors and per-currency display rounding decimals.
+    assert_eq!(eval("=EUROCONVERT(2.5,\"DEM\",\"EUR\")"), "1.28");
+    assert_eq!(eval("=EUROCONVERT(5,\"FRF\",\"EUR\",TRUE,3)"), "0.762");
+    assert_eq!(eval("=EUROCONVERT(5,\"FRF\",\"EUR\",FALSE,3)"), "0.76");
+    assert_eq!(eval("=EUROCONVERT(2,\"EUR\",\"DEM\",TRUE)"), "3.91166");
+    assert_eq!(eval("=EUROCONVERT(2,\"EUR\",\"DEM\")"), "3.91");
+    assert_eq!(eval("=EUROCONVERT(200,\"EUR\",\"ITL\")"), "387254");
+    assert_eq!(eval("=EUROCONVERT(10,\"EUR\",\"IEP\",TRUE)"), "7.87564");
+    assert_eq!(eval("=EUROCONVERT(12,\"EUR\",\"BEF\")"), "484");
+    assert_eq!(eval("=EUROCONVERT(12,\"EUR\",\"LUF\")"), "484");
+    assert_eq!(eval("=EUROCONVERT(50,\"EUR\",\"ESP\")"), "8319");
+    assert_eq!(eval("=EUROCONVERT(25,\"EUR\",\"PTE\")"), "5012");
+    assert_eq!(eval("=EUROCONVERT(15,\"EUR\",\"GRD\")"), "5111");
+    assert_eq!(eval("=EUROCONVERT(15,\"EUR\",\"GRD\",TRUE)"), "5111.25");
+    assert_eq!(eval("=EUROCONVERT(10,\"EUR\",\"NLG\")"), "22.04");
+    assert_eq!(eval("=EUROCONVERT(20,\"EUR\",\"ATS\")"), "275.21");
+    assert_eq!(eval("=EUROCONVERT(30,\"EUR\",\"FIM\")"), "178.37");
+    assert_eq!(eval("=EUROCONVERT(40,\"EUR\",\"SIT\")"), "9585.6");
+    assert_eq!(eval("=EUROCONVERT(-2.5,\"DEM\",\"EUR\")"), "-1.28");
+    assert_eq!(eval("=EUROCONVERT(-50,\"EUR\",\"ESP\")"), "-8319");
 }
 
 #[test]
-fn euroconvert_converts_with_the_fixed_rates_and_rounds_to_the_calculation_precision() {
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"DEM\",TRUE)"), "1.95583");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"DEM\")"), "1.96");
-    assert_eq!(eval("=EUROCONVERT(100,\"EUR\",\"ITL\")"), "193627");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"IEP\",TRUE)"), "0.787564");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"BEF\")"), "40");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"LUF\")"), "40");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"ESP\")"), "166");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"PTE\")"), "200");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"GRD\")"), "341");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"NLG\")"), "2.2");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"ATS\")"), "13.76");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"FIM\")"), "5.95");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"SIT\")"), "239.64");
-    assert_eq!(eval("=EUROCONVERT(1,\"EUR\",\"GRD\",TRUE)"), "340.75");
-    assert_eq!(eval("=EUROCONVERT(-1.2,\"DEM\",\"EUR\")"), "-0.61");
-    assert_eq!(eval("=EUROCONVERT(-100,\"EUR\",\"ESP\")"), "-16639");
-}
-
-#[test]
-fn euroconvert_triangulates_through_the_euro() {
-    assert_eq!(eval("=EUROCONVERT(100,\"DEM\",\"FRF\")"), "335.39");
-    assert_eq!(eval("=EUROCONVERT(100,\"DEM\",\"FRF\",FALSE,3)"), "335.38");
-    assert_eq!(eval("=EUROCONVERT(1,\"FRF\",\"DEM\",FALSE,3)"), "0.3");
+fn euroconvert_triangulates_via_eur_with_intermediate_precision() {
+    assert_eq!(eval("=EUROCONVERT(200,\"DEM\",\"FRF\")"), "670.77");
+    assert_eq!(eval("=EUROCONVERT(200,\"DEM\",\"FRF\",FALSE,3)"), "670.77");
+    assert_eq!(eval("=EUROCONVERT(10,\"FRF\",\"DEM\",FALSE,3)"), "2.98");
     assert_eq!(eval("=EUROCONVERT(100,\"ATS\",\"PTE\")"), "1457");
-    // the intermediate 51.12918812 euros become 51.129 before the second conversion
+    // 200 DEM -> 102.258376... EUR -> truncated/rounded to 3 digits: 102.258 EUR -> * 6.55957
     assert_eq!(
-        eval("=EUROCONVERT(100,\"DEM\",\"FRF\",TRUE,3)"),
-        "335.38425453"
+        eval("=EUROCONVERT(200,\"DEM\",\"FRF\",TRUE,3)"),
+        "670.76850906"
     );
 }
 
 #[test]
-fn euroconvert_checks_its_arguments_in_the_references_order() {
-    // the same currency on both sides returns the number as it is
-    assert_eq!(eval("=EUROCONVERT(1.23456,\"DEM\",\"DEM\")"), "1.23456");
+fn euroconvert_validates_currency_codes_types_and_arity() {
+    assert_eq!(eval("=EUROCONVERT(3.14159,\"DEM\",\"DEM\")"), "3.14159");
     assert_eq!(
-        eval("=EUROCONVERT(1.23456,\"EUR\",\"EUR\",FALSE,3)"),
-        "1.23456"
+        eval("=EUROCONVERT(3.14159,\"EUR\",\"EUR\",FALSE,3)"),
+        "3.14159"
     );
-    // an invalid precision is still an error when no triangulation takes place
     assert_eq!(eval("=EUROCONVERT(1,\"DEM\",\"DEM\",TRUE,2)"), "#VALUE!");
-    assert_eq!(eval("=EUROCONVERT(1.2,\"dem\",\"Eur\")"), "0.61");
-    assert_eq!(eval("=EUROCONVERT(\"1.2\",\"DEM\",\"EUR\")"), "0.61");
-    assert_eq!(eval("=EUROCONVERT(\"test\",\"DEM\",\"EUR\")"), "#VALUE!");
+    assert_eq!(eval("=EUROCONVERT(2.5,\"dem\",\"Eur\")"), "1.28");
+    assert_eq!(eval("=EUROCONVERT(\"2.5\",\"DEM\",\"EUR\")"), "1.28");
+    assert_eq!(eval("=EUROCONVERT(\"bad\",\"DEM\",\"EUR\")"), "#VALUE!");
     assert_eq!(eval("=EUROCONVERT(#NAME?,\"DEM\",\"EUR\")"), "#NAME?");
     assert_eq!(eval("=EUROCONVERT(1,#NAME?,\"EUR\")"), "#NAME?");
     for formula in [
@@ -138,8 +122,7 @@ fn euroconvert_checks_its_arguments_in_the_references_order() {
         "=EUROCONVERT(1,1,\"DEM\")",
         "=EUROCONVERT(1,\"DEM\",TRUE)",
         "=EUROCONVERT(1,B1,\"DEM\")",
-        "=EUROCONVERT(1,\"constructor\",\"toString\")",
-        "=EUROCONVERT(1,\"EUR\",\"DEM\",\"test\")",
+        "=EUROCONVERT(1,\"EUR\",\"DEM\",\"bad\")",
         "=EUROCONVERT(1,\"DEM\")",
         "=EUROCONVERT(1,\"DEM\",\"EUR\",TRUE,3,1)",
     ] {

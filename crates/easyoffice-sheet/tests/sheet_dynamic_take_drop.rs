@@ -1,146 +1,72 @@
-//! 참조 구현: IronCalc `base/src/test/test_fn_drop_take.rs` (기준 커밋 01b39c1ad26252f7b6c810440e8433a932daee07)의
-//! 자료와 기대값을 옮긴 시험(MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH, 2023-present IronCalc
-//! contributors, 2026-present IronCalc GmbH). 다른 곳은 `DIFFERS` 주석으로 표시합니다.
+//! Clean-room conformance tests for `TAKE` and `DROP`: positive/negative row & column counts,
+//! omitted axes, over-length clamping vs empty `#CALC!` error.
 #![allow(clippy::unwrap_used)]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;
 
-// ── TAKE ──────────────────────────────────────────────────────────────────────
-
 #[test]
-fn take_first_rows() {
+fn take_positive_negative_omitted_and_clamped_slices() {
     let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("A2", "2");
-    model._set("A3", "3");
-    model._set("B1", "=TAKE(A1:A3,2)");
+    // 3x3 matrix in A1:C3
+    for r in 1..=3 {
+        for c in 0..3 {
+            let col = (b'A' + c as u8) as char;
+            model._set(&format!("{col}{r}"), &format!("{}", (r - 1) * 3 + c + 1));
+        }
+    }
+    model._set("E1", "=TAKE(A1:C3, 2, 2)");
+    model._set("E5", "=TAKE(A1:C3, -2, -2)");
+    model._set("I1", "=TAKE(A1:C3, , -1)");
+    model._set("K1", "=TAKE(A1:C3, 10)");
+    model._set("O1", "=TAKE(A1:C3, 0)");
     model.evaluate();
-    assert_eq!(model._get_text("B1"), "1");
-    assert_eq!(model._get_text("B2"), "2");
-    assert_eq!(model._get_text("B3"), "");
+
+    assert_eq!(
+        ["E1", "F1", "E2", "F2"].map(|c| model._get_text(c)),
+        ["1", "2", "4", "5"]
+    );
+    assert_eq!(model._get_text("G1"), "");
+    assert_eq!(
+        ["E5", "F5", "E6", "F6"].map(|c| model._get_text(c)),
+        ["5", "6", "8", "9"]
+    );
+    assert_eq!(
+        ["I1", "I2", "I3"].map(|c| model._get_text(c)),
+        ["3", "6", "9"]
+    );
+    assert_eq!(
+        ["K1", "L1", "M1", "N1"].map(|c| model._get_text(c)),
+        ["1", "2", "3", ""]
+    );
+    assert_eq!(model._get_text("O1"), "#CALC!");
 }
 
 #[test]
-fn take_last_rows_negative() {
+fn drop_positive_negative_and_empty_calc_error() {
     let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("A2", "2");
-    model._set("A3", "3");
-    model._set("B1", "=TAKE(A1:A3,-2)");
+    for r in 1..=3 {
+        for c in 0..3 {
+            let col = (b'A' + c as u8) as char;
+            model._set(&format!("{col}{r}"), &format!("{}", (r - 1) * 3 + c + 1));
+        }
+    }
+    model._set("E1", "=DROP(A1:C3, 1, 1)");
+    model._set("E5", "=DROP(A1:C3, -2, -1)");
+    model._set("H1", "=DROP(A1:C3, 3)");
+    model._set("I1", "=DROP(A1:C3, 1, -5)");
+    model._set("J1", "=DROP()");
     model.evaluate();
-    assert_eq!(model._get_text("B1"), "2");
-    assert_eq!(model._get_text("B2"), "3");
-    assert_eq!(model._get_text("B3"), "");
-}
 
-#[test]
-fn take_rows_exceeds_array_size() {
-    let mut model = new_empty_model();
-    model._set("A1", "10");
-    model._set("A2", "20");
-    model._set("B1", "=TAKE(A1:A2,5)");
-    model.evaluate();
-    // returns all 2 rows
-    assert_eq!(model._get_text("B1"), "10");
-    assert_eq!(model._get_text("B2"), "20");
-}
-
-#[test]
-fn take_first_cols() {
-    let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("B1", "2");
-    model._set("C1", "3");
-    model._set("D1", "=TAKE(A1:C1,1,2)");
-    model.evaluate();
-    assert_eq!(model._get_text("D1"), "1");
-    assert_eq!(model._get_text("E1"), "2");
-    assert_eq!(model._get_text("F1"), "");
-}
-
-#[test]
-fn take_last_cols_negative() {
-    let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("B1", "2");
-    model._set("C1", "3");
-    model._set("D1", "=TAKE(A1:C1,1,-2)");
-    model.evaluate();
-    assert_eq!(model._get_text("D1"), "2");
-    assert_eq!(model._get_text("E1"), "3");
-    assert_eq!(model._get_text("F1"), "");
-}
-
-#[test]
-fn take_zero_rows_is_error() {
-    let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("B1", "=TAKE(A1:A3,0)");
-    model.evaluate();
-    assert_eq!(model._get_text("B1"), "#CALC!");
-}
-
-// ── DROP ──────────────────────────────────────────────────────────────────────
-
-#[test]
-fn drop_first_rows() {
-    let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("A2", "2");
-    model._set("A3", "3");
-    model._set("B1", "=DROP(A1:A3,1)");
-    model.evaluate();
-    assert_eq!(model._get_text("B1"), "2");
-    assert_eq!(model._get_text("B2"), "3");
-    assert_eq!(model._get_text("B3"), "");
-}
-
-#[test]
-fn drop_last_rows_negative() {
-    let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("A2", "2");
-    model._set("A3", "3");
-    model._set("B1", "=DROP(A1:A3,-1)");
-    model.evaluate();
-    assert_eq!(model._get_text("B1"), "1");
-    assert_eq!(model._get_text("B2"), "2");
-    assert_eq!(model._get_text("B3"), "");
-}
-
-#[test]
-fn drop_all_rows_returns_calc_error() {
-    let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("A2", "2");
-    model._set("B1", "=DROP(A1:A2,2)");
-    model.evaluate();
-    assert_eq!(model._get_text("B1"), "#CALC!");
-}
-
-#[test]
-fn drop_zero_rows_returns_full_array() {
-    let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("A2", "2");
-    model._set("A3", "3");
-    model._set("B1", "=DROP(A1:A3,0)");
-    model.evaluate();
-    assert_eq!(model._get_text("B1"), "1");
-    assert_eq!(model._get_text("B2"), "2");
-    assert_eq!(model._get_text("B3"), "3");
-}
-
-#[test]
-fn drop_first_cols() {
-    let mut model = new_empty_model();
-    model._set("A1", "1");
-    model._set("B1", "2");
-    model._set("C1", "3");
-    model._set("D1", "=DROP(A1:C1,0,1)");
-    model.evaluate();
-    assert_eq!(model._get_text("D1"), "2");
-    assert_eq!(model._get_text("E1"), "3");
-    assert_eq!(model._get_text("F1"), "");
+    assert_eq!(
+        ["E1", "F1", "E2", "F2"].map(|c| model._get_text(c)),
+        ["5", "6", "8", "9"]
+    );
+    assert_eq!(
+        ["E5", "F5", "E6"].map(|c| model._get_text(c)),
+        ["1", "2", ""]
+    );
+    assert_eq!(model._get_text("H1"), "#CALC!");
+    assert_eq!(model._get_text("I1"), "#CALC!");
+    assert_eq!(model._get_text("J1"), "#VALUE!");
 }

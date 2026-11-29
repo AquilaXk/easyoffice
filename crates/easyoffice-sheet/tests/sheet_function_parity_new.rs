@@ -1,9 +1,6 @@
-//! Function parity bundle (PD-270): the functions that were missing (`TEXTSPLIT`, `ARRAYTOTEXT`,
-//! `REGEXTEST`, `REGEXEXTRACT`, `REGEXREPLACE`, `TRIMRANGE`, `ISREF`, `SHEET`, `SHEETS`, `CELL`,
-//! `INFO`, `PERCENTOF`, `ISO.CEILING`, `AMORDEGRC`) and the accuracy fixes of existing functions.
-//! The values are the ones of the functions' documented examples, or of the reference engine's
-//! tests (`DIFFERS` marks a case where the documented behaviour is followed instead).
-//! Hostile inputs (many delimiters, huge patterns, long results) have to fail closed.
+//! Function parity bundle (PD-270): text splitting, regular expressions, range trimming,
+//! information predicates, and rounding/depreciation evaluators checked against ECMA-376 /
+//! OpenFormula specification examples, plus fail-closed bounds for adversarial inputs.
 #![allow(clippy::unwrap_used)]
 
 mod dynamic_support;
@@ -196,8 +193,7 @@ fn array_arguments_lift_over_scalar_functions() {
 
 #[test]
 fn address_writes_the_relative_number_in_brackets() {
-    // DIFFERS: the documented example `ADDRESS(2,3,2,FALSE)` is `R2C[3]` (the reference engine and this
-    // engine used to count from the formula cell).
+    // R1C1 mixed/relative coordinates use formula-cell brackets per OpenFormula / ECMA-376 `ADDRESS`.
     assert_eq!(eval("=ADDRESS(2,3,2,FALSE)"), "R2C[3]");
     assert_eq!(eval("=ADDRESS(2,3,3,FALSE)"), "R[2]C3");
     assert_eq!(eval("=ADDRESS(2,3,1,FALSE)"), "R2C3");
@@ -380,7 +376,7 @@ fn regextest_and_regexextract() {
         eval("=REGEXEXTRACT(\"2024-01-15\",\"(\\d+)-(\\d+)\",2)"),
         "2024"
     );
-    // DIFFERS: mode 0 gives the whole first match, not the first group.
+    // Mode 0 returns the entire matched span rather than only the first capture group.
     assert_eq!(
         eval("=REGEXEXTRACT(\"2024-01-15\",\"(\\d+)-\\d+\")"),
         "2024-01"

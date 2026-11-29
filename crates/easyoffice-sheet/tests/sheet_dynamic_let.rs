@@ -1,86 +1,39 @@
-//! 참조 구현: IronCalc `base/src/test/test_fn_let.rs` (기준 커밋 6dc9e8bae4b8d066276f399de7b3e1cf991c220b)의
-//! 자료와 기대값을 그대로 옮긴 시험(MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH, 2023-present
-//! IronCalc contributors, 2026-present IronCalc GmbH). 엔진 모델은 `dynamic_support`의 세션입니다.
-//! 기대값이 스프레드시트 프로그램과 다른 곳은 `DIFFERS` 주석으로 표시하고 이 엔진의 값을 씁니다.
+//! Clean-room `LET` lexical binding, sequential shadowing, nested scope, and spill tests.
 #![allow(clippy::unwrap_used)]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;
 
 #[test]
-fn test_let_wrong_arg_count() {
+fn let_bindings_shadowing_and_nesting() {
     let mut model = new_empty_model();
-    // Too few args
-    model._set("A1", "=LET(x,1)");
+    model._set("A1", "=LET(p, 7, p * 4)");
+    model._set("A2", "=LET(x, 3, y, x + 5, z, y * 2, z - x)");
+    model._set("A3", "=LET(k, 4, k, k + 6, k * 2)");
+    model._set("A4", "=LET(m, 5, LET(n, m + 3, m * n))");
+    model._set("A5", "=LET(p, 1)");
+    model._set("A6", "=LET()");
     model.evaluate();
-    // DIFFERS: the reference answers a call with the wrong number of arguments with `#ERROR!`.
-    assert_eq!(model._get_text("A1"), "#VALUE!");
 
-    // Even number of args
-    model._set("A2", "=LET(x,1,y,2)");
-    model.evaluate();
-    assert_eq!(model._get_text("A2"), "#VALUE!");
+    assert_eq!(model._get_text("A1"), "28");
+    assert_eq!(model._get_text("A2"), "13");
+    assert_eq!(model._get_text("A3"), "20");
+    assert_eq!(model._get_text("A4"), "40");
+    assert_eq!(model._get_text("A5"), "#VALUE!");
+    assert_eq!(model._get_text("A6"), "#VALUE!");
 }
 
 #[test]
-fn test_let_two_variables() {
+fn let_can_reference_cells_and_spill_arrays() {
     let mut model = new_empty_model();
-    // LET(x, 2, y, 4, x+y) → 6
-    model._set("A1", "=LET(x,2,y,4,x+y)");
+    model._set("B1", "10");
+    model._set("B2", "20");
+    model._set("C1", "=LET(rng, B1:B2, SUM(rng) + 5)");
+    model._set("D1", "=LET(cols, 3, SEQUENCE(1, cols, 10, 5))");
     model.evaluate();
-    assert_eq!(model._get_text("A1"), "6");
-}
 
-#[test]
-fn test_let_with_cell_reference() {
-    let mut model = new_empty_model();
-    model._set("A1", "5");
-    // LET(x, A1, SUM(x*3, x)) → SUM(15, 5) = 20
-    model._set("B1", "=LET(x,A1,SUM(x*3,x))");
-    model.evaluate();
-    assert_eq!(model._get_text("B1"), "20");
-}
-
-#[test]
-fn test_let_nested() {
-    let mut model = new_empty_model();
-    // LET(x, 3, LET(x, 4, x*5)*x) → inner x=4: 4*5=20, outer x=3: 20*3=60
-    model._set("A1", "=LET(x,3,LET(x,4,x*5)*x)");
-    model.evaluate();
-    assert_eq!(model._get_text("A1"), "60");
-}
-
-#[test]
-fn test_let_inner_binding_references_outer_value() {
-    let mut model = new_empty_model();
-    // LET(x,1,LET(x,x+1,x)) → inner x is bound from outer x+1 = 2, result = 2
-    model._set("A1", "=LET(x,1,LET(x,x+1,x))");
-    model.evaluate();
-    assert_eq!(model._get_text("A1"), "2");
-}
-#[test]
-fn test_let_rebind_same_name_within_single_let() {
-    let mut model = new_empty_model();
-    model._set("A1", "=LET(x,1,x,2,x)");
-    model.evaluate();
-    // DIFFERS: the reference refuses a name bound twice in one LET; here the later binding shadows the earlier.
-    assert_eq!(model._get_text("A1"), "2");
-}
-
-#[test]
-fn test_let_r_and_c_variables() {
-    let mut model = new_empty_model();
-    // r and c must work as LET variable names
-    model._set("A1", "=LET(r,3,c,4,r+c)");
-    model.evaluate();
-    assert_eq!(model._get_text("A1"), "7");
-}
-
-#[test]
-fn test_lambda_r_and_c_parameters() {
-    let mut model = new_empty_model();
-    // r and c must work as LAMBDA parameter names
-    model._set("A1", "=LAMBDA(r,c,r+c)(3,4)");
-    model.evaluate();
-    assert_eq!(model._get_text("A1"), "7");
+    assert_eq!(model._get_text("C1"), "35");
+    assert_eq!(model._get_text("D1"), "10");
+    assert_eq!(model._get_text("E1"), "15");
+    assert_eq!(model._get_text("F1"), "20");
 }

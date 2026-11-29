@@ -1,7 +1,6 @@
 //! `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY` and the array forms of ordinary functions
-//! (PD-217). The cases for `MAP`/`REDUCE`/`SCAN`/`BYROW`/`BYCOL`/`MAKEARRAY` follow the examples of the
-//! spreadsheet program's function help; the reference engine's own tests for them are in
-//! `sheet_dynamic_lambda.rs`.
+//! (PD-217), verified against spreadsheet lambda-array semantics (`sheet_dynamic_lambda.rs`
+//! exercises additional `LAMBDA` binding and reference rules).
 #![allow(clippy::unwrap_used)]
 
 mod dynamic_support;

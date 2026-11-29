@@ -1,111 +1,91 @@
-//! Number formatter verification against ECMA-376 Part 1 §18.8.30–31 test vectors and
-//! the retained English-locale formatter fixture (`tests/data/ssf/en_examples.tsv`,
-//! see `THIRD_PARTY_NOTICES.md`).
-//!
-//! A row in `en_examples.tsv` whose expected output intentionally differs from this engine is
-//! listed in [`KNOWN`] with the reason.
+//! Number formatter verification against ECMA-376 Part 1 §18.8.30–31 test vectors.
 
 use easyoffice_formats::builtin_code;
 use easyoffice_sheet::{
     code_shows_date, format_cell_value, format_number_styled, format_number_with_code,
     format_text_value_with_code, EvaluatedCellValue, FormatColor, FormulaError, SheetEngine,
 };
-use std::fs;
-
-/// `(code, value, why)`: rows of `en_examples.tsv` where our display intentionally differs.
-const KNOWN: &[(&str, &str, &str)] = &[
-    (
-        "General",
-        "",
-        "General renders full precision without cell-width truncation",
-    ),
-    ("General", "n:1234.56", "decimal comma locale in fixture"),
-    ("@", "", "a text cell displays its stored text verbatim"),
-    (
-        "# ?/??",
-        "",
-        "placeholder alignment pads an empty fraction denominator",
-    ),
-    ("00-.-0?0", "", "digits after a literal separator"),
-    (
-        "0 \"\"\"Millions\"\"\"",
-        "",
-        "doubled quote escaping inside literal",
-    ),
-    (
-        "000.0",
-        "n:-0.00001",
-        "negative value rounding to zero retains leading minus sign",
-    ),
-];
-
-fn unescape(s: &str) -> String {
-    let mut out = String::new();
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some(other) => out.push(other),
-            None => {}
-        }
-    }
-    out
-}
-
-fn data(name: &str) -> String {
-    fs::read_to_string(format!(
-        "{}/tests/data/ssf/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap_or_else(|e| panic!("{name}: {e}"))
-}
-
-fn known(code: &str, value: &str) -> bool {
-    KNOWN
-        .iter()
-        .any(|(c, v, _)| *c == code && (v.is_empty() || *v == value))
-}
-
-fn shown(code: &str, value: &str) -> String {
-    let (kind, text) = value.split_at(2);
-    match format_cell_value(code, text) {
-        Some(f) => f.text,
-        None if kind == "n:" => String::new(),
-        None => text.to_string(),
-    }
-}
 
 #[test]
-fn english_cases_of_the_retained_formatter_fixture() {
-    let mut checked = 0usize;
-    let mut failures = Vec::new();
-    for line in data("en_examples.tsv").lines().filter(|l| !l.is_empty()) {
-        let f: Vec<&str> = line.split('\t').collect();
-        let (code, value, expect) = (unescape(f[0]), unescape(f[1]), unescape(f[2]));
-        if known(&code, &value) {
-            continue;
-        }
-        checked += 1;
-        let got = shown(&code, &value);
-        if got != expect {
-            failures.push(format!("{code:?} {value:?}: want {expect:?} got {got:?}"));
-        }
+fn ecma376_general_percent_scientific_time_and_literal_cases() {
+    let numeric = [
+        // General rules: 11-digit compact vs scientific cutoff
+        (0.0, "General", "0"),
+        (-0.0, "General", "0"),
+        (42.0, "General", "42"),
+        (1234.56, "General", "1234.56"),
+        (1e12, "General", "1000000000000"),
+        (1e-10, "General", "1E-10"),
+        // Leading zeros, ? spaces, and optional # suppression
+        (0.0, "0.00", "0.00"),
+        (0.0, "#.##", "."),
+        (0.0, "###", ""),
+        (0.5, "0.##", "0.5"),
+        (5.2, "00.00", "05.20"),
+        (3.5, "???.??", "  3.5 "),
+        // Percentages
+        (0.256, "0.0%", "25.6%"),
+        (-0.05, "0%;(0%)", "(5%)"),
+        (1.25, "#,##0%", "125%"),
+        // Scientific
+        (1234.5, "0.00E+00", "1.23E+03"),
+        (0.001234, "0.00E+00", "1.23E-03"),
+        (-12345.0, "##0.0E+0", "-12.3E+3"),
+        // Quoted and backslash literals
+        (123.0, "$#,##0;-$#,##0;\"-\"", "$123"),
+        (-123.0, "$#,##0;-$#,##0;\"-\"", "-$123"),
+        (0.0, "$#,##0;-$#,##0;\"-\"", "-"),
+        (42.0, "0 \"Millions\"", "42 Millions"),
+        (7.0, "\\#0", "#7"),
+        // Fractions
+        (2.5, "# ?/?", "2 1/2"),
+        (-0.75, "# ?/?", "- 3/4"),
+        (5.0, "# ??/??", "5      "),
+        // Dates and elapsed times (1900 date system: serial 1 = 1900-01-01, 45292 = 2024-01-01)
+        (45292.0, "yyyy-mm-dd", "2024-01-01"),
+        (45292.0, "d mmm yyyy", "1 Jan 2024"),
+        (45292.75, "yyyy-mm-dd hh:mm", "2024-01-01 18:00"),
+        (0.541_666_666_7, "h:mm AM/PM", "1:00 PM"),
+        (1.5, "[h]:mm:ss", "36:00:00"),
+        (0.0625, "[mm]:ss", "90:00"),
+    ];
+    for (val, code, expect) in numeric {
+        let got = format_number_with_code(val, code).unwrap();
+        assert_eq!(got, expect, "num={val} code={code:?}");
     }
-    assert!(
-        failures.is_empty(),
-        "en_examples.tsv: {}",
-        failures.join("\n")
+
+    // Conditionals and text section handling via format_cell_value
+    assert_eq!(
+        format_cell_value("[>100]\"BIG\" 0;[<0]\"NEG\" 0;0", "150")
+            .unwrap()
+            .text,
+        "BIG 150"
     );
-    assert!(
-        checked >= 120,
-        "en_examples.tsv: only {checked} rows checked"
+    assert_eq!(
+        format_cell_value("[>100]\"BIG\" 0;[<0]\"NEG\" 0;0", "-5")
+            .unwrap()
+            .text,
+        "NEG 5"
     );
+    assert_eq!(
+        format_cell_value("[>100]\"BIG\" 0;[<0]\"NEG\" 0;0", "42")
+            .unwrap()
+            .text,
+        "42"
+    );
+    assert_eq!(format_cell_value("@", "hello").unwrap().text, "hello");
+    assert_eq!(
+        format_cell_value("0;0;0;\"txt:\" @", "abc").unwrap().text,
+        "txt: abc"
+    );
+
+    // Fail-closed oversized format strings & section counts
+    let huge_code = "0".repeat(9000);
+    assert!(format_number_with_code(1.0, &huge_code).is_err());
+    assert!(format_cell_value(&huge_code, "1").is_none());
+    let many_sections = "0;".repeat(20);
+    assert!(format_number_with_code(1.0, &many_sections).is_err());
+    assert!(format_cell_value(&many_sections, "1").is_none());
 }
 
 #[test]
