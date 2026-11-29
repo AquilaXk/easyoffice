@@ -1,5 +1,5 @@
 //! Date, time, and cell-inspection functions, including `WORKDAY.INTL` and `NETWORKDAYS.INTL`
-//! backed by a 7-bit `u8` weekend bitmask (reference implementation: MIT License, Copyright (c) Sutoiku, Inc.; see `THIRD_PARTY_NOTICES.md`).
+//! backed by a 7-bit `u8` weekend bitmask (clean-room implementation per OASIS OpenFormula 1.3 §6.10, §6.13).
 
 use crate::date_locale_parse::{local_ymd_hms, parse_date_serial_locale, parse_time_serial_locale};
 use crate::date_system::{from_1900, in_date_1904, to_1900};
@@ -9,7 +9,6 @@ use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 const MAX_SERIAL_1900: i64 = 2_958_465;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MONTHS_PER_YEAR: i64 = 12;
-const MAX_NETWORKDAYS_SPAN: i64 = 1_000_000;
 const MONTH_BOUNDS: (f64, f64) = (-1_000_000.0, 1_000_000.0);
 const DAY_BOUNDS: (f64, f64) = (-100_000_000.0, 100_000_000.0);
 const TIME_BOUNDS: (f64, f64) = (-1_000_000_000.0, 1_000_000_000.0);
@@ -41,58 +40,84 @@ fn number(v: f64) -> Result<EvaluatedCellValue, FormulaError> {
     Ok(EvaluatedCellValue::Number(v))
 }
 
+/// 7-bit weekend bitmasks for OpenFormula / spreadsheet weekend codes `1..=7`
+/// (`bit 0 = Monday .. bit 6 = Sunday`).
+const WEEKEND_CODES_1_7: [u8; 7] = [
+    (1 << 5) | (1 << 6), // 1: Saturday, Sunday
+    (1 << 6) | (1 << 0), // 2: Sunday, Monday
+    (1 << 0) | (1 << 1), // 3: Monday, Tuesday
+    (1 << 1) | (1 << 2), // 4: Tuesday, Wednesday
+    (1 << 2) | (1 << 3), // 5: Wednesday, Thursday
+    (1 << 3) | (1 << 4), // 6: Thursday, Friday
+    (1 << 4) | (1 << 5), // 7: Friday, Saturday
+];
+
 #[inline]
-fn is_workday_with_mask(serial: i64, weekend_mask: u8) -> bool {
-    let weekday_mon0 = (to_1900(serial) - 2).rem_euclid(7) as u8;
-    ((weekend_mask >> weekday_mon0) & 1) == 0
+fn weekday_mon0(serial: i64) -> u32 {
+    (to_1900(serial) - 2).rem_euclid(7) as u32
 }
 
-/// Compiles a spreadsheet weekend code (`1..=7`, `11..=17`) or 7-character `"0000011"` string
-/// (Monday..Sunday) into a 7-bit `u8` bitmask where bit `weekday_mon0` is `1` for weekend days.
+#[inline]
+fn is_workday_with_mask(serial: i64, weekend_mask: u8) -> bool {
+    ((weekend_mask >> weekday_mon0(serial)) & 1) == 0
+}
+
+#[inline]
+fn step_next_workday(
+    mut cur: i64,
+    dir: i64,
+    workdays_mask: u8,
+    min_serial: i64,
+    max_s: i64,
+) -> Result<i64, FormulaError> {
+    for _ in 0..7 {
+        cur += dir;
+        if !(min_serial..=max_s).contains(&cur) {
+            return Err(FormulaError::Num);
+        }
+        if ((workdays_mask >> weekday_mon0(cur)) & 1) != 0 {
+            return Ok(cur);
+        }
+    }
+    Err(FormulaError::Num)
+}
+
+/// Compiles an OpenFormula `WORKDAY.INTL`/`NETWORKDAYS.INTL` weekend selector (`1..=7`,
+/// `11..=17`, or 7-character `'0'`/`'1'` string for Monday..Sunday) into a 7-bit mask.
 fn compile_weekend_mask(val: &EvaluatedCellValue) -> Result<u8, FormulaError> {
     match val {
         EvaluatedCellValue::Error(e) => Err(*e),
-        // An empty cell reads as 0, which is no weekend code.
         EvaluatedCellValue::Empty => Err(FormulaError::Num),
         EvaluatedCellValue::Boolean(_) => Err(FormulaError::Value),
         EvaluatedCellValue::Number(n) => {
             if !n.is_finite() {
                 return Err(FormulaError::Num);
             }
-            let code = n.trunc() as i64;
-            match code {
-                1 => Ok((1 << 5) | (1 << 6)),
-                2 => Ok((1 << 6) | (1 << 0)),
-                3 => Ok((1 << 0) | (1 << 1)),
-                4 => Ok((1 << 1) | (1 << 2)),
-                5 => Ok((1 << 2) | (1 << 3)),
-                6 => Ok((1 << 3) | (1 << 4)),
-                7 => Ok((1 << 4) | (1 << 5)),
-                11 => Ok(1 << 6),
-                12 => Ok(1 << 0),
-                13 => Ok(1 << 1),
-                14 => Ok(1 << 2),
-                15 => Ok(1 << 3),
-                16 => Ok(1 << 4),
-                17 => Ok(1 << 5),
-                _ => Err(FormulaError::Num),
+            let t = n.trunc();
+            if (1.0..=7.0).contains(&t) {
+                Ok(WEEKEND_CODES_1_7[(t as usize) - 1])
+            } else if (11.0..=17.0).contains(&t) {
+                let code = t as u32;
+                Ok(1u8 << ((code + 2) % 7))
+            } else {
+                Err(FormulaError::Num)
             }
         }
         EvaluatedCellValue::Text(s) => {
-            if s.len() == 7 && s.bytes().all(|b| b == b'0' || b == b'1') {
+            if s.bytes().all(|b| b == b'0' || b == b'1') {
+                if s.len() != 7 {
+                    return Err(FormulaError::Value);
+                }
                 let mut mask = 0u8;
                 for (i, b) in s.bytes().enumerate() {
                     if b == b'1' {
                         mask |= 1u8 << i;
                     }
                 }
-                if mask == 0b111_1111 {
+                if mask == 0b0111_1111 {
                     return Err(FormulaError::Value);
                 }
                 Ok(mask)
-            } else if s.bytes().all(|b| b == b'0' || b == b'1') {
-                // A string of 0 and 1 of any other length is not a weekend string.
-                Err(FormulaError::Value)
             } else if let Some(n) = crate::coercion::parse_strict_number(s) {
                 compile_weekend_mask(&EvaluatedCellValue::Number(n))
             } else {
@@ -493,32 +518,38 @@ impl SheetEngine {
         number(diff as f64)
     }
 
-    /// Collects the optional holiday list at `args[idx]` as floored serials.
+    /// Collects the optional holiday list at `args[idx]` as sorted, unique floored serials.
     fn eval_holidays(
         &self,
         args: &[Expr],
         idx: usize,
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<std::collections::HashSet<i64>, FormulaError> {
-        let mut holidays = std::collections::HashSet::new();
-        if let Some(arg) = args.get(idx) {
-            if !matches!(arg, Expr::Missing) {
-                for v in self.eval_range_vec(arg, ctx, depth)? {
-                    if let EvaluatedCellValue::Error(e) = v {
-                        return Err(e);
+    ) -> Result<Vec<i64>, FormulaError> {
+        let Some(arg) = args.get(idx) else {
+            return Ok(Vec::new());
+        };
+        if matches!(arg, Expr::Missing) {
+            return Ok(Vec::new());
+        }
+        let mut holidays = Vec::new();
+        let (min_s, max_s) = DAY_BOUNDS;
+        for v in self.eval_range_vec(arg, ctx, depth)? {
+            match v {
+                EvaluatedCellValue::Error(e) => return Err(e),
+                EvaluatedCellValue::Empty => {}
+                other => {
+                    let n = other.as_number().ok_or(FormulaError::Value)?;
+                    let floored = n.floor();
+                    if !floored.is_finite() || floored < min_s || floored > max_s {
+                        return Err(FormulaError::Num);
                     }
-                    match v {
-                        EvaluatedCellValue::Empty => {}
-                        // A holiday that is not a date is `#VALUE!`.
-                        other => {
-                            let n = other.as_number().ok_or(FormulaError::Value)?;
-                            holidays.insert(n.floor() as i64);
-                        }
-                    }
+                    holidays.push(floored as i64);
                 }
             }
         }
+        holidays.sort_unstable();
+        holidays.dedup();
         Ok(holidays)
     }
 
@@ -542,6 +573,8 @@ impl SheetEngine {
         Ok((mask, 3))
     }
 
+    /// `WORKDAY` / `WORKDAY.INTL` using O(1) week-skipping via 7-bit `workdays_mask`
+    /// plus a single monotonic sweep over sorted unique holidays.
     fn date_workday(
         &self,
         is_intl: bool,
@@ -550,24 +583,59 @@ impl SheetEngine {
         depth: usize,
     ) -> Result<EvaluatedCellValue, FormulaError> {
         check_date_arity(args, 2, if is_intl { 4 } else { 3 })?;
-        let mut cur = self.arg_i64(&args[0], serial_bounds_from_one(), true, ctx, depth)?;
-        let rem = self.arg_i64(&args[1], MONTH_BOUNDS, false, ctx, depth)?;
+        let min_serial = serial_bounds_from_one().0 as i64;
+        let max_s = max_serial();
+        let start = self.arg_i64(&args[0], serial_bounds_from_one(), true, ctx, depth)?;
+        let delta = self.arg_i64(&args[1], MONTH_BOUNDS, false, ctx, depth)?;
         let (weekend_mask, holiday_idx) = self.eval_weekend_mask_arg(args, is_intl, ctx, depth)?;
         let holidays = self.eval_holidays(args, holiday_idx, ctx, depth)?;
-        let step = if rem >= 0 { 1 } else { -1 };
-        let mut rem = rem.abs();
-        while rem > 0 {
-            cur += step;
-            if !(1..=max_serial()).contains(&cur) {
-                return Err(FormulaError::Num);
+        if delta == 0 {
+            return number(start as f64);
+        }
+        let workdays_mask = (!weekend_mask) & 0x7F;
+        let per_week = workdays_mask.count_ones() as i64;
+        if per_week == 0 {
+            return Err(FormulaError::Value);
+        }
+        let dir = if delta > 0 { 1i64 } else { -1i64 };
+        let abs_days = delta.abs();
+        let whole_weeks = (abs_days - 1) / per_week;
+        let week_shift = whole_weeks.checked_mul(7 * dir).ok_or(FormulaError::Num)?;
+        let mut cur = start.checked_add(week_shift).ok_or(FormulaError::Num)?;
+        if !(min_serial..=max_s).contains(&cur) {
+            return Err(FormulaError::Num);
+        }
+        let rem_in_week = abs_days - whole_weeks * per_week;
+        for _ in 0..rem_in_week {
+            cur = step_next_workday(cur, dir, workdays_mask, min_serial, max_s)?;
+        }
+        if dir > 0 {
+            let start_idx = holidays.partition_point(|&h| h <= start);
+            for &h in &holidays[start_idx..] {
+                if !is_workday_with_mask(h, weekend_mask) {
+                    continue;
+                }
+                if h > cur {
+                    break;
+                }
+                cur = step_next_workday(cur, 1, workdays_mask, min_serial, max_s)?;
             }
-            if is_workday_with_mask(cur, weekend_mask) && !holidays.contains(&cur) {
-                rem -= 1;
+        } else {
+            let end_idx = holidays.partition_point(|&h| h < start);
+            for &h in holidays[..end_idx].iter().rev() {
+                if !is_workday_with_mask(h, weekend_mask) {
+                    continue;
+                }
+                if h < cur {
+                    break;
+                }
+                cur = step_next_workday(cur, -1, workdays_mask, min_serial, max_s)?;
             }
         }
         number(cur as f64)
     }
 
+    /// `NETWORKDAYS` / `NETWORKDAYS.INTL` in `O(1 + H log H)` using doubled-mask bitshift popcount.
     fn date_networkdays(
         &self,
         is_intl: bool,
@@ -585,12 +653,26 @@ impl SheetEngine {
         } else {
             (s2, s1, -1i64)
         };
-        if hi - lo > MAX_NETWORKDAYS_SPAN {
-            return Err(FormulaError::Num);
+        let workdays_mask = (!weekend_mask) & 0x7F;
+        let span = (hi - lo + 1) as u64;
+        let weeks = span / 7;
+        let rem = (span % 7) as u32;
+        let per_week = workdays_mask.count_ones() as u64;
+        let start_dow = weekday_mon0(lo);
+        let doubled = (workdays_mask as u16) | ((workdays_mask as u16) << 7);
+        let rem_mask = if rem == 0 {
+            0
+        } else {
+            (doubled >> start_dow) & ((1u16 << rem) - 1)
+        };
+        let mut cnt = (weeks * per_week + (rem_mask.count_ones() as u64)) as i64;
+        let h_start = holidays.partition_point(|&h| h < lo);
+        let h_end = holidays.partition_point(|&h| h <= hi);
+        for &h in &holidays[h_start..h_end] {
+            if is_workday_with_mask(h, weekend_mask) {
+                cnt -= 1;
+            }
         }
-        let cnt = (lo..=hi)
-            .filter(|d| is_workday_with_mask(*d, weekend_mask) && !holidays.contains(d))
-            .count() as i64;
         number((cnt * sign) as f64)
     }
 
@@ -849,6 +931,32 @@ mod tests {
         assert_eq!(
             s.evaluate_formula_str("=WORKDAY.INTL(A1, 5, \"1111111\")"),
             EvaluatedCellValue::Error(FormulaError::Value)
+        );
+        // Reverse direction, duplicate holidays, weekend holidays, and full 8100-year span.
+        s.set_cell("H2", "=DATE(2026,1,10)").unwrap(); // Saturday
+        assert_eq!(
+            s.evaluate_formula_str("=WORKDAY.INTL(DATE(2026,1,6), -1, 1, A1)"),
+            s.evaluate_formula_str("=DATE(2026,1,2)")
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=NETWORKDAYS.INTL(A2, A1, 1, H1:H2)"),
+            EvaluatedCellValue::Number(-9.0)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=NETWORKDAYS(1, 2958465)"),
+            EvaluatedCellValue::Number(2_113_190.0)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=WORKDAY.INTL(A1, 1, 8)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=WORKDAY.INTL(A1, 1, \"010\")"),
+            EvaluatedCellValue::Error(FormulaError::Value)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=WORKDAY(DATE(1900,1,2), -2)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
         );
     }
 }

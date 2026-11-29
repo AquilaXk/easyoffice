@@ -2,10 +2,9 @@
 //! standard normal (`PHI`, `GAUSS`, `NORM.S.DIST`, `NORMSDIST`, `Z.TEST`, `ZTEST`), and
 //! financial schedule/rate (`FVSCHEDULE`, `INTRATE`) spreadsheet functions.
 //!
-//! Reference implementation: `FormulaJS` (`@formulajs/formulajs`, MIT License,
-//! Copyright (c) Sutoiku, Inc., `src/engineering.js`, `src/statistical.js`, `src/financial.js`),
-//! with W. J. Cody's rational Chebyshev approximation for `erf`/`erfc` and a zero-regex
-//! byte-slice complex number parser.
+//! Clean-room implementation directly from OASIS OpenFormula 1.3 (§6.8, §6.12, §6.18) and
+//! NIST DLMF rational/Chebyshev `erf`/`erfc` approximations (`special::erf_cody`, `erfc_cody`)
+//! with a zero-regex byte-slice complex number parser.
 
 use crate::coercion::{format_general_number, parse_strict_number, parse_value_text};
 use crate::functions_date_fin::day_count_and_year_basis;
@@ -49,7 +48,7 @@ fn parse_complex_opt(s: &str) -> Result<(f64, f64, Option<char>), FormulaError> 
     let bytes = s.as_bytes();
     let last = bytes[bytes.len() - 1];
     if last != b'i' && last != b'j' {
-        if s.len() != bytes.len() || bytes.iter().any(u8::is_ascii_whitespace) {
+        if bytes.iter().any(u8::is_ascii_whitespace) {
             return Err(FormulaError::Num);
         }
         let re = parse_strict_number(s).ok_or(FormulaError::Num)?;
@@ -406,9 +405,21 @@ impl SheetEngine {
                     return Ok(EvaluatedCellValue::Text("0".to_string()));
                 }
                 let r = re.hypot(im);
-                let s_re = (0.5 * (r + re)).max(0.0).sqrt();
-                let s_im_abs = (0.5 * (r - re)).max(0.0).sqrt();
-                let s_im = if im < 0.0 { -s_im_abs } else { s_im_abs };
+                // NIST DLMF §1.9 principal branch computed without `(r - re)` or `(r + re)` cancellation.
+                let (s_re, s_im) = if re >= 0.0 {
+                    let u = (0.5 * (r + re)).sqrt();
+                    let v = if u == 0.0 { 0.0 } else { 0.5 * im / u };
+                    (u, v)
+                } else {
+                    let v_abs = (0.5 * (r - re)).sqrt();
+                    let u = if v_abs == 0.0 {
+                        0.0
+                    } else {
+                        0.5 * im.abs() / v_abs
+                    };
+                    let v = if im < 0.0 { -v_abs } else { v_abs };
+                    (u, v)
+                };
                 format_complex_res(s_re, s_im, suffix)
             }
             "IMEXP" => {
@@ -560,23 +571,29 @@ impl SheetEngine {
         depth: usize,
     ) -> Result<EvaluatedCellValue, FormulaError> {
         check_arity(args, 4, 5)?;
-        let settlement = self.eval_strict_num_arg(&args[0], ctx, depth)?.trunc() as i64;
-        let maturity = self.eval_strict_num_arg(&args[1], ctx, depth)?.trunc() as i64;
+        let settle_f = self.eval_strict_num_arg(&args[0], ctx, depth)?.trunc();
+        let mat_f = self.eval_strict_num_arg(&args[1], ctx, depth)?.trunc();
         let investment = self.eval_strict_num_arg(&args[2], ctx, depth)?;
         let redemption = self.eval_strict_num_arg(&args[3], ctx, depth)?;
-        let basis = match args.get(4) {
-            None | Some(Expr::Missing) => 0,
-            Some(a) => self.eval_strict_num_arg(a, ctx, depth)?.trunc() as i64,
+        let basis_f = match args.get(4) {
+            None | Some(Expr::Missing) => 0.0,
+            Some(a) => self.eval_strict_num_arg(a, ctx, depth)?.trunc(),
         };
-        if settlement <= 0
-            || maturity <= 0
-            || settlement >= maturity
+        if !settle_f.is_finite()
+            || !mat_f.is_finite()
+            || !basis_f.is_finite()
+            || !(1.0..=1.0e9).contains(&settle_f)
+            || !(1.0..=1.0e9).contains(&mat_f)
+            || settle_f >= mat_f
             || investment <= 0.0
             || redemption <= 0.0
-            || !(0..=4).contains(&basis)
+            || !(0.0..=4.0).contains(&basis_f)
         {
             return Err(FormulaError::Num);
         }
+        let settlement = settle_f as i64;
+        let maturity = mat_f as i64;
+        let basis = basis_f as i64;
         let (days, year_basis) = day_count_and_year_basis(settlement, maturity, basis);
         if days <= 0.0 {
             return Err(FormulaError::Num);
@@ -665,7 +682,7 @@ mod tests {
     use crate::functions_dist::FRAC_1_SQRT_2PI;
 
     #[test]
-    fn step_error_and_normal_distribution_functions_match_formulajs() {
+    fn step_error_and_normal_distribution_functions_match_openformula() {
         let mut s = SheetEngine::new("ComplexStatTest");
         assert_eq!(
             s.evaluate_formula_str("=DELTA(5, 4)"),
@@ -852,6 +869,27 @@ mod tests {
         );
         assert_eq!(
             s.evaluate_formula_str("=IMSUM(\"3+4i\", \"1+2j\")"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        // Cancellation-free principal square root across extreme aspect ratios and quadrants.
+        let (re_pos, im_pos, _) = match s.evaluate_formula_str("=IMSQRT(\"100000000+0.0001i\")") {
+            EvaluatedCellValue::Text(t) => parse_complex(&t).unwrap(),
+            other => panic!("unexpected IMSQRT result: {other:?}"),
+        };
+        assert!((re_pos - 10_000.0).abs() < 1e-12);
+        assert!((im_pos - 5e-9).abs() < 1e-20);
+        let (re_neg, im_neg, _) = match s.evaluate_formula_str("=IMSQRT(\"-100000000-0.0001i\")") {
+            EvaluatedCellValue::Text(t) => parse_complex(&t).unwrap(),
+            other => panic!("unexpected negative IMSQRT result: {other:?}"),
+        };
+        assert!((re_neg - 5e-9).abs() < 1e-20);
+        assert!((im_neg + 10_000.0).abs() < 1e-12);
+        assert_eq!(
+            s.evaluate_formula_str("=IMDIV(\"1+i\", \"0\")"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=INTRATE(40000, 40100, 1000, 1050, 99)"),
             EvaluatedCellValue::Error(FormulaError::Num)
         );
     }

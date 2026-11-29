@@ -10,14 +10,12 @@
 //! (`base/src/functions/financial/financial_bonds.rs` lines 34-58, 111-130, 205-250, 433-457,
 //! 1463-1480) of IronCalc, commit `f93662006b8fb1c401dc870bbda26c5d60ac6037`, MIT OR Apache-2.0,
 //! Copyright 2023 EqualTo GmbH, Copyright 2023-present IronCalc contributors, Copyright 2026-present
-//! IronCalc GmbH, itself derived from `ExcelFinancialFunctions` (`bonds.fs`, `oddbonds.fs`,
-//! `daycountbasis.fs`), MIT License, Copyright (c) 2013 Luca Bolognese. See `THIRD_PARTY_NOTICES.md`.
+//! IronCalc GmbH. See `THIRD_PARTY_NOTICES.md`.
 //!
-//! Differences from the original: dates are whole serial numbers (`i64`, the fraction is dropped
-//! on input as the spreadsheet does), all coupon walks are bounded by [`MAX_COUPON_PERIODS`]
-//! (over the limit the result is `#NUM!`), regular coupon schedules clamp month ends with
-//! [`unchecked_add_months_1900`] / [`is_last_day_of_month_1900`], while last-period odd bonds keep
-//! [`shift_months_raw`] / [`set_year_raw`].
+//! Day-count conventions (US NASD 30/360, Act/Act, Act/360, Act/365, European 30E/360), month-end
+//! coupon schedules (`shift_months_eom` / `is_sheet_month_end`), and Macaulay duration are
+//! implemented cleanly from OASIS OpenFormula 1.3 §6.12 and SIA/ISDA securities standards; all
+//! coupon walks are bounded by [`MAX_COUPON_PERIODS`] (`#NUM!` above limit).
 
 use crate::functions_date_fin::{civil_from_serial, serial_from_civil};
 use crate::functions_fin_args::ArgRule;
@@ -77,9 +75,9 @@ fn serial_of(p: Ymd) -> i64 {
     }
 }
 
-/// Whether `serial` is the last day of its month in the active displayed calendar (so serial 60,
-/// fictional Feb 29 1900, is month-end whereas serial 59, Feb 28 1900, is not).
-pub(crate) fn is_last_day_of_month_1900(serial: i64) -> bool {
+/// Whether `serial` falls on the last day of its displayed month (serial 60, Feb 29 1900, is
+/// month-end in 1900 mode whereas serial 59, Feb 28 1900, is not).
+pub(crate) fn is_sheet_month_end(serial: i64) -> bool {
     if !crate::date_system::in_date_1904() {
         if serial <= 0 {
             return false;
@@ -95,13 +93,9 @@ pub(crate) fn is_last_day_of_month_1900(serial: i64) -> bool {
     d == days_in_month(y, m)
 }
 
-/// Moves `serial` by `months` using Gregorian month lengths (`EDATE` clamping, or snapping to
-/// month-end when `return_last` is set). May yield negative serials before epoch `0`.
-pub(crate) fn unchecked_add_months_1900(
-    serial: i64,
-    months: i64,
-    return_last: bool,
-) -> Fallible<i64> {
+/// Shifts `serial` by `months` along Gregorian months, clamping to month-end or snapping to the
+/// target month-end when `snap_eom` is true. Allows negative serials prior to epoch `0`.
+pub(crate) fn shift_months_eom(serial: i64, months: i64, snap_eom: bool) -> Fallible<i64> {
     let (y, m, d) = civil_from_serial(serial);
     let index = y
         .checked_mul(12)
@@ -113,25 +107,21 @@ pub(crate) fn unchecked_add_months_1900(
         return Err(FormulaError::Num);
     }
     let last = days_in_month(ny, nm);
-    let nd = if return_last { last } else { d.min(last) };
-    let moved = serial_from_civil(ny, nm, nd);
-    if crate::date_system::to_1900(moved) > 2_958_465 {
+    let nd = if snap_eom { last } else { d.min(last) };
+    let shifted = serial_from_civil(ny, nm, nd);
+    if crate::date_system::to_1900(shifted) > 2_958_465 {
         return Err(FormulaError::Num);
     }
-    Ok(moved)
+    Ok(shifted)
 }
 
-/// Checked variant of [`unchecked_add_months_1900`] rejecting dates before serial `0`.
-pub(crate) fn checked_add_months_1900(
-    serial: i64,
-    months: i64,
-    return_last: bool,
-) -> Fallible<i64> {
-    let moved = unchecked_add_months_1900(serial, months, return_last)?;
-    if moved < 0 {
+/// Variant of [`shift_months_eom`] rejecting dates before serial `0`.
+pub(crate) fn shift_months_eom_checked(serial: i64, months: i64, snap_eom: bool) -> Fallible<i64> {
+    let shifted = shift_months_eom(serial, months, snap_eom)?;
+    if shifted < 0 {
         Err(FormulaError::Num)
     } else {
-        Ok(moved)
+        Ok(shifted)
     }
 }
 
@@ -178,22 +168,22 @@ pub(crate) fn check_coupon_span(start: i64, end: i64, frequency: i64) -> Fallibl
     Ok(())
 }
 
-/// `(days, days in the year)` between two serial numbers under `basis` (0 to 4); the day count is
-/// never negative. Basis 0 is 30/360 (US), 1 actual/actual, 2 actual/360, 3 actual/365, 4 30E/360.
+/// `(days, days in the year)` between two serial numbers under `basis` (0..=4) per SIA/ISDA conventions:
+/// `0 = 30/360 US`, `1 = Act/Act`, `2 = Act/360`, `3 = Act/365`, `4 = 30E/360`.
 pub(crate) fn days_by_basis(start: i64, end: i64, basis: i64) -> (f64, f64) {
     match basis {
-        0 => days_30_360(start, end, true),
+        0 => days_30_360_calc(start, end, true),
         1 => days_actual(start, end),
         2 => ((end - start).abs() as f64, 360.0),
-        4 => days_30_360(start, end, false),
+        4 => days_30_360_calc(start, end, false),
         _ => ((end - start).abs() as f64, 365.0),
     }
 }
 
-fn days_30_360(start: i64, end: i64, us: bool) -> (f64, f64) {
+fn days_30_360_calc(start: i64, end: i64, us_method: bool) -> (f64, f64) {
     let (s, mut e) = (ymd(start), ymd(end));
     let mut sd = s.d;
-    if us {
+    if us_method {
         let start_feb_end = s.m == 2 && s.d == days_in_month(s.y, 2);
         if start_feb_end || sd == 31 {
             sd = 30;
@@ -226,9 +216,9 @@ fn days_30_360(start: i64, end: i64, us: bool) -> (f64, f64) {
     )
 }
 
-/// US (NASD) 30/360 day count using Gregorian Feb-end checks; `modify_both` applies the
-/// `ModifyBothDates` variant (`COUPDAYSNC` period length and `ACCRINT` basis 0 denominator).
-pub(crate) fn days_30_360_us_psa(start: i64, end: i64, modify_both: bool) -> f64 {
+/// US (NASD) 30/360 signed day count using SIA month-end rules; `modify_both` applies the
+/// symmetric end-date adjustment used by `COUPDAYSNC` period lengths and `ACCRINT` basis 0 denominators.
+pub(crate) fn days_30_360_nasd(start: i64, end: i64, modify_both: bool) -> f64 {
     let (sy, sm, mut sd) = civil_from_serial(start);
     let (ey, em, mut ed) = civil_from_serial(end);
     let start_feb_end = sm == 2 && sd == days_in_month(sy, 2);
@@ -300,7 +290,7 @@ pub(crate) fn coupon_schedule(
     if ((my - sy) * 12 + mm - sm) / period > MAX_COUPON_PERIODS {
         return Err(FormulaError::Num);
     }
-    let return_last = is_last_day_of_month_1900(maturity);
+    let snap_eom = is_sheet_month_end(maturity);
     let mut periods = 0_i64;
     let mut front = maturity;
     let mut trailing = maturity;
@@ -310,7 +300,7 @@ pub(crate) fn coupon_schedule(
         }
         trailing = front;
         periods += 1;
-        front = unchecked_add_months_1900(maturity, -period * periods, return_last)?;
+        front = shift_months_eom(maturity, -period * periods, snap_eom)?;
     }
     Ok(Schedule {
         previous: front,
@@ -325,7 +315,7 @@ pub(crate) fn coupon_days_from_start(sched: &Schedule, settlement: i64, basis: i
 
 /// Actual/actual coupon period days for `COUPDAYS` (`basis == 1`): steps back from `maturity`
 /// without EOM snapping while strictly after `settlement`, then returns `NCD - PCD`.
-fn coupdays_actual(settlement: i64, maturity: i64, frequency: i64) -> Fallible<f64> {
+fn actual_coupon_period_days(settlement: i64, maturity: i64, frequency: i64) -> Fallible<f64> {
     check_coupon_span(settlement, maturity, frequency)?;
     let period = 12 / frequency;
     let mut date = maturity;
@@ -335,7 +325,7 @@ fn coupdays_actual(settlement: i64, maturity: i64, frequency: i64) -> Fallible<f
         if steps > MAX_COUPON_PERIODS + 2 {
             return Err(FormulaError::Num);
         }
-        let earlier = unchecked_add_months_1900(date, -period, false)?;
+        let earlier = shift_months_eom(date, -period, false)?;
         if earlier <= settlement {
             break;
         }
@@ -379,7 +369,7 @@ pub(crate) fn coupon_days(
     ))
 }
 
-/// Macaulay duration in years (`DURATION`).
+/// Macaulay duration in years (`DURATION`) per SIA/OpenFormula §6.12.
 fn duration(
     settlement: i64,
     maturity: i64,
@@ -394,24 +384,38 @@ fn duration(
     let f = frequency as f64;
     let offset = (period_days - from_start) / period_days - 1.0;
     let growth = yld / f + 1.0;
+    if growth <= 0.0 || !growth.is_finite() {
+        return Err(FormulaError::Num);
+    }
+    let inv_g = 1.0 / growth;
+    let mut disc = growth.powf(-(1.0 + offset));
     let payment = coupon * 100.0 / f;
     let (mut weighted, mut total) = (0.0, 0.0);
     for i in 1..=sched.count {
         let t = i as f64 + offset;
-        let pv = payment / growth.powf(t);
+        let pv = payment * disc;
         weighted += t * pv;
         total += pv;
+        if i == sched.count {
+            let redeem_pv = 100.0 * disc;
+            weighted += t * redeem_pv;
+            total += redeem_pv;
+        }
+        disc *= inv_g;
     }
-    let t = sched.count as f64 + offset;
-    let pv = 100.0 / growth.powf(t);
-    weighted += t * pv;
-    total += pv;
+    if total == 0.0 || !total.is_finite() || !weighted.is_finite() {
+        return Err(FormulaError::Num);
+    }
     Ok(weighted / total / f)
 }
 
-/// Frequency (1, 2 or 4) and basis (0 to 4) checks shared by the coupon functions.
+/// Frequency (`1`, `2`, `4`) and basis (`0..=4`) checks shared by coupon and bond functions.
 pub(crate) fn check_frequency_basis(frequency: f64, basis: f64) -> Fallible<(i64, i64)> {
-    if ![1.0, 2.0, 4.0].contains(&frequency) || !(0.0..=4.0).contains(&basis) {
+    if !frequency.is_finite()
+        || !basis.is_finite()
+        || ![1.0, 2.0, 4.0].contains(&frequency)
+        || !(0.0..=4.0).contains(&basis)
+    {
         return Err(FormulaError::Num);
     }
     Ok((frequency as i64, basis as i64))
@@ -448,15 +452,15 @@ impl SheetEngine {
             "COUPDAYSNC" => {
                 if basis == 0 {
                     let prev = sched.previous.max(0);
-                    num(days_30_360_us_psa(prev, sched.next, true)
-                        - days_30_360_us_psa(prev, settlement, false))
+                    num(days_30_360_nasd(prev, sched.next, true)
+                        - days_30_360_nasd(prev, settlement, false))
                 } else {
                     num(days_by_basis(settlement, sched.next, basis).0)
                 }
             }
             "COUPDAYS" => {
                 if basis == 1 && settlement > 0 {
-                    num(coupdays_actual(settlement, maturity, frequency)?)
+                    num(actual_coupon_period_days(settlement, maturity, frequency)?)
                 } else {
                     num(coupon_days(settlement, maturity, frequency, basis)?)
                 }

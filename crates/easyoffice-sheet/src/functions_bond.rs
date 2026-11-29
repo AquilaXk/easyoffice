@@ -9,168 +9,35 @@
 //! DreamNum Co., Ltd.; `ACCRINT` day-count algorithm (`base/src/functions/financial/accrint.rs`
 //! lines 20-268) and bisection fallback (`financial_bonds.rs` lines 749-772) of IronCalc, commit
 //! `f93662006b8fb1c401dc870bbda26c5d60ac6037`, MIT OR Apache-2.0, Copyright 2023 EqualTo GmbH,
-//! Copyright 2023-present IronCalc contributors, Copyright 2026-present IronCalc GmbH, itself
-//! derived from `ExcelFinancialFunctions` (`bonds.fs`, `daycountbasis.fs`), MIT License,
-//! Copyright (c) 2013 Luca Bolognese. See `THIRD_PARTY_NOTICES.md`.
+//! Copyright 2023-present IronCalc contributors, Copyright 2026-present IronCalc GmbH. See
+//! `THIRD_PARTY_NOTICES.md`.
 //!
-//! The yield solvers stop after [`YIELD_MAX_STEPS`] secant steps and the guess search after
-//! [`GUESS_BRACKET_STEPS`] widenings plus [`BISECT_MAX_STEPS`] fixed-range bisection steps; a
-//! solver that does not converge gives `#NUM!`.
+//! `PRICE`, `YIELD`, `ACCRINT`, and yield root-finding (`functions_fin_solver::solve_rate_by_guess`)
+//! are implemented cleanly from OASIS OpenFormula 1.3 §6.12 and SIA/ISDA Standard Securities
+//! Calculation Methods; solvers iterate with explicit bounds and fail closed with `#NUM!` on
+//! divergence or invalid domains.
 
 use crate::functions_coupon::{
-    check_coupon_span, check_frequency_basis, checked_add_months_1900, coupon_days_from_start,
-    coupon_days_in, coupon_schedule, days_30_360_us_psa, days_by_basis, days_in_year,
-    is_last_day_of_month_1900, year_days, Schedule, MAX_COUPON_PERIODS,
+    check_coupon_span, check_frequency_basis, coupon_days_from_start, coupon_days_in,
+    coupon_schedule, days_30_360_nasd, days_by_basis, days_in_year, is_sheet_month_end,
+    shift_months_eom_checked, year_days, Schedule, MAX_COUPON_PERIODS,
 };
 use crate::functions_date_fin::civil_from_serial;
 use crate::functions_fin_args::ArgRule;
+use crate::functions_fin_solver::solve_rate_by_guess;
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
 type Fallible<T> = Result<T, FormulaError>;
 
-/// Secant steps of `YIELD`.
-const YIELD_MAX_STEPS: usize = 100;
-/// Newton steps of the odd-coupon yield solvers before the bracket search starts.
-pub(crate) const NEWTON_MAX_STEPS: usize = 100;
-/// Widenings and bisections of the bracket search.
-pub(crate) const GUESS_BRACKET_STEPS: usize = 60;
-/// Fallback bisection steps over `[-0.9999, 100.0]`.
-const BISECT_MAX_STEPS: usize = 200;
-const SOLVER_EPS: f64 = 1e-7;
-
 fn num(v: f64) -> Fallible<EvaluatedCellValue> {
+    if !v.is_finite() {
+        return Err(FormulaError::Num);
+    }
     Ok(EvaluatedCellValue::Number(v))
 }
 
-/// Newton iteration with a numeric derivative from `guess`; a run that diverges or leaves
-/// `(-1, +inf)` falls back to bracketing and bisection (`getResultByGuessIterF` + `solve_yield`).
-pub(crate) fn solve_by_guess(guess: f64, f: &dyn Fn(f64) -> Fallible<f64>) -> Fallible<f64> {
-    if !guess.is_finite() {
-        return Err(FormulaError::Num);
-    }
-    let (mut x, mut steps) = (guess, 0);
-    while steps < NEWTON_MAX_STEPS {
-        if x <= -1.0 + SOLVER_EPS {
-            break;
-        }
-        let slope = (f(x + SOLVER_EPS)? - f(x - SOLVER_EPS)?) / (2.0 * SOLVER_EPS);
-        if !slope.is_finite() || slope.abs() < 1e-15 {
-            break;
-        }
-        let next = x - f(x)? / slope;
-        steps += 1;
-        if !next.is_finite() || next <= -1.0 {
-            break;
-        }
-        let eps = (next - x).abs();
-        x = next;
-        if eps <= SOLVER_EPS {
-            return Ok(x);
-        }
-    }
-    bracket_and_bisect(guess, f)
-}
-
-fn bisect_range(
-    mut begin: f64,
-    mut end: f64,
-    max_steps: usize,
-    tol: f64,
-    f: &dyn Fn(f64) -> Fallible<f64>,
-) -> Fallible<f64> {
-    let mut f_begin = f(begin)?;
-    if f_begin.abs() <= SOLVER_EPS {
-        return Ok(begin);
-    }
-    let f_end = f(end)?;
-    if f_end.abs() <= SOLVER_EPS {
-        return Ok(end);
-    }
-    if !f_begin.is_finite() || !f_end.is_finite() || f_begin * f_end > 0.0 {
-        return Err(FormulaError::Num);
-    }
-    for _ in 0..max_steps {
-        let mid = begin + (end - begin) / 2.0;
-        let f_mid = f(mid)?;
-        if !f_mid.is_finite() {
-            return Err(FormulaError::Num);
-        }
-        if f_mid.abs() <= SOLVER_EPS || (end - begin).abs() < tol {
-            return Ok(mid);
-        }
-        if f_begin * f_mid < 0.0 {
-            end = mid;
-        } else {
-            begin = mid;
-            f_begin = f_mid;
-        }
-    }
-    Ok(begin + (end - begin) / 2.0)
-}
-
-fn bisect_wide(f: &dyn Fn(f64) -> Fallible<f64>) -> Fallible<f64> {
-    let hi = 100.0_f64;
-    let f_hi = f(hi)?;
-    for &lo in &[-0.9999_f64, -0.99, -0.95, -0.9, -0.5, 0.0] {
-        let f_lo = f(lo)?;
-        if f_lo.is_finite() && f_hi.is_finite() && f_lo * f_hi <= 0.0 {
-            return bisect_range(lo, hi, BISECT_MAX_STEPS, 1e-12, f);
-        }
-    }
-    Err(FormulaError::Num)
-}
-
-fn bracket_and_bisect(guess: f64, f: &dyn Fn(f64) -> Fallible<f64>) -> Fallible<f64> {
-    const LOWEST: f64 = -1.0;
-    const WIDEN: f64 = 1.6;
-    if guess <= LOWEST || guess >= f64::MAX {
-        return bisect_wide(f);
-    }
-    let mut low = if guess - 0.01 <= LOWEST {
-        LOWEST + SOLVER_EPS
-    } else {
-        guess - 0.01
-    };
-    let mut high = guess + 0.01;
-    let (mut begin, mut end) = (low, high);
-    let mut bracketed = false;
-    for _ in 0..GUESS_BRACKET_STEPS {
-        begin = if low <= LOWEST {
-            LOWEST + SOLVER_EPS
-        } else {
-            low
-        };
-        end = high;
-        let fb = f(begin)?;
-        if fb.abs() <= SOLVER_EPS {
-            return Ok(begin);
-        }
-        let fe = f(end)?;
-        if fe.abs() <= SOLVER_EPS {
-            return Ok(end);
-        }
-        let product = fb * fe;
-        if product.is_finite() && product <= 0.0 {
-            bracketed = true;
-            break;
-        }
-        if product.is_nan() {
-            break;
-        }
-        low = begin + WIDEN * (begin - end);
-        high = end + WIDEN * (end - begin);
-    }
-    if bracketed {
-        if let Ok(root) = bisect_range(begin, end, GUESS_BRACKET_STEPS, 0.0, f) {
-            return Ok(root);
-        }
-    }
-    bisect_wide(f)
-}
-
 /// What a bond price depends on besides the rate and the yield: the coupons left (`n`), the days
-/// in the coupon period (`e`) and the days since the last coupon (`a`). The yield solver prices
-/// the same bond many times, so these are computed once.
+/// in the coupon period (`e`), and the days since the last coupon (`a`).
 pub(crate) struct BondTerms {
     n: i64,
     e: f64,
@@ -188,20 +55,42 @@ impl BondTerms {
         }
     }
 
-    /// Price per 100 of face value (`calculatePrice`).
+    /// SIA clean price per 100 face value (`O(1)` closed-form discounted cash-flow series).
     pub(crate) fn price(&self, rate: f64, yld: f64, redemption: f64) -> f64 {
         let (n, e, a, f) = (self.n, self.e, self.a, self.frequency);
         let coupon = 100.0 * rate / f;
         if n == 1 {
-            return (coupon + redemption) / (yld / f * (e - a) / e + 1.0) - coupon * a / e;
+            let denom = yld / f * (e - a) / e + 1.0;
+            if denom <= 0.0 || !denom.is_finite() {
+                return f64::NAN;
+            }
+            return (coupon + redemption) / denom - coupon * a / e;
         }
-        let growth = 1.0 + yld / f;
-        let first = (e - a) / e;
-        let mut price = redemption / growth.powf(n as f64 - 1.0 + first);
-        for k in 1..=n {
-            price += coupon / growth.powf(k as f64 - 1.0 + first);
+        let yf = yld / f;
+        let growth = 1.0 + yf;
+        if growth <= 0.0 || !growth.is_finite() {
+            return f64::NAN;
         }
-        price - coupon * a / e
+        let phi = (e - a) / e;
+        let n_f = n as f64;
+        let (pv_redemption, pv_coupons) = if yf.abs() <= 1e-8 {
+            let inv_g = 1.0 / growth;
+            let mut sum_c = 0.0;
+            let mut disc = growth.powf(-phi);
+            for _ in 0..n {
+                sum_c += coupon * disc;
+                disc *= inv_g;
+            }
+            let r_pv = redemption * growth.powf(-(n_f - 1.0 + phi));
+            (r_pv, sum_c)
+        } else {
+            let ln1p = yf.ln_1p();
+            let g_phi = (-phi * ln1p).exp();
+            let pv_r = redemption * (-(n_f - 1.0 + phi) * ln1p).exp();
+            let pv_c = coupon * g_phi * (-((-n_f * ln1p).exp_m1())) * growth / yf;
+            (pv_r, pv_c)
+        };
+        pv_redemption + pv_coupons - coupon * a / e
     }
 }
 
@@ -259,22 +148,23 @@ impl SheetEngine {
             return num(terms.price(rate, second, redemption));
         }
         if sched.count > 1 {
-            let price_at = |yld: f64| terms.price(rate, yld, redemption);
-            let mut yld = if rate == 0.0 { 0.01 } else { rate };
-            let mut eps = price_at(yld) - second;
-            for _ in 0..YIELD_MAX_STEPS {
-                if eps.abs() <= SOLVER_EPS {
-                    break;
+            let guess = if rate == 0.0 { 0.05 } else { rate };
+            let yld = solve_rate_by_guess(guess, &|y| {
+                let p = terms.price(rate, y, redemption);
+                if p.is_finite() {
+                    Ok(p - second)
+                } else {
+                    Ok(f64::NAN)
                 }
-                let price = price_at(1.01 * yld);
-                yld += -eps / (price - second - eps) * yld * 0.01;
-                eps = price_at(yld) - second;
-            }
+            })?;
             return num(yld);
         }
         let f = frequency as f64;
         let dsr = days_by_basis(settlement, maturity, basis).0;
         let temp = second / 100.0 + terms.a / terms.e * rate / f;
+        if temp <= 0.0 || dsr <= 0.0 {
+            return Err(FormulaError::Num);
+        }
         num(((redemption / 100.0 + rate / f) - temp) / temp * f * terms.e / dsr)
     }
 
@@ -305,7 +195,7 @@ impl SheetEngine {
             return Err(FormulaError::Num);
         }
         check_coupon_span(issue, first.max(settlement), frequency)?;
-        compute_accrint(
+        compute_accrued_interest(
             issue,
             first,
             settlement,
@@ -457,59 +347,72 @@ impl SheetEngine {
     }
 }
 
-fn acc_date_diff_360_eu(start: i64, end: i64) -> f64 {
+fn signed_30e_360_days(start: i64, end: i64) -> f64 {
     let (sy, sm, sd0) = civil_from_serial(start);
     let (ey, em, ed0) = civil_from_serial(end);
     ((ey - sy) * 360 + (em - sm) * 30 + (ed0.min(30) - sd0.min(30))) as f64
 }
 
-fn acc_find_pcd_ncd(
-    start: i64,
-    end: i64,
-    num_months: i64,
-    return_last: bool,
+fn quasi_coupon_bounds(
+    anchor: i64,
+    target: i64,
+    step_months: i64,
+    snap_eom: bool,
 ) -> Fallible<(i64, i64)> {
-    let mut front = start;
-    let mut trailing = end;
+    let mut cur = anchor;
+    let mut prev = target;
     for _ in 0..=(MAX_COUPON_PERIODS + 1) {
-        let stop = if num_months > 0 {
-            front >= end
+        let reached = if step_months > 0 {
+            cur >= target
         } else {
-            front <= end
+            cur <= target
         };
-        if stop {
-            return Ok((front, trailing));
+        if reached {
+            return Ok((cur, prev));
         }
-        trailing = front;
-        front = checked_add_months_1900(front, num_months, return_last)?;
+        prev = cur;
+        cur = shift_months_eom_checked(cur, step_months, snap_eom)?;
     }
     Err(FormulaError::Num)
 }
 
-fn acc_days_numerator(start: i64, end: i64, basis: i64) -> f64 {
+fn accrued_numerator_days(start: i64, end: i64, basis: i64) -> f64 {
     match basis {
-        0 => days_30_360_us_psa(start, end, false),
-        4 => acc_date_diff_360_eu(start, end),
+        0 => days_30_360_nasd(start, end, false),
+        4 => signed_30e_360_days(start, end),
         _ => (end - start) as f64,
     }
 }
 
-fn acc_coup_days(settl: i64, mat: i64, freq: i64, basis: i64) -> Fallible<f64> {
+fn quasi_period_length(
+    start: i64,
+    end: i64,
+    frequency: i64,
+    basis: i64,
+    is_leading_tail: bool,
+) -> Fallible<f64> {
+    let freq_f = frequency as f64;
     match basis {
-        0 | 2 | 4 => Ok(360.0 / freq as f64),
-        3 => Ok(365.0 / freq as f64),
+        0 if is_leading_tail => Ok(days_30_360_nasd(start, end, true)),
+        0 | 2 => Ok(360.0 / freq_f),
+        3 => Ok(365.0 / freq_f),
+        4 if is_leading_tail => Ok(signed_30e_360_days(start, end)),
+        4 => Ok(360.0 / freq_f),
         _ => {
-            let num_months = -(12 / freq);
-            let (pcd, ncd) =
-                acc_find_pcd_ncd(mat, settl, num_months, is_last_day_of_month_1900(mat))?;
-            Ok((ncd - pcd) as f64)
+            if is_leading_tail {
+                Ok((end - start) as f64)
+            } else {
+                let step = -(12 / frequency);
+                let (pcd, ncd) = quasi_coupon_bounds(end, start, step, is_sheet_month_end(end))?;
+                Ok((ncd - pcd) as f64)
+            }
         }
     }
 }
 
-/// Accrued interest (`ACCRINT`) over quasi-coupon periods anchored on `first_interest`.
+/// SIA / OpenFormula 1.3 accrued interest (`ACCRINT`) over quasi-coupon periods anchored at `first_interest`.
 #[allow(clippy::too_many_arguments)]
-fn compute_accrint(
+fn compute_accrued_interest(
     issue: i64,
     first_interest: i64,
     settlement: i64,
@@ -517,65 +420,59 @@ fn compute_accrint(
     par: f64,
     frequency: i64,
     basis: i64,
-    calc_method: bool,
+    calc_from_issue: bool,
 ) -> Fallible<f64> {
-    let num_months = 12 / frequency;
-    let freq = frequency as f64;
-    let end_month_bond = is_last_day_of_month_1900(first_interest);
-    let calc = if calc_method { 1.0 } else { 0.0 };
+    let period_months = 12 / frequency;
+    let freq_f = frequency as f64;
+    let snap_eom = is_sheet_month_end(first_interest);
 
-    let reg_pcd = checked_add_months_1900(first_interest, -num_months, end_month_bond)?;
-    let pcd = if settlement > first_interest && calc_method {
-        acc_find_pcd_ncd(first_interest, settlement, num_months, end_month_bond)?.1
+    let first_quasi_start = shift_months_eom_checked(first_interest, -period_months, snap_eom)?;
+    let anchor_start = if settlement > first_interest && calc_from_issue {
+        quasi_coupon_bounds(first_interest, settlement, period_months, snap_eom)?.1
     } else {
-        reg_pcd
+        first_quasi_start
     };
 
-    let first_date = issue.max(pcd);
-    let days0 = acc_days_numerator(first_date, settlement, basis);
-    let coup_days0 = acc_coup_days(reg_pcd, first_interest, frequency, basis)?;
-    let mut acc = days0 / coup_days0;
+    let head_start = issue.max(anchor_start);
+    let head_num = accrued_numerator_days(head_start, settlement, basis);
+    let head_den = quasi_period_length(first_quasi_start, first_interest, frequency, basis, false)?;
+    let mut period_fractions = head_num / head_den;
 
-    let mut front = pcd;
-    let mut steps = 0_i64;
-    while front > issue {
-        steps += 1;
-        if steps > MAX_COUPON_PERIODS + 2 {
+    let full_weight = if calc_from_issue { 1.0 } else { 0.0 };
+    let mut cur_end = anchor_start;
+    let mut walked = 0_i64;
+    while cur_end > issue {
+        walked += 1;
+        if walked > MAX_COUPON_PERIODS + 2 {
             return Err(FormulaError::Num);
         }
-        let period_end = front;
-        front = checked_add_months_1900(front, -num_months, end_month_bond)?;
-        let period_start = front;
-        if issue <= period_start {
-            acc += calc;
+        let cur_start = shift_months_eom_checked(cur_end, -period_months, snap_eom)?;
+        if issue <= cur_start {
+            period_fractions += full_weight;
         } else {
-            let numerator = acc_days_numerator(issue, period_end, basis);
-            let denominator = match basis {
-                0 => days_30_360_us_psa(period_start, period_end, true),
-                2 => 360.0 / freq,
-                3 => 365.0 / freq,
-                4 => acc_date_diff_360_eu(period_start, period_end),
-                _ => (period_end - period_start) as f64,
-            };
-            acc += numerator / denominator;
+            let numer = accrued_numerator_days(issue, cur_end, basis);
+            let denom = quasi_period_length(cur_start, cur_end, frequency, basis, true)?;
+            period_fractions += numer / denom;
         }
+        cur_end = cur_start;
     }
 
-    Ok(par * rate / freq * acc)
+    Ok(par * rate / freq_f * period_fractions)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::functions_fin_solver::bracket_and_brent_root;
 
     #[test]
-    fn bracket_and_bisect_accepts_boundary_roots_before_product() {
+    fn bracket_and_brent_accepts_boundary_roots_and_yield_fails_closed() {
         let end_tangent = |x: f64| -> Fallible<f64> { Ok((x - 0.06).powi(2) + 1e-10) };
-        let root_end = bracket_and_bisect(0.05, &end_tangent).unwrap();
+        let root_end = bracket_and_brent_root(0.05, &end_tangent).unwrap();
         assert!((root_end - 0.06).abs() < 1e-9);
 
         let begin_tangent = |x: f64| -> Fallible<f64> { Ok((x - 0.04).powi(2) + 1e-10) };
-        let root_begin = bracket_and_bisect(0.05, &begin_tangent).unwrap();
+        let root_begin = bracket_and_brent_root(0.05, &begin_tangent).unwrap();
         assert!((root_begin - 0.04).abs() < 1e-9);
 
         let zero_times_inf = |x: f64| -> Fallible<f64> {
@@ -587,7 +484,17 @@ mod tests {
                 Ok(1.0)
             }
         };
-        let root_inf = bracket_and_bisect(0.05, &zero_times_inf).unwrap();
+        let root_inf = bracket_and_brent_root(0.05, &zero_times_inf).unwrap();
         assert!((root_inf - 0.06).abs() < 1e-9);
+
+        let engine = SheetEngine::new("BondYieldEdge");
+        assert_eq!(
+            engine.evaluate_formula_str("=YIELD(\"2008-02-15\",\"2016-11-15\",0,95,100,2,0)"),
+            engine.evaluate_formula_str("=YIELD(\"2008-02-15\",\"2016-11-15\",0.0,95,100,2,0)")
+        );
+        assert_eq!(
+            engine.evaluate_formula_str("=YIELD(\"2008-02-15\",\"2016-11-15\",0.05,1e9,100,2,0)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
     }
 }

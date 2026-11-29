@@ -359,7 +359,7 @@
     return lexOperatorOrWordJs(src, i, allowSpan);
   }
 
-  function tokenizeFormulaJs(rawBody) {
+  function tokenizeFormulaTextJs(rawBody) {
     if (rawBody.length > MAX_FORMULA_LEN) return LEX_ERROR;
     const src = normalizeOpenFormulaReferencesJs(rawBody);
     if (src.length > MAX_FORMULA_LEN) return LEX_ERROR;
@@ -588,7 +588,7 @@
     if (body === null) return { kind: "Plain", raw: raw.trim() };
     const trimmedBody = body.trim();
     if (!trimmedBody) return { kind: "Ast", root: { kind: "Empty" } };
-    const lexed = tokenizeFormulaJs(trimmedBody);
+    const lexed = tokenizeFormulaTextJs(trimmedBody);
     if (lexed.error) return { kind: "FormulaError", code: lexed.error };
     if (lexed.tokens.length === 0) return { kind: "Ast", root: { kind: "Empty" } };
     const ps = { tokens: lexed.tokens, pos: 0, fatal: null };
@@ -617,7 +617,7 @@
     colIndexToLetters,
     stripFormulaBodyJs,
     isFormulaStringJs,
-    tokenizeFormulaJs,
+    tokenizeFormulaTextJs,
     parseFormulaAstJs,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

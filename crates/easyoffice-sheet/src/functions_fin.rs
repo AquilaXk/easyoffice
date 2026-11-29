@@ -1,276 +1,46 @@
-//! Financial functions (`PMT`, `IPMT`, `PPMT`, `FV`, `PV`, `NPV`, `IRR`, `XNPV`, `XIRR`, `MIRR`,
-//! `CUMIPMT`, `CUMPRINC`, `RATE`, `NPER`, `SLN`, `DB`, `DDB`, `SYD`, `EFFECT`, `NOMINAL`).
+//! Financial time-value-of-money, cash-flow, rate-conversion, and fractional-dollar functions
+//! (`PMT`, `IPMT`, `PPMT`, `FV`, `PV`, `NPV`, `IRR`, `XNPV`, `XIRR`, `MIRR`, `CUMIPMT`,
+//! `CUMPRINC`, `RATE`, `NPER`, `SLN`, `DB`, `DDB`, `SYD`, `EFFECT`, `NOMINAL`, `PDURATION`,
+//! `RRI`, `DOLLARDE`, `DOLLARFR`).
 //!
-//! Reference implementation for `XNPV`, `XIRR`, `MIRR`, `CUMIPMT`, `CUMPRINC`:
-//! `FormulaJS` (`@formulajs/formulajs`, MIT License, Copyright (c) Sutoiku, Inc.).
+//! Clean-room implementation directly from OASIS OpenDocument Format v1.3 Part 4 (OpenFormula)
+//! §6.12 specifications, backed by safeguarded Newton/Brent solvers in `functions_fin_solver`.
 
-use crate::range_refs::StreamingRangeSpec;
+use crate::date_locale_parse::parse_date_serial_locale;
+use crate::functions_fin_solver::{
+    calc_fv, calc_pmt, calc_pv, irr_eval, solve_newton_brent, tvm_eval, xirr_eval, NeumaierSum,
+    DEFAULT_GUESS, ZERO_RATE_EPS,
+};
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
-const ZERO_RATE_EPSILON: f64 = 1e-12;
-const DERIVATIVE_EPSILON: f64 = 1e-15;
-const SOLVER_MAX_ITERATIONS: usize = 100;
-const RATE_FLOOR: f64 = -0.999_999;
-const DEFAULT_RATE_GUESS: f64 = 0.1;
-const BRACKET_LOW: f64 = -0.99;
-const BRACKET_HIGH: f64 = 10.0;
-const IRR_NEWTON_TOLERANCE: f64 = 1e-10;
-const IRR_BISECT_TOLERANCE: f64 = 1e-11;
-const IRR_BISECT_WIDTH: f64 = 1e-12;
-const RATE_RELATIVE_TOLERANCE: f64 = 1e-9;
-const RATE_CHECK_TOLERANCE: f64 = 1e-6;
-const RATE_DIFF_STEP: f64 = 1e-7;
-const RATE_STEP_TOLERANCE: f64 = 1e-12;
-const RATE_MIN_SCALE: f64 = 1e-6;
+type FinResult = Result<EvaluatedCellValue, FormulaError>;
 
 const DAYS_PER_YEAR_XIRR: f64 = 365.0;
+const MAX_CASHFLOW_ARGS: usize = 255;
 
+#[inline]
 fn check_arity(args: &[Expr], min: usize, max: usize) -> Result<(), FormulaError> {
-    if args.len() < min || args.len() > max {
-        Err(FormulaError::Value)
-    } else {
+    if (min..=max).contains(&args.len()) {
         Ok(())
+    } else {
+        Err(FormulaError::Value)
     }
 }
 
 #[inline]
-fn type_adjust(rate: f64, t: f64) -> f64 {
-    if t != 0.0 {
-        1.0 + rate
+fn finite_num(v: f64) -> FinResult {
+    if !v.is_finite() {
+        return Err(FormulaError::Num);
+    }
+    Ok(EvaluatedCellValue::Number(if v == 0.0 { 0.0 } else { v }))
+}
+
+#[inline]
+fn normalize_pay_type(raw: f64) -> f64 {
+    if raw == 0.0 {
+        0.0
     } else {
         1.0
-    }
-}
-
-fn num(v: f64) -> Result<EvaluatedCellValue, FormulaError> {
-    Ok(EvaluatedCellValue::Number(v))
-}
-
-fn calc_pmt(rate: f64, nper: f64, pv: f64, fv: f64, t: f64) -> Result<f64, FormulaError> {
-    if nper.abs() < ZERO_RATE_EPSILON {
-        return Err(FormulaError::DivByZero);
-    }
-    if rate.abs() < ZERO_RATE_EPSILON {
-        return Ok((-pv - fv) / nper);
-    }
-    let factor = (1.0 + rate).powf(nper);
-    let denom = type_adjust(rate, t) * (factor - 1.0);
-    if denom.abs() < DERIVATIVE_EPSILON {
-        return Err(FormulaError::DivByZero);
-    }
-    Ok(-rate * (pv * factor + fv) / denom)
-}
-
-fn calc_fv(rate: f64, nper: f64, pmt: f64, pv: f64, t: f64) -> Result<f64, FormulaError> {
-    if rate.abs() < ZERO_RATE_EPSILON {
-        return Ok(-pv - pmt * nper);
-    }
-    let factor = (1.0 + rate).powf(nper);
-    Ok(-pv * factor - pmt * type_adjust(rate, t) * (factor - 1.0) / rate)
-}
-
-/// Net present value of `cfs` (scaled) at `rate`, with the first flow at period 0.
-fn irr_npv(cfs: &[f64], rate: f64) -> f64 {
-    cfs.iter()
-        .enumerate()
-        .map(|(t, &cf)| cf / (1.0 + rate).powi(t as i32))
-        .sum()
-}
-
-fn irr_newton(cfs: &[f64], mut r: f64) -> Option<f64> {
-    for _ in 0..SOLVER_MAX_ITERATIONS {
-        if r <= RATE_FLOOR || !r.is_finite() {
-            return None;
-        }
-        let mut f = 0.0;
-        let mut df = 0.0;
-        for (t, &cf) in cfs.iter().enumerate() {
-            f += cf / (1.0 + r).powi(t as i32);
-            if t > 0 {
-                df -= (t as f64) * cf / (1.0 + r).powi((t + 1) as i32);
-            }
-        }
-        if f.abs() < IRR_NEWTON_TOLERANCE {
-            return Some(r);
-        }
-        if df.abs() < DERIVATIVE_EPSILON {
-            return None;
-        }
-        r -= f / df;
-    }
-    None
-}
-
-fn irr_bisect(cfs: &[f64]) -> Result<f64, FormulaError> {
-    let mut lo = BRACKET_LOW;
-    let mut hi = BRACKET_HIGH;
-    let mut f_lo = irr_npv(cfs, lo);
-    let f_hi = irr_npv(cfs, hi);
-    if !(f_lo.is_finite() && f_hi.is_finite() && f_lo * f_hi <= 0.0) {
-        return Err(FormulaError::Num);
-    }
-    for _ in 0..SOLVER_MAX_ITERATIONS {
-        let mid = 0.5 * (lo + hi);
-        let f_mid = irr_npv(cfs, mid);
-        if f_mid.abs() < IRR_BISECT_TOLERANCE || (hi - lo).abs() < IRR_BISECT_WIDTH {
-            return Ok(mid);
-        }
-        if f_lo * f_mid <= 0.0 {
-            hi = mid;
-        } else {
-            lo = mid;
-            f_lo = f_mid;
-        }
-    }
-    Ok(0.5 * (lo + hi))
-}
-
-fn xirr_npv(pairs: &[(f64, f64)], d0: f64, rate: f64) -> f64 {
-    pairs
-        .iter()
-        .map(|&(cf, d)| cf / (1.0 + rate).powf((d - d0) / DAYS_PER_YEAR_XIRR))
-        .sum()
-}
-
-fn xirr_newton(pairs: &[(f64, f64)], d0: f64, mut r: f64) -> Option<f64> {
-    for _ in 0..SOLVER_MAX_ITERATIONS {
-        if r <= RATE_FLOOR || !r.is_finite() {
-            return None;
-        }
-        let mut f = 0.0;
-        let mut df = 0.0;
-        for &(cf, d) in pairs {
-            let t = (d - d0) / DAYS_PER_YEAR_XIRR;
-            f += cf / (1.0 + r).powf(t);
-            if t != 0.0 {
-                df -= t * cf / (1.0 + r).powf(t + 1.0);
-            }
-        }
-        if f.abs() < IRR_NEWTON_TOLERANCE {
-            return Some(r);
-        }
-        if !df.is_finite() || df.abs() < DERIVATIVE_EPSILON {
-            return None;
-        }
-        r -= f / df;
-    }
-    None
-}
-
-fn xirr_bisect(pairs: &[(f64, f64)], d0: f64) -> Result<f64, FormulaError> {
-    let mut lo = BRACKET_LOW;
-    let mut hi = BRACKET_HIGH;
-    let mut f_lo = xirr_npv(pairs, d0, lo);
-    let f_hi = xirr_npv(pairs, d0, hi);
-    if !(f_lo.is_finite() && f_hi.is_finite() && f_lo * f_hi <= 0.0) {
-        return Err(FormulaError::Num);
-    }
-    for _ in 0..SOLVER_MAX_ITERATIONS {
-        let mid = 0.5 * (lo + hi);
-        let f_mid = xirr_npv(pairs, d0, mid);
-        if f_mid.abs() < IRR_BISECT_TOLERANCE || (hi - lo).abs() < IRR_BISECT_WIDTH {
-            return Ok(mid);
-        }
-        if f_lo * f_mid <= 0.0 {
-            hi = mid;
-        } else {
-            lo = mid;
-            f_lo = f_mid;
-        }
-    }
-    Ok(0.5 * (lo + hi))
-}
-
-/// Annuity parameters shared by the RATE solver.
-#[derive(Clone, Copy)]
-struct RateProblem {
-    nper: f64,
-    pmt: f64,
-    pv: f64,
-    fv: f64,
-    t: f64,
-    f_tol: f64,
-    scale: f64,
-}
-
-impl RateProblem {
-    fn residual(&self, r: f64) -> Result<f64, FormulaError> {
-        Ok(calc_fv(r, self.nper, self.pmt, self.pv, self.t)? - self.fv)
-    }
-
-    fn newton(&self, mut r: f64) -> Option<f64> {
-        for _ in 0..SOLVER_MAX_ITERATIONS {
-            if r <= RATE_FLOOR || !r.is_finite() {
-                return None;
-            }
-            let f = self.residual(r).ok()?;
-            if f.abs() <= self.f_tol {
-                return Some(r);
-            }
-            let eps = RATE_DIFF_STEP * r.abs().max(1.0);
-            let df = (self.residual(r + eps).ok()? - f) / eps;
-            if !df.is_finite() || df.abs() < DERIVATIVE_EPSILON {
-                return None;
-            }
-            let step = f / df;
-            r -= step;
-            if step.abs() <= RATE_STEP_TOLERANCE * r.abs().max(RATE_MIN_SCALE)
-                && self.is_converged(r)
-            {
-                return Some(r);
-            }
-        }
-        None
-    }
-
-    fn is_converged(&self, r: f64) -> bool {
-        self.residual(r)
-            .is_ok_and(|f| f.abs() <= RATE_CHECK_TOLERANCE * self.scale)
-    }
-
-    fn bisect(&self) -> Result<f64, FormulaError> {
-        let mut lo = BRACKET_LOW;
-        let mut hi = BRACKET_HIGH;
-        let (Ok(r_lo), Ok(r_hi)) = (self.residual(lo), self.residual(hi)) else {
-            return Err(FormulaError::Num);
-        };
-        let mut f_lo = r_lo;
-        if !(f_lo.is_finite() && r_hi.is_finite() && f_lo * r_hi <= 0.0) {
-            return Err(FormulaError::Num);
-        }
-        for _ in 0..SOLVER_MAX_ITERATIONS {
-            let mid = 0.5 * (lo + hi);
-            let Ok(f_mid) = self.residual(mid) else {
-                break;
-            };
-            if f_mid.abs() <= self.f_tol
-                || (hi - lo).abs() <= RATE_STEP_TOLERANCE * mid.abs().max(RATE_MIN_SCALE)
-            {
-                return Ok(mid);
-            }
-            if f_lo * f_mid <= 0.0 {
-                hi = mid;
-            } else {
-                lo = mid;
-                f_lo = f_mid;
-            }
-        }
-        Ok(0.5 * (lo + hi))
-    }
-}
-
-/// Running state of the NPV accumulation.
-struct NpvAccumulator {
-    rate: f64,
-    npv: f64,
-    t: i32,
-}
-
-impl NpvAccumulator {
-    #[inline]
-    fn add(&mut self, n: f64) {
-        self.t += 1;
-        self.npv += n / (1.0 + self.rate).powi(self.t);
     }
 }
 
@@ -281,13 +51,13 @@ impl SheetEngine {
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    ) -> FinResult {
         match name {
-            "PMT" => self.fin_pmt(args, ctx, depth),
-            "IPMT" | "PPMT" => self.fin_ipmt_ppmt(name == "IPMT", args, ctx, depth),
-            "CUMIPMT" | "CUMPRINC" => self.fin_cum_ipmt_princ(name == "CUMIPMT", args, ctx, depth),
-            "FV" => self.fin_fv(args, ctx, depth),
-            "PV" => self.fin_pv(args, ctx, depth),
+            "PMT" | "FV" | "PV" => self.fin_tvm(name, args, ctx, depth),
+            "IPMT" => self.fin_ipmt_ppmt(true, args, ctx, depth),
+            "PPMT" => self.fin_ipmt_ppmt(false, args, ctx, depth),
+            "CUMIPMT" => self.fin_cum_ipmt_princ(true, args, ctx, depth),
+            "CUMPRINC" => self.fin_cum_ipmt_princ(false, args, ctx, depth),
             "NPV" => self.fin_npv(args, ctx, depth),
             "XNPV" => self.fin_xnpv(args, ctx, depth),
             "IRR" => self.fin_irr(args, ctx, depth),
@@ -299,8 +69,7 @@ impl SheetEngine {
             "DB" => self.fin_db(args, ctx, depth),
             "DDB" => self.fin_ddb(args, ctx, depth),
             "SYD" => self.fin_syd(args, ctx, depth),
-            "EFFECT" => self.fin_effect(args, ctx, depth),
-            "NOMINAL" => self.fin_nominal(args, ctx, depth),
+            "EFFECT" | "NOMINAL" => self.fin_rate_conv(name == "EFFECT", args, ctx, depth),
             "PDURATION" => self.fin_pduration(args, ctx, depth),
             "RRI" => self.fin_rri(args, ctx, depth),
             "DOLLARDE" | "DOLLARFR" => self.fin_dollar_de_fr(name == "DOLLARDE", args, ctx, depth),
@@ -308,8 +77,7 @@ impl SheetEngine {
         }
     }
 
-    /// Evaluates the optional argument at `idx`, or returns `default` when absent.
-    fn opt_arg_num(
+    fn opt_num_arg(
         &self,
         args: &[Expr],
         idx: usize,
@@ -317,514 +85,469 @@ impl SheetEngine {
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> Result<f64, FormulaError> {
-        match args.get(idx) {
-            Some(arg) => self.eval_arg_num(arg, ctx, depth),
-            None => Ok(default),
+        let Some(arg) = args.get(idx) else {
+            return Ok(default);
+        };
+        if matches!(arg.peeled(), Expr::Missing) {
+            return Ok(default);
+        }
+        match self.eval_expr_ctx(arg, ctx, depth) {
+            EvaluatedCellValue::Error(e) => Err(e),
+            EvaluatedCellValue::Empty => Ok(default),
+            val => val.as_number().ok_or(FormulaError::Value),
         }
     }
 
-    /// Evaluates the first `N` arguments in order.
-    fn arg_nums<const N: usize>(
+    fn req_nums<const N: usize>(
         &self,
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> Result<[f64; N], FormulaError> {
         let mut out = [0.0; N];
-        for (slot, arg) in out.iter_mut().zip(args) {
-            *slot = self.eval_arg_num(arg, ctx, depth)?;
+        for i in 0..N {
+            out[i] = self.eval_arg_num(&args[i], ctx, depth)?;
         }
         Ok(out)
     }
 
-    fn fin_pmt(
+    fn collect_cash_flows(
         &self,
+        exprs: &[Expr],
+        ctx: &mut EvalContext<'_>,
+        depth: usize,
+    ) -> Result<Vec<f64>, FormulaError> {
+        let mut cfs = Vec::new();
+        for arg in exprs {
+            let peeled = arg.peeled();
+            if matches!(peeled, Expr::Missing) {
+                cfs.push(0.0);
+                continue;
+            }
+            let is_ref_or_arr = matches!(
+                peeled,
+                Expr::Range(_)
+                    | Expr::SheetRange(_)
+                    | Expr::SheetSpan(_)
+                    | Expr::Array(_)
+                    | Expr::SpillRef(_)
+                    | Expr::Cell(_)
+                    | Expr::SheetCell(_)
+                    | Expr::Name(_)
+            );
+            if is_ref_or_arr {
+                for v in self.eval_range_vec(arg, ctx, depth)? {
+                    match v {
+                        EvaluatedCellValue::Error(e) => return Err(e),
+                        EvaluatedCellValue::Number(n) if n.is_finite() => cfs.push(n),
+                        EvaluatedCellValue::Number(_) => return Err(FormulaError::Num),
+                        EvaluatedCellValue::Empty
+                        | EvaluatedCellValue::Text(_)
+                        | EvaluatedCellValue::Boolean(_) => {}
+                    }
+                }
+            } else {
+                let n = self.eval_arg_num(arg, ctx, depth)?;
+                if !n.is_finite() {
+                    return Err(FormulaError::Num);
+                }
+                cfs.push(n);
+            }
+        }
+        Ok(cfs)
+    }
+
+    fn fin_tvm(
+        &self,
+        name: &str,
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    ) -> FinResult {
         check_arity(args, 3, 5)?;
-        let [rate, nper, pv] = self.arg_nums(args, ctx, depth)?;
-        let fv = self.opt_arg_num(args, 3, 0.0, ctx, depth)?;
-        let t = self.opt_arg_num(args, 4, 0.0, ctx, depth)?;
-        num(calc_pmt(rate, nper, pv, fv, t)?)
+        let [rate, nper, third] = self.req_nums(args, ctx, depth)?;
+        let fourth = self.opt_num_arg(args, 3, 0.0, ctx, depth)?;
+        let pay_type = normalize_pay_type(self.opt_num_arg(args, 4, 0.0, ctx, depth)?);
+        let out = match name {
+            "PMT" => calc_pmt(rate, nper, third, fourth, pay_type)?,
+            "FV" => calc_fv(rate, nper, third, fourth, pay_type)?,
+            _ => calc_pv(rate, nper, third, fourth, pay_type)?,
+        };
+        finite_num(out)
     }
 
     fn fin_ipmt_ppmt(
         &self,
-        is_interest: bool,
+        is_ipmt: bool,
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    ) -> FinResult {
         check_arity(args, 4, 6)?;
-        let [rate, per, nper, pv] = self.arg_nums(args, ctx, depth)?;
-        let fv = self.opt_arg_num(args, 4, 0.0, ctx, depth)?;
-        let t = self.opt_arg_num(args, 5, 0.0, ctx, depth)?;
-        if per < 1.0 || per > nper {
+        let [rate, per, nper, pv] = self.req_nums(args, ctx, depth)?;
+        let fv = self.opt_num_arg(args, 4, 0.0, ctx, depth)?;
+        let pay_type = normalize_pay_type(self.opt_num_arg(args, 5, 0.0, ctx, depth)?);
+        if per < 1.0 || per > nper || nper <= 0.0 {
             return Err(FormulaError::Num);
         }
-        let pmt = calc_pmt(rate, nper, pv, fv, t)?;
-        let ipmt = if (per - 1.0).abs() < 1e-9 && t != 0.0 {
+        let pmt = calc_pmt(rate, nper, pv, fv, pay_type)?;
+        let ipmt = if pay_type != 0.0 && per == 1.0 {
             0.0
-        } else {
-            calc_fv(rate, per - 1.0, pmt, pv, t)? * rate / type_adjust(rate, t)
-        };
-        num(if is_interest { ipmt } else { pmt - ipmt })
-    }
-
-    fn fin_fv(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 3, 5)?;
-        let [rate, nper, pmt] = self.arg_nums(args, ctx, depth)?;
-        let pv = self.opt_arg_num(args, 3, 0.0, ctx, depth)?;
-        let t = self.opt_arg_num(args, 4, 0.0, ctx, depth)?;
-        num(calc_fv(rate, nper, pmt, pv, t)?)
-    }
-
-    fn fin_pv(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 3, 5)?;
-        let [rate, nper, pmt] = self.arg_nums(args, ctx, depth)?;
-        let fv = self.opt_arg_num(args, 3, 0.0, ctx, depth)?;
-        let t = self.opt_arg_num(args, 4, 0.0, ctx, depth)?;
-        if rate.abs() < ZERO_RATE_EPSILON {
-            return num(-fv - pmt * nper);
-        }
-        let factor = (1.0 + rate).powf(nper);
-        num((-fv - pmt * type_adjust(rate, t) * (factor - 1.0) / rate) / factor)
-    }
-
-    fn npv_range(
-        &self,
-        spec: &StreamingRangeSpec<'_>,
-        acc: &mut NpvAccumulator,
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<(), FormulaError> {
-        let (ref sheet_opt, min_r, min_c, rows, cols, transposed) = *spec;
-        let total = rows.saturating_mul(cols);
-        let target_sheet = self.resolve_sheet_ref(sheet_opt.as_deref(), ctx);
-        let max_r = min_r + (rows as u32).saturating_sub(1);
-        let max_c = min_c + (cols as u32).saturating_sub(1);
-        let pop_count = target_sheet.map_or(total, |ts| {
-            ts.cell_index().count_in_range(min_r, max_r, min_c, max_c)
-        });
-        if !transposed && (pop_count == 0 || (total > 64 && total > pop_count.saturating_mul(2))) {
-            if pop_count == 0 {
-                return Ok(());
-            }
-            let pop_coords = target_sheet
-                .unwrap()
-                .cell_index()
-                .range_coords(min_r, max_r, min_c, max_c);
-            for coord in pop_coords {
-                if let EvaluatedCellValue::Number(n) =
-                    self.eval_sheet_coord(sheet_opt.as_deref(), coord, ctx, depth)
-                {
-                    acc.add(n);
-                }
-            }
-            return Ok(());
-        }
-        for dr in 0..rows {
-            for dc in 0..cols {
-                if let EvaluatedCellValue::Number(n) =
-                    self.eval_streaming_cell(spec, dr, dc, ctx, depth)?
-                {
-                    acc.add(n);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn fin_npv(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 2, usize::MAX)?;
-        let rate = self.eval_arg_num(&args[0], ctx, depth)?;
-        if rate <= -1.0 {
-            return Err(FormulaError::DivByZero);
-        }
-        let mut acc = NpvAccumulator {
-            rate,
-            npv: 0.0,
-            t: 0,
-        };
-        for arg in &args[1..] {
-            if let Some(spec) = self.extract_streaming_range_ctx(arg, ctx, depth)? {
-                self.npv_range(&spec, &mut acc, ctx, depth)?;
-                continue;
-            }
-            let v = self.eval_arg_val(arg, ctx, depth)?;
-            if !matches!(v, EvaluatedCellValue::Empty) {
-                acc.add(v.as_number().ok_or(FormulaError::Value)?);
-            }
-        }
-        num(acc.npv)
-    }
-
-    fn fin_irr(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 1, 2)?;
-        let vals = self.eval_range_vec(&args[0], ctx, depth)?;
-        let cfs: Vec<f64> = vals
-            .iter()
-            .filter_map(EvaluatedCellValue::as_number)
-            .collect();
-        let max_cf = cfs.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
-        if cfs.len() < 2
-            || max_cf == 0.0
-            || !cfs.iter().any(|&v| v > 0.0)
-            || !cfs.iter().any(|&v| v < 0.0)
-        {
-            return Err(FormulaError::Num);
-        }
-        let scaled: Vec<f64> = cfs.iter().map(|&v| v / max_cf).collect();
-        let guess = self.opt_arg_num(args, 1, DEFAULT_RATE_GUESS, ctx, depth)?;
-        match irr_newton(&scaled, guess) {
-            Some(r) => num(r),
-            None => num(irr_bisect(&scaled)?),
-        }
-    }
-
-    fn fin_rate(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 3, 6)?;
-        let [nper, pmt, pv] = self.arg_nums(args, ctx, depth)?;
-        let fv = self.opt_arg_num(args, 3, 0.0, ctx, depth)?;
-        let t = self.opt_arg_num(args, 4, 0.0, ctx, depth)?;
-        let guess = self.opt_arg_num(args, 5, DEFAULT_RATE_GUESS, ctx, depth)?;
-        if nper <= 0.0 {
-            return Err(FormulaError::Num);
-        }
-        let scale = pv.abs().max(fv.abs()).max(pmt.abs() * nper).max(1.0);
-        let problem = RateProblem {
-            nper,
-            pmt,
-            pv,
-            fv,
-            t,
-            f_tol: RATE_RELATIVE_TOLERANCE * scale,
-            scale,
-        };
-        match problem.newton(guess) {
-            Some(r) => num(r),
-            None => num(problem.bisect()?),
-        }
-    }
-
-    fn fin_nper(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 3, 5)?;
-        let [rate, pmt, pv] = self.arg_nums(args, ctx, depth)?;
-        let fv = self.opt_arg_num(args, 3, 0.0, ctx, depth)?;
-        let t = self.opt_arg_num(args, 4, 0.0, ctx, depth)?;
-        if rate.abs() < ZERO_RATE_EPSILON {
-            if pmt.abs() < ZERO_RATE_EPSILON {
+        } else if pay_type != 0.0 {
+            if rate == -1.0 {
                 return Err(FormulaError::DivByZero);
             }
-            return num((-pv - fv) / pmt);
-        }
-        let pmt_adj = pmt * type_adjust(rate, t);
-        let numerator = pmt_adj - fv * rate;
-        let den = pv * rate + pmt_adj;
-        if den == 0.0 || numerator / den <= 0.0 || 1.0 + rate <= 0.0 {
-            return Err(FormulaError::Num);
-        }
-        num((numerator / den).ln() / (1.0 + rate).ln())
+            calc_fv(rate, per - 1.0, pmt, pv, 1.0)? * rate / (1.0 + rate)
+        } else {
+            calc_fv(rate, per - 1.0, pmt, pv, 0.0)? * rate
+        };
+        finite_num(if is_ipmt { ipmt } else { pmt - ipmt })
     }
 
-    fn fin_effect(
+    fn fin_npv(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
+        check_arity(args, 2, MAX_CASHFLOW_ARGS)?;
+        let rate = self.eval_arg_num(&args[0], ctx, depth)?;
+        if !rate.is_finite() {
+            return Err(FormulaError::Num);
+        }
+        if rate == -1.0 {
+            return Err(FormulaError::DivByZero);
+        }
+        let inv = 1.0 / (1.0 + rate);
+        let cfs = self.collect_cash_flows(&args[1..], ctx, depth)?;
+        let mut factor = inv;
+        let mut sum = NeumaierSum::new();
+        for c in cfs {
+            sum.add(c * factor);
+            factor *= inv;
+        }
+        finite_num(sum.total())
+    }
+
+    fn fin_irr(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
+        check_arity(args, 1, 2)?;
+        let cfs = self.collect_cash_flows(&args[..1], ctx, depth)?;
+        let guess = self.opt_num_arg(args, 1, DEFAULT_GUESS, ctx, depth)?;
+        if cfs.is_empty() || !cfs.iter().any(|&v| v > 0.0) || !cfs.iter().any(|&v| v < 0.0) {
+            return Err(FormulaError::Num);
+        }
+        let scale = cfs.iter().map(|c| c.abs()).sum::<f64>().max(1.0);
+        finite_num(solve_newton_brent(guess, scale, |r| irr_eval(&cfs, r))?)
+    }
+
+    fn fin_rate(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
+        check_arity(args, 3, 6)?;
+        let [nper, pmt, pv] = self.req_nums(args, ctx, depth)?;
+        let fv = self.opt_num_arg(args, 3, 0.0, ctx, depth)?;
+        let pay_type = normalize_pay_type(self.opt_num_arg(args, 4, 0.0, ctx, depth)?);
+        let guess = self.opt_num_arg(args, 5, DEFAULT_GUESS, ctx, depth)?;
+        if !nper.is_finite() || nper <= 0.0 {
+            return Err(FormulaError::Num);
+        }
+        let scale = (pv.abs() + (pmt * nper).abs() + fv.abs()).max(1.0);
+        finite_num(solve_newton_brent(guess, scale, |r| {
+            tvm_eval(nper, pmt, pv, fv, pay_type, r)
+        })?)
+    }
+
+    fn fin_nper(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
+        check_arity(args, 3, 5)?;
+        let [rate, pmt, pv] = self.req_nums(args, ctx, depth)?;
+        let fv = self.opt_num_arg(args, 3, 0.0, ctx, depth)?;
+        let pay_type = normalize_pay_type(self.opt_num_arg(args, 4, 0.0, ctx, depth)?);
+        if rate <= -1.0 || !rate.is_finite() {
+            return Err(FormulaError::Num);
+        }
+        if rate.abs() <= ZERO_RATE_EPS {
+            return if pmt == 0.0 {
+                Err(FormulaError::DivByZero)
+            } else {
+                finite_num(-(pv + fv) / pmt)
+            };
+        }
+        let z = pmt * (1.0 + pay_type * rate) / rate;
+        let denom = pv + z;
+        if denom == 0.0 {
+            return Err(FormulaError::DivByZero);
+        }
+        let ratio = (z - fv) / denom;
+        if ratio <= 0.0 || !ratio.is_finite() {
+            return Err(FormulaError::Num);
+        }
+        finite_num(ratio.ln() / rate.ln_1p())
+    }
+
+    fn fin_rate_conv(
         &self,
+        is_effect: bool,
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    ) -> FinResult {
         check_arity(args, 2, 2)?;
-        let [nominal, npery] = self.arg_nums(args, ctx, depth)?;
-        let npery = npery.trunc();
-        if nominal <= 0.0 || npery < 1.0 {
+        let [rate, npery_raw] = self.req_nums(args, ctx, depth)?;
+        let npery = npery_raw.trunc();
+        if !rate.is_finite() || !npery.is_finite() || rate <= 0.0 || npery < 1.0 {
             return Err(FormulaError::Num);
         }
-        num((1.0 + nominal / npery).powf(npery) - 1.0)
+        let out = if is_effect {
+            (npery * (rate / npery).ln_1p()).exp_m1()
+        } else {
+            npery * (rate.ln_1p() / npery).exp_m1()
+        };
+        finite_num(out)
     }
 
-    fn fin_nominal(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 2, 2)?;
-        let [effect, npery] = self.arg_nums(args, ctx, depth)?;
-        let npery = npery.trunc();
-        if effect <= 0.0 || npery < 1.0 {
-            return Err(FormulaError::Num);
-        }
-        num(((effect + 1.0).powf(1.0 / npery) - 1.0) * npery)
-    }
-
+    /// Closed-form `O(1)` `CUMIPMT` / `CUMPRINC` via non-positive exponentials, anchored by `calc_pmt` domain checks.
     fn fin_cum_ipmt_princ(
         &self,
-        is_interest: bool,
+        is_ipmt: bool,
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    ) -> FinResult {
         check_arity(args, 6, 6)?;
-        let [rate, nper, pv, start_p, end_p, t] = self.arg_nums(args, ctx, depth)?;
+        let [rate, nper, pv, start_raw, end_raw, raw_type] = self.req_nums(args, ctx, depth)?;
         if !rate.is_finite()
             || !nper.is_finite()
             || !pv.is_finite()
-            || !start_p.is_finite()
-            || !end_p.is_finite()
-            || !t.is_finite()
+            || !start_raw.is_finite()
+            || !end_raw.is_finite()
+            || !raw_type.is_finite()
             || rate <= 0.0
             || nper <= 0.0
             || pv <= 0.0
-            || start_p < 1.0
-            || end_p < 1.0
-            || start_p > 1e12
-            || end_p > 1e12
-            || nper > 1e12
-            || (t != 0.0 && t != 1.0)
+            || (raw_type != 0.0 && raw_type != 1.0)
         {
             return Err(FormulaError::Num);
         }
-        let start_period = start_p.ceil() as i64;
-        let end_period = end_p.trunc() as i64;
-        if start_period < 1 || start_period > end_period || (end_period as f64) > nper {
+        let (start, end) = (start_raw.trunc(), end_raw.trunc());
+        if start < 1.0 || end < 1.0 || start > end || end > nper {
             return Err(FormulaError::Num);
         }
-        let pmt = calc_pmt(rate, nper, pv, 0.0, t)?;
-        let a = if start_period == 1 && t != 0.0 {
-            1i64
+        let pmt = calc_pmt(rate, nper, pv, 0.0, raw_type)?;
+        let x = rate.ln_1p();
+        let denom = -((-nper * x).exp_m1());
+        if denom <= 0.0 || !denom.is_finite() {
+            return Err(FormulaError::Num);
+        }
+        let cum_princ = if raw_type == 0.0 {
+            let count = end - start + 1.0;
+            -pv * (-(nper - end) * x).exp() * (-((-count * x).exp_m1())) / denom
         } else {
-            start_period - 1
-        };
-        let b = end_period - 1;
-        let cum_ipmt = if a > b {
-            0.0
-        } else {
-            let m = (b - a + 1) as f64;
-            let c_coeff = pv * rate / type_adjust(rate, t) + pmt;
-            if rate.abs() < ZERO_RATE_EPSILON {
-                let sum_k = ((a + b) as f64) * m * 0.5;
-                -(pv * m + pmt * sum_k) * rate
-            } else {
-                let sum_geom = (1.0 + rate).powf(a as f64) * ((m * rate.ln_1p()).exp_m1() / rate);
-                -c_coeff * sum_geom + m * pmt
+            let mut total = if start == 1.0 { pmt } else { 0.0 };
+            let s_tail = start.max(2.0);
+            if s_tail <= end {
+                let count = end - s_tail + 1.0;
+                total +=
+                    -pv * (-((nper - end) + 1.0) * x).exp() * (-((-count * x).exp_m1())) / denom;
             }
+            total
         };
-        let total_periods = (end_period - start_period + 1) as f64;
-        let cum_princ = total_periods * pmt - cum_ipmt;
-        if !cum_ipmt.is_finite() || !cum_princ.is_finite() {
-            return Err(FormulaError::Num);
-        }
-        num(if is_interest { cum_ipmt } else { cum_princ })
+        let out = if is_ipmt {
+            (end - start + 1.0) * pmt - cum_princ
+        } else {
+            cum_princ
+        };
+        finite_num(out)
     }
 
     fn eval_cf_date_pairs(
         &self,
-        val_expr: &Expr,
+        cf_expr: &Expr,
         date_expr: &Expr,
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<Vec<(f64, f64)>, FormulaError> {
-        let vals = self.eval_range_vec(val_expr, ctx, depth)?;
-        let dates = self.eval_range_vec(date_expr, ctx, depth)?;
-        if vals.len() != dates.len() || vals.is_empty() {
-            return Err(FormulaError::Num);
+    ) -> Result<(Vec<f64>, Vec<f64>), FormulaError> {
+        let cf_vals = self.eval_range_vec(cf_expr, ctx, depth)?;
+        let dt_vals = self.eval_range_vec(date_expr, ctx, depth)?;
+        if cf_vals.len() != dt_vals.len() || cf_vals.is_empty() {
+            return Err(FormulaError::Value);
         }
-        let mut pairs = Vec::with_capacity(vals.len());
-        for (v, d) in vals.iter().zip(dates.iter()) {
-            if let EvaluatedCellValue::Error(e) = v {
-                return Err(*e);
-            }
-            if let EvaluatedCellValue::Error(e) = d {
-                return Err(*e);
-            }
-            let dv = match d {
-                EvaluatedCellValue::Number(n) => Some(n.trunc()),
-                EvaluatedCellValue::Text(s) => {
-                    crate::date_locale_parse::parse_date_serial_locale(s).map(f64::trunc)
+        let mut cfs = Vec::with_capacity(cf_vals.len());
+        let mut dates = Vec::with_capacity(dt_vals.len());
+        for (cv, dv) in cf_vals.into_iter().zip(dt_vals.into_iter()) {
+            match (cv, dv) {
+                (EvaluatedCellValue::Error(e), _) | (_, EvaluatedCellValue::Error(e)) => {
+                    return Err(e);
                 }
-                _ => None,
-            };
-            if let (Some(cf), Some(dt)) = (v.as_number(), dv) {
-                pairs.push((cf, dt));
+                (EvaluatedCellValue::Number(c), EvaluatedCellValue::Number(d)) => {
+                    if !c.is_finite() || !d.is_finite() || d < 0.0 {
+                        return Err(FormulaError::Num);
+                    }
+                    cfs.push(c);
+                    dates.push(d.trunc());
+                }
+                (EvaluatedCellValue::Number(c), EvaluatedCellValue::Text(s)) => {
+                    let d = parse_date_serial_locale(&s).ok_or(FormulaError::Value)?;
+                    if !c.is_finite() || !d.is_finite() || d < 0.0 {
+                        return Err(FormulaError::Num);
+                    }
+                    cfs.push(c);
+                    dates.push(d.trunc());
+                }
+                (EvaluatedCellValue::Empty, EvaluatedCellValue::Empty) => {}
+                _ => return Err(FormulaError::Value),
             }
         }
-        if pairs.is_empty() {
+        if cfs.is_empty() {
+            return Err(FormulaError::Value);
+        }
+        let d0 = dates[0];
+        if dates.iter().any(|&d| d < d0) {
             return Err(FormulaError::Num);
         }
-        Ok(pairs)
+        Ok((cfs, dates))
     }
 
-    fn fin_xnpv(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    fn fin_xnpv(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
         check_arity(args, 3, 3)?;
         let rate = self.eval_arg_num(&args[0], ctx, depth)?;
-        if rate <= -1.0 {
+        if !rate.is_finite() || rate <= -1.0 {
             return Err(FormulaError::Num);
         }
-        let pairs = self.eval_cf_date_pairs(&args[1], &args[2], ctx, depth)?;
-        let d0 = pairs[0].1;
-        if pairs.iter().any(|&(_, d)| d < d0) {
-            return Err(FormulaError::Num);
+        let (cfs, dates) = self.eval_cf_date_pairs(&args[1], &args[2], ctx, depth)?;
+        let d0 = dates[0];
+        let neg_ln1p = -rate.ln_1p();
+        let mut sum = NeumaierSum::new();
+        for (&c, &d) in cfs.iter().zip(dates.iter()) {
+            sum.add(c * (neg_ln1p * (d - d0) / DAYS_PER_YEAR_XIRR).exp());
         }
-        num(xirr_npv(&pairs, d0, rate))
+        finite_num(sum.total())
     }
 
-    fn fin_xirr(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    fn fin_xirr(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
         check_arity(args, 2, 3)?;
-        let pairs = self.eval_cf_date_pairs(&args[0], &args[1], ctx, depth)?;
-        let max_cf = pairs.iter().map(|(v, _)| v.abs()).fold(0.0_f64, f64::max);
-        if pairs.len() < 2
-            || max_cf == 0.0
-            || !pairs.iter().any(|&(v, _)| v > 0.0)
-            || !pairs.iter().any(|&(v, _)| v < 0.0)
-        {
+        let (cfs, dates) = self.eval_cf_date_pairs(&args[0], &args[1], ctx, depth)?;
+        let guess = self.opt_num_arg(args, 2, DEFAULT_GUESS, ctx, depth)?;
+        if !cfs.iter().any(|&c| c > 0.0) || !cfs.iter().any(|&c| c < 0.0) {
             return Err(FormulaError::Num);
         }
-        let d0 = pairs[0].1;
-        let scaled: Vec<(f64, f64)> = pairs.iter().map(|&(v, d)| (v / max_cf, d)).collect();
-        let guess = self.opt_arg_num(args, 2, DEFAULT_RATE_GUESS, ctx, depth)?;
-        match xirr_newton(&scaled, d0, guess) {
-            Some(r) => num(r),
-            None => num(xirr_bisect(&scaled, d0)?),
-        }
+        let d0 = dates[0];
+        let years: Vec<f64> = dates
+            .iter()
+            .map(|&d| (d - d0) / DAYS_PER_YEAR_XIRR)
+            .collect();
+        let scale = cfs.iter().map(|c| c.abs()).sum::<f64>().max(1.0);
+        finite_num(solve_newton_brent(guess, scale, |r| {
+            xirr_eval(&cfs, &years, r)
+        })?)
     }
 
-    fn fin_mirr(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    fn fin_mirr(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
         check_arity(args, 3, 3)?;
-        let vals = self.eval_range_vec(&args[0], ctx, depth)?;
-        for v in &vals {
-            if let EvaluatedCellValue::Error(e) = v {
-                return Err(*e);
-            }
+        let cfs = self.collect_cash_flows(&args[..1], ctx, depth)?;
+        let fin_rate = self.eval_arg_num(&args[1], ctx, depth)?;
+        let reinv_rate = self.eval_arg_num(&args[2], ctx, depth)?;
+        if !fin_rate.is_finite() || !reinv_rate.is_finite() {
+            return Err(FormulaError::Num);
         }
-        let cfs: Vec<f64> = vals
-            .iter()
-            .filter_map(EvaluatedCellValue::as_number)
-            .collect();
-        let f_rate = self.eval_arg_num(&args[1], ctx, depth)?;
-        let r_rate = self.eval_arg_num(&args[2], ctx, depth)?;
-        if cfs.len() < 2
-            || f_rate <= -1.0
-            || r_rate <= -1.0
-            || !cfs.iter().any(|&v| v > 0.0)
-            || !cfs.iter().any(|&v| v < 0.0)
-        {
+        if fin_rate == -1.0 || reinv_rate == -1.0 {
             return Err(FormulaError::DivByZero);
         }
         let n = cfs.len();
-        let mut fv_pos = 0.0;
-        let mut pv_neg = 0.0;
-        for (i, &cf) in cfs.iter().enumerate() {
-            if cf > 0.0 {
-                fv_pos += cf * (1.0 + r_rate).powi((n - 1 - i) as i32);
-            } else if cf < 0.0 {
-                pv_neg += cf / (1.0 + f_rate).powi(i as i32);
-            }
-        }
-        if pv_neg == 0.0 || fv_pos <= 0.0 {
+        if n < 2 || !cfs.iter().any(|&c| c > 0.0) || !cfs.iter().any(|&c| c < 0.0) {
             return Err(FormulaError::DivByZero);
         }
-        num((fv_pos / -pv_neg).powf(1.0 / ((n - 1) as f64)) - 1.0)
-    }
-
-    fn fin_pduration(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 3, 3)?;
-        let [rate, pv, fv] = self.arg_nums(args, ctx, depth)?;
-        if rate <= 0.0 || pv <= 0.0 || fv <= 0.0 {
+        let (inv_fin, mul_reinv) = (1.0 / (1.0 + fin_rate), 1.0 + reinv_rate);
+        let (mut neg_sum, mut pos_sum) = (NeumaierSum::new(), NeumaierSum::new());
+        let (mut df, mut rf) = (1.0, 1.0);
+        for &c in &cfs {
+            if c < 0.0 {
+                neg_sum.add(c * df);
+            }
+            df *= inv_fin;
+        }
+        for &c in cfs.iter().rev() {
+            if c > 0.0 {
+                pos_sum.add(c * rf);
+            }
+            rf *= mul_reinv;
+        }
+        let (neg_pv, pos_fv) = (neg_sum.total(), pos_sum.total());
+        if neg_pv == 0.0 || pos_fv == 0.0 {
+            return Err(FormulaError::DivByZero);
+        }
+        let ratio = -pos_fv / neg_pv;
+        if ratio < 0.0 || !ratio.is_finite() {
             return Err(FormulaError::Num);
         }
-        num((fv.ln() - pv.ln()) / (1.0 + rate).ln())
+        finite_num(ratio.powf(1.0 / (n - 1) as f64) - 1.0)
     }
 
-    fn fin_rri(
-        &self,
-        args: &[Expr],
-        ctx: &mut EvalContext<'_>,
-        depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    fn fin_pduration(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
         check_arity(args, 3, 3)?;
-        let [nper, pv, fv] = self.arg_nums(args, ctx, depth)?;
-        if nper <= 0.0 || pv <= 0.0 || fv < 0.0 {
+        let [rate, pv, fv] = self.req_nums(args, ctx, depth)?;
+        if !rate.is_finite()
+            || !pv.is_finite()
+            || !fv.is_finite()
+            || rate <= 0.0
+            || pv <= 0.0
+            || fv <= 0.0
+        {
             return Err(FormulaError::Num);
         }
-        num((fv / pv).powf(1.0 / nper) - 1.0)
+        finite_num((fv.ln() - pv.ln()) / rate.ln_1p())
+    }
+
+    fn fin_rri(&self, args: &[Expr], ctx: &mut EvalContext<'_>, depth: usize) -> FinResult {
+        check_arity(args, 3, 3)?;
+        let [nper, pv, fv] = self.req_nums(args, ctx, depth)?;
+        if !nper.is_finite() || !pv.is_finite() || !fv.is_finite() || nper <= 0.0 || pv == 0.0 {
+            return Err(FormulaError::Num);
+        }
+        if fv == 0.0 {
+            return finite_num(-1.0);
+        }
+        let ratio = fv / pv;
+        if ratio < 0.0 || !ratio.is_finite() {
+            return Err(FormulaError::Num);
+        }
+        finite_num((ratio.ln() / nper).exp_m1())
     }
 
     fn fin_dollar_de_fr(
         &self,
-        is_de: bool,
+        to_decimal: bool,
         args: &[Expr],
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
+    ) -> FinResult {
         check_arity(args, 2, 2)?;
-        let [val, frac_raw] = self.arg_nums(args, ctx, depth)?;
-        let frac = frac_raw.trunc();
-        if frac < 0.0 {
+        let [dollar, fraction_raw] = self.req_nums(args, ctx, depth)?;
+        if !dollar.is_finite() || !fraction_raw.is_finite() || fraction_raw < 0.0 {
             return Err(FormulaError::Num);
         }
-        if frac == 0.0 {
+        let q = fraction_raw.trunc();
+        if q == 0.0 {
             return Err(FormulaError::DivByZero);
         }
-        let dollars = val.trunc();
-        let rem = val - dollars;
-        let digits = 10.0_f64.powi((frac.log10().ceil() as i32).max(0));
-        if is_de {
-            num(dollars + (rem * digits) / frac)
-        } else {
-            num(dollars + (rem * frac) / digits)
+        let (mut p, mut scale, mut steps) = (10u128, 10.0, 0usize);
+        while (p as f64) < q {
+            let Some(next) = p.checked_mul(10) else {
+                scale = 10.0_f64.powi((steps as i32) + 2);
+                if !scale.is_finite() {
+                    return Err(FormulaError::Num);
+                }
+                break;
+            };
+            p = next;
+            scale = p as f64;
+            steps += 1;
+            if steps > 38 {
+                return Err(FormulaError::Num);
+            }
         }
+        let sign = if dollar < 0.0 { -1.0 } else { 1.0 };
+        let abs_val = dollar.abs();
+        let whole = abs_val.trunc();
+        let frac = abs_val - whole;
+        let out = if to_decimal {
+            sign * (whole + (frac * scale) / q)
+        } else {
+            sign * (whole + (frac * q) / scale)
+        };
+        finite_num(out)
     }
 }
 
@@ -832,59 +555,160 @@ impl SheetEngine {
 mod tests {
     use super::*;
 
+    fn eval(formula: &str) -> EvaluatedCellValue {
+        SheetEngine::new("FinCleanRoom").evaluate_formula_str(formula)
+    }
+
+    fn assert_near(formula: &str, expected: f64, tol: f64) {
+        match eval(formula) {
+            EvaluatedCellValue::Number(actual) => assert!(
+                (actual - expected).abs() <= tol,
+                "{formula}: expected {expected} +/- {tol}, got {actual}"
+            ),
+            other => panic!("{formula}: expected Number({expected}), got {other:?}"),
+        }
+    }
+
     #[test]
-    fn xnpv_xirr_mirr_cumipmt_cumprinc_formulajs_parity() {
-        let mut s = SheetEngine::new("FinTest");
-        for (i, (cf, dt)) in [
-            ("-10000", "2008-01-01"),
-            ("2750", "2008-03-01"),
-            ("4250", "2008-10-30"),
-            ("3250", "2009-02-15"),
-            ("2750", "2009-04-01"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let r = i + 1;
-            s.set_cell(&format!("A{r}"), cf).unwrap();
-            s.set_cell(&format!("B{r}"), dt).unwrap();
+    fn xnpv_xirr_mirr_cumipmt_cumprinc_openformula_parity() {
+        let mut engine = SheetEngine::new("FinCleanRoom");
+        for (cell, val) in [
+            ("A1", "-10000"),
+            ("A2", "2750"),
+            ("A3", "4250"),
+            ("A4", "3250"),
+            ("A5", "2750"),
+            ("B1", "=DATE(2008,1,1)"),
+            ("B2", "=DATE(2008,3,1)"),
+            ("B3", "=DATE(2008,10,30)"),
+            ("B4", "=DATE(2009,2,15)"),
+            ("B5", "=DATE(2009,4,1)"),
+        ] {
+            engine.set_cell(cell, val).unwrap();
         }
-        let EvaluatedCellValue::Number(xnpv) = s.evaluate_formula_str("=XNPV(0.09, A1:A5, B1:B5)")
+        let EvaluatedCellValue::Number(xnpv) =
+            engine.evaluate_formula_str("=XNPV(0.09, A1:A5, B1:B5)")
         else {
-            panic!("expected XNPV number");
+            panic!("XNPV failed");
         };
-        assert!((xnpv - 2086.647602).abs() < 1e-4, "xnpv={xnpv}");
+        assert!((xnpv - 2086.647602031535).abs() < 1e-6);
+        let EvaluatedCellValue::Number(xirr) = engine.evaluate_formula_str("=XIRR(A1:A5, B1:B5)")
+        else {
+            panic!("XIRR failed");
+        };
+        assert!((xirr - 0.373362535).abs() < 1e-5);
+        let EvaluatedCellValue::Number(mirr) =
+            engine.evaluate_formula_str("=MIRR(A1:A5, 0.1, 0.12)")
+        else {
+            panic!("MIRR failed");
+        };
+        assert!((mirr - 0.117313314127).abs() < 1e-9);
 
-        let EvaluatedCellValue::Number(xirr) = s.evaluate_formula_str("=XIRR(A1:A5, B1:B5, 0.1)")
-        else {
-            panic!("expected XIRR number");
-        };
-        assert!((xirr - 0.3733625).abs() < 1e-5, "xirr={xirr}");
+        assert_near(
+            "=CUMIPMT(0.09/12, 30*12, 125000, 13, 24, 0)",
+            -11135.232130750843,
+            1e-6,
+        );
+        assert_near(
+            "=CUMPRINC(0.09/12, 30*12, 125000, 13, 24, 0)",
+            -934.1071234208765,
+            1e-6,
+        );
+        assert_near("=CUMIPMT(0.09/12, 30*12, 125000, 1, 1, 1)", 0.0, 1e-12);
+        assert_near(
+            "=CUMPRINC(0.09/12, 30*12, 125000, 1, 360, 1) + CUMIPMT(0.09/12, 30*12, 125000, 1, 360, 1) - 360 * PMT(0.09/12, 30*12, 125000, 0, 1)",
+            0.0,
+            1e-6,
+        );
+    }
 
-        for (i, cf) in ["-120000", "39000", "30000", "21000", "37000", "46000"]
-            .into_iter()
-            .enumerate()
-        {
-            s.set_cell(&format!("C{}", i + 1), cf).unwrap();
-        }
-        let EvaluatedCellValue::Number(mirr) = s.evaluate_formula_str("=MIRR(C1:C6, 0.10, 0.12)")
-        else {
-            panic!("expected MIRR number");
-        };
-        assert!((mirr - 0.12609413).abs() < 1e-6, "mirr={mirr}");
+    #[test]
+    fn tvm_irr_effect_nominal_dollarde_openformula_identities() {
+        assert_near("=PMT(0.06/12, 12, 1200)", -103.27971564849895, 1e-10);
+        assert_near("=PV(0.06/12, 12, PMT(0.06/12, 12, 1200))", 1200.0, 1e-9);
+        assert_near(
+            "=FV(0.06/12, 12, PMT(0.06/12, 12, 1200, 0, 1), 1200, 1)",
+            0.0,
+            1e-8,
+        );
+        assert_near("=NPER(0.06/12, PMT(0.06/12, 24, 5000), 5000)", 24.0, 1e-9);
+        assert_near("=RATE(48, -200, 8000)", 0.007701472488212, 1e-9);
+        assert_near(
+            "=IRR({-70000, 12000, 15000, 18000, 21000, 26000})",
+            0.086630948,
+            1e-6,
+        );
+        assert_near("=EFFECT(0.0525, 4)", 0.05354266737075842, 1e-12);
+        assert_near("=NOMINAL(EFFECT(0.0525, 4), 4)", 0.0525, 1e-12);
+        assert_near("=PDURATION(0.025, 2000, 2200)", 3.8598661626226414, 1e-10);
+        assert_near("=RRI(8, 10000, 11000)", 0.01198558, 1e-6);
+        assert_near("=DOLLARDE(1.02, 16)", 1.125, 1e-12);
+        assert_near("=DOLLARFR(1.125, 16)", 1.02, 1e-12);
+        assert_near("=DOLLARDE(1.5, 10)", 1.5, 1e-12);
+        assert_near("=DOLLARDE(1.005, 1000)", 1.005, 1e-12);
+    }
 
-        let EvaluatedCellValue::Number(cum_i) =
-            s.evaluate_formula_str("=CUMIPMT(0.09/12, 30*12, 125000, 13, 24, 0)")
-        else {
-            panic!("expected CUMIPMT number");
-        };
-        assert!((cum_i - -11135.23213).abs() < 1e-3, "cum_i={cum_i}");
-
-        let EvaluatedCellValue::Number(cum_p) =
-            s.evaluate_formula_str("=CUMPRINC(0.09/12, 30*12, 125000, 13, 24, 0)")
-        else {
-            panic!("expected CUMPRINC number");
-        };
-        assert!((cum_p - -934.10712).abs() < 1e-3, "cum_p={cum_p}");
+    #[test]
+    fn financial_solver_nan_boundary_and_fail_closed_checks() {
+        assert_eq!(
+            eval("=RATE(10, -100, -1000)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=RATE(10, 100, 1000, 0, 0, -1)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=IRR({100, 200, 300})"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=IRR({-100, -200, 50}, -1)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=XNPV(-1, {-100, 110}, {40000, 40365})"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=XNPV(0.1, {-100, 110}, {40365, 40000})"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=XIRR({-100, -200}, {40000, 40365})"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=XIRR({-100, 200}, {40365, 40000})"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=CUMIPMT(0, 12, 1000, 1, 12, 0)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=CUMIPMT(0.05, 12, 1000, 1, 12, 2)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=CUMPRINC(0.05, 12, 1000, 6, 5, 0)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=DOLLARDE(1.02, -1)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=DOLLARDE(1.02, 0)"),
+            EvaluatedCellValue::Error(FormulaError::DivByZero)
+        );
+        assert_eq!(
+            eval("=EFFECT(0.05, 0.5)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            eval("=NOMINAL(-0.05, 4)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
     }
 }

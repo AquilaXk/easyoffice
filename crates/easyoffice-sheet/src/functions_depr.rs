@@ -424,6 +424,7 @@ impl SheetEngine {
         ))
     }
 
+    /// Straight-line depreciation `SLN(cost, salvage, life)` (OpenFormula 1.3 §6.12.44).
     pub(crate) fn fin_sln(
         &self,
         args: &[Expr],
@@ -436,12 +437,17 @@ impl SheetEngine {
         let cost = self.eval_arg_num(&args[0], ctx, depth)?;
         let salvage = self.eval_arg_num(&args[1], ctx, depth)?;
         let life = self.eval_arg_num(&args[2], ctx, depth)?;
+        if !cost.is_finite() || !salvage.is_finite() || !life.is_finite() {
+            return Err(FormulaError::Num);
+        }
         if life.abs() < 1e-12 {
             return Err(FormulaError::DivByZero);
         }
         num((cost - salvage) / life)
     }
 
+    /// Fixed-declining balance depreciation `DB(cost, salvage, life, period [, month=12])`
+    /// (OpenFormula 1.3 §6.12.13) with pre-cast bounded validation.
     pub(crate) fn fin_db(
         &self,
         args: &[Expr],
@@ -454,27 +460,41 @@ impl SheetEngine {
         let cost = self.eval_arg_num(&args[0], ctx, depth)?;
         let salvage = self.eval_arg_num(&args[1], ctx, depth)?;
         let life = self.eval_arg_num(&args[2], ctx, depth)?;
-        let period = self.eval_arg_num(&args[3], ctx, depth)?.trunc() as usize;
-        let month = match args.get(4) {
-            Some(a) => self.eval_arg_num(a, ctx, depth)?.trunc() as usize,
-            None => 12,
+        let period_f = self.eval_arg_num(&args[3], ctx, depth)?.trunc();
+        let month_f = match args.get(4) {
+            Some(a) if !matches!(a.peeled(), Expr::Missing) => {
+                self.eval_arg_num(a, ctx, depth)?.trunc()
+            }
+            _ => 12.0,
         };
-        if cost <= 0.0
+        if !cost.is_finite()
+            || !salvage.is_finite()
+            || !life.is_finite()
+            || !period_f.is_finite()
+            || !month_f.is_finite()
+            || cost <= 0.0
             || salvage < 0.0
             || life <= 0.0
-            || !(1..=100_000).contains(&period)
-            || !(1..=12).contains(&month)
+            || life > 100_000.0
+            || !(1.0..=100_000.0).contains(&period_f)
+            || !(1.0..=12.0).contains(&month_f)
         {
             return Err(FormulaError::Num);
         }
+        let period = period_f as usize;
+        let month = month_f as usize;
+        let life_int = life.trunc() as usize;
         let rate = ((1.0 - (salvage / cost).powf(1.0 / life)) * 1000.0).round() / 1000.0;
+        if !rate.is_finite() {
+            return Err(FormulaError::Num);
+        }
         let months = 12.0;
         let mut total_dep = 0.0;
         let mut dep = 0.0;
         for p in 1..=period {
             dep = if p == 1 {
                 cost * rate * (month as f64) / months
-            } else if p == (life.trunc() as usize) + 1 && month < 12 {
+            } else if p == life_int + 1 && month < 12 {
                 (cost - total_dep) * rate * ((12 - month) as f64) / months
             } else {
                 (cost - total_dep) * rate
@@ -484,6 +504,8 @@ impl SheetEngine {
         num(dep)
     }
 
+    /// Double-declining balance depreciation `DDB(cost, salvage, life, period [, factor=2])`
+    /// (OpenFormula 1.3 §6.12.14) with pre-cast bounded validation.
     pub(crate) fn fin_ddb(
         &self,
         args: &[Expr],
@@ -496,19 +518,26 @@ impl SheetEngine {
         let cost = self.eval_arg_num(&args[0], ctx, depth)?;
         let salvage = self.eval_arg_num(&args[1], ctx, depth)?;
         let life = self.eval_arg_num(&args[2], ctx, depth)?;
-        let period = self.eval_arg_num(&args[3], ctx, depth)?.trunc() as usize;
+        let period_f = self.eval_arg_num(&args[3], ctx, depth)?.trunc();
         let factor = match args.get(4) {
-            Some(a) => self.eval_arg_num(a, ctx, depth)?,
-            None => 2.0,
+            Some(a) if !matches!(a.peeled(), Expr::Missing) => self.eval_arg_num(a, ctx, depth)?,
+            _ => 2.0,
         };
-        if cost < 0.0
+        if !cost.is_finite()
+            || !salvage.is_finite()
+            || !life.is_finite()
+            || !period_f.is_finite()
+            || !factor.is_finite()
+            || cost < 0.0
             || salvage < 0.0
             || life <= 0.0
-            || !(1..=100_000).contains(&period)
+            || !(1.0..=100_000.0).contains(&period_f)
+            || period_f > life
             || factor <= 0.0
         {
             return Err(FormulaError::Num);
         }
+        let period = period_f as usize;
         let mut book = cost;
         let mut dep = 0.0;
         for _ in 1..=period {
@@ -518,6 +547,7 @@ impl SheetEngine {
         num(dep)
     }
 
+    /// Sum-of-years' digits depreciation `SYD(cost, salvage, life, per)` (OpenFormula 1.3 §6.12.45).
     pub(crate) fn fin_syd(
         &self,
         args: &[Expr],
@@ -531,7 +561,14 @@ impl SheetEngine {
         let salvage = self.eval_arg_num(&args[1], ctx, depth)?;
         let life = self.eval_arg_num(&args[2], ctx, depth)?;
         let per = self.eval_arg_num(&args[3], ctx, depth)?;
-        if life <= 0.0 || per <= 0.0 || per > life {
+        if !cost.is_finite()
+            || !salvage.is_finite()
+            || !life.is_finite()
+            || !per.is_finite()
+            || life <= 0.0
+            || per <= 0.0
+            || per > life
+        {
             return Err(FormulaError::Num);
         }
         num((cost - salvage) * (life - per + 1.0) * 2.0 / (life * (life + 1.0)))

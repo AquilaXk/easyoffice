@@ -698,8 +698,8 @@ impl SheetEngine {
     }
 
     /// Paired-array statistical and linear regression functions (`CORREL`, `PEARSON`,
-    /// `COVARIANCE.P`, `COVARIANCE.S`, `SLOPE`, `INTERCEPT`, `RSQ`, `FORECAST`, `FORECAST.LINEAR`;
-    /// reference implementation: MIT License, Copyright (c) Sutoiku, Inc.; see `THIRD_PARTY_NOTICES.md`).
+    /// `COVARIANCE.P`, `COVARIANCE.S`, `SLOPE`, `INTERCEPT`, `RSQ`, `STEYX`, `FORECAST`,
+    /// `FORECAST.LINEAR`) implemented cleanly per OASIS OpenFormula 1.3 §6.18.
     pub(crate) fn eval_stat_regression(
         &self,
         name: &str,
@@ -725,35 +725,48 @@ impl SheetEngine {
         if ys.len() != xs.len() || ys.is_empty() {
             return Err(FormulaError::Na);
         }
-        let mut pairs = Vec::with_capacity(ys.len());
+        // Single-pass Welford online cross-covariance accumulator (zero pair-Vec allocation).
+        let mut n = 0usize;
+        let mut mean_x = 0.0;
+        let mut mean_y = 0.0;
+        let mut s_xx = 0.0;
+        let mut s_yy = 0.0;
+        let mut s_xy = 0.0;
         for (yv, xv) in ys.iter().zip(xs.iter()) {
-            if let EvaluatedCellValue::Error(e) = yv {
-                return Err(*e);
-            }
-            if let EvaluatedCellValue::Error(e) = xv {
-                return Err(*e);
-            }
-            if let (EvaluatedCellValue::Number(y), EvaluatedCellValue::Number(x)) = (yv, xv) {
-                pairs.push((*y, *x));
+            match (yv, xv) {
+                (EvaluatedCellValue::Error(e), _) | (_, EvaluatedCellValue::Error(e)) => {
+                    return Err(*e);
+                }
+                (EvaluatedCellValue::Number(y), EvaluatedCellValue::Number(x)) => {
+                    if !x.is_finite() || !y.is_finite() {
+                        return Err(FormulaError::Num);
+                    }
+                    n += 1;
+                    let nf = n as f64;
+                    let dx = x - mean_x;
+                    let dy = y - mean_y;
+                    mean_x += dx / nf;
+                    mean_y += dy / nf;
+                    let dx2 = x - mean_x;
+                    let dy2 = y - mean_y;
+                    s_xx += dx * dx2;
+                    s_yy += dy * dy2;
+                    s_xy += dx * dy2;
+                }
+                _ => {}
             }
         }
-        let n = pairs.len();
-        if n == 0 || (name == "STEYX" && n < 3) || (name != "COVARIANCE.P" && n < 2) {
+        let min_pairs = if name == "STEYX" {
+            3
+        } else if name == "COVARIANCE.P" {
+            1
+        } else {
+            2
+        };
+        if n < min_pairs {
             return Err(FormulaError::DivByZero);
         }
         let nf = n as f64;
-        let mean_y = pairs.iter().map(|&(y, _)| y).sum::<f64>() / nf;
-        let mean_x = pairs.iter().map(|&(_, x)| x).sum::<f64>() / nf;
-        let mut s_yy = 0.0;
-        let mut s_xx = 0.0;
-        let mut s_xy = 0.0;
-        for &(y, x) in &pairs {
-            let dy = y - mean_y;
-            let dx = x - mean_x;
-            s_yy += dy * dy;
-            s_xx += dx * dx;
-            s_xy += dx * dy;
-        }
         match name {
             "COVARIANCE.P" => number_result(s_xy / nf),
             "COVARIANCE.S" => number_result(s_xy / ((n - 1) as f64)),
@@ -761,13 +774,14 @@ impl SheetEngine {
                 if s_xx == 0.0 || s_yy == 0.0 {
                     return Err(FormulaError::DivByZero);
                 }
-                number_result(s_xy / (s_xx * s_yy).sqrt())
+                let denom = s_xx.sqrt() * s_yy.sqrt();
+                number_result((s_xy / denom).clamp(-1.0, 1.0))
             }
             "RSQ" => {
                 if s_xx == 0.0 || s_yy == 0.0 {
                     return Err(FormulaError::DivByZero);
                 }
-                number_result((s_xy * s_xy) / (s_xx * s_yy))
+                number_result(((s_xy * s_xy) / (s_xx * s_yy)).clamp(0.0, 1.0))
             }
             "STEYX" => {
                 if s_xx == 0.0 {

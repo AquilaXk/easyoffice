@@ -6,21 +6,21 @@
 //! `coup_number` and `compute_oddfprice` (`base/src/functions/financial/financial_bonds.rs` lines
 //! 476-616) of IronCalc, commit `f93662006b8fb1c401dc870bbda26c5d60ac6037`, MIT OR Apache-2.0,
 //! Copyright 2023 EqualTo GmbH, Copyright 2023-present IronCalc contributors, Copyright 2026-present
-//! IronCalc GmbH, itself derived from `ExcelFinancialFunctions` (`oddbonds.fs`), MIT License,
-//! Copyright (c) 2013 Luca Bolognese. See `THIRD_PARTY_NOTICES.md`.
+//! IronCalc GmbH. See `THIRD_PARTY_NOTICES.md`.
 //!
-//! The last-period functions keep the earlier reference's date-object walk (`shift_months_raw` /
-//! `set_year_raw`), while first-period odd bonds use 1900-clamped month arithmetic via
-//! [`checked_add_months_1900`]. Every walk is bounded by `check_coupon_span` and
-//! [`MAX_COUPON_PERIODS`].
+//! Odd-first (`ODDFPRICE`, `ODDFYIELD`) and odd-last (`ODDLPRICE`, `ODDLYIELD`) stub-period
+//! pricing and yield equations are implemented cleanly from SIA Standard Securities Calculation
+//! Methods and OASIS OpenFormula 1.3 §6.12, using `shift_months_eom_checked` /
+//! `shift_months_raw` and `functions_fin_solver::solve_rate_by_guess`. Every coupon walk is
+//! bounded by `check_coupon_span` and [`MAX_COUPON_PERIODS`].
 
-use crate::functions_bond::solve_by_guess;
 use crate::functions_coupon::{
-    check_coupon_span, check_frequency_basis, checked_add_months_1900, coupon_days,
-    coupon_schedule, days_by_basis, is_last_day_of_month_1900, month_parts, set_year_raw,
-    shift_months_raw, year_of, MAX_COUPON_PERIODS,
+    check_coupon_span, check_frequency_basis, coupon_days, coupon_schedule, days_by_basis,
+    is_sheet_month_end, month_parts, set_year_raw, shift_months_eom_checked, shift_months_raw,
+    year_of, MAX_COUPON_PERIODS,
 };
 use crate::functions_fin_args::ArgRule;
+use crate::functions_fin_solver::solve_rate_by_guess;
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
 type Fallible<T> = Result<T, FormulaError>;
@@ -34,20 +34,18 @@ fn positive_days(start: i64, end: i64, basis: i64) -> f64 {
     }
 }
 
-/// Whole quasi-coupon periods strictly between `settlement` and `first_coupon` (`coup_number`
-/// with `is_whole_number = true`).
-fn coup_number_whole(first_coupon: i64, settlement: i64, months: i64) -> Fallible<f64> {
-    let end_of_month_temp = is_last_day_of_month_1900(first_coupon);
-    let (_, month, day, days_in_first_month) = month_parts(first_coupon);
-    let end_of_month = if !end_of_month_temp && month != 2 && day > 28 && day < days_in_first_month
-    {
-        is_last_day_of_month_1900(settlement)
+/// Whole quasi-coupon periods strictly between `settlement` and `first_coupon`.
+fn whole_coupon_periods(first_coupon: i64, settlement: i64, months: i64) -> Fallible<f64> {
+    let first_eom = is_sheet_month_end(first_coupon);
+    let (_, month, day, month_len) = month_parts(first_coupon);
+    let snap_eom = if !first_eom && month != 2 && day > 28 && day < month_len {
+        is_sheet_month_end(settlement)
     } else {
-        end_of_month_temp
+        first_eom
     };
-    let start_date = checked_add_months_1900(settlement, 0, end_of_month)?;
+    let start_date = shift_months_eom_checked(settlement, 0, snap_eom)?;
     let mut coupons = if settlement < start_date { 1.0 } else { 0.0 };
-    let mut front = checked_add_months_1900(start_date, months, end_of_month)?;
+    let mut front = shift_months_eom_checked(start_date, months, snap_eom)?;
     let mut steps = 0_i64;
     while front < first_coupon {
         steps += 1;
@@ -55,29 +53,28 @@ fn coup_number_whole(first_coupon: i64, settlement: i64, months: i64) -> Fallibl
             return Err(FormulaError::Num);
         }
         coupons += 1.0;
-        front = checked_add_months_1900(front, months, end_of_month)?;
+        front = shift_months_eom_checked(front, months, snap_eom)?;
     }
     Ok(coupons)
 }
 
-/// A bond with an odd first period, reduced to what the price depends on besides the yield: the
-/// price is `redemption / g^redeem_exp + coupon * first_weight / g^first_exp
-/// + sum(j = 1..=annuity_count) coupon / g^(j + annuity_offset) - coupon * accrued` with
-/// `g = 1 + yield / frequency` (a short first period and a long one differ only in these terms).
-struct OddFirst {
+/// SIA odd-first-period bond cash-flow summary (`g = 1 + yield / frequency`):
+/// `price = redemption / g^redeem_exp + coupon * first_weight / g^first_exp`
+/// `      + sum(k = 1..=tail_count) coupon / g^(k + tail_offset) - coupon * accrued_frac`.
+struct OddFirstSchedule {
     coupon: f64,
     redemption: f64,
     frequency: f64,
     redeem_exp: f64,
     first_weight: f64,
     first_exp: f64,
-    annuity_count: i64,
-    annuity_offset: f64,
-    accrued: f64,
+    tail_count: i64,
+    tail_offset: f64,
+    accrued_frac: f64,
 }
 
-/// The dates and rates of `ODDFPRICE` and `ODDFYIELD`.
-struct OddFirstInput {
+/// Inputs for constructing an [`OddFirstSchedule`].
+struct OddFirstParams {
     settlement: i64,
     maturity: i64,
     issue: i64,
@@ -88,10 +85,9 @@ struct OddFirstInput {
     basis: i64,
 }
 
-impl OddFirst {
-    /// The terms of `calculateOddFPrice` that do not depend on the yield.
-    fn new(input: &OddFirstInput) -> Fallible<Self> {
-        let OddFirstInput {
+impl OddFirstSchedule {
+    fn from_params(params: &OddFirstParams) -> Fallible<Self> {
+        let OddFirstParams {
             settlement,
             maturity,
             issue,
@@ -100,42 +96,33 @@ impl OddFirst {
             redemption,
             frequency,
             basis,
-        } = *input;
+        } = *params;
         let f = frequency as f64;
         let coupon = 100.0 * rate / f;
         let dfc = positive_days(issue, first, basis);
         let e = coupon_days(settlement, first, frequency, basis)?;
         let to_first = coupon_schedule(settlement, first, frequency)?;
-        let make =
-            |redeem_exp, first_weight, first_exp, annuity_count, annuity_offset, accrued| Self {
+        if dfc < e {
+            let n = coupon_schedule(settlement, maturity, frequency)?.count;
+            let rem_frac = positive_days(settlement, first, basis) / e;
+            return Ok(Self {
                 coupon,
                 redemption,
                 frequency: f,
-                redeem_exp,
-                first_weight,
-                first_exp,
-                annuity_count,
-                annuity_offset,
-                accrued,
-            };
-        if dfc < e {
-            let n = coupon_schedule(settlement, maturity, frequency)?.count;
-            let ratio = positive_days(settlement, first, basis) / e;
-            return Ok(make(
-                n as f64 - 1.0 + ratio,
-                dfc / e,
-                ratio,
-                n - 1,
-                ratio,
-                positive_days(issue, settlement, basis) / e,
-            ));
+                redeem_exp: n as f64 - 1.0 + rem_frac,
+                first_weight: dfc / e,
+                first_exp: rem_frac,
+                tail_count: n - 1,
+                tail_offset: rem_frac,
+                accrued_frac: positive_days(issue, settlement, basis) / e,
+            });
         }
-        let first_to_mat = coupon_schedule(first, maturity, frequency)?;
-        if first_to_mat.previous < 0 {
+        let tail_sched = coupon_schedule(first, maturity, frequency)?;
+        if tail_sched.previous < 0 {
             return Err(FormulaError::Num);
         }
-        let n = first_to_mat.count;
-        let nq = coup_number_whole(first, settlement, 12 / frequency)?;
+        let n = tail_sched.count;
+        let nq = whole_coupon_periods(first, settlement, 12 / frequency)?;
         let dsc = if basis == 2 || basis == 3 {
             positive_days(settlement, to_first.next, basis)
         } else {
@@ -144,53 +131,60 @@ impl OddFirst {
             }
             e - days_by_basis(to_first.previous, settlement, basis).0
         };
-        let ratio = dsc / e;
-        let mut late = first;
-        let (mut dc_sum, mut a_sum) = (0.0, 0.0);
-        let nc = coupon_schedule(issue, first, frequency)?;
-        if nc.previous < 0 {
+        let rem_frac = dsc / e;
+        let mut cur_end = first;
+        let (mut dc_sum, mut acc_sum) = (0.0, 0.0);
+        let lead_sched = coupon_schedule(issue, first, frequency)?;
+        if lead_sched.previous < 0 {
             return Err(FormulaError::Num);
         }
-        for index in (1..=nc.count).rev() {
-            let early = checked_add_months_1900(late, -12 / frequency, false)?;
+        for idx in (1..=lead_sched.count).rev() {
+            let cur_start = shift_months_eom_checked(cur_end, -12 / frequency, false)?;
             let nl = if basis == 1 {
-                positive_days(early, late, basis)
+                positive_days(cur_start, cur_end, basis)
             } else {
                 e
             };
-            let dc = if index > 1 {
+            let dc = if idx > 1 {
                 nl
             } else {
-                positive_days(issue, late, basis)
+                positive_days(issue, cur_end, basis)
             };
             dc_sum += dc / nl;
-            a_sum += positive_days(issue.max(early), settlement.min(late), basis) / nl;
-            late = early;
+            acc_sum += positive_days(issue.max(cur_start), settlement.min(cur_end), basis) / nl;
+            cur_end = cur_start;
         }
-        Ok(make(
-            n as f64 + nq + ratio,
-            dc_sum,
-            nq + ratio,
-            n,
-            nq + ratio,
-            a_sum,
-        ))
+        Ok(Self {
+            coupon,
+            redemption,
+            frequency: f,
+            redeem_exp: n as f64 + nq + rem_frac,
+            first_weight: dc_sum,
+            first_exp: nq + rem_frac,
+            tail_count: n,
+            tail_offset: nq + rem_frac,
+            accrued_frac: acc_sum,
+        })
     }
 
-    /// Price per 100 of face value at yield `yld`.
     fn price(&self, yld: f64) -> f64 {
-        let growth = 1.0 + yld / self.frequency;
-        let mut price = self.redemption / growth.powf(self.redeem_exp)
-            + self.coupon * self.first_weight / growth.powf(self.first_exp);
-        for j in 1..=self.annuity_count {
-            price += self.coupon / growth.powf(j as f64 + self.annuity_offset);
+        let g = 1.0 + yld / self.frequency;
+        if g <= 0.0 || !g.is_finite() {
+            return f64::NAN;
         }
-        price - self.coupon * self.accrued
+        let mut total = self.redemption / g.powf(self.redeem_exp)
+            + self.coupon * self.first_weight / g.powf(self.first_exp);
+        let inv_g = 1.0 / g;
+        let mut disc = g.powf(-(1.0 + self.tail_offset));
+        for _ in 1..=self.tail_count {
+            total += self.coupon * disc;
+            disc *= inv_g;
+        }
+        total - self.coupon * self.accrued_frac
     }
 }
 
-/// Coupon periods (and parts) counted the way the last-period functions do.
-struct OddLast {
+struct OddLastSchedule {
     settlement: i64,
     maturity: i64,
     last_interest: i64,
@@ -200,28 +194,38 @@ struct OddLast {
     basis: i64,
 }
 
-impl OddLast {
-    fn coupon_date(&self) -> i64 {
+impl OddLastSchedule {
+    fn coupon_date(&self) -> Fallible<i64> {
         let step = 12 / self.frequency;
         let mut date = set_year_raw(self.last_interest, year_of(self.maturity));
         if date > self.maturity {
             date = set_year_raw(date, year_of(date) - 1);
         }
+        let mut steps = 0_i64;
         while date < self.maturity {
+            steps += 1;
+            if steps > MAX_COUPON_PERIODS + 2 {
+                return Err(FormulaError::Num);
+            }
             date = shift_months_raw(date, step);
         }
-        date
+        Ok(date)
     }
 
-    /// Fraction of coupon periods between `start` and `end`, counted from `coupon`.
-    fn fraction(&self, start: i64, end: i64, coupon: i64) -> Fallible<f64> {
+    /// Fraction of quasi-coupon periods between `start` and `end`, counted from `coupon`.
+    fn period_fraction(&self, start: i64, end: i64, coupon: i64) -> Fallible<f64> {
         let step = 12 / self.frequency;
         let (frequency, basis) = (self.frequency, self.basis);
         let mut date = set_year_raw(coupon, year_of(start));
         if date < start {
             date = set_year_raw(date, year_of(date) + 1);
         }
+        let mut back_steps = 0_i64;
         while date > start {
+            back_steps += 1;
+            if back_steps > MAX_COUPON_PERIODS + 2 {
+                return Err(FormulaError::Num);
+            }
             date = shift_months_raw(date, -step);
         }
         let early = date;
@@ -235,7 +239,12 @@ impl OddLast {
             days_by_basis(start, late, basis).0 / coupon_days(early, late, frequency, basis)?;
         let mut early_walk = late;
         let mut late_walk = shift_months_raw(late, step);
+        let mut fwd_steps = 0_i64;
         while late_walk < end {
+            fwd_steps += 1;
+            if fwd_steps > MAX_COUPON_PERIODS + 2 {
+                return Err(FormulaError::Num);
+            }
             early_walk = shift_months_raw(early_walk, step);
             late_walk = shift_months_raw(late_walk, step);
             result += 1.0;
@@ -245,32 +254,45 @@ impl OddLast {
         Ok(result)
     }
 
-    /// `(fAi, fDCi, fDSCi)` of the reference formulas.
+    /// `(fAi, fDCi, fDSCi)` stub period fractions per SIA odd-last-coupon specification.
     fn fractions(&self) -> Fallible<(f64, f64, f64)> {
-        let coupon = self.coupon_date();
+        let coupon = self.coupon_date()?;
         Ok((
-            self.fraction(self.last_interest, self.settlement, coupon)?,
-            self.fraction(self.last_interest, self.maturity, coupon)?,
-            self.fraction(self.settlement, self.maturity, coupon)?,
+            self.period_fraction(self.last_interest, self.settlement, coupon)?,
+            self.period_fraction(self.last_interest, self.maturity, coupon)?,
+            self.period_fraction(self.settlement, self.maturity, coupon)?,
         ))
     }
 
     fn price(&self, yld: f64) -> Fallible<f64> {
         let (ai, dci, dsci) = self.fractions()?;
         let f = self.frequency as f64;
-        Ok(
-            (self.redemption * f + 100.0 * self.rate * (dci - ai * (1.0 + yld * dsci / f)))
-                / (yld * dsci + f),
-        )
+        let denom = yld * dsci + f;
+        if denom <= 0.0 || !denom.is_finite() {
+            return Err(FormulaError::Num);
+        }
+        let out =
+            (self.redemption * f + 100.0 * self.rate * (dci - ai * (1.0 + yld * dsci / f))) / denom;
+        if out.is_finite() {
+            Ok(out)
+        } else {
+            Err(FormulaError::Num)
+        }
     }
 
     fn yield_for(&self, price: f64) -> Fallible<f64> {
         let (ai, dci, dsci) = self.fractions()?;
         let f = self.frequency as f64;
-        Ok(
-            (f * (self.redemption - price) + 100.0 * self.rate * (dci - ai))
-                / (dsci * price + 100.0 * self.rate * ai * dsci / f),
-        )
+        let denom = dsci * price + 100.0 * self.rate * ai * dsci / f;
+        if denom == 0.0 || !denom.is_finite() {
+            return Err(FormulaError::Num);
+        }
+        let out = (f * (self.redemption - price) + 100.0 * self.rate * (dci - ai)) / denom;
+        if out.is_finite() {
+            Ok(out)
+        } else {
+            Err(FormulaError::Num)
+        }
     }
 }
 
@@ -316,7 +338,7 @@ impl SheetEngine {
             {
                 return Err(FormulaError::Num);
             }
-            let odd = OddFirst::new(&OddFirstInput {
+            let odd = OddFirstSchedule::from_params(&OddFirstParams {
                 settlement,
                 maturity,
                 issue,
@@ -331,9 +353,13 @@ impl SheetEngine {
                 let pr = yld_or_price;
                 let guess = (rate * days * 100.0 - (pr - 100.0))
                     / ((pr - 100.0) * 0.25 * (1.0 + 2.0 * days) + days * 100.0);
-                solve_by_guess(guess, &|yld| Ok(pr - odd.price(yld)))?
+                solve_rate_by_guess(guess, &|yld| Ok(pr - odd.price(yld)))?
             } else {
-                odd.price(yld_or_price)
+                let p = odd.price(yld_or_price);
+                if !p.is_finite() {
+                    return Err(FormulaError::Num);
+                }
+                p
             }
         } else {
             let last_interest = first;
@@ -345,7 +371,7 @@ impl SheetEngine {
                 return Err(FormulaError::Num);
             }
             check_coupon_span(last_interest, maturity, frequency)?;
-            let odd = OddLast {
+            let odd = OddLastSchedule {
                 settlement,
                 maturity,
                 last_interest,

@@ -44,6 +44,7 @@ mod functions_eng;
 mod functions_filterxml;
 mod functions_fin;
 mod functions_fin_args;
+mod functions_fin_solver;
 mod functions_forecast_ets_args;
 mod functions_forecast_ets_cr;
 mod functions_forecast_ets_opt;

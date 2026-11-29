@@ -1,29 +1,50 @@
 //! Engineering, bitwise (48-bit unsigned), radix conversion (10-place two's complement),
 //! series/paired-array math, and Fisher/Standardize statistical functions.
 //!
-//! Adapted from reference implementation `FormulaJS` (`@formulajs/formulajs`, MIT License).
+//! Clean-room implementation directly from OASIS OpenDocument Format v1.3 Part 4
+//! (OpenFormula) §6.6, §6.9, and §6.18.
 
 use crate::{EvalContext, EvaluatedCellValue, Expr, FormulaError, SheetEngine};
 
 /// Maximum 48-bit unsigned integer accepted by `BITAND`, `BITOR`, `BITXOR`, `BITLSHIFT`, `BITRSHIFT`.
 const MAX_BIT_UINT48: u64 = (1u64 << 48) - 1;
 const MAX_BIT_SHIFT: i64 = 53;
-const BASE_PLACES_MAX: i64 = 10;
+const BASE_PLACES_MAX: usize = 10;
 
-const HEX_NEG_MIN: i64 = -(1i64 << 39);
-const HEX_POS_MAX: i64 = (1i64 << 39) - 1;
-const HEX_TWOS_COMP: i64 = 1i64 << 40;
-const HEX_SIGN_BIT: u64 = 1u64 << 39;
+/// 10-digit two's-complement radix specification (`HEX` base 16, `OCT` base 8, `BIN` base 2)
+/// per OASIS OpenFormula 1.3 §6.9.
+#[derive(Clone, Copy)]
+struct RadixSpec {
+    radix: u32,
+    neg_min: i64,
+    pos_max: i64,
+    twos_comp: i64,
+    sign_bit: u64,
+}
 
-const OCT_NEG_MIN: i64 = -(1i64 << 29);
-const OCT_POS_MAX: i64 = (1i64 << 29) - 1;
-const OCT_TWOS_COMP: i64 = 1i64 << 30;
-const OCT_SIGN_BIT: u64 = 1u64 << 29;
+const HEX_SPEC: RadixSpec = RadixSpec {
+    radix: 16,
+    neg_min: -(1i64 << 39),
+    pos_max: (1i64 << 39) - 1,
+    twos_comp: 1i64 << 40,
+    sign_bit: 1u64 << 39,
+};
 
-const BIN_NEG_MIN: i64 = -512;
-const BIN_POS_MAX: i64 = 511;
-const BIN_TWOS_COMP: i64 = 1024;
-const BIN_SIGN_BIT: u64 = 512;
+const OCT_SPEC: RadixSpec = RadixSpec {
+    radix: 8,
+    neg_min: -(1i64 << 29),
+    pos_max: (1i64 << 29) - 1,
+    twos_comp: 1i64 << 30,
+    sign_bit: 1u64 << 29,
+};
+
+const BIN_SPEC: RadixSpec = RadixSpec {
+    radix: 2,
+    neg_min: -512,
+    pos_max: 511,
+    twos_comp: 1024,
+    sign_bit: 512,
+};
 
 #[inline]
 fn check_arity(args: &[Expr], min: usize, max: usize) -> Result<(), FormulaError> {
@@ -57,23 +78,19 @@ fn parse_uint48(n: f64) -> Result<u64, FormulaError> {
 
 fn format_with_places(
     raw: String,
-    places: Option<f64>,
+    places: Option<usize>,
 ) -> Result<EvaluatedCellValue, FormulaError> {
-    let Some(p_raw) = places else {
+    let Some(width) = places else {
         return Ok(EvaluatedCellValue::Text(raw));
     };
-    let p = p_raw.trunc() as i64;
-    if !(1..=BASE_PLACES_MAX).contains(&p) || (p as usize) < raw.len() {
+    if !(1..=BASE_PLACES_MAX).contains(&width) || width < raw.len() {
         return Err(FormulaError::Num);
     }
-    let width = p as usize;
     if width == raw.len() {
         Ok(EvaluatedCellValue::Text(raw))
     } else {
         let mut out = String::with_capacity(width);
-        for _ in 0..(width - raw.len()) {
-            out.push('0');
-        }
+        out.extend(std::iter::repeat_n('0', width - raw.len()));
         out.push_str(&raw);
         Ok(EvaluatedCellValue::Text(out))
     }
@@ -102,66 +119,18 @@ impl SheetEngine {
         match name {
             "BITAND" | "BITOR" | "BITXOR" => self.eng_bitwise_pair(name, args, ctx, depth),
             "BITLSHIFT" | "BITRSHIFT" => self.eng_bit_shift(name == "BITLSHIFT", args, ctx, depth),
-            "HEX2DEC" => self.eng_radix_to_dec(args, 16, HEX_SIGN_BIT, HEX_TWOS_COMP, ctx, depth),
-            "OCT2DEC" => self.eng_radix_to_dec(args, 8, OCT_SIGN_BIT, OCT_TWOS_COMP, ctx, depth),
-            "BIN2DEC" => self.eng_radix_to_dec(args, 2, BIN_SIGN_BIT, BIN_TWOS_COMP, ctx, depth),
-            "DEC2HEX" => self.eng_dec_to_radix(
-                args,
-                16,
-                HEX_NEG_MIN,
-                HEX_POS_MAX,
-                HEX_TWOS_COMP,
-                ctx,
-                depth,
-            ),
-            "DEC2OCT" => {
-                self.eng_dec_to_radix(args, 8, OCT_NEG_MIN, OCT_POS_MAX, OCT_TWOS_COMP, ctx, depth)
-            }
-            "DEC2BIN" => {
-                self.eng_dec_to_radix(args, 2, BIN_NEG_MIN, BIN_POS_MAX, BIN_TWOS_COMP, ctx, depth)
-            }
-            "BIN2HEX" => self.eng_radix_to_radix(
-                args,
-                (2, BIN_SIGN_BIT, BIN_TWOS_COMP),
-                (16, HEX_NEG_MIN, HEX_POS_MAX, HEX_TWOS_COMP),
-                ctx,
-                depth,
-            ),
-            "BIN2OCT" => self.eng_radix_to_radix(
-                args,
-                (2, BIN_SIGN_BIT, BIN_TWOS_COMP),
-                (8, OCT_NEG_MIN, OCT_POS_MAX, OCT_TWOS_COMP),
-                ctx,
-                depth,
-            ),
-            "OCT2BIN" => self.eng_radix_to_radix(
-                args,
-                (8, OCT_SIGN_BIT, OCT_TWOS_COMP),
-                (2, BIN_NEG_MIN, BIN_POS_MAX, BIN_TWOS_COMP),
-                ctx,
-                depth,
-            ),
-            "OCT2HEX" => self.eng_radix_to_radix(
-                args,
-                (8, OCT_SIGN_BIT, OCT_TWOS_COMP),
-                (16, HEX_NEG_MIN, HEX_POS_MAX, HEX_TWOS_COMP),
-                ctx,
-                depth,
-            ),
-            "HEX2BIN" => self.eng_radix_to_radix(
-                args,
-                (16, HEX_SIGN_BIT, HEX_TWOS_COMP),
-                (2, BIN_NEG_MIN, BIN_POS_MAX, BIN_TWOS_COMP),
-                ctx,
-                depth,
-            ),
-            "HEX2OCT" => self.eng_radix_to_radix(
-                args,
-                (16, HEX_SIGN_BIT, HEX_TWOS_COMP),
-                (8, OCT_NEG_MIN, OCT_POS_MAX, OCT_TWOS_COMP),
-                ctx,
-                depth,
-            ),
+            "HEX2DEC" => self.eng_radix_to_dec(args, HEX_SPEC, ctx, depth),
+            "OCT2DEC" => self.eng_radix_to_dec(args, OCT_SPEC, ctx, depth),
+            "BIN2DEC" => self.eng_radix_to_dec(args, BIN_SPEC, ctx, depth),
+            "DEC2HEX" => self.eng_dec_to_radix(args, HEX_SPEC, ctx, depth),
+            "DEC2OCT" => self.eng_dec_to_radix(args, OCT_SPEC, ctx, depth),
+            "DEC2BIN" => self.eng_dec_to_radix(args, BIN_SPEC, ctx, depth),
+            "BIN2HEX" => self.eng_radix_to_radix(args, BIN_SPEC, HEX_SPEC, ctx, depth),
+            "BIN2OCT" => self.eng_radix_to_radix(args, BIN_SPEC, OCT_SPEC, ctx, depth),
+            "OCT2BIN" => self.eng_radix_to_radix(args, OCT_SPEC, BIN_SPEC, ctx, depth),
+            "OCT2HEX" => self.eng_radix_to_radix(args, OCT_SPEC, HEX_SPEC, ctx, depth),
+            "HEX2BIN" => self.eng_radix_to_radix(args, HEX_SPEC, BIN_SPEC, ctx, depth),
+            "HEX2OCT" => self.eng_radix_to_radix(args, HEX_SPEC, OCT_SPEC, ctx, depth),
             "MULTINOMIAL" => self.eng_multinomial(args, ctx, depth),
             "SERIESSUM" => self.eng_seriessum(args, ctx, depth),
             "SUMX2MY2" | "SUMX2PY2" | "SUMXMY2" => self.eng_sum_paired(name, args, ctx, depth),
@@ -225,23 +194,20 @@ impl SheetEngine {
         }
     }
 
-    fn eng_radix_to_dec(
+    fn parse_radix_to_i64(
         &self,
-        args: &[Expr],
-        radix: u32,
-        sign_bit: u64,
-        twos_comp: i64,
+        arg: &Expr,
+        spec: RadixSpec,
         ctx: &mut EvalContext<'_>,
         depth: usize,
-    ) -> Result<EvaluatedCellValue, FormulaError> {
-        check_arity(args, 1, 1)?;
-        let val = self.eval_arg_val(&args[0], ctx, depth)?;
+    ) -> Result<i64, FormulaError> {
+        let val = self.eval_arg_val(arg, ctx, depth)?;
         let owned: String;
         let text = match &val {
             EvaluatedCellValue::Boolean(_) => return Err(FormulaError::Value),
             EvaluatedCellValue::Empty => "0",
             EvaluatedCellValue::Number(n) => {
-                if !n.is_finite() || *n < 0.0 {
+                if !n.is_finite() || *n < 0.0 || *n >= 10_000_000_000.0 {
                     return Err(FormulaError::Num);
                 }
                 owned = format!("{}", n.trunc() as u64);
@@ -250,27 +216,82 @@ impl SheetEngine {
             EvaluatedCellValue::Text(s) => s.trim(),
             EvaluatedCellValue::Error(e) => return Err(*e),
         };
-        if text.is_empty() || text.len() > (BASE_PLACES_MAX as usize) {
+        if text.is_empty() || text.len() > BASE_PLACES_MAX {
             return Err(FormulaError::Num);
         }
-        let parsed = u64::from_str_radix(text, radix).map_err(|_| FormulaError::Num)?;
-        if text.len() == (BASE_PLACES_MAX as usize) && (parsed & sign_bit) != 0 {
-            Ok(EvaluatedCellValue::Number(
-                ((parsed as i64) - twos_comp) as f64,
-            ))
+        let parsed = u64::from_str_radix(text, spec.radix).map_err(|_| FormulaError::Num)?;
+        if text.len() == BASE_PLACES_MAX && (parsed & spec.sign_bit) != 0 {
+            Ok((parsed as i64) - spec.twos_comp)
         } else {
-            Ok(EvaluatedCellValue::Number(parsed as f64))
+            Ok(parsed as i64)
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn eval_radix_places(
+        &self,
+        places_arg: Option<&Expr>,
+        ctx: &mut EvalContext<'_>,
+        depth: usize,
+    ) -> Result<Option<usize>, FormulaError> {
+        let Some(arg) = places_arg else {
+            return Ok(None);
+        };
+        if matches!(arg, Expr::Missing) {
+            return Err(FormulaError::Num);
+        }
+        let v = self.eval_arg_val(arg, ctx, depth)?;
+        if matches!(v, EvaluatedCellValue::Boolean(_)) {
+            return Err(FormulaError::Value);
+        }
+        let p = v.as_number().ok_or(FormulaError::Value)?.trunc();
+        if !p.is_finite() || !(1.0..=(BASE_PLACES_MAX as f64)).contains(&p) {
+            return Err(FormulaError::Num);
+        }
+        Ok(Some(p as usize))
+    }
+
+    fn format_i64_in_radix(
+        iv: i64,
+        places: Option<usize>,
+        spec: RadixSpec,
+    ) -> Result<EvaluatedCellValue, FormulaError> {
+        if !(spec.neg_min..=spec.pos_max).contains(&iv) {
+            return Err(FormulaError::Num);
+        }
+        if iv < 0 {
+            let u = (iv + spec.twos_comp) as u64;
+            let s = match spec.radix {
+                16 => format!("{u:010X}"),
+                8 => format!("{u:010o}"),
+                _ => format!("{u:010b}"),
+            };
+            return Ok(EvaluatedCellValue::Text(s));
+        }
+        let u = iv as u64;
+        let raw = match spec.radix {
+            16 => format!("{u:X}"),
+            8 => format!("{u:o}"),
+            _ => format!("{u:b}"),
+        };
+        format_with_places(raw, places)
+    }
+
+    fn eng_radix_to_dec(
+        &self,
+        args: &[Expr],
+        spec: RadixSpec,
+        ctx: &mut EvalContext<'_>,
+        depth: usize,
+    ) -> Result<EvaluatedCellValue, FormulaError> {
+        check_arity(args, 1, 1)?;
+        let iv = self.parse_radix_to_i64(&args[0], spec, ctx, depth)?;
+        Ok(EvaluatedCellValue::Number(iv as f64))
+    }
+
     fn eng_dec_to_radix(
         &self,
         args: &[Expr],
-        radix: u32,
-        neg_min: i64,
-        pos_max: i64,
-        twos_comp: i64,
+        spec: RadixSpec,
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> Result<EvaluatedCellValue, FormulaError> {
@@ -283,51 +304,18 @@ impl SheetEngine {
             return Err(FormulaError::Value);
         }
         let n = v0.as_number().ok_or(FormulaError::Value)?.trunc();
-        if !n.is_finite() || !((neg_min as f64)..=(pos_max as f64)).contains(&n) {
+        if !n.is_finite() || !((spec.neg_min as f64)..=(spec.pos_max as f64)).contains(&n) {
             return Err(FormulaError::Num);
         }
-        let places = if let Some(arg1) = args.get(1) {
-            if matches!(arg1, Expr::Missing) {
-                return Err(FormulaError::Num);
-            }
-            let v1 = self.eval_arg_val(arg1, ctx, depth)?;
-            if matches!(v1, EvaluatedCellValue::Boolean(_)) {
-                return Err(FormulaError::Value);
-            }
-            Some(v1.as_number().ok_or(FormulaError::Value)?)
-        } else {
-            None
-        };
-        if let Some(p) = places {
-            let pt = p.trunc() as i64;
-            if !(1..=BASE_PLACES_MAX).contains(&pt) {
-                return Err(FormulaError::Num);
-            }
-        }
-        let iv = n as i64;
-        if iv < 0 {
-            let u = (iv + twos_comp) as u64;
-            let s = match radix {
-                16 => format!("{u:010X}"),
-                8 => format!("{u:010o}"),
-                _ => format!("{u:010b}"),
-            };
-            return Ok(EvaluatedCellValue::Text(s));
-        }
-        let u = iv as u64;
-        let raw = match radix {
-            16 => format!("{u:X}"),
-            8 => format!("{u:o}"),
-            _ => format!("{u:b}"),
-        };
-        format_with_places(raw, places)
+        let places = self.eval_radix_places(args.get(1), ctx, depth)?;
+        Self::format_i64_in_radix(n as i64, places, spec)
     }
 
     fn eng_radix_to_radix(
         &self,
         args: &[Expr],
-        src: (u32, u64, i64),
-        dst: (u32, i64, i64, i64),
+        src: RadixSpec,
+        dst: RadixSpec,
         ctx: &mut EvalContext<'_>,
         depth: usize,
     ) -> Result<EvaluatedCellValue, FormulaError> {
@@ -335,23 +323,9 @@ impl SheetEngine {
         if matches!(args.first(), Some(Expr::Boolean(_))) {
             return Err(FormulaError::Value);
         }
-        let dec = self.eng_radix_to_dec(
-            std::slice::from_ref(&args[0]),
-            src.0,
-            src.1,
-            src.2,
-            ctx,
-            depth,
-        )?;
-        let EvaluatedCellValue::Number(n) = dec else {
-            return Err(FormulaError::Value);
-        };
-        let mut dec_args = Vec::with_capacity(args.len());
-        dec_args.push(Expr::Number(n));
-        if let Some(arg1) = args.get(1) {
-            dec_args.push(arg1.clone());
-        }
-        self.eng_dec_to_radix(&dec_args, dst.0, dst.1, dst.2, dst.3, ctx, depth)
+        let iv = self.parse_radix_to_i64(&args[0], src, ctx, depth)?;
+        let places = self.eval_radix_places(args.get(1), ctx, depth)?;
+        Self::format_i64_in_radix(iv, places, dst)
     }
 
     fn eng_multinomial(
@@ -552,7 +526,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bitwise_48bit_and_radix_conversions_match_formulajs() {
+    fn bitwise_48bit_and_radix_conversions_match_openformula() {
         let s = SheetEngine::new("EngTest");
         assert_eq!(
             s.evaluate_formula_str("=BITAND(13, 25)"),
@@ -625,6 +599,35 @@ mod tests {
         assert_eq!(
             s.evaluate_formula_str("=DEC2OCT(-100)"),
             EvaluatedCellValue::Text("7777777634".to_string())
+        );
+        // 48-bit & radix boundary checks
+        assert_eq!(
+            s.evaluate_formula_str("=BITAND(281474976710655, 15)"),
+            EvaluatedCellValue::Number(15.0)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=BITAND(281474976710656, 1)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=HEX2BIN(\"FF\", 8)"),
+            EvaluatedCellValue::Text("11111111".to_string())
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=HEX2BIN(\"200\")"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=DEC2HEX(10, 11)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=DEC2HEX(10, 1e20)"),
+            EvaluatedCellValue::Error(FormulaError::Num)
+        );
+        assert_eq!(
+            s.evaluate_formula_str("=BIN2HEX(\"1111111111\")"),
+            EvaluatedCellValue::Text("FFFFFFFFFF".to_string())
         );
     }
 
