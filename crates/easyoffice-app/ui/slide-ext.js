@@ -12,7 +12,7 @@
     exit: ["appear", "fade", "fly", "wipe", "zoom"],
     path: ["motionPath"],
   });
-  // The motion path of an animation (PD-407), in the canonical text the file engine keeps (`canonical_motion_path`): `M x y`, then `L x y`
+  // The motion path of an animation (PD-408), in the canonical text the file engine keeps (`canonical_motion_path`): `M x y`, then `L x y`
   // and `C x1 y1 x2 y2 x y` segments, `Z`, and a last `E`; fractions of the slide size, at most 256 commands and 8,192 characters.
   const MAX_PATH_COMMANDS = 256;
   const MAX_PATH_CHARS = 8192;
@@ -107,7 +107,7 @@
   function normalizeAnims(raw) {
     return (Array.isArray(raw) ? raw : []).slice(0, 256).flatMap((a) => {
       if (!a || typeof a.target !== "string" || !CLASS_EFFECTS[a.class]?.includes(a.effect)) return [];
-      // A motion path effect has a path in the canonical text and no other effect has one (PD-407).
+      // A motion path effect has a path in the canonical text and no other effect has one (PD-408).
       const path = a.effect === "motionPath" ? canonicalPath(a.path) : null;
       if ((a.effect === "motionPath") !== (path !== null)) return [];
       const out = {

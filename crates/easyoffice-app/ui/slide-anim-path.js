@@ -1,7 +1,7 @@
 (function (host) {
   "use strict";
 
-  // 이동 경로 of the slide editor's animations (PD-407): the effects of the "이동 경로" menu (a line down, up, left or right, a circle,
+  // 이동 경로 of the slide editor's animations (PD-408): the effects of the "이동 경로" menu (a line down, up, left or right, a circle,
   // a square, a triangle, and a custom path drawn on the slide by clicking its points) and the sampling of a path for the show.
   // A path is the text of `p:animMotion` (ECMA-376 Part 1 19.5.80: `M x y`, `L x y`, `C x1 y1 x2 y2 x y`, `Z`, `E`) in fractions of the
   // slide size, relative to the object's own place: the object is moved by the offset the path gives at each moment.

@@ -146,7 +146,7 @@
 
   const dialogState = { env: null, target: null, point: null, kit: null, sink: null };
 
-  // The same dialog for the slide editor (PD-407): `sink(made)` takes `{ omml, text, changed }` of the equation instead of the
+  // The same dialog for the slide editor (PD-408): `sink(made)` takes `{ omml, text, changed }` of the equation instead of the
   // document, which the dialog then does not touch.
   async function openFor(document, latex, sink) {
     ensureInstalled({ document });

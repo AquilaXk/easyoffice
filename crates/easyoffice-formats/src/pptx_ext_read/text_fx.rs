@@ -1,4 +1,4 @@
-//! PresentationML reader of the WordArt of a text body (PD-407): the warp of `a:bodyPr/a:prstTxWarp` and the outline, shadow,
+//! PresentationML reader of the WordArt of a text body (PD-408): the warp of `a:bodyPr/a:prstTxWarp` and the outline, shadow,
 //! reflection and glow of the first run's `a:rPr` (`a:ln`, `a:effectLst`). The text fill is the run's color, which the shape
 //! reader already keeps as the element's text color. Element names and units follow ECMA-376 Part 1 20.1.2.2 and 21.1.2.
 //!

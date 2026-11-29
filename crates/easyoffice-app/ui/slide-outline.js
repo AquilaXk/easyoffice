@@ -1,7 +1,7 @@
 (function (host) {
   "use strict";
 
-  // 보기 > 개요 보기 of the slide editor (PD-407): the titles and the body text of every slide as one indented list. A title is a row of
+  // 보기 > 개요 보기 of the slide editor (PD-408): the titles and the body text of every slide as one indented list. A title is a row of
   // the first level and the lines of the body under it are rows of the second; Enter adds a row of the same level, Tab turns a title
   // into a line of the slide before it (the slide goes) and Shift+Tab turns a line into the title of a new slide that takes the lines
   // after it, Backspace on an empty row removes it, the arrow keys step between rows. The list is read back into the deck on every

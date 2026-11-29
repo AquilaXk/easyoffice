@@ -1,4 +1,4 @@
-//! PresentationML writers of PD-407: the warp of the text body (`a:bodyPr/a:prstTxWarp`), the outline and effects of a run
+//! PresentationML writers of PD-408: the warp of the text body (`a:bodyPr/a:prstTxWarp`), the outline and effects of a run
 //! (`a:rPr`: `a:ln`, `a:effectLst` with `a:glow`, `a:outerShdw`, `a:reflection`) and the equation of a text box
 //! (`mc:AlternateContent` with `a14:m`). Element order follows the schemas (ECMA-376 Part 1 20.1.2.2, 21.1.2.2.7 and
 //! MS-ODRAWXML `a14:m`): `a:ln`, the fill, `a:effectLst`, then the typefaces; in `a:effectLst` the glow, the shadow, the reflection.

@@ -382,7 +382,7 @@ fn behaviors(out: &mut String, t: &str, a: &SlideAnim) {
 
 /// `anim:par` timeline of a page; `ids` maps element and group ids to the ODF ids their frames carry.
 pub(crate) fn push_timeline(out: &mut String, anims: &[SlideAnim], ids: &HashMap<String, String>) {
-    // The motion paths and the triggers of PD-407 are written to PPTX only: this timeline has no counterpart for either.
+    // The motion paths and the triggers of PD-408 are written to PPTX only: this timeline has no counterpart for either.
     let steps: Vec<(&SlideAnim, &String)> = anims
         .iter()
         .filter(|a| a.trigger.is_none() && a.effect != AnimEffect::MotionPath)

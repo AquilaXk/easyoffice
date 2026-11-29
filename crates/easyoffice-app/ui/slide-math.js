@@ -1,7 +1,7 @@
 (function (host) {
   "use strict";
 
-  // 삽입 > 수식 of the slide editor (PD-407). An equation is a text box that holds OMML (`math` on the element, the wire form's
+  // 삽입 > 수식 of the slide editor (PD-408). An equation is a text box that holds OMML (`math` on the element, the wire form's
   // name): the dialog is the one of the word processor window (PD-405: the input field in its sandboxed frame, `doc-math-edit.js`),
   // which gives LaTeX and MathML; the MathML becomes the OMML the file keeps (`doc-math-convert.js`) and `doc-word-math.js` draws it
   // back as MathML. A PPTX keeps it as `a14:m` in `mc:AlternateContent` with the picture a reader without equations shows

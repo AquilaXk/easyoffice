@@ -234,7 +234,7 @@ pub(crate) fn scan_fx(
                     ("prstDash", "ln") if !stack.contains(&"rPr") => {
                         out.fx.dash = attr(attrs, "val").map_or(SlideDash::Solid, |v| dash_of(&v))
                     }
-                    // The effects and outline of a run (WordArt, PD-407) are the text's, `text_fx.rs` reads them.
+                    // The effects and outline of a run (WordArt, PD-408) are the text's, `text_fx.rs` reads them.
                     ("outerShdw", "effectLst") if !stack.contains(&"rPr") => {
                         shadow = Some(SlideShadow {
                             color: "000000".to_string(),

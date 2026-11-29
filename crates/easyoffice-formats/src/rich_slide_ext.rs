@@ -216,9 +216,9 @@ pub struct ElementFx {
     pub src_pad: Option<[i32; 4]>,
     /// The audio or video clip this picture plays (the picture is its poster frame), PD-404 (see `rich_slide_media.rs`).
     pub media: Option<MediaClip>,
-    /// The equation a text box holds (`a14:m`), PD-407 (see `rich_slide_ext/text_fx.rs`).
+    /// The equation a text box holds (`a14:m`), PD-408 (see `rich_slide_ext/text_fx.rs`).
     pub math: Option<SlideMath>,
-    /// WordArt: the warp, fill, outline and effects of the text, PD-407.
+    /// WordArt: the warp, fill, outline and effects of the text, PD-408.
     pub text_fx: Option<TextEffects>,
 }
 
@@ -379,10 +379,10 @@ pub struct SlideAnim {
     pub duration_ms: u32,
     pub delay_ms: u32,
     pub direction: AnimDir,
-    /// The path of a motion path effect in its canonical text ([`canonical_motion_path`]), PD-407.
+    /// The path of a motion path effect in its canonical text ([`canonical_motion_path`]), PD-408.
     pub path: Option<String>,
     /// The element or group whose click starts this effect (a trigger, `interactiveSeq`) instead of the slide's click
-    /// sequence, PD-407.
+    /// sequence, PD-408.
     pub trigger: Option<String>,
 }
 
@@ -553,7 +553,7 @@ impl SlideExt {
             }
             _ => 0,
         };
-        // The pictures equations fall back to count the same way (PD-407).
+        // The pictures equations fall back to count the same way (PD-408).
         let fallbacks = self
             .fx
             .iter()

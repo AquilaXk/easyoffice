@@ -90,7 +90,7 @@
     // The clip a picture plays (PD-404): its id in the media registry of `slide-media.js`.
     const clip = kind === "image" ? host.__EASYOFFICE_SLIDE_MEDIA__?.clipOf(raw.mediaId) : null;
     if (clip) { out.mediaId = clip.id; out.mediaKind = clip.kind; }
-    // WordArt of a text (PD-407) and the equation of a text box.
+    // WordArt of a text (PD-408) and the equation of a text box.
     const art = kind !== "image" ? host.__EASYOFFICE_SLIDE_WORDART__?.normalize(raw.wordArt) : null;
     if (art) out.wordArt = art;
     const math = kind === "textbox" ? host.__EASYOFFICE_SLIDE_MATH__?.normalize(raw.math) : null;
@@ -187,7 +187,7 @@
 
   // Text of an element: plain, or one block per paragraph when it has a bullet, line spacing or spacing.
   function paintText(document, node, el) {
-    // An equation is drawn as MathML (PD-407); one that cannot be drawn shows its linear text.
+    // An equation is drawn as MathML (PD-408); one that cannot be drawn shows its linear text.
     if (el.math && host.__EASYOFFICE_SLIDE_MATH__?.paint(document, node, el)) return;
     const para = el.para;
     const text = String(el.text ?? "");

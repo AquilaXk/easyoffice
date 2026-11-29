@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-// PD-407 in a real WebKit with real layout: a text set along a warp, the equation as MathML, a motion path and a trigger in the show,
+// PD-408 in a real WebKit with real layout: a text set along a warp, the equation as MathML, a motion path and a trigger in the show,
 // the outline view, the rehearsal and the handout pages. What is measured is where the browser put the boxes and glyphs.
 
 const OMML = "<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>";

@@ -410,7 +410,7 @@
       const numbered = slideDeckState.map((slide, i) => [slide, i]);
       const shown = numbered.filter(([slide]) => !slide.hidden);
       const items = shown.length > 0 ? shown : numbered;
-      // 인쇄 모양 (PD-407): 메모 페이지 and 유인물 put the slides on A4 pages of their own (`slide-handout.js`).
+      // 인쇄 모양 (PD-408): 메모 페이지 and 유인물 put the slides on A4 pages of their own (`slide-handout.js`).
       const handout = host.__EASYOFFICE_SLIDE_HANDOUT__;
       if (handout && handout.layout() !== "slides") {
         const { w, h } = host.__EASYOFFICE_SLIDE_CANVAS_CODEC__.stageSizeOf(aspect, deckOrientation);

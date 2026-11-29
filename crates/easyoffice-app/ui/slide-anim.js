@@ -62,7 +62,7 @@
       return `${i + 1}. ${targetLabel(a.target)} (${CLASS_LABELS[a.class]}: ${EFFECT_LABELS[effectKey(a)]}, ${START_LABELS[a.start]}${trigger})`;
     }
 
-    // 트리거 (PD-407): the effect starts with the slide's own clicks, or when the click of one of the slide's objects.
+    // 트리거 (PD-408): the effect starts with the slide's own clicks, or when the click of one of the slide's objects.
     function fillTriggers(a) {
       const select = $("slide-anim-trigger");
       if (!select) return;

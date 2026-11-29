@@ -102,7 +102,7 @@ fn parse_para(v: &StrictJsonValue) -> Result<SlideParaFmt, EasyOfficeError> {
     })
 }
 
-/// `math` of a text box (PD-407): the OMML, which has to pass the word processor's reader and bounds, and the picture a reader
+/// `math` of a text box (PD-408): the OMML, which has to pass the word processor's reader and bounds, and the picture a reader
 /// without equations shows, by `imageRef`. The linear text is the one the reader finds, not one the request names.
 fn parse_math(v: &StrictJsonValue, images: &ImageRefs) -> Result<SlideMath, EasyOfficeError> {
     let o = as_object(v, "math")?;
@@ -134,7 +134,7 @@ fn percent(o: &JsonObject, key: &str, default: f64) -> Result<u8, EasyOfficeErro
     }
 }
 
-/// `wordArt` of a text box or shape (PD-407): the warp preset with its adjust values, the outline, shadow, reflection and glow
+/// `wordArt` of a text box or shape (PD-408): the warp preset with its adjust values, the outline, shadow, reflection and glow
 /// of the text. A preset the editor does not offer, an adjust value past its bound or a number out of range refuses the save.
 fn parse_text_fx(v: &StrictJsonValue) -> Result<TextEffects, EasyOfficeError> {
     let o = as_object(v, "wordArt")?;

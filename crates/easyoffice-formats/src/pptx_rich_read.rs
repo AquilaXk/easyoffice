@@ -437,7 +437,7 @@ fn dispatch_shape_subtree(
 ) -> Result<(), EasyOfficeError> {
     let fid = format!("el-{}", acc.els.len() + 1);
     let mut clip = None;
-    // An equation (PD-407) is read from the shape of its `mc:Choice`; its fx are that shape's.
+    // An equation (PD-408) is read from the shape of its `mc:Choice`; its fx are that shape's.
     let mut equation = None;
     let mut fx_events = sub;
     let maybe = match kind {

@@ -1,4 +1,4 @@
-//! PD-407: the equation, the WordArt and the animation path and trigger of a slide cross the structured save wire, come back from
+//! PD-408: the equation, the WordArt and the animation path and trigger of a slide cross the structured save wire, come back from
 //! a PPTX, and hostile values (an equation past its bounds, an unknown warp, a path that is not the canonical text, a trigger that
 //! names nothing) refuse the save.
 
@@ -16,7 +16,7 @@ fn field<'a>(obj: &'a [(String, StrictJsonValue)], key: &str) -> &'a StrictJsonV
 
 fn save_req(images: &str, elements: &str, anims: &str) -> String {
     format!(
-        r#"{{"sourceFormat":"pptx","targetFormat":"pptx","title":"PD-407","aspect":"16:9",{images}"slides":[{{"title":"","bullets":[],"notes":"","layout":"blank","transition":"none","elements":[{elements}]{anims}}}]}}"#
+        r#"{{"sourceFormat":"pptx","targetFormat":"pptx","title":"PD-408","aspect":"16:9",{images}"slides":[{{"title":"","bullets":[],"notes":"","layout":"blank","transition":"none","elements":[{elements}]{anims}}}]}}"#
     )
 }
 

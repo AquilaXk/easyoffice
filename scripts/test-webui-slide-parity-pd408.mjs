@@ -5,7 +5,7 @@ import { loadUiModule } from "./test-support/load-ui-module.mjs";
 import { createWorkspaceHarness, flushAsyncTurns } from "./webui-dom-harness.mjs";
 import { switchModule } from "./test-support/modules.mjs";
 
-// PD-407: the equation, WordArt (warp geometry and effects), animation motion paths and triggers, the outline view, the
+// PD-408: the equation, WordArt (warp geometry and effects), animation motion paths and triggers, the outline view, the
 // rehearsal and the handout and notes pages of the slide editor.
 
 const UI = (name) => fileURLToPath(new URL("../crates/easyoffice-app/ui/" + name, import.meta.url));
@@ -159,7 +159,7 @@ test("handout pages: slides per page, a column of lines with three, the notes of
 });
 
 test("the WebUI document builds handout pages with one stage per slide and the notes of a notes page", async () => {
-  const h = await createWorkspaceHarness({ search: "?module=SLIDE&win=w-slide-handout-pd407" });
+  const h = await createWorkspaceHarness({ search: "?module=SLIDE&win=w-slide-handout-pd408" });
   await flushAsyncTurns(10);
   switchModule(h.document, "SLIDE");
   await flushAsyncTurns(6);

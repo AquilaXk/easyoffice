@@ -39,7 +39,7 @@ impl<'a> ImageTable<'a> {
                     table.add(image);
                 }
             }
-            // The pictures equations fall back to (PD-407).
+            // The pictures equations fall back to (PD-408).
             for img in slide
                 .ext
                 .fx

@@ -582,7 +582,7 @@
       showAnim?.start(frame, slide, { complete: arrivedBack });
       arrivedBack = false;
       paintShowChrome();
-      // 예행 연습 times each slide and moves on by hand only (PD-407).
+      // 예행 연습 times each slide and moves on by hand only (PD-408).
       extraTools.forEach((m) => m?.onShow?.("slide", showIdx));
       if (!rehearsing()) cueAutoAdvance(slide);
     }

@@ -62,7 +62,7 @@
         case "wipe": return both({ clipPath: DIRECTED_OFFSET[a.direction] || DIRECTED_OFFSET.bottom, visibility: "visible" }, { clipPath: OPEN, visibility: "visible" });
         case "zoom": return both({ transform: `${base} scale(0)`, visibility: "visible" }, { transform: `${base} scale(1)`, visibility: "visible" });
         case "spin": return [{ transform: base }, { transform: `${base} rotate(360deg)` }];
-        // 이동 경로 (PD-407): the object moves by the offset the path gives, in fractions of the slide size.
+        // 이동 경로 (PD-408): the object moves by the offset the path gives, in fractions of the slide size.
         case "motionPath": return pathOffsets(a, L).map((p, i, all) => ({ transform: `${base} translate(${p[0]}px, ${p[1]}px)`, offset: all.length > 1 ? i / (all.length - 1) : 0 }));
         default: return [{ transform: base }, { transform: `${base} scale(${GROW})` }];
       }

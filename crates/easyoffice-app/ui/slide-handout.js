@@ -1,7 +1,7 @@
 (function (host) {
   "use strict";
 
-  // 파일 > 인쇄 모양 of the slide editor (PD-407): what a print of the deck puts on a page. 전체 페이지 슬라이드 is the print that was
+  // 파일 > 인쇄 모양 of the slide editor (PD-408): what a print of the deck puts on a page. 전체 페이지 슬라이드 is the print that was
   // there (one slide a page, `office-print.js`); 메모 페이지 puts a slide with its notes under it; 유인물 puts 1, 2, 3, 4, 6 or 9 slides
   // on a page (the 3 slides of a page stand in one column with lines for notes beside them, the others in a grid read from left to
   // right and down). The pages are built with the slides' own stages (`slidePage` of `office-print.js`), so a slide is printed

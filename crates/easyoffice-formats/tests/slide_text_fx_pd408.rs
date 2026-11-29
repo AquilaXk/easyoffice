@@ -1,4 +1,4 @@
-//! PD-407: the equation of a text box (`mc:AlternateContent` with `a14:m`), the WordArt of a text body (`a:prstTxWarp`, run
+//! PD-408: the equation of a text box (`mc:AlternateContent` with `a14:m`), the WordArt of a text body (`a:prstTxWarp`, run
 //! outline, glow, shadow, reflection) and the motion path and trigger of an animation survive a PPTX round trip, and hostile
 //! input (an equation past its bounds, a path with too many commands or numbers that are not numbers, a trigger that names
 //! nothing) is left out or refused instead of read.
@@ -59,7 +59,7 @@ fn text_box(id: &str, text: &str) -> SlideElement {
 
 fn deck_of(elements: Vec<SlideElement>, ext: SlideExt) -> RichSlideDeck {
     RichSlideDeck {
-        title: "PD-407".into(),
+        title: "PD-408".into(),
         slides: vec![RichSlide {
             elements,
             ext,

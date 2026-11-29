@@ -361,7 +361,7 @@
 .slide-sorter-thumb[data-orientation="portrait"] { aspect-ratio: 9 / 16; }
 .slide-sorter-thumb[data-aspect="4:3"][data-orientation="portrait"] { aspect-ratio: 3 / 4; }
 .slide-sorter-thumb[data-aspect="A4"][data-orientation="portrait"] { aspect-ratio: 210 / 297; }
-/* 개요 보기 (PD-407): one row per title and per line of body text */
+/* 개요 보기 (PD-408): one row per title and per line of body text */
 .slide-outline[hidden] { display: none; }
 .slide-outline { max-height: calc(100vh - 200px); overflow-y: auto; padding: var(--space-5); background: var(--doc-paper); color: var(--ui-text); font-size: 14px; line-height: 1.6; }
 .slide-outline-row { position: relative; min-height: 1.6em; padding: var(--space-1) var(--space-3); white-space: pre-wrap; outline: none; border-radius: var(--radius-sm); }
@@ -370,7 +370,7 @@
 .slide-outline-row[data-level="1"] { margin-left: 3em; padding-left: 1.4em; }
 .slide-outline-row[data-level="1"]::before { content: "\2022"; position: absolute; left: 0.4em; color: var(--ui-text-secondary); }
 .slide-outline-row:focus { background: var(--ui-hover); }
-/* WordArt, equations and motion paths on the slide (PD-407) */
+/* WordArt, equations and motion paths on the slide (PD-408) */
 .slide-el.is-warped { --slide-warp-text-color: inherit; }
 .slide-el.is-warped .slide-el-textbox, .slide-el.is-warped .slide-el-shape-text { color: transparent !important; -webkit-text-stroke: 0; text-shadow: none; }
 .slide-el.is-warped .slide-el-textbox:focus { color: var(--slide-warp-text-color) !important; }

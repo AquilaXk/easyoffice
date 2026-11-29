@@ -72,7 +72,7 @@
     return clampZoom(Math.min(availW / natW, stageH / natH) * 100);
   }
 
-  // 인쇄 모양 of a deck (PD-407): the list shows only for slides and holds the layouts of `slide-handout.js`.
+  // 인쇄 모양 of a deck (PD-408): the list shows only for slides and holds the layouts of `slide-handout.js`.
   function syncLayoutPicker() {
     const group = $("pp-layout-group"), select = $("pp-layout"), handout = host.__EASYOFFICE_SLIDE_HANDOUT__;
     if (!group || !select || !handout) return;

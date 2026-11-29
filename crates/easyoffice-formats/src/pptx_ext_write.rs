@@ -532,7 +532,7 @@ pub(crate) fn push_timing(
     text_shapes: &HashSet<usize>,
     clips: &[(usize, MediaKind)],
 ) {
-    // The effects of the slide's own click sequence, and those a click on a shape starts, grouped by that shape (PD-407). An
+    // The effects of the slide's own click sequence, and those a click on a shape starts, grouped by that shape (PD-408). An
     // effect whose trigger or target did not become a shape is not written.
     let mut steps: Vec<Step<'_>> = Vec::new();
     let mut triggered: Vec<(usize, Vec<Step<'_>>)> = Vec::new();

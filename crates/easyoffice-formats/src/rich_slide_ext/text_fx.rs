@@ -1,4 +1,4 @@
-//! Slide model parts of PD-407: the equation of a text box (`SlideMath`), the text effects of WordArt (`TextEffects`) and the
+//! Slide model parts of PD-408: the equation of a text box (`SlideMath`), the text effects of WordArt (`TextEffects`) and the
 //! motion path of an animation. Each is bounded and validated fail-closed, so a hostile PPTX or save request cannot carry
 //! an unbounded equation, an unknown warp preset, a path with thousands of commands or a number that is not finite.
 //!

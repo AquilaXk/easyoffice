@@ -61,7 +61,7 @@ struct RunLook<'a> {
     color: Option<&'a str>,
     latin: Option<&'a str>,
     east: Option<&'a str>,
-    /// The `a:ln` and the `a:effectLst` of WordArt (PD-407), written before and after the fill.
+    /// The `a:ln` and the `a:effectLst` of WordArt (PD-408), written before and after the fill.
     outline: String,
     effects: String,
 }
@@ -173,7 +173,7 @@ impl Emit<'_> {
         push_xfrm(&mut self.xml, "a:xfrm", rect, fx);
     }
 
-    /// An equation (PD-407): `mc:AlternateContent` with the shape that holds the OMML in `a14:m` and, for a reader without
+    /// An equation (PD-408): `mc:AlternateContent` with the shape that holds the OMML in `a14:m` and, for a reader without
     /// equations, the picture the file came with or else a text box with the equation's linear text.
     fn math_box(
         &mut self,

@@ -1,7 +1,7 @@
 (function (host) {
   "use strict";
 
-  // 슬라이드 쇼 > 예행 연습 of the slide editor (PD-407): the show runs by hand while a bar (녹화: 다음, 일시 중지, the time of the slide,
+  // 슬라이드 쇼 > 예행 연습 of the slide editor (PD-408): the show runs by hand while a bar (녹화: 다음, 일시 중지, the time of the slide,
   // 반복, the total) keeps the time each slide stays on the screen. When the show ends the dialog asks whether to keep the new times;
   // 예 sets the wait of each slide that was shown (`advanceAfterMs`, the `advTm` of `p:transition`, the path 쇼 설정 and 화면 전환
   // already use) and turns the show to the set times, 아니요 leaves the deck as it was. A slide that was not shown keeps its wait.

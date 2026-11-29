@@ -5,7 +5,7 @@
 (function (host) {
   "use strict";
 
-  // The geometry of a WordArt text warp (PD-407). The guide formulas and the path lists are the specification's, evaluated as it
+  // The geometry of a WordArt text warp (PD-408). The guide formulas and the path lists are the specification's, evaluated as it
   // writes them: the built-in guides (`wd2`, `cd2`, ...), the adjust values, then every `gd` in order. The path commands become an
   // SVG path (`d`) and a polyline, and the text of each line is laid on the curve that lies between the boundary paths of the
   // preset (one path: the baseline; two or more: the lines sit at equal steps between the first and the last).

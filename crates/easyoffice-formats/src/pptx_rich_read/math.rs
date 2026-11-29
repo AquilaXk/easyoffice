@@ -1,4 +1,4 @@
-//! PresentationML reader of the equation of a text box (PD-407): the `mc:AlternateContent` whose `mc:Choice Requires="a14"` holds
+//! PresentationML reader of the equation of a text box (PD-408): the `mc:AlternateContent` whose `mc:Choice Requires="a14"` holds
 //! a `p:sp` with `a14:m` (OMML, ECMA-376 Part 1 22.1 inside MS-ODRAWXML 2.3 `a14:m`), and whose `mc:Fallback` holds the
 //! picture that a reader without equations shows. The equation passes the same reader and bounds as the word processor's
 //! (`read_math`: 32 KiB, depth 24, 2,000 elements, known OMML names only); one that does not is left out, as before this

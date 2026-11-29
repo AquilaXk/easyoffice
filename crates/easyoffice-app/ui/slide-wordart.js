@@ -5,7 +5,7 @@
 (function (host) {
   "use strict";
 
-  // WordArt of the slide editor (PD-407): 삽입 > WordArt (a gallery of styles that makes a text box), and 서식 > 텍스트 효과 (the
+  // WordArt of the slide editor (PD-408): 삽입 > WordArt (a gallery of styles that makes a text box), and 서식 > 텍스트 효과 (the
   // warp, the outline, the shadow, the reflection and the glow of the text of a text box or shape). The effects sit on the element as
   // `wordArt`, the name of the wire form; the text fill is the element's text color. The text is drawn by this module: the outline,
   // shadow, glow and reflection with the text properties of the page (`-webkit-text-stroke`, `text-shadow`, `-webkit-box-reflect`) and
