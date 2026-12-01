@@ -241,14 +241,14 @@ pub(crate) fn parse_structured_content(
         let notes = convert_structured_notes::parse_doc_notes(entries, &mut budget)?;
         let comments = convert_structured_notes::parse_doc_comments(entries, &mut budget)?;
         let track_changes = opt_bool(entries, "trackChanges")?;
-        let (properties, line_numbers, watermark) =
-            convert_structured_word::parse_document_word(entries)?;
+        let word_meta = convert_structured_word::parse_document_word(entries)?;
         let mut page_frame = parse_page_frame(entries, &mut budget)?;
-        page_frame.line_numbers = line_numbers;
-        page_frame.watermark = watermark;
+        page_frame.line_numbers = word_meta.line_numbers;
+        page_frame.watermark = word_meta.watermark;
+        page_frame.hyphenation = word_meta.hyphenation;
         let doc = RichDocument {
             page_frame,
-            properties,
+            properties: word_meta.properties,
             title: String::new(),
             blocks,
             official_agency: None,
@@ -371,6 +371,7 @@ fn parse_page_frame(
         binding,
         line_numbers: None,
         watermark: None,
+        hyphenation: None,
     })
 }
 

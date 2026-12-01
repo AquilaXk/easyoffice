@@ -160,6 +160,9 @@ fn parse_odt_border_edge(raw: &str) -> Option<TableBorderEdge> {
 #[derive(Default)]
 pub(super) struct OdtTableState {
     pub(super) in_cell: bool,
+    pub(super) in_header_rows: bool,
+    pub(super) header_rows: u32,
+    seen_body_row: bool,
     pub(super) col_widths: Vec<Option<u32>>,
     pub(super) cell_style: Option<(CellFill, TableCellBorders)>,
     pub(super) cell_images: Vec<RichImage>,
@@ -168,6 +171,14 @@ pub(super) struct OdtTableState {
 impl OdtTableState {
     pub(super) fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub(super) fn on_row_start(&mut self) {
+        if self.in_header_rows && !self.seen_body_row {
+            self.header_rows = self.header_rows.saturating_add(1);
+        } else {
+            self.seen_body_row = true;
+        }
     }
 
     pub(super) fn on_table_column(&mut self, attrs: &Attrs<'_>, styles: &OdtTableStylesMap) {

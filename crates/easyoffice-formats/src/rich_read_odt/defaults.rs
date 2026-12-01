@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::{length_twips, line_height_percent, parse_points};
 use crate::rich_defaults::RichDefaults;
 use crate::rich_document::{RichAlignment, MAX_PARA_SPACING_TWIPS};
+use crate::rich_word_features::{RichHyphenation, MAX_HYPHEN_LIMIT};
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
 use crate::EasyOfficeError;
 
@@ -25,6 +26,8 @@ struct Layer {
     font: Option<String>,
     asian_font: Option<String>,
     size: Option<u16>,
+    hyphenate: Option<bool>,
+    hyphen_limit: Option<u16>,
 }
 
 fn twips(attrs: &Attrs<'_>, key: &str) -> Option<u32> {
@@ -63,6 +66,16 @@ impl Layer {
         self.tab_stop = twips(attrs, "style:tab-stop-distance")
             .filter(|t| (1..=MAX_TAB_STOP_TWIPS).contains(t))
             .or(self.tab_stop);
+        if let Some(raw) = attr(attrs, "fo:hyphenation-ladder-count") {
+            let trimmed = raw.trim();
+            if trimmed == "no-limit" {
+                self.hyphen_limit = Some(0);
+            } else if let Ok(v) = trimmed.parse::<u16>() {
+                if v <= MAX_HYPHEN_LIMIT {
+                    self.hyphen_limit = Some(v);
+                }
+            }
+        }
     }
 
     fn text(&mut self, attrs: &Attrs<'_>) {
@@ -78,6 +91,14 @@ impl Layer {
                     .filter(|s| *s <= MAX_HALF_POINTS)
             });
         self.size = size.or(self.size);
+        if let Some(v) = attr(attrs, "fo:hyphenate") {
+            let t = v.trim();
+            if t == "true" {
+                self.hyphenate = Some(true);
+            } else if t == "false" {
+                self.hyphenate = Some(false);
+            }
+        }
     }
 
     /// `self` over `base`: what `self` names wins.
@@ -91,6 +112,8 @@ impl Layer {
             font: self.font.or(base.font),
             asian_font: self.asian_font.or(base.asian_font),
             size: self.size.or(base.size),
+            hyphenate: self.hyphenate.or(base.hyphenate),
+            hyphen_limit: self.hyphen_limit.or(base.hyphen_limit),
         }
     }
 }
@@ -103,8 +126,10 @@ enum Scope {
     Other,
 }
 
-/// The defaults of `styles.xml` (`None` when the part is missing).
-pub(super) fn read_odt_defaults(styles_xml: Option<&str>) -> Result<RichDefaults, EasyOfficeError> {
+/// The defaults and document hyphenation of `styles.xml`.
+pub(super) fn read_odt_defaults_and_hyphenation(
+    styles_xml: Option<&str>,
+) -> Result<(RichDefaults, Option<RichHyphenation>), EasyOfficeError> {
     let mut faces: HashMap<String, String> = HashMap::new();
     let mut default_style = Layer::default();
     let mut standard = Layer::default();
@@ -160,18 +185,33 @@ pub(super) fn read_odt_defaults(styles_xml: Option<&str>) -> Result<RichDefaults
     let fallback = RichDefaults::default();
     // A font name in a style refers to a declaration; a name without one is the family itself.
     let family = |name: String| faces.get(&name).cloned().unwrap_or(name);
-    Ok(RichDefaults {
-        font: layer.font.map(family),
-        east_asian_font: layer.asian_font.map(family),
-        size_half_points: layer.size.unwrap_or(fallback.size_half_points),
-        alignment: layer.align.unwrap_or(fallback.alignment),
-        space_before_twips: layer.before.unwrap_or(fallback.space_before_twips),
-        space_after_twips: layer.after.unwrap_or(fallback.space_after_twips),
-        line_240ths: layer
-            .line_percent
-            .map_or(fallback.line_240ths, |p| (u32::from(p) * 240 + 50) / 100),
-        tab_stop_twips: layer.tab_stop.unwrap_or(fallback.tab_stop_twips),
-    })
+    let hyphenation = (layer.hyphenate == Some(true)).then_some(RichHyphenation {
+        auto: true,
+        caps: true,
+        zone_twips: None,
+        limit: layer.hyphen_limit.filter(|&l| l > 0),
+    });
+    Ok((
+        RichDefaults {
+            font: layer.font.map(family),
+            east_asian_font: layer.asian_font.map(family),
+            size_half_points: layer.size.unwrap_or(fallback.size_half_points),
+            alignment: layer.align.unwrap_or(fallback.alignment),
+            space_before_twips: layer.before.unwrap_or(fallback.space_before_twips),
+            space_after_twips: layer.after.unwrap_or(fallback.space_after_twips),
+            line_240ths: layer
+                .line_percent
+                .map_or(fallback.line_240ths, |p| (u32::from(p) * 240 + 50) / 100),
+            tab_stop_twips: layer.tab_stop.unwrap_or(fallback.tab_stop_twips),
+        },
+        hyphenation,
+    ))
+}
+
+/// The defaults of `styles.xml` (`None` when the part is missing).
+#[cfg(test)]
+pub(super) fn read_odt_defaults(styles_xml: Option<&str>) -> Result<RichDefaults, EasyOfficeError> {
+    read_odt_defaults_and_hyphenation(styles_xml).map(|(d, _)| d)
 }
 
 #[cfg(test)]

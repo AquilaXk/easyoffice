@@ -10,11 +10,13 @@ use std::fmt::Write;
 
 use easyoffice_formats::json_out::push_json_string as push_json_str;
 use easyoffice_formats::rich_word_features::{
-    safe_watermark_text, MAX_LINE_NUMBER_VALUE, MAX_PROPERTY_BYTES,
+    safe_watermark_text, MAX_HYPHEN_LIMIT, MAX_HYPHEN_ZONE_TWIPS, MAX_LINE_NUMBER_VALUE,
+    MAX_PROPERTY_BYTES,
 };
 use easyoffice_formats::{
-    safe_bookmark_name, safe_field_code, EasyOfficeError, RichDocument, RichLineNumberRestart,
-    RichLineNumbers, RichParagraph, RichProperties, RichRun, RichSectionBreak,
+    safe_bookmark_name, safe_field_code, EasyOfficeError, RichDocument, RichHyphenation,
+    RichLineNumberRestart, RichLineNumbers, RichParagraph, RichProperties, RichRun,
+    RichSectionBreak,
 };
 
 use super::{as_object, field, invalid, opt_bool, opt_bounded, opt_str, JsonObject};
@@ -152,16 +154,53 @@ fn line_numbers(entries: &JsonObject) -> Result<Option<RichLineNumbers>, EasyOff
     .ok_or_else(|| invalid("구조화 저장: 'lineNumbers'가 범위를 벗어났습니다."))
 }
 
-/// `(properties, line numbers, watermark)` of a document payload.
+fn hyphenation(entries: &JsonObject) -> Result<Option<RichHyphenation>, EasyOfficeError> {
+    let Some(value) = field(entries, "hyphenation") else {
+        return Ok(None);
+    };
+    let obj = as_object(value, "hyphenation")?;
+    if !opt_bool(obj, "auto")? {
+        return Ok(None);
+    }
+    let caps = match field(obj, "caps") {
+        None => true,
+        Some(_) => opt_bool(obj, "caps")?,
+    };
+    let zone_twips =
+        opt_bounded(obj, "zoneTwips", 1, i64::from(MAX_HYPHEN_ZONE_TWIPS))?.map(|v| v as u32);
+    let limit = opt_bounded(obj, "limit", 0, i64::from(MAX_HYPHEN_LIMIT))?
+        .map(|v| v as u16)
+        .filter(|&l| l > 0);
+    RichHyphenation {
+        auto: true,
+        caps,
+        zone_twips,
+        limit,
+    }
+    .checked()
+    .map(Some)
+    .ok_or_else(|| invalid("구조화 저장: 'hyphenation'이 범위를 벗어났습니다."))
+}
+
+/// Word-style document settings parsed from a save payload.
+pub(crate) struct DocumentWordMeta {
+    pub properties: RichProperties,
+    pub line_numbers: Option<RichLineNumbers>,
+    pub watermark: Option<String>,
+    pub hyphenation: Option<RichHyphenation>,
+}
+
+/// Parses `(properties, lineNumbers, watermark, hyphenation)` of a document payload.
 pub(crate) fn parse_document_word(
     entries: &JsonObject,
-) -> Result<(RichProperties, Option<RichLineNumbers>, Option<String>), EasyOfficeError> {
+) -> Result<DocumentWordMeta, EasyOfficeError> {
     let watermark = opt_str(entries, "watermark")?.and_then(safe_watermark_text);
-    Ok((
-        parse_properties(entries)?,
-        line_numbers(entries)?,
+    Ok(DocumentWordMeta {
+        properties: parse_properties(entries)?,
+        line_numbers: line_numbers(entries)?,
         watermark,
-    ))
+        hyphenation: hyphenation(entries)?,
+    })
 }
 
 /// Appends `,"properties":{…}` to an open JSON payload when `props` has non-empty fields.
@@ -208,6 +247,16 @@ pub(crate) fn write_doc_word(out: &mut String, doc: &RichDocument) {
     if let Some(text) = &doc.page_frame.watermark {
         out.push_str(",\"watermark\":");
         push_json_str(out, text);
+    }
+    if let Some(h) = doc.page_frame.hyphenation.filter(|h| h.auto) {
+        let _ = write!(out, ",\"hyphenation\":{{\"auto\":true,\"caps\":{}", h.caps);
+        if let Some(zone) = h.zone_twips {
+            let _ = write!(out, ",\"zoneTwips\":{zone}");
+        }
+        if let Some(limit) = h.limit.filter(|&l| l > 0) {
+            let _ = write!(out, ",\"limit\":{limit}");
+        }
+        out.push('}');
     }
     super::convert_structured_blocks::write_doc_blocks(out, doc);
 }

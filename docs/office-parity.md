@@ -10,10 +10,10 @@
 
 | 모듈 | 기준 기능 | 있음 | 일부 | 없음 | 제외 | 완성도 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 문서 | 67 | 58 | 6 | 3 | 4 | 91.0% |
+| 문서 | 67 | 61 | 4 | 2 | 4 | 94.0% |
 | 시트 | 58 | 56 | 0 | 2 | 6 | 96.6% |
 | 슬라이드 | 47 | 35 | 11 | 1 | 3 | 86.2% |
-| 전체 | 172 | 149 | 17 | 6 | 13 | 91.6% |
+| 전체 | 172 | 152 | 15 | 5 | 13 | 92.7% |
 
 ## 문서
 
@@ -53,13 +53,13 @@
 | 쪽 | 쪽 나누기 | 4 | 있음 | ui/doc-pages.js | |
 | 쪽 | 구역 나누기 | 3 | 있음 | ui/doc-pages.js | 다음 페이지·연속·짝수·홀수. 구역별 쪽 설정은 문서 하나 값(PD-395) |
 | 쪽 | 다단 | 3 | 있음 | ui/doc-word-columns.js | 레이아웃 > 단(하나·둘·셋·왼쪽·오른쪽·기타 단…)과 단 나누기. 구분선·간격·왼쪽/오른쪽 좁은 단은 DOCX `w:cols`로 왕복하고 화면은 같은 너비 단으로 그림(PD-401). 대화상자의 너비 및 간격 표·적용 대상은 없고 왼쪽·오른쪽 단의 너비를 화면에 그리지 못함(CSS 단은 너비를 나누지 못함, PD-405) |
-| 쪽 | 줄 번호 | 3 | 일부 | ui/doc-word-layout.js | 시작 번호·간격·텍스트와의 간격·다시 시작을 DOCX `w:lnNumType`으로 왕복한다. 화면 가장자리에 번호는 그리지 않음(PD-395) |
-| 쪽 | 워터마크 | 3 | 일부 | ui/doc-word-layout.js | 텍스트 워터마크를 DOCX 머리글 도형으로 왕복한다. 화면에는 첫 쪽에 한 번만 보이고 글꼴·색·크기 선택은 없음(PD-395) |
-| 쪽 | 하이픈 넣기 | 3 | 없음 | — | |
+| 쪽 | 줄 번호 | 3 | 있음 | ui/doc-word-layout.js, ui/doc-page-overlays.js | 시작 번호·간격·텍스트와의 간격·다시 시작(페이지마다·구역마다·연속)을 DOCX `w:lnNumType`으로 왕복하고 화면 쪽 시트와 인쇄 쪽 왼쪽 여백에 줄 번호를 그림(PD-395, PD-421) |
+| 쪽 | 워터마크 | 3 | 있음 | ui/doc-word-layout.js, ui/doc-page-overlays.js | 텍스트 워터마크를 DOCX 머리글 도형으로 왕복하고 화면 쪽 시트와 인쇄 쪽마다 중앙 대각선으로 그림(글꼴·색·크기 개별 선택은 미지원, PD-395, PD-421) |
+| 쪽 | 하이픈 넣기 | 3 | 있음 | ui/doc-hyphenation.js | 레이아웃 > 하이픈 넣기(없음·자동·하이픈 넣기 옵션…): 자동 하이픈·대문자 포함·하이픈 구역(mm)·연속 제한을 DOCX `word/settings.xml`과 ODT `styles.xml`로 왕복하고 화면·인쇄에 CSS `hyphens: auto`를 적용(PD-421) |
 | 삽입 | 표 삽입 | 4 | 있음 | ui/doc-table-grid.js | |
 | 삽입 | 표 행·열 삽입·삭제, 셀 병합·분할 | 4 | 있음 | ui/doc-table.js | |
 | 삽입 | 표 속성·테두리 및 음영·열 너비 같게 | 4 | 있음 | ui/doc-table-style.js | |
-| 삽입 | 표 머리글 행 반복 | 3 | 있음 | ui/doc-word-layout.js | 위쪽 행부터 캐럿 행까지. DOCX `w:tblHeader` 왕복(PD-395) |
+| 삽입 | 표 머리글 행 반복 | 3 | 있음 | ui/doc-word-layout.js | 위쪽 행부터 캐럿 행까지. DOCX `w:tblHeader`·ODT `table:table-header-rows`·HWPX `repeatHeader`/`header="1"` 왕복(PD-395, PD-421) |
 | 삽입 | 표 정렬(데이터 정렬)·셀 수식 | 3 | 있음 | ui/doc-table-tab.js | |
 | 삽입 | 텍스트와 표 서로 변환 | 3 | 있음 | ui/doc-word-layout.js | 구분 기호: 단락·쉼표·탭·기타(PD-395) |
 | 삽입 | 그림 삽입·크기 | 4 | 있음 | ui/doc-image.js | |
@@ -70,11 +70,11 @@
 | 삽입 | 텍스트 상자 | 3 | 있음 | ui/doc-text-box-format.js | 삽입 > 텍스트 상자, 안에 글 쓰기, 줄 바꿈 4종(PD-401). 서식 > 도형 서식…: 채우기·윤곽선(없음·실선·파선·점선, 색, 너비)·텍스트 방향, 모서리 손잡이로 크기 끌기. DOCX `w:pict`·`v:shape`(`fillcolor`·`strokecolor`·`strokeweight`·`dashstyle`·`layout-flow`) 쓰기, `wps:spPr`·`a:ln`·`bodyPr vert` 읽기(PD-405) |
 | 삽입 | 수식 | 3 | 있음 | ui/doc-math-edit.js | DOCX `m:oMath` 읽기·MathML 표시(PD-401). 삽입 > 수식: 수식 입력 필드 대화상자(LaTeX 입력), 수식을 두 번 눌러 편집. 필드의 MathML을 OMML로(`doc-math-convert.js`). 표 칸·텍스트 상자 안에는 넣지 못함(PD-405) |
 | 삽입 | 기호 | 3 | 있음 | ui/doc-symbol-dialog.js | |
-| 삽입 | 날짜·시간 | 3 | 있음 | ui/doc-word-fields.js | 형식 9종, 자동으로 업데이트는 DOCX `DATE`·`TIME` 필드 왕복(PD-395) |
+| 삽입 | 날짜·시간 | 3 | 있음 | ui/doc-word-fields.js | 형식 9종, 자동으로 업데이트는 DOCX `DATE`·`TIME`, ODT `text:date`·`text:time`, HWPX `DATE` 필드 왕복(PD-395, PD-421) |
 | 삽입 | 하이퍼링크 | 4 | 있음 | ui/doc-link.js | |
-| 삽입 | 책갈피 | 3 | 있음 | ui/doc-word-fields.js | 선택한 글에 이름. DOCX `w:bookmarkStart`·`w:bookmarkEnd` 왕복(PD-395) |
-| 삽입 | 상호 참조 | 3 | 있음 | ui/doc-word-fields.js | 책갈피·제목·그림·표. DOCX `REF` 필드 왕복(PD-395). 참조 대상: 텍스트·페이지 번호(`PAGEREF`)·위/아래(`REF \p`), 쪽 번호는 쪽 배치 결과에서 읽음. 단락 번호 대상은 없음(PD-405) |
-| 삽입 | 캡션 | 3 | 있음 | ui/doc-word-fields.js | 그림·표·수식 레이블, 위·아래. DOCX 캡션 스타일과 `SEQ` 필드 왕복(PD-395) |
+| 삽입 | 책갈피 | 3 | 있음 | ui/doc-word-fields.js | 선택한 글에 이름. DOCX `w:bookmarkStart`/`w:bookmarkEnd`·ODT `text:bookmark-start`/`-end`·HWPX `BOOKMARK` 왕복(PD-395, PD-421) |
+| 삽입 | 상호 참조 | 3 | 있음 | ui/doc-word-fields.js | 책갈피·제목·그림·표. DOCX `REF`/`PAGEREF`, ODT `text:bookmark-ref`, HWPX `CROSSREF` 왕복(PD-395, PD-421). 참조 대상: 텍스트·페이지 번호·위/아래, 쪽 번호는 쪽 배치 결과에서 읽음. 단락 번호 대상은 없음(PD-405) |
+| 삽입 | 캡션 | 3 | 있음 | ui/doc-word-fields.js | 그림·표·수식 레이블, 위·아래. DOCX 캡션 스타일과 `SEQ` 필드, ODT `text:sequence`, HWPX `FORMULA` 왕복(PD-395, PD-421) |
 | 삽입 | 각주·미주 | 3 | 있음 | ui/doc-notes-ui.js | |
 | 삽입 | 목차(자동 목차·업데이트) | 4 | 있음 | ui/doc-toc.js | |
 | 삽입 | 양식 컨트롤(확인란·목록 상자) | 3 | 일부 | ui/doc-dialogs-ext.js | 체크리스트만 |

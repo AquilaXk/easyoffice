@@ -171,7 +171,13 @@ pub(crate) fn push_odt_paragraph_runs(
     let mut cur_link: Option<&str> = None;
 
     for run in p.runs.iter().filter(|r| {
-        !r.text.is_empty() || r.field.is_some() || r.note_ref.is_some() || r.comment_id.is_some()
+        !r.text.is_empty()
+            || r.field.is_some()
+            || r.field_code.is_some()
+            || r.bookmark_start.is_some()
+            || r.bookmark_end.is_some()
+            || r.note_ref.is_some()
+            || r.comment_id.is_some()
     }) {
         let want_comment = run.comment_id;
         let want_ins = run
@@ -257,12 +263,24 @@ pub(crate) fn push_odt_paragraph_runs(
             continue;
         }
 
+        crate::rich_word_codec::odt_write_bookmark_start(body, run.bookmark_start.as_deref());
         let key = odt_text_key(run);
         if let Some(field) = run.field {
             let style = (!odt_text_key_is_plain(&key)).then(|| text_styles.intern(&key));
             body.push_str(&odt_field(field, style));
+        } else if let Some(code) = run.field_code.as_deref() {
+            let style = (!odt_text_key_is_plain(&key)).then(|| text_styles.intern(&key));
+            if !crate::rich_word_codec::odt_write_coded_field(body, code, &run.text, style) {
+                if let Some(t) = style {
+                    let _ = write!(body, "<text:span text:style-name=\"T{t}\">");
+                    push_odt_text(body, &run.text);
+                    body.push_str("</text:span>");
+                } else {
+                    push_odt_text(body, &run.text);
+                }
+            }
         } else if run.text.is_empty() {
-            // Empty point comment anchor run handled by annotation + annotation-end.
+            // Empty point comment/bookmark anchor run handled by markers.
         } else if odt_text_key_is_plain(&key) {
             push_odt_text(body, &run.text);
         } else {
@@ -271,6 +289,7 @@ pub(crate) fn push_odt_paragraph_runs(
             push_odt_text(body, &run.text);
             body.push_str("</text:span>");
         }
+        crate::rich_word_codec::odt_write_bookmark_end(body, run.bookmark_end.as_deref());
     }
 
     if cur_link.is_some() {

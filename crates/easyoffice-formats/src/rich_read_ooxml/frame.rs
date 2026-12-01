@@ -6,6 +6,7 @@ use super::{walk_part, DocxWalker, FrameRef, Resolver};
 use crate::office_codecs::checked_part;
 use crate::rich_document::{frame_paragraph, RichColumns, MAX_PAGE_FRAME_PARAGRAPHS};
 use crate::rich_read_images::{load_docx_frame_targets, DocxMedia};
+use crate::rich_word_features::{RichHyphenation, MAX_HYPHEN_LIMIT, MAX_HYPHEN_ZONE_TWIPS};
 use crate::rich_xml::toggle_on;
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, RichBlock, RichPageFrame, RichParagraph};
@@ -20,6 +21,11 @@ pub(crate) struct DocxSettings {
     pub(crate) track_revisions: bool,
     /// `w:defaultTabStop`, in twips.
     pub(crate) default_tab_stop: Option<u32>,
+    /// `w:autoHyphenation`, `w:doNotHyphenateCaps`, `w:hyphenationZone`, `w:consecutiveHyphenLimit`.
+    pub(crate) auto_hyphenation: bool,
+    pub(crate) do_not_hyphenate_caps: bool,
+    pub(crate) hyphenation_zone: Option<u32>,
+    pub(crate) consecutive_hyphen_limit: Option<u16>,
 }
 
 /// Parses `w:cols` attributes into [`RichColumns`] (`None` when single-column).
@@ -59,6 +65,18 @@ pub(super) fn read_word_settings(settings: Option<&str>) -> Result<DocxSettings,
                 "w:trackRevisions" => s.track_revisions = on,
                 "w:defaultTabStop" => {
                     s.default_tab_stop = attr(&attrs, "w:val").and_then(|v| v.trim().parse().ok());
+                }
+                "w:autoHyphenation" => s.auto_hyphenation = on,
+                "w:doNotHyphenateCaps" => s.do_not_hyphenate_caps = on,
+                "w:hyphenationZone" => {
+                    s.hyphenation_zone = attr(&attrs, "w:val")
+                        .and_then(|v| v.trim().parse::<u32>().ok())
+                        .filter(|z| (1..=MAX_HYPHEN_ZONE_TWIPS).contains(z));
+                }
+                "w:consecutiveHyphenLimit" => {
+                    s.consecutive_hyphen_limit = attr(&attrs, "w:val")
+                        .and_then(|v| v.trim().parse::<u16>().ok())
+                        .filter(|l| *l <= MAX_HYPHEN_LIMIT);
                 }
                 _ => {}
             }
@@ -116,6 +134,12 @@ pub(super) fn read_page_frame_with_targets(
     let mut frame = RichPageFrame {
         first_page_different: first_section_title_pg,
         even_odd_different: settings.even_and_odd_headers,
+        hyphenation: settings.auto_hyphenation.then_some(RichHyphenation {
+            auto: true,
+            caps: !settings.do_not_hyphenate_caps,
+            zone_twips: settings.hyphenation_zone,
+            limit: settings.consecutive_hyphen_limit,
+        }),
         ..RichPageFrame::default()
     };
     let mut warnings = Vec::new();

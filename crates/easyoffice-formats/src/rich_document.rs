@@ -211,8 +211,8 @@ pub use crate::rich_page_setup::{
     MIN_PAGE_BODY_TWIPS,
 };
 pub use crate::rich_word_features::{
-    safe_bookmark_name, safe_field_code, RichLineNumberRestart, RichLineNumbers, RichProperties,
-    RichSectionBreak,
+    safe_bookmark_name, safe_field_code, RichHyphenation, RichLineNumberRestart, RichLineNumbers,
+    RichProperties, RichSectionBreak,
 };
 
 /// Most paragraphs of one header or footer; a file with more keeps the first ones.
@@ -243,6 +243,8 @@ pub struct RichPageFrame {
     pub line_numbers: Option<RichLineNumbers>,
     /// The text watermark behind the text of every page (DOCX: a shape in the header, ODT: none).
     pub watermark: Option<String>,
+    /// Document-wide automatic hyphenation settings (DOCX `word/settings.xml`, ODT `styles.xml`).
+    pub hyphenation: Option<RichHyphenation>,
 }
 
 impl RichPageFrame {

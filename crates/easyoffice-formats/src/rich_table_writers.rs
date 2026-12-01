@@ -478,7 +478,11 @@ pub(crate) fn push_odt_table(
             "<table:table-column table:number-columns-repeated=\"{cols}\"/>"
         );
     }
+    let header_rows = (table.header_rows as usize).min(table.rows.len());
     for (r, row) in table.rows.iter().enumerate() {
+        if r == 0 && header_rows > 0 {
+            body.push_str("<table:table-header-rows>");
+        }
         body.push_str("<table:table-row>");
         for (c, cell) in row.iter().enumerate() {
             match spans.as_ref().map_or(CellSpan::Plain, |m| m.at(r, c)) {
@@ -517,6 +521,9 @@ pub(crate) fn push_odt_table(
             }
         }
         body.push_str("</table:table-row>");
+        if header_rows > 0 && r + 1 == header_rows {
+            body.push_str("</table:table-header-rows>");
+        }
     }
     body.push_str("</table:table>");
 }

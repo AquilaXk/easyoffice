@@ -18,6 +18,12 @@ pub const MAX_WATERMARK_CHARS: usize = 64;
 pub const MAX_PROPERTY_BYTES: usize = 1024;
 /// Largest `w:lnNumType` number (start, step or distance from the text, in twips).
 pub const MAX_LINE_NUMBER_VALUE: u32 = 31_680;
+/// Largest hyphenation zone (`w:hyphenationZone`), in twips (10 inches = 254 mm).
+pub const MAX_HYPHEN_ZONE_TWIPS: u32 = 14_400;
+/// Default hyphenation zone (`w:hyphenationZone` default in ECMA-376 §17.15.1.53: 0.25 in = 360 twips).
+pub const DEFAULT_HYPHEN_ZONE_TWIPS: u32 = 360;
+/// Largest consecutive hyphen limit (`w:consecutiveHyphenLimit`).
+pub const MAX_HYPHEN_LIMIT: u16 = 32_767;
 
 /// The fields a document keeps; any other instruction (`INCLUDETEXT`, `DDE`, `MACROBUTTON`, `HYPERLINK`, ...) is read as its
 /// result text only. `PAGEREF` is the page of a bookmark (ECMA-376 17.16.5.45); `REF` with the `\p` switch is the position
@@ -154,6 +160,39 @@ impl RichLineNumbers {
             && self.start <= MAX_LINE_NUMBER_VALUE
             && self.distance_twips <= MAX_LINE_NUMBER_VALUE)
             .then_some(self)
+    }
+}
+
+/// Automatic hyphenation settings (ECMA-376 §17.15.1.10 `w:autoHyphenation`, `w:doNotHyphenateCaps`,
+/// `w:hyphenationZone`, `w:consecutiveHyphenLimit`; ODF 1.3 `fo:hyphenate` / `fo:hyphenation-ladder-count`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RichHyphenation {
+    /// Automatic hyphenation enabled (`w:autoHyphenation` / `fo:hyphenate="true"`).
+    pub auto: bool,
+    /// Hyphenate words in ALL CAPS (`!w:doNotHyphenateCaps`; default `true`).
+    pub caps: bool,
+    /// Hyphenation zone in twips (`1..=MAX_HYPHEN_ZONE_TWIPS`); `None` uses the default (360 twips).
+    pub zone_twips: Option<u32>,
+    /// Consecutive hyphenated lines limit (`0` or `None` = unlimited, `1..=MAX_HYPHEN_LIMIT`).
+    pub limit: Option<u16>,
+}
+
+impl RichHyphenation {
+    /// Automatic hyphenation on with default options (hyphenate caps, default zone, unlimited consecutive lines).
+    pub const AUTO_DEFAULT: Self = Self {
+        auto: true,
+        caps: true,
+        zone_twips: None,
+        limit: None,
+    };
+
+    /// Returns `Some(self)` when zone and limit stay within bounds, else `None`.
+    pub fn checked(self) -> Option<Self> {
+        let zone_ok = self
+            .zone_twips
+            .is_none_or(|z| (1..=MAX_HYPHEN_ZONE_TWIPS).contains(&z));
+        let limit_ok = self.limit.is_none_or(|l| l <= MAX_HYPHEN_LIMIT);
+        (zone_ok && limit_ok).then_some(self)
     }
 }
 

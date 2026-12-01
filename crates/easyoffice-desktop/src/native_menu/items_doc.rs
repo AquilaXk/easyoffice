@@ -108,6 +108,13 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     ),
     sc!("page:doc-sec-odd", "홀수 페이지", "section-break-odd-page"),
     sc!("page:doc-linenumbers", "줄 번호…", "layout-linenumbers"),
+    sc!("page:doc-hyphen-none", "없음", "layout-hyphen-none"),
+    sc!("page:doc-hyphen-auto", "자동", "layout-hyphen-auto"),
+    sc!(
+        "page:doc-hyphen-options",
+        "하이픈 넣기 옵션…",
+        "layout-hyphen-options"
+    ),
     sc!("page:doc-watermark", "워터마크…", "layout-watermark"),
     // 표
     sc!(

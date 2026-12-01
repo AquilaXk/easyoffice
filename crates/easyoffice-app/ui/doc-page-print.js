@@ -113,6 +113,7 @@
       }
       pages.push(page);
     }
+    host.__EASYOFFICE_DOC_PAGE_OVERLAYS__?.renderPrintOverlays(document, editor, plan, pages);
     return pages;
   }
 

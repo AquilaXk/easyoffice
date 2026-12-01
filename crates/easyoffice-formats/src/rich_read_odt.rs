@@ -17,7 +17,7 @@ use crate::letter_spacing;
 use crate::office_codecs::{checked_part, checked_zip_xml_entries_for};
 use crate::rich_char_adv::odt_plain_position;
 use crate::rich_document::{
-    normalize_hex_color, safe_link_target, toc_bookmark_number, RichToc, MAX_PARA_SPACING_TWIPS,
+    normalize_hex_color, safe_link_target, RichToc, MAX_PARA_SPACING_TWIPS,
 };
 use crate::rich_image::{safe_package_path, ImageBudget};
 use crate::rich_table::{
@@ -535,19 +535,26 @@ impl<'a> OdtWalker<'a> {
                 self.link = attr(attrs, "xlink:href")
                     .and_then(|href| safe_link_target(&href).map(str::to_string));
             }
-            "text:bookmark-start" | "text:bookmark" => {
-                let number = attr(attrs, "text:name").and_then(|n| toc_bookmark_number(&n));
-                if let Some(top) = self.paras.last_mut() {
-                    top.bookmark = top.bookmark.or(number);
-                }
-            }
+            "text:bookmark-start"
+            | "text:bookmark-end"
+            | "text:bookmark"
+            | "text:date"
+            | "text:time"
+            | "text:bookmark-ref"
+            | "text:sequence" => self.notes.on_word_start(name, attrs, &mut self.paras),
             "text:page-number" | "text:page-count" | "text:file-name" if self.frame_mode => {
                 self.in_field = true;
-                self.push_field_run(match name {
+                let field = match name {
                     "text:page-number" => RichField::PageNumber,
                     "text:page-count" => RichField::TotalPages,
                     _ => RichField::FileName,
-                })?;
+                };
+                self.notes.push_field_run(
+                    &mut self.paras,
+                    &self.span_fmts,
+                    field,
+                    &mut self.text_budget,
+                )?;
             }
             "text:tab" => self.push_inline("\t")?,
             "text:line-break" => self.push_inline("\n")?,
@@ -582,7 +589,13 @@ impl<'a> OdtWalker<'a> {
             "table:table-column" if self.tbl_depth == 1 => {
                 self.table_state.on_table_column(attrs, self.table_styles);
             }
-            "table:table-row" if self.tbl_depth == 1 => self.table.start_row(),
+            "table:table-header-rows" if self.tbl_depth == 1 => {
+                self.table_state.in_header_rows = true;
+            }
+            "table:table-row" if self.tbl_depth == 1 => {
+                self.table_state.on_row_start();
+                self.table.start_row();
+            }
             "table:table-cell" if self.tbl_depth == 1 => {
                 self.cell_paras.clear();
                 self.cell_shape = (
@@ -650,30 +663,6 @@ impl<'a> OdtWalker<'a> {
             .map(|s| s.fmt.clone())
             .unwrap_or_default();
         self.span_fmts.push(merge_span_fmt(cur, add));
-    }
-
-    fn push_field_run(&mut self, field: RichField) -> Result<(), EasyOfficeError> {
-        let fmt = self.span_fmts.last().cloned().unwrap_or_default();
-        if let Some(top) = self.paras.last_mut() {
-            self.text_budget.charge_run(0, "ODT 페이지 필드")?;
-            top.runs.push(RichRun {
-                bold: fmt.bold,
-                italic: fmt.italic,
-                underline: fmt.underline,
-                strike: fmt.strike,
-                size_half_pt: fmt.size_half_pt,
-                font: fmt.font,
-                font_east_asia: fmt.font_east_asia,
-                color: fmt.color,
-                highlight: fmt.highlight,
-                script: fmt.script,
-                letter_spacing_twips: fmt.letter_spacing_twips,
-                advanced: fmt.advanced,
-                field: Some(field),
-                ..RichRun::default()
-            });
-        }
-        Ok(())
     }
 
     fn push_inline(&mut self, text: &str) -> Result<(), EasyOfficeError> {
@@ -748,6 +737,12 @@ impl<'a> OdtWalker<'a> {
             }
             "text:a" => self.link = None,
             "text:page-number" | "text:page-count" | "text:file-name" => self.in_field = false,
+            "text:date" | "text:time" | "text:bookmark-ref" | "text:sequence" => {
+                self.notes.word.on_field_end(name);
+            }
+            "table:table-header-rows" if self.tbl_depth == 1 => {
+                self.table_state.in_header_rows = false;
+            }
             "text:span" if !self.paras.is_empty() => {
                 if self.span_fmts.len() > 1 {
                     self.span_fmts.pop();
@@ -776,6 +771,7 @@ impl<'a> OdtWalker<'a> {
                     {
                         table.col_widths_twips = widths;
                     }
+                    table.header_rows = self.table_state.header_rows.min(table.rows.len() as u32);
                     self.dropped_merges += dropped;
                     self.blocks.push(RichBlock::Table(table));
                 }
@@ -838,6 +834,7 @@ impl<'a> OdtWalker<'a> {
         let Some(mut p) = self.paras.pop() else {
             return Ok(());
         };
+        self.notes.word.finish_paragraph(&mut p.runs);
         let toc_page = match p.toc {
             Some(RichToc::Entry(_)) => take_toc_page(&mut p.runs),
             _ => None,
@@ -845,6 +842,9 @@ impl<'a> OdtWalker<'a> {
         let text: String = p.runs.iter().map(|r| r.text.as_str()).collect();
         let has_special_run = p.runs.iter().any(|r| {
             r.field.is_some()
+                || r.field_code.is_some()
+                || r.bookmark_start.is_some()
+                || r.bookmark_end.is_some()
                 || r.note_ref.is_some()
                 || r.comment_id.is_some()
                 || r.revision.is_some()

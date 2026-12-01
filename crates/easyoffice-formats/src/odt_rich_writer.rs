@@ -231,7 +231,14 @@ pub(crate) fn odt_rich_entries(
         binding: page.binding,
         columns: None,
     });
-    let styles_xml = odt_styles_xml(&font_decls, &run_styles, &layout, &master, &defaults);
+    let styles_xml = odt_styles_xml(
+        &font_decls,
+        &run_styles,
+        &layout,
+        &master,
+        &defaults,
+        page.hyphenation,
+    );
     XmlSanitizer::validate_safe_xml(&styles_xml)?;
     let mut entries = vec![
         (

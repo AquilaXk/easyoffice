@@ -75,26 +75,39 @@ fn word_blocks(doc: &RichDocument) -> usize {
     in_text + doc.styles.len()
 }
 
-/// How many of the Word-style items of PD-395 a document holds.
-fn word_features(doc: &RichDocument) -> usize {
+/// How many of the Word-style items of PD-395 / PD-421 a format leaves out.
+///
+/// ODT and HWPX/HWTX write fields, bookmarks, and table header rows (PD-421), and ODT also writes
+/// automatic hyphenation, so only the remaining Word-only layout items count as lost there.
+fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
+    let keeps_fields_and_headers = matches!(
+        format,
+        DocumentFormat::Odt | DocumentFormat::Hwpx | DocumentFormat::Hwtx
+    );
+    let keeps_hyphenation = matches!(format, DocumentFormat::Odt);
     let in_text: usize = doc
         .blocks
         .iter()
         .map(|block| match block {
             RichBlock::Paragraph(p) => {
                 usize::from(p.section_break.is_some())
-                    + p.runs
-                        .iter()
-                        .filter(|r| r.field_code.is_some() || r.bookmark_start.is_some())
-                        .count()
+                    + if keeps_fields_and_headers {
+                        0
+                    } else {
+                        p.runs
+                            .iter()
+                            .filter(|r| r.field_code.is_some() || r.bookmark_start.is_some())
+                            .count()
+                    }
             }
-            RichBlock::Table(t) => usize::from(t.header_rows > 0),
+            RichBlock::Table(t) => usize::from(!keeps_fields_and_headers && t.header_rows > 0),
             RichBlock::Image(image) => usize::from(!image.layout().is_default()),
         })
         .sum();
     in_text
         + usize::from(doc.page_frame.line_numbers.is_some())
         + usize::from(doc.page_frame.watermark.is_some())
+        + usize::from(!keeps_hyphenation && doc.page_frame.hyphenation.is_some_and(|h| h.auto))
 }
 
 /// Counts what saving `doc` as `format` does not write; only the formats that cannot hold it lose anything.
@@ -109,14 +122,14 @@ pub fn doc_save_loss(doc: &RichDocument, format: DocumentFormat) -> DocSaveLoss 
             | DocumentFormat::Txt
             | DocumentFormat::Pdf
     );
-    // DOCX and the formats that are not documents keep or never had them; every other document format writes none of them.
+    // DOCX and the formats that are not documents keep or never had them; ODT/HWPX keep fields, bookmarks, and header rows.
     let (word_features, word_blocks) = if matches!(
         format,
         DocumentFormat::Docx | DocumentFormat::Xlsx | DocumentFormat::Pptx
     ) {
         (0, 0)
     } else {
-        (word_features(doc), word_blocks(doc))
+        (word_features(doc, format), word_blocks(doc))
     };
     if !marks_lost {
         return DocSaveLoss {

@@ -32,6 +32,8 @@
   const MAX_PROPERTY_CHARS = 1024;
   const MAX_WATERMARK_CHARS = 64;
   const MAX_LINE_NUMBER_VALUE = 31680;
+  const MAX_HYPHEN_ZONE_TWIPS = 14400;
+  const MAX_HYPHEN_LIMIT = 32767;
   const LINE_RESTARTS = ["newPage", "newSection", "continuous"];
   const noControls = (text, newline) => Array.from(String(text ?? "")).filter((c) => (c >= " " && c !== "\u007f") || (newline && c === "\n")).join("");
 
@@ -59,6 +61,17 @@
     }
     const watermark = noControls(raw.watermark, false).trim().slice(0, MAX_WATERMARK_CHARS);
     if (watermark) meta.watermark = watermark;
+    const hy = raw.hyphenation;
+    if (hy && hy.auto === true) {
+      const cleanHy = { auto: true, caps: hy.caps !== false };
+      if (Number.isInteger(hy.zoneTwips) && hy.zoneTwips >= 1 && hy.zoneTwips <= MAX_HYPHEN_ZONE_TWIPS) {
+        cleanHy.zoneTwips = hy.zoneTwips;
+      }
+      if (Number.isInteger(hy.limit) && hy.limit >= 1 && hy.limit <= MAX_HYPHEN_LIMIT) {
+        cleanHy.limit = hy.limit;
+      }
+      meta.hyphenation = cleanHy;
+    }
     // PD-401: the styles of the user and the look of the document's columns (`doc-word-blocks.js` checks them).
     const blocks = host.__EASYOFFICE_DOC_WORD_BLOCKS__;
     const styles = blocks?.cleanStyles(raw.styles) ?? [];
@@ -75,6 +88,7 @@
     if (meta.props) out.properties = meta.props;
     if (meta.lineNumbers) out.lineNumbers = meta.lineNumbers;
     if (meta.watermark) out.watermark = meta.watermark;
+    if (meta.hyphenation) out.hyphenation = meta.hyphenation;
     if (meta.styles) out.styles = meta.styles;
     if (meta.columns) {
       out.docColumnGap = meta.columns.gap;
@@ -98,7 +112,7 @@
     const own = title && title !== stem && title !== "문서" ? { title } : {};
     const first = (res?.blocks ?? []).find((b) => b.type === "paragraph" && b.columns?.count >= 2);
     const columns = first && { gap: first.columns.gapTwips, sep: first.columnLook?.separator === true, narrow: first.columnLook?.narrow ?? "none" };
-    return packWordMeta({ props: { ...res?.properties, ...own }, lineNumbers: res?.lineNumbers, watermark: res?.watermark, styles: res?.styles, columns });
+    return packWordMeta({ props: { ...res?.properties, ...own }, lineNumbers: res?.lineNumbers, watermark: res?.watermark, hyphenation: res?.hyphenation, styles: res?.styles, columns });
   }
 
   function collectDocAnnotations(root) {

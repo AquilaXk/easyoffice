@@ -775,19 +775,25 @@ fn a_save_to_a_format_without_them_counts_the_word_style_items_it_leaves_out() {
         ..Default::default()
     };
     doc.blocks.extend(image_doc(turned).blocks);
-    // a field, a section break, a table with header rows, a watermark, line numbers and a turned picture
-    for format in [
-        DocumentFormat::Odt,
-        DocumentFormat::Rtf,
-        DocumentFormat::Hwpx,
-    ] {
+    // a field, a section break, a table with header rows, a watermark, line numbers and a turned picture.
+    // RTF leaves out all 6; ODT and HWPX keep fields, bookmarks, and table header rows (PD-421) so they lose 4.
+    let rtf_loss = easyoffice_formats::doc_save_loss(&doc, DocumentFormat::Rtf);
+    assert_eq!(rtf_loss.word_features, 6);
+    assert!(
+        rtf_loss
+            .warnings("RTF")
+            .iter()
+            .any(|w| w
+                .contains("필드·책갈피·구역 나누기·줄 번호·워터마크·표 머리글 행·그림 배치 6곳"))
+    );
+    for format in [DocumentFormat::Odt, DocumentFormat::Hwpx] {
         let loss = easyoffice_formats::doc_save_loss(&doc, format);
-        assert_eq!(loss.word_features, 6, "{format:?}");
+        assert_eq!(loss.word_features, 4, "{format:?}");
         assert!(loss
             .warnings("ODT")
             .iter()
             .any(|w| w
-                .contains("필드·책갈피·구역 나누기·줄 번호·워터마크·표 머리글 행·그림 배치 6곳")));
+                .contains("필드·책갈피·구역 나누기·줄 번호·워터마크·표 머리글 행·그림 배치 4곳")));
     }
     assert_eq!(
         easyoffice_formats::doc_save_loss(&doc, DocumentFormat::Docx).word_features,

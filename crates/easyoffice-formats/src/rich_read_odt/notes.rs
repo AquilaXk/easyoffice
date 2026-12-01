@@ -5,14 +5,16 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Para, SPACES_64};
 use crate::decode_budget::DecodeBudget;
+use crate::rich_document::toc_bookmark_number;
 use crate::rich_notes::{
     RichComment, RichNote, RichNoteKind, RichRevision, RichRevisionKind, MAX_ACTIVE_COMMENT_RANGES,
     MAX_AUTHOR_BYTES, MAX_COMMENTS_PER_DOCUMENT, MAX_DATE_BYTES, MAX_NOTES_PER_DOCUMENT,
     MAX_NOTE_TEXT_BYTES, MAX_REVISIONS_PER_DOCUMENT,
 };
-use crate::rich_xml::{push_annotated_run, CharFmt};
+use crate::rich_word_codec::OdtWordState;
+use crate::rich_xml::{push_annotated_run, push_marked_run, CharFmt, RunMarks};
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
-use crate::{EasyOfficeError, RichRun, RichScript};
+use crate::{EasyOfficeError, RichField, RichRun, RichScript};
 
 #[derive(Clone)]
 struct OdtChangedRegion {
@@ -38,6 +40,7 @@ pub(super) struct OdtNotesState {
     next_endnote_id: u32,
     next_comment_id: u32,
     next_rev_id: u32,
+    pub(super) word: OdtWordState,
 }
 
 fn append_note_text(
@@ -648,6 +651,71 @@ impl OdtNotesState {
         }
     }
 
+    pub(super) fn on_word_start(&mut self, name: &str, attrs: &Attrs<'_>, paras: &mut [Para]) {
+        match name {
+            "text:bookmark-start" => {
+                if let Some(bm) = attr(attrs, "text:name") {
+                    if let Some(n) = toc_bookmark_number(&bm) {
+                        if let Some(top) = paras.last_mut() {
+                            top.bookmark = top.bookmark.or(Some(n));
+                        }
+                    } else {
+                        self.word.on_bookmark_start(&bm);
+                    }
+                }
+            }
+            "text:bookmark" => {
+                if let Some(bm) = attr(attrs, "text:name") {
+                    if let Some(n) = toc_bookmark_number(&bm) {
+                        if let Some(top) = paras.last_mut() {
+                            top.bookmark = top.bookmark.or(Some(n));
+                        }
+                    } else if let Some(top) = paras.last_mut() {
+                        self.word.on_point_bookmark(&bm, &mut top.runs);
+                    }
+                }
+            }
+            "text:bookmark-end" => {
+                if let (Some(bm), Some(top)) = (attr(attrs, "text:name"), paras.last_mut()) {
+                    self.word.on_bookmark_end(&bm, &mut top.runs);
+                }
+            }
+            _ => {
+                self.word.on_field_start(name, attrs);
+            }
+        }
+    }
+
+    pub(super) fn push_field_run(
+        &mut self,
+        paras: &mut [Para],
+        span_fmts: &[CharFmt],
+        field: RichField,
+        budget: &mut DecodeBudget,
+    ) -> Result<(), EasyOfficeError> {
+        let fmt = span_fmts.last().cloned().unwrap_or_default();
+        if let Some(top) = paras.last_mut() {
+            budget.charge_run(0, "ODT 페이지 필드")?;
+            top.runs.push(RichRun {
+                bold: fmt.bold,
+                italic: fmt.italic,
+                underline: fmt.underline,
+                strike: fmt.strike,
+                size_half_pt: fmt.size_half_pt,
+                font: fmt.font,
+                font_east_asia: fmt.font_east_asia,
+                color: fmt.color,
+                highlight: fmt.highlight,
+                script: fmt.script,
+                letter_spacing_twips: fmt.letter_spacing_twips,
+                advanced: fmt.advanced,
+                field: Some(field),
+                ..RichRun::default()
+            });
+        }
+        Ok(())
+    }
+
     pub(super) fn push_text(
         &mut self,
         paras: &mut [Para],
@@ -657,15 +725,21 @@ impl OdtNotesState {
     ) {
         let cid = self.current_comment_id();
         self.mark_current_comment_used();
+        let bookmark_start = self.word.take_pending_start();
         let rev = self.current_revision();
+        let marks = RunMarks {
+            field_code: self.word.active_field_code.as_deref(),
+            bookmark_start,
+        };
         if let Some(p) = paras.last_mut() {
-            push_annotated_run(
+            push_marked_run(
                 &mut p.runs,
                 text,
                 &span_fmts.last().cloned().unwrap_or_default(),
                 link,
                 cid,
                 rev,
+                marks,
             );
         }
     }

@@ -413,6 +413,10 @@
   #eo-print-root .eo-print-body { position: absolute; overflow: hidden; }
   #eo-print-root .eo-print-unit { position: absolute; left: 0; right: 0; }
   #eo-print-root .eo-print-pageno { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; font-size: 10pt; line-height: 1; }
+  #eo-print-root .eo-page-watermark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 5em; font-weight: 600; color: #999999; opacity: 0.35; transform: rotate(-45deg); pointer-events: none; overflow: hidden; white-space: nowrap; z-index: 0; }
+  #eo-print-root .eo-page-linenums { position: absolute; top: 0; bottom: 0; left: 0; right: calc(100% - var(--pg-pad-l, 96px) + var(--eo-ln-gap, 18px)); pointer-events: none; z-index: 1; }
+  #eo-print-root .eo-line-num { position: absolute; right: 0; font-size: 9pt; line-height: 1; color: #666666; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  #eo-print-root .eo-print-body { z-index: 1; }
   #eo-print-root [data-eo-pg~="b"]::before { content: ""; float: left; width: 100%; height: var(--pg-fh, 0px); shape-outside: var(--pg-shape, none); }
   #eo-print-root [data-eo-break="page"] { break-before: page; }
   #eo-print-root .eo-print-flow :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }

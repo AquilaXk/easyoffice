@@ -416,10 +416,12 @@ pub(super) fn finalize_odt_document(
     let dropped_merges = walker.dropped_merges;
     let odt_notes = walker.notes;
 
-    let (page_frame, odt_cols) = match styles_xml {
+    let (mut page_frame, odt_cols) = match styles_xml {
         Some(s_xml) => read_page_frame(s_xml, styles, list_styles, &mut warnings)?,
         None => (RichPageFrame::default(), None),
     };
+    let (defaults, hyphenation) = super::defaults::read_odt_defaults_and_hyphenation(styles_xml)?;
+    page_frame.hyphenation = hyphenation;
     if let Some(cols) = odt_cols {
         for block in &mut blocks {
             if let RichBlock::Paragraph(p) = block {
@@ -452,7 +454,7 @@ pub(super) fn finalize_odt_document(
             notes: odt_notes.notes,
             comments: odt_notes.comments,
             track_changes: odt_notes.track_changes,
-            defaults: Some(super::defaults::read_odt_defaults(styles_xml)?),
+            defaults: Some(defaults),
             properties: Default::default(),
             styles: Vec::new(),
         },

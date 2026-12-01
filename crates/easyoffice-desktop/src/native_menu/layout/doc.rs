@@ -14,9 +14,10 @@ pub const DOC_TEXT_CASE: &str = "@doc-text-case";
 pub const DOC_IMAGE_FMT: &str = "@doc-image-fmt";
 pub const DOC_COLUMNS: &str = "@doc-columns";
 pub const DOC_SECTION_BREAK: &str = "@doc-section-break";
+pub const DOC_HYPHENATION: &str = "@doc-hyphenation";
 
 /// Submenus belonging to the word-processor (`DOC`) native menu bar.
-pub const DOC_SUBMENUS: [TokenSubmenu; 6] = [
+pub const DOC_SUBMENUS: [TokenSubmenu; 7] = [
     TokenSubmenu {
         token: DOC_PASTE_OPTS,
         title: "붙여넣기 옵션",
@@ -80,6 +81,16 @@ pub const DOC_SUBMENUS: [TokenSubmenu; 6] = [
             "page:doc-sec-cont",
             "page:doc-sec-even",
             "page:doc-sec-odd",
+        ],
+    },
+    TokenSubmenu {
+        token: DOC_HYPHENATION,
+        title: "하이픈 넣기",
+        lines: &[
+            "page:doc-hyphen-none",
+            "page:doc-hyphen-auto",
+            SEPARATOR,
+            "page:doc-hyphen-options",
         ],
     },
 ];
@@ -222,6 +233,7 @@ const PAGE_DOC: MenuSpec = menu(
         "page:break",
         DOC_SECTION_BREAK,
         "page:doc-linenumbers",
+        DOC_HYPHENATION,
         "page:doc-watermark",
     ],
 );

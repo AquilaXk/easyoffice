@@ -188,7 +188,44 @@
 #doc-editor .eo-math { display: inline-block; vertical-align: middle; }
 .doc-pb-preview { min-width: 8em; padding: 6px 10px; text-align: center; background: var(--doc-paper); color: var(--caret-color); }
 #doc-editor[data-show-ctrl-marks="true"] [data-eo-col-break]::before { content: "단 나누기"; display: block; color: var(--accent-light); font-size: 0.75em; }
+#doc-editor[data-eo-hyphenation="auto"], .eo-print-doc-page[data-eo-hyphenation="auto"] .eo-print-body, #eo-print-root[data-eo-hyphenation="auto"] { hyphens: auto; -webkit-hyphens: auto; }
 #doc-editor[data-eo-watermark-text]::before { content: attr(data-eo-watermark-text); position: absolute; top: 40%; left: 0; right: 0; text-align: center; font-size: 5em; color: var(--ui-border); opacity: 0.5; transform: rotate(-45deg); pointer-events: none; }
+#doc-editor.eo-paged[data-eo-watermark-text]::before { display: none; }
+.eo-page-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 5em;
+  font-weight: 600;
+  color: var(--ui-border);
+  opacity: 0.45;
+  transform: rotate(-45deg);
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.eo-page-linenums {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: calc(100% - var(--pg-pad-l, 96px) + var(--eo-ln-gap, 18px));
+  pointer-events: none;
+  user-select: none;
+}
+.eo-line-num {
+  position: absolute;
+  right: 0;
+  font-size: 9pt;
+  line-height: 1;
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
 #doc-editor[data-show-ctrl-marks="true"] h1::after,
 #doc-editor[data-show-ctrl-marks="true"] h2::after { content: " ¶"; color: var(--accent-light); font-size: 0.75em; }
 #doc-editor:not(.manuscript-grid),

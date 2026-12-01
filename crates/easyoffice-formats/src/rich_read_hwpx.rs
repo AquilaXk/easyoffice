@@ -22,7 +22,10 @@ use crate::rich_document::RichColumns;
 use crate::rich_image::ImageBudget;
 use crate::rich_table::{join_cell_paragraphs, table_from_placed_with_layout, PlacedCell};
 use crate::rich_table_style::{CellFill, TableCellBorders};
-use crate::rich_xml::{check_paragraph_depth, heading_level_from_name, push_linked_run, CharFmt};
+use crate::rich_xml::{
+    check_paragraph_depth, heading_level_from_name, push_linked_run, push_marked_run, CharFmt,
+    RunMarks,
+};
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
 use crate::{
     DocumentFormat, EasyOfficeError, HwpxCodec, RichAlignment, RichBinding, RichBlock,
@@ -142,8 +145,13 @@ fn finish_paragraph(header: &Header, p: ParaState) -> RichParagraph {
             letter_spacing_twips: r.letter_spacing_twips,
             advanced: r.advanced,
         };
-        if r.field.is_some() {
+        if r.field.is_some()
+            || r.field_code.is_some()
+            || r.bookmark_start.is_some()
+            || r.bookmark_end.is_some()
+        {
             runs.push(RichRun {
+                text: r.text,
                 bold: fmt.bold,
                 italic: fmt.italic,
                 underline: fmt.underline,
@@ -153,10 +161,14 @@ fn finish_paragraph(header: &Header, p: ParaState) -> RichParagraph {
                 font_east_asia: fmt.font_east_asia,
                 color: fmt.color,
                 highlight: fmt.highlight,
+                link: r.link,
                 script: fmt.script,
                 letter_spacing_twips: fmt.letter_spacing_twips,
                 advanced: fmt.advanced,
                 field: r.field,
+                field_code: r.field_code,
+                bookmark_start: r.bookmark_start,
+                bookmark_end: r.bookmark_end,
                 ..RichRun::default()
             });
         } else {
@@ -196,6 +208,11 @@ struct SectionWalker {
     tbl_depth: usize,
     in_cell: bool,
     tbl_no_adjust: bool,
+    tbl_repeat_header: bool,
+    tbl_header_rows: u32,
+    tbl_header_open: bool,
+    tr_any_header: bool,
+    tr_all_header: bool,
     placed: Vec<PlacedCell>,
     table_images: Vec<RichImage>,
     table_captions: Vec<RichBlock>,
@@ -215,6 +232,13 @@ struct SectionWalker {
     text_budget: DecodeBudget,
     /// Address of the open hyperlink field (`hp:fieldBegin type="HYPERLINK"` to `hp:fieldEnd`).
     link: Option<String>,
+    link_id: Option<String>,
+    /// Open coded field (`DATE`, `DOC_DATE`, `CROSSREF`, `FORMULA`) with its `fieldBegin/@id`.
+    active_field_code: Option<(String, String)>,
+    /// Open bookmark ranges `(fieldBegin/@id, name)` and pending bookmark start for the next run.
+    active_bookmarks: Vec<(String, String)>,
+    pending_bookmark_start: Option<String>,
+    bookmark_count: usize,
     current_columns: Option<RichColumns>,
     /// The header and footer of the page (`BOTH`/`ODD`/`EVEN` controls) and what was left out.
     frame: RichPageFrame,
@@ -286,12 +310,22 @@ impl SectionWalker {
                     self.table_captions.clear();
                     self.in_cell = false;
                     self.tbl_no_adjust = attr(attrs, "noAdjust").as_deref() == Some("1");
+                    self.tbl_repeat_header = attr(attrs, "repeatHeader").as_deref() == Some("1");
+                    self.tbl_header_rows = 0;
+                    self.tbl_header_open = true;
                     self.tr_index = 0;
                 }
             }
-            "hp:tr" if self.tbl_depth == 1 => self.next_col = 0,
+            "hp:tr" if self.tbl_depth == 1 => {
+                self.next_col = 0;
+                self.tr_any_header = false;
+                self.tr_all_header = true;
+            }
             "hp:tc" if self.tbl_depth == 1 => {
                 self.in_cell = true;
+                let hdr = attr(attrs, "header").as_deref() == Some("1");
+                self.tr_any_header |= hdr;
+                self.tr_all_header &= hdr;
                 self.cell_paras.clear();
                 self.cell_addr = None;
                 self.cell_span = (1, 1);
@@ -342,7 +376,18 @@ impl SectionWalker {
                 self.runs.pop();
             }
             "hp:p" => {
+                if let Some(bm) = self.pending_bookmark_start.take() {
+                    if let Some(top) = self.paras.last_mut() {
+                        top.runs.push(RichRun {
+                            bookmark_start: Some(bm),
+                            ..RichRun::default()
+                        });
+                    }
+                }
                 self.link = None;
+                self.link_id = None;
+                self.active_field_code = None;
+                self.active_bookmarks.clear();
                 self.finish_paragraph(header, blocks)?;
             }
             "hp:tc" if self.tbl_depth == 1 => {
@@ -370,17 +415,29 @@ impl SectionWalker {
                 });
                 self.cell_paras.clear();
             }
-            "hp:tr" if self.tbl_depth == 1 => self.tr_index = self.tr_index.saturating_add(1),
+            "hp:tr" if self.tbl_depth == 1 => {
+                if self.tbl_repeat_header
+                    && self.tbl_header_open
+                    && self.tr_any_header
+                    && self.tr_all_header
+                {
+                    self.tbl_header_rows = self.tbl_header_rows.saturating_add(1);
+                } else {
+                    self.tbl_header_open = false;
+                }
+                self.tr_index = self.tr_index.saturating_add(1);
+            }
             "hp:tbl" => {
                 self.tbl_depth = self.tbl_depth.saturating_sub(1);
                 if self.tbl_depth == 0 {
                     if !self.placed.is_empty() {
                         self.text_budget.charge_block(0, "HWPX 표")?;
-                        let (table, dropped) = table_from_placed_with_layout(
+                        let (mut table, dropped) = table_from_placed_with_layout(
                             std::mem::take(&mut self.placed),
                             self.tbl_no_adjust,
                             &mut self.text_budget,
                         )?;
+                        table.header_rows = self.tbl_header_rows.min(table.rows.len() as u32);
                         self.dropped_merges += dropped;
                         blocks.push(RichBlock::Table(table));
                     }
@@ -403,8 +460,20 @@ impl SectionWalker {
         if !text.is_empty() {
             let link_len = self.link.as_deref().map_or(0, str::len);
             self.text_budget.charge_run(link_len, "HWPX 런")?;
+            let marks = RunMarks {
+                field_code: self.active_field_code.as_ref().map(|(_, c)| c.as_str()),
+                bookmark_start: self.pending_bookmark_start.take(),
+            };
+            push_marked_run(
+                &mut top.runs,
+                &text,
+                &fmt,
+                self.link.as_deref(),
+                None,
+                None,
+                marks,
+            );
         }
-        push_linked_run(&mut top.runs, &text, &fmt, self.link.as_deref());
         Ok(())
     }
 
@@ -457,10 +526,13 @@ fn push_paragraph_blocks(
 ) -> Result<(), EasyOfficeError> {
     let images = std::mem::take(&mut p.images);
     let after_blocks = std::mem::take(&mut p.after_blocks);
-    if p.runs
-        .iter()
-        .any(|r| r.field.is_some() || !r.text.trim().is_empty())
-    {
+    if p.runs.iter().any(|r| {
+        r.field.is_some()
+            || r.field_code.is_some()
+            || r.bookmark_start.is_some()
+            || r.bookmark_end.is_some()
+            || !r.text.trim().is_empty()
+    }) {
         text_budget.charge_block(0, "HWPX 문단")?;
         blocks.push(RichBlock::Paragraph(finish_paragraph(header, p)));
     }

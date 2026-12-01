@@ -21,7 +21,13 @@ fn groups_by<'a>(
 ) -> Vec<(Option<&'a str>, Vec<&'a RichRun>)> {
     let mut groups: Vec<(Option<&str>, Vec<&RichRun>)> = Vec::new();
     for run in runs.iter().filter(|r| {
-        !r.text.is_empty() || r.field.is_some() || r.note_ref.is_some() || r.comment_id.is_some()
+        !r.text.is_empty()
+            || r.field.is_some()
+            || r.field_code.is_some()
+            || r.bookmark_start.is_some()
+            || r.bookmark_end.is_some()
+            || r.note_ref.is_some()
+            || r.comment_id.is_some()
     }) {
         let link = run.link.as_deref().and_then(&accept);
         match groups.last_mut() {

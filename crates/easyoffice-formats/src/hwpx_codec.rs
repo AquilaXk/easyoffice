@@ -276,6 +276,7 @@ impl ShapeTables {
             sec.run(char_pr, "");
             wrote_run = true;
         }
+        let mut open_bookmarks: Vec<(String, u32)> = Vec::new();
         for (link, group) in groups {
             let visible: Vec<&crate::RichRun> =
                 group.into_iter().filter(|r| !is_deleted_run(r)).collect();
@@ -288,6 +289,22 @@ impl ShapeTables {
                 self.next_field_id
             });
             for run in visible {
+                if let Some(bm) = run.bookmark_start.as_deref() {
+                    let next = self.next_field_id + 1;
+                    if let Some(xml) = crate::rich_word_codec::hwpx_bookmark_begin(next, bm) {
+                        self.next_field_id = next;
+                        sec.xml.push_str(&xml);
+                        open_bookmarks.push((bm.to_string(), next));
+                    }
+                }
+                let coded_id = run.field_code.as_deref().and_then(|code| {
+                    let next = self.next_field_id + 1;
+                    crate::rich_word_codec::hwpx_coded_field_begin(next, code).map(|xml| {
+                        self.next_field_id = next;
+                        sec.xml.push_str(&xml);
+                        next
+                    })
+                });
                 let font = run.font.as_ref().map_or(0, |f| self.font_index(f));
                 let font_east = run
                     .font_east_asia
@@ -322,14 +339,29 @@ impl ShapeTables {
                     sec.note_run(char_pr, key.0, &note_text);
                 } else if let Some(field) = run.field {
                     sec.field_run(char_pr, field, &self.file_text);
-                } else {
+                } else if !run.text.is_empty() || coded_id.is_some() {
                     sec.run(char_pr, &run.text);
+                }
+                if let Some(id) = coded_id {
+                    sec.xml
+                        .push_str(&crate::rich_word_codec::hwpx_field_end(id));
+                }
+                if let Some(bm) = run.bookmark_end.as_deref() {
+                    if let Some(pos) = open_bookmarks.iter().rposition(|(n, _)| n == bm) {
+                        let (_, id) = open_bookmarks.remove(pos);
+                        sec.xml
+                            .push_str(&crate::rich_word_codec::hwpx_field_end(id));
+                    }
                 }
                 wrote_run = true;
             }
             if let Some(id) = field_id {
                 sec.xml.push_str(&hwpx_link_end(id));
             }
+        }
+        while let Some((_, id)) = open_bookmarks.pop() {
+            sec.xml
+                .push_str(&crate::rich_word_codec::hwpx_field_end(id));
         }
         if !wrote_run {
             sec.xml
@@ -572,7 +604,15 @@ impl SectionWriter {
             |hu| hu.iter().copied().fold(0u32, u32::saturating_add),
         );
         let no_adjust = if col_widths_hu.is_some() { "1" } else { "0" };
-        let repeat_header = if row_cnt > 1 { "1" } else { "0" };
+        let explicit_headers = (table.header_rows as usize).min(row_cnt);
+        let header_count = if explicit_headers > 0 {
+            explicit_headers
+        } else if row_cnt > 1 {
+            1
+        } else {
+            0
+        };
+        let repeat_header = if header_count > 0 { "1" } else { "0" };
         let tbl_id = self.next_table_id;
         self.next_table_id += 1;
         let mut link_cursor = 0usize;
@@ -614,7 +654,7 @@ impl SectionWriter {
                     None => 2,
                 };
                 let cell_imgs = slice_cell_images(&images, &mut img_cursor, r_idx, c_idx);
-                let is_header = if row_cnt > 1 && r_idx == 0 { "1" } else { "0" };
+                let is_header = if r_idx < header_count { "1" } else { "0" };
                 self.xml.push_str(&format!(
                     "<hp:tc name=\"\" header=\"{is_header}\" hasMargin=\"0\" protect=\"0\" editable=\"0\" dirty=\"0\" borderFillIDRef=\"{bf_id}\">"
                 ));

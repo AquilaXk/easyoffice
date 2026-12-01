@@ -31,6 +31,7 @@
       showWatermark(root, settings.watermark);
       return { changed: true };
     });
+    host.__EASYOFFICE_DOC_PAGES__?.schedule?.();
     return true;
   }
 

@@ -11,6 +11,8 @@ use crate::rich_document::{
     frame_paragraph, safe_link_target, RichColumns, MAX_PAGE_FRAME_PARAGRAPHS,
 };
 use crate::rich_page_frame::margins_from_hwpx;
+use crate::rich_word_codec::hwpx_field_code_from_begin;
+use crate::rich_word_features::{safe_bookmark_name, MAX_BOOKMARKS};
 use crate::xml_stream::{attr, XmlEvent};
 use crate::{
     EasyOfficeError, RichBinding, RichBindingKind, RichBlock, RichField, RichPaper, RichRun,
@@ -340,34 +342,112 @@ impl SectionWalker {
         Ok(true)
     }
 
-    /// Reads inline controls (`HYPERLINK` field marks, `hp:colPr` column changes, `hp:pageHiding`).
+    /// Reads inline controls (`HYPERLINK`/`BOOKMARK`/coded fields, `hp:bookmark`, `hp:colPr`, `hp:pageHiding`).
     pub(super) fn on_ctrl(
         &mut self,
         events: &[XmlEvent<'_>],
         header: &Header,
     ) -> Result<(), EasyOfficeError> {
-        let (mut begin, mut in_command, mut command) = (false, false, String::new());
+        let mut begin: Option<(String, String, String)> = None;
+        let (mut in_command, mut command) = (false, String::new());
         for event in events {
             match event {
                 XmlEvent::Start {
+                    name: "hp:bookmark",
+                    attrs,
+                } => {
+                    self.flush_run(header)?;
+                    if self.bookmark_count < MAX_BOOKMARKS {
+                        if let Some(bm) =
+                            attr(attrs, "name").as_deref().and_then(safe_bookmark_name)
+                        {
+                            self.bookmark_count += 1;
+                            if let Some(top) = self.paras.last_mut() {
+                                top.runs.push(RichRun {
+                                    bookmark_start: Some(bm.clone()),
+                                    bookmark_end: Some(bm),
+                                    ..RichRun::default()
+                                });
+                            }
+                        }
+                    }
+                }
+                XmlEvent::Start {
                     name: "hp:fieldBegin",
                     attrs,
-                } if attr(attrs, "type").as_deref() == Some("HYPERLINK") => {
-                    self.flush_run(header)?;
-                    begin = true;
+                } => {
+                    let ft = attr(attrs, "type").unwrap_or_default().into_owned();
+                    if matches!(
+                        ft.as_str(),
+                        "HYPERLINK" | "BOOKMARK" | "DATE" | "DOC_DATE" | "CROSSREF" | "FORMULA"
+                    ) {
+                        self.flush_run(header)?;
+                        let id = attr(attrs, "id").unwrap_or_default().into_owned();
+                        let name = attr(attrs, "name").unwrap_or_default().into_owned();
+                        begin = Some((ft, id, name));
+                    }
                 }
                 XmlEvent::Start {
                     name: "hp:fieldEnd",
-                    ..
+                    attrs,
                 } => {
                     self.flush_run(header)?;
-                    self.link = None;
+                    let end_ref = attr(attrs, "beginIDRef").unwrap_or_default();
+                    let mut matched = false;
+                    if !end_ref.is_empty() {
+                        if self
+                            .active_field_code
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == end_ref.as_ref())
+                        {
+                            self.active_field_code = None;
+                            matched = true;
+                        } else if let Some(pos) = self
+                            .active_bookmarks
+                            .iter()
+                            .rposition(|(id, _)| id == end_ref.as_ref())
+                        {
+                            let (_, bm) = self.active_bookmarks.remove(pos);
+                            if let Some(top) = self.paras.last_mut() {
+                                if self.pending_bookmark_start.as_deref() == Some(bm.as_str()) {
+                                    let start = self.pending_bookmark_start.take();
+                                    top.runs.push(RichRun {
+                                        bookmark_start: start,
+                                        bookmark_end: Some(bm),
+                                        ..RichRun::default()
+                                    });
+                                } else if let Some(last) =
+                                    top.runs.last_mut().filter(|r| r.bookmark_end.is_none())
+                                {
+                                    last.bookmark_end = Some(bm);
+                                } else {
+                                    top.runs.push(RichRun {
+                                        bookmark_end: Some(bm),
+                                        ..RichRun::default()
+                                    });
+                                }
+                            }
+                            matched = true;
+                        } else if self.link_id.as_deref() == Some(end_ref.as_ref()) {
+                            self.link = None;
+                            self.link_id = None;
+                            matched = true;
+                        }
+                    }
+                    if !matched {
+                        self.link = None;
+                        self.link_id = None;
+                        if end_ref.is_empty() {
+                            self.active_field_code = None;
+                        }
+                    }
                 }
                 XmlEvent::Start {
                     name: "hp:stringParam",
                     attrs,
                 } => {
-                    in_command = begin && attr(attrs, "name").as_deref() == Some("Command");
+                    in_command =
+                        begin.is_some() && attr(attrs, "name").as_deref() == Some("Command");
                 }
                 XmlEvent::Start {
                     name: "hp:colPr",
@@ -410,8 +490,27 @@ impl SectionWalker {
                 _ => {}
             }
         }
-        if begin {
-            self.link = link_from_command(&command);
+        if let Some((ft, id, name)) = begin {
+            match ft.as_str() {
+                "HYPERLINK" => {
+                    self.link = link_from_command(&command);
+                    self.link_id = (!id.is_empty()).then_some(id);
+                }
+                "BOOKMARK" => {
+                    if self.bookmark_count < MAX_BOOKMARKS {
+                        if let Some(bm) = safe_bookmark_name(&name) {
+                            self.bookmark_count += 1;
+                            self.pending_bookmark_start = Some(bm.clone());
+                            self.active_bookmarks.push((id, bm));
+                        }
+                    }
+                }
+                other => {
+                    if let Some(code) = hwpx_field_code_from_begin(other, &command) {
+                        self.active_field_code = Some((id, code));
+                    }
+                }
+            }
         }
         Ok(())
     }

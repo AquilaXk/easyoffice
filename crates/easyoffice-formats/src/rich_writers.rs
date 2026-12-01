@@ -474,11 +474,13 @@ pub(crate) fn docx_rich_entries(
     let note_parts = build_docx_note_parts(doc)?;
     frame.relationships.push_str(&note_parts.relationships);
     frame.content_types.push_str(&note_parts.content_types);
+    let pf = &doc.page_frame;
     let settings = docx_settings(
-        doc.page_frame.binding,
-        doc.page_frame.even_odd_different,
+        pf.binding,
+        pf.even_odd_different,
         doc.track_changes,
         defaults.tab_stop_twips,
+        pf.hyphenation,
     );
     frame.relationships.push_str(&settings.1);
     frame.content_types.push_str(&settings.2);

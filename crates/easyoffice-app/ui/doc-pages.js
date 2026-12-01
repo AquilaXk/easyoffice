@@ -24,7 +24,7 @@
   const SPLIT_DISPLAYS = new Set(["block", "list-item", "flow-root"]);
   const MAX_VERIFY_ROUNDS = 3;
   const VERIFY_TOLERANCE_PX = 0.5;
-  const WATCHED_ATTRS = ["style", "class", "data-eo-break", "data-eo-section-break", "hidden", "data-paper-size", "data-eo-page"];
+  const WATCHED_ATTRS = ["style", "class", "data-eo-break", "data-eo-section-break", "hidden", "data-paper-size", "data-eo-page", "data-eo-word-meta", "data-eo-watermark-text", "data-eo-hyphenation"];
   // A block that follows a section break which starts a page (the continuous one starts none) begins a page, as after a page break.
   const startsPage = (el) => el.dataset.eoBreak === "page" || ["nextPage", "evenPage", "oddPage"].includes(el.previousElementSibling?.dataset?.eoSectionBreak);
   const DEFAULT_LINE_FACTOR = 1.2;
@@ -368,7 +368,8 @@
     function finish() {
       const count = result ? result.pageCount : 1;
       syncSheets(count, false);
-      // The writes of this pass (styles, attributes, sheets) are not changes to measure.
+      host.__EASYOFFICE_DOC_PAGE_OVERLAYS__?.renderSheetOverlays(editor, layer, printPlan());
+      // The writes of this pass (styles, attributes, sheets, overlays) are not changes to measure.
       observer?.takeRecords();
       // What the listeners write (the header and footer's room, `--pg-hf-top`) is: the next pass sees it.
       for (const fn of sheetListeners) fn(layer, count);
@@ -475,7 +476,19 @@
     // the pages it spans (`doc-page-print.js` draws each page as a window on the same layout the screen shows).
     function printPlan() {
       if (!result || !geo) return null;
-      return { geo, pageCount: lastCount, units: units.map((el, i) => ({ el, top: result.top[i], page: result.page[i], endPage: result.endPage[i] })) };
+      return {
+        geo,
+        pageCount: lastCount,
+        units: units.map((el, i) => ({
+          el,
+          top: result.top[i],
+          height: result.height[i],
+          lh: recs.get(el)?.lh || 20,
+          lines: Boolean(recs.get(el)?.lines),
+          page: result.page[i],
+          endPage: result.endPage[i],
+        })),
+      };
     }
 
     function blockPages() {

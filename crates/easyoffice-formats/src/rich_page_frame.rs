@@ -170,12 +170,13 @@ pub(crate) fn page_text_width_twips(frame: &crate::RichPageFrame) -> usize {
         .max(1) as usize
 }
 
-/// `word/settings.xml` carrying binding/header/revision flags and the default tab stop, in `CT_Settings` schema order, together with its relationship and content-type override.
+/// `word/settings.xml` carrying binding/header/revision/hyphenation flags and the default tab stop, in `CT_Settings` schema order, together with its relationship and content-type override.
 pub(crate) fn docx_settings(
     binding: RichBinding,
     even_odd_different: bool,
     track_changes: bool,
     tab_stop_twips: u32,
+    hyphenation: Option<crate::RichHyphenation>,
 ) -> (String, String, String) {
     let mut flags = String::new();
     match binding.kind {
@@ -187,6 +188,21 @@ pub(crate) fn docx_settings(
         flags.push_str("<w:trackRevisions/>");
     }
     flags.push_str(&format!("<w:defaultTabStop w:val=\"{tab_stop_twips}\"/>"));
+    if let Some(h) = hyphenation
+        .and_then(crate::RichHyphenation::checked)
+        .filter(|h| h.auto)
+    {
+        flags.push_str("<w:autoHyphenation/>");
+        if let Some(limit) = h.limit {
+            flags.push_str(&format!("<w:consecutiveHyphenLimit w:val=\"{limit}\"/>"));
+        }
+        if let Some(zone) = h.zone_twips {
+            flags.push_str(&format!("<w:hyphenationZone w:val=\"{zone}\"/>"));
+        }
+        if !h.caps {
+            flags.push_str("<w:doNotHyphenateCaps/>");
+        }
+    }
     if even_odd_different {
         flags.push_str("<w:evenAndOddHeaders/>");
     }
@@ -630,6 +646,7 @@ pub(crate) fn odt_styles_xml(
     page_layout: &str,
     master_styles: &str,
     defaults: &RichDefaults,
+    hyphenation: Option<crate::RichHyphenation>,
 ) -> String {
     let size_pt = odt_pt(u32::from(defaults.size_half_points) * 10);
     let align = match defaults.alignment {
@@ -643,6 +660,19 @@ pub(crate) fn odt_styles_xml(
             format!("{key}=\"{}\" ", XmlSanitizer::escape(f))
         })
     };
+    let hyp = hyphenation
+        .and_then(crate::RichHyphenation::checked)
+        .filter(|h| h.auto);
+    let hyp_ladder = hyp
+        .and_then(|h| h.limit.filter(|&l| l > 0))
+        .map_or_else(String::new, |l| {
+            format!(" fo:hyphenation-ladder-count=\"{l}\"")
+        });
+    let hyp_attr = if hyp.is_some() {
+        "fo:hyphenate=\"true\" "
+    } else {
+        ""
+    };
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-styles ",
@@ -653,8 +683,8 @@ pub(crate) fn odt_styles_xml(
             "xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" ",
             "office:version=\"1.2\">{}<office:styles><style:default-style style:family=\"paragraph\">",
             "<style:paragraph-properties fo:text-align=\"{}\" fo:margin-top=\"{}\" ",
-            "fo:margin-bottom=\"{}\" fo:line-height=\"{}%\" style:tab-stop-distance=\"{}\"/>",
-            "<style:text-properties {}{}",
+            "fo:margin-bottom=\"{}\" fo:line-height=\"{}%\" style:tab-stop-distance=\"{}\"{}/>",
+            "<style:text-properties {}{}{}",
             "fo:font-size=\"{}\" style:font-size-asian=\"{}\" fo:language=\"en\" fo:country=\"US\" ",
             "style:language-asian=\"ko\" style:country-asian=\"KR\"/></style:default-style>",
             "</office:styles><office:automatic-styles>{}{}</office:automatic-styles>{}</office:document-styles>"
@@ -665,6 +695,8 @@ pub(crate) fn odt_styles_xml(
         odt_pt(defaults.space_after_twips),
         defaults.line_percent(),
         odt_pt(defaults.tab_stop_twips),
+        hyp_ladder,
+        hyp_attr,
         font_attr("style:font-name", defaults.font.as_deref()),
         font_attr("style:font-name-asian", defaults.east_asian_font.as_deref()),
         size_pt,
