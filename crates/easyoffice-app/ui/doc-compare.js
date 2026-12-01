@@ -149,7 +149,16 @@
     bound = true;
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(doc);
     const dlg = doc.getElementById("doc-compare-dialog");
-    const input = doc.getElementById("doc-compare-file-input");
+    let input = doc.getElementById("doc-compare-file-input");
+    if (!input && dlg) {
+      input = doc.createElement("input");
+      input.id = "doc-compare-file-input";
+      input.type = "file";
+      input.hidden = true;
+      input.setAttribute("accept", ".docx,.doc,.odt,.rtf,.hwpx,.hwp,.pages,.md,.markdown,.txt");
+      input.setAttribute("aria-label", "비교할 문서 선택");
+      dlg.appendChild(input);
+    }
 
     doc.getElementById("btn-doc-compare-pick")?.addEventListener("click", () => {
       if (!input) return;

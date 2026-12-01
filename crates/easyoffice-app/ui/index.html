@@ -965,7 +965,6 @@
         aria-label="열 문서 파일 선택"
       />
       <input id="doc-image-input" type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="그림" />
-      <input id="doc-compare-file-input" type="file" hidden accept=".docx,.doc,.odt,.rtf,.hwpx,.hwp,.pages,.md,.markdown,.txt" aria-label="비교할 문서 선택" />
       <input id="sheet-image-file-input" type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="그림" />
       <input id="slide-image-file-input" type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="그림" />
       <input id="slide-video-file-input" type="file" hidden accept=".mp4,.m4v,.mov,video/mp4,video/x-m4v,video/quicktime" aria-label="내 PC의 비디오" />
@@ -2131,7 +2130,7 @@
           <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-compare-only-changes" type="checkbox" />변경된 문단만 보기</label></div>
           <div class="dialog-status-row"><span id="doc-compare-summary" class="dialog-status" role="status" aria-live="polite"></span></div>
           <div class="dialog-status-row"><span id="doc-compare-status" class="dialog-status" role="status" aria-live="polite"></span></div>
-          <div id="doc-compare-list" class="doc-compare-list" role="region" aria-label="비교 결과"></div>
+          <div id="doc-compare-list" class="dialog-list" role="region" aria-label="비교 결과"></div>
         </div>
         <div class="dialog-footer">
           <button type="button" class="dialog-btn" data-dialog-close>닫기</button>

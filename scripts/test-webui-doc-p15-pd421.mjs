@@ -151,7 +151,7 @@ test("multi-page screen sheets and printed pages render watermarks and margin li
     Array.from(layer.children[1].querySelectorAll(".eo-line-num")).map((el) => el.textContent),
     ["5", "6", "7", "8"],
   );
-  assert.equal(layer.children[0].querySelector(".eo-page-linenums").style.getPropertyValue("--eo-ln-gap"), "20px");
+  assert.equal(layer.children[0].querySelector(".eo-page-linenums").style.getPropertyValue("--pg-ln-gap"), "20px");
 
   // 5) Print page overlays render on EVERY printed page and propagate hyphenation
   const printPages = [document.createElement("div"), document.createElement("div")];

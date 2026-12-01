@@ -106,7 +106,7 @@
       const rail = document.createElement("div");
       rail.className = LN_RAIL_CLASS;
       rail.setAttribute("aria-hidden", "true");
-      rail.style.setProperty("--eo-ln-gap", px(gapPx));
+      rail.style.setProperty("--pg-ln-gap", px(gapPx));
       for (const item of items) {
         const span = document.createElement("span");
         span.className = LN_ITEM_CLASS;

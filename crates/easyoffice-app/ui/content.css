@@ -212,7 +212,7 @@
   top: 0;
   bottom: 0;
   left: 0;
-  right: calc(100% - var(--pg-pad-l, 96px) + var(--eo-ln-gap, 18px));
+  right: calc(100% - var(--pg-pad-l, 96px) + var(--pg-ln-gap, 18px));
   pointer-events: none;
   user-select: none;
 }
@@ -1077,7 +1077,7 @@
 .doc-image-crop-handle[data-crop-dir="w"] { left: -5px; top: calc(50% - 8px); height: 16px; cursor: ew-resize; }
 .doc-image-crop-handle[data-crop-dir="e"] { right: -5px; top: calc(50% - 8px); height: 16px; cursor: ew-resize; }
 /* DOC document comparison diff list (PD-418). */
-.doc-compare-list { margin-top: 8px; max-height: 280px; overflow-y: auto; border: 1px solid var(--ui-border-light); border-radius: var(--radius-sm); background: var(--ui-surface); font-size: var(--font-size-xs); }
+#doc-compare-list { margin-top: var(--space-4, 8px); max-height: 280px; overflow-y: auto; border: 1px solid var(--ui-border-light); border-radius: var(--radius-sm); background: var(--ui-surface); font-size: var(--font-size-xs); }
 .doc-compare-line { padding: 3px 8px; white-space: pre-wrap; word-break: break-word; border-bottom: 1px solid var(--ui-border-subtle); color: var(--ui-text); }
 .doc-compare-line:last-child { border-bottom: none; }
 .doc-compare-added { background: var(--ui-accent-bg); color: var(--accent-strong); }
