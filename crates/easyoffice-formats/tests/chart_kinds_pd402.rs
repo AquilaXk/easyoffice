@@ -48,6 +48,7 @@ fn sheet_chart(kind: ChartKind, series: Vec<ChartSeriesRef>) -> SheetChart {
         legend: ChartLegendPos::Right,
         anchor: ChartAnchor::default(),
         series,
+        ..SheetChart::default()
     }
 }
 

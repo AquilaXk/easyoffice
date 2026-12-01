@@ -3,7 +3,10 @@
 
 use std::fmt::Write;
 
-use crate::chart_kinds::{axes_xml, plot_groups, STOCK_SERIES_LOOK};
+use crate::chart_kinds::{
+    axes_xml_with_format, data_labels_xml, plot_groups, ChartAxisBound, ChartFormatOptions,
+    STOCK_SERIES_LOOK,
+};
 use crate::sheet_styling::sheet_chart::{
     parse_sheet_and_box, ChartAnchor, ChartKind, ChartLegendPos, ChartSeriesRef, SheetCellIndex,
     SheetChart, MAX_CHART_TEXT_BYTES, MAX_POINTS_PER_SERIES, MAX_SERIES_PER_CHART,
@@ -46,6 +49,7 @@ pub(crate) fn build_chart_xml(
     xml.push_str("<c:plotArea><c:layout/>");
     let series_list = chart.resolved_series(sheet_name, sheets);
     let series_list = &series_list[..series_list.len().min(MAX_SERIES_PER_CHART)];
+    let dlbls = data_labels_xml(&chart.format);
     for group in plot_groups(chart.kind, series_list.len()) {
         let _ = write!(xml, "<{}>{}", group.tag, group.header);
         write_plot_series(
@@ -57,6 +61,7 @@ pub(crate) fn build_chart_xml(
             chart.kind,
             group.series.clone(),
         );
+        xml.push_str(&dlbls);
         xml.push_str(group.tail);
         if group.has_axes {
             let _ = write!(
@@ -66,7 +71,7 @@ pub(crate) fn build_chart_xml(
         }
         let _ = write!(xml, "</{}>", group.tag);
     }
-    xml.push_str(&axes_xml(chart.kind));
+    xml.push_str(&axes_xml_with_format(chart.kind, &chart.format));
     xml.push_str("</c:plotArea>");
     if let Some(pos) = chart.legend.ooxml_val() {
         let _ = write!(
@@ -231,8 +236,26 @@ enum SeriesSlot {
 enum ChartTextTarget {
     None,
     Title,
+    AxisTitle,
     Formula,
     Value,
+}
+
+#[derive(Default)]
+struct AxisParseState {
+    depth: usize,
+    is_val: bool,
+    pos: Option<char>,
+    title_depth: usize,
+    scaling_depth: usize,
+    title: String,
+    min: Option<ChartAxisBound>,
+    max: Option<ChartAxisBound>,
+    has_gridlines: bool,
+}
+
+fn ooxml_bool_val(raw: Option<&str>) -> bool {
+    !matches!(raw.map(str::trim), Some("0" | "false" | "FALSE"))
 }
 
 /// Parses an ECMA-376 `xl/charts/chart*.xml` stream into [`SheetChart`], returning `Ok(None)` on
@@ -246,6 +269,11 @@ pub(crate) fn parse_chart_xml(
     let mut reader = XmlReader::with_budget(xml, MAX_CHART_XML_EVENTS);
     let (mut chart_d, mut plot_d, mut title_d, mut leg_d, mut bar_d, mut ser_d, mut slot_d) =
         (0, 0, 0, 0, 0, 0, 0);
+    let mut dlbls_d = 0usize;
+    let mut ax = AxisParseState::default();
+    let mut saw_val_axis = false;
+    let mut val_axis_gridlines = false;
+    let mut format = ChartFormatOptions::default();
     let mut slot: Option<SeriesSlot> = None;
     let mut txt_target = ChartTextTarget::None;
 
@@ -277,6 +305,45 @@ pub(crate) fn parse_chart_xml(
                     }
                     "t" | "v" if title_d > 0 => {
                         txt_target = ChartTextTarget::Title;
+                        text_buf.clear();
+                    }
+                    "dLbls" if plot_d > 0 && ax.depth == 0 && dlbls_d == 0 => dlbls_d = depth,
+                    "showVal" if dlbls_d > 0 => {
+                        format.show_data_labels |= ooxml_bool_val(attrs.get("val").as_deref());
+                    }
+                    "showCatName" if dlbls_d > 0 => {
+                        format.show_data_label_cat |= ooxml_bool_val(attrs.get("val").as_deref());
+                    }
+                    "showPercent" if dlbls_d > 0 => {
+                        format.show_data_label_pct |= ooxml_bool_val(attrs.get("val").as_deref());
+                    }
+                    tag @ ("catAx" | "valAx" | "dateAx") if plot_d > 0 && ax.depth == 0 => {
+                        ax = AxisParseState {
+                            depth,
+                            is_val: tag == "valAx",
+                            ..AxisParseState::default()
+                        };
+                    }
+                    "axPos" if ax.depth > 0 => {
+                        ax.pos = attrs.get("val").and_then(|v| v.trim().chars().next());
+                    }
+                    "scaling" if ax.depth > 0 && ax.scaling_depth == 0 => ax.scaling_depth = depth,
+                    "min" if ax.scaling_depth > 0 => {
+                        ax.min = attrs
+                            .get("val")
+                            .and_then(|v| v.trim().parse::<f64>().ok())
+                            .and_then(ChartAxisBound::new);
+                    }
+                    "max" if ax.scaling_depth > 0 => {
+                        ax.max = attrs
+                            .get("val")
+                            .and_then(|v| v.trim().parse::<f64>().ok())
+                            .and_then(ChartAxisBound::new);
+                    }
+                    "majorGridlines" if ax.depth > 0 => ax.has_gridlines = true,
+                    "title" if ax.depth > 0 && ax.title_depth == 0 => ax.title_depth = depth,
+                    "t" | "v" if ax.title_depth > 0 => {
+                        txt_target = ChartTextTarget::AxisTitle;
                         text_buf.clear();
                     }
                     "barChart" | "bar3DChart" if plot_d > 0 && kind.is_none() => {
@@ -376,6 +443,14 @@ pub(crate) fn parse_chart_xml(
                         title.push_str(&text_buf);
                         text_buf.clear();
                     }
+                    (ChartTextTarget::AxisTitle, "t" | "v") => {
+                        txt_target = ChartTextTarget::None;
+                        if ax.title.len() + text_buf.len() > MAX_CHART_TEXT_BYTES {
+                            return Ok(None);
+                        }
+                        ax.title.push_str(&text_buf);
+                        text_buf.clear();
+                    }
                     (ChartTextTarget::Formula, "f") => {
                         txt_target = ChartTextTarget::None;
                         let f = text_buf.trim().to_string();
@@ -434,6 +509,41 @@ pub(crate) fn parse_chart_xml(
                     }
                     ser_d = 0;
                 }
+                if depth == dlbls_d {
+                    dlbls_d = 0;
+                }
+                if depth == ax.title_depth {
+                    ax.title_depth = 0;
+                }
+                if depth == ax.scaling_depth {
+                    ax.scaling_depth = 0;
+                }
+                if depth == ax.depth {
+                    let trimmed = ax.title.trim();
+                    if !trimmed.is_empty() {
+                        match ax.pos {
+                            Some('b' | 't') => format.x_axis_title = trimmed.to_string(),
+                            Some('l' | 'r') => format.y_axis_title = trimmed.to_string(),
+                            _ if !ax.is_val => format.x_axis_title = trimmed.to_string(),
+                            _ => format.y_axis_title = trimmed.to_string(),
+                        }
+                    }
+                    if ax.is_val {
+                        saw_val_axis = true;
+                        val_axis_gridlines |= ax.has_gridlines;
+                        let is_primary_val =
+                            !kind.is_some_and(ChartKind::has_numeric_x) || ax.pos != Some('b');
+                        if is_primary_val {
+                            if ax.min.is_some() {
+                                format.y_min = ax.min;
+                            }
+                            if ax.max.is_some() {
+                                format.y_max = ax.max;
+                            }
+                        }
+                    }
+                    ax = AxisParseState::default();
+                }
                 if depth == bar_d {
                     bar_d = 0;
                 }
@@ -458,6 +568,9 @@ pub(crate) fn parse_chart_xml(
     let Some(kind) = kind else {
         return Ok(None);
     };
+    if saw_val_axis {
+        format.show_gridlines = val_axis_gridlines;
+    }
     let (data_range, switch_row_col) = infer_data_range_and_orientation(default_sheet, &series);
     let chart = SheetChart {
         id: chart_id,
@@ -468,6 +581,7 @@ pub(crate) fn parse_chart_xml(
         legend,
         anchor,
         series,
+        format,
     };
     Ok(chart.within_bounds().then_some(chart))
 }

@@ -2932,7 +2932,11 @@
               <option value="none">없음</option>
             </select>
           </div>
-          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-chart-switch" type="checkbox" /> 행/열 전환</label></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-chart-x-title">가로 축 제목</label><input id="sheet-chart-x-title" type="text" class="dialog-text-input" maxlength="160" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-chart-y-title">세로 축 제목</label><input id="sheet-chart-y-title" type="text" class="dialog-text-input" maxlength="160" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-chart-y-min">축 최솟값</label><input id="sheet-chart-y-min" type="number" step="any" class="dialog-input" /><label class="dialog-label" for="sheet-chart-y-max">축 최댓값</label><input id="sheet-chart-y-max" type="number" step="any" class="dialog-input" /></div>
+          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-chart-switch" type="checkbox" /> 행/열 전환</label><label class="dialog-checkbox"><input id="sheet-chart-gridlines" type="checkbox" checked /> 주 눈금선 표시</label></div>
+          <div class="dialog-row"><span class="dialog-label">데이터 레이블</span><label class="dialog-checkbox"><input id="sheet-chart-dlabels" type="checkbox" /> 값</label><label class="dialog-checkbox"><input id="sheet-chart-dlabel-cat" type="checkbox" /> 항목 이름</label><label class="dialog-checkbox"><input id="sheet-chart-dlabel-pct" type="checkbox" /> 백분율</label></div>
           <p id="sheet-chart-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -4718,6 +4722,7 @@
     <script src="./chart-kind-bubble.js"></script>
     <script src="./chart-kind-stock.js"></script>
     <script src="./chart-kind-combo.js"></script>
+    <script src="./sheet-chart-format.js"></script>
     <script src="./sheet-chart-svg.js"></script>
     <script src="./sheet-chart-ui.js"></script>
     <script src="./sheet-sort-ui.js"></script>

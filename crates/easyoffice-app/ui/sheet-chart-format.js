@@ -1,0 +1,216 @@
+(function (host) {
+  "use strict";
+
+  // Sheet chart axis formatting & data-label helpers (PD-419).
+  // Kept separate from `sheet-chart-svg.js` and `sheet-layout.js` to stay well under
+  // the 1,000-line file ceiling while sharing exact validation with `sheet_chart_json.rs`.
+
+  const MAX_TITLE_CHARS = 160;
+  const MAX_TITLE_BYTES = 512;
+
+  function trimText(raw) {
+    const s = String(raw ?? "").trim().slice(0, MAX_TITLE_CHARS);
+    const trimUtf8 = host.__EASYOFFICE_SHEET_LAYOUT__?.trimUtf8;
+    return typeof trimUtf8 === "function" ? trimUtf8(s, MAX_TITLE_BYTES) : s;
+  }
+
+  function parseOptionalBound(raw) {
+    if (raw === undefined || raw === null) return { ok: true, value: undefined };
+    const text = String(raw).trim();
+    if (text === "") return { ok: true, value: undefined };
+    const n = Number(text);
+    if (!Number.isFinite(n)) return { ok: false, error: "축 최솟값·최댓값은 유한한 숫자여야 합니다." };
+    return { ok: true, value: Object.is(n, -0) ? 0 : n };
+  }
+
+  function copyFormat(src, dst) {
+    if (!src || typeof src !== "object" || !dst) return dst;
+    const xTitle = trimText(src.xAxisTitle);
+    const yTitle = trimText(src.yAxisTitle);
+    if (xTitle) dst.xAxisTitle = xTitle;
+    if (yTitle) dst.yAxisTitle = yTitle;
+    const lo = parseOptionalBound(src.yMin);
+    const hi = parseOptionalBound(src.yMax);
+    if (!lo.ok || !hi.ok) throw new Error(lo.error || hi.error);
+    if (lo.value !== undefined && hi.value !== undefined && lo.value >= hi.value) {
+      throw new Error("축 최솟값은 최댓값보다 작아야 합니다.");
+    }
+    if (lo.value !== undefined) dst.yMin = lo.value;
+    if (hi.value !== undefined) dst.yMax = hi.value;
+    if (src.showGridlines === false) dst.showGridlines = false;
+    if (src.showDataLabels === true) dst.showDataLabels = true;
+    if (src.showDataLabelCat === true) dst.showDataLabelCat = true;
+    if (src.showDataLabelPct === true) dst.showDataLabelPct = true;
+    return dst;
+  }
+
+  function fillDialog(kit, existing) {
+    kit.setVal("sheet-chart-x-title", existing?.xAxisTitle ?? "");
+    kit.setVal("sheet-chart-y-title", existing?.yAxisTitle ?? "");
+    kit.setVal("sheet-chart-y-min", existing?.yMin !== undefined ? String(existing.yMin) : "");
+    kit.setVal("sheet-chart-y-max", existing?.yMax !== undefined ? String(existing.yMax) : "");
+    kit.setChecked("sheet-chart-gridlines", existing ? existing.showGridlines !== false : true);
+    kit.setChecked("sheet-chart-dlabels", Boolean(existing?.showDataLabels));
+    kit.setChecked("sheet-chart-dlabel-cat", Boolean(existing?.showDataLabelCat));
+    kit.setChecked("sheet-chart-dlabel-pct", Boolean(existing?.showDataLabelPct));
+  }
+
+  function readDialog(kit) {
+    const lo = parseOptionalBound(kit.val("sheet-chart-y-min"));
+    if (!lo.ok) return { error: lo.error };
+    const hi = parseOptionalBound(kit.val("sheet-chart-y-max"));
+    if (!hi.ok) return { error: hi.error };
+    if (lo.value !== undefined && hi.value !== undefined && lo.value >= hi.value) {
+      return { error: "축 최솟값은 최댓값보다 작아야 합니다." };
+    }
+    return {
+      format: {
+        xAxisTitle: trimText(kit.val("sheet-chart-x-title")),
+        yAxisTitle: trimText(kit.val("sheet-chart-y-title")),
+        yMin: lo.value,
+        yMax: hi.value,
+        showGridlines: kit.checked("sheet-chart-gridlines"),
+        showDataLabels: kit.checked("sheet-chart-dlabels"),
+        showDataLabelCat: kit.checked("sheet-chart-dlabel-cat"),
+        showDataLabelPct: kit.checked("sheet-chart-dlabel-pct"),
+      },
+    };
+  }
+
+  function applyFormatToChart(chart, fmt) {
+    for (const key of [
+      "xAxisTitle",
+      "yAxisTitle",
+      "yMin",
+      "yMax",
+      "showGridlines",
+      "showDataLabels",
+      "showDataLabelCat",
+      "showDataLabelPct",
+    ]) {
+      delete chart[key];
+    }
+    return copyFormat(fmt, chart);
+  }
+
+  function anyDataLabels(chart) {
+    return Boolean(chart?.showDataLabels || chart?.showDataLabelCat || chart?.showDataLabelPct);
+  }
+
+  function showGridlines(chart) {
+    return chart?.showGridlines !== false;
+  }
+
+  function resolveScale(buildNiceScale, rawMin, rawMax, includeZero, maxTicks, chart) {
+    const hasMin = typeof chart?.yMin === "number" && Number.isFinite(chart.yMin);
+    const hasMax = typeof chart?.yMax === "number" && Number.isFinite(chart.yMax);
+    if (!hasMin && !hasMax) return buildNiceScale(rawMin, rawMax, includeZero, maxTicks);
+    const base = buildNiceScale(rawMin, rawMax, includeZero && !hasMin, maxTicks);
+    const lo = hasMin ? chart.yMin : Math.min(base.min, hasMax ? chart.yMax - 1 : base.min);
+    const hi = hasMax ? chart.yMax : Math.max(base.max, lo + 1);
+    if (!(hi > lo)) return base;
+    const step = (hi - lo) / Math.max(1, maxTicks - 1);
+    const ticks = [];
+    for (let i = 0; i < maxTicks; i += 1) {
+      const t = i === maxTicks - 1 ? hi : lo + step * i;
+      ticks.push(Math.abs(t) < 1e-12 ? 0 : t);
+    }
+    return { min: lo, max: hi, step, ticks };
+  }
+
+  function buildLabelText(val, cat, pct, allPercent, chart, formatTickValue) {
+    const parts = [];
+    if (chart?.showDataLabelCat && cat) parts.push(String(cat));
+    if (chart?.showDataLabels && typeof val === "number" && Number.isFinite(val)) {
+      parts.push(formatTickValue(val, allPercent));
+    }
+    if (chart?.showDataLabelPct && typeof pct === "number" && Number.isFinite(pct)) {
+      parts.push(Math.round(pct * 1000) / 10 + "%");
+    }
+    return parts.join(" ");
+  }
+
+  function renderAxisTitles(document, svg, chart, box, colors, kit) {
+    if (!chart) return;
+    const xTitle = String(chart.xAxisTitle || "").trim();
+    const yTitle = String(chart.yAxisTitle || "").trim();
+    if (xTitle) {
+      svg.appendChild(
+        kit.makeSvgEl(
+          document,
+          "text",
+          {
+            class: "eo-chart-x-title",
+            x: kit.round2(box.left + box.width / 2),
+            y: kit.round2(box.top + box.height + 28),
+            fill: colors.text,
+            "font-size": "9.5",
+            "font-weight": "600",
+            "font-family": "sans-serif",
+            "text-anchor": "middle",
+          },
+          kit.truncateLabel(xTitle, 32)
+        )
+      );
+    }
+    if (yTitle) {
+      const tx = 12;
+      const ty = kit.round2(box.top + box.height / 2);
+      svg.appendChild(
+        kit.makeSvgEl(
+          document,
+          "text",
+          {
+            class: "eo-chart-y-title",
+            x: tx,
+            y: ty,
+            transform: `rotate(-90 ${tx} ${ty})`,
+            fill: colors.text,
+            "font-size": "9.5",
+            "font-weight": "600",
+            "font-family": "sans-serif",
+            "text-anchor": "middle",
+          },
+          kit.truncateLabel(yTitle, 28)
+        )
+      );
+    }
+  }
+
+  function renderDataLabels(document, svg, entries, chart, colors, kit) {
+    if (!anyDataLabels(chart) || !Array.isArray(entries)) return;
+    for (const entry of entries) {
+      const text = buildLabelText(entry.val, entry.cat, entry.pct, entry.allPercent, chart, kit.formatTickValue);
+      if (!text) continue;
+      svg.appendChild(
+        kit.makeSvgEl(
+          document,
+          "text",
+          {
+            class: "eo-chart-data-label",
+            x: kit.round2(entry.x),
+            y: kit.round2(entry.y),
+            fill: colors.text,
+            "font-size": "8.5",
+            "font-family": "sans-serif",
+            "text-anchor": entry.anchor || "middle",
+          },
+          kit.truncateLabel(text, 18)
+        )
+      );
+    }
+  }
+
+  host.__EASYOFFICE_SHEET_CHART_FORMAT__ = {
+    copyFormat,
+    fillDialog,
+    readDialog,
+    applyFormatToChart,
+    anyDataLabels,
+    showGridlines,
+    resolveScale,
+    buildLabelText,
+    renderAxisTitles,
+    renderDataLabels,
+  };
+})(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

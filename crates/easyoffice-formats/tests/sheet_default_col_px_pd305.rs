@@ -341,6 +341,7 @@ fn a_chart_keeps_its_cells_on_the_columns_of_the_sheet_through_a_file() {
             categories_ref: Some("Sheet1!$A$2:$A$3".to_string()),
             values_ref: "Sheet1!$B$2:$B$3".to_string(),
         }],
+        ..SheetChart::default()
     };
     // Column 1 is 300 px wide, so column 3 starts after two default columns and 300 px; the chart spans two default columns.
     let widths = |width, base| Some(DefaultColWidth { width, base });

@@ -6,6 +6,7 @@
 
 use std::fmt::Write;
 
+use crate::chart_kinds::ChartFormatOptions;
 use crate::pdf_laid::{fit_text, rgb_ops, width_pt, Canvas};
 use crate::pdf_sheet_media::resolve_overlay_rect;
 use crate::sheet_styling::sheet_chart::{
@@ -163,14 +164,37 @@ fn draw_single_chart(
         }
     }
 
+    let label_pt = (6.8 * scale).clamp(4.5, 9.5);
+    if chart.kind.pdf_base() != ChartKind::Pie {
+        if !chart.format.x_axis_title.trim().is_empty() {
+            let fitted = fit_text(
+                chart.format.x_axis_title.trim(),
+                label_pt,
+                (right_x - left_x).max(12.0),
+            );
+            let tw = width_pt(&fitted, label_pt);
+            let tx = left_x + ((right_x - left_x) - tw) / 2.0;
+            canvas.colored_text(tx, plot_bottom, label_pt, &fitted, TITLE_RGB);
+            plot_bottom += label_pt + 3.0 * scale;
+        }
+        if !chart.format.y_axis_title.trim().is_empty() {
+            let fitted = fit_text(
+                chart.format.y_axis_title.trim(),
+                label_pt,
+                (right_x - left_x).max(12.0),
+            );
+            top_y -= label_pt + 2.0 * scale;
+            canvas.colored_text(left_x, top_y, label_pt, &fitted, TITLE_RGB);
+        }
+    }
     let plot_w = (right_x - left_x).max(12.0);
     let plot_h = (top_y - plot_bottom).max(12.0);
-    let label_pt = (6.8 * scale).clamp(4.5, 9.5);
 
     match chart.kind.pdf_base() {
         ChartKind::Column => draw_column_chart(
             canvas,
             &series,
+            &chart.format,
             (left_x, plot_bottom, plot_w, plot_h),
             label_pt,
             scale,
@@ -178,6 +202,7 @@ fn draw_single_chart(
         ChartKind::Bar => draw_bar_chart(
             canvas,
             &series,
+            &chart.format,
             (left_x, plot_bottom, plot_w, plot_h),
             label_pt,
             scale,
@@ -185,6 +210,7 @@ fn draw_single_chart(
         ChartKind::Line => draw_line_chart(
             canvas,
             &series,
+            &chart.format,
             (left_x, plot_bottom, plot_w, plot_h),
             label_pt,
             scale,
@@ -199,6 +225,7 @@ fn draw_single_chart(
         _ => draw_scatter_chart(
             canvas,
             &series,
+            &chart.format,
             (left_x, plot_bottom, plot_w, plot_h),
             label_pt,
             scale,
@@ -405,10 +432,62 @@ fn category_label(series: &[ResolvedSeriesData], idx: usize) -> String {
         .unwrap_or_else(|| format!("{}", idx + 1))
 }
 
+fn scale_with_format(
+    raw_min: f64,
+    raw_max: f64,
+    max_ticks: usize,
+    fmt: &ChartFormatOptions,
+) -> NiceScale {
+    let base = build_nice_scale(raw_min, raw_max, max_ticks);
+    let (Some(lo_opt), hi_opt) = (fmt.y_min.map(|b| b.get()), fmt.y_max.map(|b| b.get())) else {
+        if let Some(hi) = fmt.y_max.map(|b| b.get()) {
+            let lo = base.min.min(hi - 1.0);
+            if hi > lo {
+                let step = (hi - lo) / (max_ticks.saturating_sub(1).max(1) as f64);
+                let ticks = (0..max_ticks)
+                    .map(|i| {
+                        if i + 1 == max_ticks {
+                            hi
+                        } else {
+                            lo + step * i as f64
+                        }
+                    })
+                    .collect();
+                return NiceScale {
+                    min: lo,
+                    max: hi,
+                    ticks,
+                };
+            }
+        }
+        return base;
+    };
+    let hi = hi_opt.unwrap_or_else(|| base.max.max(lo_opt + 1.0));
+    if !hi.is_finite() || hi <= lo_opt {
+        return base;
+    }
+    let step = (hi - lo_opt) / (max_ticks.saturating_sub(1).max(1) as f64);
+    let ticks = (0..max_ticks)
+        .map(|i| {
+            if i + 1 == max_ticks {
+                hi
+            } else {
+                lo_opt + step * i as f64
+            }
+        })
+        .collect();
+    NiceScale {
+        min: lo_opt,
+        max: hi,
+        ticks,
+    }
+}
+
 /// Draws Y-axis nice gridlines and tick labels, returning `(px, py, pw, ph, y_span)`.
 fn draw_y_grid_and_labels(
     canvas: &mut Canvas,
     y_scale: &NiceScale,
+    show_gridlines: bool,
     (x, y, w, h): (f64, f64, f64, f64),
     label_pt: f64,
     scale: f64,
@@ -429,7 +508,9 @@ fn draw_y_grid_and_labels(
 
     for &tick in &y_scale.ticks {
         let ty = py + ((tick - y_scale.min) / span) * ph;
-        canvas.stroke_line(px, ty, px + pw, ty, GRID_RGB, 0.45 * scale);
+        if show_gridlines {
+            canvas.stroke_line(px, ty, px + pw, ty, GRID_RGB, 0.45 * scale);
+        }
         let lbl = fit_text(&format_tick(tick), label_pt, y_axis_w - 3.0 * scale);
         let lw = width_pt(&lbl, label_pt);
         canvas.colored_text(
@@ -469,14 +550,21 @@ fn draw_x_cat_labels(
 fn draw_column_chart(
     canvas: &mut Canvas,
     series: &[ResolvedSeriesData],
+    fmt: &ChartFormatOptions,
     (x, y, w, h): (f64, f64, f64, f64),
     label_pt: f64,
     scale: f64,
 ) {
-    let (raw_min, raw_max, n_cats) = series_bounds(series, true);
-    let y_scale = build_nice_scale(raw_min, raw_max, 5);
-    let (px, py, pw, ph, span) =
-        draw_y_grid_and_labels(canvas, &y_scale, (x, y, w, h), label_pt, scale);
+    let (raw_min, raw_max, n_cats) = series_bounds(series, fmt.y_min.is_none());
+    let y_scale = scale_with_format(raw_min, raw_max, 5, fmt);
+    let (px, py, pw, ph, span) = draw_y_grid_and_labels(
+        canvas,
+        &y_scale,
+        fmt.show_gridlines,
+        (x, y, w, h),
+        label_pt,
+        scale,
+    );
 
     let zero_y = py + ((0.0 - y_scale.min) / span).clamp(0.0, 1.0) * ph;
     canvas.stroke_line(px, py, px, py + ph, AXIS_RGB, 0.7 * scale);
@@ -501,13 +589,19 @@ fn draw_column_chart(
                         (vy, (zero_y - vy).max(0.8))
                     };
                     let bx = gx + si as f64 * bar_w;
-                    canvas.fill_rect(
-                        bx,
-                        by,
-                        (bar_w - 0.8).max(1.0),
-                        bh,
-                        PALETTE[si % PALETTE.len()],
-                    );
+                    let bw = (bar_w - 0.8).max(1.0);
+                    canvas.fill_rect(bx, by, bw, bh, PALETTE[si % PALETTE.len()]);
+                    if fmt.show_data_labels {
+                        let lbl = format_tick(*val);
+                        let lw = width_pt(&lbl, label_pt * 0.85);
+                        canvas.colored_text(
+                            bx + (bw - lw) / 2.0,
+                            by + bh + 1.5 * scale,
+                            label_pt * 0.85,
+                            &lbl,
+                            TITLE_RGB,
+                        );
+                    }
                 }
             }
         }
@@ -518,12 +612,13 @@ fn draw_column_chart(
 fn draw_bar_chart(
     canvas: &mut Canvas,
     series: &[ResolvedSeriesData],
+    fmt: &ChartFormatOptions,
     (x, y, w, h): (f64, f64, f64, f64),
     label_pt: f64,
     scale: f64,
 ) {
-    let (raw_min, raw_max, n_cats) = series_bounds(series, true);
-    let x_scale = build_nice_scale(raw_min, raw_max, 5);
+    let (raw_min, raw_max, n_cats) = series_bounds(series, fmt.y_min.is_none());
+    let x_scale = scale_with_format(raw_min, raw_max, 5, fmt);
     let cat_w = (0..n_cats)
         .map(|i| width_pt(&category_label(series, i), label_pt))
         .fold(20.0 * scale, f64::max)
@@ -538,7 +633,9 @@ fn draw_bar_chart(
 
     for &tick in &x_scale.ticks {
         let tx = px + ((tick - x_scale.min) / span) * pw;
-        canvas.stroke_line(tx, py, tx, py + ph, GRID_RGB, 0.45 * scale);
+        if fmt.show_gridlines {
+            canvas.stroke_line(tx, py, tx, py + ph, GRID_RGB, 0.45 * scale);
+        }
         let lbl = format_tick(tick);
         let lw = width_pt(&lbl, label_pt);
         canvas.colored_text(tx - lw / 2.0, y + 1.0, label_pt, &lbl, LABEL_RGB);
@@ -593,14 +690,21 @@ fn draw_bar_chart(
 fn draw_line_chart(
     canvas: &mut Canvas,
     series: &[ResolvedSeriesData],
+    fmt: &ChartFormatOptions,
     (x, y, w, h): (f64, f64, f64, f64),
     label_pt: f64,
     scale: f64,
 ) {
-    let (raw_min, raw_max, n_cats) = series_bounds(series, true);
-    let y_scale = build_nice_scale(raw_min, raw_max, 5);
-    let (px, py, pw, ph, span) =
-        draw_y_grid_and_labels(canvas, &y_scale, (x, y, w, h), label_pt, scale);
+    let (raw_min, raw_max, n_cats) = series_bounds(series, fmt.y_min.is_none());
+    let y_scale = scale_with_format(raw_min, raw_max, 5, fmt);
+    let (px, py, pw, ph, span) = draw_y_grid_and_labels(
+        canvas,
+        &y_scale,
+        fmt.show_gridlines,
+        (x, y, w, h),
+        label_pt,
+        scale,
+    );
     canvas.stroke_line(px, py, px, py + ph, AXIS_RGB, 0.7 * scale);
     canvas.stroke_line(px, py, px + pw, py, AXIS_RGB, 0.7 * scale);
 
@@ -683,6 +787,7 @@ fn draw_pie_chart(
 fn draw_scatter_chart(
     canvas: &mut Canvas,
     series: &[ResolvedSeriesData],
+    fmt: &ChartFormatOptions,
     (x, y, w, h): (f64, f64, f64, f64),
     label_pt: f64,
     scale: f64,
@@ -716,13 +821,21 @@ fn draw_scatter_chart(
     }
 
     let x_scale = build_nice_scale(x_min, x_max, 5);
-    let y_scale = build_nice_scale(y_min, y_max, 5);
+    let y_scale = scale_with_format(y_min, y_max, 5, fmt);
     let x_span = x_scale.max - x_scale.min;
-    let (px, py, pw, ph, y_span) =
-        draw_y_grid_and_labels(canvas, &y_scale, (x, y, w, h), label_pt, scale);
+    let (px, py, pw, ph, y_span) = draw_y_grid_and_labels(
+        canvas,
+        &y_scale,
+        fmt.show_gridlines,
+        (x, y, w, h),
+        label_pt,
+        scale,
+    );
     for &tick in &x_scale.ticks {
         let tx = px + ((tick - x_scale.min) / x_span) * pw;
-        canvas.stroke_line(tx, py, tx, py + ph, GRID_RGB, 0.45 * scale);
+        if fmt.show_gridlines {
+            canvas.stroke_line(tx, py, tx, py + ph, GRID_RGB, 0.45 * scale);
+        }
         let lbl = format_tick(tick);
         let lw = width_pt(&lbl, label_pt);
         canvas.colored_text(tx - lw / 2.0, y + 1.0, label_pt, &lbl, LABEL_RGB);

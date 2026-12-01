@@ -78,6 +78,7 @@ fn make_chart(
                 values_ref: "매출!$C$2:$C$4".to_string(),
             },
         ],
+        ..SheetChart::default()
     }
 }
 
@@ -122,6 +123,7 @@ fn all_five_chart_kinds_and_schema_order_round_trip_through_xlsx() {
                 ..ChartAnchor::default()
             },
             series: Vec::new(), // Auto-derived from data_range
+            ..SheetChart::default()
         },
         SheetChart {
             id: "c-scat".to_string(),
@@ -143,6 +145,7 @@ fn all_five_chart_kinds_and_schema_order_round_trip_through_xlsx() {
                 categories_ref: Some("매출!$B$2:$B$4".to_string()),
                 values_ref: "매출!$C$2:$C$4".to_string(),
             }],
+            ..SheetChart::default()
         },
     ];
 
@@ -674,6 +677,7 @@ fn bench_chart_o1_index_xlsx_roundtrip_and_vector_pdf() {
                             ),
                         })
                         .collect(),
+                    ..SheetChart::default()
                 });
             }
             st

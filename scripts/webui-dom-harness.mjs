@@ -236,6 +236,7 @@ const PROD_APP_SCRIPTS = [
   "../crates/easyoffice-app/ui/chart-kind-bubble.js",
   "../crates/easyoffice-app/ui/chart-kind-stock.js",
   "../crates/easyoffice-app/ui/chart-kind-combo.js",
+  "../crates/easyoffice-app/ui/sheet-chart-format.js",
   "../crates/easyoffice-app/ui/sheet-chart-svg.js",
   "../crates/easyoffice-app/ui/sheet-chart-ui.js",
   "../crates/easyoffice-app/ui/sheet-sort-ui.js",

@@ -25,8 +25,10 @@ fn zip_part(bytes: &[u8], path: &str) -> Option<String> {
 
 #[test]
 fn xlsx_round_trips_all_five_core_properties_and_omits_part_when_empty() {
-    let mut styling = SheetStyling::default();
-    styling.properties = sample_props();
+    let styling = SheetStyling {
+        properties: sample_props(),
+        ..SheetStyling::default()
+    };
     let sheets = vec![("Sheet1".to_string(), vec![(0, 0, "100".to_string())])];
     let bytes = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &[styling]).unwrap();
 
@@ -56,8 +58,10 @@ fn xlsx_round_trips_all_five_core_properties_and_omits_part_when_empty() {
 
 #[test]
 fn ods_round_trips_all_five_meta_properties_and_reads_initial_creator_and_multi_keywords() {
-    let mut styling = SheetStyling::default();
-    styling.properties = sample_props();
+    let styling = SheetStyling {
+        properties: sample_props(),
+        ..SheetStyling::default()
+    };
     let sheets = vec![("Sheet1".to_string(), vec![(0, 0, "42".to_string())])];
     let bytes = OdfCodec::pack_ods_multi_styled(&sheets, &[styling]).unwrap();
 
@@ -141,13 +145,15 @@ fn pptx_and_odp_round_trip_all_five_properties() {
 #[test]
 fn adversarial_properties_clamp_bounds_strip_controls_and_reject_xxe() {
     let huge = "가".repeat(MAX_PROPERTY_BYTES);
-    let mut styling = SheetStyling::default();
-    styling.properties = CoreProperties {
-        title: format!("제목\u{0000}\u{0007}\n줄바꿈{huge}"),
-        author: "작성자\u{001B}".to_string(),
-        subject: "주제".to_string(),
-        keywords: "태그".to_string(),
-        comments: format!("첫줄\n둘째줄\u{0000}{huge}"),
+    let styling = SheetStyling {
+        properties: CoreProperties {
+            title: format!("제목\u{0000}\u{0007}\n줄바꿈{huge}"),
+            author: "작성자\u{001B}".to_string(),
+            subject: "주제".to_string(),
+            keywords: "태그".to_string(),
+            comments: format!("첫줄\n둘째줄\u{0000}{huge}"),
+        },
+        ..SheetStyling::default()
     };
     let sheets = vec![("Sheet1".to_string(), vec![(0, 0, "1".to_string())])];
     let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &[styling]).unwrap();

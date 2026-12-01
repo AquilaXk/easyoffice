@@ -151,6 +151,7 @@ mod zip_policy;
 
 pub use cell_numbers::numeric_cell_value;
 pub use cell_type::{is_error_literal, pack_cell_pos, unpack_cell_pos, CellValueKind};
+pub use chart_kinds::{ChartAxisBound, ChartFormatOptions};
 pub use converter::*;
 pub use crc32::IeeeCrc32;
 pub use csv_markdown_codecs::*;

@@ -203,6 +203,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "sheet-cf-presets.js",
     "sheet-cf-preview.js",
     "sheet-cf-quick-ui.js",
+    "sheet-chart-format.js",
     "sheet-chart-svg.js",
     "sheet-chart-ui.js",
     "sheet-clear-ui.js",

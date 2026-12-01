@@ -135,6 +135,7 @@
       const legendVal = existing && DIALOG_LEGENDS.has(existing.legend) ? existing.legend : "right";
       kit.setSelect("sheet-chart-legend", legendVal);
       kit.setChecked("sheet-chart-switch", Boolean(existing?.switchRowCol));
+      host.__EASYOFFICE_SHEET_CHART_FORMAT__?.fillDialog(kit, existing);
       setStatus("");
 
       if (!kit.openDialog("sheet-chart-dialog")) return false;
@@ -160,6 +161,12 @@
         setStatus("유효한 데이터 범위를 입력하세요.");
         return;
       }
+      const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
+      const fmtRead = fmtApi ? fmtApi.readDialog(kit) : { format: {} };
+      if (fmtRead.error) {
+        setStatus(fmtRead.error);
+        return;
+      }
 
       const current = layoutApi.chartsOf(sheet);
       try {
@@ -180,6 +187,7 @@
             switchRowCol,
             legend,
           };
+          fmtApi?.applyFormatToChart(updated, fmtRead.format);
           if (series.length > 0) updated.series = series;
           else delete updated.series;
           nextCharts = current.slice();
@@ -196,7 +204,7 @@
             sheetName: sheet,
             sheetDataStore,
             existingCharts: current,
-            spec: { chartType, dataRange, title, legend, switchRowCol },
+            spec: { chartType, dataRange, title, legend, switchRowCol, ...(fmtRead.format || {}) },
             anchorFromRect: (_l, _t, w, h) => anchorFromRect(baseLeft, baseTop, w, h),
           });
           nextCharts = [...current, created];

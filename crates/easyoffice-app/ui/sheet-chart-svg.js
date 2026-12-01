@@ -497,17 +497,22 @@
     svg.appendChild(g);
   }
 
-  function renderColumnPlot(document, svg, dataset, box, colors) {
+  const fmtApi = () => host.__EASYOFFICE_SHEET_CHART_FORMAT__;
+  const scaleOf = (lo, hi, z, n, ch) => (fmtApi() ? fmtApi().resolveScale(buildNiceScale, lo, hi, z, n, ch) : buildNiceScale(lo, hi, z, n));
+  const showGrid = (ch) => !fmtApi() || fmtApi().showGridlines(ch);
+
+  function renderColumnPlot(document, svg, dataset, box, colors, chart) {
     const ext = seriesExtent(dataset.series);
     if (!ext) return false;
-    const scale = buildNiceScale(ext.min, ext.max, true, 5);
+    const scale = scaleOf(ext.min, ext.max, true, 5, chart);
     const span = scale.max - scale.min || 1;
     const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
     const zeroY = yOf(0);
+    const labels = [];
 
     for (const tick of scale.ticks) {
       const ty = round2(yOf(tick));
-      svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: box.left, y1: ty, x2: round2(box.left + box.width), y2: ty, stroke: colors.grid, "stroke-width": "1" }));
+      if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: box.left, y1: ty, x2: round2(box.left + box.width), y2: ty, stroke: colors.grid, "stroke-width": "1" }));
       svg.appendChild(
         makeSvgEl(
           document,
@@ -533,55 +538,33 @@
         const topY = val >= 0 ? vy : zeroY;
         const barH = Math.max(val === 0 ? 1 : 0.5, Math.abs(zeroY - vy));
         const bx = box.left + c * groupW + padX + s * barW;
-        svg.appendChild(
-          makeSvgEl(document, "rect", {
-            class: "eo-chart-bar",
-            x: round2(bx),
-            y: round2(topY),
-            width: round2(Math.max(1.5, barW - (sCount > 1 ? 1 : 0))),
-            height: round2(barH),
-            fill: seriesColor(s),
-            "data-series": s,
-            "data-index": c,
-            "data-value": val,
-          })
-        );
+        const wBar = Math.max(1.5, barW - (sCount > 1 ? 1 : 0));
+        svg.appendChild(makeSvgEl(document, "rect", { class: "eo-chart-bar", x: round2(bx), y: round2(topY), width: round2(wBar), height: round2(barH), fill: seriesColor(s), "data-series": s, "data-index": c, "data-value": val }));
+        labels.push({ x: bx + wBar / 2, y: val >= 0 ? topY - 3 : topY + barH + 9, val, cat: dataset.categories[c], allPercent: dataset.allPercent });
       }
       const stride = Math.max(1, Math.ceil(catCount / Math.max(2, Math.floor(box.width / 44))));
       if (c % stride === 0) {
-        svg.appendChild(
-          makeSvgEl(
-            document,
-            "text",
-            { class: "eo-chart-cat", x: round2(box.left + (c + 0.5) * groupW), y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" },
-            truncateLabel(dataset.categories[c] ?? String(c + 1), 9)
-          )
-        );
+        svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-cat", x: round2(box.left + (c + 0.5) * groupW), y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" }, truncateLabel(dataset.categories[c] ?? String(c + 1), 9)));
       }
     }
     svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-axis", x1: box.left, y1: round2(zeroY), x2: round2(box.left + box.width), y2: round2(zeroY), stroke: colors.axis, "stroke-width": "1" }));
+    fmtApi()?.renderDataLabels(document, svg, labels, chart, colors, CHART_KIT);
     return true;
   }
 
-  function renderBarPlot(document, svg, dataset, box, colors) {
+  function renderBarPlot(document, svg, dataset, box, colors, chart) {
     const ext = seriesExtent(dataset.series);
     if (!ext) return false;
-    const scale = buildNiceScale(ext.min, ext.max, true, 5);
+    const scale = scaleOf(ext.min, ext.max, true, 5, chart);
     const span = scale.max - scale.min || 1;
     const xOf = (v) => box.left + ((v - scale.min) / span) * box.width;
     const zeroX = xOf(0);
+    const labels = [];
 
     for (const tick of scale.ticks) {
       const tx = round2(xOf(tick));
-      svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: tx, y1: box.top, x2: tx, y2: round2(box.top + box.height), stroke: colors.grid, "stroke-width": "1" }));
-      svg.appendChild(
-        makeSvgEl(
-          document,
-          "text",
-          { class: "eo-chart-tick", x: tx, y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" },
-          formatTickValue(tick, dataset.allPercent)
-        )
-      );
+      if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: tx, y1: box.top, x2: tx, y2: round2(box.top + box.height), stroke: colors.grid, "stroke-width": "1" }));
+      svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-tick", x: tx, y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" }, formatTickValue(tick, dataset.allPercent)));
     }
 
     const catCount = Math.max(1, dataset.categories.length);
@@ -599,54 +582,32 @@
         const leftX = val >= 0 ? zeroX : vx;
         const barW = Math.max(val === 0 ? 1 : 0.5, Math.abs(vx - zeroX));
         const by = box.top + c * groupH + padY + s * barH;
-        svg.appendChild(
-          makeSvgEl(document, "rect", {
-            class: "eo-chart-bar",
-            x: round2(leftX),
-            y: round2(by),
-            width: round2(barW),
-            height: round2(Math.max(1.5, barH - (sCount > 1 ? 1 : 0))),
-            fill: seriesColor(s),
-            "data-series": s,
-            "data-index": c,
-            "data-value": val,
-          })
-        );
+        const hBar = Math.max(1.5, barH - (sCount > 1 ? 1 : 0));
+        svg.appendChild(makeSvgEl(document, "rect", { class: "eo-chart-bar", x: round2(leftX), y: round2(by), width: round2(barW), height: round2(hBar), fill: seriesColor(s), "data-series": s, "data-index": c, "data-value": val }));
+        labels.push({ x: val >= 0 ? leftX + barW + 4 : leftX - 4, y: by + hBar / 2 + 3, anchor: val >= 0 ? "start" : "end", val, cat: dataset.categories[c], allPercent: dataset.allPercent });
       }
       const stride = Math.max(1, Math.ceil(catCount / Math.max(2, Math.floor(box.height / 16))));
       if (c % stride === 0) {
-        svg.appendChild(
-          makeSvgEl(
-            document,
-            "text",
-            { class: "eo-chart-cat", x: round2(box.left - 6), y: round2(box.top + (c + 0.5) * groupH + 3), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "end" },
-            truncateLabel(dataset.categories[c] ?? String(c + 1), 8)
-          )
-        );
+        svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-cat", x: round2(box.left - 6), y: round2(box.top + (c + 0.5) * groupH + 3), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "end" }, truncateLabel(dataset.categories[c] ?? String(c + 1), 8)));
       }
     }
     svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-axis", x1: round2(zeroX), y1: box.top, x2: round2(zeroX), y2: round2(box.top + box.height), stroke: colors.axis, "stroke-width": "1" }));
+    fmtApi()?.renderDataLabels(document, svg, labels, chart, colors, CHART_KIT);
     return true;
   }
 
-  function renderLinePlot(document, svg, dataset, box, colors) {
+  function renderLinePlot(document, svg, dataset, box, colors, chart) {
     const ext = seriesExtent(dataset.series);
     if (!ext) return false;
-    const scale = buildNiceScale(ext.min, ext.max, true, 5);
+    const scale = scaleOf(ext.min, ext.max, true, 5, chart);
     const span = scale.max - scale.min || 1;
     const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
+    const labels = [];
 
     for (const tick of scale.ticks) {
       const ty = round2(yOf(tick));
-      svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: box.left, y1: ty, x2: round2(box.left + box.width), y2: ty, stroke: colors.grid, "stroke-width": "1" }));
-      svg.appendChild(
-        makeSvgEl(
-          document,
-          "text",
-          { class: "eo-chart-tick", x: round2(box.left - 6), y: round2(ty + 3), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "end" },
-          formatTickValue(tick, dataset.allPercent)
-        )
-      );
+      if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: box.left, y1: ty, x2: round2(box.left + box.width), y2: ty, stroke: colors.grid, "stroke-width": "1" }));
+      svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-tick", x: round2(box.left - 6), y: round2(ty + 3), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "end" }, formatTickValue(tick, dataset.allPercent)));
     }
 
     const catCount = Math.max(1, dataset.categories.length);
@@ -669,30 +630,21 @@
         segments.push((penDown ? "L " : "M ") + px + " " + py);
         penDown = true;
         markers.push({ px, py, c, val });
+        labels.push({ x: px, y: py - 6, val, cat: dataset.categories[c], allPercent: dataset.allPercent });
       }
-      if (segments.length > 0) {
-        svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-line", d: segments.join(" "), fill: "none", stroke: color, "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "data-series": s }));
-      }
-      for (const m of markers) {
-        svg.appendChild(makeSvgEl(document, "circle", { class: "eo-chart-marker", cx: m.px, cy: m.py, r: "3.2", fill: color, "data-series": s, "data-index": m.c, "data-value": m.val }));
-      }
+      if (segments.length > 0) svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-line", d: segments.join(" "), fill: "none", stroke: color, "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "data-series": s }));
+      for (const m of markers) svg.appendChild(makeSvgEl(document, "circle", { class: "eo-chart-marker", cx: m.px, cy: m.py, r: "3.2", fill: color, "data-series": s, "data-index": m.c, "data-value": m.val }));
     }
 
     const stride = Math.max(1, Math.ceil(catCount / Math.max(2, Math.floor(box.width / 44))));
     for (let c = 0; c < catCount; c += stride) {
-      svg.appendChild(
-        makeSvgEl(
-          document,
-          "text",
-          { class: "eo-chart-cat", x: round2(xAt(c)), y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" },
-          truncateLabel(dataset.categories[c] ?? String(c + 1), 9)
-        )
-      );
+      svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-cat", x: round2(xAt(c)), y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" }, truncateLabel(dataset.categories[c] ?? String(c + 1), 9)));
     }
+    fmtApi()?.renderDataLabels(document, svg, labels, chart, colors, CHART_KIT);
     return true;
   }
 
-  function renderPiePlot(document, svg, dataset, box, colors) {
+  function renderPiePlot(document, svg, dataset, box, colors, chart) {
     const first = dataset.series[0];
     if (!first) return { ok: false, legendItems: [] };
     const slices = [];
@@ -709,25 +661,13 @@
     const cx = round2(box.left + box.width / 2);
     const cy = round2(box.top + box.height / 2);
     const radius = round2(Math.max(16, Math.min(box.width, box.height) * 0.43));
-    const legendItems = slices.map((sl) => ({
-      color: sl.color,
-      label: sl.label + " (" + Math.round((sl.value / total) * 1000) / 10 + "%)",
-    }));
+    const legendItems = slices.map((sl) => ({ color: sl.color, label: sl.label + " (" + Math.round((sl.value / total) * 1000) / 10 + "%)" }));
+    const labels = [];
 
     if (slices.length === 1) {
-      svg.appendChild(
-        makeSvgEl(document, "circle", {
-          class: "eo-chart-slice",
-          cx,
-          cy,
-          r: radius,
-          fill: slices[0].color,
-          stroke: colors.bg,
-          "stroke-width": "1",
-          "data-index": slices[0].index,
-          "data-value": slices[0].value,
-        })
-      );
+      svg.appendChild(makeSvgEl(document, "circle", { class: "eo-chart-slice", cx, cy, r: radius, fill: slices[0].color, stroke: colors.bg, "stroke-width": "1", "data-index": slices[0].index, "data-value": slices[0].value }));
+      labels.push({ x: cx, y: cy + 3, val: slices[0].value, cat: slices[0].label, pct: 1, allPercent: dataset.allPercent });
+      fmtApi()?.renderDataLabels(document, svg, labels, chart, colors, CHART_KIT);
       return { ok: true, legendItems };
     }
 
@@ -735,29 +675,22 @@
     for (const sl of slices) {
       const sweep = (sl.value / total) * Math.PI * 2;
       const nextAngle = angle + sweep;
+      const mid = angle + sweep / 2;
       const x1 = round2(cx + radius * Math.cos(angle));
       const y1 = round2(cy + radius * Math.sin(angle));
       const x2 = round2(cx + radius * Math.cos(nextAngle));
       const y2 = round2(cy + radius * Math.sin(nextAngle));
       const largeArc = sweep > Math.PI ? 1 : 0;
       const d = `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2} Z`;
-      svg.appendChild(
-        makeSvgEl(document, "path", {
-          class: "eo-chart-slice",
-          d,
-          fill: sl.color,
-          stroke: colors.bg,
-          "stroke-width": "1.2",
-          "data-index": sl.index,
-          "data-value": sl.value,
-        })
-      );
+      svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-slice", d, fill: sl.color, stroke: colors.bg, "stroke-width": "1.2", "data-index": sl.index, "data-value": sl.value }));
+      labels.push({ x: cx + radius * 0.65 * Math.cos(mid), y: cy + radius * 0.65 * Math.sin(mid) + 3, val: sl.value, cat: sl.label, pct: sl.value / total, allPercent: dataset.allPercent });
       angle = nextAngle;
     }
+    fmtApi()?.renderDataLabels(document, svg, labels, chart, colors, CHART_KIT);
     return { ok: true, legendItems };
   }
 
-  function renderScatterPlot(document, svg, dataset, box, colors) {
+  function renderScatterPlot(document, svg, dataset, box, colors, chart) {
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -782,20 +715,21 @@
     if (totalPts === 0) return false;
 
     const xScale = buildNiceScale(minX, maxX, minX >= 0 && minX <= maxX * 0.25, 5);
-    const yScale = buildNiceScale(minY, maxY, minY >= 0 && minY <= maxY * 0.25, 5);
+    const yScale = scaleOf(minY, maxY, minY >= 0 && minY <= maxY * 0.25, 5, chart);
     const xSpan = xScale.max - xScale.min || 1;
     const ySpan = yScale.max - yScale.min || 1;
     const xOf = (v) => box.left + ((v - xScale.min) / xSpan) * box.width;
     const yOf = (v) => box.top + box.height - ((v - yScale.min) / ySpan) * box.height;
+    const labels = [];
 
     for (const txVal of xScale.ticks) {
       const tx = round2(xOf(txVal));
-      svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: tx, y1: box.top, x2: tx, y2: round2(box.top + box.height), stroke: colors.grid, "stroke-width": "1" }));
+      if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: tx, y1: box.top, x2: tx, y2: round2(box.top + box.height), stroke: colors.grid, "stroke-width": "1" }));
       svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-tick", x: tx, y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" }, formatTickValue(txVal, false)));
     }
     for (const tyVal of yScale.ticks) {
       const ty = round2(yOf(tyVal));
-      svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: box.left, y1: ty, x2: round2(box.left + box.width), y2: ty, stroke: colors.grid, "stroke-width": "1" }));
+      if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: box.left, y1: ty, x2: round2(box.left + box.width), y2: ty, stroke: colors.grid, "stroke-width": "1" }));
       svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-tick", x: round2(box.left - 6), y: round2(ty + 3), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "end" }, formatTickValue(tyVal, dataset.allPercent)));
     }
     svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-axis", x1: box.left, y1: round2(box.top + box.height), x2: round2(box.left + box.width), y2: round2(box.top + box.height), stroke: colors.axis, "stroke-width": "1" }));
@@ -810,21 +744,13 @@
         svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-scatter-line", d, fill: "none", stroke: color, "stroke-width": "1.2", "stroke-opacity": "0.55", "data-series": s }));
       }
       for (const p of pts) {
-        svg.appendChild(
-          makeSvgEl(document, "circle", {
-            class: "eo-chart-point",
-            cx: round2(xOf(p.x)),
-            cy: round2(yOf(p.y)),
-            r: "3.6",
-            fill: color,
-            "data-series": s,
-            "data-index": p.index,
-            "data-x": p.x,
-            "data-y": p.y,
-          })
-        );
+        const px = round2(xOf(p.x));
+        const py = round2(yOf(p.y));
+        svg.appendChild(makeSvgEl(document, "circle", { class: "eo-chart-point", cx: px, cy: py, r: "3.6", fill: color, "data-series": s, "data-index": p.index, "data-x": p.x, "data-y": p.y }));
+        labels.push({ x: px, y: py - 6, val: p.y, cat: dataset.categories[p.index], allPercent: dataset.allPercent });
       }
     }
+    fmtApi()?.renderDataLabels(document, svg, labels, chart, colors, CHART_KIT);
     return true;
   }
 
@@ -872,8 +798,8 @@
     const rightReserve = legendPos === "right" ? sideLegendW : 14;
     const topLegendH = legendPos === "top" ? 20 : 0;
     const bottomLegendH = legendPos === "bottom" ? 20 : 0;
-    const plotLeft = leftReserve + (isPie ? 14 : isBar ? 58 : 48);
-    const bottomAxisH = isPie ? 10 : 22;
+    const plotLeft = leftReserve + (isPie ? 14 : (isBar ? 58 : 48) + (chart?.yAxisTitle ? 14 : 0));
+    const bottomAxisH = isPie ? 10 : 22 + (chart?.xAxisTitle ? 12 : 0);
     const actualTop = plotTop + topLegendH;
     const plotW = Math.max(40, width - plotLeft - rightReserve);
     const plotH = Math.max(36, height - actualTop - bottomAxisH - bottomLegendH);
@@ -883,38 +809,41 @@
     let rendered = false;
     let legendItems = dataset.series.map((s, idx) => ({ color: seriesColor(idx), label: s.name }));
 
-    if (chart?.chartType === "bar") rendered = renderBarPlot(document, svg, dataset, box, colors);
-    else if (chart?.chartType === "line") rendered = renderLinePlot(document, svg, dataset, box, colors);
+    if (chart?.chartType === "bar") rendered = renderBarPlot(document, svg, dataset, box, colors, chart);
+    else if (chart?.chartType === "line") rendered = renderLinePlot(document, svg, dataset, box, colors, chart);
     else if (chart?.chartType === "pie") {
-      const pieRes = renderPiePlot(document, svg, dataset, box, colors);
+      const pieRes = renderPiePlot(document, svg, dataset, box, colors, chart);
       rendered = pieRes.ok;
       legendItems = pieRes.legendItems;
-    } else if (chart?.chartType === "scatter") rendered = renderScatterPlot(document, svg, dataset, box, colors);
+    } else if (chart?.chartType === "scatter") rendered = renderScatterPlot(document, svg, dataset, box, colors, chart);
     else if (Object.hasOwn(host.__EASYOFFICE_CHART_KINDS__ || {}, chart?.chartType)) {
       // doughnut, radar, bubble, stock and combo draw in their own files (`chart-kind-*.js`).
       const res = host.__EASYOFFICE_CHART_KINDS__[chart.chartType].render(CHART_KIT, document, svg, dataset, box, colors);
       rendered = res.ok;
       legendItems = res.legendItems;
-    } else rendered = renderColumnPlot(document, svg, dataset, box, colors);
+    } else rendered = renderColumnPlot(document, svg, dataset, box, colors, chart);
 
     if (!rendered) {
       svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-empty", x: round2(width / 2), y: round2(height / 2), fill: colors.muted, "font-size": "11", "font-family": "sans-serif", "text-anchor": "middle" }, "데이터 없음"));
-    } else if (legendPos !== "none") {
-      renderLegendGroup(
-        document,
-        svg,
-        legendItems,
-        legendPos,
-        {
-          width,
-          plotLeft,
-          plotTop: actualTop,
-          plotH,
-          legendX: legendPos === "left" ? 8 : plotLeft + plotW + 10,
-          legendY: legendPos === "top" ? plotTop + 12 : actualTop + plotH + bottomAxisH + 12,
-        },
-        colors
-      );
+    } else {
+      if (!isPie) fmtApi()?.renderAxisTitles(document, svg, chart, box, colors, CHART_KIT);
+      if (legendPos !== "none") {
+        renderLegendGroup(
+          document,
+          svg,
+          legendItems,
+          legendPos,
+          {
+            width,
+            plotLeft,
+            plotTop: actualTop,
+            plotH,
+            legendX: legendPos === "left" ? 8 : plotLeft + plotW + 10,
+            legendY: legendPos === "top" ? plotTop + 12 : actualTop + plotH + bottomAxisH + 12,
+          },
+          colors
+        );
+      }
     }
 
     return svg;
@@ -968,6 +897,7 @@
         };
     const out = { id: nextChartId(existingCharts), chartType, title, dataRange, switchRowCol, legend, anchor };
     if (series.length > 0) out.series = series;
+    fmtApi()?.copyFormat(spec, out);
     return out;
   }
 

@@ -4,9 +4,10 @@ use std::fmt::Write;
 
 use crate::EasyOfficeIpcRouter;
 use easyoffice_formats::{
-    ref_point_count, AnchorEdit, ChartAnchor, ChartKind, ChartLegendPos, ChartSeriesRef,
-    EasyOfficeError, SheetChart, SheetGrid, StrictJsonValue, MAX_CHARTS_PER_SHEET,
-    MAX_CHART_TEXT_BYTES, MAX_POINTS_PER_SERIES, MAX_SERIES_PER_CHART, MAX_SHEET_IMAGE_DIM_PX,
+    ref_point_count, AnchorEdit, ChartAnchor, ChartAxisBound, ChartFormatOptions, ChartKind,
+    ChartLegendPos, ChartSeriesRef, EasyOfficeError, SheetChart, SheetGrid, StrictJsonValue,
+    MAX_CHARTS_PER_SHEET, MAX_CHART_TEXT_BYTES, MAX_POINTS_PER_SERIES, MAX_SERIES_PER_CHART,
+    MAX_SHEET_IMAGE_DIM_PX,
 };
 use easyoffice_sheet::axis::rewrite_formula_refs;
 use easyoffice_sheet::{Axis, AxisEdit};
@@ -156,6 +157,58 @@ fn parse_series(v: Option<&StrictJsonValue>) -> Result<Vec<ChartSeriesRef>, Easy
     Ok(out)
 }
 
+fn opt_bool(
+    obj: &[(String, StrictJsonValue)],
+    key: &str,
+    default: bool,
+) -> Result<bool, EasyOfficeError> {
+    match StrictJsonValue::get_field(obj, key) {
+        None | Some(StrictJsonValue::Null) => Ok(default),
+        Some(StrictJsonValue::Bool(b)) => Ok(*b),
+        Some(_) => Err(bad(key)),
+    }
+}
+
+fn opt_axis_bound(
+    obj: &[(String, StrictJsonValue)],
+    key: &str,
+) -> Result<Option<ChartAxisBound>, EasyOfficeError> {
+    match StrictJsonValue::get_field(obj, key) {
+        None | Some(StrictJsonValue::Null) => Ok(None),
+        Some(StrictJsonValue::Number(s)) => s
+            .parse::<f64>()
+            .ok()
+            .and_then(ChartAxisBound::new)
+            .map(Some)
+            .ok_or_else(|| bad(key)),
+        Some(_) => Err(bad(key)),
+    }
+}
+
+fn parse_format_options(
+    obj: &[(String, StrictJsonValue)],
+) -> Result<ChartFormatOptions, EasyOfficeError> {
+    let x_axis_title = text_opt(obj, "xAxisTitle")?.unwrap_or_default();
+    let y_axis_title = text_opt(obj, "yAxisTitle")?.unwrap_or_default();
+    let y_min = opt_axis_bound(obj, "yMin")?;
+    let y_max = opt_axis_bound(obj, "yMax")?;
+    if let (Some(lo), Some(hi)) = (y_min, y_max) {
+        if lo.get() >= hi.get() {
+            return Err(bad("yMin/yMax"));
+        }
+    }
+    Ok(ChartFormatOptions {
+        x_axis_title,
+        y_axis_title,
+        y_min,
+        y_max,
+        show_gridlines: opt_bool(obj, "showGridlines", true)?,
+        show_data_labels: opt_bool(obj, "showDataLabels", false)?,
+        show_data_label_cat: opt_bool(obj, "showDataLabelCat", false)?,
+        show_data_label_pct: opt_bool(obj, "showDataLabelPct", false)?,
+    })
+}
+
 pub(crate) fn parse_charts(
     v: &StrictJsonValue,
     grid: &SheetGrid<'_>,
@@ -181,11 +234,7 @@ pub(crate) fn parse_charts(
             .ok_or_else(|| bad("chartType"))?;
         let title = text_opt(obj, "title")?.unwrap_or_default();
         let data_range = text_opt(obj, "dataRange")?.unwrap_or_default();
-        let switch_row_col = match StrictJsonValue::get_field(obj, "switchRowCol") {
-            None | Some(StrictJsonValue::Null) => false,
-            Some(StrictJsonValue::Bool(b)) => *b,
-            Some(_) => return Err(bad("switchRowCol")),
-        };
+        let switch_row_col = opt_bool(obj, "switchRowCol", false)?;
         let legend = match StrictJsonValue::get_field(obj, "legend") {
             None | Some(StrictJsonValue::Null) => ChartLegendPos::Right,
             Some(StrictJsonValue::Str(s)) => {
@@ -195,6 +244,7 @@ pub(crate) fn parse_charts(
         };
         let anchor = parse_anchor(StrictJsonValue::get_field(obj, "anchor"), grid)?;
         let series = parse_series(StrictJsonValue::get_field(obj, "series"))?;
+        let format = parse_format_options(obj)?;
         let chart = SheetChart {
             id,
             kind,
@@ -204,6 +254,7 @@ pub(crate) fn parse_charts(
             legend,
             anchor,
             series,
+            format,
         };
         if !chart.within_bounds() {
             return Err(over(
@@ -243,6 +294,35 @@ pub(crate) fn write_chart_json(out: &mut String, chart: &SheetChart, include_ser
         chart.switch_row_col,
         chart.legend.as_str()
     );
+    let f = &chart.format;
+    if !f.x_axis_title.is_empty() {
+        out.push_str(",\"xAxisTitle\":\"");
+        EasyOfficeIpcRouter::escape_json_into(out, &f.x_axis_title);
+        out.push('"');
+    }
+    if !f.y_axis_title.is_empty() {
+        out.push_str(",\"yAxisTitle\":\"");
+        EasyOfficeIpcRouter::escape_json_into(out, &f.y_axis_title);
+        out.push('"');
+    }
+    if let Some(lo) = f.y_min {
+        let _ = write!(out, ",\"yMin\":{}", lo.get());
+    }
+    if let Some(hi) = f.y_max {
+        let _ = write!(out, ",\"yMax\":{}", hi.get());
+    }
+    if !f.show_gridlines {
+        out.push_str(",\"showGridlines\":false");
+    }
+    if f.show_data_labels {
+        out.push_str(",\"showDataLabels\":true");
+    }
+    if f.show_data_label_cat {
+        out.push_str(",\"showDataLabelCat\":true");
+    }
+    if f.show_data_label_pct {
+        out.push_str(",\"showDataLabelPct\":true");
+    }
     if include_series_count {
         let _ = write!(out, ",\"seriesCount\":{}", chart.series.len());
     }

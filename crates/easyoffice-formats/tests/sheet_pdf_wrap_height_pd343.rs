@@ -513,6 +513,7 @@ fn wrapped_rows_trigger_page_breaks_and_adjust_two_cell_vs_one_cell_overlays() {
             categories_ref: None,
             values_ref: "S!$B$1:$B$2".to_string(),
         }],
+        ..SheetChart::default()
     });
 
     let media_sheets: Vec<OdsUnpacked> = vec![(
@@ -757,6 +758,7 @@ fn absolute_and_pixel_only_overlays_and_hidden_row_spans_respect_wrapped_rows() 
             categories_ref: None,
             values_ref: "Abs!$A$2:$A$3".to_string(),
         }],
+        ..SheetChart::default()
     });
     let px_pdf = String::from_utf8_lossy(
         &encode_sheet_pdf("px-ch", &sheets, &[px_chart_styling], &[]).unwrap(),

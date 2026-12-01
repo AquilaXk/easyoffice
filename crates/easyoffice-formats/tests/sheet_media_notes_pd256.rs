@@ -332,6 +332,7 @@ fn unified_sheet_with_chart_image_note_table_and_pivot_preserves_ooxml_order() {
                 categories_ref: Some("통합!$A$2:$A$3".to_string()),
                 values_ref: "통합!$B$2:$B$3".to_string(),
             }],
+            ..SheetChart::default()
         }],
         images: vec![SheetFloatingImage {
             id: "pic-1".to_string(),

@@ -365,6 +365,7 @@ pub struct SheetChart {
     pub legend: ChartLegendPos,
     pub anchor: ChartAnchor,
     pub series: Vec<ChartSeriesRef>,
+    pub format: crate::chart_kinds::ChartFormatOptions,
 }
 
 impl Default for SheetChart {
@@ -378,6 +379,7 @@ impl Default for SheetChart {
             legend: ChartLegendPos::Right,
             anchor: ChartAnchor::default(),
             series: Vec::new(),
+            format: crate::chart_kinds::ChartFormatOptions::default(),
         }
     }
 }
@@ -443,6 +445,7 @@ impl SheetChart {
             && self.series.len() <= MAX_SERIES_PER_CHART
             && self.anchor.within_bounds()
             && self.series.iter().all(ChartSeriesRef::within_bounds)
+            && self.format.within_bounds()
             && data_range_within_points_budget(&self.data_range, self.switch_row_col)
     }
 

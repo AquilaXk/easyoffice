@@ -79,6 +79,7 @@ fn chart(anchor: ChartAnchor) -> SheetChart {
             categories_ref: Some("S!$A$2:$A$3".to_string()),
             values_ref: "S!$B$2:$B$3".to_string(),
         }],
+        ..SheetChart::default()
     }
 }
 

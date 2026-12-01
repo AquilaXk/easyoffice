@@ -5,8 +5,83 @@
 //! For `ChartKind::Stock`, four or more series emit open-high-low-close (`c:upDownBars` +
 //! `c:hiLowLines`), while fewer emit high-low-close (`c:hiLowLines`).
 
+use std::fmt::Write;
+
 use crate::ooxml_presentation::{AX_ID_CAT, AX_ID_VAL};
-use crate::sheet_chart::ChartKind;
+use crate::sheet_chart::{ChartKind, MAX_CHART_TEXT_BYTES};
+use crate::XmlSanitizer;
+
+/// Finite axis bound stored as normalized IEEE-754 bits so [`SheetChart`] keeps sound `Eq`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChartAxisBound(u64);
+
+impl ChartAxisBound {
+    pub fn new(value: f64) -> Option<Self> {
+        if !value.is_finite() {
+            return None;
+        }
+        let normalized = if value == 0.0 { 0.0 } else { value };
+        Some(Self(normalized.to_bits()))
+    }
+
+    #[inline]
+    pub fn get(self) -> f64 {
+        f64::from_bits(self.0)
+    }
+}
+
+/// Axis titles, value bounds, gridlines, and data-label options of a spreadsheet chart (`PD-419`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChartFormatOptions {
+    pub x_axis_title: String,
+    pub y_axis_title: String,
+    pub y_min: Option<ChartAxisBound>,
+    pub y_max: Option<ChartAxisBound>,
+    pub show_gridlines: bool,
+    pub show_data_labels: bool,
+    pub show_data_label_cat: bool,
+    pub show_data_label_pct: bool,
+}
+
+impl Default for ChartFormatOptions {
+    fn default() -> Self {
+        Self {
+            x_axis_title: String::new(),
+            y_axis_title: String::new(),
+            y_min: None,
+            y_max: None,
+            show_gridlines: true,
+            show_data_labels: false,
+            show_data_label_cat: false,
+            show_data_label_pct: false,
+        }
+    }
+}
+
+impl ChartFormatOptions {
+    #[inline]
+    pub fn any_data_labels(&self) -> bool {
+        self.show_data_labels || self.show_data_label_cat || self.show_data_label_pct
+    }
+
+    pub fn is_default(&self) -> bool {
+        self.x_axis_title.is_empty()
+            && self.y_axis_title.is_empty()
+            && self.y_min.is_none()
+            && self.y_max.is_none()
+            && self.show_gridlines
+            && !self.any_data_labels()
+    }
+
+    pub fn within_bounds(&self) -> bool {
+        self.x_axis_title.len() <= MAX_CHART_TEXT_BYTES
+            && self.y_axis_title.len() <= MAX_CHART_TEXT_BYTES
+            && match (self.y_min, self.y_max) {
+                (Some(lo), Some(hi)) => lo.get() < hi.get(),
+                _ => true,
+            }
+    }
+}
 
 /// Axis configuration attached to a plot group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,29 +228,116 @@ pub(crate) fn plot_groups(kind: ChartKind, n: usize) -> Vec<PlotGroup> {
     }
 }
 
-/// Emits `<c:catAx>` / `<c:valAx>` XML inside `<c:plotArea>` per [`axes_of`].
-pub(crate) fn axes_xml(kind: ChartKind) -> String {
-    fn write_axis(tag: &str, id: &str, cross: &str, pos: &str, grid: &str) -> String {
-        format!(
-            "<c:{tag}><c:axId val=\"{id}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling>\
-             <c:delete val=\"0\"/><c:axPos val=\"{pos}\"/>{grid}<c:crossAx val=\"{cross}\"/></c:{tag}>"
-        )
+fn write_axis_title(xml: &mut String, title: &str) {
+    if title.is_empty() {
+        return;
     }
+    let _ = write!(
+        xml,
+        "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>\
+         <a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title>",
+        XmlSanitizer::escape(title)
+    );
+}
+
+/// Emits `<c:dLbls>` inside a DrawingML plot group when any data-label option is enabled (`PD-419`).
+pub(crate) fn data_labels_xml(format: &ChartFormatOptions) -> String {
+    if !format.any_data_labels() {
+        return String::new();
+    }
+    let val = u8::from(format.show_data_labels);
+    let cat = u8::from(format.show_data_label_cat);
+    let pct = u8::from(format.show_data_label_pct);
+    format!(
+        "<c:dLbls><c:showLegendKey val=\"0\"/><c:showVal val=\"{val}\"/>\
+         <c:showCatName val=\"{cat}\"/><c:showSerName val=\"0\"/>\
+         <c:showPercent val=\"{pct}\"/><c:showBubbleSize val=\"0\"/></c:dLbls>"
+    )
+}
+
+/// Emits `<c:catAx>` / `<c:valAx>` XML inside `<c:plotArea>` per [`axes_of`] using default options.
+pub(crate) fn axes_xml(kind: ChartKind) -> String {
+    axes_xml_with_format(kind, &ChartFormatOptions::default())
+}
+
+/// Emits `<c:catAx>` / `<c:valAx>` XML inside `<c:plotArea>` carrying axis titles, scaling bounds,
+/// and major gridline visibility (`PD-419`).
+pub(crate) fn axes_xml_with_format(kind: ChartKind, format: &ChartFormatOptions) -> String {
+    fn write_axis(
+        tag: &str,
+        id: &str,
+        cross: &str,
+        pos: &str,
+        title: &str,
+        scaling_bounds: (Option<ChartAxisBound>, Option<ChartAxisBound>),
+        grid: bool,
+    ) -> String {
+        let mut out = String::with_capacity(256);
+        let _ = write!(
+            out,
+            "<c:{tag}><c:axId val=\"{id}\"/><c:scaling><c:orientation val=\"minMax\"/>"
+        );
+        if let Some(hi) = scaling_bounds.1 {
+            let _ = write!(out, "<c:max val=\"{}\"/>", hi.get());
+        }
+        if let Some(lo) = scaling_bounds.0 {
+            let _ = write!(out, "<c:min val=\"{}\"/>", lo.get());
+        }
+        let _ = write!(
+            out,
+            "</c:scaling><c:delete val=\"0\"/><c:axPos val=\"{pos}\"/>"
+        );
+        if grid {
+            out.push_str("<c:majorGridlines/>");
+        }
+        write_axis_title(&mut out, title);
+        let _ = write!(out, "<c:crossAx val=\"{cross}\"/></c:{tag}>");
+        out
+    }
+    let title_for_pos = |pos: &str| match pos {
+        "b" | "t" => format.x_axis_title.as_str(),
+        _ => format.y_axis_title.as_str(),
+    };
+    let val_bounds = (format.y_min, format.y_max);
     match axes_of(kind) {
         Axes::None => String::new(),
         Axes::CatVal { cat_pos, val_pos } => {
-            write_axis("catAx", AX_ID_CAT, AX_ID_VAL, cat_pos, "")
-                + &write_axis(
-                    "valAx",
-                    AX_ID_VAL,
-                    AX_ID_CAT,
-                    val_pos,
-                    "<c:majorGridlines/>",
-                )
+            write_axis(
+                "catAx",
+                AX_ID_CAT,
+                AX_ID_VAL,
+                cat_pos,
+                title_for_pos(cat_pos),
+                (None, None),
+                false,
+            ) + &write_axis(
+                "valAx",
+                AX_ID_VAL,
+                AX_ID_CAT,
+                val_pos,
+                title_for_pos(val_pos),
+                val_bounds,
+                format.show_gridlines,
+            )
         }
         Axes::ValVal => {
-            write_axis("valAx", AX_ID_CAT, AX_ID_VAL, "b", "")
-                + &write_axis("valAx", AX_ID_VAL, AX_ID_CAT, "l", "<c:majorGridlines/>")
+            write_axis(
+                "valAx",
+                AX_ID_CAT,
+                AX_ID_VAL,
+                "b",
+                &format.x_axis_title,
+                (None, None),
+                false,
+            ) + &write_axis(
+                "valAx",
+                AX_ID_VAL,
+                AX_ID_CAT,
+                "l",
+                &format.y_axis_title,
+                val_bounds,
+                format.show_gridlines,
+            )
         }
     }
 }

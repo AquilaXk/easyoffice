@@ -7342,3 +7342,13 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `LocalSmartAssistant::diff_documents_lcs`, `UniversalFormatConverter::decode_rich`, `EasyOfficeIpcRouter::decode_base64`, `sheet-dialog-kit`을 그대로 재사용했다. (3) 이식한 외부 코드는 없다.
 - **Verified by** `cargo test -p easyoffice-app --test doc_compare_ipc_pd418`, `cargo test -p easyoffice-desktop native_menu`, `node --test scripts/test-webui-doc-compare-pd418.mjs scripts/test-webui-native-menu.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** 비교 결과를 현재 문서에 변경 내용 추적(`Insert`/`Delete` 리비전)으로 병합하는 기능을 추가할 때.
+
+## PD-419 — 시트 차트 서식(가로·세로 축 제목·축 최솟값/최댓값·주 눈금선·데이터 레이블) XLSX·PDF·화면 SVG 구현 (2026-12-02)
+
+- **Decision (P1.3 로드맵)** `docs/office-parity.md`의 시트 `차트 서식(제목·범례·축·데이터 레이블)`을 `일부` → `있음`으로 완성한다(시트 95.7% → 96.6%, 전체 91.3% → 91.6%).
+  1. **모델 및 상한 (`chart_kinds.rs`, `sheet_chart.rs`, `sheet_chart_json.rs`)**: `ChartAxisBound`(유한 `f64` 정규화 비트 래퍼)와 `ChartFormatOptions`(`x_axis_title`, `y_axis_title`, `y_min`, `y_max`, `show_gridlines`, `show_data_labels`, `show_data_label_cat`, `show_data_label_pct`)를 `SheetChart::format`에 추가했다. 축 제목 512바이트 초과, 비유한 숫자, `y_min >= y_max` 역전 범위는 모델·JSON·UI에서 모두 Fail-Closed로 거부한다.
+  2. **XLSX 왕복 및 PDF 벡터 (`xlsx_charts.rs`, `chart_kinds.rs`, `pdf_chart.rs`)**: ECMA-376 `§21.2.2` 스키마 순서에 맞춰 각 플롯 그룹의 `</c:ser>` 직후에 `<c:dLbls>`(`showVal`/`showCatName`/`showPercent`)를 쓰고, `<c:catAx>`/`<c:valAx>`에 축 제목(`<c:title>`), `<c:scaling>`(`<c:max>`/`<c:min>`), `<c:majorGridlines/>` 유무를 기록·파싱한다. 기본 서식 차트는 기존과 같은 XML을 유지한다. 벡터 PDF(`pdf_chart.rs`)도 축 제목·범위·눈금선·값 레이블을 반영한다. ODS는 `PD-263`에 따라 시트 개체(차트·그림·메모·피벗) 전체 미지원 경고 정책을 그대로 유지한다.
+  3. **화면·대화상자·실행 취소 (`sheet-chart-format.js`, `sheet-chart-ui.js`, `sheet-chart-svg.js`, `sheet-layout.js`, `index.html`)**: 차트 대화상자에 공식 한국어 라벨(`가로 축 제목`, `세로 축 제목`, `축 최솟값`, `축 최댓값`, `주 눈금선 표시`, `데이터 레이블`: `값`·`항목 이름`·`백분율`)을 추가하고 SVG 렌더러와 1단계 실행 취소·다시 실행을 연결했다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `SheetChart`, `XmlReader`, `XmlSanitizer`, `sheet-chart-svg.js`의 `CHART_KIT`, `sheet-dialog-kit`, `sheetHistory`를 그대로 확장했다. (3) 이식한 외부 코드는 없다.
+- **Verified by** `cargo test -p easyoffice-formats --test sheet_chart_format_pd419 --test sheet_charts_pd254 --test chart_kinds_pd402`, `cargo test -p easyoffice-app --test sheet_chart_format_ipc_pd419`, `node --test scripts/test-webui-sheet-chart-format-pd419.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
+- **Revisit when** ODS에 내장 차트(`Object N/content.xml`)와 시트 개체 저장을 도입하거나 차트 계열별 개별 색상·추세선 서식을 추가할 때.
