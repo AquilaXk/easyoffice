@@ -7380,3 +7380,10 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 의존성 없음. (2) 기존 `slide-canvas.js::setSlideLayout`({ recordUndo: true }), `SlideMasterLayout` 5종 PPTX/ODP 왕복, `slide-dialogs.js::openLayoutDialog`를 그대로 연결했다. (3) 이식 코드 없음.
 - **Verified by** `node --test scripts/test-webui-slide-layout-pd422.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** `비교`·`제목만` 등 추가 마스터 레이아웃 프리셋이나 마스터 개체 직접 편집을 도입할 때.
+
+## PD-423 — Pages 쓰기에 문서 기본값(`RichDefaults`) 문단 앞뒤 간격·줄 간격·글꼴 반영 (2026-12-02)
+
+- **Decision (P2 로드맵, PD-416 후속)** `pages_write/styles.rs`의 `Body` 문단 스타일 생성에 `doc.defaults`(`RichDefaults`)를 반영한다. `doc.defaults`가 `Some`이면 이미 검증된 Pages protobuf 필드 번호(문자 가방 필드 3 글꼴 크기·필드 5 글꼴 이름, 문단 가방 필드 1 맞춤·필드 4 탭 간격·필드 13 배수 줄 간격·필드 20 문단 뒤 간격·필드 21 문단 앞 간격·필드 40 목록 참조)를 오름차순과 정확한 `override_count`로 기록한다. 제어 문자 포함 글꼴 이름은 기본 글꼴로 되돌리고, 글꼴 크기(6–200pt)·탭 간격(1–1584pt)·문단 간격(`MAX_PARA_SPACING_TWIPS`)·줄 간격(10–1000%)은 모두 상한으로 절단한다. `doc.defaults`가 `None`이면 기존과 바이트 단위로 같다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 의존성 없음. (2) 기존 `pages_write/styles.rs::line_spacing_message`, `pages_schema` 필드 번호, `rich_read_pages` 문단 스타일 상속을 그대로 재사용했다. (3) 이식 코드 없음.
+- **Verified by** `cargo test -p easyoffice-formats --test pages_defaults_pd423 --test pages_write`, `cargo clippy -p easyoffice-formats --all-targets -- -D warnings`.
+- **Revisit when** PPTX·ODP `DeckSettings`에 테마 글꼴(`a:fontScheme`)과 마스터 기본 서식을 추가할 때.

@@ -16,8 +16,8 @@
 use super::package::{Blueprint, ComponentId, ROOT};
 use super::wire::{bytes, float, msg, reference, string, varint, Fld};
 use crate::{
-    EasyOfficeError, RichColumns, RichLineSpacing, RichListNumber, RichNumberEnclosure,
-    RichNumberFormat, RichScript,
+    EasyOfficeError, RichAlignment, RichColumns, RichDefaults, RichLineSpacing, RichListNumber,
+    RichNumberEnclosure, RichNumberFormat, RichScript, MAX_PARA_SPACING_TWIPS,
 };
 use std::collections::BTreeMap;
 
@@ -275,33 +275,74 @@ fn paragraph_style(
     bold: bool,
     stylesheet: u64,
     list: u64,
+    defaults: Option<&RichDefaults>,
 ) -> Vec<Fld> {
     let ink = || color(0.0, 0.0, 0.0);
+    let (size_pt, font_name, align_code, tab_pt) = match defaults {
+        Some(d) => {
+            let sz = f32::from(d.size_half_points.clamp(12, 400)) / 2.0;
+            let f = d
+                .font
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+                .unwrap_or(if bold { HEADING_FONT } else { BODY_FONT });
+            let align = match d.alignment {
+                Some(RichAlignment::Left) => 0,
+                Some(RichAlignment::Right) => 1,
+                Some(RichAlignment::Center) => 2,
+                Some(RichAlignment::Justify) => 3,
+                None => ALIGN_NATURAL,
+            };
+            let tab = d.tab_stop_twips.clamp(20, 31_680) as f32 / 20.0;
+            (sz, f, align, tab)
+        }
+        None => (
+            size,
+            if bold { HEADING_FONT } else { BODY_FONT },
+            ALIGN_NATURAL,
+            DEFAULT_TAB_STOPS_PT,
+        ),
+    };
+    let mut para_bag = vec![varint(1, align_code), float(4, tab_pt)];
+    if let Some(d) = defaults {
+        if d.line_240ths > 0 && d.line_240ths != 240 {
+            let pct = d.line_percent().clamp(10, 1_000) as u16;
+            para_bag.push(line_spacing_message(RichLineSpacing::Multiple(pct)));
+        }
+        if d.space_after_twips > 0 {
+            para_bag.push(float(
+                20,
+                d.space_after_twips.min(MAX_PARA_SPACING_TWIPS) as f32 / 20.0,
+            ));
+        }
+        if d.space_before_twips > 0 {
+            para_bag.push(float(
+                21,
+                d.space_before_twips.min(MAX_PARA_SPACING_TWIPS) as f32 / 20.0,
+            ));
+        }
+    }
+    para_bag.push(reference(40, list));
+    let override_count = 6u64 + para_bag.len() as u64;
     vec![
         header(Some((name, identifier)), stylesheet),
-        // `override_count`: six character properties and three paragraph properties below. A style
+        // `override_count`: six character properties plus the paragraph properties below. A style
         // whose bags hold properties while this says nothing is treated as setting none.
-        varint(10, 9),
+        varint(10, override_count),
         msg(
             11,
             vec![
                 varint(1, u64::from(bold)),
                 varint(2, 0),
-                float(3, size),
-                string(5, if bold { HEADING_FONT } else { BODY_FONT }),
+                float(3, size_pt),
+                string(5, font_name),
                 msg(7, ink()),
                 // The fill drawn inside the glyphs is the colour the app paints with.
                 msg(46, vec![msg(1, ink())]),
             ],
         ),
-        msg(
-            12,
-            vec![
-                varint(1, ALIGN_NATURAL),
-                float(4, DEFAULT_TAB_STOPS_PT),
-                reference(40, list),
-            ],
-        ),
+        msg(12, para_bag),
     ]
 }
 
@@ -362,7 +403,10 @@ const PALETTE: [u32; 27] = [
 
 impl Styles {
     /// Creates the named styles and the drawing presets in a new `DocumentStylesheet` component.
-    pub(super) fn define(bp: &mut Blueprint) -> Result<Self, EasyOfficeError> {
+    pub(super) fn define(
+        bp: &mut Blueprint,
+        defaults: Option<&RichDefaults>,
+    ) -> Result<Self, EasyOfficeError> {
         let (component, stylesheet) = bp.component("DocumentStylesheet");
         let list = bp.add(component, TYPE_LIST_STYLE, &list_style(stylesheet))?;
         let mut named = vec![(LIST_IDENTIFIER.to_string(), list)];
@@ -374,6 +418,7 @@ impl Styles {
             false,
             stylesheet,
             list,
+            defaults,
         );
         let body = bp.add(component, TYPE_PARAGRAPH_STYLE, &body_fields)?;
         named.push((BODY_IDENTIFIER.to_string(), body));
@@ -388,6 +433,7 @@ impl Styles {
                 true,
                 stylesheet,
                 list,
+                None,
             );
             *slot = bp.add(component, TYPE_PARAGRAPH_STYLE, &fields)?;
             named.push((identifier, *slot));

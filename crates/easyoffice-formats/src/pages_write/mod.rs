@@ -268,7 +268,7 @@ fn expected_blocks(doc: &RichDocument) -> Vec<ExpectedBlock> {
 /// Writes `doc` as a Pages package.
 pub fn pack_pages(doc: &RichDocument) -> Result<Vec<u8>, EasyOfficeError> {
     let mut bp = Blueprint::new();
-    let mut styles = Styles::define(&mut bp)?;
+    let mut styles = Styles::define(&mut bp, doc.defaults.as_ref())?;
     let body_id = bp.allocate();
     let setup = sections::resolve_page_setup(&mut bp, &doc.page_frame)?;
     let section_id = sections::write_section(&mut bp, &mut styles, doc)?;
