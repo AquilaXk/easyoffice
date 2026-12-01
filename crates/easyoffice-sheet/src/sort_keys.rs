@@ -248,9 +248,13 @@ impl SortColumn {
 ///
 /// The output `order[dst] = src` places original row `src` at sorted destination `dst`.
 pub fn sort_order(columns: &[SortColumn]) -> Vec<u32> {
-    let rows = columns.first().map_or(0, SortColumn::len);
+    let rows = columns.iter().map(SortColumn::len).min().unwrap_or(0);
     if rows == 0 {
         return Vec::new();
+    }
+    debug_assert!(columns.iter().all(|c| c.len() == rows));
+    if !columns.iter().all(|c| c.len() == rows) {
+        return (0..u32::try_from(rows).unwrap_or(u32::MAX)).collect();
     }
     let key_slice = if columns.len() > MAX_SORT_KEYS {
         &columns[..MAX_SORT_KEYS]

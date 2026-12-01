@@ -436,7 +436,7 @@ pub(crate) fn make_plan(
             reverse,
             ..
         } => {
-            if thresholds.is_empty() {
+            if thresholds.is_empty() || thresholds.len() > 16 {
                 return None;
             }
             let mut resolved = Vec::with_capacity(thresholds.len());

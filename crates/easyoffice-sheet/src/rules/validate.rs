@@ -7,13 +7,13 @@
 use super::cf::truthy;
 use super::data::{Cells, SheetCells};
 use crate::date_locale_parse::parse_date_serial_locale;
-use crate::{EvalContext, EvaluatedCellValue, MemoTable, PackedCellCoordinate, WorkbookEngine};
+use crate::{
+    EvalContext, EvaluatedCellValue, FormulaError, MemoTable, PackedCellCoordinate, WorkbookEngine,
+};
 use easyoffice_formats::{numeric_cell_value, CellBox, Cmp, DataValidation, DvAlert, DvKind};
 use std::time::Duration;
 
 const MAX_VALIDATION_TIME: Duration = Duration::from_secs(2);
-const CHECKBOX_TRUE_DEFAULT: &str = "TRUE";
-const CHECKBOX_FALSE_DEFAULT: &str = "FALSE";
 
 /// Validation decision for a candidate edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +33,9 @@ fn parse_cell_input(raw: &str) -> EvaluatedCellValue {
         return EvaluatedCellValue::Text(literal.to_string());
     }
     let trimmed = raw.trim();
+    if let Some(err) = FormulaError::from_code(trimmed) {
+        return EvaluatedCellValue::Error(err);
+    }
     if let Some(n) = numeric_cell_value(trimmed) {
         return EvaluatedCellValue::Number(n);
     }
@@ -75,6 +78,7 @@ fn eval_numeric_bound(expr_text: &str, kind: DvKind, cells: &mut dyn Cells) -> O
     }
     match cells.eval_formula(expr) {
         EvaluatedCellValue::Number(n) => Some(n),
+        EvaluatedCellValue::Boolean(b) => Some(f64::from(u8::from(b))),
         _ => None,
     }
 }
@@ -179,7 +183,7 @@ fn validate_against_rule(dv: &DataValidation, cells: &mut dyn Cells, input: &str
             let candidate = match parsed {
                 EvaluatedCellValue::Number(n) => Some(n),
                 EvaluatedCellValue::Text(ref s) if dv.kind == DvKind::Date => {
-                    parse_date_serial_locale(s)
+                    parse_date_serial_locale(s.trim())
                 }
                 EvaluatedCellValue::Text(ref s) => parse_clock_fraction(s),
                 _ => None,
@@ -202,10 +206,11 @@ fn validate_against_rule(dv: &DataValidation, cells: &mut dyn Cells, input: &str
         }
         DvKind::List => {
             let items = list_items(dv, cells);
+            let trimmed = input.trim();
             if dv.a.starts_with('=') {
-                items.iter().any(|item| item.eq_ignore_ascii_case(input))
+                items.iter().any(|item| item.eq_ignore_ascii_case(trimmed))
             } else {
-                items.iter().any(|item| item == input)
+                items.iter().any(|item| item == trimmed)
             }
         }
         DvKind::ListMultiple => {
@@ -224,16 +229,7 @@ fn validate_against_rule(dv: &DataValidation, cells: &mut dyn Cells, input: &str
             has_part
         }
         DvKind::Checkbox => {
-            let checked = if dv.a.trim().is_empty() {
-                CHECKBOX_TRUE_DEFAULT
-            } else {
-                dv.a.trim()
-            };
-            let unchecked = if dv.b.trim().is_empty() {
-                CHECKBOX_FALSE_DEFAULT
-            } else {
-                dv.b.trim()
-            };
+            let (checked, unchecked) = dv.checkbox_values();
             if checked.eq_ignore_ascii_case(unchecked) {
                 return false;
             }

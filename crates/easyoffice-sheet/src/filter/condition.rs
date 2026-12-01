@@ -30,7 +30,7 @@ impl Hasher for TextHasher {
         for &b in rest {
             h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(SEED_MUL);
         }
-        self.0 = h;
+        self.0 = (h ^ bytes.len() as u64).wrapping_mul(SEED_MUL);
     }
 
     #[inline]
@@ -153,7 +153,7 @@ impl CustomPredicate {
                 numeric_eq,
             } => {
                 if *negated {
-                    !matcher.is_match(text, scratch)
+                    text.is_empty() || !matcher.is_match(text, scratch)
                 } else {
                     !text.is_empty()
                         && (matcher.is_match(text, scratch)

@@ -553,3 +553,23 @@ fn column_bounded_row_insert_shifts_only_covered_columns_and_refuses_straddling_
     assert_eq!(shrunk.hidden_buttons, vec![1]);
     assert!(shrunk.calculated_columns.is_empty());
 }
+
+#[test]
+fn absolute_row_spans_quoted_colon_names_and_unicode_prefixes_behave_cleanly() {
+    let ins_row = edit(Axis::Row, EditKind::Insert, 2, 1);
+    assert_eq!(same("=SUM($1:$5)", ins_row), "=SUM($1:$6)");
+    assert_eq!(same("=SUM($2:5)", ins_row), "=SUM($3:6)");
+    assert_eq!(same("=SUM(1:$5)", ins_row), "=SUM(1:$6)");
+    assert_eq!(same("=SUM($$1:5)", ins_row), "=SUM($$1:5)");
+    assert_eq!(rw("='Q1:Q3'!A2", "T", "Q1:Q3", ins_row), "='Q1:Q3'!A3");
+    assert_eq!(
+        rw("='Q1:Q3'!A2:'Q1:Q3'!B5", "T", "Q1:Q3", ins_row),
+        "='Q1:Q3'!A3:'Q1:Q3'!B6"
+    );
+    assert_eq!(same("=매출A2+A2", ins_row), "=매출A2+A3");
+    assert_eq!(
+        same("=[Book's.xlsx]S!A2+A2", ins_row),
+        "=[Book's.xlsx]S!A2+A3"
+    );
+    assert_eq!(same("=Tbl1[']A2]+A2", ins_row), "=Tbl1[']A2]+A3");
+}

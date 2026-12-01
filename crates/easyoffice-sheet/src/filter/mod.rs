@@ -175,7 +175,7 @@ pub fn value_list(texts: &[String], excluded: &RowBits, query: &str, limit: usiz
             }
             continue;
         }
-        if raw.chars().count() > MAX_FILTER_TEXT_CHARS
+        if raw.chars().nth(MAX_FILTER_TEXT_CHARS).is_some()
             || (!needle.is_empty() && !raw.to_lowercase().contains(&needle))
         {
             index.insert(raw.as_str(), NOT_INDEXED);

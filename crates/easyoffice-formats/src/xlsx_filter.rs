@@ -15,14 +15,25 @@
 
 use crate::sheet_filter::{
     CustomCondition, CustomOp, DateGroup, DateUnit, DynamicDate, FilterColumn, FilterCriteria,
-    SheetFilter, MAX_FILTER_COLUMNS, MAX_FILTER_DATE_GROUPS, MAX_FILTER_VALUES, MAX_TOP_ITEMS,
-    MAX_TOP_PERCENT,
+    SheetFilter, MAX_FILTER_COLUMNS, MAX_FILTER_DATE_GROUPS, MAX_FILTER_TEXT_CHARS,
+    MAX_FILTER_VALUES, MAX_TOP_ITEMS, MAX_TOP_PERCENT,
 };
 use crate::sheet_styling::sheet_rules::xlsx_rules::DxfTable;
 use crate::sheet_styling::xlsx_filter_dxf::{DxfColor, DxfColors};
 use crate::xml_stream::{Attrs, XmlEvent};
 use crate::{CellBox, XmlSanitizer};
 use std::fmt::Write;
+
+#[inline]
+fn capped_text(s: &str) -> String {
+    if s.len() <= MAX_FILTER_TEXT_CHARS {
+        return s.to_string();
+    }
+    match s.char_indices().nth(MAX_FILTER_TEXT_CHARS + 1) {
+        Some((end, _)) => s[..end].to_string(),
+        None => s.to_string(),
+    }
+}
 
 /// What the column element being read holds so far.
 enum Open {
@@ -145,7 +156,7 @@ impl<'a> FilterScan<'a> {
                 if let (Open::Values { values, .. }, Some(val)) = (&mut self.open, attrs.get("val"))
                 {
                     if values.len() <= MAX_FILTER_VALUES {
-                        values.push(val.into_owned());
+                        values.push(capped_text(&val));
                     }
                 }
             }
@@ -206,6 +217,10 @@ impl<'a> FilterScan<'a> {
         let Open::Custom { conditions, .. } = &mut self.open else {
             return;
         };
+        if conditions.len() >= 2 {
+            self.open = Open::Unsupported;
+            return;
+        }
         let op = match attrs.get("operator") {
             None => None,
             Some(name) => match CustomOp::from_name(&name) {
@@ -218,7 +233,10 @@ impl<'a> FilterScan<'a> {
         };
         conditions.push(CustomCondition {
             op,
-            text: attrs.get("val").map(|v| v.into_owned()).unwrap_or_default(),
+            text: attrs
+                .get("val")
+                .map(|v| capped_text(&v))
+                .unwrap_or_default(),
         });
     }
 
@@ -742,5 +760,10 @@ mod tests {
             "<autoFilter ref=\"A1:B9\"><filterColumn colId=\"0\"><filters><filter val=\"{long}\"/></filters></filterColumn></autoFilter>"
         );
         assert_eq!(scan(&xml), None);
+        let custom_flood = format!(
+            "<autoFilter ref=\"A1:B9\"><filterColumn colId=\"0\"><customFilters>{}</customFilters></filterColumn></autoFilter>",
+            "<customFilter val=\"a\"/>".repeat(10)
+        );
+        assert_eq!(scan(&custom_flood).unwrap().columns, Vec::new());
     }
 }

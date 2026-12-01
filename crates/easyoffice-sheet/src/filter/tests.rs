@@ -490,3 +490,37 @@ fn statistic_criteria_see_only_the_rows_the_other_columns_leave() {
     );
     assert_eq!(hidden_of(&alone, &data[1..]), vec![0, 3, 4]);
 }
+
+#[test]
+fn negated_wildcard_custom_filter_keeps_blank_cells() {
+    let col = texts(&["alpha", "", "beta"]);
+    let criteria = FilterCriteria::Custom {
+        and: false,
+        first: CustomCondition {
+            op: Some(CustomOp::NotEqual),
+            text: "a*".into(),
+        },
+        second: None,
+    };
+    let filter = filter_over(3, vec![FilterColumn { col: 0, criteria }]);
+    assert_eq!(hidden_of(&filter, &[ColumnText::text(0, &col)]), vec![0]);
+
+    let star_filter = filter_over(
+        3,
+        vec![FilterColumn {
+            col: 0,
+            criteria: FilterCriteria::Custom {
+                and: false,
+                first: CustomCondition {
+                    op: Some(CustomOp::NotEqual),
+                    text: "*".into(),
+                },
+                second: None,
+            },
+        }],
+    );
+    assert_eq!(
+        hidden_of(&star_filter, &[ColumnText::text(0, &col)]),
+        vec![0, 2]
+    );
+}

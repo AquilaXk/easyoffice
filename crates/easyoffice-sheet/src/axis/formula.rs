@@ -117,27 +117,29 @@ impl Endpoint {
 
 fn parse_endpoint(bytes: &[u8], start: usize) -> Option<Endpoint> {
     let mut cur = start;
-    let col_fixed = bytes.get(cur) == Some(&b'$');
-    if col_fixed {
+    let leading_dollar = bytes.get(cur) == Some(&b'$');
+    if leading_dollar {
         cur += 1;
     }
     let alpha_start = cur;
     while bytes.get(cur).is_some_and(u8::is_ascii_alphabetic) {
         cur += 1;
     }
-    let col = if cur > alpha_start {
-        Some((col_to_zero_based(&bytes[alpha_start..cur])?, col_fixed))
+
+    let (col, row_fixed) = if cur > alpha_start {
+        let col = (col_to_zero_based(&bytes[alpha_start..cur])?, leading_dollar);
+        let row_fixed = bytes.get(cur) == Some(&b'$');
+        if row_fixed {
+            cur += 1;
+        }
+        (Some(col), row_fixed)
     } else {
-        if col_fixed {
+        if bytes.get(cur) == Some(&b'$') {
             return None;
         }
-        None
+        (None, leading_dollar)
     };
 
-    let row_fixed = bytes.get(cur) == Some(&b'$');
-    if row_fixed {
-        cur += 1;
-    }
     let digit_start = cur;
     while bytes.get(cur).is_some_and(u8::is_ascii_digit) {
         cur += 1;
@@ -353,7 +355,7 @@ fn shift_ref_unit(unit: &mut RefUnit, edit: &AxisEdit, collapse: bool) -> ShiftO
     let lo = b_opt.map_or(a, |(b, _)| a.min(b));
     let hi = b_opt.map_or(a, |(b, _)| a.max(b));
     let shifted = edit.shift_span(lo, hi).or_else(|| {
-        (collapse && lo == hi && edit.kind == EditKind::Delete)
+        (collapse && unit.second.is_none() && edit.kind == EditKind::Delete)
             .then_some((edit.at.min(edit.limit() - 1), edit.at.min(edit.limit() - 1)))
     });
     let Some((new_lo, new_hi)) = shifted else {
@@ -417,32 +419,6 @@ fn skip_quoted_literal(bytes: &[u8], start: usize, quote: u8) -> usize {
     i
 }
 
-#[inline]
-fn skip_structured_brackets(bytes: &[u8], start: usize) -> usize {
-    let mut depth = 0usize;
-    let mut i = start;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' => {
-                if i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-            }
-            b'[' => depth += 1,
-            b']' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return i + 1;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
 fn skip_external_prefix_end(text: &str, start: usize) -> usize {
     let Some(prefix) = parse_sheet_prefix(text, start) else {
         return start;
@@ -480,14 +456,20 @@ pub(super) fn scan_refs(
                 continue;
             }
             b'[' => {
-                let end_bracket = skip_structured_brackets(bytes, i);
-                i = skip_external_prefix_end(text, end_bracket);
+                if let Some(end_bracket) = easyoffice_formats::group_end(text, i) {
+                    i = skip_external_prefix_end(text, end_bracket);
+                } else {
+                    i += 1;
+                }
                 continue;
             }
             _ => {}
         }
 
-        let boundary = i == 0 || !is_ident_byte(bytes[i - 1]) && bytes[i - 1] != b'.';
+        let boundary = match text[..i].chars().next_back() {
+            None => true,
+            Some(ch) => !ch.is_alphanumeric() && ch != '_' && ch != '.' && ch != '$',
+        };
         if !boundary {
             i += text[i..].chars().next().map_or(1, char::len_utf8);
             continue;
@@ -499,15 +481,11 @@ pub(super) fn scan_refs(
                 i = parse_ref_unit(text, body_start, None).map_or(body_start, |u| u.end());
                 continue;
             }
-            let unit = if prefix.end.is_none() {
-                parse_ref_unit(
-                    text,
-                    body_start,
-                    Some(prefix.quoted_whole.as_deref().unwrap_or(&prefix.start)),
-                )
-            } else {
-                parse_ref_unit(text, body_start, None)
-            };
+            let head_sheet = prefix
+                .quoted_whole
+                .as_deref()
+                .or_else(|| prefix.end.is_none().then_some(prefix.start.as_str()));
+            let unit = parse_ref_unit(text, body_start, head_sheet);
             let site = RefSite {
                 start: i,
                 prefix_len: prefix.len,
@@ -577,12 +555,21 @@ pub fn rewrite_formula_refs(
     edit: &AxisEdit,
     collapse: bool,
 ) -> Option<String> {
+    let sheet_matches = |name: &str| {
+        if name.is_ascii() && target_sheet.is_ascii() {
+            name.eq_ignore_ascii_case(target_sheet)
+        } else {
+            name.to_lowercase() == target_sheet.to_lowercase()
+        }
+    };
     scan_refs(text, |site| {
         let mut unit = site.unit.clone()?;
-        let points_to_target = match site.sheet.as_deref() {
-            None => own_sheet.eq_ignore_ascii_case(target_sheet),
-            Some(s) if site.end_sheet.is_none() => s.eq_ignore_ascii_case(target_sheet),
-            _ => false,
+        let points_to_target = if let Some(whole) = site.quoted_whole.as_deref() {
+            sheet_matches(whole)
+        } else if let Some(s) = site.sheet.as_deref() {
+            site.end_sheet.is_none() && sheet_matches(s)
+        } else {
+            sheet_matches(own_sheet)
         };
         if !points_to_target {
             return None;

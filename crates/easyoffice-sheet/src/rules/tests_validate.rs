@@ -133,3 +133,22 @@ fn a_custom_check_that_runs_out_of_time_rejects_and_restores_the_cell() {
     assert!(matches!(verdict, Verdict::Invalid { .. }));
     assert_eq!(wb.sheet("Sheet1").unwrap().get_raw_cell("B2"), Some("keep"));
 }
+
+#[test]
+fn list_trims_whitespace_and_custom_recognizes_error_literals() {
+    let mut wb = WorkbookEngine::new();
+    wb.add_sheet("Sheet1");
+    let mut s = session_with(
+        wb,
+        vec![
+            rule(DvKind::List, "red,green"),
+            rule(DvKind::Custom, "ISERROR(B2)"),
+        ],
+    );
+    assert!(accepts(&mut s, "B2", " red "));
+    let mut wb2 = WorkbookEngine::new();
+    wb2.add_sheet("Sheet1");
+    let mut s2 = session_with(wb2, vec![rule(DvKind::Custom, "ISERROR(B2)")]);
+    assert!(accepts(&mut s2, "B2", "#N/A"));
+    assert!(!accepts(&mut s2, "B2", "ok"));
+}

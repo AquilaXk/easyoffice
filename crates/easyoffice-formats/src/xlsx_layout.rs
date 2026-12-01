@@ -243,7 +243,7 @@ pub(crate) fn layout_cols_xml(styling: &SheetStyling, unlocked_xf: usize) -> Str
     if events.is_empty() {
         return String::new();
     }
-    events.sort_unstable_by_key(|ev| ev.pos);
+    events.sort_unstable_by_key(|ev| (ev.pos, ev.kind));
 
     let mut hidden_depth = 0u32;
     let mut unlocked_depth = 0u32;
@@ -425,6 +425,35 @@ mod tests {
             layout_cols_xml(&styling, 0),
             cols_xml(&styling.columns, styling.digit_px())
         );
+    }
+
+    #[test]
+    fn adjacent_custom_width_columns_preserve_every_width_alongside_hidden_cols() {
+        let mut columns = BTreeMap::new();
+        for c in 0..24u32 {
+            columns.insert(c, 70 + (c % 5) * 15);
+        }
+        let styling = SheetStyling {
+            columns,
+            hidden_cols: vec![(0, 0), (10, 11)],
+            outline: Outline {
+                cols: vec![(0, 23, 1)],
+                ..Outline::default()
+            },
+            ..SheetStyling::default()
+        };
+        let xml = layout_cols_xml(&styling, 0);
+        for c in 0..24u32 {
+            let expected_w = px_to_xlsx_width(70 + (c % 5) * 15, styling.digit_px());
+            assert!(
+                xml.contains(&format!(
+                    r#"min="{idx}" max="{idx}" width="{expected_w}""#,
+                    idx = c + 1
+                )),
+                "col {} missing expected width {expected_w} in: {xml}",
+                c + 1
+            );
+        }
     }
 
     #[test]
