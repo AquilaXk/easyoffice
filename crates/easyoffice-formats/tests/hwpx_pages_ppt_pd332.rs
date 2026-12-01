@@ -211,10 +211,13 @@ fn hwpx_table_headers_and_notes_roundtrip_without_duplicate_labels() {
                 ],
                 ..RichParagraph::default()
             }),
-            RichBlock::Table(RichTable::new(vec![
-                vec!["구분".to_string(), "값".to_string()],
-                vec!["항목".to_string(), "100".to_string()],
-            ])),
+            RichBlock::Table(RichTable {
+                header_rows: 1,
+                ..RichTable::new(vec![
+                    vec!["구분".to_string(), "값".to_string()],
+                    vec!["항목".to_string(), "100".to_string()],
+                ])
+            }),
             RichBlock::Table(RichTable::new(vec![vec![
                 "단일 행".to_string(),
                 "유지".to_string(),

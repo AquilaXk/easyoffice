@@ -604,14 +604,7 @@ impl SectionWriter {
             |hu| hu.iter().copied().fold(0u32, u32::saturating_add),
         );
         let no_adjust = if col_widths_hu.is_some() { "1" } else { "0" };
-        let explicit_headers = (table.header_rows as usize).min(row_cnt);
-        let header_count = if explicit_headers > 0 {
-            explicit_headers
-        } else if row_cnt > 1 {
-            1
-        } else {
-            0
-        };
+        let header_count = (table.header_rows as usize).min(row_cnt);
         let repeat_header = if header_count > 0 { "1" } else { "0" };
         let tbl_id = self.next_table_id;
         self.next_table_id += 1;

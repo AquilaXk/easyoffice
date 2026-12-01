@@ -256,6 +256,26 @@ fn odt_and_hwpx_round_trip_fields_bookmarks_and_table_header_rows() {
     };
     assert_eq!(ht.header_rows, 2);
 
+    // Non-header multi-row table keeps header_rows = 0 across both ODT and HWPX round-trips.
+    let plain_tbl_doc = RichDocument {
+        title: "일반 표".to_string(),
+        blocks: vec![RichBlock::Table(RichTable::new(vec![
+            vec!["A".to_string(), "B".to_string()],
+            vec!["1".to_string(), "2".to_string()],
+        ]))],
+        ..RichDocument::default()
+    };
+    for (fmt, fname) in [
+        (DocumentFormat::Odt, "plain_tbl.odt"),
+        (DocumentFormat::Hwpx, "plain_tbl.hwpx"),
+    ] {
+        let back = decode(&encode(&plain_tbl_doc, fmt), fname);
+        let RichBlock::Table(t) = &back.blocks[0] else {
+            panic!("expected table");
+        };
+        assert_eq!(t.header_rows, 0, "{fmt:?} must keep header_rows=0");
+    }
+
     // Save loss is 0 for DOCX, ODT, and HWPX when only fields/bookmarks/header rows are used.
     assert_eq!(doc_save_loss(&doc, DocumentFormat::Docx).word_features, 0);
     assert_eq!(doc_save_loss(&doc, DocumentFormat::Odt).word_features, 0);
