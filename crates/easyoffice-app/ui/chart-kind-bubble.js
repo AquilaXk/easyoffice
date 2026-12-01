@@ -26,9 +26,11 @@
     return MIN_RADIUS_PX;
   }
 
-  function render(kit, document, svg, dataset, box, colors) {
+  function render(kit, document, svg, dataset, box, colors, chart) {
     if (!(box?.width > 0 && box?.height > 0)) return { ok: false, legendItems: [] };
     const { makeSvgEl, seriesColor, round2, buildNiceScale, formatTickValue } = kit;
+    const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
+    const showGrid = !fmtApi || fmtApi.showGridlines(chart);
     const groups = pairs(dataset);
     const xValues = Array.isArray(dataset?.xValues) ? dataset.xValues : [];
 
@@ -62,23 +64,28 @@
     if (count === 0) return { ok: false, legendItems: [] };
 
     const xScale = buildNiceScale(minX, maxX, minX >= 0 && minX <= maxX * 0.25, TARGET_TICKS);
-    const yScale = buildNiceScale(minY, maxY, minY >= 0 && minY <= maxY * 0.25, TARGET_TICKS);
+    const yScale = fmtApi
+      ? fmtApi.resolveScale(buildNiceScale, minY, maxY, minY >= 0 && minY <= maxY * 0.25, TARGET_TICKS, chart)
+      : buildNiceScale(minY, maxY, minY >= 0 && minY <= maxY * 0.25, TARGET_TICKS);
     const xSpan = xScale.max - xScale.min || 1;
     const ySpan = yScale.max - yScale.min || 1;
     const xOf = (v) => box.left + ((v - xScale.min) / xSpan) * box.width;
     const yOf = (v) => box.top + box.height - ((v - yScale.min) / ySpan) * box.height;
+    const clampY = (y) => Math.max(box.top, Math.min(box.top + box.height, y));
 
     for (let i = 0; i < xScale.ticks.length; i += 1) {
       const tx = round2(xOf(xScale.ticks[i]));
-      svg.appendChild(makeSvgEl(document, "line", {
-        class: "eo-chart-gridline",
-        x1: tx,
-        y1: box.top,
-        x2: tx,
-        y2: round2(box.top + box.height),
-        stroke: colors.grid,
-        "stroke-width": "1",
-      }));
+      if (showGrid) {
+        svg.appendChild(makeSvgEl(document, "line", {
+          class: "eo-chart-gridline",
+          x1: tx,
+          y1: box.top,
+          x2: tx,
+          y2: round2(box.top + box.height),
+          stroke: colors.grid,
+          "stroke-width": "1",
+        }));
+      }
       svg.appendChild(makeSvgEl(document, "text", {
         class: "eo-chart-tick",
         x: tx,
@@ -92,15 +99,17 @@
 
     for (let i = 0; i < yScale.ticks.length; i += 1) {
       const ty = round2(yOf(yScale.ticks[i]));
-      svg.appendChild(makeSvgEl(document, "line", {
-        class: "eo-chart-gridline",
-        x1: box.left,
-        y1: ty,
-        x2: round2(box.left + box.width),
-        y2: ty,
-        stroke: colors.grid,
-        "stroke-width": "1",
-      }));
+      if (showGrid) {
+        svg.appendChild(makeSvgEl(document, "line", {
+          class: "eo-chart-gridline",
+          x1: box.left,
+          y1: ty,
+          x2: round2(box.left + box.width),
+          y2: ty,
+          stroke: colors.grid,
+          "stroke-width": "1",
+        }));
+      }
       svg.appendChild(makeSvgEl(document, "text", {
         class: "eo-chart-tick",
         x: round2(box.left - 6),
@@ -133,16 +142,20 @@
 
     const maxRadius = (Math.min(box.width, box.height) * LARGEST_DIAMETER_RATIO) / 2;
     const legendItems = new Array(groups.length);
+    const labels = [];
     for (let g = 0; g < groups.length; g += 1) {
       const color = seriesColor(g);
       const sorted = bubbles[g].slice().sort((a, b) => b.size - a.size);
       for (let i = 0; i < sorted.length; i += 1) {
         const b = sorted[i];
+        const bx = round2(xOf(b.x));
+        const by = round2(clampY(yOf(b.y)));
+        const br = round2(radiusOf(b.size, maxSize, maxRadius));
         svg.appendChild(makeSvgEl(document, "circle", {
           class: "eo-chart-bubble",
-          cx: round2(xOf(b.x)),
-          cy: round2(yOf(b.y)),
-          r: round2(radiusOf(b.size, maxSize, maxRadius)),
+          cx: bx,
+          cy: by,
+          r: br,
           fill: color,
           "fill-opacity": "0.65",
           stroke: color,
@@ -153,10 +166,12 @@
           "data-y": b.y,
           "data-size": b.size,
         }));
+        labels.push({ x: bx, y: Math.max(box.top + 8, by - br - 3), val: b.y, cat: dataset.categories?.[b.index], allPercent: dataset.allPercent });
       }
       legendItems[g] = { color: seriesColor(groups[g].index), label: groups[g].y?.name || "" };
     }
 
+    fmtApi?.renderDataLabels(document, svg, labels, chart, colors, kit);
     return { ok: true, legendItems };
   }
 

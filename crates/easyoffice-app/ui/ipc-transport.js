@@ -29,15 +29,15 @@
     return err;
   }
 
-  function isCopilotAssistantPayload(command, payload) {
-    return command === "run_smart_assistant" && /"action"\s*:\s*"copilot_/.test(String(payload ?? ""));
+  function isScopedAssistantPayload(command, payload) {
+    return command === "run_smart_assistant" && /"action"\s*:\s*"(?:copilot_|compare_documents")/.test(String(payload ?? ""));
   }
 
   function createIpcTransport({ document, desktopBridge }) {
     function reportFailure(command, msg, payload) {
       const feedback = document.getElementById("status-command-feedback");
       if (feedback) feedback.textContent = REJECTED_PREFIX + msg;
-      if (isCopilotAssistantPayload(command, payload)) return;
+      if (isScopedAssistantPayload(command, payload)) return;
       const targetId = RESULT_TARGETS[command];
       const target = targetId ? document.getElementById(targetId) : null;
       if (target) target.textContent = REJECTED_PREFIX + msg;

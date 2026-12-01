@@ -329,3 +329,93 @@ fn hostile_fields_and_excess_bookmarks_are_dropped_in_odt_and_hwpx() {
         assert_eq!(kept, MAX_BOOKMARKS, "{fmt:?}");
     }
 }
+
+#[test]
+fn hwpx_unknown_field_end_keeps_open_hyperlink_and_consecutive_bookmarks_survive_odt_and_hwpx() {
+    // 1) Consecutive bookmark starts before the same text must preserve BOTH bookmarks.
+    let bm_doc = RichDocument {
+        title: "연속 책갈피".to_string(),
+        blocks: vec![RichBlock::Paragraph(RichParagraph {
+            runs: vec![
+                RichRun {
+                    bookmark_start: Some("BmFirst".to_string()),
+                    ..RichRun::default()
+                },
+                RichRun {
+                    text: "본문".to_string(),
+                    bookmark_start: Some("BmSecond".to_string()),
+                    bookmark_end: Some("BmSecond".to_string()),
+                    ..RichRun::default()
+                },
+                RichRun {
+                    bookmark_end: Some("BmFirst".to_string()),
+                    ..RichRun::default()
+                },
+            ],
+            ..RichParagraph::default()
+        })],
+        ..RichDocument::default()
+    };
+    for (fmt, name) in [
+        (DocumentFormat::Odt, "multi_bm.odt"),
+        (DocumentFormat::Hwpx, "multi_bm.hwpx"),
+    ] {
+        let back = decode(&encode(&bm_doc, fmt), name);
+        let RichBlock::Paragraph(p) = &back.blocks[0] else {
+            panic!("expected paragraph");
+        };
+        let starts: Vec<&str> = p
+            .runs
+            .iter()
+            .filter_map(|r| r.bookmark_start.as_deref())
+            .collect();
+        assert!(
+            starts.contains(&"BmFirst") && starts.contains(&"BmSecond"),
+            "{fmt:?} dropped consecutive bookmark start: {starts:?}"
+        );
+    }
+
+    // 2) An HWPX unknown <hp:fieldEnd beginIDRef="99"/> inside an open HYPERLINK (id="1")
+    //    must NOT terminate the enclosing hyperlink prematurely.
+    let link_doc = RichDocument {
+        title: "링크".to_string(),
+        blocks: vec![RichBlock::Paragraph(RichParagraph {
+            runs: vec![RichRun {
+                text: "앞부분".to_string(),
+                link: Some("https://example.org".to_string()),
+                ..RichRun::default()
+            }],
+            ..RichParagraph::default()
+        })],
+        ..RichDocument::default()
+    };
+    let hwpx = encode(&link_doc, DocumentFormat::Hwpx);
+    let mut entries = ZipArchiveCodec::unpack(&hwpx, &ZipSecurityPolicy::default()).unwrap();
+    for entry in &mut entries {
+        if entry.path == "Contents/section0.xml" {
+            let xml = String::from_utf8(entry.data.clone()).unwrap();
+            let patched = xml.replace(
+                "<hp:t>앞부분</hp:t>",
+                "<hp:t>앞부분</hp:t></hp:run><hp:run charPrIDRef=\"0\"><hp:ctrl><hp:fieldBegin id=\"99\" type=\"MEMO\" name=\"\" editable=\"0\" dirty=\"0\"/></hp:ctrl></hp:run><hp:run charPrIDRef=\"0\"><hp:ctrl><hp:fieldEnd beginIDRef=\"99\"/></hp:ctrl></hp:run><hp:run charPrIDRef=\"0\"><hp:t>뒷부분</hp:t>",
+            );
+            assert_ne!(patched, xml, "expected target run in section0.xml");
+            entry.data = patched.into_bytes();
+        }
+    }
+    let pairs: Vec<(String, Vec<u8>)> = entries.into_iter().map(|e| (e.path, e.data)).collect();
+    let patched_hwpx = ZipArchiveCodec::pack_compressed(&pairs).unwrap();
+    let back = decode(&patched_hwpx, "nested_field.hwpx");
+    let RichBlock::Paragraph(p) = &back.blocks[0] else {
+        panic!("expected paragraph");
+    };
+    let tail = p
+        .runs
+        .iter()
+        .find(|r| r.text.contains("뒷부분"))
+        .expect("tail run");
+    assert_eq!(
+        tail.link.as_deref(),
+        Some("https://example.org"),
+        "unrelated fieldEnd must not close enclosing hyperlink"
+    );
+}

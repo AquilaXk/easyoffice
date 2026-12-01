@@ -34,7 +34,7 @@
     return `M ${pt(r, a0)} A ${r} ${r} 0 ${largeArc} 1 ${pt(r, a1)} L ${pt(r0, a1)} A ${r0} ${r0} 0 ${largeArc} 0 ${pt(r0, a0)} Z`;
   }
 
-  function render(kit, document, svg, dataset, box, colors) {
+  function render(kit, document, svg, dataset, box, colors, chart) {
     if (!(box?.width > 0 && box?.height > 0)) return { ok: false, legendItems: [] };
     const rows = sliceRows(dataset);
     let total = 0;
@@ -42,18 +42,22 @@
     if (rows.length === 0 || !(total > 0) || !Number.isFinite(total)) return { ok: false, legendItems: [] };
 
     const { makeSvgEl, seriesColor, round2 } = kit;
+    const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
     const half = Math.max(MIN_HALF_PX, Math.min(box.width, box.height) / 2);
     const cx = round2(box.left + box.width / 2);
     const cy = round2(box.top + box.height / 2);
     const outerR = round2(half * RING_SCALE);
     const innerR = round2((outerR * INNER_RATIO) / OUTER_RATIO);
+    const midR = (innerR + outerR) / 2;
     const radPerUnit = TAU / total;
 
     const legendItems = new Array(rows.length);
+    const labels = [];
     let angle = START_RAD;
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i];
       const sweep = rows.length === 1 ? TAU - FULL_CIRCLE_EPS : row.value * radPerUnit;
+      const mid = angle + sweep / 2;
       const color = seriesColor(row.index);
       svg.appendChild(makeSvgEl(document, "path", {
         class: "eo-chart-slice eo-chart-doughnut",
@@ -64,9 +68,18 @@
         "data-index": row.index,
         "data-value": row.value,
       }));
+      labels.push({
+        x: cx + midR * Math.cos(mid),
+        y: cy + midR * Math.sin(mid) + 3,
+        val: row.value,
+        cat: row.label,
+        pct: row.value / total,
+        allPercent: dataset.allPercent,
+      });
       legendItems[i] = { color, label: row.label + " (" + Math.round((row.value / total) * 1000) / 10 + "%)" };
       angle += sweep;
     }
+    fmtApi?.renderDataLabels(document, svg, labels, chart, colors, kit);
     return { ok: true, legendItems };
   }
 

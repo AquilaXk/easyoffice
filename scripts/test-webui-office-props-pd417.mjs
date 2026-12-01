@@ -119,4 +119,12 @@ test("office-props normalizer strips control chars, preserves comment newlines, 
   assert.equal(res.title.includes("\n"), false);
   assert.equal(res.author, "작성자");
   assert.equal(res.comments, "첫줄\n둘째줄");
+
+  // Surrogate pairs crossing the 1024-byte UTF-8 boundary must never leave a lone surrogate.
+  const emojiOver = "a".repeat(1022) + "😀😀";
+  const clamped = normalize({ title: emojiOver });
+  assert.equal(new TextEncoder().encode(clamped.title).length, 1022);
+  assert.equal(clamped.title.isWellFormed ? clamped.title.isWellFormed() : true, true);
+  const exactEmoji = "😀".repeat(256); // 256 * 4 = 1024 bytes exact
+  assert.equal(normalize({ title: exactEmoji + "😀" }).title, exactEmoji);
 });

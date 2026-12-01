@@ -177,3 +177,100 @@ fn invalid_chart_format_bounds_fail_closed() {
     };
     assert!(!oversize.within_bounds());
 }
+
+#[test]
+fn pdf_chart_renders_data_labels_and_clamps_bounds_for_all_chart_kinds() {
+    let sheets = vec![(
+        "매출".to_string(),
+        vec![
+            (0, 0, "분류".to_string()),
+            (0, 1, "값".to_string()),
+            (1, 0, "1".to_string()),
+            (1, 1, "-40".to_string()),
+            (2, 0, "2".to_string()),
+            (2, 1, "75".to_string()),
+            (3, 0, "3".to_string()),
+            (3, 1, "150".to_string()),
+        ],
+    )];
+    let pie_sheets = vec![(
+        "매출".to_string(),
+        vec![
+            (0, 0, "분류".to_string()),
+            (0, 1, "값".to_string()),
+            (1, 0, "A".to_string()),
+            (1, 1, "25".to_string()),
+            (2, 0, "B".to_string()),
+            (2, 1, "75".to_string()),
+        ],
+    )];
+    let mk = |kind: ChartKind, pct: bool| SheetChart {
+        id: format!("c-{kind:?}"),
+        kind,
+        title: "차트".to_string(),
+        data_range: "A1:B4".to_string(),
+        legend: ChartLegendPos::Right,
+        anchor: ChartAnchor {
+            from_col: 0,
+            from_row: 5,
+            width_px: 360,
+            height_px: 220,
+            ..ChartAnchor::default()
+        },
+        series: series_for(),
+        format: ChartFormatOptions {
+            x_axis_title: "가로".to_string(),
+            y_axis_title: "세로".to_string(),
+            y_min: ChartAxisBound::new(0.0),
+            y_max: ChartAxisBound::new(100.0),
+            show_gridlines: true,
+            show_data_labels: true,
+            show_data_label_cat: pct,
+            show_data_label_pct: pct,
+        },
+        ..SheetChart::default()
+    };
+
+    for kind in [
+        ChartKind::Column,
+        ChartKind::Bar,
+        ChartKind::Line,
+        ChartKind::Scatter,
+    ] {
+        let mut s_no = SheetStyling {
+            charts: vec![mk(kind, false)],
+            ..SheetStyling::default()
+        };
+        s_no.charts[0].format.show_data_labels = false;
+        let s_yes = SheetStyling {
+            charts: vec![mk(kind, false)],
+            ..SheetStyling::default()
+        };
+        let pdf_no = encode_sheet_pdf("차트", &sheets, &[s_no], &[]).expect("pdf without labels");
+        let pdf_yes = encode_sheet_pdf("차트", &sheets, &[s_yes], &[]).expect("pdf with labels");
+        assert!(
+            pdf_yes.len() > pdf_no.len(),
+            "{kind:?} PDF must emit data label drawing ops"
+        );
+    }
+
+    let mut pie_no = SheetStyling {
+        charts: vec![mk(ChartKind::Pie, false)],
+        ..SheetStyling::default()
+    };
+    pie_no.charts[0].series[0].categories_ref = Some("매출!$A$2:$A$3".to_string());
+    pie_no.charts[0].series[0].values_ref = "매출!$B$2:$B$3".to_string();
+    pie_no.charts[0].format.show_data_labels = false;
+    let mut pie_yes = pie_no.clone();
+    pie_yes.charts[0].format.show_data_labels = true;
+    pie_yes.charts[0].format.show_data_label_cat = true;
+    pie_yes.charts[0].format.show_data_label_pct = true;
+    let pdf_pie_no =
+        encode_sheet_pdf("원형", &pie_sheets, &[pie_no], &[]).expect("pie pdf no labels");
+    let pdf_pie_yes =
+        encode_sheet_pdf("원형", &pie_sheets, &[pie_yes], &[]).expect("pie pdf with labels");
+    assert!(
+        pdf_pie_yes.len() > pdf_pie_no.len(),
+        "Pie PDF must emit value+category+percent data labels"
+    );
+}

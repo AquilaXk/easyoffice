@@ -81,6 +81,35 @@ impl ChartFormatOptions {
                 _ => true,
             }
     }
+
+    /// Formats a chart data label combining enabled category, value, and percentage fields.
+    pub(crate) fn format_label(
+        &self,
+        val: f64,
+        cat: Option<&str>,
+        pct: Option<f64>,
+        fmt_num: impl Fn(f64) -> String,
+    ) -> Option<String> {
+        if !self.any_data_labels() {
+            return None;
+        }
+        let mut parts: Vec<String> = Vec::with_capacity(3);
+        if self.show_data_label_cat {
+            if let Some(c) = cat.filter(|s| !s.trim().is_empty()) {
+                parts.push(c.trim().to_string());
+            }
+        }
+        if self.show_data_labels && val.is_finite() {
+            parts.push(fmt_num(val));
+        }
+        if self.show_data_label_pct {
+            if let Some(p) = pct.filter(|p| p.is_finite()) {
+                let pct10 = (p * 1000.0).round() / 10.0;
+                parts.push(format!("{pct10}%"));
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
 }
 
 /// Axis configuration attached to a plot group.

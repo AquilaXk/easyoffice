@@ -130,13 +130,20 @@ pub(crate) struct OdtWordState {
 }
 
 impl OdtWordState {
-    pub(crate) fn on_bookmark_start(&mut self, name: &str) {
+    pub(crate) fn on_bookmark_start(&mut self, name: &str, runs: Option<&mut Vec<RichRun>>) {
         if self.bookmark_count >= MAX_BOOKMARKS {
             return;
         }
         if let Some(bm) = safe_bookmark_name(name) {
             self.bookmark_count += 1;
-            self.pending_bookmark_start = Some(bm);
+            if let Some(prev) = self.pending_bookmark_start.replace(bm) {
+                if let Some(runs) = runs {
+                    runs.push(RichRun {
+                        bookmark_start: Some(prev),
+                        ..RichRun::default()
+                    });
+                }
+            }
         }
     }
 

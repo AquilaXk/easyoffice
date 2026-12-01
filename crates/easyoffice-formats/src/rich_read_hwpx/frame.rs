@@ -434,7 +434,7 @@ impl SectionWalker {
                             matched = true;
                         }
                     }
-                    if !matched {
+                    if !matched && (end_ref.is_empty() || self.link_id.is_none()) {
                         self.link = None;
                         self.link_id = None;
                         if end_ref.is_empty() {
@@ -500,7 +500,14 @@ impl SectionWalker {
                     if self.bookmark_count < MAX_BOOKMARKS {
                         if let Some(bm) = safe_bookmark_name(&name) {
                             self.bookmark_count += 1;
-                            self.pending_bookmark_start = Some(bm.clone());
+                            if let Some(prev) = self.pending_bookmark_start.replace(bm.clone()) {
+                                if let Some(top) = self.paras.last_mut() {
+                                    top.runs.push(RichRun {
+                                        bookmark_start: Some(prev),
+                                        ..RichRun::default()
+                                    });
+                                }
+                            }
                             self.active_bookmarks.push((id, bm));
                         }
                     }

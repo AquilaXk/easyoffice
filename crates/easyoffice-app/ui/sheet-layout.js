@@ -442,7 +442,7 @@
         anchor: normalizeChartAnchor(item.anchor),
       };
       if (series && series.length > 0) out.series = series;
-      return host.__EASYOFFICE_SHEET_CHART_FORMAT__ ? host.__EASYOFFICE_SHEET_CHART_FORMAT__.copyFormat(item, out) : out;
+      return host.__EASYOFFICE_SHEET_CHART_FORMAT__ ? host.__EASYOFFICE_SHEET_CHART_FORMAT__.copyFormat(item, out, { strict: false }) : out;
     });
   }
 

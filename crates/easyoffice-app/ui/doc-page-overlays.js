@@ -27,11 +27,12 @@
     }
   }
 
+  function tableRowCount(el) {
+    const rows = el?.querySelectorAll ? el.querySelectorAll("tr").length : 1;
+    return Math.max(1, rows);
+  }
+
   function unitLineCount(el, sliceH, lh, isFirstSlice) {
-    if (el?.tagName === "TABLE") {
-      const rows = el.querySelectorAll ? el.querySelectorAll("tr").length : 1;
-      return Math.max(1, rows);
-    }
     if (sliceH > 0) return Math.max(1, Math.round(sliceH / lh));
     return isFirstSlice ? 1 : 0;
   }
@@ -54,11 +55,18 @@
     for (const unit of plan.units) {
       if (emitted >= MAX_LINE_NUMBERS) break;
       const el = unit.el;
-      if (!el || NON_TEXT_TAGS.has(el.tagName) || el.dataset?.eoHf !== undefined) continue;
+      if (!el || el.dataset?.eoHf !== undefined) continue;
+      if (NON_TEXT_TAGS.has(el.tagName)) {
+        if (el.dataset?.eoSectionBreak) sectionResetPending = true;
+        continue;
+      }
       const unitHeight = Math.max(0, Number(unit.height) || 0);
       const lh = Math.max(12, Number(unit.lh) || DEFAULT_LINE_HEIGHT_PX);
       const startPage = Math.max(0, Math.min(count - 1, Number(unit.page) || 0));
       const endPage = Math.max(startPage, Math.min(count - 1, Number(unit.endPage ?? startPage)));
+      const isTable = el.tagName === "TABLE";
+      const totalTableRows = isTable ? tableRowCount(el) : 0;
+      let remainingTableRows = totalTableRows;
 
       for (let k = startPage; k <= endPage && emitted < MAX_LINE_NUMBERS; k += 1) {
         if (restart === "newPage" && k !== lastPage) {
@@ -74,8 +82,20 @@
         const sliceTop = Math.max(unit.top, winTop);
         const sliceBottom = unitHeight > 0 ? Math.min(unit.top + unitHeight, winBottom) : sliceTop + lh;
         const sliceH = Math.max(0, sliceBottom - sliceTop);
-        const lines = unitLineCount(el, sliceH, lh, k === startPage);
-        const stepY = el.tagName === "TABLE" && lines > 0 && sliceH > 0 ? sliceH / lines : lh;
+        let lines;
+        if (isTable) {
+          if (k === endPage) {
+            lines = Math.max(0, remainingTableRows);
+          } else {
+            const pagesLeft = endPage - k;
+            const share = unitHeight > 0 ? Math.round(totalTableRows * (sliceH / unitHeight)) : Math.ceil(remainingTableRows / (pagesLeft + 1));
+            lines = remainingTableRows > pagesLeft ? Math.max(1, Math.min(remainingTableRows - pagesLeft, share)) : Math.min(1, remainingTableRows);
+          }
+          remainingTableRows = Math.max(0, remainingTableRows - lines);
+        } else {
+          lines = unitLineCount(el, sliceH, lh, k === startPage);
+        }
+        const stepY = isTable && lines > 0 && sliceH > 0 ? sliceH / lines : lh;
         const baseY = sliceTop - k * geo.pitch;
 
         for (let j = 0; j < lines && emitted < MAX_LINE_NUMBERS; j += 1) {
@@ -96,10 +116,13 @@
 
   function appendOverlaysToPage(document, pageEl, watermark, items, gapPx) {
     if (watermark) {
-      const wm = document.createElement("span");
+      const wm = document.createElement("div");
       wm.className = WM_CLASS;
       wm.setAttribute("aria-hidden", "true");
-      wm.textContent = watermark;
+      const wmText = document.createElement("span");
+      wmText.className = "eo-page-watermark-text";
+      wmText.textContent = watermark;
+      wm.appendChild(wmText);
       pageEl.appendChild(wm);
     }
     if (items && items.length > 0) {

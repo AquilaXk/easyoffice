@@ -23,20 +23,23 @@
     return { ok: true, value: Object.is(n, -0) ? 0 : n };
   }
 
-  function copyFormat(src, dst) {
+  function copyFormat(src, dst, opts) {
     if (!src || typeof src !== "object" || !dst) return dst;
+    const strict = opts?.strict !== false;
     const xTitle = trimText(src.xAxisTitle);
     const yTitle = trimText(src.yAxisTitle);
     if (xTitle) dst.xAxisTitle = xTitle;
     if (yTitle) dst.yAxisTitle = yTitle;
     const lo = parseOptionalBound(src.yMin);
     const hi = parseOptionalBound(src.yMax);
-    if (!lo.ok || !hi.ok) throw new Error(lo.error || hi.error);
-    if (lo.value !== undefined && hi.value !== undefined && lo.value >= hi.value) {
-      throw new Error("축 최솟값은 최댓값보다 작아야 합니다.");
+    if (!lo.ok || !hi.ok) {
+      if (strict) throw new Error(lo.error || hi.error);
+    } else if (lo.value !== undefined && hi.value !== undefined && lo.value >= hi.value) {
+      if (strict) throw new Error("축 최솟값은 최댓값보다 작아야 합니다.");
+    } else {
+      if (lo.value !== undefined) dst.yMin = lo.value;
+      if (hi.value !== undefined) dst.yMax = hi.value;
     }
-    if (lo.value !== undefined) dst.yMin = lo.value;
-    if (hi.value !== undefined) dst.yMax = hi.value;
     if (src.showGridlines === false) dst.showGridlines = false;
     if (src.showDataLabels === true) dst.showDataLabels = true;
     if (src.showDataLabelCat === true) dst.showDataLabelCat = true;
@@ -130,7 +133,7 @@
     return parts.join(" ");
   }
 
-  function renderAxisTitles(document, svg, chart, box, colors, kit) {
+  function renderAxisTitles(document, svg, chart, box, colors, kit, leftReserve = 0) {
     if (!chart) return;
     const xTitle = String(chart.xAxisTitle || "").trim();
     const yTitle = String(chart.yAxisTitle || "").trim();
@@ -154,7 +157,8 @@
       );
     }
     if (yTitle) {
-      const tx = 12;
+      const gutter = Math.max(0, Number(leftReserve) || 0);
+      const tx = kit.round2(gutter + 12);
       const ty = kit.round2(box.top + box.height / 2);
       svg.appendChild(
         kit.makeSvgEl(

@@ -197,14 +197,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+}
+.eo-page-watermark-text {
   font-size: 5em;
   font-weight: 600;
   color: var(--ui-border);
   opacity: 0.45;
   transform: rotate(-45deg);
-  pointer-events: none;
-  user-select: none;
-  overflow: hidden;
   white-space: nowrap;
 }
 .eo-page-linenums {

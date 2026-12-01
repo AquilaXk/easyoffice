@@ -108,3 +108,79 @@ test("DOC 문서 비교 displays >512 cap warning, Fail-Closed errors, and stays
   h.host.__EASYOFFICE_NATIVE_MENU__("tool:doc-compare");
   assert.equal(byId(h, "doc-compare-dialog").open, false);
 });
+
+test("DOC compare extracts <div> and mixed <p>+<div> blocks, preserves #smart-summary-output on failure, pre-checks file.size, and ignores stale async responses", async () => {
+  let resolveFirst;
+  let callIndex = 0;
+  const h = await createWorkspaceHarness({
+    search: "?module=DOC&win=w-doc-cmp-reg",
+    tauriInvoke: async (command, args) => {
+      if (command === "get_workspace_bootstrap") {
+        return JSON.stringify({ platform: "macOS", shortcutModifier: "⌘", sheetSessions: false, openTabs: [] });
+      }
+      if (command === "run_smart_assistant") {
+        const body = JSON.parse(args.payload);
+        if (body.action !== "compare_documents") return null;
+        callIndex += 1;
+        if (callIndex === 1) throw new Error("지원하지 않는 파일");
+        if (callIndex === 2) {
+          return new Promise((resolve) => { resolveFirst = resolve; });
+        }
+        return JSON.stringify({
+          status: "OK", truncated: false, maxParagraphs: 512, beforeCount: 1, afterCount: 1, warning: "",
+          summary: { unchanged: 1, removed: 0, added: 0 },
+          lines: [{ kind: "unchanged", text: "최신 결과" }],
+        });
+      }
+      return null;
+    },
+  });
+  await flushAsyncTurns(10);
+
+  const cmp = h.host.__EASYOFFICE_DOC_COMPARE__;
+  const ed = byId(h, "doc-editor");
+  // Leaf <div> paragraphs (contenteditable Enter) and mixed <p>+<div>.
+  while (ed.firstChild) ed.removeChild(ed.firstChild);
+  const d1 = h.document.createElement("div"); d1.textContent = "첫 줄";
+  const d2 = h.document.createElement("div"); d2.textContent = "둘째 줄";
+  const tb = h.document.createElement("div"); tb.className = "doc-table-toolbar"; tb.textContent = "도구";
+  for (const n of [d1, d2, tb]) ed.appendChild(n);
+  assert.deepEqual(cmp.extractParagraphs(ed), ["첫 줄", "둘째 줄"]);
+
+  while (ed.firstChild) ed.removeChild(ed.firstChild);
+  const p1 = h.document.createElement("p"); p1.textContent = "머리말";
+  const d3 = h.document.createElement("div"); d3.textContent = "입력 문단";
+  ed.appendChild(p1);
+  ed.appendChild(d3);
+  assert.deepEqual(cmp.extractParagraphs(ed), ["머리말", "입력 문단"]);
+
+  // Failure must NOT overwrite #smart-summary-output.
+  const summaryOut = byId(h, "smart-summary-output");
+  if (summaryOut) summaryOut.textContent = "기존 요약";
+  h.host.__EASYOFFICE_NATIVE_MENU__("tool:doc-compare");
+  await cmp.compareBytes("bad.xlsx", new Uint8Array([1, 2, 3]));
+  assert.ok(byId(h, "doc-compare-status").textContent.includes("지원하지 않는"));
+  if (summaryOut) assert.equal(summaryOut.textContent, "기존 요약");
+
+  // File size > 10 MiB rejected before arrayBuffer() is even called.
+  const input = byId(h, "doc-compare-file-input");
+  let readCalled = false;
+  input.files = [{ name: "huge.docx", size: 11 * 1024 * 1024, arrayBuffer: async () => { readCalled = true; return new ArrayBuffer(0); } }];
+  input.dispatchEvent({ type: "change", target: input });
+  await flushAsyncTurns(4);
+  assert.equal(readCalled, false);
+  assert.ok(byId(h, "doc-compare-status").textContent.includes("10 MiB"));
+
+  // Stale response from an earlier slow request must not overwrite a newer result.
+  const slowPromise = cmp.compareBytes("slow.docx", new Uint8Array([1, 2]));
+  await cmp.compareBytes("fast.docx", new Uint8Array([3, 4]));
+  assert.equal(byId(h, "doc-compare-list").textContent.includes("최신 결과"), true);
+  resolveFirst(JSON.stringify({
+    status: "OK", truncated: false, maxParagraphs: 512, beforeCount: 1, afterCount: 1, warning: "",
+    summary: { unchanged: 0, removed: 1, added: 0 },
+    lines: [{ kind: "removed", text: "오래된 결과" }],
+  }));
+  await slowPromise;
+  assert.equal(byId(h, "doc-compare-list").textContent.includes("최신 결과"), true);
+  assert.equal(byId(h, "doc-compare-list").textContent.includes("오래된 결과"), false);
+});

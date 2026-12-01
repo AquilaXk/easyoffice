@@ -81,6 +81,23 @@ pub(crate) fn document_properties_xml(doc: &crate::RichDocument) -> String {
     properties_core_xml(&doc.properties, &doc.display_title())
 }
 
+/// Appends `text` into `target` up to `max_bytes` total UTF-8 bytes without allocating past the cap.
+fn push_bounded_utf8(target: &mut String, text: &str, max_bytes: usize) {
+    let rem = max_bytes.saturating_sub(target.len());
+    if rem == 0 {
+        return;
+    }
+    if text.len() <= rem {
+        target.push_str(text);
+        return;
+    }
+    let mut end = rem;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    target.push_str(&text[..end]);
+}
+
 /// Shared OOXML `docProps/core.xml` reader (ECMA-376 Part 2 §11, Fail-Closed event cap & property bounds).
 pub(crate) fn read_core_properties(core: Option<&str>, include_title: bool) -> CoreProperties {
     let Some(xml) = core else {
@@ -90,7 +107,12 @@ pub(crate) fn read_core_properties(core: Option<&str>, include_title: bool) -> C
     let mut out = CoreProperties::default();
     let mut active: Option<u8> = None;
     let mut depth = 0usize;
-    while let Ok(Some(ev)) = reader.next_event() {
+    loop {
+        let ev = match reader.next_event() {
+            Ok(Some(ev)) => ev,
+            Ok(None) => break,
+            Err(_) => return CoreProperties::default(),
+        };
         match ev {
             XmlEvent::Start { name, .. } => {
                 depth += 1;
@@ -114,9 +136,7 @@ pub(crate) fn read_core_properties(core: Option<&str>, include_title: bool) -> C
                         3 => &mut out.keywords,
                         _ => &mut out.comments,
                     };
-                    if target.len() < MAX_PROPERTY_BYTES * 2 {
-                        target.push_str(&text);
-                    }
+                    push_bounded_utf8(target, &text, MAX_PROPERTY_BYTES * 2);
                 }
             }
             XmlEvent::End(_) => {
@@ -189,7 +209,12 @@ pub(crate) fn read_odf_meta_properties(meta: Option<&str>, include_title: bool) 
     let mut in_meta = false;
     let mut active: Option<u8> = None;
     let mut depth = 0usize;
-    while let Ok(Some(ev)) = reader.next_event() {
+    loop {
+        let ev = match reader.next_event() {
+            Ok(Some(ev)) => ev,
+            Ok(None) => break,
+            Err(_) => return CoreProperties::default(),
+        };
         match ev {
             XmlEvent::Start { name, .. } => {
                 depth += 1;
@@ -220,9 +245,7 @@ pub(crate) fn read_odf_meta_properties(meta: Option<&str>, include_title: bool) 
                         4 => &mut out.comments,
                         _ => &mut initial_creator,
                     };
-                    if target.len() < MAX_PROPERTY_BYTES * 2 {
-                        target.push_str(&text);
-                    }
+                    push_bounded_utf8(target, &text, MAX_PROPERTY_BYTES * 2);
                 }
             }
             XmlEvent::End(name) => {

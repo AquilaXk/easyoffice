@@ -500,6 +500,7 @@
   const fmtApi = () => host.__EASYOFFICE_SHEET_CHART_FORMAT__;
   const scaleOf = (lo, hi, z, n, ch) => (fmtApi() ? fmtApi().resolveScale(buildNiceScale, lo, hi, z, n, ch) : buildNiceScale(lo, hi, z, n));
   const showGrid = (ch) => !fmtApi() || fmtApi().showGridlines(ch);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
   function renderColumnPlot(document, svg, dataset, box, colors, chart) {
     const ext = seriesExtent(dataset.series);
@@ -507,7 +508,8 @@
     const scale = scaleOf(ext.min, ext.max, true, 5, chart);
     const span = scale.max - scale.min || 1;
     const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
-    const zeroY = yOf(0);
+    const clampY = (y) => clamp(y, box.top, box.top + box.height);
+    const zeroY = clampY(yOf(0));
     const labels = [];
 
     for (const tick of scale.ticks) {
@@ -534,13 +536,14 @@
       for (let s = 0; s < sCount; s += 1) {
         const val = dataset.series[s].values[c];
         if (typeof val !== "number" || !Number.isFinite(val)) continue;
-        const vy = yOf(val);
-        const topY = val >= 0 ? vy : zeroY;
+        const vy = clampY(yOf(val));
+        const topY = Math.min(vy, zeroY);
         const barH = Math.max(val === 0 ? 1 : 0.5, Math.abs(zeroY - vy));
         const bx = box.left + c * groupW + padX + s * barW;
         const wBar = Math.max(1.5, barW - (sCount > 1 ? 1 : 0));
         svg.appendChild(makeSvgEl(document, "rect", { class: "eo-chart-bar", x: round2(bx), y: round2(topY), width: round2(wBar), height: round2(barH), fill: seriesColor(s), "data-series": s, "data-index": c, "data-value": val }));
-        labels.push({ x: bx + wBar / 2, y: val >= 0 ? topY - 3 : topY + barH + 9, val, cat: dataset.categories[c], allPercent: dataset.allPercent });
+        const lblY = vy <= zeroY ? Math.max(box.top + 8, topY - 3) : Math.min(box.top + box.height + 9, topY + barH + 9);
+        labels.push({ x: bx + wBar / 2, y: lblY, val, cat: dataset.categories[c], allPercent: dataset.allPercent });
       }
       const stride = Math.max(1, Math.ceil(catCount / Math.max(2, Math.floor(box.width / 44))));
       if (c % stride === 0) {
@@ -558,7 +561,8 @@
     const scale = scaleOf(ext.min, ext.max, true, 5, chart);
     const span = scale.max - scale.min || 1;
     const xOf = (v) => box.left + ((v - scale.min) / span) * box.width;
-    const zeroX = xOf(0);
+    const clampX = (x) => clamp(x, box.left, box.left + box.width);
+    const zeroX = clampX(xOf(0));
     const labels = [];
 
     for (const tick of scale.ticks) {
@@ -578,13 +582,14 @@
       for (let s = 0; s < sCount; s += 1) {
         const val = dataset.series[s].values[c];
         if (typeof val !== "number" || !Number.isFinite(val)) continue;
-        const vx = xOf(val);
-        const leftX = val >= 0 ? zeroX : vx;
+        const vx = clampX(xOf(val));
+        const leftX = Math.min(vx, zeroX);
         const barW = Math.max(val === 0 ? 1 : 0.5, Math.abs(vx - zeroX));
         const by = box.top + c * groupH + padY + s * barH;
         const hBar = Math.max(1.5, barH - (sCount > 1 ? 1 : 0));
         svg.appendChild(makeSvgEl(document, "rect", { class: "eo-chart-bar", x: round2(leftX), y: round2(by), width: round2(barW), height: round2(hBar), fill: seriesColor(s), "data-series": s, "data-index": c, "data-value": val }));
-        labels.push({ x: val >= 0 ? leftX + barW + 4 : leftX - 4, y: by + hBar / 2 + 3, anchor: val >= 0 ? "start" : "end", val, cat: dataset.categories[c], allPercent: dataset.allPercent });
+        const pos = vx >= zeroX;
+        labels.push({ x: pos ? Math.min(box.left + box.width - 2, leftX + barW + 4) : Math.max(box.left + 2, leftX - 4), y: by + hBar / 2 + 3, anchor: pos ? "start" : "end", val, cat: dataset.categories[c], allPercent: dataset.allPercent });
       }
       const stride = Math.max(1, Math.ceil(catCount / Math.max(2, Math.floor(box.height / 16))));
       if (c % stride === 0) {
@@ -602,6 +607,8 @@
     const scale = scaleOf(ext.min, ext.max, true, 5, chart);
     const span = scale.max - scale.min || 1;
     const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
+    const clampY = (y) => clamp(y, box.top, box.top + box.height);
+    const zeroY = round2(clampY(yOf(0)));
     const labels = [];
 
     for (const tick of scale.ticks) {
@@ -612,7 +619,7 @@
 
     const catCount = Math.max(1, dataset.categories.length);
     const xAt = (c) => (catCount === 1 ? box.left + box.width / 2 : box.left + (c / (catCount - 1)) * box.width);
-    svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-axis", x1: box.left, y1: round2(yOf(0)), x2: round2(box.left + box.width), y2: round2(yOf(0)), stroke: colors.axis, "stroke-width": "1" }));
+    svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-axis", x1: box.left, y1: zeroY, x2: round2(box.left + box.width), y2: zeroY, stroke: colors.axis, "stroke-width": "1" }));
 
     for (let s = 0; s < dataset.series.length; s += 1) {
       const color = seriesColor(s);
@@ -626,11 +633,11 @@
           continue;
         }
         const px = round2(xAt(c));
-        const py = round2(yOf(val));
+        const py = round2(clampY(yOf(val)));
         segments.push((penDown ? "L " : "M ") + px + " " + py);
         penDown = true;
         markers.push({ px, py, c, val });
-        labels.push({ x: px, y: py - 6, val, cat: dataset.categories[c], allPercent: dataset.allPercent });
+        labels.push({ x: px, y: Math.max(box.top + 8, py - 6), val, cat: dataset.categories[c], allPercent: dataset.allPercent });
       }
       if (segments.length > 0) svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-line", d: segments.join(" "), fill: "none", stroke: color, "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "data-series": s }));
       for (const m of markers) svg.appendChild(makeSvgEl(document, "circle", { class: "eo-chart-marker", cx: m.px, cy: m.py, r: "3.2", fill: color, "data-series": s, "data-index": m.c, "data-value": m.val }));
@@ -720,6 +727,7 @@
     const ySpan = yScale.max - yScale.min || 1;
     const xOf = (v) => box.left + ((v - xScale.min) / xSpan) * box.width;
     const yOf = (v) => box.top + box.height - ((v - yScale.min) / ySpan) * box.height;
+    const clampY = (y) => clamp(y, box.top, box.top + box.height);
     const labels = [];
 
     for (const txVal of xScale.ticks) {
@@ -740,14 +748,14 @@
       const pts = seriesPoints[s];
       if (pts.length > 1) {
         const sorted = [...pts].sort((a, b) => a.x - b.x);
-        const d = sorted.map((p, idx) => (idx === 0 ? "M " : "L ") + round2(xOf(p.x)) + " " + round2(yOf(p.y))).join(" ");
+        const d = sorted.map((p, idx) => (idx === 0 ? "M " : "L ") + round2(xOf(p.x)) + " " + round2(clampY(yOf(p.y)))).join(" ");
         svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-scatter-line", d, fill: "none", stroke: color, "stroke-width": "1.2", "stroke-opacity": "0.55", "data-series": s }));
       }
       for (const p of pts) {
         const px = round2(xOf(p.x));
-        const py = round2(yOf(p.y));
+        const py = round2(clampY(yOf(p.y)));
         svg.appendChild(makeSvgEl(document, "circle", { class: "eo-chart-point", cx: px, cy: py, r: "3.6", fill: color, "data-series": s, "data-index": p.index, "data-x": p.x, "data-y": p.y }));
-        labels.push({ x: px, y: py - 6, val: p.y, cat: dataset.categories[p.index], allPercent: dataset.allPercent });
+        labels.push({ x: px, y: Math.max(box.top + 8, py - 6), val: p.y, cat: dataset.categories[p.index], allPercent: dataset.allPercent });
       }
     }
     fmtApi()?.renderDataLabels(document, svg, labels, chart, colors, CHART_KIT);
@@ -818,7 +826,7 @@
     } else if (chart?.chartType === "scatter") rendered = renderScatterPlot(document, svg, dataset, box, colors, chart);
     else if (Object.hasOwn(host.__EASYOFFICE_CHART_KINDS__ || {}, chart?.chartType)) {
       // doughnut, radar, bubble, stock and combo draw in their own files (`chart-kind-*.js`).
-      const res = host.__EASYOFFICE_CHART_KINDS__[chart.chartType].render(CHART_KIT, document, svg, dataset, box, colors);
+      const res = host.__EASYOFFICE_CHART_KINDS__[chart.chartType].render(CHART_KIT, document, svg, dataset, box, colors, chart);
       rendered = res.ok;
       legendItems = res.legendItems;
     } else rendered = renderColumnPlot(document, svg, dataset, box, colors, chart);
@@ -826,7 +834,7 @@
     if (!rendered) {
       svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-empty", x: round2(width / 2), y: round2(height / 2), fill: colors.muted, "font-size": "11", "font-family": "sans-serif", "text-anchor": "middle" }, "데이터 없음"));
     } else {
-      if (!isPie) fmtApi()?.renderAxisTitles(document, svg, chart, box, colors, CHART_KIT);
+      if (!isPie) fmtApi()?.renderAxisTitles(document, svg, chart, box, colors, CHART_KIT, leftReserve);
       if (legendPos !== "none") {
         renderLegendGroup(
           document,

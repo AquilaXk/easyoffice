@@ -660,7 +660,8 @@ impl OdtNotesState {
                             top.bookmark = top.bookmark.or(Some(n));
                         }
                     } else {
-                        self.word.on_bookmark_start(&bm);
+                        self.word
+                            .on_bookmark_start(&bm, paras.last_mut().map(|p| &mut p.runs));
                     }
                 }
             }

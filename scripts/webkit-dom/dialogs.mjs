@@ -106,6 +106,7 @@ const SHEET_DIALOGS = [
   ["슬라이서", "sheet-slicer-dialog", [...MAKE_TABLE, press('[data-table-act="slicer"]')]],
   ["새 표 스타일", "sheet-table-style-dialog", [...MAKE_TABLE, press("#btn-table-style"), press("[data-table-style-new]")]],
   ["그림", "sheet-image-dialog", [openPicture]],
+  ["문서 속성", "doc-properties-dialog", [click('[data-studio-menu-cmd="doc-properties"]')]],
 ];
 
 /** Some text with a selection in the document, so the font dialog opens on a run. */
@@ -174,6 +175,8 @@ const DOC_DIALOGS = [
   ["새 스타일 만들기", "doc-style-edit-dialog", [selectDocText, DOC_MENU("format-styles"), click("#btn-doc-styles-new")]],
   ["수식", "doc-math-dialog", [selectDocText, DOC_MENU("insert-equation")]],
   ["텍스트 상자 도형 서식", "slide-fmt-dialog", [selectDocText, DOC_MENU("insert-textbox"), DOC_MENU("format-textbox")]],
+  ["문서 비교", "doc-compare-dialog", [DOC_MENU("doc-compare")]],
+  ["하이픈 넣기", "doc-hyphenation-dialog", [DOC_MENU("layout-hyphen-options")]],
 ];
 
 /** Violations the step may still have (`KNOWN_DIALOG_VIOLATIONS`), minus what the browser's fonts decide: a clipped box is listed but its absence is not an error. */
@@ -233,6 +236,7 @@ const SLIDE_DIALOGS = [
   ["표", "slide-table-dialog", [slideDialog("openTableDialog")]],
   ["차트", "slide-chart-dialog", [slideDialog("openChartDialog")]],
   ["그림", "slide-image-dialog", [slideDialog("openImageDialog", { kind: "image", x: 100, y: 100, w: 240, h: 160, data: PNG_1X1, mime: "image/png" })]],
+  ["문서 속성", "doc-properties-dialog", [click('[data-studio-menu-cmd="doc-properties"]')]],
 ];
 
 const PDF_DIALOGS = [

@@ -107,3 +107,26 @@ fn compare_documents_decodes_docx_file_and_rejects_non_document_or_hostile_input
         );
     }
 }
+
+#[test]
+fn compare_documents_trims_decoded_docx_paragraphs_to_match_editor_extraction() {
+    let docx = OoxmlCodec::pack_docx(&OoxmlDocxPayload {
+        title: "공백".to_string(),
+        paragraphs: vec!["  첫 문단  ".to_string(), " 둘째 문단\t".to_string()],
+        tables: Vec::new(),
+    })
+    .expect("pack docx");
+    let b64 = EasyOfficeIpcRouter::encode_base64(&docx);
+    let req = format!(
+        "{{\"action\":\"compare_documents\",\"before\":[\"첫 문단\",\"둘째 문단\"],\"afterFileName\":\"same.docx\",\"afterSourceBase64\":\"{b64}\"}}"
+    );
+    let res = run_compare(&req);
+    let obj = res.as_object().unwrap();
+    let summary = StrictJsonValue::get_field(obj, "summary")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    assert_eq!(field_u64(summary, "unchanged"), Some(2));
+    assert_eq!(field_u64(summary, "added"), Some(0));
+    assert_eq!(field_u64(summary, "removed"), Some(0));
+}

@@ -108,12 +108,17 @@ fn decode_comparison_file_paragraphs(
     for block in rich.blocks {
         match block {
             RichBlock::Paragraph(p) => {
-                let line: String = p.runs.iter().map(|r| r.text.as_str()).collect();
-                push_line(&mut paragraphs, &mut total_bytes, line)?;
+                let raw_line: String = p.runs.iter().map(|r| r.text.as_str()).collect();
+                push_line(
+                    &mut paragraphs,
+                    &mut total_bytes,
+                    raw_line.trim().to_string(),
+                )?;
             }
             RichBlock::Table(tbl) => {
                 for row in tbl.rows {
-                    push_line(&mut paragraphs, &mut total_bytes, row.join("\t"))?;
+                    let joined = row.iter().map(|c| c.trim()).collect::<Vec<_>>().join("\t");
+                    push_line(&mut paragraphs, &mut total_bytes, joined)?;
                 }
             }
             RichBlock::Image(_) => {}

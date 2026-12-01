@@ -157,7 +157,33 @@ test("multi-page screen sheets and printed pages render watermarks and margin li
   const printPages = [document.createElement("div"), document.createElement("div")];
   overlays.renderPrintOverlays(document, editor, plan, printPages);
   assert.equal(printPages[0].querySelector(".eo-page-watermark").textContent, "대외비");
+  assert.equal(printPages[0].querySelector(".eo-page-watermark .eo-page-watermark-text").textContent, "대외비");
   assert.equal(printPages[1].querySelector(".eo-page-watermark").textContent, "대외비");
   assert.equal(printPages[0].dataset.eoHyphenation, "auto");
   assert.equal(printPages[1].querySelectorAll(".eo-line-num").length, 4);
+
+  // 6) Multi-page table allocates total row count across spanned pages (no double counting),
+  //    and a non-text section break (<hr data-eo-section-break="nextPage">) still resets section numbering.
+  const tbl = document.createElement("table");
+  for (let r = 0; r < 10; r += 1) {
+    const tr = document.createElement("tr");
+    tr.appendChild(document.createElement("td"));
+    tbl.appendChild(tr);
+  }
+  const hr = document.createElement("hr");
+  hr.dataset.eoSectionBreak = "nextPage";
+  const afterSec = document.createElement("p");
+  const multiPlan = {
+    geo: { pitch: 1143, contentTop: 100, contentHeight: 900 },
+    pageCount: 3,
+    units: [
+      { el: tbl, top: 640, height: 700, lh: 20, page: 0, endPage: 1 },
+      { el: hr, top: 1400, height: 4, lh: 20, page: 1, endPage: 1 },
+      { el: afterSec, top: 2386, height: 40, lh: 20, page: 2, endPage: 2 },
+    ],
+  };
+  const multiByPage = overlays.computeLineNumbers(multiPlan, { start: 1, countBy: 1, distance: 0, restart: "newSection" });
+  const totalTableLines = multiByPage[0].length + multiByPage[1].length;
+  assert.equal(totalTableLines, 10, `10-row multi-page table must produce 10 line numbers total, got ${totalTableLines}`);
+  assert.deepEqual(multiByPage[2].map((x) => x.text), ["1", "2"], "section break on <hr> must reset line numbers to 1");
 });

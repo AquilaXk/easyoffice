@@ -25,7 +25,7 @@
     return { open, high, low, close };
   }
 
-  function render(kit, document, svg, dataset, box, colors) {
+  function render(kit, document, svg, dataset, box, colors, chart) {
     const cats = Array.isArray(dataset?.categories) ? dataset.categories : [];
     const series = Array.isArray(dataset?.series) ? dataset.series : [];
     const n = cats.length;
@@ -34,6 +34,8 @@
     }
 
     const { makeSvgEl, round2, buildNiceScale, formatTickValue, truncateLabel } = kit;
+    const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
+    const showGrid = !fmtApi || fmtApi.showGridlines(chart);
     const candles = new Array(n);
     let minVal = Infinity;
     let maxVal = -Infinity;
@@ -52,21 +54,26 @@
     }
     if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return { ok: false, legendItems: [] };
 
-    const scale = buildNiceScale(minVal, maxVal, false, TARGET_TICKS);
+    const scale = fmtApi
+      ? fmtApi.resolveScale(buildNiceScale, minVal, maxVal, false, TARGET_TICKS, chart)
+      : buildNiceScale(minVal, maxVal, false, TARGET_TICKS);
     const span = scale.max - scale.min || 1;
     const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
+    const clampY = (y) => Math.max(box.top, Math.min(box.top + box.height, y));
 
     for (let t = 0; t < scale.ticks.length; t += 1) {
       const ty = round2(yOf(scale.ticks[t]));
-      svg.appendChild(makeSvgEl(document, "line", {
-        class: "eo-chart-gridline",
-        x1: box.left,
-        y1: ty,
-        x2: round2(box.left + box.width),
-        y2: ty,
-        stroke: colors.grid,
-        "stroke-width": "1",
-      }));
+      if (showGrid) {
+        svg.appendChild(makeSvgEl(document, "line", {
+          class: "eo-chart-gridline",
+          x1: box.left,
+          y1: ty,
+          x2: round2(box.left + box.width),
+          y2: ty,
+          stroke: colors.grid,
+          "stroke-width": "1",
+        }));
+      }
       svg.appendChild(makeSvgEl(document, "text", {
         class: "eo-chart-tick",
         x: round2(box.left - 6),
@@ -93,6 +100,7 @@
     const bodyW = Math.max(1, band * 0.5);
     const halfBody = bodyW * 0.5;
     const labelEvery = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(box.width / 44))));
+    const labels = [];
 
     for (let i = 0; i < n; i += 1) {
       const cx = box.left + (i + 0.5) * band;
@@ -111,18 +119,20 @@
       if (!c) continue;
       const color = c.close >= (c.open ?? c.close) ? RISE : FALL;
       const rx = round2(cx);
+      const yHigh = clampY(yOf(c.high));
+      const yLow = clampY(yOf(c.low));
       svg.appendChild(makeSvgEl(document, "line", {
         class: "eo-chart-whisker",
         x1: rx,
-        y1: round2(yOf(c.high)),
+        y1: round2(yHigh),
         x2: rx,
-        y2: round2(yOf(c.low)),
+        y2: round2(yLow),
         stroke: color,
         "stroke-width": "1.2",
         "data-index": i,
       }));
       if (c.open === null) {
-        const yClose = round2(yOf(c.close));
+        const yClose = round2(clampY(yOf(c.close)));
         svg.appendChild(makeSvgEl(document, "line", {
           class: "eo-chart-close-tick",
           x1: rx,
@@ -136,8 +146,8 @@
       } else {
         const topVal = Math.max(c.open, c.close);
         const botVal = Math.min(c.open, c.close);
-        const yTop = yOf(topVal);
-        const bodyH = Math.max(1, yOf(botVal) - yTop);
+        const yTop = clampY(yOf(topVal));
+        const bodyH = Math.max(1, clampY(yOf(botVal)) - yTop);
         svg.appendChild(makeSvgEl(document, "rect", {
           class: "eo-chart-candle",
           x: round2(cx - halfBody),
@@ -150,8 +160,10 @@
           "data-index": i,
         }));
       }
+      labels.push({ x: cx, y: Math.max(box.top + 8, yHigh - 4), val: c.close, cat: cats[i], allPercent: false });
     }
 
+    fmtApi?.renderDataLabels(document, svg, labels, chart, colors, kit);
     return { ok: true, legendItems: [{ color: RISE, label: "상승" }, { color: FALL, label: "하락" }] };
   }
 

@@ -16,9 +16,12 @@
     let hi = str.length;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if (encoder.encode(str.slice(0, mid)).length <= maxBytes) lo = mid;
+      const isHi = mid > 0 && str.charCodeAt(mid - 1) >= 0xd800 && str.charCodeAt(mid - 1) <= 0xdbff;
+      const probe = isHi ? (mid - 1 === lo ? mid + 1 : mid - 1) : mid;
+      if (probe <= hi && encoder.encode(str.slice(0, probe)).length <= maxBytes) lo = probe;
       else hi = mid - 1;
     }
+    if (lo > 0 && str.charCodeAt(lo - 1) >= 0xd800 && str.charCodeAt(lo - 1) <= 0xdbff) lo -= 1;
     return str.slice(0, lo);
   }
 

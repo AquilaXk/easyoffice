@@ -178,4 +178,26 @@ fn adversarial_properties_clamp_bounds_strip_controls_and_reject_xxe() {
         OoxmlCodec::unpack_xlsx_with_styling(&hostile),
         Err(EasyOfficeError::XxeOrExternalEntityDetected)
     ));
+
+    // Over-budget XML events inside docProps/core.xml AFTER <dc:creator> must fail closed (discard partial data).
+    let mut entries2 = ZipArchiveCodec::unpack(&xlsx, &ZipSecurityPolicy::default()).unwrap();
+    let mut flood = String::from(
+        "<?xml version=\"1.0\"?><cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:creator>PartialLeak</dc:creator>",
+    );
+    for _ in 0..2_200 {
+        flood.push_str("<x/>");
+    }
+    flood.push_str("</cp:coreProperties>");
+    for entry in &mut entries2 {
+        if entry.path == "docProps/core.xml" {
+            entry.data = flood.as_bytes().to_vec();
+        }
+    }
+    let pairs2: Vec<(String, Vec<u8>)> = entries2.into_iter().map(|e| (e.path, e.data)).collect();
+    let flooded = ZipArchiveCodec::pack_compressed(&pairs2).unwrap();
+    let (_, flooded_back) = OoxmlCodec::unpack_xlsx_with_styling(&flooded).unwrap();
+    assert!(
+        flooded_back[0].1.properties.is_empty(),
+        "over-budget core.xml must fail closed without keeping partial dc:creator"
+    );
 }

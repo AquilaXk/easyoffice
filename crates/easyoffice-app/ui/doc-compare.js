@@ -7,13 +7,17 @@
   // with explicit >512 paragraph cap warnings and error reporting.
 
   const MAX_COMPARE_FILE_BYTES = 10 * 1024 * 1024;
-  const BLOCK_SELECTOR = "p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,tr";
+  const BLOCK_SELECTOR = "p,div,h1,h2,h3,h4,h5,h6,li,blockquote,pre,tr";
+  const NESTED_BLOCK_SELECTOR = "p,div,h1,h2,h3,h4,h5,h6,li,blockquote,pre,table,tr";
+  const SKIP_TAGS = new Set(["FOOTER", "SCRIPT", "STYLE", "BUTTON", "TEMPLATE", "NOSCRIPT", "SVG"]);
 
   const tagOf = (el) => String(el?.tagName || "").toUpperCase();
   const isMeta = (el) =>
-    tagOf(el) === "FOOTER" ||
+    SKIP_TAGS.has(tagOf(el)) ||
     el.id === "hwp-manuscript-preview" ||
-    Boolean(el.dataset && (el.dataset.eoHf !== undefined || el.dataset.eoComments !== undefined || el.dataset.eoNotes !== undefined));
+    Boolean(el.classList?.contains("doc-table-toolbar")) ||
+    (typeof el.hasAttribute === "function" && el.hasAttribute("hidden")) ||
+    Boolean(el.dataset && (el.dataset.eoHf !== undefined || el.dataset.eoComments !== undefined || el.dataset.eoNotes !== undefined || el.dataset.eoTextbox !== undefined));
 
   function inBodyScope(el, root) {
     for (let cur = el; cur && cur !== root; cur = cur.parentElement) {
@@ -36,12 +40,17 @@
         if (cells.length > 0) out.push(cells.join("\t"));
         continue;
       }
-      if (block.closest?.("tr") || block.querySelector?.("p,h1,h2,h3,h4,h5,h6,li,blockquote,pre")) continue;
+      if (block.closest?.("tr") || block.querySelector?.(NESTED_BLOCK_SELECTOR)) continue;
       out.push(String(block.textContent || "").trim());
     }
     if (out.length === 0) {
-      const fallback = String(editor.textContent || "").trim();
-      if (fallback) out.push(fallback);
+      const parts = [];
+      for (const child of Array.from(editor.childNodes || [])) {
+        if (child.nodeType === 1 && isMeta(child)) continue;
+        const txt = String(child.textContent || "").trim();
+        if (txt) parts.push(txt);
+      }
+      if (parts.length > 0) out.push(parts.join(" "));
     }
     return out;
   }
@@ -53,6 +62,7 @@
   let activeEnv = null;
   let lastResult = null;
   let bound = false;
+  let requestSeq = 0;
 
   function feedback(doc, text) {
     const el = doc.getElementById("status-command-feedback");
@@ -88,6 +98,7 @@
   async function compareBytes(fileName, bytes, envOverride) {
     const env = envOverride || activeEnv;
     if (!env || !env.document) return null;
+    const seq = (requestSeq += 1);
     const doc = env.document;
     const nameEl = doc.getElementById("doc-compare-filename");
     const summaryEl = doc.getElementById("doc-compare-summary");
@@ -125,6 +136,7 @@
           afterSourceBase64: b64,
         })
       );
+      if (seq !== requestSeq) return null;
       const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
       lastResult = parsed;
       const sum = parsed?.summary || { added: 0, removed: 0, unchanged: 0 };
@@ -137,6 +149,7 @@
       feedback(doc, parsed?.truncated ? "문서 비교 완료(상위 512개 문단)" : "문서 비교 완료");
       return parsed;
     } catch (err) {
+      if (seq !== requestSeq) return null;
       const msg = String(err?.message || err || "문서 비교에 실패했습니다.");
       if (statusEl) statusEl.textContent = msg;
       feedback(doc, "문서 비교 실패");
@@ -169,14 +182,32 @@
     input?.addEventListener("change", async () => {
       const file = input.files?.[0];
       if (!file) return;
+      const size = Number(file.size);
+      if (Number.isFinite(size) && size > MAX_COMPARE_FILE_BYTES) {
+        requestSeq += 1;
+        lastResult = null;
+        const nameEl = doc.getElementById("doc-compare-filename");
+        const summaryEl = doc.getElementById("doc-compare-summary");
+        const statusEl = doc.getElementById("doc-compare-status");
+        if (nameEl) nameEl.textContent = file.name || "선택 안 함";
+        if (summaryEl) summaryEl.textContent = "";
+        if (statusEl) statusEl.textContent = "비교 파일 크기 한도(10 MiB)를 초과했습니다.";
+        clearChildren(doc.getElementById("doc-compare-list"));
+        return;
+      }
+      const seq = requestSeq;
       const buf = typeof file.arrayBuffer === "function" ? await file.arrayBuffer() : new ArrayBuffer(0);
+      if (seq !== requestSeq) return;
       await compareBytes(file.name, new Uint8Array(buf));
     });
 
     doc.getElementById("doc-compare-only-changes")?.addEventListener("change", () => renderLines(doc));
 
     dlg?.querySelectorAll("[data-dialog-close]")?.forEach((btn) =>
-      btn.addEventListener("click", () => kit.closeDialog("doc-compare-dialog"))
+      btn.addEventListener("click", () => {
+        requestSeq += 1;
+        kit.closeDialog("doc-compare-dialog");
+      })
     );
   }
 
@@ -184,6 +215,7 @@
     if (!env || env.module !== "DOC") return;
     const doc = env.document;
     bindDialog(doc);
+    requestSeq += 1;
     activeEnv = env;
     lastResult = null;
     const nameEl = doc.getElementById("doc-compare-filename");

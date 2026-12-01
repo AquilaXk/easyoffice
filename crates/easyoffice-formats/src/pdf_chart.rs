@@ -218,7 +218,9 @@ fn draw_single_chart(
         ChartKind::Pie => draw_pie_chart(
             canvas,
             &series,
+            &chart.format,
             (left_x, plot_bottom, plot_w, plot_h),
+            label_pt,
             scale,
         ),
         // Scatter; `pdf_base` returns no other kind.
@@ -439,45 +441,28 @@ fn scale_with_format(
     fmt: &ChartFormatOptions,
 ) -> NiceScale {
     let base = build_nice_scale(raw_min, raw_max, max_ticks);
-    let (Some(lo_opt), hi_opt) = (fmt.y_min.map(|b| b.get()), fmt.y_max.map(|b| b.get())) else {
-        if let Some(hi) = fmt.y_max.map(|b| b.get()) {
-            let lo = base.min.min(hi - 1.0);
-            if hi > lo {
-                let step = (hi - lo) / (max_ticks.saturating_sub(1).max(1) as f64);
-                let ticks = (0..max_ticks)
-                    .map(|i| {
-                        if i + 1 == max_ticks {
-                            hi
-                        } else {
-                            lo + step * i as f64
-                        }
-                    })
-                    .collect();
-                return NiceScale {
-                    min: lo,
-                    max: hi,
-                    ticks,
-                };
-            }
-        }
-        return base;
-    };
-    let hi = hi_opt.unwrap_or_else(|| base.max.max(lo_opt + 1.0));
-    if !hi.is_finite() || hi <= lo_opt {
+    let (lo_opt, hi_opt) = (fmt.y_min.map(|b| b.get()), fmt.y_max.map(|b| b.get()));
+    if lo_opt.is_none() && hi_opt.is_none() {
         return base;
     }
-    let step = (hi - lo_opt) / (max_ticks.saturating_sub(1).max(1) as f64);
+    let lo = lo_opt.unwrap_or_else(|| base.min.min(hi_opt.map_or(base.min, |h| h - 1.0)));
+    let hi = hi_opt.unwrap_or_else(|| base.max.max(lo + 1.0));
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+        return base;
+    }
+    let denom = max_ticks.saturating_sub(1).max(1) as f64;
+    let step = (hi - lo) / denom;
     let ticks = (0..max_ticks)
         .map(|i| {
             if i + 1 == max_ticks {
                 hi
             } else {
-                lo_opt + step * i as f64
+                lo + step * i as f64
             }
         })
         .collect();
     NiceScale {
-        min: lo_opt,
+        min: lo,
         max: hi,
         ticks,
     }
@@ -582,7 +567,7 @@ fn draw_column_chart(
         for (si, ser) in series.iter().enumerate() {
             if let Some(Some(val)) = ser.values.get(cat) {
                 if val.is_finite() {
-                    let vy = py + ((*val - y_scale.min) / span) * ph;
+                    let vy = py + ((*val - y_scale.min) / span).clamp(0.0, 1.0) * ph;
                     let (by, bh) = if vy >= zero_y {
                         (zero_y, (vy - zero_y).max(0.8))
                     } else {
@@ -591,16 +576,16 @@ fn draw_column_chart(
                     let bx = gx + si as f64 * bar_w;
                     let bw = (bar_w - 0.8).max(1.0);
                     canvas.fill_rect(bx, by, bw, bh, PALETTE[si % PALETTE.len()]);
-                    if fmt.show_data_labels {
-                        let lbl = format_tick(*val);
-                        let lw = width_pt(&lbl, label_pt * 0.85);
-                        canvas.colored_text(
-                            bx + (bw - lw) / 2.0,
-                            by + bh + 1.5 * scale,
-                            label_pt * 0.85,
-                            &lbl,
-                            TITLE_RGB,
-                        );
+                    let cat_lbl = category_label(series, cat);
+                    if let Some(lbl) = fmt.format_label(*val, Some(&cat_lbl), None, format_tick) {
+                        let pt = label_pt * 0.85;
+                        let lw = width_pt(&lbl, pt);
+                        let ly = if vy >= zero_y {
+                            (by + bh + 1.5 * scale).min(py + ph - pt)
+                        } else {
+                            (by - pt - 1.5 * scale).max(py)
+                        };
+                        canvas.colored_text(bx + (bw - lw) / 2.0, ly, pt, &lbl, TITLE_RGB);
                     }
                 }
             }
@@ -658,20 +643,26 @@ fn draw_bar_chart(
         for (si, ser) in series.iter().enumerate() {
             if let Some(Some(val)) = ser.values.get(cat) {
                 if val.is_finite() {
-                    let vx = px + ((*val - x_scale.min) / span) * pw;
+                    let vx = px + ((*val - x_scale.min) / span).clamp(0.0, 1.0) * pw;
                     let (bx, bw) = if vx >= zero_x {
                         (zero_x, (vx - zero_x).max(0.8))
                     } else {
                         (vx, (zero_x - vx).max(0.8))
                     };
                     let by = gy - si as f64 * bar_h;
-                    canvas.fill_rect(
-                        bx,
-                        by,
-                        bw,
-                        (bar_h - 0.8).max(1.0),
-                        PALETTE[si % PALETTE.len()],
-                    );
+                    let bh = (bar_h - 0.8).max(1.0);
+                    canvas.fill_rect(bx, by, bw, bh, PALETTE[si % PALETTE.len()]);
+                    let cat_lbl = category_label(series, cat);
+                    if let Some(lbl) = fmt.format_label(*val, Some(&cat_lbl), None, format_tick) {
+                        let pt = label_pt * 0.85;
+                        let lw = width_pt(&lbl, pt);
+                        let lx = if vx >= zero_x {
+                            (bx + bw + 2.0 * scale).min(px + pw - lw)
+                        } else {
+                            (bx - lw - 2.0 * scale).max(px)
+                        };
+                        canvas.colored_text(lx, by + (bh - pt) * 0.5, pt, &lbl, TITLE_RGB);
+                    }
                 }
             }
         }
@@ -715,14 +706,26 @@ fn draw_line_chart(
     let slot_w = pw / n_cats as f64;
 
     let r = (2.4 * scale).clamp(1.2, 4.0);
+    let lbl_pt = label_pt * 0.85;
     for (si, ser) in series.iter().enumerate() {
         let color = PALETTE[si % PALETTE.len()];
         let mut segment = Vec::new();
         for (cat, opt) in ser.values.iter().enumerate() {
             if let Some(val) = opt.filter(|v| v.is_finite()) {
                 let pt_x = px + (cat as f64 + 0.5) * slot_w;
-                let pt_y = py + ((val - y_scale.min) / span) * ph;
+                let pt_y = py + ((val - y_scale.min) / span).clamp(0.0, 1.0) * ph;
                 segment.push((pt_x, pt_y));
+                let cat_lbl = category_label(series, cat);
+                if let Some(lbl) = fmt.format_label(val, Some(&cat_lbl), None, format_tick) {
+                    let lw = width_pt(&lbl, lbl_pt);
+                    canvas.colored_text(
+                        pt_x - lw / 2.0,
+                        (pt_y + r + 1.5 * scale).min(py + ph - lbl_pt),
+                        lbl_pt,
+                        &lbl,
+                        TITLE_RGB,
+                    );
+                }
             } else if !segment.is_empty() {
                 canvas.stroke_polyline(&segment, color, 1.4 * scale);
                 for &(mx, my) in &segment {
@@ -743,7 +746,9 @@ fn draw_line_chart(
 fn draw_pie_chart(
     canvas: &mut Canvas,
     series: &[ResolvedSeriesData],
+    fmt: &ChartFormatOptions,
     (x, y, w, h): (f64, f64, f64, f64),
+    label_pt: f64,
     scale: f64,
 ) {
     let cx = x + w / 2.0;
@@ -765,6 +770,7 @@ fn draw_pie_chart(
         return;
     }
 
+    let lbl_pt = label_pt * 0.85;
     let mut angle = std::f64::consts::FRAC_PI_2;
     for (i, val) in positive {
         let sweep = (val / total) * std::f64::consts::TAU;
@@ -780,6 +786,18 @@ fn draw_pie_chart(
             CARD_BG_RGB,
             (0.8 * scale).max(0.4),
         );
+        let cat_lbl = category_label(series, i);
+        if let Some(lbl) = fmt.format_label(val, Some(&cat_lbl), Some(val / total), format_tick) {
+            let mid = (angle + next) * 0.5;
+            let lw = width_pt(&lbl, lbl_pt);
+            canvas.colored_text(
+                cx + r * 0.62 * mid.cos() - lw / 2.0,
+                cy + r * 0.62 * mid.sin() - lbl_pt * 0.35,
+                lbl_pt,
+                &lbl,
+                TITLE_RGB,
+            );
+        }
         angle = next;
     }
 }
@@ -844,6 +862,7 @@ fn draw_scatter_chart(
     canvas.stroke_line(px, py, px + pw, py, AXIS_RGB, 0.7 * scale);
 
     let r = (2.6 * scale).clamp(1.2, 4.0);
+    let lbl_pt = label_pt * 0.85;
     for (si, pts) in pairs.iter().enumerate() {
         if pts.is_empty() {
             continue;
@@ -853,21 +872,31 @@ fn draw_scatter_chart(
             .iter()
             .map(|&(xv, yv)| {
                 (
-                    px + ((xv - x_scale.min) / x_span) * pw,
-                    py + ((yv - y_scale.min) / y_span) * ph,
+                    px + ((xv - x_scale.min) / x_span).clamp(0.0, 1.0) * pw,
+                    py + ((yv - y_scale.min) / y_span).clamp(0.0, 1.0) * ph,
                 )
             })
             .collect();
         if mapped.len() >= 2 {
             canvas.stroke_polyline(&mapped, color, 1.2 * scale);
         }
-        for &(mx, my) in &mapped {
+        for (&(mx, my), &(_, yv)) in mapped.iter().zip(pts.iter()) {
             if si % 2 == 0 {
                 fill_circle(canvas, mx, my, r, color);
             } else {
                 canvas.fill_polygon(
                     &[(mx, my + r), (mx + r, my), (mx, my - r), (mx - r, my)],
                     color,
+                );
+            }
+            if let Some(lbl) = fmt.format_label(yv, None, None, format_tick) {
+                let lw = width_pt(&lbl, lbl_pt);
+                canvas.colored_text(
+                    mx - lw / 2.0,
+                    (my + r + 1.5 * scale).min(py + ph - lbl_pt),
+                    lbl_pt,
+                    &lbl,
+                    TITLE_RGB,
                 );
             }
         }

@@ -623,4 +623,42 @@ export const docSteps = [
     await page.evaluate(() => document.querySelector('.md-item[data-studio-menu-cmd="text-case-small"]').click());
     assert.ok((await runsOf()).every((r) => (r.textFx & 2) !== 0), "작은 대문자");
   }],
+
+  ["watermark stays clipped inside each page sheet, margin line numbers align in the gutter, and hyphenation enables CSS hyphens", async (page) => {
+    await page.evaluate(() => {
+      const ed = document.getElementById("doc-editor");
+      ed.innerHTML = "<p>첫 번째 문단</p><p>두 번째 문단</p><p>세 번째 문단</p>";
+      document.querySelector('[data-studio-menu-cmd="layout-watermark"]').click();
+      document.getElementById("doc-wm-text").value = "CONFIDENTIAL DO NOT DISTRIBUTE";
+      document.getElementById("btn-doc-wm-ok").click();
+      document.querySelector('[data-studio-menu-cmd="layout-linenumbers"]').click();
+      document.getElementById("doc-ln-on").checked = true;
+      document.getElementById("btn-doc-ln-ok").click();
+      document.querySelector('[data-studio-menu-cmd="layout-hyphen-auto"]').click();
+      window.__EASYOFFICE_DOC_PAGES__?.refresh?.();
+    });
+    await page.waitForSelector(".doc-page-sheet .eo-page-watermark .eo-page-watermark-text");
+    await page.waitForSelector(".doc-page-sheet .eo-page-linenums .eo-line-num");
+    const box = await page.evaluate(() => {
+      const ed = document.getElementById("doc-editor");
+      const sheet = document.querySelector(".doc-page-sheet");
+      const wm = sheet.querySelector(".eo-page-watermark");
+      const firstP = ed.querySelector("p");
+      const nums = [...sheet.querySelectorAll(".eo-line-num")].map((n) => ({ text: n.textContent, right: n.getBoundingClientRect().right }));
+      const sr = sheet.getBoundingClientRect();
+      const wr = wm.getBoundingClientRect();
+      return {
+        wmContained: wr.left >= sr.left - 1 && wr.right <= sr.right + 1 && wr.top >= sr.top - 1 && wr.bottom <= sr.bottom + 1,
+        wmOverflow: getComputedStyle(wm).overflow,
+        hyphens: getComputedStyle(ed).webkitHyphens || getComputedStyle(ed).hyphens,
+        pLeft: firstP.getBoundingClientRect().left,
+        nums,
+      };
+    });
+    assert.equal(box.wmContained, true, "watermark wrapper must stay strictly inside the page sheet");
+    assert.equal(box.wmOverflow, "hidden");
+    assert.equal(box.hyphens, "auto");
+    assert.ok(box.nums.length >= 3, `expected at least 3 margin line numbers, got ${box.nums.length}`);
+    assert.ok(box.nums.every((n) => n.right < box.pLeft), "line numbers must sit to the left of body text");
+  }],
 ];

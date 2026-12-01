@@ -17,7 +17,7 @@
     return { x: cx + radius * Math.cos(angle), y: cy - radius * Math.sin(angle), angle };
   }
 
-  function render(kit, document, svg, dataset, box, colors) {
+  function render(kit, document, svg, dataset, box, colors, chart) {
     const cats = Array.isArray(dataset?.categories) ? dataset.categories : [];
     const series = Array.isArray(dataset?.series) ? dataset.series : [];
     const n = cats.length;
@@ -26,7 +26,11 @@
     if (!extent) return { ok: false, legendItems: [] };
 
     const { makeSvgEl, seriesColor, round2, buildNiceScale, formatTickValue, truncateLabel } = kit;
-    const scale = buildNiceScale(Math.min(0, extent.min), Math.max(0, extent.max), true, TARGET_TICKS);
+    const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
+    const scale = fmtApi
+      ? fmtApi.resolveScale(buildNiceScale, Math.min(0, extent.min), Math.max(0, extent.max), true, TARGET_TICKS, chart)
+      : buildNiceScale(Math.min(0, extent.min), Math.max(0, extent.max), true, TARGET_TICKS);
+    const showGrid = !fmtApi || fmtApi.showGridlines(chart);
     const span = scale.max - scale.min || 1;
     const cx = round2(box.left + box.width / 2);
     const cy = round2(box.top + box.height / 2);
@@ -51,13 +55,15 @@
       const tick = scale.ticks[t];
       if (tick <= scale.min) continue;
       const r = ((tick - scale.min) / span) * radius;
-      svg.appendChild(makeSvgEl(document, "polygon", {
-        class: "eo-chart-gridline",
-        points: coords(r),
-        fill: "none",
-        stroke: colors.grid,
-        "stroke-width": "1",
-      }));
+      if (showGrid) {
+        svg.appendChild(makeSvgEl(document, "polygon", {
+          class: "eo-chart-gridline",
+          points: coords(r),
+          fill: "none",
+          stroke: colors.grid,
+          "stroke-width": "1",
+        }));
+      }
       svg.appendChild(makeSvgEl(document, "text", {
         class: "eo-chart-tick",
         x: round2(cx + r * spokes[0].cos + 3),
@@ -93,6 +99,7 @@
     }
 
     const legendItems = new Array(series.length);
+    const labels = [];
     for (let idx = 0; idx < series.length; idx += 1) {
       const s = series[idx];
       const vals = Array.isArray(s?.values) ? s.values : [];
@@ -101,11 +108,13 @@
       let polyPts = "";
       for (let i = 0; i < n; i += 1) {
         const raw = vals[i];
-        const v = typeof raw === "number" && Number.isFinite(raw) ? raw : scale.min;
-        const r = ((v - scale.min) / span) * radius;
+        const finite = typeof raw === "number" && Number.isFinite(raw);
+        const v = finite ? raw : scale.min;
+        const r = Math.max(0, Math.min(radius, ((v - scale.min) / span) * radius));
         const px = round2(cx + r * spokes[i].cos);
         const py = round2(cy - r * spokes[i].sin);
         pts[i] = { x: px, y: py };
+        if (finite) labels.push({ x: px, y: py - 5, val: raw, cat: cats[i], allPercent: dataset.allPercent });
         if (i > 0) polyPts += " ";
         polyPts += px + "," + py;
       }
@@ -131,6 +140,7 @@
       }
       legendItems[idx] = { color, label: s?.name || "" };
     }
+    fmtApi?.renderDataLabels(document, svg, labels, chart, colors, kit);
     return { ok: true, legendItems };
   }
 

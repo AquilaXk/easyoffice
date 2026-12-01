@@ -119,3 +119,78 @@ test("Sheet chart dialog applies axis titles, min/max, gridlines toggle, data la
   await flushAsyncTurns(10);
   assert.equal(h.host.__EASYOFFICE_SHEET_LAYOUT__.chartsOf("Sheet1")[0]?.yAxisTitle, "금액");
 });
+
+test("Chart SVG clamps bars/axes to plot bounds, separates left legend from Y-axis title, supports extended kinds, and sheet-layout drops invalid bounds safely", async () => {
+  const h = await createWorkspaceHarness({ search: "?module=SHEET&win=w-chart-clamp" });
+  await flushAsyncTurns(6);
+  const svgApi = h.host.__EASYOFFICE_SHEET_CHART_SVG__;
+  const store = {
+    Sheet1: {
+      A1: { value: "항목" }, B1: { value: "S1" }, C1: { value: "S2" }, D1: { value: "S3" }, E1: { value: "S4" },
+      A2: { value: "A" }, B2: { value: "60" }, C2: { value: "90" }, D2: { value: "55" }, E2: { value: "75" },
+      A3: { value: "B" }, B3: { value: "80" }, C3: { value: "100" }, D3: { value: "70" }, E3: { value: "95" },
+      A4: { value: "C" }, B4: { value: "120" }, C4: { value: "130" }, D4: { value: "65" }, E4: { value: "85" },
+    },
+  };
+
+  // Column chart with yMin=50, yMax=100 and value 120 must stay inside the 260px viewport and not overlap left legend.
+  const colSvg = svgApi.renderChartSvg({
+    document: h.document, sheetName: "Sheet1", sheetDataStore: store, width: 420, height: 260,
+    chart: { chartType: "column", title: "T", dataRange: "A1:B4", legend: "left", xAxisTitle: "분류", yAxisTitle: "매출", yMin: 50, yMax: 100, showGridlines: true, showDataLabels: true },
+  });
+  const colBars = Array.from(colSvg.querySelectorAll(".eo-chart-bar"));
+  assert.equal(colBars.length, 3);
+  for (const bar of colBars) {
+    const y = Number(bar.getAttribute("y"));
+    const height = Number(bar.getAttribute("height"));
+    assert.ok(y >= 32 - 0.1 && y + height <= 260, `column bar out of plot box: y=${y}, h=${height}`);
+  }
+  const colAxisY = Number(colSvg.querySelector(".eo-chart-axis").getAttribute("y1"));
+  assert.ok(colAxisY >= 32 && colAxisY <= 260, `column axis out of bounds: ${colAxisY}`);
+  const yTitleX = Number(colSvg.querySelector(".eo-chart-y-title").getAttribute("x"));
+  const legendX = Number(colSvg.querySelector(".eo-chart-legend text").getAttribute("x"));
+  assert.ok(yTitleX > legendX + 40, `Y-axis title (${yTitleX}) overlaps left legend (${legendX})`);
+
+  // Horizontal bar chart with yMin=50, yMax=100 must keep axis & bars inside [plotLeft, width].
+  const barSvg = svgApi.renderChartSvg({
+    document: h.document, sheetName: "Sheet1", sheetDataStore: store, width: 420, height: 260,
+    chart: { chartType: "bar", title: "B", dataRange: "A1:B4", legend: "right", yMin: 50, yMax: 100, showDataLabels: true },
+  });
+  const hAxisX = Number(barSvg.querySelector(".eo-chart-axis").getAttribute("x1"));
+  assert.ok(hAxisX >= 40 && hAxisX <= 420, `bar axis out of bounds: ${hAxisX}`);
+  for (const bar of barSvg.querySelectorAll(".eo-chart-bar")) {
+    const x = Number(bar.getAttribute("x"));
+    const w = Number(bar.getAttribute("width"));
+    assert.ok(x >= 40 && x + w <= 420, `horizontal bar out of bounds: x=${x}, w=${w}`);
+  }
+
+  // Extended chart kinds honor showGridlines, yMin/yMax, and data labels.
+  const doughnutSvg = svgApi.renderChartSvg({
+    document: h.document, sheetName: "Sheet1", sheetDataStore: store, width: 420, height: 260,
+    chart: { chartType: "doughnut", title: "D", dataRange: "A1:B4", legend: "right", showDataLabels: true, showDataLabelPct: true },
+  });
+  assert.equal(doughnutSvg.querySelectorAll(".eo-chart-data-label").length, 3);
+  assert.ok(doughnutSvg.querySelector(".eo-chart-data-label").textContent.includes("%"));
+
+  for (const [chartType, range] of [["combo", "A1:C4"], ["radar", "A1:B4"], ["bubble", "A1:C4"], ["stock", "A1:E4"]]) {
+    const s = svgApi.renderChartSvg({
+      document: h.document, sheetName: "Sheet1", sheetDataStore: store, width: 420, height: 260,
+      chart: { chartType, title: chartType, dataRange: range, legend: "right", yMin: 50, yMax: 100, showGridlines: false, showDataLabels: true },
+    });
+    assert.equal(s.querySelectorAll(".eo-chart-gridline").length, 0, `${chartType} must hide gridlines`);
+    assert.ok(s.querySelectorAll(".eo-chart-data-label").length > 0, `${chartType} must render data labels`);
+  }
+
+  // Forgiving normalization in sheet-layout.js drops inverted bounds instead of throwing.
+  const layoutApi = h.host.__EASYOFFICE_SHEET_LAYOUT__;
+  assert.doesNotThrow(() => {
+    layoutApi.setCharts("Sheet1", [{
+      id: "chart-bad", chartType: "column", title: "T", dataRange: "A1:B4", legend: "right",
+      yMin: 200, yMax: 100, xAxisTitle: "축", anchor: { fromCol: 0, fromRow: 0, width: 300, height: 200 },
+    }]);
+  });
+  const saved = layoutApi.chartsOf("Sheet1")[0];
+  assert.equal(saved.xAxisTitle, "축");
+  assert.equal(saved.yMin, undefined);
+  assert.equal(saved.yMax, undefined);
+});
