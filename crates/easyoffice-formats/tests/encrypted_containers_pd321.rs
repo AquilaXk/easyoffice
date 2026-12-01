@@ -139,10 +139,10 @@ fn an_encrypted_ooxml_object_inside_a_doc_does_not_make_the_doc_encrypted() {
         ("EncryptedPackage".to_string(), vec![1, 2, 3, 4]),
     ])
     .unwrap();
-    assert!(matches!(
+    assert_eq!(
         FormatDetector::detect(&mixed, None),
-        Err(EasyOfficeError::EncryptedDocumentUnsupported(_))
-    ));
+        Err(EasyOfficeError::EncryptedOoxmlUnknownKind)
+    );
 }
 
 #[test]
@@ -160,11 +160,11 @@ fn offcrypto_ooxml_containers_are_reported_as_encrypted_and_plain_doc_keeps_sign
             "hint {ext}"
         );
     }
-    assert_eq!(
-        FormatDetector::detect(&offcrypto, None),
-        Err(EasyOfficeError::EncryptedDocumentUnsupported(
-            DocumentFormat::Docx
-        ))
+    let unknown_err = FormatDetector::detect(&offcrypto, None).unwrap_err();
+    assert_eq!(unknown_err, EasyOfficeError::EncryptedOoxmlUnknownKind);
+    assert!(
+        unknown_err.to_string().contains("OOXML") && unknown_err.to_string().contains("종류 미상"),
+        "expected neutral unknown-kind message, got: {unknown_err}"
     );
 
     let plain_doc = LegacyOle2Codec::pack_doc(&LegacyDocPayload {
