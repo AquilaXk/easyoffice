@@ -1,29 +1,6 @@
-// Cells from the HTML a spreadsheet program puts on the clipboard (a table with classes, a style
-// sheet and per-cell attributes): text, number, text-typed marks, merged ranges, fonts, colours,
-// alignment, wrapping, borders, number formats and column widths. Pure logic over a DOM tree that the
-// caller parses without running it; this file writes no markup anywhere.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 4767b3b309467c283bbd52b725536ca73861e0fc):
-//   packages/sheets-ui/src/services/clipboard/utils.ts :97-118 (`htmlIsFromExcel`: the markers of
-//       a spreadsheet program's clipboard HTML)
-//   packages/sheets-ui/src/services/clipboard/html-to-usm/converter.ts
-//       :292-322 (`_parseMsoNumfmtFromCssText`: number formats are read from the raw style text, a
-//       style sheet object drops the proprietary property), :324-334 (`_getMsoNumfmtForNode`: class, then id,
-//       then tag), :360-413 (`_getStyle`: inline style over id over class over tag over the parent),
-//       :483-603 (`_parseTableByHtml`: rows and cells, the column a cell starts in skips the cells a
-//       row span covers, the borders two neighbours share are kept once, a merged cell's style goes
-//       to every cell it covers), :938-971 (`parseColGroup`), :992-999 (`normalizePlainCellText`),
-//       :1001-1023 (`isIgnoredColSpan`: `mso-ignore:colspan` is text overflow, not a merge), :1035-1075
-//       (`setMergedCellStyle`), :1077-1097 (`decodeMsoNumberFormat`, `cleanMsoSpaceRun`).
-// Modifications: the tree comes from an inert document (`DOMParser`), the style sheet is read by a
-// text scanner of its own because an inert document has no style sheet object, cells are plain text
-// (the sheet has no rich text) so a break becomes a line feed, the style is the sheet's cell style
-// (`styleFromPayload`) instead of the reference's style data, a number comes from the program's own
-// attribute (`x:num`, `x:str`, `x:bool`, `x:err`) before the displayed text, a formula attribute is not
-// carried (its references belong to the copied place, which the clipboard does not tell), and every
-// size is bounded: the HTML, the style sheet, the rules, the declarations, a cell's text, the cell
-// count and the span of a merge. A block over a bound is refused whole (the caller pastes the text).
+// Clipboard HTML table parser: extracts values, explicit type attributes (`x:num`, `x:str`, `x:bool`,
+// `x:err`), merges, shared cell borders, alignment, wrap text, number formats, and column widths
+// from untrusted inert `DOMParser` DOM trees under strict resource budgets without HTML injection.
 (function (host) {
   "use strict";
 
@@ -433,7 +410,7 @@
     return false;
   }
 
-  // A border two neighbours share is kept once, on the cell before (the reference drops the later side).
+  // Retains shared borders once on the top/left neighbor, stripping duplicate adjacent edges.
   function dropSharedEdges(edges, row, col, bd) {
     if (!bd) return bd;
     const above = edges.get((row - 1) * MAX_COLS + col);

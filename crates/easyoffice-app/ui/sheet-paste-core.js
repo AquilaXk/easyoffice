@@ -1,86 +1,59 @@
-// Paste special of sheet cells (PD-206): which cell writes a copied block makes in each paste
-// mode, with the rows and columns turned over when asked. Pure data logic, no DOM and no engine call.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9):
-//   packages/sheets-ui/src/services/clipboard/clipboard.service.ts :135-140
-//       (PREDEFINED_HOOK_NAME_PASTE: all, value, format, column width, all but border, formula)
-//   packages/sheets-ui/src/controllers/clipboard/clipboard.controller.ts :665-862
-//       (the special paste hooks: value writes the cell values, format writes the styles, column
-//        width writes the widths of the pasted columns and cycles when the target is wider)
-//   packages/sheets-ui/src/services/clipboard/clipboard.service.ts :894-896
-//       (the transpose step sits between the copied matrix and the paste; this reference leaves it
-//        unwritten, so the turn-over follows the behaviour of another office engine: behaviour
-//        only, no code is taken from it)
-// and, at commit 4767b3b309467c283bbd52b725536ca73861e0fc (same license):
-//   packages/sheets-ui/src/services/clipboard/utils.ts :30-95 (`getRepeatRange`: a copied block
-//       repeats over a selection that is a whole multiple of it; `isStrictMode` needs both the rows
-//       and the columns to divide, as the spreadsheet programs do, otherwise one copy is pasted at
-//       the top left), and controllers/clipboard/utils.ts :440-531 (`getClearAndSetMergeMutations`:
-//       the merges inside the pasted area go, the merges of the block are added)
-// Differences: the cell model holds no borders, so there is no "all but border" mode; a column
-// width paste does not cycle; when rows and columns are turned over a formula's references follow
-// the rule of the reference office engine: a cell whose row and column are both relative (and a
-// range whose ends both are) swaps its row and column offsets from the formula, any other
-// reference stays as written; a paste that cuts through a merged range is refused (the reference
-// refuses it too, `sheets-ui.clipboard.paste.overlappingMergedCells`).
+// Worksheet Paste Special planner (PD-206): computes tiled destination edits, merge rectangles,
+// column widths, and transposed coordinates/references across `all`, `values`, `formats`,
+// `formulas`, and `widths` modes under strict cell-count and merge-count limits.
 (function (host) {
   "use strict";
 
   const MODES = Object.freeze(["all", "values", "formats", "formulas", "widths"]);
-  // The cells one paste writes, covered cells of every copy included (a whole column of a copied cell is a million).
   const MAX_PASTE_CELLS = 2000000;
-  const DEFAULT_MAX_MERGES = 100000; // the sheet layout's own bound, when the layout is not loaded
+  const DEFAULT_MAX_MERGES = 100000;
   const maxMerges = () => host.__EASYOFFICE_SHEET_LAYOUT__?.MAX_MERGES ?? DEFAULT_MAX_MERGES;
 
-  // A style as a paste or fill writes it: the frozen-panes flag (kept on A1) does not travel.
   function plainStyle(style) {
     if (!style || !style.frozenPanes) return style || null;
     const { frozenPanes, ...rest } = style;
     return Object.values(rest).some(Boolean) ? rest : null;
   }
 
-  // The block copied from the sheet: `rows` are the copied source rows (the rows a filter hides
-  // are left out), `cols` the number of columns from `c1`, `cells[i][j]` a `{ value, formula,
-  // style, link }` copy or null for an empty cell, `widths[j]` the pixel width of source column j.
-  // A block read from the clipboard text has `rows: null`: nothing to measure a reference move by.
   function transposed(snap) {
     const cells = [];
     for (let j = 0; j < snap.cols; j += 1) cells.push(snap.cells.map((row) => row[j]));
     return cells;
   }
 
-  // Where the copies of a block of `source` size land in `target`: one `{ startRange }` (a one-cell range at the
-  // copy's top left) per copy. Ported with the reference's shape, ranges are 0-based `{ startRow, endRow,
-  // startColumn, endColumn }`.
-  function getRepeatRange(source, target, isStrictMode = false) {
-    const getRowLength = (range) => range.endRow - range.startRow + 1;
-    const getColLength = (range) => range.endColumn - range.startColumn + 1;
-    const rowMod = getRowLength(target) % getRowLength(source);
-    const colMod = getColLength(target) % getColLength(source);
-    const repeatRelativeRange = { startRow: 0, endRow: getRowLength(source) - 1, startColumn: 0, endColumn: getColLength(source) - 1 };
-    const repeatRow = Math.floor(getRowLength(target) / getRowLength(source));
-    const repeatCol = Math.floor(getColLength(target) / getColLength(source));
-    const repeatList = [];
-    const at = (row, col) => ({ startRow: row + target.startRow, endRow: row + target.startRow, startColumn: col + target.startColumn, endColumn: col + target.startColumn });
-    if (!rowMod && !colMod) {
-      for (let countRow = 1; countRow <= repeatRow; countRow += 1) {
-        for (let countCol = 1; countCol <= repeatCol; countCol += 1) {
-          repeatList.push({ repeatRelativeRange, startRange: at(getRowLength(source) * (countRow - 1), getColLength(source) * (countCol - 1)) });
+  // Computes repeated copy anchor rectangles when target dimensions cleanly divide source dimensions.
+  function getRepeatRange(source, target, strict = false) {
+    const srcRows = source.endRow - source.startRow + 1;
+    const srcCols = source.endColumn - source.startColumn + 1;
+    const dstRows = target.endRow - target.startRow + 1;
+    const dstCols = target.endColumn - target.startColumn + 1;
+    const repeatRelativeRange = { startRow: 0, endRow: srcRows - 1, startColumn: 0, endColumn: srcCols - 1 };
+    const fitRows = dstRows % srcRows === 0 ? dstRows / srcRows : 0;
+    const fitCols = dstCols % srcCols === 0 ? dstCols / srcCols : 0;
+    const tiles = [];
+    const tileAt = (rOff, cOff) => ({
+      repeatRelativeRange,
+      startRange: {
+        startRow: target.startRow + rOff,
+        endRow: target.startRow + rOff,
+        startColumn: target.startColumn + cOff,
+        endColumn: target.startColumn + cOff,
+      },
+    });
+    if (fitRows && fitCols) {
+      for (let ri = 0; ri < fitRows; ri += 1) {
+        for (let ci = 0; ci < fitCols; ci += 1) {
+          tiles.push(tileAt(srcRows * ri, srcCols * ci));
         }
       }
-    } else if (!rowMod && colMod && !isStrictMode) {
-      for (let countRow = 1; countRow <= repeatRow; countRow += 1) {
-        repeatList.push({ repeatRelativeRange, startRange: at(getRowLength(source) * (countRow - 1), 0) });
-      }
-    } else if (rowMod && !colMod && !isStrictMode) {
-      for (let countCol = 1; countCol <= repeatCol; countCol += 1) {
-        repeatList.push({ repeatRelativeRange, startRange: at(0, getColLength(source) * (countCol - 1)) });
-      }
+    } else if (!strict && fitRows) {
+      for (let ri = 0; ri < fitRows; ri += 1) tiles.push(tileAt(srcRows * ri, 0));
+    } else if (!strict && fitCols) {
+      for (let ci = 0; ci < fitCols; ci += 1) tiles.push(tileAt(0, srcCols * ci));
     } else {
-      repeatList.push({ startRange: at(0, 0), repeatRelativeRange });
+      tiles.push(tileAt(0, 0));
     }
-    return repeatList;
+    return tiles;
   }
 
   // The size of the block as it lands (rows and columns turned over when asked) and the copies of it

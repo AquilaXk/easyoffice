@@ -1,18 +1,9 @@
 (function (host) {
   "use strict";
 
-  // The row of sheet tabs (PD-209): the order of the sheets and the tab buttons drawn from it. A
-  // hidden sheet (`layout.hiddenOf`) has no button. The order is a list of names, kept apart from
-  // the store (whose key order a name like "2024" would reorder) and carried by every snapshot, so
-  // undo, open and save keep it. `reconcile` follows the store: a sheet that is gone leaves the
-  // list and a sheet nobody placed (the pivot's, a restored older snapshot's) goes last.
-  //
-  // 참조 구현: the reference engine's `packages/sheets-ui/src/views/sheet-bar/sheet-bar-tabs/SheetBarItem.tsx` lines
-  // 38-99 and `packages/core/src/shared/color/color-kit.ts` lines 369-385 (a tab that is not selected takes the colour
-  // as its background and a light or dark text by the colour's brightness; a selected tab shows the colour as a 2px
-  // bar at its lower edge), Apache-2.0, Copyright 2023-present
-  // DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9. Modifications: plain DOM and CSS, the
-  // text colours are white and black.
+  // Worksheet tab bar strip and visible tab-order state (PD-209, PD-346): maintains sheet order
+  // across hidden tabs and contiguous multi-tab groups, painting tab colors and ITU-R BT.601 luma
+  // foreground contrast on unselected colored tabs and bottom indicator bars on active tabs.
 
   const names = host.__EASYOFFICE_SHEET_TAB_NAMES__;
   const layout = host.__EASYOFFICE_SHEET_LAYOUT__;
@@ -159,10 +150,8 @@
     return tab;
   }
 
-  // The text on a tab colour: light on a dark colour, dark on a light one. A colour is dark when its brightness
-  // (r * 299 + g * 587 + b * 114) / 1000 is under 128, as the reference's `ColorKit.getBrightness` and `isDark` have
-  // it (`packages/core/src/shared/color/color-kit.ts` lines 369-385). The rule of a cell with a fill (PD-227) is for
-  // the cells and stays as it is; its threshold of 62 leaves black text on mid colours such as `3366cc`, too dark to read on a tab.
+  // Picks white or black tab label text using ITU-R BT.601 perceptual luminance at the 128 midpoint
+  // (higher midpoint than cell fills PD-227 so medium tab accents remain legible).
   function tabTextColor(rgb) {
     const n = parseInt(rgb, 16);
     const brightness = (((n >> 16) & 255) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000;

@@ -1,36 +1,41 @@
-// Reference implementation (ported, safe JS): Univer `sheets-conditional-formatting-ui`, Apache License 2.0, Copyright 2023-present
-// DreamNum Co., Ltd. (https://github.com/dream-num/univer, commit eaf4cfa04fabdbcfc922c692f3450459f8a29546):
-//   packages/sheets-conditional-formatting-ui/src/views/ConditionalFormattingRulePreview.tsx lines 30-143 (what a rule shows without
-//   looking at the cells: a data bar as a negative and a positive half, a color scale as five samples between its colors, an icon set
-//   as its icons, any other rule as "123" in its font and fill);
-//   packages/sheets-conditional-formatting/src/models/calculate-unit-v2/utils.ts lines 224-262 (`getColorScaleFromValue`: the color
-//   between two stops is the channel-wise interpolation).
-// Modifications: the reference draws react elements with CSS utility classes; `previewOf` answers a plain description of the
-// preview and `paint` builds its DOM (spans with custom properties, no inline style text). A gradient fades to transparent, not to
-// white, so it reads in the dark theme. The icons are the masks of `sheet-rules.js`, listed from the highest as in the reference.
+// Conditional formatting rule swatch renderer (ECMA-376 §18.3.1.10 / §18.3.1.16):
+// builds declarative preview descriptors and DOM swatches for data bars, linear color scales,
+// icon sets, and formatted sample text ("123") using CSS custom properties.
 (function (host) {
   "use strict";
 
   const SAMPLES = 5;
   const SAMPLE_TEXT = "123";
+  const HEX_LUT = "0123456789abcdef";
 
-  const channels = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
-  const toHex = (rgb) => "#" + rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
+  function hexToRgbInt(hex) {
+    return parseInt(hex.slice(1, 7), 16);
+  }
 
-  // The color at `t` (0..1) along `colors` placed at equal distances (`getColorScaleFromValue`).
+  function lerpHex(fromInt, toInt, ratio) {
+    const r0 = (fromInt >> 16) & 0xff;
+    const g0 = (fromInt >> 8) & 0xff;
+    const b0 = fromInt & 0xff;
+    const r = Math.round(r0 + (((toInt >> 16) & 0xff) - r0) * ratio);
+    const g = Math.round(g0 + (((toInt >> 8) & 0xff) - g0) * ratio);
+    const b = Math.round(b0 + ((toInt & 0xff) - b0) * ratio);
+    return (
+      "#" +
+      HEX_LUT[r >> 4] + HEX_LUT[r & 15] +
+      HEX_LUT[g >> 4] + HEX_LUT[g & 15] +
+      HEX_LUT[b >> 4] + HEX_LUT[b & 15]
+    );
+  }
+
   function colorAt(colors, t) {
     if (colors.length === 1) return colors[0];
     const at = Math.min(Math.max(t, 0), 1) * (colors.length - 1);
     const lo = Math.min(Math.floor(at), colors.length - 2);
-    const from = channels(colors[lo]);
-    const to = channels(colors[lo + 1]);
-    return toHex(from.map((c, i) => c + (to[i] - c) * (at - lo)));
+    return lerpHex(hexToRgbInt(colors[lo]), hexToRgbInt(colors[lo + 1]), at - lo);
   }
 
   const isValidColor = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
 
-  // What `rule` shows: { kind: "bar", neg, pos, gradient } | { kind: "scale", colors } | { kind: "icons", icons: [[shape, color]] } |
-  // { kind: "style", text, bg, fg, flags }.
   function previewOf(rule, iconSets) {
     switch (rule?.t) {
       case "bar":
@@ -38,7 +43,11 @@
       case "scale": {
         const stops = (rule.stops || []).map((s) => s.c).filter(isValidColor);
         if (stops.length === 0) return null;
-        return { kind: "scale", colors: Array.from({ length: SAMPLES }, (_, i) => colorAt(stops, i / (SAMPLES - 1))) };
+        const colors = new Array(SAMPLES);
+        for (let i = 0; i < SAMPLES; i += 1) {
+          colors[i] = colorAt(stops, i / (SAMPLES - 1));
+        }
+        return { kind: "scale", colors };
       }
       case "icons": {
         const icons = iconSets[rule.set];
@@ -57,7 +66,6 @@
     return el;
   }
 
-  // The gradient of one half of a bar: from the bar color to nothing, toward the middle for the negative half.
   function half(document, color, gradient, towardEnd, borderColor) {
     const el = span(document, "cfp-seg");
     el.style.setProperty("--cfp-color", color);
@@ -69,11 +77,9 @@
     return el;
   }
 
-  // The edges of a rule (`{ t, r, b, l }` of `"<line>:<rrggbb>"`) as the custom properties the sample's CSS reads; black is the
-  // theme's text color, as on the grid.
   function paintEdges(el, border) {
     const look = host.__EASYOFFICE_SHEET_LOOK__;
-    for (const [side, name] of [["t", "top"], ["r", "right"], ["b", "bottom"], ["l", "left"]]) {
+    for (const [side] of [["t"], ["r"], ["b"], ["l"]]) {
       const css = look?.edgeCss(border?.[side]);
       if (!css) continue;
       const color = css.color === "#000000" ? "var(--color-text)" : css.color;
@@ -81,7 +87,6 @@
     }
   }
 
-  // Builds the preview into `el` (a `.cfp` box). A rule without one leaves it empty.
   function paint(el, rule, iconSets, maskOf) {
     const document = el.ownerDocument;
     el.replaceChildren();

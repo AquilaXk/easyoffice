@@ -1,23 +1,6 @@
-// Column widths that follow the content: a double click on the edge of a column header fits that column, or every
-// selected column when the pressed one is among them.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 4767b3b309467c283bbd52b725536ca73861e0fc):
-//   packages/sheets-ui/src/controllers/render-controllers/header-resize.render-controller.ts :497-545
-//       (the double click: the selected columns when the pressed column is one of them, else that column)
-//   packages/engine-render/src/components/sheets/sheet.render-skeleton.ts :925-1036
-//       (`calculateAutoWidthInRange`: a column once, hidden columns skipped; `_calculateColWidth`: merged
-//       cells other than the anchor and hidden rows skipped, the widest cell wins, the widest allowed ends
-//       the search, an empty column keeps its width)
-//   packages/sheets-ui/src/controllers/auto-width.controller.ts :27-92 and
-//   packages/sheets-ui/src/commands/commands/set-worksheet-auto-col-width.command.ts :33-86
-//       (the new widths and the widths they replace are one step)
-// Modifications: the text is measured on the canvas the grid already measures wrapped rows with (`measure`) instead of
-// a document skeleton; the cells are visited in one pass over the sheet's cell map instead of one lookup per row and
-// column; a cell is as wide as its longest line whether it wraps or not, and an empty column goes back to the default
-// width, as the spreadsheet programs do (the reference measures a wrapped cell at the width it has and leaves an empty column);
-// a number shows in its format, asked of the engine for the cells that have one; the drop-down button of a
-// filter header cell adds its width.
+// Automatic column width calculation (`sheet-col-fit.js`): measures single-pass cell map text
+// metrics using cached HTML5 Canvas 2D widths and ECMA-376 formatted numbers, omitting hidden
+// rows/columns and merged cells while budgeting header filter drop-down width (`BUTTON_PX`).
 (function (host) {
   "use strict";
 
@@ -84,7 +67,9 @@
       if (!texts) memo.set(key, (texts = new Map()));
       let w = texts.get(text);
       if (w === undefined) {
-        const [font, family] = key.split("\u0000");
+        const sep = key.indexOf("\u0000");
+        const font = key.slice(0, sep);
+        const family = key.slice(sep + 1);
         w = 0;
         for (const line of text.split("\n")) {
           const lw = measure(font, family, line);

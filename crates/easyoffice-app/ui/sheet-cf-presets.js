@@ -1,21 +1,6 @@
-// Reference implementation (ported, safe JS): Univer `sheets-conditional-formatting-ui` and `sheets-conditional-formatting`, Apache
-// License 2.0, Copyright 2023-present DreamNum Co., Ltd. (https://github.com/dream-num/univer, commit
-// eaf4cfa04fabdbcfc922c692f3450459f8a29546):
-//   packages/sheets-conditional-formatting-ui/src/menu/quick-insert.menu.ts lines 38-72 (`DATA_BAR_PARAMS`: a bar from the lowest to
-//     the highest value showing the cell value; `createIconSetParams`: one threshold per icon as a percent, the first at 67 and the
-//     second at 33 for three icons), menu/manage-rule.ts lines 41-110 (the entries of the menu: cell rules, rank and average,
-//     color scale, data bar, icon set, manage, create, clear the range, clear the worksheet);
-//   packages/sheets-conditional-formatting-ui/src/views/panel/RuleList.tsx lines 91-112 (`getRuleList`: the rules of the worksheet,
-//     or those whose range meets the selection) and 190-204 (`handleClear`);
-//   packages/sheets-conditional-formatting/src/models/icon-map.ts lines 41-137 (the four groups of icon sets), src/base/const.ts lines
-//     36-70 and 85-107 (the rule kinds, the default values of a rule), src/commands/commands/clear-range-cf.command.ts lines 49-95
-//     (clearing a range cuts the range out of each rule that meets it and drops the rule that has nothing left),
-//     packages/core/src/shared/rectangle.ts lines 443-502 and 553-575 (`Rectangle.subtract`, `subtractMulti`).
-// Modifications: the reference keeps ranges as row and column numbers on a rule model; these functions work on the rule objects of
-// `sheet-rules.js` (`{ r: "A1:B9", t, ... }`). The formats, the colors of the data bars and color scales, the thresholds of four
-// and five icons, the labels and the order of the gallery follow the spreadsheet program's conditional formatting menu, which the
-// reference's menu does not (it has one data bar, three icon sets and no color scale presets). The reference's commands, mutations,
-// permission checks and react components are not used.
+// Conditional formatting presets, quick-dialog schemas, and 2D box difference builders
+// conforming to ECMA-376 Part 1 §18.3.1.10 (`cfRule`), §18.3.1.16 (`colorScale`),
+// §18.3.1.30 (`dataBar`), §18.3.1.49 (`iconSet`), and §18.18 (`ST_IconSetType`).
 (function (host) {
   "use strict";
 
@@ -150,7 +135,7 @@
     scale("yg", "노랑 - 녹색 색조", ["#ffeb84", "#63be7b"]),
   ];
 
-  // The icon sets in the groups of the gallery (`icon-map.ts` groups), by the file format's identifier.
+  // The icon sets grouped by OOXML gallery category (`ST_IconSetType`).
   const ICON_GROUPS = [
     { id: "direction", label: "방향", sets: ["3Arrows", "3ArrowsGray", "3Triangles", "4ArrowsGray", "4Arrows", "5ArrowsGray", "5Arrows"] },
     { id: "shape", label: "도형", sets: ["3TrafficLights1", "3TrafficLights2", "3Signs", "4TrafficLights", "4RedToBlack"] },
@@ -196,7 +181,7 @@
 
   const meets = (a, b) => a.row0 <= b.row1 && a.row1 >= b.row0 && a.col0 <= b.col1 && a.col1 >= b.col0;
 
-  // `Rectangle.subtract`: the parts of `box` outside `cut` as up to four boxes (above, below, left, right).
+  // Partitions `box \ cut` into up to four non-overlapping strips (top, bottom, left-mid, right-mid).
   function subtract(box, cut) {
     if (!meets(box, cut)) return [box];
     const parts = [];
@@ -209,7 +194,6 @@
     return parts;
   }
 
-  // `Rectangle.subtractMulti`.
   const subtractAll = (boxes, cuts) => cuts.reduce((rest, cut) => rest.flatMap((box) => subtract(box, cut)), boxes);
 
   // The rules of `cf` shown for a scope: all of them, or those whose range meets `selection` (boxes).

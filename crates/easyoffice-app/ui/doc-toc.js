@@ -1,20 +1,8 @@
-// Reference implementation: Univer (Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.), commit
-// 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, `packages/docs-toc/src/commands/table-of-contents.command.ts`:
-// `buildTableOfContentsInstruction` 290-305 (the shown levels are an outline range, 1 to at most 9),
-// `collectHeadings` 592-626 and `getOutlineLevel` 628-637 (headings in document order, blank titles and
-// headings outside the block and the level range skipped), `buildTableOfContentsBody` 441-561 (an optional
-// title paragraph, one entry per heading at the heading's own level, indent growing with the level, a new
-// block built from the old one's title) and `updateTableOfContents` 120-190 (the block is replaced in
-// place, so updating twice gives the same block). The reference works on an index-based document model with
-// page-number fields; here the same steps run on the editor's DOM, entries are links to the headings and
-// the page numbers are left out (the engine has no pagination). See THIRD_PARTY_NOTICES.md.
+// Document Table of Contents controller: scans visible headings (`h1`..`h6`) up to configured depth,
+// emits an accessible `<nav class="eo-doc-toc">` with `<a href="#eo-h-N">` anchors and optional
+// paginated dot-leader page numbers (`doc-pages.js`), and supports in-place refresh and heading jump.
 (function (host) {
   "use strict";
-
-  // Table of contents of the document editor: a `<nav class="eo-doc-toc">` of `<p data-eo-toc>` paragraphs
-  // (0 is the title, 1-6 an entry at that heading level) whose entries are `<a href="#id">` links to the
-  // headings. The save payload sends the paragraphs with a `toc` role and the engine writes them as a
-  // table-of-contents block (DOCX `w:sdt`, ODT `text:table-of-content`).
 
   const TOC_CLASS = "eo-doc-toc";
   const TOC_SELECTOR = "nav." + TOC_CLASS;
@@ -200,14 +188,25 @@
   function headingFor(root, entry) {
     const id = String(entry.querySelector("a")?.getAttribute("href") || "").slice(1);
     const all = Array.from(root.querySelectorAll(HEADING_SELECTOR));
-    const byId = id ? all.find((h) => h.id === id) : null;
-    if (byId) return byId;
-    const twin = (el, level, text) => levelOf(el) === level && entryTitle(el) === text;
+    if (id) {
+      const byId = all.find((h) => h.id === id);
+      if (byId) return byId;
+    }
     const level = Number(entry.dataset.eoToc);
     const text = entryTitle(entry);
-    const nav = entry.parentNode;
-    const before = Array.from(nav.querySelectorAll("p[data-eo-toc]")).filter((p) => Number(p.dataset.eoToc) === level && entryTitle(p) === text);
-    return all.filter((h) => twin(h, level, text))[before.indexOf(entry)] ?? null;
+    let ordinal = 0;
+    for (const p of entry.parentNode.querySelectorAll("p[data-eo-toc]")) {
+      if (p === entry) break;
+      if (Number(p.dataset.eoToc) === level && entryTitle(p) === text) ordinal += 1;
+    }
+    let seen = 0;
+    for (const h of all) {
+      if (levelOf(h) === level && entryTitle(h) === text) {
+        if (seen === ordinal) return h;
+        seen += 1;
+      }
+    }
+    return null;
   }
 
   // ---- dialog and navigation ------------------------------------------------------------------

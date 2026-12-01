@@ -1,14 +1,6 @@
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0, Copyright 2023-present DreamNum
-// Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9): `packages/sheets-table/src/commands/commands/add-sheet-table.command.ts`
-// lines 54-70, the default name of a new table: the index starts at the number of tables plus one and moves past every name with the
-// prefix and a number at or over it; and IronCalc (https://github.com/ironcalc/IronCalc, MIT OR Apache-2.0, Copyright 2023-present
-// IronCalc contributors, commit 6dc9e8bae4b8d066276f399de7b3e1cf991c220b): `base/src/functions/spill_functions.rs` lines 60-117
-// (`fn_unique`: typed equality key over blank, canonical f64, boolean, error and case-folded text, keeping first occurrence).
-// Source and license text: `THIRD_PARTY_NOTICES.md`.
-// Modifications: a name the numbering lands on that is taken moves on to the next number; `planDedupe` hashes the selected columns'
-// typed keys in a single O(R * K) pass with 32-bit FNV-1a buckets and compacts only the table's own columns; the rest of the plans
-// follow the spreadsheet program and are written here.
-//
+// Worksheet table operations planner (PD-231): creates, resizes, auto-expands, and deduplicates tables.
+// Table names normalize to unique `표N` identifiers skipping taken names, and row deduplication runs
+// a single-pass O(R * K) typed-equality FNV-1a bucket hash over blank, finite float, bool, error, and folded text.
 
 (function (host) {
   "use strict";
@@ -72,10 +64,7 @@
     return { r1: Math.min(a.row, b.row), c1: Math.min(a.col, b.col), r2: Math.max(a.row, b.row), c2: Math.max(a.col, b.col) };
   }
 
-  // `표N` for a workbook that has `count` tables: N is one past the tables, and one past the biggest number a name that starts
-  // `표` already ends in (names compare without case).
-  //
-  // The numbering is the reference engine's (see the header); a name the numbering lands on that is taken moves on to the next number.
+  // Generates next free `표N` strictly above `count + 1` and any existing `표k` suffix.
   function defaultName(taken, count = 0) {
     const used = new Set([...taken].map(fold));
     let index = count + 1;

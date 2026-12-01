@@ -1,19 +1,8 @@
 (function (host) {
   "use strict";
 
-  // Undo steps of the sheet that keep what a change replaced, not the workbook (PD-221). A step is a record:
-  //   { kind: "delta", view, sheets: [{ name, delta, absent?, alias? }], parts, shift?, bytes, isRibbon?, ribbonModule? }
-  // `sheets` lists the cells (a `sheet-delta.js` delta) of each sheet as they were before the change, `absent` is a sheet
-  // that did not exist, `alias` the name a renamed sheet has now; `parts` are the small whole-sheet settings (layout, rules,
-  // names, widths, row counts, tab order) as they were; `shift` is the row or column edit that leads back; `view` the
-  // active module, sheet and cell. Undoing a record writes it and builds the record of what it replaced, which is the redo.
-  //
-  // Reference implementation: the diff list of the reference spreadsheet engine B (Apache-2.0 or MIT; `base/src/user_model`
-  // `history.rs`, commit d50f26e0bc618271c0f3b398238b04ad6ba12c05): one list of changes per user action, each holding the old
-  // value, applied in reverse to undo; the row and column variants keep the cells they delete. Here the list is the cell
-  // delta of each sheet plus the settings that changed, and the step the engine B stores as "new value" is built when the
-  // record is applied (so a redo always holds what the undo found). The rest follows the reference engine A, see
-  // `sheet-delta.js`.
+  // Incremental sheet undo/redo transaction manager (PD-221): records compressed per-sheet cell deltas,
+  // changed layout/metadata parts, and structural axis shifts, building exact inverse steps lazily on swap.
 
   const PART_READERS = {
     sheetRowCounts: (ctx) => ({ ...ctx.sheetRowCounts }),
@@ -155,7 +144,10 @@
     function forgetAreas(map, delta) {
       const spill = host.__EASYOFFICE_SHEET_SPILL__;
       if (!spill) return;
-      for (const ref of D.refsOf(delta)) if (map[ref]?.spillRows > 0) spill.clearArea(map, ref);
+      for (let i = 0; i < delta.n; i += 1) {
+        const ref = D.refAt(delta, i);
+        if (map[ref]?.spillRows > 0) spill.clearArea(map, ref);
+      }
     }
 
     // Writes the cells of one sheet entry; returns the entry that leads back.
@@ -172,9 +164,12 @@
       if (!existed) map = {};
       let current = D.emptyDelta();
       if (shift && shift.sheet === entry.name) {
-        // The cells now sit where the edit leads from: they are read there before the edit moves them.
         const here = D.inverseEdit(shift);
-        const refs = D.refsOf(entry.delta).map((ref) => D.shiftedRef(here, ref)).filter((ref) => ref !== null);
+        const refs = [];
+        for (let i = 0; i < entry.delta.n; i += 1) {
+          const movedRef = D.shiftedRef(here, D.refAt(entry.delta, i));
+          if (movedRef !== null) refs.push(movedRef);
+        }
         current = D.captureRefs(map, refs);
         const moved = D.shiftMap(map, shift);
         map = moved.map;

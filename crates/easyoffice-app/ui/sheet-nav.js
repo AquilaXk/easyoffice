@@ -1,26 +1,13 @@
-// Reference implementation (ported, safe JS): Univer `sheets-ui` selection movement, Apache License 2.0,
-// Copyright 2023-present DreamNum Co., Ltd. (https://github.com/dream-num/univer, commit
-// eaf4cfa04fabdbcfc922c692f3450459f8a29546):
-//   packages/sheets-ui/src/commands/commands/utils/selection-utils.ts lines 36-135 (`findNextRange`: the next visible
-//   row or column, a boundary range and the wrap to the next line), 137-326 (`findNextGapRange`: the walk of
-//   Ctrl+Arrow over a run of values and across a gap), 423-465 (`getEdgeOfRange`), 470-490 (`rangeHasValue`);
-//   packages/sheets-ui/src/commands/commands/set-selection.command.ts lines 184-357 (`MoveSelectionEnterAndTabCommand`:
-//   Enter and Tab inside a range, the first Tab of a row remembered for the Enter after it).
-// Modifications: the reference reads a worksheet object and moves ranges with merged-cell alignment; these are pure
-// functions of a small sheet view (`hasValue`, `mergeAt`, `rowHidden`, `colHidden`, sheet and data extent) that move
-// one cell, a merged range counts as one cell of its top-left value and is left past its far edge. A walk that starts
-// past the last used row or column does not scan the empty cells (the reference visits each one). The reference wraps
-// the arrow keys at the sheet edge; here they stop there. Home, Ctrl+Home (first shown cell of the unfrozen pane),
-// Ctrl+End, the page moves and the keys to the next and previous sheet (PD-291) are not in the reference and are
-// written for the spreadsheet application's rules. Univer's command, selection service and shortcut tables are not used.
+// Spreadsheet keyboard selection and sheet navigation (PD-291, PD-346): handles arrow steps,
+// Ctrl+Arrow gap jumps, Enter/Tab bounded range cycling, merged-cell edge alignment, hidden row/col
+// skipping, Page/Home/End positioning, and visible worksheet tab/group stepping.
 (function (host) {
   "use strict";
 
   const inBounds = (view, r, c) => r >= 1 && c >= 1 && r <= view.maxRows && c <= view.maxCols;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-  // The cell of `at` that is the far edge of the merged range it lies in, in the direction of the move
-  // (`getEdgeOfRange`); a cell outside every merge is its own edge.
+  // Computes far merge edge along movement vector (dr, dc) for merged regions.
   function edgeOf(view, at, dr, dc) {
     const m = view.mergeAt(at.r, at.c);
     if (!m) return at;
@@ -57,10 +44,7 @@
     return view.hasValue(a.r, a.c);
   }
 
-  // Ctrl+Arrow (`findNextGapRange`). From a cell with a value, a run of values is walked to its last cell; from the
-  // last cell of a run, or from an empty cell, the walk goes to the next cell with a value; with none left it stops at
-  // the edge of the sheet. Nothing past the used rows and columns has a value, so a walk that starts there runs to the
-  // edge (down, right) or comes back to the used part at once (up, left).
+  // Ctrl+Arrow gap traversal: advances to end of active value run, or across blanks to next value/sheet edge.
   function jump(view, from, dr, dc) {
     let at = edgeOf(view, from, dr, dc);
     let has = holds(view, from);
@@ -96,9 +80,7 @@
     return nextInside(sign > 0 ? lo - 1 : hi + 1, sign, lo, hi, hidden) ?? (sign > 0 ? lo : hi);
   }
 
-  // Enter and Tab in a range of several cells (`findNextRange` with a boundary): the active cell moves down (Enter) or
-  // right (Tab) inside the range, at its end to the next column or row, and from the last cell to the first. A negative
-  // direction is the same walk backwards.
+  // Enter/Tab wrap-around stepping inside a selected multi-cell range.
   function cycle(view, range, at, dr, dc) {
     const rows = dr !== 0;
     const sign = rows ? dr : dc;

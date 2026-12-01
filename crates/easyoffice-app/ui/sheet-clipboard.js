@@ -1,27 +1,10 @@
-// Range clipboard of the sheet editor. The system clipboard read of the toolbar and menu paste (PD-278) follows:
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 4767b3b309467c283bbd52b725536ca73861e0fc):
-//   packages/sheets-ui/src/services/clipboard/clipboard.service.ts :414-431 (`paste(item)`: the text and the HTML of a
-//       `ClipboardItem` by its `types` and `getType`)
-//   packages/ui/src/services/clipboard/clipboard-interface.service.ts :236-262 (`read`, `readText`: a refusal falls back;
-//       the reference shows a notice)
-// Modifications: the reference reads the item whole; here a table over the size bound is not read at all, and a refusal or
-// a missing `read` gives the text alone (no notice) the way the page pasted before.
+// Worksheet range clipboard controller (PD-278): reads/writes TSV via W3C Clipboard API
+// (`navigator.clipboard.read` / `readText` / `writeText`) with HTML table fallback parsing
+// bounded by HTML_CHARS, preserving in-app snapshot formats and relative formula offsets.
 (function (host) {
   "use strict";
 
-  // Range clipboard for the sheet editor: TSV text through the system clipboard (clipboard
-  // events when the browser provides them, `navigator.clipboard` for toolbar commands) with an
-  // in-app copy so paste keeps working when the system clipboard is unavailable. The in-app copy
-  // is a snapshot of the cells (content, formulas, formats, column widths), so a paste of it
-  // carries the formats, and the paste special modes (sheet-paste-core.js) can pick a part of it.
-  // Relative A1 references in pasted formulas shift by the copy -> paste offset when the clipboard
-  // text is the in-app copy (see shiftFormula for what counts as a reference). Rows hidden by an
-  // auto filter are not copied.
-
-  // The references of a formula text come from `sheet-ref-tokens.js`: a literal or a structured reference is a token without
-  // group 2 and is copied as written.
+  // References parsed via `sheet-ref-tokens.js`; literals and structured tokens remain verbatim.
   const { TOKEN_RE } = host.__EASYOFFICE_SHEET_REF_TOKENS__;
   const REF_END_RE = /^(\$?)([A-Za-z]*)(\$?)(\d*)$/;
   const CELL_END_RE = /^([A-Za-z]+)(\d+)$/;

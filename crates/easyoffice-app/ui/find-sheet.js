@@ -1,15 +1,7 @@
-// Reference implementation (cell hit test, find-by and find-scope): Univer (Apache-2.0, Copyright 2023-present
-// DreamNum Co., Ltd.), commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, `packages/sheets-find-replace/src/
-// controllers/sheet-find-replace.controller.ts` 1088-1145 (`hitCell`) and `packages/find-replace/src/services/
-// find-replace.service.ts` 507-518 (`FindBy`, `FindScope`). See THIRD_PARTY_NOTICES.md.
+// Spreadsheet find-and-replace source: row-major cell indexing by display value or formula text,
+// single-sheet or whole-workbook scope, protected/spill cell guards, and single-step undo replacement.
 (function (host) {
   "use strict";
-
-  // Find source for the sheets. A block is a cell, in row-major order. By default the active sheet is
-  // searched and the text a cell shows is matched (a formula cell shows its result, so it cannot be
-  // replaced). The options follow the reference's find-by and find-scope: `formula` matches the formula
-  // text of a formula cell (and replaces it), `workbook` searches every sheet, with cell ids `sheet!ref`.
-  // A replacement goes through the same evaluate-and-commit path as a formula-bar edit, as one undo step.
 
   const { applyEdits } = host.__EASYOFFICE_FIND_CORE__;
   const MSG_STALE = "시트가 바뀌어 바꾸기를 취소했습니다. 다시 시도하세요.";

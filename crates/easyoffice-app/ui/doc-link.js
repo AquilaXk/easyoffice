@@ -1,16 +1,8 @@
-// Reference implementation: Univer (Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.), commit
-// 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, `packages/docs-hyper-link-ui/src/commands/commands/`:
-// `add-link.command.ts` 1-58 (wrap the selection in a link range that holds the address),
-// `update-link.command.ts` 1-90 (replace the selected text by the label, keep the first run's style, same
-// link id and a new address) and `delete-link.command.ts` 1-45 (drop the range, keep the text). The
-// reference works on an index-based document model and a React popup; here the same three operations
-// run on the editor's DOM, and the dialog follows the app's tool dialog frame. See THIRD_PARTY_NOTICES.md.
+// Document hyperlink editor: add, update, and remove `<a data-eo-link href>` elements around W3C
+// DOM ranges while preserving inline run formatting (`doc-runs.js`), failing closed on disallowed
+// URI schemes (`javascript:`, `file:`, `data:`) or cross-paragraph selections (#doc-link-dialog).
 (function (host) {
   "use strict";
-
-  // Hyperlinks of the document editor: add, update and delete, plus the address policy and the dialog
-  // (#doc-link-dialog). A link is an `<a data-eo-link href>` that wraps the runs it covers, so the run
-  // formatting stays on the runs inside it (`doc-runs.js` keeps a link as its own run scope).
 
   const LINK_DATA_KEY = "eoLink";
   // Addresses are plain web or mail targets (fail-closed): `javascript:`, `file:`, `data:` and the rest are refused.
@@ -124,9 +116,7 @@
     }
   }
 
-  // Add (reference `AddDocHyperLinkCommand`): the selected text becomes the link; at a caret `label` (else the
-  // address) is inserted. A different `label` replaces the selected text (`UpdateDocHyperLinkCommand`).
-  // `{ changed, link }`, or `{ changed: false, error }`.
+  // Wraps the selected range or inserts a link at a collapsed caret (`{ changed, link }` or `{ changed: false, error }`).
   function addLink(root, range, address, label = "") {
     const url = normalizeUrl(address);
     if (!url) return { changed: false, error: MSG_BAD_URL };
@@ -142,7 +132,7 @@
     return { changed: true, link: a };
   }
 
-  // Update (reference `UpdateDocHyperLinkCommand`): a new address, and a new label when it differs.
+  // Updates an existing link href and optional label while retaining its first text run styling.
   function updateLink(root, a, address, label = "") {
     const url = normalizeUrl(address);
     if (!url) return { changed: false, error: MSG_BAD_URL };
@@ -151,7 +141,7 @@
     return { changed: true, link: a };
   }
 
-  // Delete (reference `DeleteDocHyperLinkCommand`): the link goes, its text and formatting stay.
+  // Unwraps a hyperlink element while keeping its formatted child runs intact.
   function removeLink(root, a) {
     const parent = a.parentNode;
     while (a.firstChild) parent.insertBefore(a.firstChild, a);

@@ -1,7 +1,5 @@
-// 참조 구현 (reference implementation): Univer (`dream-num/univer`, Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.,
-// commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, `packages/sheets-find-replace/src/controllers/sheet-find-replace.controller.ts`
-// 및 `packages/find-replace/src/services/find-replace.service.ts`; see `THIRD_PARTY_NOTICES.md`) 셀 블록 검색·수식 건너뛰기·1단계
-// 실행 취소 구조 참조(이식 코드 0줄).
+// Datasheet (Base) find-and-replace adapter: indexes visible grid cells and applies validated
+// batch replacements as a single atomic history step (formula and checkbox fields stay read-only).
 
 (function (host) {
   "use strict";

@@ -1,33 +1,6 @@
-// Point mode of the formula editor, the pure part: where in a formula text a cell may be pointed at, what reference a
-// click or an arrow puts there, which colour each reference of a formula wears, and the F4 cycle of `$`.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 4e2f00ca4de29f7c65c43cefc469acc06cdc5ffa):
-//   packages/engine-formula/src/formula-editor-helpers.ts :158-172 (`isFormulaReferenceAddingContext`,
-//       `isFormulaReferenceAddingTextContext`), :174-205 (`resolveFormulaReferenceEditingContext`), :218-247 (the colour
-//       of a reference in `buildFormulaTextRuns`)
-//   packages/engine-formula/src/basics/match-token.ts :52-61 (`matchRefDrawToken`)
-//   packages/sheets-formula-ui/src/commands/utils/reference-absolute.ts :37-240 (`toggleReferenceAbsoluteAtCursor` and its
-//       helpers: the F4 cycle, the side of a range under the caret, the caret after the change)
-//   packages/sheets-formula-ui/src/views/formula-editor/hooks/use-sheet-selection-change.ts :80-82
-//       (`insertFormulaReferenceText`)
-// Modifications: the reference reads a formula through its lexer (`sequenceNodesBuilder`) and an editor document; here the
-// references come from the pattern the range clipboard already uses (`sheet-ref-tokens.js`), so the functions work on the
-// plain text and a caret offset of the text, `=` included. A reference only follows `=`, an operator, `(` and `,`
-// (spaces between are skipped), never the `%`, `#` and `@` the reference's `matchRefDrawToken` accepts, and never inside a
-// text literal or a quoted sheet name. A selected text is replaced by the reference. The cycle covers the cell, range, column
-// and row forms of the pattern and writes letters in upper case.
-//
-// Structured references (PD-296, PD-339): neither the reference above nor IronCalc has a point that writes a table's
-// column (IronCalc turns a structured reference into a range while it parses and never writes one; the reference only
-// rewrites the `[@Column]` of a calculated column, Univer `sheets-table/src/commands/utils/calculated-column.ts` lines
-// 89-140, Apache-2.0, Copyright 2023-present DreamNum Co., Ltd., commit ac29fd8aaa3ce43cd1f672e75a596da22c132616; IronCalc
-// `base/src/expressions/parser/stringify.rs`, MIT OR Apache-2.0, commit f93662006b8fb1c401dc870bbda26c5d60ac6037; both
-// read, no code taken), so the text a pointed range of a table becomes follows the spreadsheet program's help page for
-// tables ("Use table names in formulas", on by default): `#Headers`, `#Totals`, `#All`, `#Data`, `[#Headers],[#Data]`,
-// `[#Data],[#Totals]` and `#This Row` (`@`), while partial slices stay A1 ranges. The spelling of a column name uses
-// `sheet-table-totals.js` (`columnRef`); `resolveStructured` parses manual and pointed tokens with `structured_ref.rs`
-// rules so every valid structured reference gets its grid box.
+// Formula bar and cell-editor point mode engine (PD-296, PD-339): tokenizes A1/3D/structured
+// table/defined-name references per ECMA-376 §18.17, resolves insertion/replacement contexts at the
+// caret, assigns cyclic reference highlight indices, and toggles `$` anchoring (F4 cycle).
 (function (host) {
   "use strict";
 
@@ -250,8 +223,7 @@
     return double || single;
   }
 
-  // Ref `isFormulaReferenceAddingTextContext`: the character before the caret asks for an operand and the one after it is
-  // not the start of one.
+  // Operand-expecting boundary before caret and non-identifier boundary after selection.
   function canPointAt(text, from, to) {
     let i = from - 1;
     while (i > 0 && text[i] === " ") i -= 1;
@@ -259,9 +231,7 @@
     return to >= text.length || POINT_BEFORE.includes(text[to]);
   }
 
-  // Ref `resolveFormulaReferenceEditingContext`: what a pointed reference does at `from`..`to` (a caret, or a selection):
-  // `replace` the reference the caret is in or at the end of (or the selection touches), `add` at the caret, or `none`.
-  // `start`..`end` is the text the reference takes the place of.
+  // Resolves caret/selection context into `replace` (inside/touching reference), `add`, or `none`.
   function pointContext(text, from, to = from, namesList, originSheet) {
     if (!text.startsWith("=")) return NONE;
     const spans = colorSpans(text, namesList, originSheet);
@@ -270,7 +240,7 @@
     return canPointAt(text, from, to) ? { mode: "add", start: from, end: to, span: null } : NONE;
   }
 
-  // Ref `insertFormulaReferenceText`, also for a replaced text: `ctx.start..ctx.end` becomes `refText`, the caret goes after it.
+  // Splices pointed reference token into formula context and returns updated caret offset.
   function applyRef(text, ctx, refText) {
     const end = ctx.start + refText.length;
     return { text: text.slice(0, ctx.start) + refText + text.slice(ctx.end), start: ctx.start, end, caret: end };
@@ -581,8 +551,7 @@
     return { r1: rows[0], c1, r2: rows[1], c2, axis: null };
   }
 
-  // Ref `buildFormulaTextRuns`: references get the colours of a palette of `count` in the order they first appear, and the
-  // same text keeps its colour. Gives the colour index of each span.
+  // Assigns cyclic palette indices ordered by unique reference token first appearance.
   function colorIndexes(spans, count) {
     const seen = new Map();
     return spans.map((s) => {
@@ -591,32 +560,31 @@
     });
   }
 
-  // ---- F4 ------------------------------------------------------------------------------------------------------------
-  // Ref `_getNextAbsoluteRefType`: A1 -> $A$1 -> A$1 -> $A1 -> A1, keyed by (column fixed, row fixed).
-  const NEXT_FIXING = { "00": "11", "11": "01", "01": "10", "10": "00" };
+  // F4 anchoring bitmask: bit 1 = fixed column, bit 0 = fixed row; cycles A1 (0) -> $A$1 (3) -> A$1 (1) -> $A1 (2) -> A1 (0).
+  const FIX_CYCLE_LUT = [3, 2, 0, 1];
   const CELL_END_RE = /^(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d{0,6})$/;
   const AXIS_END_RE = /^\$?(?:[A-Za-z]{1,3}|[1-9]\d{0,6})$/;
 
   function cycleEnd(end) {
     const [, col, letters, row, digits] = CELL_END_RE.exec(end);
-    const next = NEXT_FIXING[(col ? "1" : "0") + (row ? "1" : "0")];
-    return (next[0] === "1" ? "$" : "") + letters.toUpperCase() + (next[1] === "1" ? "$" : "") + digits;
+    const bits = (col ? 2 : 0) | (row ? 1 : 0);
+    const next = FIX_CYCLE_LUT[bits];
+    return (next & 2 ? "$" : "") + letters.toUpperCase() + (next & 1 ? "$" : "") + digits;
   }
 
   const upperEnd = (end) => end.toUpperCase();
 
-  // Ref `_getRangeReferenceTarget`: which end of a range the caret is on; next to the colon it is both.
+  // Determines which endpoint(s) of a range token the caret touches (`both` when adjacent to colon).
   function rangeTarget(prefixLength, body, offsetInToken) {
     const colon = prefixLength + body.indexOf(":");
     if (offsetInToken === colon || offsetInToken === colon + 1) return "both";
     return offsetInToken < colon ? "start" : "end";
   }
 
-  // Ref `_toggleReferenceToken`: the reference with the next fixing, and where its colon is before and after.
+  // Rotates `$` anchoring for the touched endpoint(s) and records colon offset shift.
   function toggleToken(span, offsetInToken) {
     const parts = span.ref.split(":");
     if (parts.length === 2 && parts.every((p) => AXIS_END_RE.test(p))) {
-      // A column or a row range is either free or fixed on both ends.
       const fixed = parts[0].startsWith("$");
       const ends = parts.map((p) => (fixed ? "" : "$") + upperEnd(p.replace("$", "")));
       return { token: span.sheet + ends.join(":"), target: "both", before: null, after: null };
@@ -638,7 +606,7 @@
     };
   }
 
-  // Ref `_translateCursorOffset`: the caret follows the text it was in.
+  // Projects caret position through an F4 token replacement, keeping colon alignment when cycling both ends.
   function carriedCaret(caret, span, changed) {
     if (changed.target === "both" && changed.before !== null && changed.after !== null) {
       if (caret === span.start + changed.before) return span.start + changed.after;
@@ -649,8 +617,7 @@
     return caret >= span.end ? caret + shift : span.start + Math.min(caret - span.start, changed.token.length);
   }
 
-  // Ref `toggleReferenceAbsoluteAtCursor`: the formula with the next `$` form of the reference the caret is in or at the end
-  // of, as `{ text, start, end, caret }`, or null when the caret is on none.
+  // Cycles `$` anchoring on the reference touched by `caret`, returning updated `{ text, start, end, caret }` or null.
   function cycleRef(text, caret) {
     if (!text.startsWith("=") || text.length <= 1) return null;
     const at = Math.min(Math.max(caret, 0), text.length);

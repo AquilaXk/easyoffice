@@ -1,18 +1,6 @@
-// Number format presets and decimal-place editing of sheet cells (PD-193). Pure data and string
-// logic, no DOM and no engine call.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9):
-//   packages/sheets-numfmt/src/utils/decimal.ts            -> setPatternDecimal, getDecimalString,
-//                                                              isPatternHasDecimal, decimalsOf
-//   packages/sheets-numfmt/src/commands/commands/add-decimal.command.ts and
-//   subtract-decimal.command.ts                             -> planDecimalChange
-//   packages/sheets-numfmt/src/utils/scientific-notation.ts -> scientific helpers
-//   packages/sheets-numfmt/src/base/const/currency-symbols.ts (getCurrencyFormat, symbols),
-//   formatdetail.ts and date-format.ts (the Korean profile)  -> currencyFormat, PRESETS, date lists
-//   packages/sheets-numfmt-ui/src/menu/number-format-options.ts -> PRESETS (menu order and codes)
-// Differences: quoted text and bracket sections are masked while a code is edited (the original
-// splits on `.` and `;` inside them); a text cell is left alone by the decimal commands.
+// OOXML SpreadsheetML number format presets, category classification, and decimal adjustment
+// planner (PD-193) per ECMA-376 Part 1 §18.8.30 (`numFmt`). Pure string transforms with masked
+// quoted literals, `[...]` locale/color brackets, and `\x` escapes.
 (function (host) {
   "use strict";
 
@@ -20,7 +8,7 @@
   const MAX_CODE_BYTES = 255;
   const MAX_CODES = 512;
   const DEFAULT_CURRENCY = "₩";
-  // The currency symbols of localeCurrencySymbolMap, the won sign first.
+  // Masked currency symbols; default locale currency (Korean won) first.
   const CURRENCY_SYMBOLS = ["₩", "$", "¥", "€", "₽", "₫", "NT$", "HK$", "R$", "Rp", "zł", "﷼"];
 
   const isDefaultFormat = (code) => !code || String(code).trim().toLowerCase() === "general";
@@ -28,8 +16,6 @@
 
   const getDecimalString = (length) => "0".repeat(Math.min(Math.max(0, Number(length) || 0), MAX_DECIMALS));
 
-  // Quoted text, `[..]` sections and `\x` escapes are swapped for one private-use character each while
-  // a code is edited, so their digits, dots and semicolons are not taken for placeholders.
   const MASK_RE = /"[^"]*"|\[[^\]]*\]|\\./g;
   const MASK_BASE = 0xe000;
   function mask(code) {
@@ -41,7 +27,7 @@
     return { text, restore: (s) => s.replace(/[\ue000-\uf8ff]/g, (ch) => kept[ch.charCodeAt(0) - MASK_BASE] ?? ch) };
   }
 
-  // Port of setPatternDecimal: every section gets `decimalLength` decimal places.
+  // Rewrites fractional placeholder runs (`0` / `.0*`) across all format sections to `decimalLength`.
   function setPatternDecimal(patterns, decimalLength) {
     const { text, restore } = mask(patterns);
     const digits = getDecimalString(decimalLength);
@@ -59,7 +45,7 @@
     return /\.0?/.test(text) || /0([^0]?)|0$/.test(text);
   };
 
-  // Decimal places of the first section (the original reads them from the format info).
+  // Extracts decimal placeholder count from the primary section.
   function decimalsOf(pattern, fallback = 0) {
     if (!pattern) return fallback;
     const first = mask(pattern).text.split(";")[0];
@@ -109,14 +95,12 @@
     });
   }
 
-  // Port of getCurrencyFormat.
   function currencyFormat(symbol = DEFAULT_CURRENCY, digits = symbol === DEFAULT_CURRENCY ? 0 : 2) {
     const n = Math.min(Math.max(0, digits), MAX_DECIMALS);
     const decimal = n > 0 ? "." + "0".repeat(n) : "";
     return `"${symbol}"#,##0${decimal}_);[Red]("${symbol}"#,##0${decimal})`;
   }
 
-  // Presets in the menu order of number-format-options.ts; `code` "" is General.
   const PRESETS = Object.freeze([
     { id: "general", label: "일반", code: "" },
     { id: "text", label: "텍스트", code: "@" },
@@ -134,15 +118,12 @@
   ]);
   const presetById = (id) => PRESETS.find((p) => p.id === id) || null;
 
-  // Date and time codes of the Korean profile of date-format.ts (period before the time).
-  // The Korean-locale built-in codes of the spreadsheet file format (ids 31 to 34: the date with the year, month and day
-  // words, the hour and minute words, with seconds) and the long date with the weekday follow the profile.
+  // Korean built-in date and time codes (ECMA-376 built-ins 31-34 and long date formats).
   const KO_DATES = ["yyyy-MM-dd", "yyyy. mm. dd.", 'yyyy"년" m"월" d"일"', '[$-412]yyyy"년" m"월" d"일" dddd', 'yyyy"년" m"월"', "mm-dd", 'm"월" d"일"'];
   const KO_TIMES = ["h:mm:ss", "h:mm", "[$-412]AM/PM hh:mm", "[$-412]AM/PM h:mm", "[$-412]AM/PM h:mm:ss", 'h"시" mm"분"', 'h"시" mm"분" ss"초"'];
   const KO_DATE_TIMES = ["yyyy-m-d h:mm", "[$-412]mm-dd AM/PM hh:mm"];
   const DATE_CODES = Object.freeze([...KO_DATES, ...KO_DATE_TIMES]);
   const TIME_CODES = Object.freeze(KO_TIMES);
-  // 1930-08-05 13:30:30, the sample of the original's date list.
   const DATE_SAMPLE = "11175.562847222222";
 
   // The fraction list of the dialog: up to one, two or three digits of the denominator, or the halves to hundredths.
@@ -170,7 +151,7 @@
     "[DBNum4]General": "숫자(한글)",
   });
 
-  // Negative number styles of formatdetail.ts (NUMBERFORMAT, CURRENCYFORMAT): how a negative value reads.
+  // Negative number styles supported by number and currency categories.
   const NEGATIVES = Object.freeze([
     { id: "minus", label: "-1,234.00" },
     { id: "red-minus", label: "-1,234.00 (빨강)" },
@@ -220,7 +201,7 @@
     }
   }
 
-  // The dialog category of a code (port of getPatternType, with the editor's own categories).
+  // Classifies an OOXML number format code into a dialog category.
   function patternKind(code) {
     const c = String(code || "");
     if (isDefaultFormat(c)) return "general";

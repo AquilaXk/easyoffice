@@ -1,19 +1,9 @@
 (function (host) {
   "use strict";
 
-  // The cells an undo step brings back (PD-221). A delta holds the entries of a set of cells of one sheet as they
-  // were before a change: the addresses as packed coordinates in one `Float64Array`, one flag byte per cell that
-  // tells which parts the entry has, and the parts in parallel arrays (the text strings are the ones the sheet held,
-  // shared, not copied). Applying a delta writes those entries back and returns the delta of what they replaced, so
-  // the same shape serves undo and redo. A cell that did not exist is a flag with nothing else.
-  //
-  // Reference implementation: the inverse-mutation pattern of the reference spreadsheet engine A (Apache-2.0,
-  // Copyright 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9),
-  // `packages/sheets/src/commands/mutations/set-range-values.mutation.ts` lines 114-154
-  // (`SetRangeValuesUndoMutationFactory`: the old value of every cell the change names becomes the change of the undo)
-  // and `packages/core/src/services/undoredo/undoredo.service.ts` lines 219-263 (`pushUndoRedo`: a new item empties the
-  // redo stack, the oldest leaves past the limit). The sparse matrix of old values is a struct of arrays here, the
-  // entries are copied only where the page changes them in place, and the limit counts bytes as well as steps.
+  // Compact Struct-of-Arrays (SoA) bidirectional cell delta encoder (PD-221): stores sparse modified
+  // cell addresses in a `Float64Array` alongside flag bytes and parallel property arrays, sharing
+  // immutable cell text/style objects across inverse undo/redo transitions under strict byte budgets.
 
   const { packRef, packCoord, refOf, PACK_STRIDE } = host.__EASYOFFICE_SHEET_REFS__;
 
@@ -305,12 +295,16 @@
   }
 
   // ---- applying ------------------------------------------------------------------------------------------------
-  // Writes the entries of `delta` into `map` and returns the delta of the cells as they were there. `onWrite(ref)` is
-  // told each cell written (the page's extent of the sheet grows with them).
+  // Writes every entry of `delta` into `map` in a single pass and returns the inverse delta.
   function apply(map, delta, onWrite) {
-    const undone = captureRefs(map, refsOf(delta));
+    const undone = builder();
+    const seen = new Set();
     for (let i = 0; i < delta.n; i += 1) {
       const ref = refAt(delta, i);
+      if (!seen.has(ref)) {
+        seen.add(ref);
+        add(undone, ref, map[ref]);
+      }
       const entry = entryAt(delta, i);
       if (entry) {
         map[ref] = entry;
@@ -319,7 +313,7 @@
         delete map[ref];
       }
     }
-    return undone;
+    return finish(undone);
   }
 
   // Moves every cell of `map` for `edit` (an insert or a delete of rows or columns); the cells of a deleted band are

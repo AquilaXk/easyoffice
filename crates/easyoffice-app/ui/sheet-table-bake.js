@@ -1,15 +1,9 @@
 (function (host) {
   "use strict";
 
-  // 범위로 변환 keeps the look (PD-232): the table style of every cell of a table that turns into a plain range is written
-  // into the cell's own format (fill, text colour, bold, italic, the edges of its borders), as the spreadsheet program does.
-  // What a cell already has of its own stays: the table style lies under the cell's format. The plan is `plan`, the writing
-  // `apply`; both read the look from `sheet-table-style.js` (the same look the grid draws).
-  //
-  // No reference implementation does this: the reference's delete command removes the table and its theme and leaves the cells as they
-  // are (`THIRD_PARTY_NOTICES.md`), so the rule is the spreadsheet program's own.
-  //
-  // A table of more cells than `MAX_BAKE_CELLS` is not baked (the undo step keeps every cell it touches).
+  // 범위로 변환 style persistence (PD-232): materializes active table style attributes (fill, fontColor,
+  // bold, italic, outer/inner border edges) from `sheet-table-style.js` onto cells beneath any
+  // cell-level explicit styling before detaching the table, bounded by `MAX_BAKE_CELLS`.
 
   const MAX_BAKE_CELLS = 100000;
   const AUTO = "000000";

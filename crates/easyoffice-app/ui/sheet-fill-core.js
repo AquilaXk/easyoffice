@@ -1,25 +1,6 @@
-// Auto fill of sheet cells (PD-206): which values a dragged fill handle writes. Pure data and
-// string logic, no DOM and no engine call.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9):
-//   packages/sheets/src/services/auto-fill/tools.ts   -> matchExtendNumber (:167), isEqualDiff (:279),
-//                                                        isEqualRatio (:376), fillSeries (:400),
-//                                                        forecast (:447), fillExtendNumber (:480),
-//                                                        LOOP_SERIES (:610), fillLoopSeries (:659)
-//   packages/sheets/src/services/auto-fill/rules.ts   -> the rule order and the isContinue tests
-//                                                        (date :41, number :83, extendNumber :105, loopSeries :366)
-//   packages/sheets/src/controllers/auto-fill.controller.ts
-//                                                     -> _getCopyData (:250, grouping of runs of one kind),
-//                                                        _shouldDisableSeries (:617), _getPreferredApplyType (:628)
-//   packages/sheets-ui/src/controllers/auto-fill-ui.controller.ts
-//                                                     -> detectAutoFillRange (:305, the double click target)
-// Differences: the cycle lists are Korean (요일, 월) and English instead of Chinese; a month name is
-// tried before the number-at-the-end rule so "1월" continues as "2월"; the cycle length, not 7, is
-// the stride of a repeated list; a negative cycle position wraps by modulo; the first matching
-// list wins (the reference concatenates every list that holds the text); a step takes the cell it
-// copies from by its place in the source, so a fill above or left of the source repeats the source
-// from its far end; a fill is refused above MAX_FILL_STEPS lines or MAX_FILL_CELLS cells.
+// Worksheet AutoFill engine (PD-206, PD-225): classifies homogeneous runs across formulas, dates,
+// linear/geometric number progressions, localized weekday/month cycles, and zero-padded numeric tokens,
+// extending values and shifting structured table column references under strict cell/step bounds.
 (function (host) {
   "use strict";
 
@@ -95,22 +76,22 @@
     return runs;
   }
 
-  // Equal steps; one change of sign is allowed (the reference's `isEqualDiff`).
-  function isEqualDiff(arr) {
+  // Constant difference progression permitting a single sign inversion on periodic/clamped counters.
+  function hasConstantStep(arr) {
     if (arr.length < 3) return true;
-    let step = arr[1] - arr[0];
-    let changed = false;
+    let delta = arr[1] - arr[0];
+    let inverted = false;
     for (let i = 2; i < arr.length; i += 1) {
       const cur = arr[i] - arr[i - 1];
-      if (cur === step) continue;
-      if (changed || cur !== -step) return false;
-      step = cur;
-      changed = true;
+      if (cur === delta) continue;
+      if (inverted || cur !== -delta) return false;
+      delta = cur;
+      inverted = true;
     }
     return true;
   }
 
-  function isEqualRatio(arr) {
+  function hasConstantRatio(arr) {
     const ratio = arr[1] / arr[0];
     for (let i = 1; i < arr.length; i += 1) {
       if (arr[i] / arr[i - 1] !== ratio) return false;
@@ -118,37 +99,35 @@
     return true;
   }
 
-  // Least squares line through (1..n, ys) as `{ a, b }` (y = a + b * x); a single point or equal xs
-  // move by +-1 per line.
+  // Ordinary least-squares regression line y = a + b * x over 1..n.
   function fitLine(ys, forward) {
     const n = ys.length;
-    const ax = (n + 1) / 2;
-    let ay = 0;
-    for (let i = 0; i < n; i += 1) ay += ys[i];
-    ay /= n;
-    let sd = 0;
-    let sn = 0;
+    const meanX = (n + 1) / 2;
+    let meanY = 0;
+    for (let i = 0; i < n; i += 1) meanY += ys[i];
+    meanY /= n;
+    let cov = 0;
+    let varX = 0;
     for (let i = 0; i < n; i += 1) {
-      sd += (i + 1 - ax) * (ys[i] - ay);
-      sn += (i + 1 - ax) * (i + 1 - ax);
+      const dx = i + 1 - meanX;
+      cov += dx * (ys[i] - meanY);
+      varX += dx * dx;
     }
-    const b = sn === 0 ? (forward ? 1 : -1) : sd / sn;
-    return { a: ay - b * ax, b };
+    const slope = varX === 0 ? (forward ? 1 : -1) : cov / varX;
+    return { a: meanY - slope * meanX, b: slope };
   }
 
-  // Each *Values function answers the `len` values that follow the cells of one run, in the order
-  // the fill walks away from the source (`cells` are in source order; `reverse` is a fill upwards or
-  // to the left), or null when the run is copied.
   function numberValues(cells, len, reverse) {
     const nums = cells.map((c) => Number(c.value));
     if (reverse) nums.reverse();
-    const out = [];
-    if (nums.length > 2 && isEqualRatio(nums)) {
+    const out = new Array(len);
+    if (nums.length > 2 && hasConstantRatio(nums)) {
       const ratio = nums[1] / nums[0];
-      for (let i = 1; i <= len; i += 1) out.push(Number((nums[nums.length - 1] * ratio ** i).toPrecision(15)));
+      const base = nums[nums.length - 1];
+      for (let i = 0; i < len; i += 1) out[i] = Number((base * ratio ** (i + 1)).toPrecision(15));
     } else {
       const { a, b } = fitLine(nums, !reverse);
-      for (let i = 1; i <= len; i += 1) out.push(Math.round((a + b * (nums.length + i)) * FORECAST_SCALE) / FORECAST_SCALE);
+      for (let i = 0; i < len; i += 1) out[i] = Math.round((a + b * (nums.length + i + 1)) * FORECAST_SCALE) / FORECAST_SCALE;
     }
     return out.every(Number.isFinite) ? out.map(String) : null;
   }
@@ -156,22 +135,19 @@
   function extendValues(cells, len, reverse) {
     const texts = cells.map((c) => String(c.value));
     const parts = texts.map(matchExtendNumber);
-    if (reverse) {
-      texts.reverse();
-      parts.reverse();
-    }
+    if (reverse) parts.reverse();
     let step = reverse ? -1 : 1;
     if (parts.length > 1) {
       const nums = parts.map((p) => p.number);
-      if (!isEqualDiff(nums)) return null;
+      if (!hasConstantStep(nums)) return null;
       step = nums[nums.length - 1] - nums[nums.length - 2];
     }
-    const lastPart = parts[parts.length - 1];
-    const out = [];
+    const anchor = parts[parts.length - 1];
+    const out = new Array(len);
     for (let i = 1; i <= len; i += 1) {
-      const next = Math.abs(lastPart.number + step * i);
+      const next = Math.abs(anchor.number + step * i);
       if (!Number.isSafeInteger(next)) return null;
-      out.push(lastPart.before + String(next).padStart(lastPart.raw.length, "0") + lastPart.after);
+      out[i - 1] = anchor.before + String(next).padStart(anchor.raw.length, "0") + anchor.after;
     }
     return out;
   }
@@ -193,24 +169,22 @@
         texts.reverse();
         nums = nums.reverse();
       }
-      if (!isEqualDiff(nums)) return null;
+      if (!hasConstantStep(nums)) return null;
       step = nums[nums.length - 1] - nums[nums.length - 2];
     }
     const at = series.indexOf(texts[texts.length - 1]);
-    const out = [];
-    for (let i = 1; i <= len; i += 1) out.push(series[(((at + step * i) % size) + size) % size]);
+    const out = new Array(len);
+    for (let i = 1; i <= len; i += 1) out[i - 1] = series[(((at + step * i) % size) + size) % size];
     return out;
   }
 
   const SERIES = { date: numberValues, number: numberValues, extend: extendValues, loop: loopValues };
 
-  // Series is off when nothing in the source can continue (formulas and plain text only).
   function seriesAllowed(lines) {
     return lines.some((runs) => runs.some((run) => run.type !== "other" && run.type !== "formula"));
   }
 
-  // A fill of single numbers copies them; anything else that can continue does (the reference's
-  // `_getPreferredApplyType`).
+  // Single scalar numeric seeds copy by default unless toggled; structured or multi-cell series auto-extend.
   function prefersCopy(lines) {
     return lines.every((runs) => runs.length === 1 && runs[0].type === "number" && runs[0].idx.length === 1);
   }

@@ -1,7 +1,4 @@
-// 참조 구현 (reference implementation): Univer (Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.,
-// commit 4767b3b309467c283bbd52b725536ca73861e0fc,
-// `packages/sheets-ui/src/controllers/render-controllers/header-resize.render-controller.ts`;
-// see `THIRD_PARTY_NOTICES.md`) 열·행 경계 끌기 및 더블클릭 자동 맞춤 상태 전이 구조 참조(이식 코드 0줄).
+// Base datasheet column width & row height sizing, boundary drag, and double-click auto-fit.
 
 (function (host) {
   "use strict";

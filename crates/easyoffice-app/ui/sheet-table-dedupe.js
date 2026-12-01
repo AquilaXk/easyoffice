@@ -1,7 +1,5 @@
-// 참조 구현 (reference implementation): IronCalc (https://github.com/ironcalc/IronCalc, MIT OR Apache-2.0, Copyright 2023-present
-// IronCalc contributors, commit 6dc9e8bae4b8d066276f399de7b330b9): `base/src/functions/spill_functions.rs` lines 60-117 (`fn_unique`
-// typed equality key). Source and license text: `THIRD_PARTY_NOTICES.md`.
-// Modifications: column checklist dialog (`중복된 항목 제거`) driving `sheet-table-ops.js` `planDedupe` as a single undoable step.
+// Worksheet duplicate-row removal UI controller: drives column selection checklist (`중복된 항목 제거`)
+// and executes `sheet-table-ops.js` `planDedupe` / `planRangeDedupe` as a single undoable step.
 
 (function (host) {
   "use strict";

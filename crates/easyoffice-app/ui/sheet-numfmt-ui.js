@@ -1,10 +1,9 @@
 (function (host) {
   "use strict";
 
-  // Number format commands of the sheet window (PD-193): the 표시 형식 submenu and 셀 서식 item of the
-  // 서식 menu, the toolbar buttons, and the 셀 서식 dialog. The presets, the decimal-place edits and
-  // the format lists come from sheet-numfmt.js (ported from the reference spreadsheet engine); the
-  // text a code shows comes from the engine through sheet-numfmt-display.js.
+  // Number format commands of the sheet window (PD-193): the 표시 형식 submenu and 셀 서식 dialog,
+  // using OOXML presets and decimal editors from `sheet-numfmt.js` and engine display formatting via
+  // `sheet-numfmt-display.js`.
 
   // [value, label] of the dialog's categories, in the order of the spreadsheet program's cell format dialog.
   const KINDS = [

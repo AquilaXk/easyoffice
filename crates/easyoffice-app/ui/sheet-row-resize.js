@@ -1,18 +1,5 @@
-// Row heights by hand (PD-278): dragging the bottom edge of a row header sets the height of that row, or of every selected
-// row when it is one of them, and a double click on the edge gives the row (or the selected rows) back to its content. A
-// drag is one undo step, and so is a fit.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 4767b3b309467c283bbd52b725536ca73861e0fc):
-//   packages/sheets-ui/src/controllers/render-controllers/header-resize.render-controller.ts :293-495 (the press on the
-//       edge of a row header, the distance of the move, the release that runs `DeltaRowHeightCommand`) and :497-560 (the
-//       double click that runs `SetWorksheetRowIsAutoHeightCommand`)
-//   packages/sheets/src/commands/commands/set-worksheet-row-height.command.ts (see `sheet-row-height.js`)
-// Modifications: the drag redraws the grid on every move (the reference moves a helper line and sets the height at the
-// release), as the column drag does; the undo step is the layout part of the sheet history, begun at the press and kept at the
-// release when a height changed, instead of the reference's mutation lists; the double click fits every selected row when the
-// pressed one is among them, as the spreadsheet programs do (the reference fits only the pressed row); a fit that ran out of
-// the row-fit budget is undone whole and says why, as the column fit does.
+// Interactive row-header drag resizing and double-click auto-fit controller (PD-278, PD-286).
+// Each completed drag or multi-row auto-fit records one layout undo step and enforces row-protection checks.
 (function (host) {
   "use strict";
 

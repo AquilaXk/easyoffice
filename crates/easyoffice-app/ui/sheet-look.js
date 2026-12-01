@@ -1,14 +1,6 @@
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9):
-//   packages/sheets/src/commands/commands/set-border.command.ts -> prepareEdgeRange (:109-176), the
-//     inner edges (:257-319), outlineBorder (:353-389) and clearBorder (:389-452): an edge is written on
-//     both cells that share it, and the ring around the range takes the facing side;
-//   packages/engine-render/src/components/sheets/sheet.render-skeleton.ts -> _setBorderProps (:1764-1800):
-//     a cell draws its own sides and the later cell wins a shared slot.
-// Modifications: edges are `"<line>:<rrggbb>"` strings on a frozen per-cell object shared through the
-// style intern table, the plan is a list of changed cells, there are no diagonals, and the DOM table
-// draws each shared edge once in the grid line of the first cell.
-//
+// Cell appearance, alignment, borders, colors, and luminance contrast rules (PD-207, PD-227).
+// Interned style properties keep cell objects compact while border updates synchronize adjacent
+// shared cell edges (`t`/`r`/`b`/`l`) around edited ranges.
 
 (function (host) {
   "use strict";

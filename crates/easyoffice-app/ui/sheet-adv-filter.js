@@ -1,16 +1,8 @@
-// 참조 구현 (reference implementation): the criteria range of the spreadsheet programs' advanced filter, as the open-source
-// spreadsheet suite's help ("Advanced Filter": the first row of the criteria names columns of the list, the rows below are
-// alternatives (OR), the cells of one row all have to hold (AND)) and the Korean spreadsheet help (데이터 > 정렬 및 필터 > 고급)
-// describe it. The comparison itself is not ported: each criteria row becomes the conditions of the auto filter's columns and
-// the engine judges them (`sheet_filter_ipc.rs`, `easyoffice-sheet/src/filter`). The two spreadsheet engines that were searched for a
-// ported condition evaluation (Univer, Apache-2.0, `packages/sheets-filter`; FortuneSheet, MIT, `packages/core/src/modules/filter.ts`)
-// only filter by the values and the conditions of one column (their `FilterModel`/`filterColumn` rules), they have no criteria
-// range, so nothing could be taken from them (see THIRD_PARTY_NOTICES.md, PD-400).
+// Worksheet Advanced Filter dialog and criteria planner (PD-400): compiles header-matched AND/OR
+// criteria blocks (`>`, `>=`, `<`, `<=`, `<>`, `=`, wildcard prefix) into bounded AutoFilter column
+// predicates, optionally filtering in place or copying unique matching rows to a target range.
 (function (host) {
   "use strict";
-
-  // 데이터 > 정렬 및 필터 > 고급 of the sheet window (PD-400): the 고급 필터 dialog (현재 위치에 필터 / 다른 장소에 복사, 목록 범위, 조건 범위,
-  // 복사 위치, 고유 레코드만) and the plan behind it.
   // Criteria: a plain text matches the cells that begin with it (a number matches by its value), `=text` the cells that equal it,
   // `<>`, `>`, `>=`, `<`, `<=` compare, `*` and `?` stand for any text and one character. A heading may stand twice in the criteria to
   // give a column two conditions (and); more conditions on one column, and a heading that is not in the list (a calculated
@@ -70,7 +62,12 @@
       for (let j = 0; j < own.length; j += 1) {
         const condition = criterionOf(row[j]);
         if (!condition) continue;
-        byCol.set(own[j], [...(byCol.get(own[j]) || []), condition]);
+        let list = byCol.get(own[j]);
+        if (!list) {
+          list = [];
+          byCol.set(own[j], list);
+        }
+        list.push(condition);
       }
       const columns = [];
       for (const [index, conditions] of [...byCol].sort((a, b) => a[0] - b[0])) {

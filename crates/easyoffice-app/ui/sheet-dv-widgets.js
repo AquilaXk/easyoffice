@@ -1,16 +1,8 @@
 (function (host) {
   "use strict";
 
-  // In-cell widgets of the data validation kinds (PD-204): the arrow and menu of a list or a
-  // multiple list beside the selected cell, and the check box of a check box cell (a click on the
-  // box, or Space on the selected cell, writes the other value). The values written are the rule's
-  // own, so they pass its check. The drawing of the box is CSS on `td[data-dv-box]` (sheet-rules.js
-  // sets the attribute while it paints the cell).
-  //
-  // The check box rule and the multiple list follow the reference sheet validators
-  // (`packages/sheets-data-validation/src/validators/checkbox-validator.ts`,
-  // `list-multiple-validator.ts`, Apache-2.0, see THIRD_PARTY_NOTICES.md): a cell holds the checked
-  // or the unchecked value, a multiple list cell holds the chosen items separated by commas.
+  // In-cell data validation widgets (PD-204): drop-down combo arrow/menu for list and comma-delimited
+  // multi-select lists, plus interactive toggle checkboxes matching `td[data-dv-box]`.
 
   const BOX_HIT_PX = 10; // half the clickable box, around the cell's center
   const MENU_WIDTH_PX = 96;

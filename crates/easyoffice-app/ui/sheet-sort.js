@@ -1,12 +1,9 @@
 (function (host) {
   "use strict";
 
-  // Sheet sort (PD-203). The page picks the rows that may move and sends the key columns to the
-  // engine (`sessionAction: "sort"`), which answers the stable row order and the rewritten
-  // formulas; the page then moves the cells. The rules follow the reference sheet sort package
-  // (`packages/sheets-sort`, Apache-2.0, see THIRD_PARTY_NOTICES.md): rows hidden by the user or by
-  // a filter stay where they are, a range with merged cells sorts only when equal merges tile it
-  // (`isRangeDividedEqually`), and a header row is left out on request.
+  // Sheet sort (PD-203): validates uniform merge-cell tiling across the sort range, omits rows
+  // hidden by user or filter (checked via unit anchor row), and delegates stable multi-key ordering
+  // plus formula reference rewriting to the engine (`sessionAction: "sort"`).
   //
   // Rows and columns are 1-based, as everywhere on the page.
 
@@ -45,8 +42,7 @@
     return area === total ? { h, w } : { error: "mergeSize" };
   }
 
-  // The first row of every unit that may move: not hidden by the user or by a filter. A unit is
-  // hidden when its first row is (the reference checks the merge's anchor row).
+  // Anchor row index of each unhidden unit (merged blocks check their top-left anchor row).
   function unitRows(range, h, hidden) {
     const rows = [];
     for (let r = range.r1; r + h - 1 <= range.r2; r += h) if (!hidden(r)) rows.push(r);

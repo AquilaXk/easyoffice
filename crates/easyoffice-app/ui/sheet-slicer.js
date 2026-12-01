@@ -1,8 +1,6 @@
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0, Copyright 2023-present DreamNum
-// Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9): `packages/sheets-table/src/models/table-filter.ts` lines 27-82
-// (`TableFilters`: per-column filter conditions and filtered-out rows). Source and license text: `THIRD_PARTY_NOTICES.md`.
-// Modifications: interactive table and pivot slicers (`슬라이서 삽입` dialog and floating `.sheet-slicer-card` cards over `#sheet-frame`)
-// scanning distinct column values in a single O(R) pass and synchronizing bidirectionally with `sheet-filter.js` and `sheet-pivot-ui.js`.
+// Interactive table and pivot filter slicers (PD-242): floating `.sheet-slicer-card` overlays over
+// `#sheet-frame` scanning distinct column values in a single O(R) pass and syncing filter selections
+// cleanly with `sheet-filter.js` and `sheet-pivot-ui.js`.
 
 (function (host) {
   "use strict";

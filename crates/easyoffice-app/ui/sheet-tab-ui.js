@@ -1,19 +1,9 @@
 (function (host) {
   "use strict";
 
-  // What a sheet tab shows and answers to (PD-209): the delete confirmation and the list of hidden
-  // sheets (static markup of `index.html`, laid out like the editor's other dialogs), the name
-  // typed in place of the tab, and dragging a tab to another place.
-  //
-  // 참조 구현: the reference engine's `sheet-bar-tabs/utils/sheet-tab-name-editor.ts` (see THIRD_PARTY_NOTICES.md)
-  // (the name is edited in the tab: Enter keeps it, Escape leaves it, a name over 31 units is cut,
-  // blanks of a pasted name go) and `.../utils/sheet-tab-drag-sort.ts` lines 17-90 (the dragged tab
-  // follows the pointer and the tabs it passes make room, the target is where its edge passes the
-  // middle of a tab), Apache-2.0, Copyright 2023-present DreamNum Co., Ltd., commit
-  // 5a06a7842c8e13fa0646d0733dc3662cf4b330b9. Modifications: plain DOM elements and mouse events;
-  // the target is counted among the tabs that are shown.
-  //
-  // Ctrl/Option 드래그 시 복사 삽입 지점은 각 탭의 수평 중심선을 기준으로 왼쪽 모서리 2px 지시선(`drop-before` / `drop-end`)으로 표시한다.
+  // Sheet tab bar interactions & dialogs (PD-209): delete confirmation, hidden-sheets picker modal,
+  // inline tab renaming (bounded to 31 UTF-16 units), and pointer drag reorder/Ctrl+Option copy slot
+  // midpoint detection (`drop-before` / `drop-end`).
 
   const names = host.__EASYOFFICE_SHEET_TAB_NAMES__;
   const DRAG_START_PX = 4;

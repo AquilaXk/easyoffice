@@ -1,27 +1,6 @@
-// Auto filter of a sheet (PD-198): the filter range, the condition of each column and the rows
-// the conditions hide. The engine judges the cells (`filter` session action: `apply` for the
-// hidden rows, `values` for the list a column offers); this module builds the requests from the
-// sheet's cells, keeps the filter in the sheet layout (so undo, open and save carry it) and
-// runs each change as ONE undoable step.
-//
-// 참조 구현: Univer `packages/sheets-filter/src/commands/commands/sheets-filter.command.ts` lines
-// 148-190 (`SmartToggleSheetsFilterCommand`: a single cell takes the region around it, a single
-// row takes the rows below it, a selection is used as it is), 305-322 (`ReCalcSheetsFilterCommand`:
-// re-applying is on request and needs no undo step) and `packages/sheets-filter-ui/src/models/
-// conditions.ts` lines 79-727 (`FilterConditionItems`: how a condition in the dialog maps to the
-// column's `customFilters`, wildcards for contains, starts with and ends with, a single space for
-// "not empty"), Apache-2.0, Copyright 2023-present DreamNum Co., Ltd., commit
-// 5a06a7842c8e13fa0646d0733dc3662cf4b330b9. Modifications: the form is a pair of rows (an
-// operator and a text each) joined by AND or OR, "between" is not a separate operator, and the
-// filter's requests carry the displayed text of the cells instead of the reference's worker.
-//
-// The filter of a table (PD-232) is judged, applied and undone by the same commands as the sheet's: `owner` is `null` for the
-// sheet's filter and a table's name for that table's, `viewOf` answers either as `{ range, columns, hidden }` and `store` keeps
-// the answer. 참조 구현: Univer `packages/sheets-table/src/models/table-filter.ts` lines 27-82 (`TableFilters`: a condition per
-// column and the rows the conditions filter out, replaced as a whole) and `commands/commands/set-table-filter.command.ts` lines
-// 28-66 (one command per column change, its undo restoring the condition and the rows), same commit and license. Modifications: the
-// conditions are the engine's (`filter` action), the undo is the workspace step of `change`, and the page's layout holds the table's
-// conditions and hidden rows.
+// Worksheet and table AutoFilter UI & state synchronization (PD-198, PD-232, PD-238):
+// resolves target range, delegates value/predicate evaluation to `sheet_filter_ipc`, persists
+// column criteria and hidden rows atomically as single undoable history steps.
 (function (host) {
   "use strict";
 
@@ -651,7 +630,7 @@
       });
     }
 
-    // Re-applies the conditions to the cells as they are now. No undo step (the reference's rule).
+    // Re-applies active filter predicates against current cell values without creating an undo step.
     function reapply() {
       if (blocked(false)) return Promise.resolve(false);
       return enqueueWorkspaceHistoryOp(async () => {

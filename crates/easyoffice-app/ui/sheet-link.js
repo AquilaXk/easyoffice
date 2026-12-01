@@ -1,20 +1,6 @@
-// Hyperlinks of sheet cells (PD-218): the model the page keeps, the address policy and the moves that
-// follow a rename or a row or column edit. A link belongs to the cell entry (`entry.link`), so every move of
-// an entry (sort, row and column edits, copy, fill) takes it along; the text a link shows is the cell's own value.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0, Copyright
-// 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9):
-//   packages/sheets-hyper-link/src/types/interfaces/i-hyper-link.ts :17-47 (a link: `payload`, `tooltip`, cell),
-//   packages/sheets-hyper-link/src/services/parser.service.ts :50-91 (`#`-prefixed targets are jumps inside
-//       the workbook, any other target is an address),
-//   packages/sheets-hyper-link-ui/src/controllers/auto-fill.controller.ts :103-136, :145-153 (a fill copies the link in the
-//       copy and series modes), copy-paste.controller.ts :157-166 (the special pastes leave links alone).
-// Differences: Univer removes the link when the cell is written or cleared (`set-range.controller.ts :43-139`); here a
-// link stays through any text the cell is given, as in the spreadsheet programs, and goes with a cut, a paste or fill of
-// cells, or the removal command. Univer keeps the links in a model apart from the cells and moves them with its reference-range
-// service; here the link rides on the cell entry, and only the in-workbook target text is rewritten by the
-// engine (`linkTargets` of the row and column edit and the sheet rename answers). A target names its sheet
-// (Univer names it by id). See THIRD_PARTY_NOTICES.md.
+// Cell hyperlink policy and model helpers (PD-218, PD-223, PD-236): validates safe external URIs
+// and bounded `#Sheet!Range` workbook jumps (`MAX_LOCATION_CHARS`, `MAX_TIP_CHARS`, `MAX_LINKS_PER_SHEET`),
+// storing link objects on cell entries so edits, fills, and formula shifts preserve them cleanly.
 (function (host) {
   "use strict";
 

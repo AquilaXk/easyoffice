@@ -1,23 +1,6 @@
-// Row heights (PD-207, PD-278). A row a user gave a height keeps it (`sheet-row-height.js`); every other row is as tall as its tallest
-// cell needs, never under the grid's row height: a wrapped cell by its lines, any cell by its font. Heights are derived from the sheet
-// model and the layout (never stored by this module), so undo, file open and structure edits only have to call `sync()`.
-//
-// 참조 구현 (reference implementation): Univer (https://github.com/dream-num/univer, Apache-2.0,
-// Copyright 2023-present DreamNum Co., Ltd., commit 4767b3b309467c283bbd52b725536ca73861e0fc):
-//   packages/engine-render/src/components/sheets/sheet.render-skeleton.ts :718-794 (`calculateAutoHeightInRange`: a row that
-//       the user gave a height (`ia` false) is skipped; merged cells are skipped), :796-907 (`calculateAutoHeightForCell`: a
-//       wrapped cell is its lines plus the padding, any other cell the height of its font plus the padding),
-//       :909-920 (`_calculateRowAutoHeight`: the tallest cell, never under the default row height, never over the
-//       tallest a row may be)
-//   packages/sheets-ui/src/services/auto-height.service.ts :77-206 (the rows are worked out a slice at a time with a time limit)
-// Modifications: the text is measured on the canvas the grid already measures with, and each (font, width, text) once
-// (`lineCache`); the cells are visited in one pass over the sheet's cell map, not one lookup per row and column; the
-// slices of the reference become one budget (200,000 measurements, 1.5 s) after which the rows not worked out yet keep the
-// plain height (fail closed) and the next sync goes on with the answers it already has; the rows are kept as a sorted list with
-// running sums so the top of a row is one binary search, and a user's height may be under the grid's row height too.
-//
-// One pass over the sheet's cells finds the wrapped and the large ones (a cell without the key is a property read); a
-// wrapped cell costs one canvas measurement per distinct (font, width, text), remembered in `lineCache`.
+// Automatic worksheet row-height layout and W3C Unicode line-wrap measurement (PD-207, PD-278).
+// Computes derived row heights in a single sparse pass over cell styles and cached Canvas metrics
+// under hard measurement and virtual scroll height budgets, keeping user custom heights exact.
 (function (host) {
   "use strict";
 
