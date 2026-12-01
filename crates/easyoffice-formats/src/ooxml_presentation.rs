@@ -7,7 +7,7 @@
 
 use crate::chart_kinds::{axes_xml, plot_groups, STOCK_SERIES_LOOK};
 use crate::ooxml_shared_parts::{
-    core_properties_xml, drawingml_theme_xml, CORE_PROPERTIES_CONTENT_TYPE,
+    drawingml_theme_xml, properties_core_xml, CORE_PROPERTIES_CONTENT_TYPE,
     CORE_PROPERTIES_REL_TYPE, PML_CLR_MAP, PML_SP_TREE_HEADER,
 };
 use crate::pptx_deck_settings::{pres_props_xml, theme_xml, PRES_PROPS_CT, PRES_PROPS_PATH};
@@ -358,7 +358,7 @@ pub(crate) fn finish_pptx_package(
         ),
         (
             "docProps/core.xml".into(),
-            core_properties_xml(&deck.title).into_bytes(),
+            properties_core_xml(&deck.settings.properties, &deck.title).into_bytes(),
         ),
         ("ppt/presentation.xml".into(), pres_xml.into_bytes()),
         (

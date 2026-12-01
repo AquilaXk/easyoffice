@@ -20,7 +20,7 @@
   // The commands of the Hangul editor (`hwp-editor`) and their editor command ids are in `native-menu-hwp.js` (PD-396).
   const hwpMenu = host.__EASYOFFICE_NATIVE_MENU_HWP__;
   const NATIVE_MENU_ACTIONS = Object.freeze({
-    ...hwpMenu.ACTIONS,
+    ...hwpMenu.ACTIONS, ...(host.__EASYOFFICE_NATIVE_MENU_DOC__?.ACTIONS || {}),
     "app:about": "about",
     "file:new": "file-new",
     "file:new-doc": "window-new:doc",

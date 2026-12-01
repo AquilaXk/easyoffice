@@ -350,6 +350,8 @@
     if (res?.showGuides === true) out.showGuides = true;
     // The view part of the opened file travels back untouched, so a save keeps the file's other views (64 KiB at most).
     if (typeof res?.viewProps === "string" && res.viewProps.length <= 65536) out.viewProps = res.viewProps;
+    const props = host.__EASYOFFICE_OFFICE_PROPS__?.normalize(res?.properties);
+    if (props) out.properties = props;
     return out;
   }
 

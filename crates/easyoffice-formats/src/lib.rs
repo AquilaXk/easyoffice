@@ -188,10 +188,10 @@ pub use rich_document::{
     safe_field_code, safe_link_target, RichAlignment, RichBinding, RichBindingKind, RichBlock,
     RichColumns, RichDocument, RichField, RichLineNumberRestart, RichLineNumbers, RichLineSpacing,
     RichListKind, RichListNumber, RichNumberEnclosure, RichNumberFormat, RichPageFrame,
-    RichPageMargins, RichPaper, RichParagraph, RichProperties, RichRun, RichScript,
-    RichSectionBreak, RichToc, MAX_LINE_PERCENT, MAX_LINE_SPACING_TWIPS, MAX_PAGE_FRAME_PARAGRAPHS,
-    MAX_PAGE_MARGIN_TWIPS, MAX_PARA_SPACING_TWIPS, MAX_TOC_LEVEL, MAX_TOC_PAGE,
-    TOC_BOOKMARK_PREFIX,
+    RichPageMargins, RichPaper, RichParagraph, RichProperties, RichProperties as CoreProperties,
+    RichRun, RichScript, RichSectionBreak, RichToc, MAX_LINE_PERCENT, MAX_LINE_SPACING_TWIPS,
+    MAX_PAGE_FRAME_PARAGRAPHS, MAX_PAGE_MARGIN_TWIPS, MAX_PARA_SPACING_TWIPS, MAX_TOC_LEVEL,
+    MAX_TOC_PAGE, TOC_BOOKMARK_PREFIX,
 };
 pub use rich_font_face::{font_face, MAX_FONT_FACE_BYTES};
 pub use rich_image::{
@@ -225,6 +225,7 @@ pub use rich_table_style::{
     CellFill, TableBorderEdge, TableBorderKind, TableCellBorders, TableCellImage,
     TableCellStyleEntry, MAX_COL_WIDTH_TWIPS, MAX_STYLED_TABLE_CELLS, MIN_COL_WIDTH_TWIPS,
 };
+pub use rich_word_features::MAX_PROPERTY_BYTES;
 pub use rtf_xml_helpers::{
     unescape_xml_five_pass_baseline, unescape_xml_single_pass, RtfCodec, RtfPayload,
 };

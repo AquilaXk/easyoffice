@@ -7,6 +7,8 @@ const PAGES_ITEMS = fileURLToPath(new URL("../../crates/easyoffice-desktop/src/n
 
 const SHEET_ITEMS = fileURLToPath(new URL("../../crates/easyoffice-desktop/src/native_menu/items_sheet.rs", import.meta.url));
 
+const DOC_ITEMS = fileURLToPath(new URL("../../crates/easyoffice-desktop/src/native_menu/items_doc.rs", import.meta.url));
+
 // The item table of crates/easyoffice-desktop/src/native_menu/items.rs (`BASE_ITEMS`) as source text, with the spreadsheet
 // macros written out: `sa!("id", "label", "act")` (or with braces) is `item("id", "label", None, "sheet-act:act")`, and
 // `cf!("label", "action")` is `item("format:cf-action", "label", None, "sheet-cf:action")`. The Hangul editor's items
@@ -24,7 +26,10 @@ export function itemTable(source) {
   const sheet = fs.readFileSync(SHEET_ITEMS, "utf8");
   const sheetStart = sheet.indexOf("pub const SHEET_ITEMS");
   const sheetTable = sheet.slice(sheetStart, sheet.indexOf("];", sheetStart));
-  return (table + "\n" + hwpTable + "\n" + pagesTable + "\n" + sheetTable)
+  const doc = fs.readFileSync(DOC_ITEMS, "utf8");
+  const docStart = doc.indexOf("pub const DOC_ITEMS");
+  const docTable = doc.slice(docStart, doc.indexOf("];", docStart));
+  return (table + "\n" + hwpTable + "\n" + pagesTable + "\n" + sheetTable + "\n" + docTable)
     .replace(/sa!\s*[({]\s*("[^"]+"),\s*("[^"]+"),\s*"([^"]+)",?\s*[)}]/g, 'item($1, $2, None, "sheet-act:$3")')
     .replace(/sl!\s*[({]\s*("[^"]+"),\s*("[^"]+"),\s*"([^"]+)",?\s*[)}]/g, 'item($1, $2, None, "slide-act:$3")')
     .replace(/sc!\s*[({]\s*("[^"]+"),\s*("[^"]+"),\s*"([^"]+)",?\s*[)}]/g, 'item($1, $2, None, "studio-cmd:$3")')

@@ -413,9 +413,20 @@ impl OdfCodec {
             default_font,
             wb_default_row_height,
         );
+        let wb_props = stylings
+            .first()
+            .map(|s| &s.properties)
+            .filter(|p| !p.is_empty());
+        let meta = wb_props.map(|p| crate::ooxml_shared_parts::odf_meta_xml(p, ""));
+        if let Some(m) = meta.as_deref() {
+            XmlSanitizer::validate_safe_xml(m)?;
+        }
         let mut media = vec![("styles.xml".to_string(), "text/xml")];
         if settings.is_some() {
             media.push(("settings.xml".to_string(), "text/xml"));
+        }
+        if meta.is_some() {
+            media.push(("meta.xml".to_string(), "text/xml"));
         }
         let manifest = Self::build_manifest_with_media(Self::MIMETYPE_ODS, &media);
         XmlSanitizer::validate_safe_xml(&page_styles)?;
@@ -430,6 +441,9 @@ impl OdfCodec {
         ];
         if let Some(settings) = settings {
             parts.push(("settings.xml".to_string(), settings.into_bytes()));
+        }
+        if let Some(meta) = meta {
+            parts.push(("meta.xml".to_string(), meta.into_bytes()));
         }
         ZipArchiveCodec::pack_compressed(&parts)
     }
@@ -754,7 +768,8 @@ impl OdfCodec {
     pub fn unpack_ods_styling(
         bytes: &[u8],
     ) -> Result<Vec<(String, SheetStyling)>, EasyOfficeError> {
-        let (content_xml, _, settings, styles) = Self::extract_parts(bytes, Self::MIMETYPE_ODS)?;
+        let (content_xml, meta_xml, settings, styles) =
+            Self::extract_parts(bytes, Self::MIMETYPE_ODS)?;
         let defaults = read_default_styles(styles.as_deref(), &content_xml)?;
         let mut stylings = parse_ods_styling_with_defaults(&content_xml, &defaults)?;
         Self::apply_views(&mut stylings, settings.as_deref());
@@ -763,6 +778,10 @@ impl OdfCodec {
         crate::sheet_styling::sheet_table::ods_tables::read_tables(&content_xml, &mut stylings)?;
         crate::sheet_styling::ods_protect::read_protection(&content_xml, &mut stylings)?;
         crate::sheet_styling::ods_date_system::read_date_system(&content_xml, &mut stylings);
+        if let Some((_, first)) = stylings.first_mut() {
+            first.properties =
+                crate::ooxml_shared_parts::read_odf_meta_properties(meta_xml.as_deref(), true);
+        }
         Self::show_one_sheet(&mut stylings);
         Ok(stylings)
     }
@@ -776,7 +795,8 @@ impl OdfCodec {
     pub fn unpack_ods_with_styling(
         bytes: &[u8],
     ) -> Result<(OdsMultiUnpacked, Vec<(String, SheetStyling)>), EasyOfficeError> {
-        let (content_xml, _, settings, styles) = Self::extract_parts(bytes, Self::MIMETYPE_ODS)?;
+        let (content_xml, meta_xml, settings, styles) =
+            Self::extract_parts(bytes, Self::MIMETYPE_ODS)?;
         let defaults = read_default_styles(styles.as_deref(), &content_xml)?;
         let (sheets, mut stylings) = read_ods_sheets_with_defaults(&content_xml, &defaults)?;
         Self::apply_views(&mut stylings, settings.as_deref());
@@ -785,6 +805,10 @@ impl OdfCodec {
         crate::sheet_styling::sheet_table::ods_tables::read_tables(&content_xml, &mut stylings)?;
         crate::sheet_styling::ods_protect::read_protection(&content_xml, &mut stylings)?;
         crate::sheet_styling::ods_date_system::read_date_system(&content_xml, &mut stylings);
+        if let Some((_, first)) = stylings.first_mut() {
+            first.properties =
+                crate::ooxml_shared_parts::read_odf_meta_properties(meta_xml.as_deref(), true);
+        }
         Self::show_one_sheet(&mut stylings);
         Ok((sheets, stylings))
     }

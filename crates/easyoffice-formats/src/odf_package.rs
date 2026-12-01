@@ -369,10 +369,7 @@ pub(crate) fn finish_odp_package(
         manifest_items.push((format!("Object {c_num}/content.xml"), "text/xml"));
     }
     let manifest = OdfCodec::build_manifest_with_media(OdfCodec::MIMETYPE_ODP, &manifest_items);
-    let meta = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" office:version=\"1.2\"><office:meta><dc:title>{}</dc:title></office:meta></office:document-meta>",
-        XmlSanitizer::escape(&deck.title)
-    );
+    let meta = crate::ooxml_shared_parts::odf_meta_xml(&deck.settings.properties, &deck.title);
     let mut entries: Vec<(String, Vec<u8>)> = vec![
         (
             "mimetype".into(),

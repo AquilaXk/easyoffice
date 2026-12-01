@@ -926,6 +926,10 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
         elements_rejected: 0,
         settings: crate::DeckSettings {
             media_dropped: clips.dropped,
+            properties: crate::ooxml_shared_parts::read_odf_meta_properties(
+                meta_xml.as_deref(),
+                true,
+            ),
             ..Default::default()
         },
     };

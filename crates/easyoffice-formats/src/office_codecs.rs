@@ -495,14 +495,35 @@ impl OoxmlCodec {
             .first()
             .and_then(|s| s.workbook_theme)
             .filter(|&t| t != DEFAULT_THEME);
+        let wb_props = stylings
+            .first()
+            .map(|s| &s.properties)
+            .filter(|p| !p.is_empty());
+        let core_override = if wb_props.is_some() {
+            crate::ooxml_shared_parts::CORE_PROPERTIES_OVERRIDE_XML
+        } else {
+            ""
+        };
         let extra_types = format!(
-            "{}{}{}{}{}",
+            "{}{}{}{}{}{}",
             table_writer.content_types,
             table_writer.slicers.content_types,
             drawing_writer.content_types,
             comment_writer.content_types,
-            pivot_writer.content_types
+            pivot_writer.content_types,
+            core_override
         );
+        let root_rels = if wb_props.is_some() {
+            XLSX_ROOT_RELS.replace(
+                "</Relationships>",
+                &format!(
+                    "{}</Relationships>",
+                    crate::ooxml_shared_parts::CORE_PROPERTIES_REL_XML
+                ),
+            )
+        } else {
+            XLSX_ROOT_RELS.to_string()
+        };
         let (content_types, wb_rels_xml) = if custom_theme.is_some() {
             (
                 content_types.replace(
@@ -534,10 +555,7 @@ impl OoxmlCodec {
                 content_types.into_bytes(),
             ),
             ("xl/workbook.xml".to_string(), workbook_xml.into_bytes()),
-            (
-                "_rels/.rels".to_string(),
-                XLSX_ROOT_RELS.as_bytes().to_vec(),
-            ),
+            ("_rels/.rels".to_string(), root_rels.into_bytes()),
             (
                 "xl/_rels/workbook.xml.rels".to_string(),
                 wb_rels_xml.into_bytes(),
@@ -545,6 +563,11 @@ impl OoxmlCodec {
             ("xl/styles.xml".to_string(), styles_xml.into_bytes()),
             ("xl/sharedStrings.xml".to_string(), sst_xml.into_bytes()),
         ];
+        if let Some(props) = wb_props {
+            let core_xml = crate::ooxml_shared_parts::properties_core_xml(props, "");
+            XmlSanitizer::validate_safe_xml(&core_xml)?;
+            entries.push(("docProps/core.xml".to_string(), core_xml.into_bytes()));
+        }
 
         if let Some(theme) = custom_theme {
             entries.push((
@@ -921,6 +944,12 @@ impl OoxmlCodec {
                 first.workbook_theme = theme.filter(|&t| t != DEFAULT_THEME);
                 first.date1904 = date1904;
                 first.calc_options = calc_options;
+                first.properties = crate::ooxml_shared_parts::read_core_properties(
+                    entry_by_path
+                        .get("docProps/core.xml")
+                        .and_then(|b| std::str::from_utf8(b).ok()),
+                    true,
+                );
             }
         }
         Ok((parsed_sheets, stylings))

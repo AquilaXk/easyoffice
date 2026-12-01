@@ -149,6 +149,7 @@
         date1904: host.__EASYOFFICE_SHEET_UTILS__?.getDate1904?.() === true,
         defaultFont: host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.get() ?? null,
         calcOptions: host.__EASYOFFICE_SHEET_CALC_OPTIONS__?.get() ?? null,
+        workbookProps: host.__EASYOFFICE_OFFICE_PROPS__?.getSheet() ?? null,
         customTableStyles: host.__EASYOFFICE_SHEET_TABLE_STYLE__?.getCustomStyles() ?? {},
         definedNames: host.__EASYOFFICE_SHEET_NAMES__.getAll(),
         sheetOrder: host.__EASYOFFICE_SHEET_TAB_STRIP__.reconcile(Object.keys(sheetDataStore)),
@@ -290,6 +291,7 @@
       if ("defaultFont" in snap) host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.restore(snap.defaultFont, document);
       else if (snap.scope !== "sheet") host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.restore(null, document);
       if ("calcOptions" in snap) host.__EASYOFFICE_SHEET_CALC_OPTIONS__?.restore(snap.calcOptions, document);
+      if ("workbookProps" in snap) host.__EASYOFFICE_OFFICE_PROPS__?.restoreSheet(snap.workbookProps);
       if ("customTableStyles" in snap) host.__EASYOFFICE_SHEET_TABLE_STYLE__?.setCustomStyles(snap.customTableStyles || {});
       // A change of the names re-evaluates the page's formulas; the restore does that itself.
       if (snap.definedNames) host.__EASYOFFICE_SHEET_NAMES__.replaceAll(structuredClone(snap.definedNames), true);

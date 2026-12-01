@@ -50,10 +50,14 @@
       kit.setVal("doc-prop-" + key, key === "title" ? initial : props[key] ?? "");
     }
     env.propertiesDefaultTitle = initial;
+    const dlg = env.document.getElementById("doc-properties-dialog");
+    if (dlg) dlg.dataset.eoOwner = "doc";
     kit.openDialog("doc-properties-dialog");
   }
 
   function applyProperties(env, kit) {
+    const dlg = env.document.getElementById("doc-properties-dialog");
+    if (dlg?.dataset?.eoOwner && dlg.dataset.eoOwner !== "doc") return;
     const changed = updateMeta(env, (settings) => {
       const next = {};
       for (const key of ["title", "subject", "author", "keywords", "comments"]) next[key] = kit.val("doc-prop-" + key).trim();

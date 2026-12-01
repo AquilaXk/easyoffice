@@ -116,6 +116,7 @@
         ...(host.__EASYOFFICE_SHEET_UTILS__.getDate1904() ? { date1904: true } : {}),
         ...host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.field(),
         ...host.__EASYOFFICE_SHEET_CALC_OPTIONS__?.saveField(),
+        ...host.__EASYOFFICE_OFFICE_PROPS__?.sheetSaveField(),
       };
     }
 
@@ -751,7 +752,7 @@
       const textTarget = blk?.querySelector?.(".eo-h-title") || blk;
       if (execStudioClipboardCmd(cmd)) return;
       if (execStudioParaCmd(cmd, fb, isDocMod, curMod, editor)) return;
-      if (host.__EASYOFFICE_DOC_WORD_COMMANDS__?.run(cmd, { editor, document, runs: getDocRuns(), module: curMod })) return;
+      if (host.__EASYOFFICE_DOC_WORD_COMMANDS__?.run(cmd, { editor, document, runs: getDocRuns(), module: curMod, slideDeckState, captureWorkspaceSnapshot, commitDeferredUndoSnapshot })) return;
       if (execStudioInsertModCmd(cmd, editor, textTarget, fb, onStudioCmd, curMod, isDocMod)) return;
       if (cmd === "font-dialog") return void (curMod === "DOC" && host.__EASYOFFICE_DOC_FONT_DIALOG__?.open(getDocRuns(), document));
       const runProp = { "home-strike": "strike", "home-superscript": "superscript", "home-subscript": "subscript" }[cmd];

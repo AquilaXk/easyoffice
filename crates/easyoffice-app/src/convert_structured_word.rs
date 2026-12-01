@@ -98,7 +98,7 @@ pub(crate) fn write_paragraph_word(out: &mut String, p: &RichParagraph) {
     );
 }
 
-fn properties(entries: &JsonObject) -> Result<RichProperties, EasyOfficeError> {
+pub(crate) fn parse_properties(entries: &JsonObject) -> Result<RichProperties, EasyOfficeError> {
     let Some(value) = field(entries, "properties") else {
         return Ok(RichProperties::default());
     };
@@ -157,32 +157,44 @@ pub(crate) fn parse_document_word(
     entries: &JsonObject,
 ) -> Result<(RichProperties, Option<RichLineNumbers>, Option<String>), EasyOfficeError> {
     let watermark = opt_str(entries, "watermark")?.and_then(safe_watermark_text);
-    Ok((properties(entries)?, line_numbers(entries)?, watermark))
+    Ok((
+        parse_properties(entries)?,
+        line_numbers(entries)?,
+        watermark,
+    ))
+}
+
+/// Appends `,"properties":{…}` to an open JSON payload when `props` has non-empty fields.
+pub(crate) fn write_properties_json(out: &mut String, props: &RichProperties, include_title: bool) {
+    let fields: [(&str, &str); 5] = [
+        ("title", if include_title { &props.title } else { "" }),
+        ("author", &props.author),
+        ("subject", &props.subject),
+        ("keywords", &props.keywords),
+        ("comments", &props.comments),
+    ];
+    if fields.iter().all(|(_, v)| v.is_empty()) {
+        return;
+    }
+    out.push_str(",\"properties\":{");
+    let mut first = true;
+    for (key, value) in fields {
+        if value.is_empty() {
+            continue;
+        }
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        let _ = write!(out, "\"{key}\":");
+        push_json_str(out, value);
+    }
+    out.push('}');
 }
 
 /// `,"properties":{…},"lineNumbers":{…},"watermark":"…"` of the open JSON, each when the document has it.
 pub(crate) fn write_doc_word(out: &mut String, doc: &RichDocument) {
-    if !doc.properties.is_empty() {
-        out.push_str(",\"properties\":{");
-        let mut first = true;
-        for (key, value) in [
-            ("author", &doc.properties.author),
-            ("subject", &doc.properties.subject),
-            ("keywords", &doc.properties.keywords),
-            ("comments", &doc.properties.comments),
-        ] {
-            if value.is_empty() {
-                continue;
-            }
-            if !first {
-                out.push(',');
-            }
-            first = false;
-            let _ = write!(out, "\"{key}\":");
-            push_json_str(out, value);
-        }
-        out.push('}');
-    }
+    write_properties_json(out, &doc.properties, false);
     if let Some(n) = doc.page_frame.line_numbers {
         let _ = write!(
             out,

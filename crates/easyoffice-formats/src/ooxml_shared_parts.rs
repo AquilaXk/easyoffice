@@ -1,6 +1,8 @@
 //! Shared ECMA-376 package parts: core properties, DrawingML theme, and table scaffolding.
 
-use crate::XmlSanitizer;
+use crate::rich_word_features::MAX_PROPERTY_BYTES;
+use crate::xml_stream::{XmlEvent, XmlReader};
+use crate::{CoreProperties, XmlSanitizer};
 
 /// Content type of the OPC core-properties part.
 pub(crate) const CORE_PROPERTIES_CONTENT_TYPE: &str =
@@ -8,6 +10,15 @@ pub(crate) const CORE_PROPERTIES_CONTENT_TYPE: &str =
 /// Relationship type from the package root to the core-properties part.
 pub(crate) const CORE_PROPERTIES_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+/// `[Content_Types].xml` override for `docProps/core.xml`.
+pub(crate) const CORE_PROPERTIES_OVERRIDE_XML: &str = "<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>";
+/// `_rels/.rels` relationship entry for `docProps/core.xml`.
+pub(crate) const CORE_PROPERTIES_REL_XML: &str = "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/>";
+
+/// Maximum XML events scanned in `docProps/core.xml` or ODF `meta.xml` before failing closed.
+const MAX_META_XML_EVENTS: usize = 4_096;
+/// Maximum `<meta:keyword>` entries joined from an ODF `meta.xml` file.
+const MAX_ODF_KEYWORDS: usize = 64;
 
 /// Text area width (twips) of an A4 page with 1-inch side margins.
 const DOCX_TEXT_WIDTH_TWIPS: usize = 9026;
@@ -27,14 +38,13 @@ pub(crate) fn core_properties_xml(title: &str) -> String {
     )
 }
 
-/// `docProps/core.xml` of a document: the title (the property the user wrote, else the document's), the author (a file with
-/// none has no creator element), the subject, the keywords and the comments.
-pub(crate) fn document_properties_xml(doc: &crate::RichDocument) -> String {
-    let properties = doc.properties.bounded();
+/// Shared ECMA-376 Part 2 §11 `docProps/core.xml` writer for DOCX, XLSX, and PPTX (`PD-417`).
+pub(crate) fn properties_core_xml(props: &CoreProperties, fallback_title: &str) -> String {
+    let properties = props.bounded();
     let title = if properties.title.is_empty() {
-        doc.display_title()
+        fallback_title
     } else {
-        properties.title.clone()
+        properties.title.as_str()
     };
     let optional = |tag: &str, value: &str| {
         if value.is_empty() {
@@ -43,21 +53,199 @@ pub(crate) fn document_properties_xml(doc: &crate::RichDocument) -> String {
             format!("<{tag}>{}</{tag}>", XmlSanitizer::escape(value))
         }
     };
+    let title_xml = if title.is_empty() {
+        String::new()
+    } else {
+        format!("<dc:title>{}</dc:title>", XmlSanitizer::escape(title))
+    };
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
             "<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" ",
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" ",
             "xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">",
-            "<dc:title>{}</dc:title>{}{}{}{}",
+            "{}{}{}{}{}",
             "</cp:coreProperties>"
         ),
-        XmlSanitizer::escape(&title),
+        title_xml,
         optional("dc:subject", &properties.subject),
         optional("dc:creator", &properties.author),
         optional("cp:keywords", &properties.keywords),
         optional("dc:description", &properties.comments),
     )
+}
+
+/// `docProps/core.xml` of a document: the title (the property the user wrote, else the document's), the author (a file with
+/// none has no creator element), the subject, the keywords and the comments.
+pub(crate) fn document_properties_xml(doc: &crate::RichDocument) -> String {
+    properties_core_xml(&doc.properties, &doc.display_title())
+}
+
+/// Shared OOXML `docProps/core.xml` reader (ECMA-376 Part 2 §11, Fail-Closed event cap & property bounds).
+pub(crate) fn read_core_properties(core: Option<&str>, include_title: bool) -> CoreProperties {
+    let Some(xml) = core else {
+        return CoreProperties::default();
+    };
+    let mut reader = XmlReader::with_budget(xml, MAX_META_XML_EVENTS);
+    let mut out = CoreProperties::default();
+    let mut active: Option<u8> = None;
+    let mut depth = 0usize;
+    while let Ok(Some(ev)) = reader.next_event() {
+        match ev {
+            XmlEvent::Start { name, .. } => {
+                depth += 1;
+                if depth == 2 && active.is_none() {
+                    active = match name {
+                        "dc:title" if include_title && out.title.is_empty() => Some(0),
+                        "dc:creator" if out.author.is_empty() => Some(1),
+                        "dc:subject" if out.subject.is_empty() => Some(2),
+                        "cp:keywords" if out.keywords.is_empty() => Some(3),
+                        "dc:description" if out.comments.is_empty() => Some(4),
+                        _ => None,
+                    };
+                }
+            }
+            XmlEvent::Text(text) => {
+                if let Some(slot) = active {
+                    let target = match slot {
+                        0 => &mut out.title,
+                        1 => &mut out.author,
+                        2 => &mut out.subject,
+                        3 => &mut out.keywords,
+                        _ => &mut out.comments,
+                    };
+                    if target.len() < MAX_PROPERTY_BYTES * 2 {
+                        target.push_str(&text);
+                    }
+                }
+            }
+            XmlEvent::End(_) => {
+                if depth == 2 {
+                    active = None;
+                }
+                depth = depth.saturating_sub(1);
+            }
+        }
+    }
+    out.bounded()
+}
+
+/// Shared OASIS ODF 1.3 §4.3.2 `meta.xml` writer for ODS, ODP, and ODT (`PD-417`).
+pub(crate) fn odf_meta_xml(props: &CoreProperties, fallback_title: &str) -> String {
+    let properties = props.bounded();
+    let title = if properties.title.is_empty() {
+        fallback_title
+    } else {
+        properties.title.as_str()
+    };
+    let mut body = String::with_capacity(256);
+    if !title.is_empty() {
+        body.push_str("<dc:title>");
+        body.push_str(&XmlSanitizer::escape(title));
+        body.push_str("</dc:title>");
+    }
+    if !properties.subject.is_empty() {
+        body.push_str("<dc:subject>");
+        body.push_str(&XmlSanitizer::escape(&properties.subject));
+        body.push_str("</dc:subject>");
+    }
+    if !properties.author.is_empty() {
+        body.push_str("<dc:creator>");
+        body.push_str(&XmlSanitizer::escape(&properties.author));
+        body.push_str("</dc:creator>");
+    }
+    if !properties.keywords.is_empty() {
+        body.push_str("<meta:keyword>");
+        body.push_str(&XmlSanitizer::escape(&properties.keywords));
+        body.push_str("</meta:keyword>");
+    }
+    if !properties.comments.is_empty() {
+        body.push_str("<dc:description>");
+        body.push_str(&XmlSanitizer::escape(&properties.comments));
+        body.push_str("</dc:description>");
+    }
+    format!(
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
+            "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" ",
+            "xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\" office:version=\"1.2\">",
+            "<office:meta>{}</office:meta></office:document-meta>"
+        ),
+        body
+    )
+}
+
+/// Shared OASIS ODF 1.3 §4.3.2 `meta.xml` reader (Fail-Closed event cap & property bounds).
+pub(crate) fn read_odf_meta_properties(meta: Option<&str>, include_title: bool) -> CoreProperties {
+    let Some(xml) = meta else {
+        return CoreProperties::default();
+    };
+    let mut reader = XmlReader::with_budget(xml, MAX_META_XML_EVENTS);
+    let mut out = CoreProperties::default();
+    let mut initial_creator = String::new();
+    let mut keywords: Vec<String> = Vec::new();
+    let mut current_kw = String::new();
+    let mut in_meta = false;
+    let mut active: Option<u8> = None;
+    let mut depth = 0usize;
+    while let Ok(Some(ev)) = reader.next_event() {
+        match ev {
+            XmlEvent::Start { name, .. } => {
+                depth += 1;
+                if depth == 2 && name == "office:meta" {
+                    in_meta = true;
+                } else if in_meta && depth == 3 && active.is_none() {
+                    active = match name {
+                        "dc:title" if include_title && out.title.is_empty() => Some(0),
+                        "dc:creator" if out.author.is_empty() => Some(1),
+                        "meta:initial-creator" if initial_creator.is_empty() => Some(5),
+                        "dc:subject" if out.subject.is_empty() => Some(2),
+                        "meta:keyword" if keywords.len() < MAX_ODF_KEYWORDS => {
+                            current_kw.clear();
+                            Some(3)
+                        }
+                        "dc:description" if out.comments.is_empty() => Some(4),
+                        _ => None,
+                    };
+                }
+            }
+            XmlEvent::Text(text) => {
+                if let Some(slot) = active {
+                    let target = match slot {
+                        0 => &mut out.title,
+                        1 => &mut out.author,
+                        2 => &mut out.subject,
+                        3 => &mut current_kw,
+                        4 => &mut out.comments,
+                        _ => &mut initial_creator,
+                    };
+                    if target.len() < MAX_PROPERTY_BYTES * 2 {
+                        target.push_str(&text);
+                    }
+                }
+            }
+            XmlEvent::End(name) => {
+                if depth == 3 {
+                    if active == Some(3) && !current_kw.trim().is_empty() {
+                        keywords.push(current_kw.trim().to_string());
+                        current_kw.clear();
+                    }
+                    active = None;
+                } else if depth == 2 && name == "office:meta" {
+                    in_meta = false;
+                }
+                depth = depth.saturating_sub(1);
+            }
+        }
+    }
+    if out.author.is_empty() && !initial_creator.is_empty() {
+        out.author = initial_creator;
+    }
+    if !keywords.is_empty() {
+        out.keywords = keywords.join(", ");
+    }
+    out.bounded()
 }
 
 /// Writes `w:tblPr` and `w:tblGrid`, which must precede the first `w:tr` (ECMA-376 §17.4.38).

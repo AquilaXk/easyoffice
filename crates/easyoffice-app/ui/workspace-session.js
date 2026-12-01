@@ -46,7 +46,7 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
     "copilot-toggle": ["DOC", "HWP", "SHEET", "SLIDE", "BASE", "BOARD", "PDF"],
     find: ["DOC", "HWP", "SHEET", "SLIDE", "BASE", "BOARD", "PDF"], replace: ["DOC", "HWP", "SHEET", "SLIDE", "BASE"], print: ["DOC", "SHEET", "SLIDE", "BASE", "BOARD", "PDF"],
     "clip-copy": [...EDIT_MODULES, "BASE", "BOARD"], "clip-cut": [...DOC_SHEET_MODULES, "SLIDE", "BASE", "BOARD"], "clip-paste": [...DOC_SHEET_MODULES, "SLIDE", "BASE", "BOARD"],
-    "mod-symbol": EDIT_MODULES,
+    "mod-symbol": EDIT_MODULES, "doc-properties": ["DOC", "SHEET", "SLIDE"],
     "home-strike": DOC_MODULES, "home-superscript": DOC_MODULES, "home-subscript": DOC_MODULES, "font-dialog": ["DOC"],
     "insert-image": DOC_MODULES, "mod-endnote": DOC_MODULES, "review-accept-all": ["DOC"], "review-reject-all": ["DOC"],
     "table-border-bg": DOC_MODULES, "table-cell-props": DOC_MODULES, "table-col-equal": DOC_MODULES, "table-split": DOC_MODULES,
@@ -170,7 +170,7 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
   function contentFingerprint(snap, workbookProtect) {
     const parts = [
       snap.docTabs, snap.sheetRowCounts, snap.sheetColumnWidths, snap.sheetRules, snap.sheetLayout, snap.workbookTheme, snap.customTableStyles, snap.definedNames,
-      snap.sheetFrozen, snap.sheetOrder, snap.calcOptions, snap.slides, fingerprintPdfStudio(snap.pdfStudio), snap.pdfRotationDeg,
+      snap.sheetFrozen, snap.sheetOrder, snap.calcOptions, snap.workbookProps, snap.slides, fingerprintPdfStudio(snap.pdfStudio), snap.pdfRotationDeg,
       snap.baseState, snap.boardState?.nodes, snap.boardState?.connectors,
     ];
     if (workbookProtect) parts.push(workbookProtect);
@@ -246,7 +246,7 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
   // Fingerprint of one module's document only (file open asks before replacing edited content).
   function moduleFingerprint(snap, mod) {
     if (mod === "SHEET") {
-      const rest = [snap.sheetRowCounts, snap.sheetColumnWidths, snap.sheetRules, snap.sheetLayout, snap.workbookTheme, snap.customTableStyles, snap.definedNames, snap.sheetFrozen, snap.sheetOrder, snap.calcOptions];
+      const rest = [snap.sheetRowCounts, snap.sheetColumnWidths, snap.sheetRules, snap.sheetLayout, snap.workbookTheme, snap.customTableStyles, snap.definedNames, snap.sheetFrozen, snap.sheetOrder, snap.calcOptions, snap.workbookProps];
       return hashFingerprint(JSON.stringify(canonicalizeContent(rest, ""))) + "-" + sheetStoreDigest(snap.sheets);
     }
     const parts = {

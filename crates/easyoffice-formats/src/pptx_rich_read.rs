@@ -872,6 +872,8 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         (settings.guides, settings.show_guides, settings.view_props) = read_view_part(view)?;
     }
     settings.media_dropped = clips.dropped;
+    settings.properties =
+        crate::ooxml_shared_parts::read_core_properties(text_of("docProps/core.xml"), true);
     let deck = RichSlideDeck {
         title,
         is_slideshow,

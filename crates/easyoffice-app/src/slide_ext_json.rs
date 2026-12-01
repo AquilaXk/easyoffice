@@ -608,6 +608,7 @@ pub(crate) fn parse_deck_settings(obj: &JsonObject) -> Result<DeckSettings, Easy
             })
             .transpose()?,
         media_dropped: 0,
+        properties: crate::convert_structured::convert_structured_word::parse_properties(obj)?,
     })
 }
 
@@ -617,6 +618,11 @@ pub(crate) fn write_deck_settings(
     settings: &DeckSettings,
     push_str: fn(&mut String, &str),
 ) {
+    crate::convert_structured::convert_structured_word::write_properties_json(
+        out,
+        &settings.properties,
+        true,
+    );
     if settings.show_loop {
         out.push_str(",\"showLoop\":true");
     }

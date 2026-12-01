@@ -477,6 +477,8 @@ pub struct DeckSettings {
     pub view_props: Option<String>,
     /// Clips a file named but this reader did not keep (a link outside the file, a format or size not allowed), PD-404. Not written.
     pub media_dropped: u32,
+    /// Presentation core properties (`docProps/core.xml` for PPTX, `meta.xml` for ODP, PD-417).
+    pub properties: crate::CoreProperties,
 }
 
 /// Number of colors in a DrawingML color scheme: dk1, lt1, dk2, lt2, accent1 to accent6, hlink, folHlink.

@@ -42,6 +42,7 @@ use tauri::{AppHandle, Manager, Runtime, Wry};
 
 mod build;
 mod items;
+mod items_doc;
 mod items_hwp;
 mod items_pages;
 mod items_sheet;
@@ -49,17 +50,19 @@ mod layout;
 pub use layout::MenuKind;
 
 /// The whole table: the items of every window kind, then the ones only the Hangul editor runs, then the Pages window's, then the
-/// spreadsheet's later ones.
+/// spreadsheet's later ones, then the word-processor and shared office items.
 pub const ITEMS: &[MenuItemSpec] = &join::<ITEM_COUNT>(&[
     items::BASE_ITEMS,
     items_hwp::HWP_ITEMS,
     items_pages::PAGES_ITEMS,
     items_sheet::SHEET_ITEMS,
+    items_doc::DOC_ITEMS,
 ]);
 const ITEM_COUNT: usize = items::BASE_ITEMS.len()
     + items_hwp::HWP_ITEMS.len()
     + items_pages::PAGES_ITEMS.len()
-    + items_sheet::SHEET_ITEMS.len();
+    + items_sheet::SHEET_ITEMS.len()
+    + items_doc::DOC_ITEMS.len();
 
 /// The tables one after the other (a constant, so the table stays a static slice).
 const fn join<const N: usize>(parts: &[&[MenuItemSpec]]) -> [MenuItemSpec; N] {

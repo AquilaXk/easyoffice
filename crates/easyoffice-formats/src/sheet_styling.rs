@@ -620,6 +620,9 @@ pub struct SheetStyling {
     /// Workbook calculation mode, save/load recalculation flags, and iterative circular-reference settings (PD-309).
     /// Carried by the first sheet like `date1904`.
     pub calc_options: CalcOptions,
+    /// Workbook document properties (`docProps/core.xml` for XLSX, `meta.xml` for ODS, PD-417).
+    /// Carried by the first sheet like `calc_options`.
+    pub properties: crate::CoreProperties,
     /// The default font of the workbook (the Normal cell style) when it is not the standard one, Malgun Gothic 11 pt (PD-306).
     /// Its widest digit is the unit of the widths in characters. Every sheet of a workbook has the same value; the writer reads
     /// the first one's.

@@ -292,11 +292,13 @@ pub(crate) fn parse_structured_content(
         let calc_options = field(entries, "calcOptions")
             .map(crate::sheet_calc_options_json::parse_calc_options)
             .transpose()?;
+        let wb_properties = convert_structured_word::parse_properties(entries)?;
         if let Some(first) = stylings.first_mut() {
             first.date1904 = opt_bool(entries, "date1904")?;
             if let Some(co) = calc_options {
                 first.calc_options = co;
             }
+            first.properties = wb_properties;
         }
         return Ok(Some((
             StructuredContent::Workbook(sheets, stylings),

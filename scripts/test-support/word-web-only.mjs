@@ -11,7 +11,6 @@ export const WORD_WEB_ONLY = new Set([
   "text-case-title",
   "text-case-toggle",
   "paste-text-only",
-  "doc-properties",
   "insert-bookmark",
   "insert-xref",
   "insert-caption",

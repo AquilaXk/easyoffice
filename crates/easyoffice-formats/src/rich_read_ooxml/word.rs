@@ -4,24 +4,7 @@ use super::*;
 
 /// The properties of `docProps/core.xml` (author, subject, keywords, comments), cut to their bounds.
 pub(super) fn read_properties(core: Option<&str>) -> RichProperties {
-    let Some(xml) = core else {
-        return RichProperties::default();
-    };
-    let first = |tag: &str| {
-        crate::rtf_xml_helpers::extract_tag_bodies(xml, tag)
-            .into_iter()
-            .next()
-            .map(XmlSanitizer::unescape)
-            .unwrap_or_default()
-    };
-    RichProperties {
-        title: String::new(),
-        author: first("dc:creator"),
-        subject: first("dc:subject"),
-        keywords: first("cp:keywords"),
-        comments: first("dc:description"),
-    }
-    .bounded()
+    crate::ooxml_shared_parts::read_core_properties(core, false)
 }
 
 /// The text of the watermark in a header part (the `string` of the `v:textpath` of a `PowerPlusWaterMarkObject` shape), and the
