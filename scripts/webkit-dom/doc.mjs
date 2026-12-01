@@ -389,7 +389,7 @@ export const docSteps = [
     await typeFirstParagraph(page, "앞뒤 본문");
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("ArrowLeft");
-    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="section-break-oddPage"]').click());
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="section-break-odd-page"]').click());
     assert.deepEqual(await paragraphs(page), ["앞뒤 ", "본문"]);
     assert.deepEqual(await page.$$eval(`${EDITOR} > p[data-eo-section-break]`, (nodes) => nodes.map((p) => [p.textContent, p.dataset.eoSectionBreak])), [["앞뒤 ", "oddPage"]]);
     await page.keyboard.press("Shift+ArrowRight");

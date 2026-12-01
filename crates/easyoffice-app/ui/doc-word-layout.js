@@ -265,12 +265,15 @@
   }
 
   // 구역 나누기: split the paragraph at the caret and end the section there.
-  for (const kind of ["nextPage", "continuous", "evenPage", "oddPage"]) {
-    host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("section-break-" + kind, (env) => {
+  // Register both camelCase and kebab-case names (native menu actions are lowercase kebab-case, PD-420).
+  for (const [kind, slug] of [["nextPage", "next-page"], ["continuous", "continuous"], ["evenPage", "even-page"], ["oddPage", "odd-page"]]) {
+    const runBreak = (env) => {
       const pages = env.getPages?.() ?? host.__EASYOFFICE_DOC_PAGES__;
       if (!pages?.insertSectionBreak?.(kind)) feedback(env, "구역 나누기를 넣을 문단 안에 커서를 놓으세요");
       else feedback(env, "구역 나누기 삽입 완료");
-    });
+    };
+    host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("section-break-" + kind, runBreak);
+    if (slug !== kind) host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("section-break-" + slug, runBreak);
   }
 
   host.__EASYOFFICE_DOC_WORD_LAYOUT__ = { gridOf, showWatermark, SEPARATORS };

@@ -7352,3 +7352,12 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `SheetChart`, `XmlReader`, `XmlSanitizer`, `sheet-chart-svg.js`의 `CHART_KIT`, `sheet-dialog-kit`, `sheetHistory`를 그대로 확장했다. (3) 이식한 외부 코드는 없다.
 - **Verified by** `cargo test -p easyoffice-formats --test sheet_chart_format_pd419 --test sheet_charts_pd254 --test chart_kinds_pd402`, `cargo test -p easyoffice-app --test sheet_chart_format_ipc_pd419`, `node --test scripts/test-webui-sheet-chart-format-pd419.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** ODS에 내장 차트(`Object N/content.xml`)와 시트 개체 저장을 도입하거나 차트 계열별 개별 색상·추세선 서식을 추가할 때.
+
+## PD-420 — 문서 창(DOC) macOS 네이티브 메뉴 50건 완비·모듈 분리 및 `word-web-only` 해소 (2026-12-02)
+
+- **Decision (P1.4 로드맵)** `TODO.md`에 남아 있던 문서 창(DOC) macOS 네이티브 메뉴 누락 항목 50건(P1.1 `file:doc-properties` 포함 총 51건)을 모두 채우고 `scripts/test-support/word-web-only.mjs`의 예외 목록을 빈 집합으로 만든다.
+  1. **모듈 분리 및 `ItemMask` 확장 (`items_doc.rs`, `layout/doc.rs`, `layout/bars.rs`, `native_menu.rs`, `build.rs`)**: `items.rs`와 `layout/bars.rs`의 1,000줄 상한을 지키면서 한글·Pages 창(`items_hwp.rs`·`layout/hwp.rs`, `items_pages.rs`·`layout/pages.rs`)과 같은 구조로 DOC 전용 항목(`DOC_ITEMS`, 52건)과 메뉴·하위 메뉴 6종(`붙여넣기 옵션`, `드롭 캡`, `대/소문자 바꾸기`, `그림 서식`, `단`, `구역 나누기`)을 `layout/doc.rs`로 분리했다. `ItemMask` 비트셋은 `[u128; 4]`(512슬롯)에서 `[u128; 5]`(640슬롯)로 확장해 향후 항목 추가 여유(`>= 64`)를 유지했다.
+  2. **소문자 케밥 케이스 명령 정규화 (`index.html`, `doc-word-layout.js`, `native-menu-doc.js`)**: 네이티브 메뉴 액션의 소문자·숫자·하이픈 제약(`page_actions_are_plain_names_with_an_optional_argument`)을 지키기 위해 `index.html`의 4개 카멜 케이스 명령(`image-wrap-topBottom`, `section-break-nextPage`/`evenPage`/`oddPage`)을 케밥 케이스(`image-wrap-top-bottom`, `section-break-next-page`/`even-page`/`odd-page`)로 통일하고 기존 카멜 케이스 별칭도 핸들러에 함께 유지했다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `native_menu`의 `TokenSubmenu`, `sc!` 매크로, `native-menu-doc.js` 스프레드 구조를 그대로 재사용했다. (3) 이식한 외부 코드는 없다.
+- **Verified by** `cargo test -p easyoffice-desktop native_menu`, `cargo clippy -p easyoffice-desktop --all-targets -- -D warnings`, `node --test scripts/test-webui-native-menu.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-doc-word-layout.mjs scripts/test-webui-pages-official-pd399.mjs`, `node scripts/check-repo-hygiene.mjs`.
+- **Revisit when** DOC 창에 새 메뉴 명령(예: 하이픈 넣기)을 추가할 때 `items_doc.rs`·`layout/doc.rs`·`native-menu-doc.js`에 함께 등록한다.

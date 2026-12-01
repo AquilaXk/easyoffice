@@ -10,11 +10,13 @@
 use super::QUIT_ID;
 
 mod bars;
+mod doc;
 mod hwp;
 mod pages;
 pub use bars::layout;
 #[cfg(test)]
 pub use bars::table_ids;
+pub use doc::doc_submenu;
 pub use hwp::hwp_submenu;
 pub use pages::pages_submenu;
 

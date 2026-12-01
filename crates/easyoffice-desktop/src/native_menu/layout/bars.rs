@@ -1,19 +1,20 @@
 //! Per-kind menu bar specifications and lookups for macOS (`PD-190`, `PD-334`).
 
+use super::doc::DOC;
 use super::hwp::HWP;
 use super::pages::PAGES;
 #[cfg(test)]
 use super::{
-    cf_submenu, hwp_submenu, pages_submenu, sheet_submenu, ALIGN_LINES, BORDER_LINES,
-    CALC_OPTIONS_LINES, CF_LINES, EXPORT_BASE_LINES, EXPORT_BOARD_LINES, EXPORT_DOC_LINES,
-    EXPORT_PDF_LINES, EXPORT_SHEET_LINES, EXPORT_SLIDE_LINES, NEW_DOC_IDS, NUMFMT_LINES, QUIT_ID,
-    SEPARATOR, SLIDE_ALIGN_LINES, THEME_IDS, USE_IN_FORMULA_LINES,
+    cf_submenu, doc_submenu, hwp_submenu, pages_submenu, sheet_submenu, ALIGN_LINES, BORDER_LINES,
+    CALC_OPTIONS_LINES, CF_LINES, EXPORT_BASE_LINES, EXPORT_BOARD_LINES, EXPORT_DOC,
+    EXPORT_DOC_LINES, EXPORT_PDF_LINES, EXPORT_SHEET_LINES, EXPORT_SLIDE_LINES, NEW_DOC_IDS,
+    NUMFMT_LINES, QUIT_ID, SEPARATOR, SLIDE_ALIGN_LINES, THEME_IDS, USE_IN_FORMULA_LINES,
 };
 use super::{
     menu, MenuKind, MenuSpec, ALIGN, APP, BORDER, CALC_OPTIONS, CF, EXPORT_BASE, EXPORT_BOARD,
-    EXPORT_DOC, EXPORT_PDF, EXPORT_SHEET, EXPORT_SLIDE, HELP, NEW_DOCS, NUMFMT, PASTE, S,
-    SELECT_ALL, SHEET_CLEAR, SHEET_COL, SHEET_FREEZE, SHEET_ROW, SHEET_SPARK, SHEET_TAB,
-    SHEET_WHATIF, SLIDE_ALIGN, THEME, USE_IN_FORMULA, WINDOW,
+    EXPORT_PDF, EXPORT_SHEET, EXPORT_SLIDE, HELP, NEW_DOCS, NUMFMT, PASTE, S, SELECT_ALL,
+    SHEET_CLEAR, SHEET_COL, SHEET_FREEZE, SHEET_ROW, SHEET_SPARK, SHEET_TAB, SHEET_WHATIF,
+    SLIDE_ALIGN, THEME, USE_IN_FORMULA, WINDOW,
 };
 
 const FILE_WORKSPACE: MenuSpec = menu(
@@ -26,24 +27,6 @@ const FILE_WORKSPACE: MenuSpec = menu(
         "file:open-recent",
         "file:save",
         "file:save-as",
-    ],
-);
-const FILE_DOC: MenuSpec = menu(
-    "파일",
-    &[
-        "file:new",
-        NEW_DOCS,
-        S,
-        "file:open",
-        "file:open-recent",
-        "file:save",
-        "file:save-as",
-        EXPORT_DOC,
-        S,
-        "file:doc-paper",
-        "file:doc-properties",
-        "file:print-preview",
-        "file:print",
     ],
 );
 const FILE_BASE: MenuSpec = menu(
@@ -203,28 +186,6 @@ const EDIT_FIND_ONLY: MenuSpec = menu(
     ],
 );
 
-const VIEW_DOC: MenuSpec = menu(
-    "보기",
-    &[
-        "view:zoom-in",
-        "view:zoom-out",
-        "view:zoom-100",
-        S,
-        "view:zoom-fit-page",
-        "view:zoom-fit-width",
-        S,
-        "view:split",
-        "view:outline",
-        S,
-        THEME,
-        "view:theme-toggle",
-        S,
-        "view:toolbar-labels",
-        "view:ctrl-marks",
-        "view:para-marks",
-        "view:doc-grid",
-    ],
-);
 const VIEW_PLAIN: MenuSpec = menu(
     "보기",
     &[
@@ -282,23 +243,6 @@ const VIEW_WORKSPACE: MenuSpec = menu(
     ],
 );
 
-const INSERT_DOC: MenuSpec = menu(
-    "삽입",
-    &[
-        "insert:shape",
-        "insert:image",
-        "insert:chart",
-        S,
-        "insert:footnote",
-        "insert:endnote",
-        "insert:symbol",
-        "insert:link",
-        S,
-        "insert:toc",
-        "insert:toc-update",
-        "insert:mailmerge",
-    ],
-);
 const INSERT_SHEET: MenuSpec = menu(
     "삽입",
     &[
@@ -340,27 +284,6 @@ const INSERT_SLIDE: MenuSpec = menu(
 );
 const ANNOTATE_PDF: MenuSpec = menu("주석", &["tool:pdf-highlight", "tool:review-comment"]);
 
-const FORMAT_DOC: MenuSpec = menu(
-    "서식",
-    &[
-        "format:bold",
-        "format:italic",
-        "format:underline",
-        "format:strike",
-        "format:superscript",
-        "format:subscript",
-        "format:font-dialog",
-        S,
-        "format:style",
-        "format:doc-justify",
-        S,
-        "format:para-numbering",
-        "format:para-bullet",
-        "format:para-checklist",
-        "format:indent-in",
-        "format:indent-out",
-    ],
-);
 const FORMAT_SLIDE: MenuSpec = menu(
     "서식",
     &[
@@ -407,19 +330,6 @@ const FORMAT_SHEET: MenuSpec = menu(
     ],
 );
 
-const PAGE_DOC: MenuSpec = menu(
-    "레이아웃",
-    &[
-        "page:doc-paper",
-        "page:orientation",
-        "page:margins",
-        S,
-        "page:doc-header",
-        "page:doc-footer",
-        "page:columns",
-        "page:break",
-    ],
-);
 const PAGE_PDF: MenuSpec = menu("쪽", &["tool:pdf-rotate", "tool:pdf-splitmerge"]);
 const SLIDE_SLIDE: MenuSpec = menu(
     "슬라이드",
@@ -435,28 +345,6 @@ const SLIDE_SHOW: MenuSpec = menu(
     &["page:slide-transition", "page:slide-presenter"],
 );
 
-const TABLE_DOC: MenuSpec = menu(
-    "표",
-    &[
-        "table:insert",
-        "table:row-above",
-        "table:add-row",
-        "table:col-left",
-        "table:col-right",
-        "table:row-delete",
-        "table:col-delete",
-        S,
-        "table:split",
-        "table:merge",
-        "table:col-equal",
-        S,
-        "table:border-bg",
-        "table:cell-props",
-        S,
-        "table:doc-formula",
-        "table:sort",
-    ],
-);
 /// The spreadsheet's 수식 menu: defined names, calculation options, and manual/sheet recalculation.
 const FORMULA_SHEET: MenuSpec = menu(
     "수식",
@@ -502,26 +390,6 @@ const DATA_SHEET: MenuSpec = menu(
     ],
 );
 
-const TOOL_DOC: MenuSpec = menu(
-    "도구",
-    &[
-        "tool:copilot",
-        "tool:diagnose",
-        "tool:scrub-pii",
-        "tool:review-verify",
-        "tool:doc-inspect",
-        "tool:bench-run",
-        S,
-        "tool:review-track",
-        "tool:review-accept-all",
-        "tool:review-reject-all",
-        "tool:review-comment",
-        "tool:review-stats",
-        "tool:doc-compare",
-        S,
-        "tool:palette",
-    ],
-);
 const TOOL_OFFICE: MenuSpec = menu(
     "도구",
     &[
@@ -577,19 +445,6 @@ const TOOL_PDF: MenuSpec = menu(
 const TOOL_WORKSPACE: MenuSpec = menu("도구", &["tool:copilot", S, "tool:palette"]);
 const TOOL_MINIMAL: MenuSpec = menu("도구", &["tool:palette"]);
 
-const DOC: [&MenuSpec; 11] = [
-    &APP,
-    &FILE_DOC,
-    &EDIT_FULL,
-    &VIEW_DOC,
-    &INSERT_DOC,
-    &FORMAT_DOC,
-    &PAGE_DOC,
-    &TABLE_DOC,
-    &TOOL_DOC,
-    &WINDOW,
-    &HELP,
-];
 const SHEET: [&MenuSpec; 11] = [
     &APP,
     &FILE_SHEET,
@@ -701,7 +556,10 @@ pub fn table_ids(kind: MenuKind) -> Vec<&'static str> {
     let mut ids = Vec::new();
     for spec in layout(kind) {
         for line in spec.lines {
-            if let Some(sub) = hwp_submenu(line).or_else(|| pages_submenu(line)) {
+            if let Some(sub) = hwp_submenu(line)
+                .or_else(|| pages_submenu(line))
+                .or_else(|| doc_submenu(line))
+            {
                 ids.extend(sub.lines.iter().filter(|id| **id != SEPARATOR));
                 continue;
             }

@@ -104,11 +104,11 @@ test("구역 나누기 asks the page layout to split the paragraph and mark wher
   const h = await createRunHarness([p("앞뒤")]);
   const asked = [];
   h.host.__EASYOFFICE_DOC_PAGES__.insertSectionBreak = (kind) => (asked.push(kind), true);
-  for (const [cmd, kind] of [["section-break-nextPage", "nextPage"], ["section-break-continuous", "continuous"], ["section-break-evenPage", "evenPage"], ["section-break-oddPage", "oddPage"]]) await run(h, cmd);
+  for (const [cmd, kind] of [["section-break-next-page", "nextPage"], ["section-break-continuous", "continuous"], ["section-break-even-page", "evenPage"], ["section-break-odd-page", "oddPage"]]) await run(h, cmd);
   assert.deepEqual(asked, ["nextPage", "continuous", "evenPage", "oddPage"]);
   assert.deepEqual(Array.from(h.document.querySelectorAll('.md-item[data-studio-menu-cmd^="section-break-"] .md-label'), (el) => el.textContent), ["다음 페이지", "연속", "짝수 페이지", "홀수 페이지"]);
   h.host.__EASYOFFICE_DOC_PAGES__.insertSectionBreak = () => false;
-  await run(h, "section-break-nextPage");
+  await run(h, "section-break-next-page");
   assert.equal(byId(h, "status-command-feedback").textContent, "구역 나누기를 넣을 문단 안에 커서를 놓으세요");
 });
 
