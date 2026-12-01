@@ -60,7 +60,7 @@
 | 수학 | `PERCENTOF`, `ISO.CEILING` | `functions_math.rs`, `functions_math_trig.rs` | `ISO.CEILING`은 `CEILING.PRECISE`와 같은 길이다. |
 | 재무 | `AMORDEGRC` | `functions_depr.rs` | 일수 계산은 이 엔진의 기준별 일수 함수를 쓴다. 문서 예제 776과 일치. |
 
-옮긴 줄과 직접 쓴 줄은 커밋 보고에 있다. 정규식 함수는 엔진 크레이트 외부 의존 0 규칙(PD-053)이 QA 결정으로 폐지되어(PD-269) `regex` 크레이트로 옮겼다.
+정규식 함수는 엔진 크레이트 외부 의존 0 규칙(PD-053)이 QA 결정으로 폐지되어(PD-269) `regex` 크레이트로 옮겼다.
 
 ## PD-271에서 더한 함수 7개와 이름만 아는 3개 (PD-413 클린룸 전환)
 
@@ -69,8 +69,8 @@
 | 범주 | 함수 | 위치 | 구현 기준 | 줄 | 다르게 한 점 |
 |---|---|---|---|---|---|
 | 텍스트 | `BAHTTEXT`, `EUROCONVERT` | `functions_text_locale.rs` | 클린룸(태국 왕립학회 표기 규범·`EC Council Regulation 2866/98`, `PD-413`) | 296 | `BAHTTEXT`는 두 자리 반올림에서 satang을 구하고 100이면 바트로 올린다. 10^15 이상은 `#VALUE!`. `EUROCONVERT`는 고정 14개 유로 통화 삼각 환산과 계산 정밀도 반올림, 문서 예제 4건이 맞는다. |
-| 텍스트 | `JIS` | `functions_text_bytes.rs` | 클린룸(`HALF_KANA_TO_FULL` 정적 LUT, `PD-413`) | 1줄(이름 하나를 더함) | 문서가 `DBCS`와 같은 설명을 쓰므로 같은 변환이다. |
-| 텍스트 | `PHONETIC` | `functions_text_locale.rs`, `xlsx_phonetic.rs` | 클린룸(`ECMA-376` `<rPh>`·`<phoneticPr>`, `PD-411`) | 약 770 | XLSX `<rPh>`·`<phoneticPr>` 후리가나를 `SharedStrings`·`inlineStr`에서 UTF-16 경계 검증과 가나 종류 변환(`FullwidthKatakana`·`HalfwidthKatakana`·`Hiragana`·`NoConversion`)으로 읽어 보관·저장 왕복하며 `PHONETIC`은 첫 셀의 후리가나를 돌려준다(없으면 셀 글자). |
+| 텍스트 | `JIS` | `functions_text_bytes.rs`, `byte_width.rs` | 클린룸(`HALF_KANA_TO_FULL` 정적 LUT, `PD-413`) | 1줄(이름 하나를 더함) | 문서가 `DBCS`와 같은 설명을 쓰므로 같은 변환이다. |
+| 텍스트 | `PHONETIC` | `functions_text_locale.rs`, `xlsx_phonetic.rs` | 클린룸(`ECMA-376` `<rPh>`·`<phoneticPr>`, `PD-319`) | 약 770 | XLSX `<rPh>`·`<phoneticPr>` 후리가나를 `SharedStrings`·`inlineStr`에서 UTF-16 경계 검증과 가나 종류 변환(`FullwidthKatakana`·`HalfwidthKatakana`·`Hiragana`·`NoConversion`)으로 읽어 보관·저장 왕복하며 `PHONETIC`은 첫 셀의 후리가나를 돌려준다(없으면 셀 글자). |
 | 조회·참조 | `GROUPBY`, `PIVOTBY` | `functions_groupby.rs`, `groupby_axis.rs`, `groupby_funcs.rs`, `array_eval.rs`, `functions_array_shape.rs` | 클린룸(참조 B는 이름만 있음) | 약 1,412 | 문서의 8·11개 인수, `HSTACK`/`VSTACK` 다중 집계 함수 벡터(최대 64개·사용자 제목 쌍), 이타 축약 람다(`Closure.name`, 정의된 이름·`LET` 우선), 함수별 `wants_total`, 한쪽 축 생략(`PIVOTBY`) 및 양쪽 생략 `#VALUE!` 거부, `[MS-XLSX]` `_xleta.` 왕복. 합계·소계 글과 머리글 이름은 우리 선택. 훑는 양 800만, 칸 수는 배열 예산. |
 | 조회·참조 | `GETPIVOTDATA` | `functions_pivot_data.rs` | 클린룸 | 257 | 피벗 정의를 `set_pivot_tables`로 등록해야 한다(앱은 평가 요청과 세션의 `pivots`로 등록, PD-292). 원본 행을 한 번 읽어 피벗 엔진 규칙으로 계산한다. |
 | 웹 | `FILTERXML` | `functions_filterxml.rs`, `functions_filterxml_core.rs`, `xpath_arena.rs`, `xpath_ast.rs` | 클린룸(W3C XPath 1.0 + XML 트리 파서 크레이트) | 약 2,500 | `XmlSanitizer`로 DTD·ENTITY를 막은 뒤 XML 깊이(128)·노드(16,384)·XPath 크기(4 KiB/64단계/깊이 32/256노드)·실행 연산(200,000 op) 상한 안에서 12개 축과 핵심 함수 27종을 평가하고 세로 동적 배열이나 단일 스칼라로 돌려준다(PD-320). |

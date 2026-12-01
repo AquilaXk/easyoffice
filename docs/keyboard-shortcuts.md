@@ -29,7 +29,7 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 | 하이퍼링크 | ⌘K | Ctrl+K | 문서·시트·슬라이드 창(사무 프로그램의 표준 키). 입력란 안에서는 그 입력란이 받음. 한글 창은 편집기 자체 키(Ctrl+K,H) |
 | 찾기 | ⌘F | Ctrl+F | 문서·시트·슬라이드·PDF·BASE·BOARD: 찾기 대화상자(`#find-dialog`). 한글: 편집기 찾기. 변환기 등 그 밖: 명령 팔레트 |
 | 이동 | ⌃G | Ctrl+G | 시트 창. macOS는 Control 키(⌘G는 다음 찾기라 쓰지 않는다) |
-| 바꾸기 | ⌃H | Ctrl+H | 문서·시트·BASE. macOS는 Control 키(⌘H는 시스템 숨기기라 쓰지 않는다). 한글은 편집기 자체 키(Ctrl+F2) |
+| 바꾸기 | ⌃H | Ctrl+H | 문서·시트·슬라이드·BASE(`PD-398`). macOS는 Control 키(⌘H는 시스템 숨기기라 쓰지 않는다). 한글은 편집기 자체 키(Ctrl+F2) |
 | 굵게 | ⌘B | Ctrl+B | |
 | 기울임 | ⌘I | Ctrl+I | |
 | 밑줄 | ⌘U | Ctrl+U | |
@@ -56,7 +56,7 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 
 ## Pages 창
 
-`.pages` 문서 창(`eoDocFlavor="pages"`)에서만 동작한다(`pages-commands.js`, `PD-399`, `PD-400`).
+`.pages` 문서 창(`eoDocFlavor="pages"`)에서만 동작하며 6종 모두 macOS 네이티브 메뉴(`MenuKind::Pages`, `items_pages.rs`)에 묶인다(`pages-commands.js`, `PD-399`, `PD-400`).
 
 | 동작 | macOS | Windows / Linux | 비고 |
 | --- | --- | --- | --- |
@@ -102,8 +102,8 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 | 오른쪽으로 채우기 | ⌘R | Ctrl+R | |
 | 현재 날짜 삽입 | ⌘; | Ctrl+; | |
 | 현재 시간 삽입 | ⇧⌘; | Ctrl+Shift+; | |
-| 자동 합계 (`Σ`) | ⌥= | Alt+= | |
-| 선택하여 붙여넣기… | ⌥⌘V | Ctrl+Alt+V | `sheet-input.js` |
+| 자동 합계 (`Σ`) | ⌥= | Alt+= | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
+| 선택하여 붙여넣기… | ⌥⌘V | Ctrl+Alt+V | 편집 메뉴(`edit:paste-special`) 포함(`sheet-input.js`) |
 | 서식 복사 | ⇧⌘C | Ctrl+Shift+C | 데스크톱 앱만(`PD-400`) |
 | 서식 붙여넣기 | ⇧⌘V | Ctrl+Shift+V | `PD-400` |
 | 수식 표시 전환 | ⌃\` | Ctrl+\` | macOS도 Control 키(`PD-400`) |
@@ -112,8 +112,9 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 | 피벗 테이블 새로 고침 | ⌥F5 | Alt+F5 | 피벗 테이블 안 활성 셀(`PD-255`) |
 | 모든 시트 다시 계산 | F9 | F9 | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
 | 현재 시트 다시 계산 | Shift+F9 | Shift+F9 | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
-| 표 만들기 | ⌘T | Ctrl+T | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
-| 다음 / 이전 시트 이동 | ⌥→ / ⌥← | Ctrl+PageDown / Ctrl+PageUp | `PD-291` |
+| 표 만들기 | ⌘T | Ctrl+T | 데스크톱 앱만, 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
+| 다음 / 이전 시트 이동 | ⌥→ / ⌥←, ⌃PageDown / ⌃PageUp | Ctrl+PageDown / Ctrl+PageUp | `PD-291` |
+| 시트 그룹 선택 확장 / 축소 | ⌥⇧→ / ⌥⇧←, ⌃⇧PageDown / ⌃⇧PageUp | Ctrl+Shift+PageDown / Ctrl+Shift+PageUp | `PD-346` |
 | 열 전체 선택 | Ctrl+Space | Ctrl+Space | |
 | 행 전체 선택 | Shift+Space | Shift+Space | |
 | 자동 필터 전환 | ⇧⌘L | Ctrl+Shift+L | |
@@ -145,11 +146,7 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 
 ## macOS 메뉴 막대
 
-macOS 메뉴 막대에만 있는 가속키다. 위 표와 겹치는 항목은 생략했다.
-
-| 동작 | 키 |
-| --- | --- |
-| 셀 선택(표) | ⌥⌘T |
+macOS 메뉴 막대(`crates/easyoffice-desktop/src/native_menu/`)에 묶인 가속키는 위 모듈별 표와 모두 같다(`table:cell-select`의 옛 `⌥⌘T`는 공식 `Ctrl+Alt+T` 새 탭과 겹쳐 `PD-396`에서 제거했다).
 
 Windows와 Linux는 앱 창 안의 메뉴 줄을 쓰므로 편집 키(복사 등)는 편집기가 처리한다.
 

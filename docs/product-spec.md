@@ -62,7 +62,7 @@
   - 방문 집합 추적 및 최대 재귀 깊이(`maxRecursionDepth = 64`), 문자열 반복 상한(`maxReptResultUTF16Units = 65_536`), 셀 문자열 상한(`maxCellTextLength = 32_767`) 가드로 순환 참조 및 수식 오류(`EvaluatedCellValue.error`)를 크래시 없이 결정론적으로 반환합니다.
 - **피벗 테이블 및 차트 엔진 (`PivotTableEngine`, `SheetChartBuilder`)**:
   - `DynamicPivotSpec`·`SheetPivotTable` 기반 다중 행·열·보고서 필터·다중 값 집계(`sum`·`average`·`count`·`min`·`max`), `pivotCache` 공유 및 제자리 `새로 고침`(`Alt+F5`)·`모두 새로 고침`, 피벗 슬라이서 교차 필터링, `XLSX` `xl/pivotCache/`·`xl/pivotTables/`·피벗 `slicerCaches` 양방향 왕복(`PD-255`).
-  - `SheetChartBuilder` 및 UI 차트 렌더러(`chart-kind-*.js`)를 통한 10종 차트(세로 막대·가로 막대·꺾은선·영역·원·분산·도넛·방사형·거품·주식·콤보, `PD-254`, `PD-402`, `PD-415`) 시각화 및 `XLSX` 왕복.
+  - `SheetChartBuilder` 및 UI 차트 렌더러(`chart-kind-*.js`)를 통한 10종 차트(세로 막대·가로 막대·꺾은선·원·분산·도넛·방사형·거품·주식·콤보, `PD-254`, `PD-402`, `PD-415`) 시각화 및 `XLSX` 왕복.
 
 ### 2.3 Slide (`PresentationDeckModel`, `crates/easyoffice-*`)
 - **슬라이드 마스터 및 화면 비율**:

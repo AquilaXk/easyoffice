@@ -119,8 +119,6 @@
 - [ ] `GROUPBY`·`PIVOTBY`: 만들어 붙이는 머리글·합계 글 문구(`Total`, `<항목> Total`, `Group`, `Value`)를 기준 앱 출력과 대조
 - [ ] 큐브 7개(`CUBE*`), `CALL`·`REGISTER.ID`, `STOCKHISTORY`, `DETECTLANGUAGE`·`TRANSLATE`, `IMAGE`는 외부 연결이나 신뢰할 수 없는 문서의 네트워크 접근이라 대상 아님(PD-271). `WEBSERVICE`·`RTD`·`IMAGE`·`CALL`·`REGISTER.ID`·`STOCKHISTORY`는 이름만 알고 문서의 오류 값을 돌려준다
 
-
-
 ## 시트 UI 이식 1차 이후 (PD-275)
 - [ ] 포인트 모드: 다른 통합 문서 참조(`[책]시트!A1`)는 창별 단일 통합 문서·외부 연결 차단 정책상 대상 아님(PD-271, PD-279)
 - [ ] 실제 한국어 표 계산 프로그램으로 대조: 병합 칸 클릭이 `A1:B2` 전체인지, 다른 시트의 완성형 수식에서 칸을 누른 뒤 어느 시트에 남는지, 표 안 칸 클릭의 구조적 참조 형태(PD-296)
