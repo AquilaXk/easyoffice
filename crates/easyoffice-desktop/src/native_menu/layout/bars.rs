@@ -517,6 +517,7 @@ const TOOL_DOC: MenuSpec = menu(
         "tool:review-reject-all",
         "tool:review-comment",
         "tool:review-stats",
+        "tool:doc-compare",
         S,
         "tool:palette",
     ],

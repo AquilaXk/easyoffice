@@ -906,6 +906,7 @@
               <div class="md-item" data-kinds="DOC SHEET SLIDE" data-studio-menu-cmd="review-comment" role="menuitem" tabindex="-1"><span class="md-label">새 메모</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="review-comment" role="menuitem" tabindex="-1"><span class="md-label">주석 추가</span><span class="md-shortcut">Ctrl+Shift+K</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="review-stats" role="menuitem" tabindex="-1"><span class="md-label">단어 수</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-compare" role="menuitem" tabindex="-1"><span class="md-label">문서 비교…</span></div>
               <div class="md-item" data-kinds="SLIDE PDF" data-studio-menu-cmd="review-stats" role="menuitem" tabindex="-1"><span class="md-label">문서 통계·글자 수</span></div>
               <div class="md-sep"></div>
               <div class="md-item" data-kinds="PDF" data-studio-menu-cmd="pdf-mod-tooffice" role="menuitem" tabindex="-1"><span class="md-label">편집 문서 변환</span></div>
@@ -945,6 +946,7 @@
         aria-label="열 문서 파일 선택"
       />
       <input id="doc-image-input" type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="그림" />
+      <input id="doc-compare-file-input" type="file" hidden accept=".docx,.doc,.odt,.rtf,.hwpx,.hwp,.pages,.md,.markdown,.txt" aria-label="비교할 문서 선택" />
       <input id="sheet-image-file-input" type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="그림" />
       <input id="slide-image-file-input" type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="그림" />
       <input id="slide-video-file-input" type="file" hidden accept=".mp4,.m4v,.mov,video/mp4,video/x-m4v,video/quicktime" aria-label="내 PC의 비디오" />
@@ -2098,6 +2100,22 @@
         <div class="dialog-footer">
           <button id="btn-doc-prop-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-compare-dialog" class="tool-dialog" aria-labelledby="doc-compare-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-compare-title">문서 비교</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><span class="dialog-label">비교할 파일</span><span id="doc-compare-filename" class="dialog-value">선택 안 함</span><button id="btn-doc-compare-pick" type="button" class="dialog-btn">파일 선택…</button></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-compare-only-changes" type="checkbox" />변경된 문단만 보기</label></div>
+          <div class="dialog-status-row"><span id="doc-compare-summary" class="dialog-status" role="status" aria-live="polite"></span></div>
+          <div class="dialog-status-row"><span id="doc-compare-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+          <div id="doc-compare-list" class="doc-compare-list" role="region" aria-label="비교 결과"></div>
+        </div>
+        <div class="dialog-footer">
+          <button type="button" class="dialog-btn" data-dialog-close>닫기</button>
         </div>
       </div>
     </dialog>
@@ -4614,6 +4632,7 @@
     <script src="./doc-word-fields.js"></script>
     <script src="./doc-word-layout.js"></script>
     <script src="./office-props.js"></script>
+    <script src="./doc-compare.js"></script>
     <script src="./doc-word-image.js"></script>
     <script src="./doc-word-blocks.js"></script>
     <script src="./doc-word-columns.js"></script>

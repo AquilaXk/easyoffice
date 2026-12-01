@@ -752,7 +752,7 @@
       const textTarget = blk?.querySelector?.(".eo-h-title") || blk;
       if (execStudioClipboardCmd(cmd)) return;
       if (execStudioParaCmd(cmd, fb, isDocMod, curMod, editor)) return;
-      if (host.__EASYOFFICE_DOC_WORD_COMMANDS__?.run(cmd, { editor, document, runs: getDocRuns(), module: curMod, slideDeckState, captureWorkspaceSnapshot, commitDeferredUndoSnapshot })) return;
+      if (host.__EASYOFFICE_DOC_WORD_COMMANDS__?.run(cmd, { editor, document, runs: getDocRuns(), module: curMod, slideDeckState, captureWorkspaceSnapshot, commitDeferredUndoSnapshot, invokeIpc })) return;
       if (execStudioInsertModCmd(cmd, editor, textTarget, fb, onStudioCmd, curMod, isDocMod)) return;
       if (cmd === "font-dialog") return void (curMod === "DOC" && host.__EASYOFFICE_DOC_FONT_DIALOG__?.open(getDocRuns(), document));
       const runProp = { "home-strike": "strike", "home-superscript": "superscript", "home-subscript": "subscript" }[cmd];

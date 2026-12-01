@@ -7332,3 +7332,13 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `RichProperties`, `XmlReader`, `XmlSanitizer`, `parse_properties`, `#doc-properties-dialog`, `sheet-dialog-kit`, 스냅샷 실행 취소를 그대로 재사용했다. (3) 이식한 외부 코드는 없다.
 - **Verified by** `cargo test -p easyoffice-formats --test office_properties_pd417`, `cargo test -p easyoffice-app --test office_properties_ipc_pd417`, `cargo test -p easyoffice-desktop native_menu`, `node --test scripts/test-webui-office-props-pd417.mjs scripts/test-webui-native-menu.mjs scripts/test-webui-sheet-native-menu.mjs scripts/test-webui-doc-word-layout.mjs scripts/test-webui-pages-official-pd399.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** ODT `meta.xml` 쓰기와 커스텀 문서 속성(`docProps/custom.xml`)을 추가할 때.
+
+## PD-418 — 문서 창 문서 비교 E2E(IPC·512 문단 상한 경고·비교 대화상자·네이티브 메뉴) 구현 (2026-12-02)
+
+- **Decision (P1.2 로드맵)** 엔진에만 있던 `LocalSmartAssistant::diff_documents_lcs`를 문서 창 사용자 기능으로 완성한다(`docs/office-parity.md` 문서 `문서 비교`: `일부` → `있음`, 문서 90.3% → 91.0%, 전체 91.0% → 91.3%).
+  1. **IPC 라우팅 및 상한 (`doc_compare_ipc.rs`, `lib.rs`)**: 기존 `run_smart_assistant` 명령에 `"action":"compare_documents"` 분기를 추가해 15개 IPC 명령 수를 그대로 유지한다. 현재 문서 문단 배열(`before`)과 비교 대상 배열(`after`) 또는 Base64 파일(`afterSourceBase64`·`afterFileName`, 최대 10 MiB)을 받아 `UniversalFormatConverter::decode_rich`로 문서 계열만 디코드한다(스프레드시트·슬라이드·잘못된 Base64·문단 8,192개 또는 4 MiB 초과는 Fail-Closed 거부).
+  2. **512 문단 상한 명시 경고**: `LocalSmartAssistant::MAX_DIFF_PARAGRAPHS`(512)를 넘으면 조용히 자르지 않고 `truncated: true`, `beforeCount`, `afterCount`, `warning` 문자열을 반환해 대화상자 상태 줄과 하단 피드백에 노출한다.
+  3. **화면·메뉴·네이티브 메뉴 (`doc-compare.js`, `index.html`, `content.css`, `items_doc.rs`, `bars.rs`, `native-menu-doc.js`)**: DOC 창 `도구 ▸ 문서 비교…`와 macOS 네이티브 메뉴 `tool:doc-compare`에서 `#doc-compare-dialog`를 연다(Pages 창에는 노출·실행하지 않음). DOM 출력은 `createElement`와 `textContent`만 쓰며 추가·삭제·동일 요약과 `변경된 문단만 보기` 필터를 제공한다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `LocalSmartAssistant::diff_documents_lcs`, `UniversalFormatConverter::decode_rich`, `EasyOfficeIpcRouter::decode_base64`, `sheet-dialog-kit`을 그대로 재사용했다. (3) 이식한 외부 코드는 없다.
+- **Verified by** `cargo test -p easyoffice-app --test doc_compare_ipc_pd418`, `cargo test -p easyoffice-desktop native_menu`, `node --test scripts/test-webui-doc-compare-pd418.mjs scripts/test-webui-native-menu.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
+- **Revisit when** 비교 결과를 현재 문서에 변경 내용 추적(`Insert`/`Delete` 리비전)으로 병합하는 기능을 추가할 때.

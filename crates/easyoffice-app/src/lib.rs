@@ -21,6 +21,7 @@ mod convert_structured_doc;
 mod convert_structured_encode;
 mod convert_structured_loss;
 pub mod copilot;
+mod doc_compare_ipc;
 #[cfg(test)]
 mod editor_merge_tests;
 mod eval_limit;
@@ -744,6 +745,9 @@ impl EasyOfficeIpcRouter {
                 if let Some(action) = StrictJsonValue::get_str(&entries, "action") {
                     if action.starts_with("copilot_") {
                         return copilot::handle_copilot_ipc_entries(action, &entries, host);
+                    }
+                    if action == "compare_documents" {
+                        return doc_compare_ipc::handle_compare_documents(&entries);
                     }
                 }
                 match StrictJsonValue::get_field(&entries, "text") {

@@ -9,5 +9,7 @@ macro_rules! sc {
     };
 }
 
-pub const DOC_ITEMS: &[MenuItemSpec] =
-    &[sc!("file:doc-properties", "문서 속성…", "doc-properties")];
+pub const DOC_ITEMS: &[MenuItemSpec] = &[
+    sc!("file:doc-properties", "문서 속성…", "doc-properties"),
+    sc!("tool:doc-compare", "문서 비교…", "doc-compare"),
+];

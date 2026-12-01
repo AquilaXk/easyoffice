@@ -1039,3 +1039,10 @@
 .doc-image-crop-handle[data-crop-dir="s"] { left: calc(50% - 8px); bottom: -5px; width: 16px; cursor: ns-resize; }
 .doc-image-crop-handle[data-crop-dir="w"] { left: -5px; top: calc(50% - 8px); height: 16px; cursor: ew-resize; }
 .doc-image-crop-handle[data-crop-dir="e"] { right: -5px; top: calc(50% - 8px); height: 16px; cursor: ew-resize; }
+/* DOC document comparison diff list (PD-418). */
+.doc-compare-list { margin-top: 8px; max-height: 280px; overflow-y: auto; border: 1px solid var(--ui-border-light); border-radius: var(--radius-sm); background: var(--ui-surface); font-size: var(--font-size-xs); }
+.doc-compare-line { padding: 3px 8px; white-space: pre-wrap; word-break: break-word; border-bottom: 1px solid var(--ui-border-subtle); color: var(--ui-text); }
+.doc-compare-line:last-child { border-bottom: none; }
+.doc-compare-added { background: var(--ui-accent-bg); color: var(--accent-strong); }
+.doc-compare-removed { background: var(--ui-danger-soft); color: var(--ui-danger); text-decoration: line-through; }
+.doc-compare-unchanged { color: var(--ui-text-secondary); }

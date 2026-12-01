@@ -108,6 +108,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "custom-select.js",
     "desktop-bridge.js",
     "doc-clipboard-images.js",
+    "doc-compare.js",
     "doc-dialogs-ext.js",
     "doc-drop-cap.js",
     "doc-font-defaults.js",
