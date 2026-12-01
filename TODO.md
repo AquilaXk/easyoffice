@@ -72,7 +72,6 @@
 
 ## 경량화 (`docs/performance.md` 8.5절, 적용한 심볼 제거·가변 글꼴·아키텍처 분리는 뺌)
 - [ ] D2Coding 둘(3.46 MB)과 미사용 가중치를 필요할 때 내려받기. 오프라인 우선 원칙과 어긋나 QA 결정이 필요하다(PD-293). 글꼴 부분 집합화는 예약 글꼴 이름 때문에 하지 않는다(PD-397)
-- [ ] Actions에서 `Executable size probe`(수동 실행)를 돌려 Windows·Linux 심볼 제거 폭을 `docs/performance.md` 8.4절에 옮긴다(PD-397)
 
 ## PDF·미리보기
 - [ ] 검색 가능한 PDF: Linux·Windows 설치본에서 번들 글꼴 확인(PD-131). 글꼴은 이제 편집기 woff2를 해독한 것이라 스모크 실행의 PDF 단계가 같이 본다(PD-397)

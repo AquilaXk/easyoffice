@@ -545,14 +545,16 @@ macOS arm64, release(`lto = "thin"`, `codegen-units = 1`), 기준 커밋 `42d38f
 
 | 변경 | 전 | 후 | 차이 |
 |---|---|---|---|
-| 릴리스 `strip = "symbols"`, 데스크톱 | 64,103,952 B | 59,644,048 B | -4,459,904 B (-7.0%) |
-| 릴리스 `strip = "symbols"`, CLI | 13,750,704 B | 12,955,888 B | -794,816 B (-5.8%) |
+| 릴리스 `strip = "symbols"`, 데스크톱 (macOS arm64, `42d38fda`) | 64,103,952 B | 59,644,048 B | -4,459,904 B (-7.0%) |
+| 릴리스 `strip = "symbols"`, CLI (macOS arm64, `42d38fda`) | 13,750,704 B | 12,955,888 B | -794,816 B (-5.8%) |
 | Quick Look 미리보기 조각(arm64) `strip` | 15,035,920 B | 11,824,304 B | -3,211,616 B (-21.4%) |
 | Quick Look 썸네일 조각(arm64) `strip` | 13,478,768 B | 10,660,752 B | -2,818,016 B (-20.9%) |
+| 릴리스 `strip = "symbols"`, 데스크톱 (Linux x64, `5aa06dc5`, run `46692853547`) | 85,205,120 B | 76,015,680 B | -9,189,440 B (-10.8%) |
+| 릴리스 `strip = "symbols"`, 데스크톱 (Windows x64 MSVC, `5aa06dc5`, run `46692853547`) | 82,162,176 B | 82,162,176 B | 0 B (0.0%) |
 
 - 속도: CLI `--self-test` 실제 경로를 전·후 바이너리로 5회씩 번갈아 쟀다. `docx_to_pdf_1mb` 중앙값 21.4 → 21.4 ms, `xlsx_100k_cells_pack_unpack` 52.4 → 51.7 ms, `sheet_recalc_10k_rows` 7.8 → 7.7 ms. 코드는 그대로이고 심볼 표만 빠지므로 편차 안이다.
 - Quick Look 전 값은 v0.2.1 릴리스의 조각이다. 같은 소스에서 `strip`만 달리한 조각의 시험 값(15,035,920 → 11,897,120 B)과 새로 빌드한 값이 비슷하다. 새 조각은 `codesign --verify --strict`를 통과했고 진입점(`LC_MAIN`)과 `_NSExtensionMain` 가져오기가 남아 있다. 확장을 Quick Look이 실제로 불러 렌더하는 것은 이 기기에서 못 봤다.
-- Windows·Linux는 못 잼. Linux deb의 실행 파일(73.6 MB)은 심볼 표를 가진 상태라 줄어드는 폭이 macOS보다 클 가능성이 있으나 재지 않았다.
+- Windows·Linux 실측(`Executable size probe`, run `46692853547`, `5aa06dc5`, Rust 1.93.1): Linux x64 ELF(`ubuntu-22.04`)는 심볼 표 제거로 9.19 MB(-10.8%) 줄었다. Windows x64 MSVC PE(`EasyOffice.exe`)는 디버그 심볼이 별도 `.pdb`로 분리되고 릴리스 프로필에 디버그 정보가 없으므로 실행 파일 크기가 0 B 차이로 같다.
 
 ### 8.5 제안만 한 것 (구현하지 않음)
 
@@ -777,7 +779,7 @@ macOS arm64, release(`lto = "thin"`, `codegen-units = 1`), 기준 커밋 `42d38f
 
 코드는 0.9% 줄었지만 언와인드 표와 링크 편집 구간이 그만큼 늘어 파일 크기는 오히려 14 KB 커졌다. 예상한 -0.6 MB는 나오지 않았다.
 
-**Windows·Linux 심볼 제거 폭**: 이 기기에서 크로스 빌드를 못 해서 `.github/workflows/size-probe.yml`(수동 실행)을 더했다. 각 OS에서 데스크톱 셸을 `strip = "symbols"`(배포)와 `strip = "none"`으로 두 번 빌드하고 두 크기와 차이를 잡 요약에 쓴다. 일반 CI와 릴리스는 이 잡에 기대지 않는다. 결과는 실행하면 8.4절에 옮긴다.
+**Windows·Linux 심볼 제거 폭**: `.github/workflows/size-probe.yml`(수동 실행, run `46692853547`, `5aa06dc5`, Rust 1.93.1)로 각 OS에서 `strip = "symbols"`(배포)와 `strip = "none"`을 실측해 8.4절에 옮겼다(Linux x64 -9,189,440 B / -10.8%, Windows x64 MSVC 0 B). 일반 CI와 릴리스는 이 잡에 기대지 않는다.
 
 **글꼴 부분 집합화는 하지 않았다(위험 조사만)**
 - OFL은 개조본에 예약 글꼴 이름(Reserved Font Name)을 쓰지 못하게 한다. 부분 집합은 개조본이다. 예약 이름이 나눔 글꼴 계열(`Nanum`, `NanumGothic`, `NanumMyeongjo` 등), `D2Coding`, `Pretendard`, `Spoqa Han Sans`에 걸려 있어서, 줄이면 글꼴 이름을 바꿔야 한다. 문서가 `나눔고딕`·`D2Coding`을 이름으로 부르므로 이름을 바꾸면 문서와 맞지 않는다.
