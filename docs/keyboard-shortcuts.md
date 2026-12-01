@@ -5,7 +5,7 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 출처는 소스 한 곳씩이다. 소스가 바뀌면 이 문서도 함께 고친다.
 
 - 셸 공통 키: `crates/easyoffice-app/ui/ribbon-catalog.js`의 `WORKSPACE_SHORTCUT_BINDINGS`
-- macOS 메뉴 막대 가속키: `crates/easyoffice-desktop/src/native_menu.rs`
+- macOS 메뉴 막대 가속키: `crates/easyoffice-desktop/src/native_menu/`
 - 한글 편집기에서 셸로 넘기는 키: `crates/easyoffice-app/ui/workspace-session.js`(`forwardFromEditor` 표시가 있는 항목)
 - 한글 편집기 자체 키: `third_party/rhwp/rhwp-studio/src/command/shortcut-map.ts`
 
@@ -39,8 +39,33 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 | 축소 | ⌘- | Ctrl+- | |
 | 100% 배율 | ⌘0 | Ctrl+0 | |
 | 밝게/어둡게 전환 | ⌥⌘D | Ctrl+Alt+D | |
+| 코파일럿 패널 열기/닫기 | ⇧⌘K | Ctrl+Shift+K | Pages 창에서는 주석 추가에 배정(`PD-400`) |
 | 인쇄 | ⌘P | Ctrl+P | 데스크톱 앱. 문서·한글·시트·슬라이드·데이터베이스·보드·PDF 모듈 |
 | 삽입/덮어쓰기 전환 | Insert | Insert | 입력란 밖, 해당 모듈이 처리 |
+
+## 문서 (DOC)
+
+문서 창에서 동작한다(`doc-pages.js`, `doc-format-tools.js`, `doc-text-case.js`, `PD-395`, `PD-400`).
+
+| 동작 | macOS | Windows / Linux | 비고 |
+| --- | --- | --- | --- |
+| 페이지 나누기 | ⌘Enter | Ctrl+Enter | |
+| 서식 복사 | ⇧⌘C | Ctrl+Shift+C | 데스크톱 앱만 |
+| 서식 붙여넣기 | ⇧⌘V | Ctrl+Shift+V | |
+| 대/소문자 바꾸기 순환 | Shift+F3 | Shift+F3 | 문서 창 전용(Pages 창 제외, `PD-400`) |
+
+## Pages 창
+
+`.pages` 문서 창(`eoDocFlavor="pages"`)에서만 동작한다(`pages-commands.js`, `PD-399`, `PD-400`).
+
+| 동작 | macOS | Windows / Linux | 비고 |
+| --- | --- | --- | --- |
+| 서체 윈도우 | ⌘T | Ctrl+T | 데스크톱 앱만 |
+| 하이라이트 | ⇧⌘H | Ctrl+Shift+H | |
+| 북마크… | ⌥⌘B | Ctrl+Alt+B | |
+| 단어 수 보기 | ⇧⌘W | Ctrl+Shift+W | 데스크톱 앱만 |
+| 보이지 않는 요소 보기(서식 기호) | ⇧⌘I | Ctrl+Shift+I | 데스크톱 앱만 |
+| 주석 추가 | ⇧⌘K | Ctrl+Shift+K | 코파일럿 대신 주석 추가(`PD-400`) |
 
 ## 찾기·바꾸기 대화상자
 
@@ -78,11 +103,17 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 | 현재 날짜 삽입 | ⌘; | Ctrl+; | |
 | 현재 시간 삽입 | ⇧⌘; | Ctrl+Shift+; | |
 | 자동 합계 (`Σ`) | ⌥= | Alt+= | |
+| 선택하여 붙여넣기… | ⌥⌘V | Ctrl+Alt+V | `sheet-input.js` |
+| 서식 복사 | ⇧⌘C | Ctrl+Shift+C | 데스크톱 앱만(`PD-400`) |
+| 서식 붙여넣기 | ⇧⌘V | Ctrl+Shift+V | `PD-400` |
+| 수식 표시 전환 | ⌃\` | Ctrl+\` | macOS도 Control 키(`PD-400`) |
 | 메모 삽입 | Shift+F2 | Shift+F2 | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
-| 함수 삽입 | F3 | F3 | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
+| 이름 붙여넣기… | F3 | F3 | 시트 막대 메뉴(`MenuKind::Sheet`) 포함(`PD-344`) |
+| 피벗 테이블 새로 고침 | ⌥F5 | Alt+F5 | 피벗 테이블 안 활성 셀(`PD-255`) |
 | 모든 시트 다시 계산 | F9 | F9 | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
 | 현재 시트 다시 계산 | Shift+F9 | Shift+F9 | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
 | 표 만들기 | ⌘T | Ctrl+T | 시트 막대 메뉴(`MenuKind::Sheet`) 포함 |
+| 다음 / 이전 시트 이동 | ⌥→ / ⌥← | Ctrl+PageDown / Ctrl+PageUp | `PD-291` |
 | 열 전체 선택 | Ctrl+Space | Ctrl+Space | |
 | 행 전체 선택 | Shift+Space | Shift+Space | |
 | 자동 필터 전환 | ⇧⌘L | Ctrl+Shift+L | |
@@ -90,7 +121,7 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 
 ## 슬라이드
 
-슬라이드 모듈에서만 동작한다. 첫째·둘째 줄과 캔버스 개체 클립보드(`slide-clipboard.js`, `PD-357`)는 입력란·`#slide-presenter-notes`·인라인 편집(`contenteditable`) 밖에서만 잡는다.
+슬라이드 모듈에서만 동작한다. 첫째·둘째 줄과 캔버스 개체 클립보드(`slide-clipboard.js`, `PD-357`)·그룹(`PD-394`)·서식 복사(`PD-398`)는 입력란·`#slide-presenter-notes`·인라인 편집(`contenteditable`) 밖에서만 잡는다.
 
 | 동작 | 키 |
 | --- | --- |
@@ -100,6 +131,8 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 | 슬라이드 아래로 이동(썸네일 목록 안) | Alt+↓ (macOS는 ⌥↓) |
 | 슬라이드 지우기(썸네일 목록 안) | Delete |
 | 캔버스 개체 잘라내기 / 복사 / 붙여넣기 / 복제 | ⌘X / ⌘C / ⌘V / ⌘D (Ctrl+X / Ctrl+C / Ctrl+V / Ctrl+D) |
+| 개체 그룹 / 그룹 해제 | ⌥⌘G / ⇧⌥⌘G (Windows·Linux는 Ctrl+G / Ctrl+Shift+G, `PD-394`) |
+| 개체 서식 복사 / 서식 붙여넣기 | ⇧⌘C / ⇧⌘V (Ctrl+Shift+C / Ctrl+Shift+V, 복사는 데스크톱 앱만, `PD-398`) |
 
 ## 보드(BOARD)
 

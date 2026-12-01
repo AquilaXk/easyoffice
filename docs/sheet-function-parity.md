@@ -1,6 +1,6 @@
-# 시트 함수 비교와 이식 현황 (PD-270)
+# 시트 함수 비교와 구현 현황 (PD-270 · PD-413)
 
-기준 앱의 함수 사전순 문서 목록과 우리 엔진, 참조 엔진 셋을 이름 기준으로 맞춘 표다. 참조 엔진 A는 Rust, B와 C는 TypeScript와 JavaScript 구현이며 이름과 출처는 `THIRD_PARTY_NOTICES.md`에 있다. 목록은 2026-11-20 기준이고 "있음"은 이름을 부르면 `#NAME?`이 아닌 값이 나오는 것을 뜻한다(등록 여부가 아니라 실제 호출로 확인).
+기준 앱의 함수 사전순 문서 목록과 우리 엔진, 참조 엔진 셋(A: Rust, B: TypeScript, C: JavaScript)을 이름 기준으로 맞춘 표다. `PD-270`·`PD-271` 당시의 이식 코드와 `FORECAST.ETS` 최적화기는 `PD-407`·`PD-412`·`PD-413`에서 공식 표준(`OASIS OpenFormula 1.3`, `ECMA-376`) 및 수치 해석 규격 기반 클린룸 구현으로 전면 교체하고 해당 외부 고지를 `THIRD_PARTY_NOTICES.md`에서 제거했다. 아래 표의 참조 A·B·C 열은 함수 피복률 비교 이력용으로 남긴다. 목록은 2026-11-20 기준이고 "있음"은 이름을 부르면 `#NAME?`이 아닌 값이 나오는 것을 뜻한다(등록 여부가 아니라 실제 호출로 확인).
 
 ## 요약
 
@@ -47,9 +47,9 @@
 | 추가 기능·자동화 | `REGISTER.ID` | - | 위와 같다. 이름은 알고 `#BLOCKED!`(문서, PD-318)를 돌려준다. |
 | 웹 | `WEBSERVICE` | - | 네트워크 호출. 신뢰할 수 없는 문서에서 열면 안 되므로 대상 아님. 이름은 알고 `#VALUE!`(문서)를 돌려준다. |
 
-## 이번에 이식한 함수 14개
+## PD-270에서 추가한 함수 14개 (PD-413 클린룸 전환)
 
-원본 선택 순서(참조 A, B, C)대로 A에서 가져왔다. 함수 이름, 보조 함수 이름, 검사 순서, 분기, 오류값을 원본과 같게 두고 값 형식과 배열 평가는 얇은 어댑터로 흡수했다. 파일 머리에 원본 함수와 줄 번호를 1:1로 적었다.
+초기에는 참조 A에서 이식했으나 `PD-413`에서 모든 함수와 적합성 시험을 `OASIS OpenFormula 1.3`·`ECMA-376` 기반 클린룸 구현으로 전면 교체했다. 아래는 상한과 명세 기준 동작 요약이다.
 
 | 범주 | 함수 | 위치 | 다르게 한 점 |
 |---|---|---|---|
@@ -62,25 +62,23 @@
 
 옮긴 줄과 직접 쓴 줄은 커밋 보고에 있다. 정규식 함수는 엔진 크레이트 외부 의존 0 규칙(PD-053)이 QA 결정으로 폐지되어(PD-269) `regex` 크레이트로 옮겼다.
 
-## PD-271에서 더한 함수 7개와 이름만 아는 3개
+## PD-271에서 더한 함수 7개와 이름만 아는 3개 (PD-413 클린룸 전환)
 
-이식할 원본이 있는 것은 원본 구조대로 옮겼고, 없는 것은 함수 문서를 기준으로 만들었다(출처 없음으로 적는다). 줄 수는 Rust 파일 전체(머리 주석 포함)다.
+`BAHTTEXT`·`EUROCONVERT`·`JIS`도 `PD-413`에서 태국 왕립학회 표기 규범·`EC Council Regulation 2866/98`·전각/반각 LUT 기반 클린룸 구현으로 교체했다. 줄 수는 `PD-271` 도입 시점 기준 참고치다.
 
-| 범주 | 함수 | 위치 | 원본 | 줄 | 다르게 한 점 |
+| 범주 | 함수 | 위치 | 구현 기준 | 줄 | 다르게 한 점 |
 |---|---|---|---|---|---|
-| 텍스트 | `BAHTTEXT`, `EUROCONVERT` | `functions_text_locale.rs` | 참조 B `text/bahttext/index.ts` 24-122, `text/euroconvert/index.ts` 24-184 (원본 260줄) | 296 (옮긴 구조 약 250, 직접 쓴 `PHONETIC`·어댑터 약 45) | `BAHTTEXT`는 두 자리 반올림에서 satang을 구하고 100이면 바트로 올린다. 10^15 이상은 `#VALUE!`. `EUROCONVERT`는 원본 환율표와 계산 정밀도 반올림, 문서 예제 4건이 맞는다. |
-| 텍스트 | `JIS` | `functions_text_bytes.rs` | 기존 `DBCS`(참조 B `asc`·`dbcs`) | 1줄(이름 하나를 더함) | 문서가 `DBCS`와 같은 설명을 쓰므로 같은 변환이다. |
-| 텍스트 | `PHONETIC` | `functions_text_locale.rs`, `xlsx_phonetic.rs` | 없음 | 약 770 | XLSX `<rPh>`·`<phoneticPr>` 후리가나를 `SharedStrings`·`inlineStr`에서 UTF-16 경계 검증과 가나 종류 변환(`FullwidthKatakana`·`HalfwidthKatakana`·`Hiragana`·`NoConversion`)으로 읽어 보관·저장 왕복하며 `PHONETIC`은 첫 셀의 후리가나를 돌려준다(없으면 셀 글자). |
-| 조회·참조 | `GROUPBY`, `PIVOTBY` | `functions_groupby.rs`, `groupby_axis.rs`, `groupby_funcs.rs`, `array_eval.rs`, `functions_array_shape.rs` | 없음(참조 B는 이름만 있다) | 약 1,412 | 문서의 8·11개 인수, `HSTACK`/`VSTACK` 다중 집계 함수 벡터(최대 64개·사용자 제목 쌍), 이타 축약 람다(`Closure.name`, 정의된 이름·`LET` 우선), 함수별 `wants_total`, 한쪽 축 생략(`PIVOTBY`) 및 양쪽 생략 `#VALUE!` 거부, `[MS-XLSX]` `_xleta.` 왕복. 합계·소계 글과 머리글 이름은 우리 선택. 훑는 양 800만, 칸 수는 배열 예산. |
-| 조회·참조 | `GETPIVOTDATA` | `functions_pivot_data.rs` | 없음 | 257 | 피벗 정의를 `set_pivot_tables`로 등록해야 한다(앱은 평가 요청과 세션의 `pivots`로 등록, PD-292). 원본 행을 한 번 읽어 피벗 엔진 규칙으로 계산한다. |
-| 웹 | `FILTERXML` | `functions_filterxml.rs`, `functions_filterxml_core.rs`, `xpath_arena.rs`, `xpath_ast.rs` | 없음(W3C XPath 1.0 클린룸 + 기존 XML 트리 파서) | 약 2,500 | `XmlSanitizer`로 DTD·ENTITY를 막은 뒤 XML 깊이(128)·노드(16,384)·XPath 크기(4 KiB/64단계/깊이 32/256노드)·실행 연산(200,000 op) 상한 안에서 12개 축과 핵심 함수 27종을 평가하고 세로 동적 배열이나 단일 스칼라로 돌려준다(PD-320). |
-| 웹·조회·정보 | `WEBSERVICE`, `RTD`, `IMAGE`, `CALL`, `REGISTER.ID`, `STOCKHISTORY` | `functions_unavailable.rs` | 없음 | 약 50 | 이름만 알고 문서의 오류 값(`#VALUE!`, `#N/A`, `#BLOCKED!`, `#BLOCKED!`, `#BLOCKED!`, `#CONNECT!`)을 돌려준다(PD-271, PD-318). 없는 쪽으로 센다. |
+| 텍스트 | `BAHTTEXT`, `EUROCONVERT` | `functions_text_locale.rs` | 클린룸(태국 왕립학회 표기 규범·`EC Council Regulation 2866/98`, `PD-413`) | 296 | `BAHTTEXT`는 두 자리 반올림에서 satang을 구하고 100이면 바트로 올린다. 10^15 이상은 `#VALUE!`. `EUROCONVERT`는 고정 14개 유로 통화 삼각 환산과 계산 정밀도 반올림, 문서 예제 4건이 맞는다. |
+| 텍스트 | `JIS` | `functions_text_bytes.rs` | 클린룸(`HALF_KANA_TO_FULL` 정적 LUT, `PD-413`) | 1줄(이름 하나를 더함) | 문서가 `DBCS`와 같은 설명을 쓰므로 같은 변환이다. |
+| 텍스트 | `PHONETIC` | `functions_text_locale.rs`, `xlsx_phonetic.rs` | 클린룸(`ECMA-376` `<rPh>`·`<phoneticPr>`, `PD-411`) | 약 770 | XLSX `<rPh>`·`<phoneticPr>` 후리가나를 `SharedStrings`·`inlineStr`에서 UTF-16 경계 검증과 가나 종류 변환(`FullwidthKatakana`·`HalfwidthKatakana`·`Hiragana`·`NoConversion`)으로 읽어 보관·저장 왕복하며 `PHONETIC`은 첫 셀의 후리가나를 돌려준다(없으면 셀 글자). |
+| 조회·참조 | `GROUPBY`, `PIVOTBY` | `functions_groupby.rs`, `groupby_axis.rs`, `groupby_funcs.rs`, `array_eval.rs`, `functions_array_shape.rs` | 클린룸(참조 B는 이름만 있음) | 약 1,412 | 문서의 8·11개 인수, `HSTACK`/`VSTACK` 다중 집계 함수 벡터(최대 64개·사용자 제목 쌍), 이타 축약 람다(`Closure.name`, 정의된 이름·`LET` 우선), 함수별 `wants_total`, 한쪽 축 생략(`PIVOTBY`) 및 양쪽 생략 `#VALUE!` 거부, `[MS-XLSX]` `_xleta.` 왕복. 합계·소계 글과 머리글 이름은 우리 선택. 훑는 양 800만, 칸 수는 배열 예산. |
+| 조회·참조 | `GETPIVOTDATA` | `functions_pivot_data.rs` | 클린룸 | 257 | 피벗 정의를 `set_pivot_tables`로 등록해야 한다(앱은 평가 요청과 세션의 `pivots`로 등록, PD-292). 원본 행을 한 번 읽어 피벗 엔진 규칙으로 계산한다. |
+| 웹 | `FILTERXML` | `functions_filterxml.rs`, `functions_filterxml_core.rs`, `xpath_arena.rs`, `xpath_ast.rs` | 클린룸(W3C XPath 1.0 + XML 트리 파서 크레이트) | 약 2,500 | `XmlSanitizer`로 DTD·ENTITY를 막은 뒤 XML 깊이(128)·노드(16,384)·XPath 크기(4 KiB/64단계/깊이 32/256노드)·실행 연산(200,000 op) 상한 안에서 12개 축과 핵심 함수 27종을 평가하고 세로 동적 배열이나 단일 스칼라로 돌려준다(PD-320). |
+| 웹·조회·정보 | `WEBSERVICE`, `RTD`, `IMAGE`, `CALL`, `REGISTER.ID`, `STOCKHISTORY` | `functions_unavailable.rs` | 클린룸 | 약 50 | 이름만 알고 문서의 오류 값(`#VALUE!`, `#N/A`, `#BLOCKED!`, `#BLOCKED!`, `#BLOCKED!`, `#CONNECT!`)을 돌려준다(PD-271, PD-318). 없는 쪽으로 센다. |
 
-옮긴 줄은 참조 B에서 원본 약 260줄이고 나머지는 직접 썼다. 직접 쓴 줄은 소스 약 1,350줄과 시험 약 900줄이다.
+### `FORECAST.ETS` 계열 4개 (PD-273 · PD-407)
 
-### `FORECAST.ETS` 계열 4개 (PD-273)
-
-참조 A의 `statistical/forecast.rs`는 네 함수를 `#N/IMPL!`를 돌려주는 빈 함수로 두었고 참조 B의 `forecast-ets*`도 빈 클래스다(앞의 비교표가 참조 A에 O를 준 것은 이름이 있다는 뜻이다). 기존 MPL-2.0 이식본(PD-272)을 삭제하고 공개 명세와 통계 교과서·논문만으로 작성한 Apache-2.0 클린룸 상태 공간 지수 평활(`functions_forecast_ets_cr.rs`, `functions_forecast_ets_opt.rs`, `functions_forecast_ets_args.rs`, 명세 `docs/forecast-ets-cleanroom.md`)로 교체했다. 상자 제약 Nelder-Mead 심플렉스 탐색만 BSD-3-Clause 과학 계산 라이브러리의 구조를 따랐다(`THIRD_PARTY_NOTICES.md`).
+참조 A의 `statistical/forecast.rs`는 네 함수를 `#N/IMPL!`를 돌려주는 빈 함수로 두었고 참조 B의 `forecast-ets*`도 빈 클래스다(앞의 비교표가 참조 A에 O를 준 것은 이름이 있다는 뜻이다). 공개 명세와 통계 교과서·논문만으로 작성한 클린룸 상태 공간 지수 평활(`functions_forecast_ets_cr.rs`, `functions_forecast_ets_opt.rs`, `functions_forecast_ets_args.rs`, 명세 `docs/forecast-ets-cleanroom.md`)을 쓰며, 상자 제약 Nelder-Mead 심플렉스 탐색(Lagarias·Reeds·Wright·Wright 1998)과 기수-2 FFT(Cooley·Tukey 1965)도 `PD-407`에서 전면 클린룸으로 교체했다.
 
 | 인수·오류 | 이 엔진(함수 문서·클린룸) |
 |---|---|

@@ -7,7 +7,7 @@
 ## 핵심 특징
 
 - **macOS·Windows·Linux 단일 코드베이스**: Rust 엔진(`crates/`), WebUI(`crates/easyoffice-app/ui/`), Tauri v2 데스크톱 셸(`crates/easyoffice-desktop`, macOS는 WKWebView·Windows는 WebView2·Linux는 WebKitGTK). 문서마다 개별 창으로 열리고 시작 창에서 새 문서·최근 문서·열기를 고릅니다. 단일 인스턴스, 외부 변경 감지가 있는 제자리 원자적 저장, 파일 연결은 Rust가 처리하며 WebView는 파일 경로를 받지 않습니다.
-- **한글(HWP/HWPX) 편집기**: rhwp 엔진(MIT, 고정된 upstream 서브모듈)을 불투명 출처 샌드박스 iframe(`allow-scripts allow-modals`, `allow-same-origin` 없음) 편집기로 띄워 HWP/HWPX 열기, 저장 전 검증, 수정 상태, IndexedDB 자동 저장을 지원하고, 셸이 파일 메뉴·테마·상태 표시줄을 맡습니다.
+- **한글(HWP/HWPX) 편집기**: rhwp 엔진(`0.9.1`, MIT, 고정된 upstream 서브모듈, `PD-403`)을 불투명 출처 샌드박스 iframe(`allow-scripts allow-modals`, `allow-same-origin` 없음) 편집기로 띄워 HWP/HWPX 열기, 저장 전 검증, 수정 상태, IndexedDB 자동 저장, 쪽 번호 매기기·구역 나누기·미리 보기를 지원하고, 셸이 파일 메뉴·macOS 네이티브 메뉴·테마·상태 표시줄을 맡습니다(`PD-396`, `PD-403`).
 - **읽기·쓰기 20종 + Pages(읽기·실험적 쓰기)**:
   - ZIP 컨테이너(`ZipArchiveCodec`, `ZipSecurityGuard`): `OoxmlCodec`(`.docx`, `.xlsx`, `.pptx`, `.ppsx`), `OdfCodec`(`.odt`, `.ods`, `.odp`), `HwpxCodec`(`.hwpx`, `.hwtx`).
   - OLE2 복합 파일(`Ole2ContainerCodec`, `Ole2SecurityGuard`): `Hwp5Codec`(`.hwp`, `.hwt`), 실제 MS-DOC·MS-PPT 구조와 BIFF8 `.xls`를 쓰는 `LegacyOle2Codec`.
@@ -33,8 +33,8 @@
 | **Document** | `DOCX`, `DOC`, `ODT`, `RTF`, `MD`, `TXT` | ECMA-376 WordprocessingML (ZIP+XML), OLE2 Word, ISO/IEC 26300 ODF Text, RTF 1.9, CommonMark, UTF-8 | `OOXMLContainerCodec`, `ODFContainerCodec`, `OLE2ContainerCodec`, `RTFCodec`, `CommonMarkCodec`, 다단/구역 조판, 표 계산식, 변경 내용 추적, 메일 머지 |
 | **HWP (한글)** | `HWP`, `HWPX`, `HWT`, `HWTX` | HWP 5.0 Binary (OLE2 CFBF `FileHeader`/`DocInfo`/`BodyText`), KS X 6101 OWPML (ZIP+XML) | `HWP5BinaryCodec`, `HWP5RecordHeader`, `HWPXContainerCodec`, 공문서 두문/결재란 표 양식, 머리말/꼬리말, 각주, 서식 템플릿, HWP ↔ HWPX/DOCX/PDF 변환 |
 | **Pages (읽기·실험적 쓰기)** | `PAGES` | iWork IWA (ZIP + `Index/*.iwa`: Snappy 변형 청크 + protobuf 레코드). 구형 `index.xml`·암호화 문서는 명확한 안내와 함께 거부 | `pages_iwa`, `pages_proto`, `rich_read_pages`, `pages_write` (`PD-087`, `PD-162`, `PD-246`, `PD-355`): 본문, 제목 1~6, 목록, 하이퍼링크, 그림, 머리글/바닥글, 여백, 표 열 너비·셀 채우기·RLE 테두리 읽기/쓰기 및 `eoDocFlavor="pages"` 창 맥락 지원(원본 제자리 덮어쓰기는 차단) |
-| **Sheet** | `XLSX`, `XLS`, `ODS`, `CSV`, `TSV` | ECMA-376 SpreadsheetML, OLE2 BIFF8, ISO/IEC 26300 ODF Spreadsheet, RFC 4180 CSV/TSV | `PackedCellCoordinate`, 314종 내장 수식 함수, `PivotTableEngine`, `SheetChartBuilder`, `CSVStateMachineCodec`, 다중 정렬, 비연속 다중 범위(`sheet-multi-range.js`), 텍스트 나누기·중복 제거·텍스트 방향(`-90°..90°`), 조건부 서식·유효성 검사 |
-| **Slide** | `PPTX`, `PPT`, `PPSX`, `ODP` | ECMA-376 PresentationML, OLE2 Presentation, ISO/IEC 26300 ODF Presentation | `PresentationDeckModel`, 16:9·4:3·A4 캔버스, `SnapGuideCalculator` 스마트 정렬 가이드, 개체 클립보드(`slide-clipboard.js`), 캔버스 우클릭(`slide-context-menu.js`), 레이어/맞춤/균등 배치, 전환 효과, `PresenterSession` 발표자 뷰 |
+| **Sheet** | `XLSX`, `XLS`, `ODS`, `CSV`, `TSV` | ECMA-376 SpreadsheetML, OLE2 BIFF8, ISO/IEC 26300 ODF Spreadsheet, RFC 4180 CSV/TSV | `PackedCellCoordinate`, 314종 내장 수식 함수(`PD-412`·`PD-413` 클린룸), `PivotTableEngine`, 10종 차트(`PD-402`), 스파크라인(`PD-406`), 이름 있는 셀 스타일(`PD-404`), 데이터 통합·목표값 찾기·고급 필터, `CSVStateMachineCodec`, 다중 정렬, 비연속 다중 범위(`sheet-multi-range.js`), 텍스트 나누기·중복 제거·텍스트 방향(`-90°..90°`), 조건부 서식·유효성 검사 |
+| **Slide** | `PPTX`, `PPT`, `PPSX`, `ODP` | ECMA-376 PresentationML, OLE2 Presentation, ISO/IEC 26300 ODF Presentation | `PresentationDeckModel`, 16:9·4:3·A4·사용자 지정 크기(`PD-402`), `SnapGuideCalculator` 스마트 가이드·안내선, 그룹·회전·대칭·서식·배경·바닥글·숨기기(`PD-394`), 개체 클립보드(`slide-clipboard.js`), 캔버스 우클릭(`slide-context-menu.js`), 표 병합·그림 자르기·10종 차트·오디오/비디오(`PD-404`)·워드아트·수식·이동 경로/트리거·개요 보기·예행 연습·유인물/메모 인쇄(`PD-408`), 전환 9종·색 구성표(`PD-398`), `PresenterSession` 발표자 뷰 |
 | **PDF Studio** | `PDF` | ISO 32000-1 / 32000-2 (`%PDF-1.x` / `%PDF-2.0`) | `PDFBinarySerializer`, `PDFStudioDocumentModel`, 동적 `/AcroForm` 양식 추출, 인쇄·미리보기, 단일 원본 증분 저장(`/StructTreeRoot`·`/FT /Sig` 보전, `PD-349`), 5종 주석·서명, 북마크 트리, 페이지 병합/분할/재배치/회전, 오피스 ↔ PDF 양방향 변환 |
 | **BASE** | `EOBASE` | ZIP 패키지(`mimetype`·`manifest.json`·`model.json`), `application/vnd.easyoffice.base+zip` | `native_package.rs`, 9종 필드, 수식, 데이터시트·보드·일정 보기, `CSV·TSV·XLSX` 표 가져오기(`base-import.js`), `XLSX·CSV·TSV` 내보내기 |
 | **BOARD** | `EOBOARD` | ZIP 패키지(위와 같음, `media/`에 PNG·JPEG), `application/vnd.easyoffice.board+zip` | `native_package.rs`, 도형·글·그림·차트·연결선, 선택 요소 서식 막대(`board-style-bar.js`), 다중 요소 클립보드, PDF 내보내기 |
@@ -46,11 +46,11 @@
 ```text
 EasyOffice/
 ├── Cargo.toml                        # Rust 워크스페이스 매니페스트, [patch.crates-io] 세 곳
-├── crates/easyoffice-formats/        # 포맷 레지스트리, 코덱, 보안 가드, BASE·BOARD 패키지 (외부 의존 0)
-├── crates/easyoffice-sheet/          # 수식 엔진(314종 내장 함수), 피벗, DAG 재계산 (외부 의존 있음)
-├── crates/easyoffice-layout/         # 쪽·슬라이드 조판 모델 (외부 의존 0)
-├── crates/easyoffice-app/            # IPC 라우터, 코파일럿 엔진, `--serve`, `--self-test`, `ui/` 모듈화 WebUI(1,000줄 미만 경계: `doc-table-runs.js`·`sheet-shortcuts.js`·`sheet-multi-range.js`·`sheet-context-menu.js`·`sheet-size-dialogs.js`·`sheet-text-columns.js`·`slide-clipboard.js`·`slide-context-menu.js`·`module-search.js`·`base-import.js`·`board-style-bar.js`·`export-dialog.js` 등, 외부 의존 0)
-├── crates/easyoffice-desktop/        # Tauri v2 셸: 창, 저장, PDF 내보내기·편집 워커, 코파일럿 전송 (외부 의존 있음)
+├── crates/easyoffice-formats/        # 포맷 레지스트리, 코덱, 보안 가드, BASE·BOARD 패키지 (`PD-269` 허용 의존 사용, `PD-411`·`PD-414`·`PD-415` 클린룸)
+├── crates/easyoffice-sheet/          # 수식 엔진(314종 내장 함수), 피벗, 증분 재계산 DAG (`PD-409`·`PD-412`·`PD-413` 클린룸)
+├── crates/easyoffice-layout/         # 쪽·슬라이드 조판 모델 (직접 외부 의존 0)
+├── crates/easyoffice-app/            # IPC 라우터, 코파일럿 엔진, `--serve`, `--self-test`, `ui/` 모듈화 WebUI(1,000줄 미만 경계, `PD-375` 디자인 가드)
+├── crates/easyoffice-desktop/        # Tauri v2 셸: 창, 저장, PDF 내보내기·편집 워커, 코파일럿 전송, macOS 네이티브 메뉴 (`native_menu/`)
 ├── apps/hwp-studio/                  # 고정된 rhwp 위의 한글 편집기 오버레이
 ├── apps/quicklook/                   # macOS 빠른 보기 확장(별도 워크스페이스)
 ├── vendor/                           # 패치한 사본(각 폴더의 PATCHES.md 또는 RHWP_PATCHES.md), rhwp WASM
@@ -64,7 +64,7 @@ EasyOffice/
 ## 빠른 시작 (Quick Start)
 
 ### 시스템 요구 사항
-- macOS 11.0 (Big Sur) 이상 (Apple Silicon `arm64` 및 Intel `x86_64` 유니버설 `.dmg`; 데스크톱 셸 빌드에는 Rust 1.93+, Node.js, Xcode 명령줄 도구 필요)
+- macOS 11.0 (Big Sur) 이상 (아키텍처별 Apple Silicon `arm64` / Intel `x86_64` `.dmg`, `PD-297`; 데스크톱 셸 빌드에는 Rust 1.93+, Node.js, Xcode 명령줄 도구 필요)
 - Windows 설치형 데스크톱 앱: Windows 10/11 x64 및 WebView2 런타임 (데스크톱 셸 빌드는 MSVC 툴체인의 Rust 1.93+ 필요)
 - Linux x64(AppImage·deb·rpm) 또는 arm64(deb): WebKitGTK 4.1과 glibc 2.35 이상, 예를 들어 Ubuntu 22.04, Debian 12, Fedora (데스크톱 셸 빌드에는 Rust 1.93+와 WebKitGTK 4.1 개발 패키지 필요)
 - 크로스플랫폼 엔진 크레이트와 개발 전용 로컬 WebUI 서버 빌드는 Rust 1.88+(워크스페이스 MSRV, PD-269). 데스크톱 셸 크레이트는 1.93이 필요하고 CI는 1.93.1로 고정합니다(`.github/rust-toolchain-version`)
@@ -106,6 +106,7 @@ cargo test -p easyoffice-desktop
 - **`.github/workflows/release.yml`**: `prepare` 이후 모든 빌드·발행 잡이 `assert-sha`로 트리거 커밋 SHA를 검증하며 `prepare-desktop-build`가 플랫폼별 Rust·npm 캐시를 복원해 빌드합니다. 발행 뒤에는 `scripts/post-release-check.mjs`가 업로드된 18개 파일, 프리릴리스 여부, `latest.json` 서명·URL·`SHA256SUMS.txt` 일치, 정식 릴리스의 `/releases/latest` 포인터를 검증하고 끝에서 `scripts/release-timing-report.mjs`가 직전 실제 빌드 릴리스 대비 단계·잡 소요 시간 회귀를 요약합니다.
 - **`.github/workflows/latest-guard.yml`**: `release` 발행·편집 시점과 매일 정기 실행으로 `/releases/latest`가 가장 높은 안정 태그(`vMAJOR.MINOR.PATCH`)를 가리키는지와 자산·매니페스트·체크섬이 온전한지 읽기 전용으로 점검합니다(`scripts/latest-guard.mjs`).
 - **`.github/workflows/dependency-audit.yml`**: 잠금 파일(`package-lock.json`·`Cargo.lock`) 변경 PR·푸시와 매주 정기 실행으로 `apps/hwp-studio`·`scripts/tauri-cli`의 `npm audit --audit-level=high` 게이트와 `Cargo.lock`·`apps/quicklook/rust/Cargo.lock`의 `cargo audit --json` 요약을 실행합니다(`scripts/cargo-audit-report.mjs`, 수동 `strict_cargo` 입력 시 취약점 발견 즉시 실패).
+- **`.github/workflows/size-probe.yml`**: 수동 실행(`workflow_dispatch`) 전용으로 Linux x64·Windows x64 데스크톱 실행 파일의 `strip = "symbols"` 대 `strip = "none"` 크기 차이를 측정해 잡 요약에 기록합니다(`PD-397`).
 - **워크플로 계약 테스트**: `scripts/test-workflow-refs.mjs`와 `scripts/test-rust-toolchain-pin.mjs`가 모든 워크플로·액션의 외부 액션 40자 SHA 고정, `persist-credentials: false`, `permissions`, `timeout-minutes`, PR 읽기 전용 캐시, 스크립트·잠금 파일 경로 존재, 고정 Rust 버전을 검증합니다(`PD-359`).
 
 ### 한글 편집기 번들 준비
