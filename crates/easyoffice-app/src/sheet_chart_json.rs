@@ -193,7 +193,8 @@ fn parse_format_options(
     let y_min = opt_axis_bound(obj, "yMin")?;
     let y_max = opt_axis_bound(obj, "yMax")?;
     if let (Some(lo), Some(hi)) = (y_min, y_max) {
-        if lo.get() >= hi.get() {
+        let span = hi.get() - lo.get();
+        if lo.get() >= hi.get() || !span.is_finite() || span <= 0.0 {
             return Err(bad("yMin/yMax"));
         }
     }

@@ -71,10 +71,11 @@
     const ySpan = yScale.max - yScale.min || 1;
     const xOf = (v) => box.left + ((v - xScale.min) / xSpan) * box.width;
     const yOf = (v) => box.top + box.height - ((v - yScale.min) / ySpan) * box.height;
+    const clampX = (x) => Math.max(box.left, Math.min(box.left + box.width, x));
     const clampY = (y) => Math.max(box.top, Math.min(box.top + box.height, y));
 
     for (let i = 0; i < xScale.ticks.length; i += 1) {
-      const tx = round2(xOf(xScale.ticks[i]));
+      const tx = round2(clampX(xOf(xScale.ticks[i])));
       if (showGrid) {
         svg.appendChild(makeSvgEl(document, "line", {
           class: "eo-chart-gridline",
@@ -148,7 +149,7 @@
       const sorted = bubbles[g].slice().sort((a, b) => b.size - a.size);
       for (let i = 0; i < sorted.length; i += 1) {
         const b = sorted[i];
-        const bx = round2(xOf(b.x));
+        const bx = round2(clampX(xOf(b.x)));
         const by = round2(clampY(yOf(b.y)));
         const br = round2(radiusOf(b.size, maxSize, maxRadius));
         svg.appendChild(makeSvgEl(document, "circle", {

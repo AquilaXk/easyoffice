@@ -6,7 +6,9 @@
 
 use std::fmt::Write;
 
-use crate::chart_kinds::ChartFormatOptions;
+use crate::chart_kinds::{
+    build_nice_scale, format_tick, norm_ratio, scale_with_format, ChartFormatOptions, NiceScale,
+};
 use crate::pdf_laid::{fit_text, rgb_ops, width_pt, Canvas};
 use crate::pdf_sheet_media::resolve_overlay_rect;
 use crate::sheet_styling::sheet_chart::{
@@ -321,91 +323,6 @@ fn draw_vertical_legend(
     }
 }
 
-struct NiceScale {
-    min: f64,
-    max: f64,
-    ticks: Vec<f64>,
-}
-
-fn nice_num(range: f64, round: bool) -> f64 {
-    if !range.is_finite() || range <= 0.0 {
-        return 1.0;
-    }
-    let exp = range.log10().floor();
-    let pow10 = 10.0_f64.powf(exp);
-    let frac = range / pow10;
-    let nice = if round {
-        if frac < 1.5 {
-            1.0
-        } else if frac < 3.0 {
-            2.0
-        } else if frac < 7.0 {
-            5.0
-        } else {
-            10.0
-        }
-    } else if frac <= 1.0 {
-        1.0
-    } else if frac <= 2.0 {
-        2.0
-    } else if frac <= 5.0 {
-        5.0
-    } else {
-        10.0
-    };
-    nice * pow10
-}
-
-fn build_nice_scale(raw_min: f64, raw_max: f64, max_ticks: usize) -> NiceScale {
-    let (mut lo, mut hi) = if raw_min <= raw_max {
-        (raw_min, raw_max)
-    } else {
-        (raw_max, raw_min)
-    };
-    if (hi - lo).abs() < 1e-12 {
-        if lo.abs() < 1e-12 {
-            lo = 0.0;
-            hi = 1.0;
-        } else if lo > 0.0 {
-            lo = 0.0;
-        } else {
-            hi = 0.0;
-        }
-    }
-    let range = nice_num(hi - lo, false);
-    let step = nice_num(range / (max_ticks.saturating_sub(1).max(1) as f64), true);
-    let nice_min = (lo / step).floor() * step;
-    let nice_max = (hi / step).ceil() * step;
-    let mut ticks = Vec::with_capacity(max_ticks + 2);
-    let mut cur = nice_min;
-    let limit = nice_max + step * 0.25;
-    while cur <= limit && ticks.len() < 12 {
-        let cleaned = if cur.abs() < step * 1e-9 { 0.0 } else { cur };
-        ticks.push(cleaned);
-        cur += step;
-    }
-    NiceScale {
-        min: nice_min,
-        max: if (nice_max - nice_min).abs() < 1e-12 {
-            nice_min + 1.0
-        } else {
-            nice_max
-        },
-        ticks,
-    }
-}
-
-fn format_tick(v: f64) -> String {
-    if v.abs() < 1e-9 {
-        return "0".to_string();
-    }
-    if (v - v.round()).abs() < 1e-6 && v.abs() < 1e12 {
-        return format!("{}", v.round() as i64);
-    }
-    let s = format!("{v:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
-}
-
 fn series_bounds(series: &[ResolvedSeriesData], include_zero: bool) -> (f64, f64, usize) {
     let mut lo = if include_zero { 0.0 } else { f64::INFINITY };
     let mut hi = if include_zero { 0.0 } else { f64::NEG_INFINITY };
@@ -434,40 +351,6 @@ fn category_label(series: &[ResolvedSeriesData], idx: usize) -> String {
         .unwrap_or_else(|| format!("{}", idx + 1))
 }
 
-fn scale_with_format(
-    raw_min: f64,
-    raw_max: f64,
-    max_ticks: usize,
-    fmt: &ChartFormatOptions,
-) -> NiceScale {
-    let base = build_nice_scale(raw_min, raw_max, max_ticks);
-    let (lo_opt, hi_opt) = (fmt.y_min.map(|b| b.get()), fmt.y_max.map(|b| b.get()));
-    if lo_opt.is_none() && hi_opt.is_none() {
-        return base;
-    }
-    let lo = lo_opt.unwrap_or_else(|| base.min.min(hi_opt.map_or(base.min, |h| h - 1.0)));
-    let hi = hi_opt.unwrap_or_else(|| base.max.max(lo + 1.0));
-    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
-        return base;
-    }
-    let denom = max_ticks.saturating_sub(1).max(1) as f64;
-    let step = (hi - lo) / denom;
-    let ticks = (0..max_ticks)
-        .map(|i| {
-            if i + 1 == max_ticks {
-                hi
-            } else {
-                lo + step * i as f64
-            }
-        })
-        .collect();
-    NiceScale {
-        min: lo,
-        max: hi,
-        ticks,
-    }
-}
-
 /// Draws Y-axis nice gridlines and tick labels, returning `(px, py, pw, ph, y_span)`.
 fn draw_y_grid_and_labels(
     canvas: &mut Canvas,
@@ -489,10 +372,13 @@ fn draw_y_grid_and_labels(
     let py = y + x_axis_h;
     let pw = (w - y_axis_w).max(10.0);
     let ph = (h - x_axis_h).max(10.0);
-    let span = y_scale.max - y_scale.min;
+    let raw_span = y_scale.max - y_scale.min;
+    if !raw_span.is_finite() || raw_span <= 0.0 {
+        return (px, py, pw, ph, 1.0);
+    }
 
     for &tick in &y_scale.ticks {
-        let ty = py + ((tick - y_scale.min) / span) * ph;
+        let ty = py + norm_ratio(tick, y_scale.min, raw_span) * ph;
         if show_gridlines {
             canvas.stroke_line(px, ty, px + pw, ty, GRID_RGB, 0.45 * scale);
         }
@@ -506,7 +392,7 @@ fn draw_y_grid_and_labels(
             LABEL_RGB,
         );
     }
-    (px, py, pw, ph, span)
+    (px, py, pw, ph, raw_span)
 }
 
 /// Draws evenly spaced X-axis category labels below a plot box.
@@ -551,7 +437,7 @@ fn draw_column_chart(
         scale,
     );
 
-    let zero_y = py + ((0.0 - y_scale.min) / span).clamp(0.0, 1.0) * ph;
+    let zero_y = py + norm_ratio(0.0, y_scale.min, span) * ph;
     canvas.stroke_line(px, py, px, py + ph, AXIS_RGB, 0.7 * scale);
     canvas.stroke_line(px, zero_y, px + pw, zero_y, AXIS_RGB, 0.7 * scale);
 
@@ -567,7 +453,7 @@ fn draw_column_chart(
         for (si, ser) in series.iter().enumerate() {
             if let Some(Some(val)) = ser.values.get(cat) {
                 if val.is_finite() {
-                    let vy = py + ((*val - y_scale.min) / span).clamp(0.0, 1.0) * ph;
+                    let vy = py + norm_ratio(*val, y_scale.min, span) * ph;
                     let (by, bh) = if vy >= zero_y {
                         (zero_y, (vy - zero_y).max(0.8))
                     } else {
@@ -615,9 +501,12 @@ fn draw_bar_chart(
     let pw = (w - cat_w).max(10.0);
     let ph = (h - x_axis_h).max(10.0);
     let span = x_scale.max - x_scale.min;
+    if !span.is_finite() || span <= 0.0 {
+        return;
+    }
 
     for &tick in &x_scale.ticks {
-        let tx = px + ((tick - x_scale.min) / span) * pw;
+        let tx = px + norm_ratio(tick, x_scale.min, span) * pw;
         if fmt.show_gridlines {
             canvas.stroke_line(tx, py, tx, py + ph, GRID_RGB, 0.45 * scale);
         }
@@ -626,7 +515,7 @@ fn draw_bar_chart(
         canvas.colored_text(tx - lw / 2.0, y + 1.0, label_pt, &lbl, LABEL_RGB);
     }
 
-    let zero_x = px + ((0.0 - x_scale.min) / span).clamp(0.0, 1.0) * pw;
+    let zero_x = px + norm_ratio(0.0, x_scale.min, span) * pw;
     canvas.stroke_line(zero_x, py, zero_x, py + ph, AXIS_RGB, 0.7 * scale);
     canvas.stroke_line(px, py, px + pw, py, AXIS_RGB, 0.7 * scale);
 
@@ -643,7 +532,7 @@ fn draw_bar_chart(
         for (si, ser) in series.iter().enumerate() {
             if let Some(Some(val)) = ser.values.get(cat) {
                 if val.is_finite() {
-                    let vx = px + ((*val - x_scale.min) / span).clamp(0.0, 1.0) * pw;
+                    let vx = px + norm_ratio(*val, x_scale.min, span) * pw;
                     let (bx, bw) = if vx >= zero_x {
                         (zero_x, (vx - zero_x).max(0.8))
                     } else {
@@ -713,7 +602,7 @@ fn draw_line_chart(
         for (cat, opt) in ser.values.iter().enumerate() {
             if let Some(val) = opt.filter(|v| v.is_finite()) {
                 let pt_x = px + (cat as f64 + 0.5) * slot_w;
-                let pt_y = py + ((val - y_scale.min) / span).clamp(0.0, 1.0) * ph;
+                let pt_y = py + norm_ratio(val, y_scale.min, span) * ph;
                 segment.push((pt_x, pt_y));
                 let cat_lbl = category_label(series, cat);
                 if let Some(lbl) = fmt.format_label(val, Some(&cat_lbl), None, format_tick) {
@@ -764,7 +653,7 @@ fn draw_pie_chart(
         .filter_map(|(i, v)| v.filter(|x| x.is_finite() && *x > 0.0).map(|x| (i, x)))
         .collect();
     let total: f64 = positive.iter().map(|(_, v)| *v).sum();
-    if total <= 0.0 {
+    if !total.is_finite() || total <= 0.0 {
         let _ = scale;
         fill_circle(canvas, cx, cy, r, GRID_RGB);
         return;
@@ -849,8 +738,11 @@ fn draw_scatter_chart(
         label_pt,
         scale,
     );
+    if !x_span.is_finite() || x_span <= 0.0 {
+        return;
+    }
     for &tick in &x_scale.ticks {
-        let tx = px + ((tick - x_scale.min) / x_span) * pw;
+        let tx = px + norm_ratio(tick, x_scale.min, x_span) * pw;
         if fmt.show_gridlines {
             canvas.stroke_line(tx, py, tx, py + ph, GRID_RGB, 0.45 * scale);
         }
@@ -872,8 +764,8 @@ fn draw_scatter_chart(
             .iter()
             .map(|&(xv, yv)| {
                 (
-                    px + ((xv - x_scale.min) / x_span).clamp(0.0, 1.0) * pw,
-                    py + ((yv - y_scale.min) / y_span).clamp(0.0, 1.0) * ph,
+                    px + norm_ratio(xv, x_scale.min, x_span) * pw,
+                    py + norm_ratio(yv, y_scale.min, y_span) * ph,
                 )
             })
             .collect();

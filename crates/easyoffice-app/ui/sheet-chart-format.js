@@ -23,6 +23,13 @@
     return { ok: true, value: Object.is(n, -0) ? 0 : n };
   }
 
+  function validateBoundPair(loVal, hiVal) {
+    if (loVal === undefined || hiVal === undefined) return null;
+    if (loVal >= hiVal) return "축 최솟값은 최댓값보다 작아야 합니다.";
+    if (!Number.isFinite(hiVal - loVal)) return "축 최솟값과 최댓값의 범위가 너무 큽니다.";
+    return null;
+  }
+
   function copyFormat(src, dst, opts) {
     if (!src || typeof src !== "object" || !dst) return dst;
     const strict = opts?.strict !== false;
@@ -32,10 +39,11 @@
     if (yTitle) dst.yAxisTitle = yTitle;
     const lo = parseOptionalBound(src.yMin);
     const hi = parseOptionalBound(src.yMax);
+    const pairErr = lo.ok && hi.ok ? validateBoundPair(lo.value, hi.value) : null;
     if (!lo.ok || !hi.ok) {
       if (strict) throw new Error(lo.error || hi.error);
-    } else if (lo.value !== undefined && hi.value !== undefined && lo.value >= hi.value) {
-      if (strict) throw new Error("축 최솟값은 최댓값보다 작아야 합니다.");
+    } else if (pairErr) {
+      if (strict) throw new Error(pairErr);
     } else {
       if (lo.value !== undefined) dst.yMin = lo.value;
       if (hi.value !== undefined) dst.yMax = hi.value;
@@ -63,9 +71,8 @@
     if (!lo.ok) return { error: lo.error };
     const hi = parseOptionalBound(kit.val("sheet-chart-y-max"));
     if (!hi.ok) return { error: hi.error };
-    if (lo.value !== undefined && hi.value !== undefined && lo.value >= hi.value) {
-      return { error: "축 최솟값은 최댓값보다 작아야 합니다." };
-    }
+    const pairErr = validateBoundPair(lo.value, hi.value);
+    if (pairErr) return { error: pairErr };
     return {
       format: {
         xAxisTitle: trimText(kit.val("sheet-chart-x-title")),
@@ -111,12 +118,17 @@
     const base = buildNiceScale(rawMin, rawMax, includeZero && !hasMin, maxTicks);
     const lo = hasMin ? chart.yMin : Math.min(base.min, hasMax ? chart.yMax - 1 : base.min);
     const hi = hasMax ? chart.yMax : Math.max(base.max, lo + 1);
-    if (!(hi > lo)) return base;
-    const step = (hi - lo) / Math.max(1, maxTicks - 1);
+    const span = hi - lo;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(span) || !(span > 0)) {
+      return base;
+    }
+    const count = Math.max(2, maxTicks);
+    const step = span / (count - 1);
+    if (!Number.isFinite(step) || !(step > 0)) return base;
     const ticks = [];
-    for (let i = 0; i < maxTicks; i += 1) {
-      const t = i === maxTicks - 1 ? hi : lo + step * i;
-      ticks.push(Math.abs(t) < 1e-12 ? 0 : t);
+    for (let i = 0; i < count; i += 1) {
+      const raw = i === 0 ? lo : i === count - 1 ? hi : Math.max(lo, Math.min(hi, lo + step * i));
+      ticks.push(Math.abs(raw) < 1e-12 ? 0 : raw);
     }
     return { min: lo, max: hi, step, ticks };
   }
@@ -128,7 +140,8 @@
       parts.push(formatTickValue(val, allPercent));
     }
     if (chart?.showDataLabelPct && typeof pct === "number" && Number.isFinite(pct)) {
-      parts.push(Math.round(pct * 1000) / 10 + "%");
+      const pct10 = Math.round(pct * 1000) / 10;
+      if (Number.isFinite(pct10)) parts.push(pct10 + "%");
     }
     return parts.join(" ");
   }

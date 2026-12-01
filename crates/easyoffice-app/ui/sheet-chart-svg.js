@@ -34,7 +34,12 @@
   const CURRENCY_NUM_RE = /^([+-]?)\s*(?:NT\$|HK\$|R\$|[₩$€£¥₽₫])\s*([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)$/;
   const PAREN_NEG_RE = /^\(\s*(?:NT\$|HK\$|R\$|[₩$€£¥₽₫])?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*\)$/;
 
-  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const round2 = (n) => {
+    const num = Number(n);
+    if (!Number.isFinite(num)) return 0;
+    const scaled = Math.round(num * 100) / 100;
+    return Number.isFinite(scaled) ? scaled : 0;
+  };
 
   function parseCellNumber(entry) {
     if (!entry || entry.t === "s" || entry.style?.numFmt === "@") return null;
@@ -357,7 +362,9 @@
   function niceNum(range, round) {
     if (!(range > 0) || !Number.isFinite(range)) return 1;
     const exp = Math.floor(Math.log10(range));
-    const f = range / 10 ** exp;
+    const pow10 = 10 ** exp;
+    if (!(pow10 > 0) || !Number.isFinite(pow10)) return range;
+    const f = range / pow10;
     let nf;
     if (round) {
       if (f < 1.5) nf = 1;
@@ -368,12 +375,32 @@
     else if (f <= 2) nf = 2;
     else if (f <= 5) nf = 5;
     else nf = 10;
-    return nf * 10 ** exp;
+    const out = nf * pow10;
+    return Number.isFinite(out) && out > 0 ? out : range;
+  }
+
+  function defaultScale() {
+    return { min: 0, max: 1, step: 0.25, ticks: [0, 0.25, 0.5, 0.75, 1] };
+  }
+
+  function linearScale(lo, hi, targetTicks) {
+    const span = hi - lo;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(span) || !(span > 0)) return null;
+    const n = Math.max(2, targetTicks);
+    const step = span / (n - 1);
+    if (!Number.isFinite(step) || !(step > 0)) return null;
+    const ticks = [];
+    for (let i = 0; i < n; i += 1) {
+      const t = i === 0 ? lo : i === n - 1 ? hi : Math.max(lo, Math.min(hi, lo + step * i));
+      ticks.push(Math.abs(t) < 1e-12 ? 0 : t);
+    }
+    return { min: lo, max: hi, step, ticks };
   }
 
   function buildNiceScale(rawMin, rawMax, includeZero, targetTicks = 5) {
     let lo = Number.isFinite(rawMin) ? rawMin : 0;
     let hi = Number.isFinite(rawMax) ? rawMax : 1;
+    if (lo > hi) [lo, hi] = [hi, lo];
     if (includeZero) {
       if (lo > 0) lo = 0;
       if (hi < 0) hi = 0;
@@ -382,29 +409,57 @@
       if (lo === 0) hi = 1;
       else {
         const pad = Math.abs(lo) * 0.2 || 1;
-        lo = includeZero && lo > 0 ? 0 : lo - pad;
-        hi = includeZero && hi < 0 ? 0 : hi + pad;
+        const nextLo = includeZero && lo > 0 ? 0 : lo - pad;
+        const nextHi = includeZero && hi < 0 ? 0 : hi + pad;
+        if (Number.isFinite(nextLo) && Number.isFinite(nextHi) && Number.isFinite(nextHi - nextLo) && nextHi > nextLo) {
+          lo = nextLo;
+          hi = nextHi;
+        } else {
+          return defaultScale();
+        }
       }
     }
+    if (!Number.isFinite(hi - lo) || !(hi > lo)) return defaultScale();
     const span = niceNum(hi - lo, false);
     const step = niceNum(span / Math.max(2, targetTicks - 1), true);
     const niceMin = Math.floor(lo / step + 1e-9) * step;
     const niceMax = Math.ceil(hi / step - 1e-9) * step;
-    const count = Math.min(16, Math.max(1, Math.round((niceMax - niceMin) / step)));
+    const niceSpan = niceMax - niceMin;
+    if (
+      !Number.isFinite(step) ||
+      !(step > 0) ||
+      !Number.isFinite(niceMin) ||
+      !Number.isFinite(niceMax) ||
+      !Number.isFinite(niceSpan) ||
+      !(niceSpan > 0)
+    ) {
+      return linearScale(lo, hi, targetTicks) || defaultScale();
+    }
+    const count = Math.min(16, Math.max(1, Math.round(niceSpan / step)));
     const ticks = [];
     for (let i = 0; i <= count; i += 1) {
-      const v = niceMin + i * step;
-      ticks.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(12)));
+      const raw = niceMin + i * step;
+      const v = Math.abs(raw) < step * 1e-9 ? 0 : Number(raw.toPrecision(12));
+      if (!Number.isFinite(v)) return linearScale(lo, hi, targetTicks) || defaultScale();
+      ticks.push(v);
     }
-    return { min: ticks[0], max: ticks[ticks.length - 1], step, ticks };
+    const outMin = ticks[0];
+    const outMax = ticks[ticks.length - 1];
+    if (!Number.isFinite(outMax - outMin) || !(outMax > outMin)) {
+      return linearScale(lo, hi, targetTicks) || defaultScale();
+    }
+    return { min: outMin, max: outMax, step, ticks };
   }
 
   function formatTickValue(val, asPercent) {
+    if (!Number.isFinite(val)) return "0";
     if (asPercent) {
-      const p = Number((val * 100).toPrecision(10));
+      const scaled = val * 100;
+      if (!Number.isFinite(scaled)) return String(Number(val.toPrecision(6))) + "×100%";
+      const p = Number(scaled.toPrecision(10));
       return p + "%";
     }
-    if (Math.abs(val) >= 1000 && Math.abs(val - Math.round(val)) < 1e-9) {
+    if (Math.abs(val) >= 1000 && Math.abs(val) < 1e15 && Math.abs(val - Math.round(val)) < 1e-9) {
       return Math.round(val).toLocaleString("en-US");
     }
     return String(Number(val.toPrecision(10)));
@@ -663,7 +718,7 @@
         total += v;
       }
     }
-    if (slices.length === 0 || !(total > 0)) return { ok: false, legendItems: [] };
+    if (slices.length === 0 || !(total > 0) || !Number.isFinite(total)) return { ok: false, legendItems: [] };
 
     const cx = round2(box.left + box.width / 2);
     const cy = round2(box.top + box.height / 2);
@@ -727,16 +782,17 @@
     const ySpan = yScale.max - yScale.min || 1;
     const xOf = (v) => box.left + ((v - xScale.min) / xSpan) * box.width;
     const yOf = (v) => box.top + box.height - ((v - yScale.min) / ySpan) * box.height;
+    const clampX = (x) => clamp(x, box.left, box.left + box.width);
     const clampY = (y) => clamp(y, box.top, box.top + box.height);
     const labels = [];
 
     for (const txVal of xScale.ticks) {
-      const tx = round2(xOf(txVal));
+      const tx = round2(clampX(xOf(txVal)));
       if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: tx, y1: box.top, x2: tx, y2: round2(box.top + box.height), stroke: colors.grid, "stroke-width": "1" }));
       svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-tick", x: tx, y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" }, formatTickValue(txVal, false)));
     }
     for (const tyVal of yScale.ticks) {
-      const ty = round2(yOf(tyVal));
+      const ty = round2(clampY(yOf(tyVal)));
       if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: box.left, y1: ty, x2: round2(box.left + box.width), y2: ty, stroke: colors.grid, "stroke-width": "1" }));
       svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-tick", x: round2(box.left - 6), y: round2(ty + 3), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "end" }, formatTickValue(tyVal, dataset.allPercent)));
     }
@@ -748,11 +804,11 @@
       const pts = seriesPoints[s];
       if (pts.length > 1) {
         const sorted = [...pts].sort((a, b) => a.x - b.x);
-        const d = sorted.map((p, idx) => (idx === 0 ? "M " : "L ") + round2(xOf(p.x)) + " " + round2(clampY(yOf(p.y)))).join(" ");
+        const d = sorted.map((p, idx) => (idx === 0 ? "M " : "L ") + round2(clampX(xOf(p.x))) + " " + round2(clampY(yOf(p.y)))).join(" ");
         svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-scatter-line", d, fill: "none", stroke: color, "stroke-width": "1.2", "stroke-opacity": "0.55", "data-series": s }));
       }
       for (const p of pts) {
-        const px = round2(xOf(p.x));
+        const px = round2(clampX(xOf(p.x)));
         const py = round2(clampY(yOf(p.y)));
         svg.appendChild(makeSvgEl(document, "circle", { class: "eo-chart-point", cx: px, cy: py, r: "3.6", fill: color, "data-series": s, "data-index": p.index, "data-x": p.x, "data-y": p.y }));
         labels.push({ x: px, y: Math.max(box.top + 8, py - 6), val: p.y, cat: dataset.categories[p.index], allPercent: dataset.allPercent });

@@ -194,3 +194,196 @@ test("Chart SVG clamps bars/axes to plot bounds, separates left legend from Y-ax
   assert.equal(saved.yMin, undefined);
   assert.equal(saved.yMax, undefined);
 });
+
+function assertSvgHasNoNonFinite(svg, ctx) {
+  const stack = [svg];
+  let inspected = 0;
+  let attrsChecked = 0;
+  while (stack.length > 0) {
+    const node = stack.pop();
+    inspected += 1;
+    const attrs = node.attributes || node._attrs || null;
+    if (attrs) {
+      const entries = typeof attrs.entries === "function"
+        ? Array.from(attrs.entries())
+        : Array.isArray(attrs)
+          ? attrs.map((a) => [a.name, a.value])
+          : Object.entries(attrs);
+      for (const [k, v] of entries) {
+        attrsChecked += 1;
+        assert.ok(
+          !/(?:^|[^a-z])(?:nan|infinity)(?:[^a-z]|$)/i.test(String(v)),
+          `${ctx}: non-finite attribute ${k}="${v}" on <${node.tagName}>`
+        );
+      }
+    }
+    const text = String(node.textContent || "");
+    if (text && (!node.children || node.children.length === 0)) {
+      assert.ok(
+        !/(?:^|[^a-z])(?:nan|infinity)(?:[^a-z]|$)/i.test(text),
+        `${ctx}: non-finite text "${text}" on <${node.tagName}>`
+      );
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) stack.push(child);
+    }
+  }
+  assert.ok(inspected > 1, `${ctx}: expected SVG elements`);
+  assert.ok(attrsChecked > 5, `${ctx}: expected SVG attributes to be inspected`);
+}
+
+test("Chart format rejects overflowing f64 axis span fail-closed and guards SVG scale against NaN/Infinity", async () => {
+  const h = await createWorkspaceHarness({ search: "?module=SHEET&win=w-chart-overflow" });
+  await flushAsyncTurns(6);
+  const fmtApi = h.host.__EASYOFFICE_SHEET_CHART_FORMAT__;
+  const svgApi = h.host.__EASYOFFICE_SHEET_CHART_SVG__;
+  const layoutApi = h.host.__EASYOFFICE_SHEET_LAYOUT__;
+
+  // 1. copyFormat strict mode throws on overflowing yMax - yMin; forgiving mode drops both bounds.
+  assert.throws(
+    () => fmtApi.copyFormat({ yMin: -1e308, yMax: 1e308 }, {}, { strict: true }),
+    /범위|너무/
+  );
+  const forgiving = fmtApi.copyFormat({ yMin: -1e308, yMax: 1e308, xAxisTitle: "축" }, {}, { strict: false });
+  assert.equal(forgiving.yMin, undefined);
+  assert.equal(forgiving.yMax, undefined);
+  assert.equal(forgiving.xAxisTitle, "축");
+
+  layoutApi.setCharts("Sheet1", [{
+    id: "chart-overflow", chartType: "column", title: "O", dataRange: "A1:B3", legend: "right",
+    yMin: -1e308, yMax: 1e308, anchor: { fromCol: 0, fromRow: 0, width: 300, height: 200 },
+  }]);
+  assert.equal(layoutApi.chartsOf("Sheet1")[0].yMin, undefined);
+  assert.equal(layoutApi.chartsOf("Sheet1")[0].yMax, undefined);
+
+  // 2. readDialog rejects overflowing yMax - yMin.
+  const dialogVals = {
+    "sheet-chart-x-title": "",
+    "sheet-chart-y-title": "",
+    "sheet-chart-y-min": "-1e308",
+    "sheet-chart-y-max": "1e308",
+  };
+  const fakeKit = {
+    val: (id) => dialogVals[id] ?? "",
+    checked: () => false,
+  };
+  const readRes = fmtApi.readDialog(fakeKit);
+  assert.ok(readRes.error, "readDialog must reject overflowing yMin/yMax span");
+
+  // 3. resolveScale always produces finite min, max, finite positive span, and finite ticks.
+  for (const [label, rawMin, rawMax, chart] of [
+    ["direct_overflow", 0, 100, { yMin: -1e308, yMax: 1e308 }],
+    ["single_min_extreme_pos", 5e307, 1e308, { yMin: -1e308 }],
+    ["single_max_extreme_neg", -1e308, -5e307, { yMax: 1e308 }],
+    ["extreme_both_no_bounds", -1e308, 1e308, {}],
+    ["subnormal_bounds", 0, 10, { yMin: 0, yMax: 1e-323 }],
+  ]) {
+    const sc = fmtApi.resolveScale(svgApi.buildNiceScale, rawMin, rawMax, true, 5, chart);
+    assert.ok(Number.isFinite(sc.min), `${label}: min must be finite`);
+    assert.ok(Number.isFinite(sc.max), `${label}: max must be finite`);
+    assert.ok(Number.isFinite(sc.max - sc.min) && sc.max > sc.min, `${label}: span must be finite > 0`);
+    assert.ok(Array.isArray(sc.ticks) && sc.ticks.length > 0, `${label}: non-empty ticks`);
+    for (const t of sc.ticks) {
+      assert.ok(Number.isFinite(t), `${label}: tick ${t} must be finite`);
+    }
+  }
+
+  // 4. SVG rendering emits zero NaN/Infinity across every chart kind and extreme cell/bound combo.
+  const extremeStores = {
+    pos: {
+      Sheet1: {
+        A1: { value: "항목" }, B1: { value: "S1" }, C1: { value: "S2" }, D1: { value: "S3" }, E1: { value: "S4" },
+        A2: { value: "1" }, B2: { value: "1e308" }, C2: { value: "1e308" }, D2: { value: "5e307" }, E2: { value: "8e307" },
+        A3: { value: "2" }, B3: { value: "5e307" }, C3: { value: "8e307" }, D3: { value: "2e307" }, E3: { value: "6e307" },
+        A4: { value: "3" }, B4: { value: "9e307" }, C4: { value: "9e307" }, D4: { value: "4e307" }, E4: { value: "7e307" },
+      },
+    },
+    both: {
+      Sheet1: {
+        A1: { value: "항목" }, B1: { value: "S1" }, C1: { value: "S2" }, D1: { value: "S3" }, E1: { value: "S4" },
+        A2: { value: "-1e308" }, B2: { value: "-1e308" }, C2: { value: "5e307" }, D2: { value: "-1e308" }, E2: { value: "0" },
+        A3: { value: "0" }, B3: { value: "0" }, C3: { value: "1e308" }, D3: { value: "-5e307" }, E3: { value: "5e307" },
+        A4: { value: "1e308" }, B4: { value: "1e308" }, C4: { value: "8e307" }, D4: { value: "0" }, E4: { value: "1e308" },
+      },
+    },
+    pct: {
+      Sheet1: {
+        A1: { value: "항목" }, B1: { value: "비율" },
+        A2: { value: "A" }, B2: { value: "1e307", style: { numFmt: "0%" } },
+        A3: { value: "B" }, B3: { value: "5e306", style: { numFmt: "0%" } },
+      },
+    },
+  };
+
+  const chartKinds = [
+    ["column", "A1:B4"],
+    ["bar", "A1:B4"],
+    ["line", "A1:B4"],
+    ["scatter", "A1:B4"],
+    ["pie", "A1:B4"],
+    ["doughnut", "A1:B4"],
+    ["combo", "A1:C4"],
+    ["radar", "A1:B4"],
+    ["bubble", "A1:C4"],
+    ["stock", "A1:E4"],
+  ];
+
+  const formatCases = [
+    ["overflow_pair", extremeStores.pos, { yMin: -1e308, yMax: 1e308 }],
+    ["single_min_extreme_pos", extremeStores.pos, { yMin: -1e308 }],
+    ["single_max_extreme_neg", extremeStores.both, { yMax: 1e308 }],
+    ["no_bounds_extreme_both", extremeStores.both, {}],
+    ["finite_neg_span_extreme_pos", extremeStores.pos, { yMin: -1e308, yMax: 0 }],
+  ];
+
+  for (const [caseName, store, bounds] of formatCases) {
+    for (const [chartType, range] of chartKinds) {
+      const svg = svgApi.renderChartSvg({
+        document: h.document,
+        sheetName: "Sheet1",
+        sheetDataStore: store,
+        width: 420,
+        height: 260,
+        chart: {
+          chartType,
+          title: caseName,
+          dataRange: range,
+          legend: "right",
+          showGridlines: true,
+          showDataLabels: true,
+          showDataLabelPct: true,
+          ...bounds,
+        },
+      });
+      assertSvgHasNoNonFinite(svg, `${caseName}/${chartType}`);
+    }
+  }
+
+  // Percent-formatted extreme value must not emit "Infinity%" in tick or data label.
+  const pctSvg = svgApi.renderChartSvg({
+    document: h.document,
+    sheetName: "Sheet1",
+    sheetDataStore: extremeStores.pct,
+    width: 420,
+    height: 260,
+    chart: { chartType: "column", title: "P", dataRange: "A1:B3", legend: "right", showDataLabels: true },
+  });
+  assertSvgHasNoNonFinite(pctSvg, "extreme_percent");
+
+  // Subnormal positive doughnut slices must not overflow TAU / total to Infinity/NaN.
+  const subnormalDoughnutSvg = svgApi.renderChartSvg({
+    document: h.document,
+    sheetName: "Sheet1",
+    sheetDataStore: {
+      Sheet1: {
+        A1: { value: "항목" }, B1: { value: "값" },
+        A2: { value: "A" }, B2: { value: "1e-323" },
+        A3: { value: "B" }, B3: { value: "1e-323" },
+      },
+    },
+    width: 420,
+    height: 260,
+    chart: { chartType: "doughnut", title: "Sub", dataRange: "A1:B3", legend: "right", showDataLabels: true, showDataLabelPct: true },
+  });
+  assertSvgHasNoNonFinite(subnormalDoughnutSvg, "subnormal_doughnut");
+});

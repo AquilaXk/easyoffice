@@ -1,9 +1,9 @@
 //! Sheet chart axis formatting & data-label XLSX round-trip, PDF vector, and adversarial tests (`PD-419`).
 
 use easyoffice_formats::{
-    encode_sheet_pdf, ChartAnchor, ChartAxisBound, ChartFormatOptions, ChartKind, ChartLegendPos,
-    ChartSeriesRef, OdsUnpacked, OoxmlCodec, SheetChart, SheetStyling, ZipArchiveCodec,
-    ZipSecurityPolicy,
+    encode_sheet_pdf, inflate_zlib, ChartAnchor, ChartAxisBound, ChartFormatOptions, ChartKind,
+    ChartLegendPos, ChartSeriesRef, EasyOfficeError, OdsUnpacked, OoxmlCodec, SheetChart,
+    SheetStyling, ZipArchiveCodec, ZipSecurityPolicy,
 };
 
 fn sample_sheets() -> Vec<OdsUnpacked> {
@@ -273,4 +273,322 @@ fn pdf_chart_renders_data_labels_and_clamps_bounds_for_all_chart_kinds() {
         pdf_pie_yes.len() > pdf_pie_no.len(),
         "Pie PDF must emit value+category+percent data labels"
     );
+}
+
+fn assert_pdf_streams_have_no_nan_or_inf(pdf: &[u8], ctx: &str) {
+    assert!(pdf.starts_with(b"%PDF-"), "{ctx}: invalid PDF header");
+    let mut streams_checked = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = pdf[pos..].windows(6).position(|w| w == b"stream") {
+        let mut start = pos + rel + 6;
+        if pdf.get(start) == Some(&b'\r') {
+            start += 1;
+        }
+        if pdf.get(start) == Some(&b'\n') {
+            start += 1;
+        } else {
+            pos = start;
+            continue;
+        }
+        let Some(end_rel) = pdf[start..].windows(9).position(|w| w == b"endstream") else {
+            break;
+        };
+        let mut end = start + end_rel;
+        while end > start && matches!(pdf[end - 1], b'\n' | b'\r') {
+            end -= 1;
+        }
+        let raw_slice = &pdf[start..end];
+        let decoded =
+            inflate_zlib(raw_slice, 4 * 1024 * 1024).unwrap_or_else(|_| raw_slice.to_vec());
+        let text = String::from_utf8_lossy(&decoded);
+        streams_checked += 1;
+        for tok in text.split(|c: char| {
+            c.is_ascii_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '/')
+        }) {
+            let lower = tok.to_ascii_lowercase();
+            assert!(
+                !matches!(
+                    lower.as_str(),
+                    "nan"
+                        | "-nan"
+                        | "+nan"
+                        | "inf"
+                        | "-inf"
+                        | "+inf"
+                        | "infinity"
+                        | "-infinity"
+                        | "+infinity"
+                ),
+                "{ctx}: non-finite token `{tok}` found in PDF content stream:\n{text}"
+            );
+        }
+        pos = start + end_rel + 9;
+    }
+    assert!(
+        streams_checked > 0,
+        "{ctx}: expected at least one PDF content stream to inspect"
+    );
+}
+
+#[test]
+fn overflowing_axis_bound_span_fails_closed_in_model_and_xlsx() {
+    let overflow_pair = SheetChart {
+        format: ChartFormatOptions {
+            y_min: ChartAxisBound::new(-1e308),
+            y_max: ChartAxisBound::new(1e308),
+            ..ChartFormatOptions::default()
+        },
+        ..SheetChart::default()
+    };
+    assert!(
+        !overflow_pair.format.within_bounds(),
+        "y_max - y_min overflowing f64 must fail closed"
+    );
+    assert!(!overflow_pair.within_bounds());
+
+    let max_overflow = SheetChart {
+        format: ChartFormatOptions {
+            y_min: ChartAxisBound::new(-f64::MAX),
+            y_max: ChartAxisBound::new(f64::MAX),
+            ..ChartFormatOptions::default()
+        },
+        ..SheetChart::default()
+    };
+    assert!(!max_overflow.format.within_bounds());
+
+    // Valid large finite spans must still be accepted.
+    let valid_large = ChartFormatOptions {
+        y_min: ChartAxisBound::new(-5e307),
+        y_max: ChartAxisBound::new(5e307),
+        ..ChartFormatOptions::default()
+    };
+    assert!(valid_large.within_bounds());
+    let valid_half = ChartFormatOptions {
+        y_min: ChartAxisBound::new(-1e308),
+        y_max: ChartAxisBound::new(0.0),
+        ..ChartFormatOptions::default()
+    };
+    assert!(valid_half.within_bounds());
+
+    // External XLSX with <c:max val="1e308"/><c:min val="-1e308"/> must fail closed on import.
+    let sheets = sample_sheets();
+    let baseline = SheetStyling {
+        charts: vec![SheetChart {
+            id: "c-ext".to_string(),
+            kind: ChartKind::Column,
+            title: "외부".to_string(),
+            data_range: "A1:B4".to_string(),
+            series: series_for(),
+            format: ChartFormatOptions {
+                y_min: ChartAxisBound::new(0.0),
+                y_max: ChartAxisBound::new(300.0),
+                ..ChartFormatOptions::default()
+            },
+            ..SheetChart::default()
+        }],
+        ..SheetStyling::default()
+    };
+    let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &[baseline]).unwrap();
+    let entries = ZipArchiveCodec::unpack(&xlsx, &ZipSecurityPolicy::default()).unwrap();
+    let patched: Vec<(String, Vec<u8>)> = entries
+        .into_iter()
+        .map(|e| {
+            if e.path == "xl/charts/chart1.xml" {
+                let xml = String::from_utf8(e.data)
+                    .unwrap()
+                    .replace("<c:max val=\"300\"/>", "<c:max val=\"1e308\"/>")
+                    .replace("<c:min val=\"0\"/>", "<c:min val=\"-1e308\"/>");
+                (e.path, xml.into_bytes())
+            } else {
+                (e.path, e.data)
+            }
+        })
+        .collect();
+    let hostile_xlsx = ZipArchiveCodec::pack(&patched).unwrap();
+    let (_, unpacked) = OoxmlCodec::unpack_xlsx_with_styling(&hostile_xlsx).unwrap();
+    assert!(
+        unpacked[0].1.charts.is_empty(),
+        "external XLSX chart with overflowing yMin/yMax span must fail closed"
+    );
+}
+
+#[test]
+fn pdf_chart_extreme_bounds_and_cell_values_emit_no_nan_or_inf() {
+    let normal_sheets = sample_sheets();
+    let extreme_pos_sheets = vec![(
+        "매출".to_string(),
+        vec![
+            (0, 0, "분기".to_string()),
+            (0, 1, "실적".to_string()),
+            (1, 0, "1분기".to_string()),
+            (1, 1, "5e307".to_string()),
+            (2, 0, "2분기".to_string()),
+            (2, 1, "1e308".to_string()),
+        ],
+    )];
+    let extreme_neg_sheets = vec![(
+        "매출".to_string(),
+        vec![
+            (0, 0, "분기".to_string()),
+            (0, 1, "실적".to_string()),
+            (1, 0, "1분기".to_string()),
+            (1, 1, "-1e308".to_string()),
+            (2, 0, "2분기".to_string()),
+            (2, 1, "-5e307".to_string()),
+        ],
+    )];
+    let extreme_both_sheets = vec![(
+        "매출".to_string(),
+        vec![
+            (0, 0, "분기".to_string()),
+            (0, 1, "실적".to_string()),
+            (1, 0, "1분기".to_string()),
+            (1, 1, "-1e308".to_string()),
+            (2, 0, "2분기".to_string()),
+            (2, 1, "1e308".to_string()),
+        ],
+    )];
+    let extreme_pie_sheets = vec![(
+        "매출".to_string(),
+        vec![
+            (0, 0, "분기".to_string()),
+            (0, 1, "실적".to_string()),
+            (1, 0, "1분기".to_string()),
+            (1, 1, "1e308".to_string()),
+            (2, 0, "2분기".to_string()),
+            (2, 1, "1e308".to_string()),
+        ],
+    )];
+
+    // Double-bound overflow fails closed even if passed directly to encode_sheet_pdf.
+    let overflow_styling = SheetStyling {
+        charts: vec![SheetChart {
+            id: "c-overflow-pdf".to_string(),
+            kind: ChartKind::Column,
+            title: "오버플로".to_string(),
+            data_range: "A1:B3".to_string(),
+            series: series_for(),
+            format: ChartFormatOptions {
+                y_min: ChartAxisBound::new(-1e308),
+                y_max: ChartAxisBound::new(1e308),
+                ..ChartFormatOptions::default()
+            },
+            ..SheetChart::default()
+        }],
+        ..SheetStyling::default()
+    };
+    assert!(
+        matches!(
+            encode_sheet_pdf("오버플로", &normal_sheets, &[overflow_styling], &[]),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ),
+        "encode_sheet_pdf must fail closed on overflowing yMin/yMax pair"
+    );
+
+    let cases = [
+        (
+            "single_min_extreme_pos_cell",
+            extreme_pos_sheets.as_slice(),
+            Some(-1e308),
+            None,
+        ),
+        (
+            "single_max_extreme_neg_cell",
+            extreme_neg_sheets.as_slice(),
+            None,
+            Some(1e308),
+        ),
+        (
+            "no_bounds_extreme_both_cells",
+            extreme_both_sheets.as_slice(),
+            None,
+            None,
+        ),
+        (
+            "finite_neg_span_extreme_pos_cell",
+            extreme_pos_sheets.as_slice(),
+            Some(-1e308),
+            Some(0.0),
+        ),
+    ];
+
+    for (label, sheets, y_min, y_max) in cases {
+        for kind in [
+            ChartKind::Column,
+            ChartKind::Bar,
+            ChartKind::Line,
+            ChartKind::Scatter,
+        ] {
+            let chart = SheetChart {
+                id: format!("c-{label}-{kind:?}"),
+                kind,
+                title: "극단값".to_string(),
+                data_range: "A1:B3".to_string(),
+                legend: ChartLegendPos::Right,
+                anchor: ChartAnchor {
+                    from_col: 0,
+                    from_row: 5,
+                    width_px: 360,
+                    height_px: 220,
+                    ..ChartAnchor::default()
+                },
+                series: vec![ChartSeriesRef {
+                    name: "실적".to_string(),
+                    name_ref: Some("매출!$B$1".to_string()),
+                    categories_ref: Some("매출!$A$2:$A$3".to_string()),
+                    values_ref: "매출!$B$2:$B$3".to_string(),
+                }],
+                format: ChartFormatOptions {
+                    x_axis_title: "가로".to_string(),
+                    y_axis_title: "세로".to_string(),
+                    y_min: y_min.and_then(ChartAxisBound::new),
+                    y_max: y_max.and_then(ChartAxisBound::new),
+                    show_gridlines: true,
+                    show_data_labels: true,
+                    show_data_label_cat: false,
+                    show_data_label_pct: false,
+                },
+                ..SheetChart::default()
+            };
+            let styling = SheetStyling {
+                charts: vec![chart],
+                ..SheetStyling::default()
+            };
+            let pdf = encode_sheet_pdf("극단값", sheets, &[styling], &[]).expect("pdf");
+            assert_pdf_streams_have_no_nan_or_inf(&pdf, &format!("{label}/{kind:?}"));
+        }
+    }
+
+    // Pie chart with sum overflowing f64::MAX must also emit no NaN/inf.
+    let pie_styling = SheetStyling {
+        charts: vec![SheetChart {
+            id: "c-pie-overflow".to_string(),
+            kind: ChartKind::Pie,
+            title: "원형극단".to_string(),
+            data_range: "A1:B3".to_string(),
+            anchor: ChartAnchor {
+                from_col: 0,
+                from_row: 5,
+                width_px: 360,
+                height_px: 220,
+                ..ChartAnchor::default()
+            },
+            series: vec![ChartSeriesRef {
+                name: "실적".to_string(),
+                name_ref: Some("매출!$B$1".to_string()),
+                categories_ref: Some("매출!$A$2:$A$3".to_string()),
+                values_ref: "매출!$B$2:$B$3".to_string(),
+            }],
+            format: ChartFormatOptions {
+                show_data_labels: true,
+                show_data_label_pct: true,
+                ..ChartFormatOptions::default()
+            },
+            ..SheetChart::default()
+        }],
+        ..SheetStyling::default()
+    };
+    let pie_pdf =
+        encode_sheet_pdf("원형극단", &extreme_pie_sheets, &[pie_styling], &[]).expect("pie pdf");
+    assert_pdf_streams_have_no_nan_or_inf(&pie_pdf, "pie_overflow_sum");
 }

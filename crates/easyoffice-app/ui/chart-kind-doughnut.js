@@ -49,14 +49,13 @@
     const outerR = round2(half * RING_SCALE);
     const innerR = round2((outerR * INNER_RATIO) / OUTER_RATIO);
     const midR = (innerR + outerR) / 2;
-    const radPerUnit = TAU / total;
 
     const legendItems = new Array(rows.length);
     const labels = [];
     let angle = START_RAD;
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i];
-      const sweep = rows.length === 1 ? TAU - FULL_CIRCLE_EPS : row.value * radPerUnit;
+      const sweep = rows.length === 1 ? TAU - FULL_CIRCLE_EPS : (row.value / total) * TAU;
       const mid = angle + sweep / 2;
       const color = seriesColor(row.index);
       svg.appendChild(makeSvgEl(document, "path", {

@@ -77,7 +77,10 @@ impl ChartFormatOptions {
         self.x_axis_title.len() <= MAX_CHART_TEXT_BYTES
             && self.y_axis_title.len() <= MAX_CHART_TEXT_BYTES
             && match (self.y_min, self.y_max) {
-                (Some(lo), Some(hi)) => lo.get() < hi.get(),
+                (Some(lo), Some(hi)) => {
+                    let span = hi.get() - lo.get();
+                    lo.get() < hi.get() && span.is_finite() && span > 0.0
+                }
                 _ => true,
             }
     }
@@ -105,7 +108,9 @@ impl ChartFormatOptions {
         if self.show_data_label_pct {
             if let Some(p) = pct.filter(|p| p.is_finite()) {
                 let pct10 = (p * 1000.0).round() / 10.0;
-                parts.push(format!("{pct10}%"));
+                if pct10.is_finite() {
+                    parts.push(format!("{pct10}%"));
+                }
             }
         }
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -371,6 +376,196 @@ pub(crate) fn axes_xml_with_format(kind: ChartKind, format: &ChartFormatOptions)
     }
 }
 
+/// Axis scale bounds and tick values guaranteed to have finite `min < max`, finite positive span,
+/// and finite ticks within `[min, max]`.
+pub(crate) struct NiceScale {
+    pub min: f64,
+    pub max: f64,
+    pub ticks: Vec<f64>,
+}
+
+fn nice_num(range: f64, round: bool) -> f64 {
+    if !range.is_finite() || range <= 0.0 {
+        return 1.0;
+    }
+    let pow10 = 10.0_f64.powf(range.log10().floor());
+    if !pow10.is_finite() || pow10 <= 0.0 {
+        return range;
+    }
+    let frac = range / pow10;
+    let nice = if round {
+        if frac < 1.5 {
+            1.0
+        } else if frac < 3.0 {
+            2.0
+        } else if frac < 7.0 {
+            5.0
+        } else {
+            10.0
+        }
+    } else if frac <= 1.0 {
+        1.0
+    } else if frac <= 2.0 {
+        2.0
+    } else if frac <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    let out = nice * pow10;
+    if out.is_finite() && out > 0.0 {
+        out
+    } else {
+        range
+    }
+}
+
+fn default_scale() -> NiceScale {
+    NiceScale {
+        min: 0.0,
+        max: 1.0,
+        ticks: vec![0.0, 0.25, 0.5, 0.75, 1.0],
+    }
+}
+
+fn linear_scale(lo: f64, hi: f64, max_ticks: usize) -> Option<NiceScale> {
+    let span = hi - lo;
+    if !lo.is_finite() || !hi.is_finite() || !span.is_finite() || span <= 0.0 {
+        return None;
+    }
+    let count = max_ticks.max(2);
+    let step = span / (count - 1) as f64;
+    if !step.is_finite() || step <= 0.0 {
+        return None;
+    }
+    let ticks = (0..count)
+        .map(|i| match i {
+            0 => lo,
+            k if k + 1 == count => hi,
+            k => {
+                let v = (lo + step * k as f64).clamp(lo, hi);
+                if v.abs() < step * 1e-9 {
+                    0.0
+                } else {
+                    v
+                }
+            }
+        })
+        .collect();
+    Some(NiceScale {
+        min: lo,
+        max: hi,
+        ticks,
+    })
+}
+
+/// Maps `val` onto `[0.0, 1.0]` over `[min, min + span]`, returning `0.0` if inputs are invalid.
+#[inline]
+pub(crate) fn norm_ratio(val: f64, min: f64, span: f64) -> f64 {
+    if !val.is_finite() || !min.is_finite() || !span.is_finite() || span <= 0.0 {
+        return 0.0;
+    }
+    let r = (val - min) / span;
+    if r.is_nan() {
+        0.0
+    } else {
+        r.clamp(0.0, 1.0)
+    }
+}
+
+pub(crate) fn build_nice_scale(raw_min: f64, raw_max: f64, max_ticks: usize) -> NiceScale {
+    if !raw_min.is_finite() || !raw_max.is_finite() {
+        return default_scale();
+    }
+    let (mut lo, mut hi) = if raw_min <= raw_max {
+        (raw_min, raw_max)
+    } else {
+        (raw_max, raw_min)
+    };
+    if (hi - lo).abs() < 1e-12 {
+        if lo.abs() < 1e-12 {
+            (lo, hi) = (0.0, 1.0);
+        } else if lo > 0.0 {
+            lo = 0.0;
+        } else {
+            hi = 0.0;
+        }
+    }
+    let raw_span = hi - lo;
+    if !raw_span.is_finite() || raw_span <= 0.0 {
+        return default_scale();
+    }
+    let range = nice_num(raw_span, false);
+    let step = nice_num(range / (max_ticks.saturating_sub(1).max(1) as f64), true);
+    let nice_min = (lo / step).floor() * step;
+    let nice_max = (hi / step).ceil() * step;
+    let nice_span = nice_max - nice_min;
+    if !step.is_finite()
+        || step <= 0.0
+        || !nice_min.is_finite()
+        || !nice_max.is_finite()
+        || !nice_span.is_finite()
+        || nice_span <= 0.0
+    {
+        return linear_scale(lo, hi, max_ticks).unwrap_or_else(default_scale);
+    }
+    let mut ticks = Vec::with_capacity(max_ticks + 2);
+    let mut cur = nice_min;
+    let limit = nice_max + step * 0.25;
+    while cur.is_finite() && cur <= limit && ticks.len() < 12 {
+        let clamped = cur.clamp(nice_min, nice_max);
+        ticks.push(if clamped.abs() < step * 1e-9 {
+            0.0
+        } else {
+            clamped
+        });
+        cur += step;
+    }
+    let max = if nice_span.abs() < 1e-12 {
+        nice_min + 1.0
+    } else {
+        nice_max
+    };
+    if ticks.is_empty() || !(max - nice_min).is_finite() || max <= nice_min {
+        return linear_scale(lo, hi, max_ticks).unwrap_or_else(default_scale);
+    }
+    NiceScale {
+        min: nice_min,
+        max,
+        ticks,
+    }
+}
+
+pub(crate) fn scale_with_format(
+    raw_min: f64,
+    raw_max: f64,
+    max_ticks: usize,
+    fmt: &ChartFormatOptions,
+) -> NiceScale {
+    let base = build_nice_scale(raw_min, raw_max, max_ticks);
+    let (lo_opt, hi_opt) = (fmt.y_min.map(|b| b.get()), fmt.y_max.map(|b| b.get()));
+    if lo_opt.is_none() && hi_opt.is_none() {
+        return base;
+    }
+    let lo = lo_opt.unwrap_or_else(|| base.min.min(hi_opt.map_or(base.min, |h| h - 1.0)));
+    let hi = hi_opt.unwrap_or_else(|| base.max.max(lo + 1.0));
+    linear_scale(lo, hi, max_ticks).unwrap_or(base)
+}
+
+pub(crate) fn format_tick(v: f64) -> String {
+    if !v.is_finite() || v.abs() < 1e-9 {
+        return "0".to_string();
+    }
+    if (v - v.round()).abs() < 1e-6 && v.abs() < 1e12 {
+        return format!("{}", v.round() as i64);
+    }
+    if v.abs() >= 1e15 {
+        return format!("{v:.2e}");
+    }
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,5 +591,89 @@ mod tests {
             .tail
             .contains("upDownBars"));
         assert_eq!(plot_groups(ChartKind::Combo, 0)[0].series, 0..0);
+    }
+
+    #[test]
+    fn scale_with_format_and_build_nice_scale_guard_non_finite_spans() {
+        let assert_scale_safe = |label: &str, s: &NiceScale| {
+            let span = s.max - s.min;
+            assert!(s.min.is_finite(), "{label}: min not finite");
+            assert!(s.max.is_finite(), "{label}: max not finite");
+            assert!(
+                span.is_finite() && span > 0.0,
+                "{label}: invalid span {span}"
+            );
+            assert!(!s.ticks.is_empty(), "{label}: empty ticks");
+            for &t in &s.ticks {
+                assert!(t.is_finite(), "{label}: tick {t} not finite");
+                assert!(
+                    (t - s.min).is_finite(),
+                    "{label}: tick {t} - min {} overflowed",
+                    s.min
+                );
+            }
+        };
+
+        // Direct bypassed double-bound overflow: -1e308..1e308.
+        let overflow_fmt = ChartFormatOptions {
+            y_min: ChartAxisBound::new(-1e308),
+            y_max: ChartAxisBound::new(1e308),
+            ..ChartFormatOptions::default()
+        };
+        assert!(!overflow_fmt.within_bounds());
+        assert_scale_safe(
+            "bypassed_overflow_bounds",
+            &scale_with_format(0.0, 100.0, 5, &overflow_fmt),
+        );
+
+        // Single bound + extreme cell value producing infinite span with base.
+        let single_min = ChartFormatOptions {
+            y_min: ChartAxisBound::new(-1e308),
+            ..ChartFormatOptions::default()
+        };
+        assert_scale_safe(
+            "single_min_extreme_pos",
+            &scale_with_format(5e307, 1e308, 5, &single_min),
+        );
+        let single_max = ChartFormatOptions {
+            y_max: ChartAxisBound::new(1e308),
+            ..ChartFormatOptions::default()
+        };
+        assert_scale_safe(
+            "single_max_extreme_neg",
+            &scale_with_format(-1e308, -5e307, 5, &single_max),
+        );
+
+        // Extreme data values directly in build_nice_scale.
+        for (label, lo, hi) in [
+            ("extreme_both", -1e308, 1e308),
+            ("near_max_narrow", 1.79e308, 1.797e308),
+            ("half_to_1_5e308", 0.0, 1.5e308),
+            ("subnormal", 1e-322, 2e-322),
+            ("nan_inputs", f64::NAN, 10.0),
+            ("inf_inputs", f64::NEG_INFINITY, f64::INFINITY),
+        ] {
+            assert_scale_safe(label, &build_nice_scale(lo, hi, 5));
+        }
+
+        // Subnormal explicit bounds where step underflows to 0.
+        let subnormal_fmt = ChartFormatOptions {
+            y_min: ChartAxisBound::new(0.0),
+            y_max: ChartAxisBound::new(1e-323),
+            ..ChartFormatOptions::default()
+        };
+        assert_scale_safe(
+            "subnormal_bounds",
+            &scale_with_format(0.0, 10.0, 5, &subnormal_fmt),
+        );
+
+        // norm_ratio never emits NaN or Infinity even when val - min overflows.
+        assert_eq!(norm_ratio(1e308, -1e308, 1e308), 1.0);
+        assert_eq!(norm_ratio(-1e308, 1e308, 1e308), 0.0);
+        assert_eq!(norm_ratio(f64::NAN, 0.0, 1.0), 0.0);
+        assert_eq!(norm_ratio(5.0, 0.0, f64::INFINITY), 0.0);
+        assert_eq!(format_tick(f64::NAN), "0");
+        assert_eq!(format_tick(f64::INFINITY), "0");
+        assert!(format_tick(1e308).len() < 16);
     }
 }

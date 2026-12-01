@@ -1,7 +1,7 @@
 //! Sheet chart axis formatting & data-label IPC round-trip and hostile input tests (`PD-419`).
 
 use easyoffice_app::EasyOfficeIpcRouter;
-use easyoffice_formats::StrictJsonValue;
+use easyoffice_formats::{inflate_zlib, StrictJsonValue};
 
 #[test]
 fn sheet_chart_format_round_trips_through_xlsx_ipc() {
@@ -107,4 +107,99 @@ fn sheet_chart_format_rejects_inverted_bounds_and_oversize_titles() {
         "charts":[{{"id":"c1","chartType":"column","dataRange":"A1:A1","xAxisTitle":"{huge}"}}]}}]}}"#
     );
     assert!(EasyOfficeIpcRouter::dispatch("convert_document_format", &oversize).is_err());
+}
+
+#[test]
+fn sheet_chart_format_rejects_overflowing_axis_span_and_guards_single_bound_pdf() {
+    let overflow_ipc = r#"{
+        "sourceFormat":"xlsx","targetFormat":"xlsx","title":"bad",
+        "sheets":[{"name":"S","cells":[{"ref":"A1","raw":"1"},{"ref":"B1","raw":"2"}],
+        "charts":[{"id":"c1","chartType":"column","dataRange":"A1:B1","yMin":-1e308,"yMax":1e308}]}]
+    }"#;
+    assert!(
+        EasyOfficeIpcRouter::dispatch("convert_document_format", overflow_ipc).is_err(),
+        "IPC must reject yMin=-1e308/yMax=1e308 whose span overflows f64"
+    );
+
+    let max_overflow_ipc = r#"{
+        "sourceFormat":"xlsx","targetFormat":"pdf","title":"bad",
+        "sheets":[{"name":"S","cells":[{"ref":"A1","raw":"1"},{"ref":"B1","raw":"2"}],
+        "charts":[{"id":"c1","chartType":"line","dataRange":"A1:B1","yMin":-1.7976931348623157e308,"yMax":1.7976931348623157e308}]}]
+    }"#;
+    assert!(
+        EasyOfficeIpcRouter::dispatch("convert_document_format", max_overflow_ipc).is_err(),
+        "IPC PDF export must reject f64::MAX overflowing axis span"
+    );
+
+    // Single bound yMin=-1e308 paired with extreme cell value 1e308 is valid on input
+    // and must render a PDF with zero NaN/inf tokens in every content stream.
+    let single_bound_pdf_req = r#"{
+        "sourceFormat":"xlsx","targetFormat":"pdf","title":"단일경계",
+        "sheets":[{"name":"Sheet1",
+        "cells":[
+            {"ref":"A1","raw":"항목"},{"ref":"B1","raw":"값"},
+            {"ref":"A2","raw":"A"},{"ref":"B2","raw":"1e308"},
+            {"ref":"A3","raw":"B"},{"ref":"B3","raw":"5e307"}
+        ],
+        "charts":[{
+            "id":"c1","chartType":"column","title":"단일경계","dataRange":"A1:B3",
+            "yMin":-1e308,"showGridlines":true,"showDataLabels":true,
+            "anchor":{"fromCol":0,"fromRow":4,"toCol":6,"toRow":15,"left":10,"top":100,"width":360,"height":220}
+        }]}]
+    }"#;
+    let resp_raw = EasyOfficeIpcRouter::dispatch("convert_document_format", single_bound_pdf_req)
+        .expect("single-bound extreme PDF export");
+    let resp = StrictJsonValue::parse(&resp_raw).unwrap();
+    let b64 = StrictJsonValue::get_str(resp.as_object().unwrap(), "convertedBase64")
+        .expect("convertedBase64");
+    let pdf = EasyOfficeIpcRouter::decode_base64(b64).expect("decode pdf base64");
+    assert!(pdf.starts_with(b"%PDF-"));
+
+    let mut checked = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = pdf[pos..].windows(6).position(|w| w == b"stream") {
+        let mut start = pos + rel + 6;
+        if pdf.get(start) == Some(&b'\r') {
+            start += 1;
+        }
+        if pdf.get(start) == Some(&b'\n') {
+            start += 1;
+        } else {
+            pos = start;
+            continue;
+        }
+        let Some(end_rel) = pdf[start..].windows(9).position(|w| w == b"endstream") else {
+            break;
+        };
+        let mut end = start + end_rel;
+        while end > start && matches!(pdf[end - 1], b'\n' | b'\r') {
+            end -= 1;
+        }
+        let decoded = inflate_zlib(&pdf[start..end], 4 * 1024 * 1024)
+            .unwrap_or_else(|_| pdf[start..end].to_vec());
+        let text = String::from_utf8_lossy(&decoded);
+        checked += 1;
+        for tok in text.split(|c: char| {
+            c.is_ascii_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '/')
+        }) {
+            let lower = tok.to_ascii_lowercase();
+            assert!(
+                !matches!(
+                    lower.as_str(),
+                    "nan"
+                        | "-nan"
+                        | "+nan"
+                        | "inf"
+                        | "-inf"
+                        | "+inf"
+                        | "infinity"
+                        | "-infinity"
+                        | "+infinity"
+                ),
+                "non-finite token `{tok}` found in IPC PDF stream:\n{text}"
+            );
+        }
+        pos = start + end_rel + 9;
+    }
+    assert!(checked > 0, "expected PDF content streams");
 }
