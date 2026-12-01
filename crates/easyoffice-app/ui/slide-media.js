@@ -142,15 +142,28 @@
     return payload;
   }
 
+  function revokeClip(clip) {
+    if (!clip?.url) return;
+    try { host.URL?.revokeObjectURL?.(clip.url); } catch { /* the URL is gone with the page */ }
+    clip.url = "";
+  }
+
+  function releaseClip(id) {
+    const clip = clips.get(id);
+    if (!clip) return;
+    revokeClip(clip);
+    clips.delete(id);
+  }
+
   // Frees what the clips of the deck that is closed hold: the blob URLs and the bytes.
   function reset() {
-    for (const clip of clips.values()) {
-      if (clip.url) {
-        try { host.URL.revokeObjectURL(clip.url); } catch { /* the URL is gone with the page */ }
-      }
-    }
+    for (const clip of clips.values()) revokeClip(clip);
     clips.clear();
   }
+
+  host.addEventListener?.("pagehide", (ev) => {
+    if (!ev?.persisted) reset();
+  });
 
   // The deck read from a file: its `media` table registered and the pictures that name a clip pointed at it.
   function hydrate(res, slides) {
@@ -216,7 +229,7 @@
 
     // The frame of a video near its start, or null when the page cannot decode one (the generated poster stands in).
     function videoFrame(url) {
-      if (!document.createElement("canvas").getContext?.("2d")) return Promise.resolve(null);
+      if (!url || !document.createElement("canvas").getContext?.("2d")) return Promise.resolve(null);
       return new Promise((resolve) => {
         const video = document.createElement("video");
         const done = (value) => { clearTimeout(timer); video.removeAttribute("src"); resolve(value); };
@@ -249,6 +262,7 @@
       const mediaId = register(bytes, ext);
       if (!mediaId) return say(KIND_NAMES[kind] + problem(kind));
       const frame = kind === "video" ? await videoFrame(urlOf(clipOf(mediaId))) : null;
+      if (!clipOf(mediaId)) return;
       const poster = frame?.base64 || canvasBase64(drawPoster(kind)) || BLANK_POSTER;
       const stage = canvas.stageSize();
       const [natW, natH] = frame ? [frame.width, frame.height] : kind === "video" ? [16, 9] : [1, 1];
@@ -258,6 +272,7 @@
         kind: "image", x: Math.round((stage.w - w) / 2), y: Math.round((stage.h - h) / 2), w, h, mime: "image/png", data: poster,
         alt: file.name.replace(/\.[^.]+$/, "").slice(0, 256), mediaId,
       });
+      if (!el) releaseClip(mediaId);
       say(el ? KIND_NAMES[kind] + " 삽입" : KIND_NAMES[kind] + " 넣지 못했습니다.");
     }
 

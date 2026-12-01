@@ -68,7 +68,7 @@
     settleDirty: () => workspaceSession.settle(),
     isDirty: () => workspaceSession.isDirty(),
     save: () => saveWorkspaceDocument({ closing: true }),
-    discardStoredState: () => { workspaceSession.discardStoredState(); hwpSession.discardAutosave(); host.__EASYOFFICE_SHEET_TAB_STRIP__?.clearGroup?.(); },
+    discardStoredState: () => { workspaceSession.discardStoredState(); hwpSession.discardAutosave(); host.__EASYOFFICE_SHEET_TAB_STRIP__?.clearGroup?.(); host.__EASYOFFICE_SLIDE_MEDIA__?.reset?.(); },
   });
 
   const ribbonHistory = host.__EASYOFFICE_CREATE_RIBBON_HISTORY__({

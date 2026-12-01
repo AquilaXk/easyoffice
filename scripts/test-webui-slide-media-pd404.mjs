@@ -178,3 +178,110 @@ test("a save that would not fit one request is stopped with a message, and a dec
   assert.ok(h.revokedUrls.length > before, "the blob URL is revoked");
   assert.equal(h.host.__EASYOFFICE_SLIDE_MEDIA__.clipOf(el.mediaId), null);
 });
+
+test("pagehide revokes clip blob URLs and clears the registry unless persisted for bfcache", async () => {
+  const { h, canvas, tool } = await openSlide();
+  await tool.insertFile("video", file("a.mp4", mp4()));
+  const el = canvas.getElements()[0];
+  const src = h.document.getElementById("slide-canvas-layer").querySelector("video.slide-el-media").getAttribute("src");
+  assert.match(src, /^blob:/);
+  const before = h.revokedUrls.length;
+  h.sandbox.dispatchWindowEvent("pagehide", { persisted: true });
+  assert.equal(h.revokedUrls.length, before, "bfcache pagehide keeps blob URLs");
+  assert.ok(h.host.__EASYOFFICE_SLIDE_MEDIA__.clipOf(el.mediaId), "bfcache pagehide keeps clip");
+  h.sandbox.dispatchWindowEvent("pagehide", { persisted: false });
+  assert.ok(h.revokedUrls.slice(before).includes(src), "non-persisted pagehide revokes the clip URL");
+  assert.equal(h.host.__EASYOFFICE_SLIDE_MEDIA__.clipOf(el.mediaId), null, "clip registry is cleared");
+});
+
+test("closing the window frees clip blob URLs while cancelling close or leaving the pane keeps them", async () => {
+  let closed = 0;
+  let allowDiscard = false;
+  const h = await createWorkspaceHarness({
+    search: "?module=SLIDE&win=w-slide-media-close",
+    close: () => { closed += 1; },
+    hostEnvExtras: { confirm: () => allowDiscard },
+  });
+  await flushAsyncTurns(10);
+  switchModule(h.document, "SLIDE");
+  await flushAsyncTurns(6);
+  const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
+  const tool = h.host.__EASYOFFICE_CREATE_SLIDE_MEDIA__({ document: h.document, slideDeckState: [canvas.currentSlide()] }, canvas);
+  await tool.insertFile("video", file("close.mp4", mp4()));
+  const el = canvas.getElements()[0];
+  const src = h.document.getElementById("slide-canvas-layer").querySelector("video.slide-el-media").getAttribute("src");
+  assert.match(src, /^blob:/);
+  const before = h.revokedUrls.length;
+
+  // Leaving the SLIDE pane (closeAll) must keep clips alive.
+  canvas.onLeaveModule();
+  assert.equal(h.revokedUrls.length, before, "leaving the pane does not revoke blob URLs");
+  assert.ok(h.host.__EASYOFFICE_SLIDE_MEDIA__.clipOf(el.mediaId), "leaving the pane keeps clip bytes");
+
+  // Cancelling close on a dirty slide keeps clips alive.
+  assert.equal(await h.host.__EASYOFFICE_CLOSE_REQUEST__(), false);
+  assert.equal(closed, 0);
+  assert.equal(h.revokedUrls.length, before, "cancelling close does not revoke blob URLs");
+  assert.ok(h.host.__EASYOFFICE_SLIDE_MEDIA__.clipOf(el.mediaId));
+
+  // Confirming close frees clips and revokes their blob URLs before closing the window.
+  allowDiscard = true;
+  assert.equal(await h.host.__EASYOFFICE_CLOSE_REQUEST__(), true);
+  assert.equal(closed, 1);
+  assert.ok(h.revokedUrls.slice(before).includes(src), "closing the window revokes the clip URL");
+  assert.equal(h.host.__EASYOFFICE_SLIDE_MEDIA__.clipOf(el.mediaId), null, "closing the window clears the clip registry");
+});
+
+test("a failed element insert or a reset mid-insert leaks neither clips nor blob URLs", async () => {
+  const { h, canvas } = await openSlide();
+  let lastRegisteredId = null;
+  const media = h.host.__EASYOFFICE_SLIDE_MEDIA__;
+  const fakeCanvas = {
+    stageSize: () => canvas.stageSize(),
+    addElement: (spec) => { lastRegisteredId = spec.mediaId; return null; },
+  };
+  const failingTool = h.host.__EASYOFFICE_CREATE_SLIDE_MEDIA__({ document: h.document, slideDeckState: [canvas.currentSlide()] }, fakeCanvas);
+  // Make videoFrame actually call urlOf so a blob URL is created even when addElement refuses.
+  const origCreate = h.document.createElement.bind(h.document);
+  h.document.createElement = (tag) => {
+    const node = origCreate(tag);
+    if (tag === "canvas") node.getContext = () => ({ fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, drawImage() {} });
+    if (tag === "video") {
+      const origSetAttr = node.setAttribute.bind(node);
+      node.setAttribute = (k, v) => {
+        origSetAttr(k, v);
+        if (k === "src" && v) queueMicrotask(() => node.dispatchEvent({ type: "error" }));
+      };
+    }
+    return node;
+  };
+  const before = h.revokedUrls.length;
+  await failingTool.insertFile("video", file("cap.mp4", mp4()));
+  assert.ok(lastRegisteredId, "clip was registered before addElement rejected it");
+  assert.equal(media.clipOf(lastRegisteredId), null, "rejected insert removes the orphan clip");
+  assert.ok(h.revokedUrls.length > before, "rejected insert revokes the orphan blob URL");
+
+  // Concurrent reset while videoFrame is pending must not insert a dangling mediaId.
+  let addedAfterReset = 0;
+  let triggerVideoError = null;
+  h.document.createElement = (tag) => {
+    const node = origCreate(tag);
+    if (tag === "canvas") node.getContext = () => ({ drawImage() {} });
+    if (tag === "video") {
+      const origSetAttr = node.setAttribute.bind(node);
+      node.setAttribute = (k, v) => {
+        origSetAttr(k, v);
+        if (k === "src" && v) triggerVideoError = () => node.dispatchEvent({ type: "error" });
+      };
+    }
+    return node;
+  };
+  const raceCanvas = { stageSize: () => canvas.stageSize(), addElement: () => { addedAfterReset += 1; return {}; } };
+  const raceTool = h.host.__EASYOFFICE_CREATE_SLIDE_MEDIA__({ document: h.document, slideDeckState: [canvas.currentSlide()] }, raceCanvas);
+  const pending = raceTool.insertFile("video", file("race.mp4", mp4()));
+  await flushAsyncTurns(4);
+  media.reset();
+  triggerVideoError();
+  await pending;
+  assert.equal(addedAfterReset, 0, "a deck reset while decoding the poster aborts without inserting a dangling clip");
+});
