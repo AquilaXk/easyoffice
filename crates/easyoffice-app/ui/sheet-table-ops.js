@@ -1,21 +1,15 @@
-// Worksheet table operations planner (PD-231): creates, resizes, auto-expands, and deduplicates tables.
-// Table names normalize to unique `표N` identifiers skipping taken names, and row deduplication runs
-// a single-pass O(R * K) typed-equality FNV-1a bucket hash over blank, finite float, bool, error, and folded text.
-
+// Worksheet table lifecycle and deduplication planner (PD-231, PD-237, PD-242) per
+// ECMA-376 Part 1 §18.5.1 (`table`, `tableColumn`, `tableStyleInfo`): handles creation,
+// range resizing, neighbor-typing expansion, unique `표N` naming, and typed-key row dedupe.
 (function (host) {
   "use strict";
-
-  // The plans of the table commands of the sheet window (PD-231), as functions of plain data: making a table of a range
-  // (`표 만들기`), giving a table a new range (`표 크기 조정`) and growing a table over what is typed under or beside it. A
-  // plan says what changes (the table, the header cells to write, the row to insert) or why nothing may; the page applies it
-  // as one undoable step. Rows and columns are 1-based. `ctx` is `{ tables, merges, filter, cellAt }`: the tables of the sheet
-  // (their JSON), its merged ranges and filter range (`{ r1, c1, r2, c2 }`), and a reader of a cell's `{ value, formula }`.
 
   const MAX_TABLES = 1000;
   const MAX_COLUMNS_TOTAL = 65536;
   const MAX_ROW = 1048576;
   const MAX_COL = 16384;
   const MAX_TEXT = 255;
+  const MAX_DEDUPE_ROWS = 200000;
   const DEFAULT_COLUMN = "Column";
   const DEFAULT_TABLE = "표";
   const DEFAULT_STYLE = "TableStyleMedium2";
@@ -38,21 +32,27 @@
     straddle: "아래에 걸친 표·병합·필터가 있어 셀을 내릴 수 없음",
   };
 
+  const ERROR_LITERALS = new Set([
+    "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A",
+    "#GETTING_DATA", "#SPILL!", "#CALC!", "#CONNECT!", "#BLOCKED!",
+  ]);
+  const BOOL_TEXT_RE = /^(?:true|false)$/i;
+
   const fold = (text) => String(text).toLowerCase();
-  const chars = (text) => Array.from(text);
-  const clip = (text) => (chars(text).length > MAX_TEXT ? chars(text).slice(0, MAX_TEXT).join("") : text);
+  const clip = (text) => {
+    const arr = Array.from(text);
+    return arr.length > MAX_TEXT ? arr.slice(0, MAX_TEXT).join("") : text;
+  };
   const refs = () => host.__EASYOFFICE_SHEET_REFS__;
   const rangeText = (r1, c1, r2, c2) => refs().refOf(r1, c1) + ":" + refs().refOf(r2, c2);
   const touches = (a, b) => a.r1 <= b.r2 && a.r2 >= b.r1 && a.c1 <= b.c2 && a.c2 >= b.c1;
 
-  // The box of a range typed as `A1:C5`, `$A$1:$C$5` or a single cell, with `Sheet1!` or `'My Sheet'!` in front of a range on
-  // `sheet` ("sheet" when it is another one, null when it is none).
   function parseRange(text, sheet) {
     let body = String(text).trim();
     const bang = body.lastIndexOf("!");
     if (bang >= 0) {
-      const name = body.slice(0, bang).replace(/^'(.*)'$/, (_, inner) => inner.replaceAll("''", "'"));
-      if (fold(name) !== fold(sheet)) return "sheet";
+      const sheetToken = body.slice(0, bang).replace(/^'(.*)'$/, (_, inner) => inner.replaceAll("''", "'"));
+      if (fold(sheetToken) !== fold(sheet)) return "sheet";
       body = body.slice(bang + 1);
     }
     const parts = body.replaceAll("$", "").split(":");
@@ -64,39 +64,53 @@
     return { r1: Math.min(a.row, b.row), c1: Math.min(a.col, b.col), r2: Math.max(a.row, b.row), c2: Math.max(a.col, b.col) };
   }
 
-  // Generates next free `표N` strictly above `count + 1` and any existing `표k` suffix.
+  // Computes next free `표N` above both `count + 1` and any existing `표k` suffix in `taken`.
   function defaultName(taken, count = 0) {
-    const used = new Set([...taken].map(fold));
-    let index = count + 1;
-    for (const name of used) {
-      if (!name.startsWith(DEFAULT_TABLE)) continue;
-      const n = Number(name.slice(DEFAULT_TABLE.length));
-      if (Number.isInteger(n) && n >= index) index = n + 1;
+    const used = new Set();
+    let candidate = count + 1;
+    const pfxLen = DEFAULT_TABLE.length;
+    for (const raw of taken) {
+      const lower = fold(raw);
+      used.add(lower);
+      if (lower.startsWith(DEFAULT_TABLE)) {
+        const suffix = Number(lower.slice(pfxLen));
+        if (Number.isInteger(suffix) && suffix >= candidate) candidate = suffix + 1;
+      }
     }
-    while (used.has(DEFAULT_TABLE + index)) index += 1;
-    return DEFAULT_TABLE + index;
+    while (used.has(DEFAULT_TABLE + candidate)) candidate += 1;
+    return DEFAULT_TABLE + candidate;
   }
 
-  // `Column<n>` for the column at 1-based `position`, the first number from there that no column of `used` has.
-  function defaultColumn(used, position) {
-    for (let n = position; ; n += 1) if (!used.has(fold(DEFAULT_COLUMN + n))) return DEFAULT_COLUMN + n;
+  function nextFreeColumn(used, position) {
+    for (let n = position; ; n += 1) {
+      const candidate = DEFAULT_COLUMN + n;
+      if (!used.has(fold(candidate))) return candidate;
+    }
   }
 
-  // The names of the columns of a new row of header cells `texts` (a cell's text; "" for none): an empty one is `Column<n>`
-  // and a name an earlier column has gets the next free number (`Region`, `Region2`). `used` holds the folded names kept.
+  // Ensures distinct ECMA-376 header names capped to `MAX_TEXT` code points.
   function headerNames(texts, used, first = 1) {
-    const out = [];
-    texts.forEach((text, i) => {
-      let name = clip(String(text ?? ""));
-      if (name === "") name = defaultColumn(used, first + i);
-      else if (used.has(fold(name))) {
-        let n = 2;
-        while (used.has(fold(clip(name) + n))) n += 1;
-        name = clip(name).slice(0, Math.max(0, MAX_TEXT - String(n).length)) + n;
+    const out = new Array(texts.length);
+    for (let i = 0; i < texts.length; i += 1) {
+      const base = clip(String(texts[i] ?? ""));
+      let name = base;
+      if (name === "") {
+        name = nextFreeColumn(used, first + i);
+      } else if (used.has(fold(name))) {
+        const baseArr = Array.from(base);
+        for (let suffix = 2; ; suffix += 1) {
+          const suffixStr = String(suffix);
+          const keep = Math.max(0, MAX_TEXT - suffixStr.length);
+          const candidate = (baseArr.length > keep ? baseArr.slice(0, keep).join("") : base) + suffixStr;
+          if (!used.has(fold(candidate))) {
+            name = candidate;
+            break;
+          }
+        }
       }
       used.add(fold(name));
-      out.push(name);
-    });
+      out[i] = name;
+    }
     return out;
   }
 
@@ -105,24 +119,34 @@
     return entry ? String(entry.value ?? "") : "";
   };
 
-  // Whether `other` at or below `r1` overlaps columns `c1..c2` without lying wholly inside `c1..c2` (PD-237).
   const straddlesBelow = (r1, c1, c2, other) =>
     other.r2 >= r1 && other.c1 <= c2 && other.c2 >= c1 && !(other.c1 >= c1 && other.c2 <= c2);
 
   function straddleConflict(ctx, r1, c1, c2, skip = null) {
-    if (ctx.tables.some((t) => t !== skip && straddlesBelow(r1, c1, c2, ctx.boxOf(t)))) return true;
-    if (ctx.merges.some((m) => straddlesBelow(r1, c1, c2, m))) return true;
-    if (ctx.filter && straddlesBelow(r1, c1, c2, ctx.filter)) return true;
-    return false;
+    for (const t of ctx.tables) {
+      if (t !== skip && straddlesBelow(r1, c1, c2, ctx.boxOf(t))) return true;
+    }
+    for (const m of ctx.merges) {
+      if (straddlesBelow(r1, c1, c2, m)) return true;
+    }
+    return Boolean(ctx.filter && straddlesBelow(r1, c1, c2, ctx.filter));
   }
 
   function normalizeCalc(list, len) {
-    const out = Array.from({ length: len }, (_, i) => (typeof list?.[i] === "string" && list[i].startsWith("=") ? list[i] : null));
-    return out.some(Boolean) ? out : undefined;
+    const out = new Array(len);
+    let any = false;
+    for (let i = 0; i < len; i += 1) {
+      const f = list?.[i];
+      if (typeof f === "string" && f.startsWith("=")) {
+        out[i] = f;
+        any = true;
+      } else {
+        out[i] = null;
+      }
+    }
+    return any ? out : undefined;
   }
 
-  // The calculated-column formula of each column of `table`: explicit `calculatedColumns`, or an identical formula
-  // already held by every existing data row of that column (PD-237).
   function effectiveCalc(table, b, cellAt) {
     const d1 = b.r1 + (table.header === false ? 0 : 1);
     const d2 = b.r2 - (table.totals === true ? 1 : 0);
@@ -140,7 +164,6 @@
     });
   }
 
-  // What keeps a table of `box` off the sheet: `"tables"`, `"merges"` or `"filter"` (tables other than `skip`); null when nothing.
   function conflict(ctx, box, skip) {
     if (ctx.tables.some((t) => t !== skip && touches(box, ctx.boxOf(t)))) return "tables";
     if (ctx.merges.some((m) => touches(box, m))) return "merges";
@@ -148,21 +171,17 @@
     return null;
   }
 
-  // ---- 표 만들기 ---------------------------------------------------------------------------------------------------------
-  // `input`: `{ box, header, name?, ctx, totalTables, totalColumns }`. The plan: `{ table, headerWrites, insertRow }` (`insertRow`:
-  // a header row goes in above the range, the rows below move down: the header cells are those of the row inserted) or `{ error }`.
   function planCreate({ box, header, name, ctx, totalTables = ctx.tables.length, totalColumns = 0, takenNames = [] }) {
     const width = box.c2 - box.c1 + 1;
     if (totalTables >= MAX_TABLES) return { error: MESSAGES.limit };
     if (totalColumns + width > MAX_COLUMNS_TOTAL) return { error: MESSAGES.columns };
-    // The range as the user gave it must clear everything first; the one row a table needs below its header joins it.
     const lone = header && box.r1 === box.r2;
     const rows = box.r2 + (lone ? 1 : 0);
     if (rows > MAX_ROW || (!header && box.r2 >= MAX_ROW)) return { error: MESSAGES.bottom };
     const asked = { ...box, r2: rows };
     const refused = conflict(ctx, asked, null);
     if (refused) return { error: MESSAGES[refused] };
-    // Without a header row the data in `box.c1..box.c2` moves down one row and the row that opens holds `Column<n>`; the table covers both.
+
     const insertRow = !header;
     if (insertRow) {
       if (straddleConflict(ctx, box.r1, box.c1, box.c2)) return { error: MESSAGES.straddle };
@@ -171,17 +190,21 @@
         if (edge && (edge.value || edge.formula)) return { error: MESSAGES.bottom };
       }
     }
+
     const final = { r1: box.r1, c1: box.c1, r2: rows + (insertRow ? 1 : 0), c2: box.c2 };
-    const used = new Set();
-    const texts = [];
-    for (let c = box.c1; c <= box.c2; c += 1) texts.push(insertRow ? "" : cellText(ctx, box.r1, c));
-    const columns = headerNames(texts, used);
+    const texts = new Array(width);
+    for (let i = 0; i < width; i += 1) {
+      texts[i] = insertRow ? "" : cellText(ctx, box.r1, box.c1 + i);
+    }
+    const columns = headerNames(texts, new Set());
     const headerWrites = [];
-    columns.forEach((text, i) => {
-      const at = box.c1 + i;
-      const entry = insertRow ? null : ctx.cellAt(box.r1, at);
-      if (insertRow || String(entry?.value ?? "") !== text || entry?.formula) headerWrites.push({ row: box.r1, col: at, text });
-    });
+    for (let i = 0; i < columns.length; i += 1) {
+      const col = box.c1 + i;
+      const entry = insertRow ? null : ctx.cellAt(box.r1, col);
+      if (insertRow || String(entry?.value ?? "") !== columns[i] || entry?.formula) {
+        headerWrites.push({ row: box.r1, col, text: columns[i] });
+      }
+    }
     const table = {
       name: name || defaultName([...ctx.tables.map((t) => t.name), ...takenNames], totalTables),
       range: rangeText(final.r1, final.c1, final.r2, final.c2),
@@ -198,8 +221,6 @@
     return { table, headerWrites, insertRow, box: final };
   }
 
-  // ---- 표 크기 조정 ------------------------------------------------------------------------------------------------------
-  // `input`: `{ table, box, ctx, totalColumns }`; the plan: `{ table (the changed JSON), headerWrites }` or `{ error }`.
   function planResize({ table, box, ctx, totalColumns = 0 }) {
     const old = ctx.boxOf(table);
     const header = table.header !== false;
@@ -212,48 +233,55 @@
     if (totalColumns - table.columns.length + width > MAX_COLUMNS_TOTAL) return { error: MESSAGES.columns };
     const refused = conflict(ctx, box, table);
     if (refused) return { error: MESSAGES["resize" + refused[0].toUpperCase() + refused.slice(1)] };
-    // The columns that stay keep their names; a column the range takes in is named by its header cell (or `Column<n>`).
+
     const used = new Set();
-    const columns = [];
+    const columns = new Array(width);
     const headerWrites = [];
-    for (let c = box.c1; c <= box.c2; c += 1) {
+    for (let i = 0; i < width; i += 1) {
+      const c = box.c1 + i;
       const kept = c >= old.c1 && c <= old.c2 ? table.columns[c - old.c1] : null;
       if (kept !== null) {
         used.add(fold(kept));
-        columns.push(kept);
-      } else columns.push(null);
+        columns[i] = kept;
+      } else {
+        columns[i] = null;
+      }
     }
-    columns.forEach((name, i) => {
-      if (name !== null) return;
-      const at = box.c1 + i;
-      const [text] = headerNames([header ? cellText(ctx, box.r1, at) : ""], used, i + 1);
-      columns[i] = text;
-      const entry = header ? ctx.cellAt(box.r1, at) : null;
-      if (header && (String(entry?.value ?? "") !== text || entry?.formula)) headerWrites.push({ row: box.r1, col: at, text });
-    });
+    for (let i = 0; i < width; i += 1) {
+      if (columns[i] !== null) continue;
+      const col = box.c1 + i;
+      const [colName] = headerNames([header ? cellText(ctx, box.r1, col) : ""], used, i + 1);
+      columns[i] = colName;
+      const entry = header ? ctx.cellAt(box.r1, col) : null;
+      if (header && (String(entry?.value ?? "") !== colName || entry?.formula)) {
+        headerWrites.push({ row: box.r1, col, text: colName });
+      }
+    }
+
     const next = { ...structuredClone(table), range: rangeText(box.r1, box.c1, box.r2, box.c2), columns };
-    const mappedCalc = [];
-    for (let c = box.c1; c <= box.c2; c += 1) {
-      mappedCalc.push(c >= old.c1 && c <= old.c2 ? table.calculatedColumns?.[c - old.c1] ?? null : null);
+    const mappedCalc = new Array(width);
+    for (let i = 0; i < width; i += 1) {
+      const c = box.c1 + i;
+      mappedCalc[i] = c >= old.c1 && c <= old.c2 ? table.calculatedColumns?.[c - old.c1] ?? null : null;
     }
-    const normCalc = normalizeCalc(mappedCalc, columns.length);
+    const normCalc = normalizeCalc(mappedCalc, width);
     if (normCalc) {
       next.calculatedColumns = normCalc;
       const oldD2 = old.r2 - (totals ? 1 : 0);
       const newD1 = box.r1 + (header ? 1 : 0);
       const newD2 = box.r2 - (totals ? 1 : 0);
       for (let r = Math.max(newD1, oldD2 + 1); r <= newD2; r += 1) {
-        normCalc.forEach((formula, i) => {
-          if (!formula) return;
+        for (let i = 0; i < width; i += 1) {
+          const formula = normCalc[i];
+          if (!formula) continue;
           const col = box.c1 + i;
           const cur = ctx.cellAt(r, col);
           if (!cur || (!cur.value && !cur.formula)) headerWrites.push({ row: r, col, text: "", formula });
-        });
+        }
       }
     } else {
       delete next.calculatedColumns;
     }
-    // The conditions of the columns that left go with them; the rows the rest hide are judged again by the page.
     if (Array.isArray(next.filter)) next.filter = next.filter.filter((cond) => cond.col >= box.c1 && cond.col <= box.c2);
     if (Array.isArray(next.hiddenButtons)) {
       const hb = next.hiddenButtons.filter((col) => col >= box.c1 && col <= box.c2);
@@ -274,11 +302,6 @@
     return { table: next, headerWrites };
   }
 
-  // ---- growing over what is typed -----------------------------------------------------------------------------------------
-  // The plan when the cell at `row`, `col` was just given content: the table of the sheet that has it right above (a row more) or
-  // right beside it (a column more) takes it in, `{ table, headerWrites, to }` (`to`: `"row"` or `"column"`); null when none grows.
-  // Not a table with a totals row below, not into another table, a merge or the filter, and not past the sheet. `candidates` are
-  // the tables the cell may be next to (all of the sheet's by default): a caller with many cells and tables narrows them.
   function planExpand({ row, col, ctx, totalColumns = 0, candidates = ctx.tables }) {
     const typed = ctx.cellAt(row, col);
     if (!typed || (!typed.value && !typed.formula)) return null;
@@ -294,7 +317,6 @@
       const next = { ...structuredClone(table), range: rangeText(grown.r1, grown.c1, grown.r2, grown.c2) };
       const headerWrites = [];
       if (beside) {
-        // The header cell the column takes in names it (an empty one is `Column<n>`; a formula is fixed as the text of its result).
         const used = new Set(table.columns.map(fold));
         const [name] = headerNames([header ? cellText(ctx, g.r1, col) : ""], used, table.columns.length + 1);
         next.columns = [...table.columns, name];
@@ -306,12 +328,13 @@
         const norm = normalizeCalc(calc, table.columns.length);
         if (norm) {
           next.calculatedColumns = norm;
-          norm.forEach((formula, i) => {
+          for (let i = 0; i < norm.length; i += 1) {
+            const formula = norm[i];
             const c = g.c1 + i;
-            if (!formula || c === col) return;
+            if (!formula || c === col) continue;
             const cur = ctx.cellAt(row, c);
             if (!cur || (!cur.value && !cur.formula)) headerWrites.push({ row, col: c, text: "", formula });
-          });
+          }
         }
       }
       delete next.filterHidden;
@@ -320,35 +343,46 @@
     return null;
   }
 
-  // ---- 중복된 항목 제거 (PD-242) ------------------------------------------------------------------------------------------
-  const MAX_DEDUPE_ROWS = 200000;
-  const ERROR_LITERALS = new Set(["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA", "#SPILL!", "#CALC!", "#CONNECT!", "#BLOCKED!"]);
-
-  function fnv1aStep(h, str) {
-    let x = h >>> 0;
-    for (let i = 0; i < str.length; i += 1) x = Math.imul(x ^ str.charCodeAt(i), 0x01000193) >>> 0;
-    return x;
-  }
+  // ---- ECMA-376 typed cell equality and O(R * K) streaming row deduplication (PD-242) ----
+  const KIND_EMPTY = 0;
+  const KIND_NUMBER = 1;
+  const KIND_TEXT = 2;
+  const KIND_BOOL = 3;
+  const KIND_ERROR = 4;
 
   function cellDedupeKey(entry) {
     const raw = String(entry?.value ?? "");
-    if (raw === "") return [0, ""];
+    if (raw === "") return [KIND_EMPTY, ""];
     const t = entry?.t || "";
-    if (t === "e" || (!t && ERROR_LITERALS.has(raw.toUpperCase()))) return [4, raw.toUpperCase()];
-    if (t === "b" || (!t && /^(?:true|false)$/i.test(raw))) return [3, raw.length === 4 ? "1" : "0"];
+    if (t === "e") return [KIND_ERROR, raw.toUpperCase()];
+    if (!t) {
+      const upper = raw.toUpperCase();
+      if (ERROR_LITERALS.has(upper)) return [KIND_ERROR, upper];
+    }
+    if (t === "b" || (!t && BOOL_TEXT_RE.test(raw))) return [KIND_BOOL, raw.length === 4 ? "1" : "0"];
     if (t !== "s") {
       const norm = entry?.style?.numFmt ? host.__EASYOFFICE_SHEET_UTILS__?.normalizeFormattedNumericCell?.(raw) ?? raw : raw;
       const trimmed = norm.trim();
       if (trimmed !== "") {
         const n = Number(trimmed);
-        if (Number.isFinite(n)) return [1, String(n === 0 ? 0 : n)];
+        if (Number.isFinite(n)) return [KIND_NUMBER, String(n === 0 ? 0 : n)];
       }
     }
-    return [2, raw.toLowerCase()];
+    return [KIND_TEXT, raw.toLowerCase()];
   }
 
-  function sameTuple(a, b) {
-    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  function fnvMix(hash, tag, val) {
+    let h = Math.imul(hash ^ (tag + 17), 0x01000193) >>> 0;
+    for (let i = 0; i < val.length; i += 1) {
+      h = Math.imul(h ^ val.charCodeAt(i), 0x01000193) >>> 0;
+    }
+    return Math.imul(h ^ val.length, 0x01000193) >>> 0;
+  }
+
+  function tuplesEqual(a, b) {
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) return false;
+    }
     return true;
   }
 
@@ -363,16 +397,16 @@
     for (let r = d1; r <= d2; r += 1) {
       let h = 0x811c9dc5;
       for (let j = 0; j < uniqueCols.length; j += 1) {
-        const [tag, val] = cellDedupeKey(ctx.cellAt(r, c1 + uniqueCols[j]));
-        tuple[j * 2] = tag;
-        tuple[j * 2 + 1] = val;
-        h = fnv1aStep(Math.imul(h ^ (tag + 17), 0x01000193) >>> 0, val);
+        const pair = cellDedupeKey(ctx.cellAt(r, c1 + uniqueCols[j]));
+        tuple[j * 2] = pair[0];
+        tuple[j * 2 + 1] = pair[1];
+        h = fnvMix(h, pair[0], pair[1]);
       }
       const list = buckets.get(h);
       if (list) {
         let dup = false;
         for (let m = 0; m < list.length; m += 1) {
-          if (sameTuple(list[m], tuple)) {
+          if (tuplesEqual(list[m], tuple)) {
             dup = true;
             break;
           }
@@ -396,9 +430,20 @@
     return { removed, remaining, rowMoves, clearFrom: d1 + remaining };
   }
 
-  // Single-pass O(R * K) duplicate scan over `cols` (0-based table column offsets). Keeps first occurrence.
+  function uniqueValidCols(cols, limit) {
+    const seen = new Set();
+    const out = [];
+    for (const c of cols || []) {
+      if (Number.isInteger(c) && c >= 0 && c < limit && !seen.has(c)) {
+        seen.add(c);
+        out.push(c);
+      }
+    }
+    return out.sort((a, b) => a - b);
+  }
+
   function planDedupe({ table, cols, ctx }) {
-    const uniqueCols = [...new Set((cols || []).filter((c) => Number.isInteger(c) && c >= 0 && c < table.columns.length))].sort((a, b) => a - b);
+    const uniqueCols = uniqueValidCols(cols, table.columns.length);
     if (uniqueCols.length === 0) return { error: "열을 하나 이상 선택" };
     const b = ctx.boxOf(table);
     const header = table.header !== false;
@@ -428,7 +473,7 @@
     if (numCols === 0 || numCols > 1000) return { error: "중복 제거 범위는 1,000열까지" };
     if (straddleConflict(ctx, box, ctx.tables)) return { error: "표와 겹쳐 실행할 수 없음" };
     if (ctx.merges?.some((m) => touches(box, m))) return { error: "병합된 칸이 있어 실행할 수 없음" };
-    const uniqueCols = [...new Set((cols || []).filter((c) => Number.isInteger(c) && c >= 0 && c < numCols))].sort((a, b) => a - b);
+    const uniqueCols = uniqueValidCols(cols, numCols);
     if (uniqueCols.length === 0) return { error: "열을 하나 이상 선택" };
     const d1 = box.r1 + (header ? 1 : 0);
     const d2 = box.r2;

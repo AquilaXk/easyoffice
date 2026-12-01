@@ -8,11 +8,8 @@
   // the layout. The workbook's structure protection is `{ structure, windows, pwd, revisions }` kept here and in the
   // undo snapshots. A password is only ever the engine's digest (`pwd`), never text.
   //
-  // The flags are the attributes of `sheetProtection` (ECMA-376 18.3.1.85); their names in the dialog and their
-  // order are those of the Korean spreadsheet help for 시트 보호 (the pages 시트 보호, 통합 문서 보호,
-  // 셀 서식: 보호). The set matches the permission points of the open spreadsheet engines compared (cell value, cell
-  // style, row and column style, insert and delete of rows and columns, sort, filter, select protected and
-  // unprotected cells, hyperlink, extra objects, pivot table).
+  // Permission flags follow ECMA-376 Part 1 §18.3.1.85 (`sheetProtection`) and §18.2.28
+  // (`workbookProtection`) workbook protection attributes with Korean spreadsheet labels.
 
   const FLAGS = [
     ["selectLockedCells", "잠긴 셀 선택"],
@@ -56,10 +53,18 @@
     return false;
   }
 
-  // Whether one run holds all of `a..b`.
+  // Binary search whether sorted disjoint interval list `runs` wholly covers `[a, b]`.
   function runCovers(runs, a, b) {
-    const hit = runs.find((r) => r[0] <= a && r[1] >= a);
-    return Boolean(hit) && hit[1] >= b;
+    let lo = 0;
+    let hi = runs.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const run = runs[mid];
+      if (run[1] < a) lo = mid + 1;
+      else if (run[0] > a) hi = mid - 1;
+      else return run[1] >= b;
+    }
+    return false;
   }
 
   // ---- the sheet's protection ------------------------------------------------------------------------

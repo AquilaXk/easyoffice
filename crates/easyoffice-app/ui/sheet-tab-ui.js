@@ -8,39 +8,38 @@
   const names = host.__EASYOFFICE_SHEET_TAB_NAMES__;
   const DRAG_START_PX = 4;
 
-  /** 포인터 X 좌표가 속하는 삽입 슬롯(왼쪽 절반이면 해당 탭 앞, 모든 탭 중심보다 오른쪽이면 끝 인덱스)을 구한다. */
   function dropSlot(items, x) {
-    for (let i = 0; i < items.length; i += 1) {
-      const midX = items[i].left + items[i].width * 0.5;
-      if (x < midX) return i;
+    let lo = 0;
+    let hi = items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const center = items[mid].left + items[mid].width * 0.5;
+      if (x < center) hi = mid;
+      else lo = mid + 1;
     }
-    return items.length;
+    return lo;
   }
 
-  // Where a tab of `items` (`{ left, width }`) dragged `dragX` pixels lands, and how far each other
-  // tab moves to make room.
+  // Computes landing index and sibling CSS translation offsets while dragging tab `activeIndex`.
   function dragTarget(items, activeIndex, dragX) {
-    const offsets = items.map(() => 0);
+    const offsets = new Array(items.length).fill(0);
     const active = items[activeIndex];
     if (!active) return { target: activeIndex, offsets };
     offsets[activeIndex] = dragX;
-    const left = active.left + dragX;
-    const right = left + active.width;
-    const middle = (item) => item.left + item.width / 2;
+    const shiftedLeft = active.left + dragX;
+    const shiftedRight = shiftedLeft + active.width;
     let target = activeIndex;
     if (dragX > 0) {
       for (let i = activeIndex + 1; i < items.length; i += 1) {
-        if (right > middle(items[i])) {
-          offsets[i] = -active.width;
-          target = i;
-        }
+        if (shiftedRight <= items[i].left + items[i].width * 0.5) break;
+        offsets[i] = -active.width;
+        target = i;
       }
     } else if (dragX < 0) {
       for (let i = activeIndex - 1; i >= 0; i -= 1) {
-        if (left < middle(items[i])) {
-          offsets[i] = active.width;
-          target = i;
-        }
+        if (shiftedLeft >= items[i].left + items[i].width * 0.5) break;
+        offsets[i] = active.width;
+        target = i;
       }
     }
     return { target, offsets };
@@ -260,8 +259,7 @@
       const dx = ev.clientX - drag.startX;
       if (!drag.moved && Math.abs(dx) < DRAG_START_PX) return;
       drag.moved = true;
-      // With Ctrl (Option on a Mac, as that program's help says) held the tab is copied: the tabs stay and a mark shows
-      // the slot (PD-209).
+      // Holding Ctrl (Option on macOS) switches reorder drag into copy-insert preview.
       drag.copy = Boolean(ev.ctrlKey || ev.altKey);
       bar()?.classList.toggle("copying", drag.copy);
       if (drag.copy) {

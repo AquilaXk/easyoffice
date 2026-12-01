@@ -1,17 +1,14 @@
 // Worksheet AutoFill engine (PD-206, PD-225): classifies homogeneous runs across formulas, dates,
-// linear/geometric number progressions, localized weekday/month cycles, and zero-padded numeric tokens,
-// extending values and shifting structured table column references under strict cell/step bounds.
+// linear/geometric number series, localized weekday/month cycles, and zero-padded numeric tokens,
+// extending series values and shifting structured table references within hard cell/step bounds.
 (function (host) {
   "use strict";
 
-  // Limits of one fill (a larger one is refused): lines past the source edge, and cells written.
   const MAX_FILL_STEPS = 100000;
   const MAX_FILL_CELLS = 1000000;
   const NUMERIC_RE = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
   const FORECAST_SCALE = 100000;
-  // A longer run of digits is not a counter (it stays an exact integer below 2^53).
   const MAX_EXTEND_DIGITS = 15;
-  const DIGIT_RUN = /\d+/g;
   const plainStyle = (style) => host.__EASYOFFICE_SHEET_PASTE_CORE__.plainStyle(style);
 
   const WEEK_KO = ["일", "월", "화", "수", "목", "금", "토"];
@@ -25,122 +22,154 @@
     enMonth1: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
     enMonth2: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
   });
-  const LOOP_NAMES = Object.keys(LOOP_SERIES);
 
-  function loopOf(text) {
-    for (const name of LOOP_NAMES) {
-      if (LOOP_SERIES[name].includes(text)) return { name, series: LOOP_SERIES[name] };
+  // O(1)-lookup reverse index built once for localized cyclic tokens (first series wins on overlap).
+  const LOOP_LOOKUP = (() => {
+    const map = new Map();
+    for (const name of Object.keys(LOOP_SERIES)) {
+      const series = LOOP_SERIES[name];
+      for (let i = 0; i < series.length; i += 1) {
+        if (!map.has(series[i])) map.set(series[i], { name, series, index: i });
+      }
+    }
+    return map;
+  })();
+
+  // Single reverse byte scan extracting the trailing decimal digit span (`0`..`9`) without regex allocs.
+  function splitTrailingCounter(text) {
+    const s = String(text);
+    let end = -1;
+    for (let i = s.length - 1; i >= 0; i -= 1) {
+      const code = s.charCodeAt(i);
+      if (code >= 48 && code <= 57) {
+        end = i + 1;
+        let start = i;
+        while (start > 0) {
+          const prev = s.charCodeAt(start - 1);
+          if (prev < 48 || prev > 57) break;
+          start -= 1;
+        }
+        const raw = s.slice(start, end);
+        return {
+          raw,
+          number: Number(raw),
+          before: s.slice(0, start),
+          after: s.slice(end),
+        };
+      }
     }
     return null;
   }
 
-  // The last run of digits of a text, with what comes before and after it (null without digits).
-  function matchExtendNumber(text) {
-    let last = null;
-    for (const m of String(text).matchAll(DIGIT_RUN)) last = m;
-    if (!last) return null;
-    const raw = last[0];
-    return {
-      raw,
-      number: Number(raw),
-      before: text.slice(0, last.index),
-      after: text.slice(last.index + raw.length),
-    };
-  }
-
   const isNumberText = (v) => v !== "" && NUMERIC_RE.test(v.trim()) && Number.isFinite(Number(v));
 
-  // The kind of one cell: "formula", "date", "number", "loop" (a name from a cycle list), "extend"
-  // (text that ends in or holds a number) or "other".
   function classify(entry, isDateCode) {
     if (!entry) return { type: "other" };
     if (entry.formula) return { type: "formula" };
     const v = String(entry.value ?? "");
     const code = entry.style?.numFmt || "";
-    if (code !== "@" && entry.t !== "s" && isNumberText(v)) return { type: code && isDateCode(code) ? "date" : "number" };
-    const loop = loopOf(v);
-    if (loop) return { type: "loop", key: loop.name };
-    const ext = matchExtendNumber(v);
-    if (ext && ext.raw.length <= MAX_EXTEND_DIGITS) return { type: "extend", key: ext.before + "\u0000" + ext.after };
+    if (code !== "@" && entry.t !== "s" && isNumberText(v)) {
+      return { type: code && isDateCode(code) ? "date" : "number" };
+    }
+    const cycleHit = LOOP_LOOKUP.get(v);
+    if (cycleHit) return { type: "loop", key: cycleHit.name };
+    const counter = splitTrailingCounter(v);
+    if (counter && counter.raw.length <= MAX_EXTEND_DIGITS) {
+      return { type: "extend", key: counter.before + "\u0000" + counter.after };
+    }
     return { type: "other" };
   }
 
-  // Runs of neighbouring cells of one kind: each run gets its own series.
-  function groupRuns(kinds) {
+  function partitionRuns(kinds) {
     const runs = [];
-    kinds.forEach((kind, i) => {
-      const run = runs[runs.length - 1];
-      if (run && run.type === kind.type && run.key === kind.key) run.idx.push(i);
+    for (let i = 0; i < kinds.length; i += 1) {
+      const kind = kinds[i];
+      const tail = runs[runs.length - 1];
+      if (tail && tail.type === kind.type && tail.key === kind.key) tail.idx.push(i);
       else runs.push({ type: kind.type, key: kind.key, idx: [i] });
-    });
+    }
     return runs;
   }
 
-  // Constant difference progression permitting a single sign inversion on periodic/clamped counters.
-  function hasConstantStep(arr) {
-    if (arr.length < 3) return true;
-    let delta = arr[1] - arr[0];
-    let inverted = false;
-    for (let i = 2; i < arr.length; i += 1) {
-      const cur = arr[i] - arr[i - 1];
+  // Single-pass verification of constant difference permitting at most one reflected bounce across 0.
+  function constantStepWithBounce(nums) {
+    if (nums.length < 2) return null;
+    if (nums.length === 2) return nums[1] - nums[0];
+    let delta = nums[1] - nums[0];
+    let bounced = false;
+    for (let i = 2; i < nums.length; i += 1) {
+      const cur = nums[i] - nums[i - 1];
       if (cur === delta) continue;
-      if (inverted || cur !== -delta) return false;
+      if (bounced || cur !== -delta) return null;
       delta = cur;
-      inverted = true;
+      bounced = true;
     }
-    return true;
+    return delta;
   }
 
-  function hasConstantRatio(arr) {
-    const ratio = arr[1] / arr[0];
-    for (let i = 1; i < arr.length; i += 1) {
-      if (arr[i] / arr[i - 1] !== ratio) return false;
+  function constantGeometricRatio(nums) {
+    if (nums.length < 3 || nums[0] === 0) return null;
+    const ratio = nums[1] / nums[0];
+    if (!Number.isFinite(ratio)) return null;
+    for (let i = 2; i < nums.length; i += 1) {
+      if (nums[i - 1] === 0 || nums[i] / nums[i - 1] !== ratio) return null;
     }
-    return true;
+    return ratio;
   }
 
-  // Ordinary least-squares regression line y = a + b * x over 1..n.
-  function fitLine(ys, forward) {
+  // Centered OLS linear extrapolation `y(n + k) = meanY + slope * ((n + k) - (n - 1) / 2)`.
+  function projectLinear(ys, forward, count) {
     const n = ys.length;
-    const meanX = (n + 1) / 2;
-    let meanY = 0;
-    for (let i = 0; i < n; i += 1) meanY += ys[i];
-    meanY /= n;
-    let cov = 0;
-    let varX = 0;
+    const center = (n - 1) * 0.5;
+    let sumY = 0;
+    for (let i = 0; i < n; i += 1) sumY += ys[i];
+    const meanY = sumY / n;
+    let sxy = 0;
+    let sxx = 0;
     for (let i = 0; i < n; i += 1) {
-      const dx = i + 1 - meanX;
-      cov += dx * (ys[i] - meanY);
-      varX += dx * dx;
+      const dx = i - center;
+      sxy += dx * (ys[i] - meanY);
+      sxx += dx * dx;
     }
-    const slope = varX === 0 ? (forward ? 1 : -1) : cov / varX;
-    return { a: meanY - slope * meanX, b: slope };
+    const slope = sxx === 0 ? (forward ? 1 : -1) : sxy / sxx;
+    const out = new Array(count);
+    for (let k = 0; k < count; k += 1) {
+      const y = meanY + slope * (n + k - center);
+      if (!Number.isFinite(y)) return null;
+      out[k] = String(Math.round(y * FORECAST_SCALE) / FORECAST_SCALE);
+    }
+    return out;
   }
 
-  function numberValues(cells, len, reverse) {
-    const nums = cells.map((c) => Number(c.value));
-    if (reverse) nums.reverse();
-    const out = new Array(len);
-    if (nums.length > 2 && hasConstantRatio(nums)) {
-      const ratio = nums[1] / nums[0];
+  function extendNumbers(cells, len, reverse) {
+    const nums = new Array(cells.length);
+    for (let i = 0; i < cells.length; i += 1) {
+      nums[i] = Number(cells[reverse ? cells.length - 1 - i : i].value);
+    }
+    const ratio = constantGeometricRatio(nums);
+    if (ratio !== null) {
+      const out = new Array(len);
       const base = nums[nums.length - 1];
-      for (let i = 0; i < len; i += 1) out[i] = Number((base * ratio ** (i + 1)).toPrecision(15));
-    } else {
-      const { a, b } = fitLine(nums, !reverse);
-      for (let i = 0; i < len; i += 1) out[i] = Math.round((a + b * (nums.length + i + 1)) * FORECAST_SCALE) / FORECAST_SCALE;
+      for (let i = 0; i < len; i += 1) {
+        const val = Number((base * ratio ** (i + 1)).toPrecision(15));
+        if (!Number.isFinite(val)) return null;
+        out[i] = String(val);
+      }
+      return out;
     }
-    return out.every(Number.isFinite) ? out.map(String) : null;
+    return projectLinear(nums, !reverse, len);
   }
 
-  function extendValues(cells, len, reverse) {
-    const texts = cells.map((c) => String(c.value));
-    const parts = texts.map(matchExtendNumber);
-    if (reverse) parts.reverse();
+  function extendCounters(cells, len, reverse) {
+    const parts = new Array(cells.length);
+    for (let i = 0; i < cells.length; i += 1) {
+      parts[i] = splitTrailingCounter(String(cells[reverse ? cells.length - 1 - i : i].value));
+    }
     let step = reverse ? -1 : 1;
     if (parts.length > 1) {
-      const nums = parts.map((p) => p.number);
-      if (!hasConstantStep(nums)) return null;
-      step = nums[nums.length - 1] - nums[nums.length - 2];
+      const delta = constantStepWithBounce(parts.map((p) => p.number));
+      if (delta === null) return null;
+      step = delta;
     }
     const anchor = parts[parts.length - 1];
     const out = new Array(len);
@@ -152,70 +181,79 @@
     return out;
   }
 
-  function loopValues(cells, len, reverse) {
-    const texts = cells.map((c) => String(c.value));
-    const { series } = loopOf(texts[0]);
+  function extendLoops(cells, len, reverse) {
+    const texts = new Array(cells.length);
+    for (let i = 0; i < cells.length; i += 1) {
+      texts[i] = String(cells[i].value);
+    }
+    const info = LOOP_LOOKUP.get(texts[0]);
+    if (!info) return null;
+    const series = info.series;
     const size = series.length;
     let step = reverse ? -1 : 1;
     if (texts.length > 1) {
-      let cycle = 0;
-      let nums = texts.map((t, i) => {
-        if (t !== series[0]) return series.indexOf(t) + cycle * size;
-        if (i === 0) return 0;
-        cycle += 1;
-        return cycle * size;
-      });
+      let wrap = 0;
+      const ordinals = new Array(texts.length);
+      for (let i = 0; i < texts.length; i += 1) {
+        const pos = series.indexOf(texts[i]);
+        if (pos === 0 && i > 0) wrap += 1;
+        ordinals[i] = pos + wrap * size;
+      }
       if (reverse) {
         texts.reverse();
-        nums = nums.reverse();
+        ordinals.reverse();
       }
-      if (!hasConstantStep(nums)) return null;
-      step = nums[nums.length - 1] - nums[nums.length - 2];
+      const delta = constantStepWithBounce(ordinals);
+      if (delta === null) return null;
+      step = delta;
     }
-    const at = series.indexOf(texts[texts.length - 1]);
+    const tailPos = series.indexOf(texts[texts.length - 1]);
     const out = new Array(len);
-    for (let i = 1; i <= len; i += 1) out[i - 1] = series[(((at + step * i) % size) + size) % size];
+    for (let i = 1; i <= len; i += 1) {
+      out[i - 1] = series[(((tailPos + step * i) % size) + size) % size];
+    }
     return out;
   }
 
-  const SERIES = { date: numberValues, number: numberValues, extend: extendValues, loop: loopValues };
+  const SERIES_BUILDERS = {
+    date: extendNumbers,
+    number: extendNumbers,
+    extend: extendCounters,
+    loop: extendLoops,
+  };
 
-  function seriesAllowed(lines) {
-    return lines.some((runs) => runs.some((run) => run.type !== "other" && run.type !== "formula"));
-  }
-
-  // Single scalar numeric seeds copy by default unless toggled; structured or multi-cell series auto-extend.
-  function prefersCopy(lines) {
-    return lines.every((runs) => runs.length === 1 && runs[0].type === "number" && runs[0].idx.length === 1);
-  }
-
-  // The fill of one line of the source: for each step away from the source, the index of the source
-  // cell it repeats and the series value that replaces the cell's text (null: the cell as it is).
-  function fillLine(cells, runs, count, reverse, series) {
+  function resolveSeries(cells, runs, count, reverse, series) {
     const size = cells.length;
     const runOf = new Array(size);
-    runs.forEach((run, at) => run.idx.forEach((i) => (runOf[i] = at)));
-    const steps = [];
-    const taken = runs.map(() => 0);
+    for (let r = 0; r < runs.length; r += 1) {
+      const idx = runs[r].idx;
+      for (let j = 0; j < idx.length; j += 1) runOf[idx[j]] = r;
+    }
+    const srcAt = new Array(count);
+    const runAt = new Array(count);
+    const ordAt = new Array(count);
+    const taken = new Array(runs.length).fill(0);
     for (let k = 0; k < count; k += 1) {
       const src = reverse ? size - 1 - (k % size) : k % size;
-      steps.push({ src, run: runOf[src], ordinal: taken[runOf[src]] });
-      taken[runOf[src]] += 1;
+      const rIdx = runOf[src];
+      srcAt[k] = src;
+      runAt[k] = rIdx;
+      ordAt[k] = taken[rIdx];
+      taken[rIdx] += 1;
     }
-    const values = runs.map((run, at) => {
-      const make = series ? SERIES[run.type] : null;
-      return make && taken[at] > 0 ? make(run.idx.map((i) => cells[i]), taken[at], reverse) : null;
+    const generated = runs.map((run, rIdx) => {
+      const fn = series ? SERIES_BUILDERS[run.type] : null;
+      return fn && taken[rIdx] > 0 ? fn(run.idx.map((i) => cells[i]), taken[rIdx], reverse) : null;
     });
-    return steps.map((s) => ({ src: s.src, value: values[s.run] ? values[s.run][s.ordinal] : null }));
+    const out = new Array(count);
+    for (let k = 0; k < count; k += 1) {
+      const seq = generated[runAt[k]];
+      out[k] = { src: srcAt[k], value: seq ? seq[ordAt[k]] : null };
+    }
+    return out;
   }
 
-  // ---- structured references in a fill (PD-225) ----------------------------------------------------------------
-  // A fill moves the column specifiers of a structured reference like a series: `Table1[Q1]` filled one cell to the right
-  // is `Table1[Q2]` (the spreadsheet program does it for a fill right or left and for a fill up or down with Ctrl; a copy
-  // and a plain fill up or down leave them). Every column name of the reference moves by the same number of columns of its
-  // table, in the table's order; past the first or last column the reference is `#REF!`. The syntax is the engine's
-  // (`structured_ref.rs`): a bracket group after a table's name or one that starts with `@`, `#` or `[`, `'` escapes
-  // `[`, `]`, `#`, `'` and `@`, and a column name with a special character sits in brackets of its own.
+  // ---- Structured reference column specifier shifting (ECMA-376 / [MS-XLSX] §2.2.2) ----
   const ESCAPABLE = "[]#'@";
   const MAX_GROUP_DEPTH = 4;
   const NAME_CHAR = /[\p{L}\p{N}_.\\]/u;
@@ -239,11 +277,9 @@
 
   const unescapeName = (raw) => raw.replace(/'([[\]#'@])/g, "$1");
   const escapeName = (name) => name.replace(/(['[\]#])/g, "'$1").replace(/^@/, "'@");
-  // ASCII punctuation (but `_`) and control characters need a bracket of their own.
   const needsBrackets = (name) => /[\x00-\x1f\x7f!-/:-@[-^`{-~]/.test(name);
   const written = (name, bracketed) => (bracketed || needsBrackets(name) ? "[" + escapeName(name) + "]" : escapeName(name));
 
-  // The elements of a group's inner text, split at the commas that are not inside brackets.
   function splitElements(inner) {
     const parts = [];
     let depth = 0;
@@ -262,7 +298,6 @@
     return parts;
   }
 
-  // `[a]` or `[a]:[b]` with every name mapped by `rename`; null when a name has no new name.
   function mapColumnElement(text, rename) {
     const t = text.trim();
     const end = groupEnd(t, 0);
@@ -275,7 +310,6 @@
     return second === null ? null : "[" + escapeName(first) + "]:[" + escapeName(second) + "]";
   }
 
-  // The group `[...]` with its column names mapped; the group itself when it names no column; null when one cannot move.
   function mapGroup(group, rename) {
     const inner = group.slice(1, -1);
     const s = inner.trimStart();
@@ -304,7 +338,6 @@
     return name === null ? null : "[" + written(name, false) + "]";
   }
 
-  // The index of the quote that closes the string or sheet name opening at `i` (a doubled quote stays inside).
   function quotedEnd(text, i) {
     for (let j = i + 1; j < text.length; j += 1) {
       if (text[j] !== text[i]) continue;
@@ -314,8 +347,6 @@
     return text.length - 1;
   }
 
-  // `formula` with the column specifiers of its structured references moved by `delta` columns of their tables.
-  // `tableFor(name)` answers `{ columns }` for the table of that name (`null`: the table the formula's cell is in).
   function shiftStructured(formula, delta, tableFor) {
     if (!formula.includes("[") || delta === 0) return formula;
     let out = "";
@@ -342,7 +373,8 @@
       i = end - 1;
       if (!table) continue;
       const rename = (name) => {
-        const at = table.columns.findIndex((col) => col.toLowerCase() === name.toLowerCase());
+        const lower = name.toLowerCase();
+        const at = table.columns.findIndex((col) => col.toLowerCase() === lower);
         return at < 0 || at + delta < 0 || at + delta >= table.columns.length ? null : table.columns[at + delta];
       };
       const mapped = mapGroup(formula.slice(open, end), rename);
@@ -352,14 +384,8 @@
     return out + formula.slice(copied);
   }
 
-  // The cells written by a fill of `source` ({ r1, c1, r2, c2 }, 1-based) by `count` lines in
-  // `direction` ("down", "up", "right" or "left"). `mode` is "auto" (the default for the content),
-  // "copy" or "toggle" (the other one). `cellAt(row, col)` answers `{ value, formula, style }` or
-  // undefined; `shiftFormula(text, dRow, dCol)` moves the relative references of a formula.
-  // Answers `{ edits, applyType }` or `{ refused: "limit" }`.
   function planFill(opts) {
     const { source: s, direction, count, cellAt, mode = "auto", shiftFormula, refOf, tableFor } = opts;
-    // The column specifiers of a structured reference move with the fill right or left and with Ctrl up or down (PD-225).
     const adjustColumns = Boolean(tableFor) && (direction === "right" || direction === "left" ? mode !== "copy" : mode === "toggle");
     const isDateCode = (code) => host.__EASYOFFICE_SHEET_NUMFMT__?.patternKind(code) === "date";
     const vertical = direction === "down" || direction === "up";
@@ -368,57 +394,81 @@
     const size = vertical ? s.r2 - s.r1 + 1 : s.c2 - s.c1 + 1;
     if (count < 1) return { edits: [], applyType: "copy" };
     if (count > MAX_FILL_STEPS || count * lineCount > MAX_FILL_CELLS) return { refused: "limit" };
-    const at = (line, i) => (vertical ? [s.r1 + i, s.c1 + line] : [s.r1 + line, s.c1 + i]);
-    const lines = [];
-    const sources = [];
+
+    const lines = new Array(lineCount);
+    const sources = new Array(lineCount);
+    let anySeries = false;
+    let onlySingleScalar = true;
+
     for (let line = 0; line < lineCount; line += 1) {
-      const cells = [];
-      for (let i = 0; i < size; i += 1) cells.push(cellAt(...at(line, i)));
-      sources.push(cells);
-      lines.push(groupRuns(cells.map((c) => classify(c, isDateCode))));
+      const cells = new Array(size);
+      const kinds = new Array(size);
+      for (let i = 0; i < size; i += 1) {
+        const r = vertical ? s.r1 + i : s.r1 + line;
+        const c = vertical ? s.c1 + line : s.c1 + i;
+        const entry = cellAt(r, c);
+        cells[i] = entry;
+        kinds[i] = classify(entry, isDateCode);
+      }
+      const runs = partitionRuns(kinds);
+      sources[line] = cells;
+      lines[line] = runs;
+      if (runs.some((run) => run.type !== "other" && run.type !== "formula")) anySeries = true;
+      if (!(runs.length === 1 && runs[0].type === "number" && runs[0].idx.length === 1)) {
+        onlySingleScalar = false;
+      }
     }
-    const allowed = seriesAllowed(lines);
-    const preferred = allowed && !prefersCopy(lines) ? "series" : "copy";
+
+    const preferred = anySeries && !onlySingleScalar ? "series" : "copy";
     const wanted = mode === "copy" ? "copy" : mode === "toggle" ? (preferred === "copy" ? "series" : "copy") : preferred;
-    const applyType = allowed ? wanted : "copy";
+    const applyType = anySeries ? wanted : "copy";
     const edits = [];
+
     for (let line = 0; line < lineCount; line += 1) {
-      const steps = fillLine(sources[line], lines[line], count, reverse, applyType === "series");
-      steps.forEach((step, k) => {
-        const [fromRow, fromCol] = at(line, step.src);
+      const steps = resolveSeries(sources[line], lines[line], count, reverse, applyType === "series");
+      for (let k = 0; k < steps.length; k += 1) {
+        const step = steps[k];
+        const fromRow = vertical ? s.r1 + step.src : s.r1 + line;
+        const fromCol = vertical ? s.c1 + line : s.c1 + step.src;
         const away = k + 1;
         const row = vertical ? (reverse ? s.r1 - away : s.r2 + away) : fromRow;
         const col = vertical ? fromCol : reverse ? s.c1 - away : s.c2 + away;
         const from = sources[line][step.src];
-        const edit = { ref: refOf(row, col), value: "", formula: "", style: plainStyle(from?.style) };
-        // The copy and series fills bring the hyperlink and matching phonetic along, or none (PD-218, PD-319).
-        edit.link = from?.link ?? null;
-        edit.ph = null;
+        const edit = {
+          ref: refOf(row, col),
+          value: "",
+          formula: "",
+          style: plainStyle(from?.style),
+          link: from?.link ?? null,
+          ph: null,
+        };
         if (from?.formula) {
           edit.formula = shiftFormula(from.formula, row - fromRow, col - fromCol);
-          if (adjustColumns) edit.formula = shiftStructured(edit.formula, vertical ? row - fromRow : col - fromCol, (name) => tableFor(name, fromRow, fromCol));
+          if (adjustColumns) {
+            edit.formula = shiftStructured(edit.formula, vertical ? row - fromRow : col - fromCol, (name) => tableFor(name, fromRow, fromCol));
+          }
         } else {
           edit.value = step.value ?? String(from?.value ?? "");
           if (from?.t) edit.t = from.t;
           if (edit.value && edit.value === from?.value && from?.ph && from.ph.b === edit.value) edit.ph = from.ph;
         }
         edits.push(edit);
-      });
+      }
     }
     return { edits, applyType };
   }
 
-  // The end row of a double click on the handle: the data of the column left of the source (else
-  // right of it) decides how far the fill goes, and the fill stops above data in the source columns.
-  // `hasContent(row, col)`; answers `{ end }`, null when nothing can be filled, or `{ refused: "limit" }`.
+  // Contiguous neighbor-column end row calculation for double-click auto-fill, clipped against occupied destination cells.
   function detectFillEnd(source, hasContent, maxRow, maxCol) {
     const { r2, c1, c2 } = source;
     const first = r2 + 1;
     if (first > maxRow) return null;
-    const side = [c1 - 1, c2 + 1].find((c) => c >= 1 && c <= maxCol && hasContent(first, c));
-    if (side === undefined) return null;
+    let guideCol = 0;
+    if (c1 - 1 >= 1 && hasContent(first, c1 - 1)) guideCol = c1 - 1;
+    else if (c2 + 1 <= maxCol && hasContent(first, c2 + 1)) guideCol = c2 + 1;
+    if (guideCol === 0) return null;
     let end = first;
-    while (end < maxRow && hasContent(end + 1, side)) {
+    while (end < maxRow && hasContent(end + 1, guideCol)) {
       end += 1;
       if (end - r2 > MAX_FILL_STEPS) return { refused: "limit" };
     }

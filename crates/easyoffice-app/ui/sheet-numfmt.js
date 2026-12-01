@@ -1,6 +1,5 @@
-// OOXML SpreadsheetML number format presets, category classification, and decimal adjustment
-// planner (PD-193) per ECMA-376 Part 1 §18.8.30 (`numFmt`). Pure string transforms with masked
-// quoted literals, `[...]` locale/color brackets, and `\x` escapes.
+// OOXML SpreadsheetML number format presets, category classification, and single-pass
+// section tokenizer / decimal precision planner (ECMA-376 Part 1 §18.8.30 / §18.8.31).
 (function (host) {
   "use strict";
 
@@ -8,48 +7,117 @@
   const MAX_CODE_BYTES = 255;
   const MAX_CODES = 512;
   const DEFAULT_CURRENCY = "₩";
-  // Masked currency symbols; default locale currency (Korean won) first.
   const CURRENCY_SYMBOLS = ["₩", "$", "¥", "€", "₽", "₫", "NT$", "HK$", "R$", "Rp", "zł", "﷼"];
 
   const isDefaultFormat = (code) => !code || String(code).trim().toLowerCase() === "general";
   const isTextFormat = (code) => String(code || "").trim() === "@";
-
   const getDecimalString = (length) => "0".repeat(Math.min(Math.max(0, Number(length) || 0), MAX_DECIMALS));
 
-  const MASK_RE = /"[^"]*"|\[[^\]]*\]|\\./g;
-  const MASK_BASE = 0xe000;
-  function mask(code) {
-    const kept = [];
-    const text = String(code).replace(MASK_RE, (m) => {
-      kept.push(m);
-      return String.fromCharCode(MASK_BASE + kept.length - 1);
-    });
-    return { text, restore: (s) => s.replace(/[\ue000-\uf8ff]/g, (ch) => kept[ch.charCodeAt(0) - MASK_BASE] ?? ch) };
+  // Tokenizes a format string into sections (split on unquoted/unbracketed `;`) where each
+  // token is `{ lit: boolean, text: string }` (`"..."`, `[...]`, `\x` are literal; unquoted syntax is not).
+  function splitSectionTokens(code) {
+    const s = String(code ?? "");
+    const sections = [[]];
+    let cur = sections[0];
+    let rawFrom = 0;
+
+    const flushSyntax = (end) => {
+      if (end > rawFrom) cur.push({ lit: false, text: s.slice(rawFrom, end) });
+    };
+
+    for (let i = 0; i < s.length; i += 1) {
+      const ch = s[i];
+      if (ch === '"') {
+        flushSyntax(i);
+        const start = i;
+        i += 1;
+        while (i < s.length && s[i] !== '"') i += 1;
+        if (i < s.length) i += 1;
+        cur.push({ lit: true, text: s.slice(start, i) });
+        rawFrom = i;
+        i -= 1;
+      } else if (ch === "[") {
+        flushSyntax(i);
+        const start = i;
+        i += 1;
+        while (i < s.length && s[i] !== "]") i += 1;
+        if (i < s.length) i += 1;
+        cur.push({ lit: true, text: s.slice(start, i) });
+        rawFrom = i;
+        i -= 1;
+      } else if (ch === "\\") {
+        flushSyntax(i);
+        const end = Math.min(s.length, i + 2);
+        cur.push({ lit: true, text: s.slice(i, end) });
+        rawFrom = end;
+        i = end - 1;
+      } else if (ch === ";") {
+        flushSyntax(i);
+        cur = [];
+        sections.push(cur);
+        rawFrom = i + 1;
+      }
+    }
+    flushSyntax(s.length);
+    return sections;
   }
 
-  // Rewrites fractional placeholder runs (`0` / `.0*`) across all format sections to `decimalLength`.
+  function rewriteSectionDecimals(tokens, decimalLength) {
+    const n = Math.min(Math.max(0, Number(decimalLength) || 0), MAX_DECIMALS);
+    const tail = (n > 0 ? "." : "") + getDecimalString(n);
+    const hasDot = tokens.some((tok) => !tok.lit && tok.text.includes("."));
+    let out = "";
+    if (hasDot) {
+      for (let i = 0; i < tokens.length; i += 1) {
+        const tok = tokens[i];
+        out += tok.lit ? tok.text : tok.text.replace(/\.0*/g, tail);
+      }
+      return out;
+    }
+    let inserted = false;
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (!inserted && !tok.lit) {
+        const replaced = tok.text.replace(/0+/, (m) => m + tail);
+        if (replaced !== tok.text) {
+          inserted = true;
+          out += replaced;
+          continue;
+        }
+      }
+      out += tok.text;
+    }
+    return out;
+  }
+
   function setPatternDecimal(patterns, decimalLength) {
-    const { text, restore } = mask(patterns);
-    const digits = getDecimalString(decimalLength);
-    const dot = decimalLength > 0 ? "." : "";
-    const out = text.split(";").map((pattern) => {
-      if (/\.0?/.test(pattern)) return pattern.replace(/\.0*/g, dot + digits);
-      if (/0([^0]?)|0$/.test(pattern)) return pattern.replace(/0([^0]+)|0$/, `0${dot}${digits}$1`);
-      return pattern;
-    });
-    return restore(out.join(";"));
+    const sections = splitSectionTokens(patterns);
+    const out = new Array(sections.length);
+    for (let i = 0; i < sections.length; i += 1) {
+      out[i] = rewriteSectionDecimals(sections[i], decimalLength);
+    }
+    return out.join(";");
   }
 
-  const isPatternHasDecimal = (pattern) => {
-    const { text } = mask(pattern);
-    return /\.0?/.test(text) || /0([^0]?)|0$/.test(text);
-  };
+  function isPatternHasDecimal(pattern) {
+    const sections = splitSectionTokens(pattern);
+    for (let s = 0; s < sections.length; s += 1) {
+      for (let i = 0; i < sections[s].length; i += 1) {
+        const tok = sections[s][i];
+        if (!tok.lit && (tok.text.includes(".") || tok.text.includes("0"))) return true;
+      }
+    }
+    return false;
+  }
 
-  // Extracts decimal placeholder count from the primary section.
   function decimalsOf(pattern, fallback = 0) {
     if (!pattern) return fallback;
-    const first = mask(pattern).text.split(";")[0];
-    const m = /\.([0#?]*)/.exec(first);
+    const first = splitSectionTokens(pattern)[0];
+    let syntax = "";
+    for (let i = 0; i < first.length; i += 1) {
+      if (!first[i].lit) syntax += first[i].text;
+    }
+    const m = /\.([0#?]*)/.exec(syntax);
     return m ? m[1].length : fallback;
   }
 
@@ -65,11 +133,8 @@
     return `0.${"0".repeat(Math.max(2, len))}E+00`;
   }
 
-  // Codes whose digits the decimal commands edit; dates, times, fractions and text are left alone.
   const DECIMAL_KINDS = new Set(["number", "currency", "accounting", "percent", "scientific", "custom"]);
 
-  // New codes for `cells` ([{ code, raw }]) after adding (`delta` 1) or removing (-1) a decimal place.
-  // Returns one entry per cell: the new code, or undefined for a cell that stays as it is.
   function planDecimalChange(cells, delta) {
     let maxDecimals = 0;
     for (const { code, raw } of cells) {
@@ -118,7 +183,6 @@
   ]);
   const presetById = (id) => PRESETS.find((p) => p.id === id) || null;
 
-  // Korean built-in date and time codes (ECMA-376 built-ins 31-34 and long date formats).
   const KO_DATES = ["yyyy-MM-dd", "yyyy. mm. dd.", 'yyyy"년" m"월" d"일"', '[$-412]yyyy"년" m"월" d"일" dddd', 'yyyy"년" m"월"', "mm-dd", 'm"월" d"일"'];
   const KO_TIMES = ["h:mm:ss", "h:mm", "[$-412]AM/PM hh:mm", "[$-412]AM/PM h:mm", "[$-412]AM/PM h:mm:ss", 'h"시" mm"분"', 'h"시" mm"분" ss"초"'];
   const KO_DATE_TIMES = ["yyyy-m-d h:mm", "[$-412]mm-dd AM/PM hh:mm"];
@@ -126,13 +190,10 @@
   const TIME_CODES = Object.freeze(KO_TIMES);
   const DATE_SAMPLE = "11175.562847222222";
 
-  // The fraction list of the dialog: up to one, two or three digits of the denominator, or the halves to hundredths.
   const FRACTION_CODES = Object.freeze(["# ?/?", "# ??/??", "# ???/???", "# ?/2", "# ?/4", "# ?/8", "# ?/16", "# ?/10", "# ?/100"]);
-
-  // The 기타 category: the postal and resident registration number, and the number read in Hanja or Hangul digits.
   const SPECIAL_CODES = Object.freeze(["00000", "000000-0000000", "[DBNum1]General", "[DBNum2]General", "[DBNum3]General", "[DBNum4]General"]);
+  const SPECIAL_SET = new Set(SPECIAL_CODES);
 
-  // The names the list shows for the codes whose text is no help (the fractions, the 기타 category).
   const LIST_LABELS = Object.freeze({
     "# ?/?": "한 자리 분모",
     "# ??/??": "두 자리 분모",
@@ -151,7 +212,6 @@
     "[DBNum4]General": "숫자(한글)",
   });
 
-  // Negative number styles supported by number and currency categories.
   const NEGATIVES = Object.freeze([
     { id: "minus", label: "-1,234.00" },
     { id: "red-minus", label: "-1,234.00 (빨강)" },
@@ -159,7 +219,6 @@
     { id: "red-paren", label: "(1,234.00) (빨강)" },
   ]);
 
-  // `body` is the digits part (`#,##0.00`, `"₩"#,##0`); `negative` is a NEGATIVES id.
   function withNegative(body, negative) {
     switch (negative) {
       case "red-minus":
@@ -178,7 +237,6 @@
     return (thousands ? "#,##0" : "0") + (n > 0 ? "." + "0".repeat(n) : "");
   }
 
-  // The code a dialog category builds from its fields; `fields` is { decimals, thousands, symbol, negative, code }.
   function buildCode(kind, fields) {
     const f = { decimals: 2, thousands: true, symbol: DEFAULT_CURRENCY, negative: "minus", code: "", ...fields };
     switch (kind) {
@@ -201,37 +259,39 @@
     }
   }
 
-  // Classifies an OOXML number format code into a dialog category.
+  // Classifies an OOXML number format code by inspecting unquoted syntax tokens in its primary section.
   function patternKind(code) {
     const c = String(code || "");
     if (isDefaultFormat(c)) return "general";
     if (isTextFormat(c)) return "text";
-    if (SPECIAL_CODES.includes(c)) return "special";
-    const literal = c.split(";")[0];
-    const plain = mask(literal).text;
+    if (SPECIAL_SET.has(c)) return "special";
+    const first = splitSectionTokens(c)[0];
+    let plain = "";
+    let rawFirst = "";
+    for (let i = 0; i < first.length; i += 1) {
+      rawFirst += first[i].text;
+      if (!first[i].lit) plain += first[i].text;
+    }
     if (/E[+-]/i.test(plain)) return "scientific";
     if (plain.includes("%")) return "percent";
     if (/\?\/[?\d]/.test(plain)) return "fraction";
     const clock = plain.replace(/AM\/PM|A\/P/gi, "");
-    const hasTime = /\[(?:h+|m+|s+)\]/i.test(literal) || /[hs]/i.test(clock) || clock !== plain;
+    const hasTime = /\[(?:h+|m+|s+)\]/i.test(rawFirst) || /[hs]/i.test(clock) || clock !== plain;
     const hasDate = /[yd]/i.test(clock) || /m{3,}/i.test(clock) || (/m/i.test(clock) && !hasTime && !/[0#]/.test(clock));
     if (hasDate) return "date";
     if (hasTime) return "time";
-    if (CURRENCY_SYMBOLS.some((sym) => literal.includes(sym)) || literal.includes("[$")) {
-      return /"\s+#|\*\s/.test(literal) ? "accounting" : "currency";
+    if (CURRENCY_SYMBOLS.some((sym) => rawFirst.includes(sym)) || rawFirst.includes("[$")) {
+      return /"\s+#|\*\s/.test(rawFirst) ? "accounting" : "currency";
     }
     return /[0#]/.test(plain) ? "number" : "custom";
   }
 
-  // A number wider than its cell shows as hash marks, as spreadsheets do: `measure(text)` is the text's
-  // width and `width` the room in the cell; the marks fill the room (at least one).
   function fitNumber(text, width, measure) {
     if (measure(text) <= width) return text;
     const mark = measure("#");
     return "#".repeat(Math.max(1, mark > 0 ? Math.floor(width / mark) : 1));
   }
 
-  // The code is something the sheet can hold: within the length and count bounds.
   const codeWithinBounds = (code) => new TextEncoder().encode(String(code)).length <= MAX_CODE_BYTES && !/[\u0000-\u001f]/.test(code);
 
   host.__EASYOFFICE_SHEET_NUMFMT__ = Object.freeze({

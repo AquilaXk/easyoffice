@@ -66,23 +66,24 @@
     return "Sheet" + n;
   }
 
-  // The longest start of `text` that fits `units` UTF-16 units without splitting a character.
-  function fit(text, units) {
-    let out = "";
-    for (const ch of text) {
-      if (out.length + ch.length > units) break;
-      out += ch;
-    }
-    return out;
+  // O(1) UTF-16 code-unit boundary truncation preventing split surrogate pairs.
+  function clampUtf16Units(text, units) {
+    if (units <= 0) return "";
+    if (text.length <= units) return text;
+    let cut = units;
+    const prev = text.charCodeAt(cut - 1);
+    if (prev >= 0xd800 && prev <= 0xdbff) cut -= 1;
+    return text.slice(0, cut);
   }
 
-  // "<name> (2)", "<name> (3)", ...: the copy of the sheet shown as `label`, cut to fit.
+  // Generates the next free `"<name> (2)"`, `"<name> (3)"` copy name within 31 UTF-16 units.
   function copyName(label, names) {
-    const base = String(label).replace(/[:\\/?*[\]\p{Cc}]/gu, "_");
+    const clean = String(label).replace(/[:\\/?*[\]\p{Cc}]/gu, "_");
     for (let n = 2; ; n += 1) {
       const suffix = " (" + n + ")";
-      const name = fit(base, MAX_NAME_UNITS - suffix.length).replace(/'+$/, "") + suffix;
-      if (!isTaken(name, names) && !problemOf(name)) return name;
+      const prefix = clampUtf16Units(clean, MAX_NAME_UNITS - suffix.length).replace(/'+$/, "");
+      const candidate = prefix + suffix;
+      if (!isTaken(candidate, names) && !problemOf(candidate)) return candidate;
     }
   }
 

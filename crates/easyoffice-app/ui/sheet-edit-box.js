@@ -1,6 +1,6 @@
-// W3C CSS Box Model cell editor overlay sizing and DOM caret placement helpers.
-// Unwrapped cells widen horizontally to the right viewport edge before wrapping down; wrapped cells
-// keep cell width and expand vertically across sibling cells (`--ew`, `--eh`, `--ch`).
+// W3C CSS Box Model cell editor overlay sizing and DOM Selection/Range caret helpers.
+// Expands unwrapped cells rightward within available viewport width before wrapping vertically;
+// keeps wrapped cell widths anchored and stretches vertical CSS custom properties (`--ew`, `--eh`, `--ch`).
 (function (host) {
   "use strict";
 
@@ -8,19 +8,23 @@
   const BORDER = 2;
 
   function fitEditBox({ cellW, cellH, naturalW, availW, wrap, heightAt }) {
-    const keep = { grow: false, wrap: false, w: cellW, h: cellH };
     if (wrap) {
-      const h = Math.ceil(heightAt(cellW));
-      return h > cellH ? { grow: true, wrap: true, w: cellW, h } : keep;
+      const wrappedH = Math.ceil(heightAt(cellW));
+      return wrappedH > cellH ? { grow: true, wrap: true, w: cellW, h: wrappedH } : { grow: false, wrap: false, w: cellW, h: cellH };
     }
-    const want = Math.ceil(naturalW) + GAP;
-    if (want <= cellW) return keep;
-    const maxW = Math.max(cellW, availW - BORDER * 2);
-    if (want <= maxW) return { grow: true, wrap: false, w: want, h: cellH };
-    return { grow: true, wrap: true, w: maxW, h: Math.max(cellH, Math.ceil(heightAt(maxW))) };
+    const targetW = Math.ceil(naturalW) + GAP;
+    if (targetW <= cellW) return { grow: false, wrap: false, w: cellW, h: cellH };
+    const limitW = Math.max(cellW, availW - BORDER * 2);
+    if (targetW <= limitW) return { grow: true, wrap: false, w: targetW, h: cellH };
+    return {
+      grow: true,
+      wrap: true,
+      w: limitW,
+      h: Math.max(cellH, Math.ceil(heightAt(limitW))),
+    };
   }
 
-  const finite = (n) => typeof n === "number" && Number.isFinite(n);
+  const isFiniteNum = (n) => typeof n === "number" && Number.isFinite(n);
 
   function createEditBox({ document, isFixedRow, rowHeightOf }) {
     const viewport = () => document.getElementById("sheet-viewport");
@@ -28,24 +32,19 @@
     function release(td) {
       if (!td.classList.contains("edit-grow")) return;
       td.classList.remove("edit-grow", "edit-wrap");
-      for (const name of ["--ew", "--eh", "--ch"]) td.style.removeProperty(name);
+      td.style.removeProperty("--ew");
+      td.style.removeProperty("--eh");
+      td.style.removeProperty("--ch");
     }
 
-    function naturalWidth(td) {
-      td.classList.add("edit-measure");
-      const width = td.offsetWidth;
-      td.classList.remove("edit-measure");
-      return width;
-    }
-
-    function roomRight(td) {
+    function computeAvailableWidth(td) {
       const vp = viewport();
       if (!vp || typeof vp.getBoundingClientRect !== "function") return NaN;
       const scrollbarW = (vp.offsetWidth || 0) - (vp.clientWidth || 0);
       return vp.getBoundingClientRect().right - scrollbarW - td.getBoundingClientRect().left;
     }
 
-    function measureHeightAt(td, w, wrap) {
+    function probeHeight(td, w, wrap) {
       td.classList.add("edit-grow");
       td.classList.toggle("edit-wrap", wrap);
       td.style.setProperty("--ew", w + "px");
@@ -60,22 +59,29 @@
       if (wrap && !isFixedRow(td)) return;
       const cellW = td.offsetWidth;
       const modelH = typeof rowHeightOf === "function" ? rowHeightOf(td) : NaN;
-      const cellH = finite(modelH) && modelH > 0 ? modelH : td.offsetHeight;
-      if (!finite(cellW) || !finite(cellH) || cellW <= 0) return;
-      const naturalW = wrap ? 0 : naturalWidth(td);
-      if (!finite(naturalW)) return;
-      const availW = roomRight(td);
+      const cellH = isFiniteNum(modelH) && modelH > 0 ? modelH : td.offsetHeight;
+      if (!isFiniteNum(cellW) || !isFiniteNum(cellH) || cellW <= 0) return;
+
+      let naturalW = 0;
+      if (!wrap) {
+        td.classList.add("edit-measure");
+        naturalW = td.offsetWidth;
+        td.classList.remove("edit-measure");
+        if (!isFiniteNum(naturalW)) return;
+      }
+
+      const availW = computeAvailableWidth(td);
       const box = fitEditBox({
         cellW,
         cellH,
         naturalW,
-        availW: finite(availW) ? availW : cellW,
+        availW: isFiniteNum(availW) ? availW : cellW,
         wrap,
-        heightAt: (w) => measureHeightAt(td, w, true),
+        heightAt: (w) => probeHeight(td, w, true),
       });
       if (!box.wrap) {
-        const minH = Math.ceil(measureHeightAt(td, box.w, false));
-        if (finite(minH) && minH > cellH) {
+        const minH = Math.ceil(probeHeight(td, box.w, false));
+        if (isFiniteNum(minH) && minH > cellH) {
           box.grow = true;
           box.h = Math.max(box.h, minH);
         }
@@ -96,20 +102,20 @@
     const selObj = typeof hostEnv.getSelection === "function" ? hostEnv.getSelection() : null;
     if (!selObj || typeof document.createRange !== "function") return;
     const range = document.createRange();
-    const node = td.firstChild;
-    if (node && node.nodeType === 3) {
-      const len = (node.textContent || "").length;
-      const a = Math.max(0, Math.min(from, len));
-      const b = Math.max(a, Math.min(to, len));
-      range.setStart(node, a);
-      range.setEnd(node, b);
+    const first = td.firstChild;
+    if (first && first.nodeType === 3) {
+      const len = (first.textContent || "").length;
+      const startOff = Math.max(0, Math.min(from, len));
+      const endOff = Math.max(startOff, Math.min(to, len));
+      range.setStart(first, startOff);
+      range.setEnd(first, endOff);
     } else if (typeof range.selectNodeContents === "function") {
       range.selectNodeContents(td);
       range.collapse?.(false);
     } else {
-      const end = (td.childNodes || []).length;
-      range.setStart(td, end);
-      range.setEnd(td, end);
+      const count = (td.childNodes || []).length;
+      range.setStart(td, count);
+      range.setEnd(td, count);
     }
     selObj.removeAllRanges?.();
     selObj.addRange?.(range);
@@ -129,34 +135,38 @@
     }
   }
 
+  // Iterative preorder DOM traversal avoiding call-stack depth overflow on nested markup.
   function textOffsetIn(root, target, offset) {
     if (target === root) {
       let acc = 0;
-      const limit = Math.min(offset, (root.childNodes || []).length);
-      for (let i = 0; i < limit; i += 1) acc += (root.childNodes[i].textContent || "").length;
+      const children = root.childNodes || [];
+      const limit = Math.min(offset, children.length);
+      for (let i = 0; i < limit; i += 1) acc += (children[i].textContent || "").length;
       return acc;
     }
     let acc = 0;
-    let found = false;
-    const walkNodes = (el) => {
-      for (const child of el.childNodes || []) {
-        if (found) return;
-        if (child === target) {
-          found = true;
-          if (child.nodeType === 3) {
-            acc += Math.max(0, Math.min(offset, (child.textContent || "").length));
-          } else {
-            const limit = Math.min(offset, (child.childNodes || []).length);
-            for (let i = 0; i < limit; i += 1) acc += (child.childNodes[i].textContent || "").length;
-          }
-          return;
+    const rootChildren = root.childNodes || [];
+    const stack = [];
+    for (let i = rootChildren.length - 1; i >= 0; i -= 1) stack.push(rootChildren[i]);
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (node === target) {
+        if (node.nodeType === 3) {
+          return acc + Math.max(0, Math.min(offset, (node.textContent || "").length));
         }
-        if (child.nodeType === 3) acc += (child.textContent || "").length;
-        else walkNodes(child);
+        const kids = node.childNodes || [];
+        const limit = Math.min(offset, kids.length);
+        for (let i = 0; i < limit; i += 1) acc += (kids[i].textContent || "").length;
+        return acc;
       }
-    };
-    walkNodes(root);
-    return found ? acc : null;
+      if (node.nodeType === 3) {
+        acc += (node.textContent || "").length;
+      } else {
+        const kids = node.childNodes || [];
+        for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
+      }
+    }
+    return null;
   }
 
   function spliceTextAt(raw, start, end, ch) {
