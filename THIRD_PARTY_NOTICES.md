@@ -194,65 +194,6 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE
 ```
 
-## Apache ECharts (Apache-2.0)
-
-Source: https://github.com/apache/echarts (commit 34f4d927eafe; Copyright 2017-2025 The Apache Software Foundation). This product includes software developed at The Apache Software Foundation (https://www.apache.org/). Nothing is vendored or linked. PD-402 follows its layout rules in the SVG chart renderers: `src/chart/pie/pieLayout.ts` lines 35-150 and `src/util/layout.ts` `getCircleLayout` lines 225-251 (sector angles `value * 2π / sum`, inner and outer radius as percentages of half the smaller side) in `crates/easyoffice-app/ui/chart-kind-doughnut.js`; `src/coord/radar/Radar.ts` lines 130-170 (axis angles from the start angle, radius 75%, five splits) in `chart-kind-radar.js`; `src/chart/candlestick/candlestickLayout.ts` lines 60-118 and 256-277 (body between open and close, whisker between low and high, body half a band wide) in `chart-kind-stock.js`; the square-root symbol size of `src/chart/scatter/ScatterSeries.ts` in `chart-kind-bubble.js`. Only the formulas are reimplemented; no source text is copied. The full Apache License 2.0 text (see the Spectrum CSS entry below) applies identically.
-## PptxGenJS (MIT)
-
-Source: https://github.com/gitbrent/PptxGenJS (`src/gen-xml.ts`, `src/gen-objects.ts`, `src/pptxgen.ts`; Copyright (c) 2015-present Brent Ely; commit 3c9ec1b687c1). Nothing is vendored or linked. PD-402 follows its `LAYOUT_*` size table (`src/pptxgen.ts` lines 315-324) and the `p:sldSz` without a type (`src/gen-xml.ts` line 1802) in `crates/easyoffice-formats/src/rich_slide_aspect.rs`, and its table grid convention (`src/gen-xml.ts` lines 213-282: `gridSpan` and `rowSpan` on the origin cell, `hMerge` and `vMerge` on the covered cells) in `crates/easyoffice-formats/src/rich_slide_table.rs`. `crates/easyoffice-formats/src/pptx_ext_write.rs` and `crates/easyoffice-app/ui/slide-fx.js` follow its unit conventions and element shapes for slide extensions: rotation and angles in 60000ths of a degree, shadow blur and distance in EMU, shadow opacity in 1000ths of a percent, `spcPct` line spacing, `p:bg`, `a:outerShdw`, `a:buChar` and `a:buAutoNum`. It has no animation writer, so the `p:timing` skeleton is written to ECMA-376 19.5 instead. PD-398 follows its element names and attribute values for slide transitions (`p:transition`, `src/gen-xml.ts`) in `crates/easyoffice-formats/src/pptx_transition.rs` and its theme part (`a:clrScheme` slot order) in `pptx_deck_settings.rs`; nothing is copied.
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2015-present Brent Ely
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## reveal.js (MIT)
-
-Source: https://github.com/hakimel/reveal.js (`js/controllers/fragments.js`; Copyright (c) 2011-2024 Hakim El Hattab, http://hakim.se). Nothing is vendored or linked. `crates/easyoffice-app/ui/slide-show-anim.js` follows its stepping model for animations in the slide show: one step per "next", one step taken back per "previous", an element hidden until its step. The effects are Web Animations, and the steps follow the start modes of the file formats.
-
-PD-398 follows three more parts at commit e240e175232fa2de660a02bc0d7bf5f655b159bb (Copyright (C) 2011-2025 Hakim El Hattab): `js/controllers/overview.js` lines 98-135 and 230-253 (the cell scale `max(vmin / 5, 150) / vmin` and "a click leaves the overview and shows that slide") in `crates/easyoffice-app/ui/slide-overview.js`; `js/reveal.js` lines 2328-2398 (`cueAutoSlide`: the slide's own wait, no timer after the last slide unless `loop`) in `crates/easyoffice-app/ui/slide-show-timing.js`; `css/reveal.scss` lines 831-848 (slide), 896-916 (zoom) and 1068-1074 (fade) for the slide transition styles in `crates/easyoffice-app/ui/styles.css`. No code is copied: the structure, the constants and the formulas are followed.
-
-```
-Copyright (C) 2011-2024 Hakim El Hattab, http://hakim.se, and reveal.js contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## Lucide (ISC; Feather icons MIT)
 
 Source: https://github.com/lucide-icons/lucide (`icons/chevron-down.svg`, `icons/chevron-up.svg`, Copyright (c) 2026 Lucide Icons and Contributors).
@@ -11143,34 +11084,6 @@ SOFTWARE.
 
 ## Spreadsheet window: goal seek and advanced filter (`PD-400`)
 
-### goal-seek 0.1.4 (MIT)
-
-Source: https://github.com/adam-hanna/goalSeek.js (npm `goal-seek` 0.1.4, `lib/index.js` lines 6-69). Adapted into `crates/easyoffice-app/ui/sheet-goal-seek.js` (`seek`): the residual and the first step `x + y`, the secant step `x - y / g` with `g = (y1 - y) / y`, the cap of a step. Changes: asynchronous evaluation (the engine answers each value), an absolute tolerance of 0.001 and at most 100 iterations (the defaults of the spreadsheet program's 목표값 찾기), a result object instead of thrown errors, and a fail-closed stop when a value is not a finite number.
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2020 Adam Hanna
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### Advanced filter
 
 `crates/easyoffice-app/ui/sheet-adv-filter.js` is cleanroom code. The meaning of the criteria range (the first row names list columns, the rows below are alternatives, the cells of a row all hold) follows the standard spreadsheet criteria-range semantics; each criteria row is judged by the engine's own auto filter conditions (`crates/easyoffice-sheet/src/filter`).
@@ -11181,42 +11094,9 @@ SOFTWARE.
 
 `crates/easyoffice-app/ui/sheet-consolidate.js` and `sheet-consolidate-ui.js` take no code. No library under an allowed licence was found for this command (`PD-400`), so it is written from the behaviour that the spreadsheet program's help page "여러 워크시트의 데이터 통합" describes (by position, or by category with the labels of the first row, the left column or both; a label found in one range only adds a row or a column; the function and the references are chosen in a dialog), and the numbers come from the engine's own `SUBTOTAL` (the same functions as 부분합). No source of the program or of a library was read for it.
 
-### jQuery Sparkline 2.1.3 (New BSD License)
-
-Source: https://github.com/gwatts/jquery.sparkline (commit `657f42892ee384691e2540fae1f04058da4145d5`: `src/chart-line.js` lines 163-347, `src/chart-bar.js` lines 59-145 and 193-254, `src/chart-tristate.js` lines 67-96). Adapted into `crates/easyoffice-app/ui/sheet-spark-svg.js` (`render`): the plot area, the rounded x position and the y position of a point of a line, the path that breaks at an empty value, the base line, bar height (`floor(height * |v - base| / range) + 1`) and the bars above and below it of a column chart, and the bars up and down and the thin line of a win/loss chart. Changes: the shapes are written as one SVG text and not as canvas calls; the bars share the width of the cell; the bounds, the eight colours and the point options are the sparkline group's of the XLSX extension; an empty cell is a gap, a zero or a span by the group's setting. Only the geometry was ported; the library's option system, canvas and VML drawing and event code were not.
-
-```
-New BSD License
-
-Copyright (c) 2012, Splunk Inc.
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-    * Redistributions of source code must retain the above copyright notice,
-      this list of conditions and the following disclaimer.
-    * Redistributions in binary form must reproduce the above copyright notice,
-      this list of conditions and the following disclaimer in the documentation
-      and/or other materials provided with the distribution.
-    * Neither the name of Splunk Inc nor the names of its contributors may
-      be used to endorse or promote products derived from this software without
-      specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
-EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
-OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
-SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT
-OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
 ### Sparkline XML (`x14:sparklineGroups`)
 
-`crates/easyoffice-formats/src/sheet_sparkline.rs` and `xlsx_sparklines.rs` take no code. The spreadsheet library openpyxl (MIT, version 3.1.5, already listed above) only names this worksheet extension's URI in its table of extension names (`openpyxl/xml/constants.py` line 117) and has no reader or writer for it (checked in the 3.1.5 wheel), so the element and attribute names, their defaults and the limits (`lineWeight` 0 to 1584 points, the date axis reference over one row or column) are those of the open specification of the extension, MS-XLSX 2.4.8 `sparklineGroups`, 2.6.6 `CT_SparklineGroups`, 2.6.7 `CT_SparklineGroup` and 2.6.8 `CT_Sparklines`. Unknown worksheet extensions are kept as written and written back.
+`crates/easyoffice-formats/src/sheet_sparkline.rs` and `xlsx_sparklines.rs` take no code. The element and attribute names, their defaults and the limits (`lineWeight` 0 to 1584 points, the date axis reference over one row or column) are those of the open specification of the extension, MS-XLSX 2.4.8 `sparklineGroups`, 2.6.6 `CT_SparklineGroups`, 2.6.7 `CT_SparklineGroup` and 2.6.8 `CT_Sparklines`. Unknown worksheet extensions are kept as written and written back.
 
 ## Copilot panel chat screen (assistant-ui, MIT; `PD-388`)
 
@@ -11283,40 +11163,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Word processor window: paragraph, tab stop, drop cap, equation and style rules (`PD-401`)
-
-### docx-preview paragraph, tab stop, drop cap and equation rules (Apache-2.0)
-
-Source: https://github.com/VolodymyrBaydalka/docxjs (`src/document-parser.ts` `parseFrame` lines 582-587, `parseBorderProperties` 1536 and on, `mmlTagMap` 29-54, `parseMathElement` 747-766; `src/html-renderer.ts` the math cases of `renderElement` 806-871, `renderMmlRadical` 1237, `renderMmlDelimiter` 1248, `renderMmlNary` 1258, `renderMmlPreSubSuper` 1284, `renderMmlGroupChar` 1300, `renderMmlBar` 1311, `renderMllList` 1326, the section `columns` style 313-319; `src/javascript.ts` `updateTabStop` 24-93; commit 28682e309a2b0e2a0162f72523ee42015cd2d1ee, Apache License 2.0, Copyright (c) 2016-2023 Volodymyr Baydalka; the project has no NOTICE file at that commit, the full license text is reproduced in the generated section above). `crates/easyoffice-app/ui/doc-word-math.js` ports the OMML to MathML element map (five places drawn wrongly by the original are corrected and listed in its header), `crates/easyoffice-app/ui/doc-word-tabs.js` ports the tab stop width rule (sorted stops, default stops past the last one, the first stop right of the tab, right, center and decimal stops measured by the text up to the next tab), `crates/easyoffice-app/ui/doc-drop-cap.js` and `doc-para-border.js` follow `parseFrame` (a drop cap paragraph floats left) and `parseBorderProperties` (the `w:pBdr` sides become CSS borders), and `crates/easyoffice-app/ui/doc-word-columns.js` uses the section's `column-count`, `column-gap` and `column-rule`. `crates/easyoffice-formats/src/rich_read_ooxml/word_blocks.rs` reads the same elements into the document model.
-
-### docx (MIT)
-
-Source: https://github.com/dolanmiu/docx (`src/file/paragraph/formatting/tab-stop.ts` lines 103-146, `border.ts` 69-96, `src/file/textbox/textbox.ts` 100-128, `src/file/textbox/shape/shape.ts` 101-107, `src/file/styles/style/paragraph-style.ts`; commit d15c565e371a2f4cad5ba45df6bbf71ee0b95a11, Copyright (c) 2016 Dolan). `crates/easyoffice-formats/src/rich_word_blocks.rs` writes tab stops (`w:tabs`), paragraph borders (`w:pBdr`), text boxes (`w:pict` with `v:shape` of the text box type and `v:textbox`) and the styles of the user (`w:style` with `w:customStyle`, based on the normal style) in the element order and shape this library writes. No code is copied; the library has its own object model.
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2016 Dolan
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## Word processor window: equation field, text box format, columns, drop cap, cross references (`PD-405`)
 
 ### MathLive 0.111.4 (MIT)
@@ -11345,85 +11191,13 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### docx-preview columns and drop cap (Apache-2.0, license text above)
-
-Source: https://github.com/VolodymyrBaydalka/docxjs (`src/html-renderer.ts` lines 313-319, the section's `column-count`, `column-gap` and `column-rule`; `src/document-parser.ts` `parseFrame` lines 582-587, `dropCap="drop"` as `float: left`; commit 28682e30). The renderer has no rule for the widths of unequal columns, for the font of a drop cap or for its distance from the text: the distance (`w:framePr w:hSpace`, twips) follows ECMA-376 17.3.1.11 and the font is the font of the letter's own run. No code is copied.
-
-### docx (MIT, license text above)
-
-Source: https://github.com/dolanmiu/docx (`src/file/textbox/textbox.ts`, `src/file/textbox/shape/shape.ts`; commit d15c565e). `crates/easyoffice-formats/src/rich_word_blocks.rs` writes the outline and the text flow of a text box on the shape and text box elements it already writes (`strokecolor`, `strokeweight`, `v:stroke dashstyle`, `layout-flow`, ECMA-376 Part 4 14.1.2). `rich_read_ooxml/word_blocks.rs` reads the same and the DrawingML `a:ln`, `a:prstDash` and `bodyPr vert`. No code is copied.
-
 ## Slide window: equation, WordArt, motion path and trigger, outline view, rehearsal, handouts (`PD-408`)
 
 ### ECMA-376 preset text warp definitions (Ecma International)
 
 Source: ECMA-376, 5th edition (December 2016), Part 1, `OfficeOpenXML-DrawingMLGeometries.zip`, `presetTextWarpDefinitions.xml` (51,599 bytes, the 40 `ST_TextShapeType` presets from `textPlain` to `textCascadeDown`; Copyright (c) Ecma International). The standard is published at https://ecma-international.org/publications-and-standards/standards/ecma-376/ and its text may be copied and used to implement it under the Ecma copyright license that goes with it. `crates/easyoffice-app/ui/slide-textwarp-data.js` holds the adjust values (`avLst`), guides (`gdLst`) and path lists (`pathLst`) of those 40 presets as one table, converted from XML to JSON without changing a formula, a name or an order (the converter is not kept; the table is checked against the preset names by `scripts/test-webui-slide-parity-pd408.mjs`). `crates/easyoffice-app/ui/slide-textwarp.js` evaluates the guides with the operators of ECMA-376 20.1.9.11 (`*/`, `+-`, `+/`, `?:`, `abs`, `at2`, `cat2`, `cos`, `max`, `min`, `mod`, `pin`, `sat2`, `sin`, `sqrt`, `tan`, `val`) and the built-in guides (`wd2`, `hd2`, `cd2`, ...), turns the path commands (`moveTo`, `lnTo`, `cubicBezTo`, `quadBezTo`, `arcTo`, `close`) into SVG paths (an `arcTo` is the visual-angle arc of 20.1.9.2 written as an SVG arc), and sets the text of each line along the curve between the first and the last path (the preset boundaries). How several lines are set between the boundaries is this editor's own rule, not the specification's.
 
-### PptxGenJS (MIT, further use)
-
-Source: https://github.com/gitbrent/PptxGenJS (`src/gen-xml.ts`; Copyright (c) 2015-present Brent Ely; commit 3c9ec1b687c1; license text under "PptxGenJS (MIT)" above). Nothing is vendored or linked. `crates/easyoffice-formats/src/pptx_ext_write/text_fx.rs` and `crates/easyoffice-app/ui/slide-wordart.js` follow its text run properties: `a:ln` for the text outline with `w` in EMU, `a:effectLst` with `a:outerShdw`, and the order of the children of `a:rPr` (`a:ln`, the fill, `a:effectLst`, then the typefaces). It has no `a:glow`, `a:reflection`, `a:prstTxWarp`, motion path or trigger writer, so those are written to ECMA-376 20.1.2.2, 20.1.8 and 19.5 instead.
-
 ### Equation: MS-ODRAWXML `a14:m`, ECMA-376 22.1 OMML (no code)
 
 `crates/easyoffice-formats/src/pptx_rich_read/math.rs` and `pptx_ext_write/text_fx.rs` read and write the `mc:AlternateContent` whose `mc:Choice Requires="a14"` holds a `p:sp` with `a14:m` (Open Specifications MS-ODRAWXML 2.3) and whose `mc:Fallback` holds the picture a reader without equations shows. The OMML itself passes the word processor's reader (`checked_omml`, PD-401, PD-405), and the equation field is the MathLive library of PD-405 above. Nothing is copied.
-
-### reveal.js (MIT, further use)
-
-No new code. The rehearsal (`slide-rehearse.js`) sets the wait of a slide (`advanceAfterMs`), which the show's timer already plays by the rule of reveal.js `cueAutoSlide` (PD-398, license text above).
-
-## Slide audio and video, named cell styles (`PD-404`)
-
-### python-pptx (MIT)
-
-Source: https://github.com/scanny/python-pptx (commit 278b47b1dedd; Copyright (c) 2013 Steve Canny). Nothing is vendored or linked. `crates/easyoffice-formats/src/pptx_media.rs` and `rich_slide_media.rs` follow its movie picture markup: `src/pptx/oxml/shapes/picture.py` lines 74-90 and 215-250 (`new_video_pic`: `p:pic` with `a:hlinkClick action="ppaction://media"`, `a:videoFile r:link`, the `p14:media r:embed` extension and the poster `a:blip`), `src/pptx/shapes/shapetree.py` lines 870-990 (`_MoviePicElementCreator`), `src/pptx/parts/slide.py` lines 191-203 (one media part with a `media` and a `video` relationship) and `src/pptx/opc/constants.py` lines 198, 262 and 320 (the relationship types). The `p:video` and `p:audio` timing nodes, the audio markup and the reader are written to ECMA-376 and ODF 1.3 (`draw:plugin`) since it has none. Only the element structure is followed; no source text is copied.
-
-```
-The MIT License (MIT)
-
-Copyright (c) 2013 Steve Canny, https://github.com/scanny
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### openpyxl 3.1.5 (MIT)
-
-Source: https://foss.heptapod.net/openpyxl/openpyxl (sdist 3.1.5; Copyright (c) 2010 openpyxl). Nothing is vendored or linked. PD-404 follows its named style convention in `crates/easyoffice-formats/src/sheet_cell_styles.rs`, `xlsx_cell_styles.rs` and `crates/easyoffice-app/ui/sheet-cell-style-list.js`: `openpyxl/styles/named_styles.py` lines 31-70 (`NamedStyle`: a name, a `builtinId`, one style), 97-145 (`as_xf`, `as_name`), 146-190 (an `xfId` for each named style) and 191-282 (`_NamedCellStyle` and its list, which skips a repeated `xfId` or name), and `openpyxl/styles/stylesheet.py` lines 108-165 (`_merge_named_styles` and `_split_named_styles`: `cellStyles` and `cellStyleXfs` are joined by name and `xfId`, and written apart). Only the convention and the meaning of the `apply*` flags are followed; no source text is copied. The cell style list of PD-400 comes from the same library (`openpyxl/styles/builtins.py`).
-
-```
-Copyright (c) 2010 openpyxl
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
 
