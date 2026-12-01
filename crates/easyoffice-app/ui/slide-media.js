@@ -54,7 +54,9 @@
 
   // The clips of the open deck by id: `{ id, ext, kind, mime, bytes, url }`; `url` is made when a player first asks for it.
   const clips = new Map();
+  const pendingDecodes = new Set();
   let nextId = 1;
+  let deckEpoch = 0;
 
   // The id of the registered clip, or null when the bytes are not an allowed clip (format, header, size).
   function register(bytes, ext) {
@@ -157,6 +159,10 @@
 
   // Frees what the clips of the deck that is closed hold: the blob URLs and the bytes.
   function reset() {
+    deckEpoch += 1;
+    const cancels = [...pendingDecodes];
+    pendingDecodes.clear();
+    for (const cancel of cancels) cancel();
     for (const clip of clips.values()) revokeClip(clip);
     clips.clear();
   }
@@ -169,21 +175,29 @@
   function hydrate(res, slides) {
     const utils = host.__EASYOFFICE_SHEET_UTILS__;
     const byRef = new Map();
+    const used = new Set();
+    let totalBytes = 0;
     // A deck opened replaces the one before it, so the clips of that one are freed first.
     reset();
     for (const e of Array.isArray(res?.media) ? res.media : []) {
+      const ref = typeof e?.id === "string" ? e.id : "";
+      if (!ref || byRef.has(ref)) continue;
       let bytes = null;
       try { bytes = utils?.base64ToBytes(e?.dataBase64); } catch { bytes = null; }
-      const id = bytes && typeof e?.id === "string" ? register(bytes, String(e.ext || "").toLowerCase()) : null;
-      if (id) byRef.set(e.id, id);
+      if (!bytes || totalBytes + bytes.length > MAX_TOTAL_BYTES) continue;
+      const id = register(bytes, String(e.ext || "").toLowerCase());
+      if (id) { byRef.set(ref, id); totalBytes += bytes.length; }
     }
     (res?.slides || []).forEach((raw, i) => {
       for (const rawEl of Array.isArray(raw?.elements) ? raw.elements : []) {
         const id = byRef.get(rawEl?.mediaRef);
         const el = id ? (slides[i]?.elements || []).find((x) => x.id === String(rawEl.id).trim().slice(0, 64)) : null;
-        if (el) { el.mediaId = id; el.mediaKind = clipOf(id).kind; }
+        if (el) { el.mediaId = id; el.mediaKind = clipOf(id).kind; used.add(id); }
       }
     });
+    for (const id of byRef.values()) {
+      if (!used.has(id)) releaseClip(id);
+    }
     if (Number(res?.mediaDropped) > 0) {
       const fb = host.document?.getElementById?.("status-command-feedback");
       if (fb) fb.textContent = "파일 밖 링크이거나 허용되지 않는 형식의 미디어 " + Number(res.mediaDropped) + "개는 넣지 않았습니다.";
@@ -231,8 +245,19 @@
     function videoFrame(url) {
       if (!url || !document.createElement("canvas").getContext?.("2d")) return Promise.resolve(null);
       return new Promise((resolve) => {
+        let settled = false;
         const video = document.createElement("video");
-        const done = (value) => { clearTimeout(timer); video.removeAttribute("src"); resolve(value); };
+        const cancel = () => done(null);
+        const done = (value) => {
+          if (settled) return;
+          settled = true;
+          pendingDecodes.delete(cancel);
+          clearTimeout(timer);
+          video.removeAttribute("src");
+          try { video.load?.(); } catch { /* detached video element may lack load */ }
+          resolve(value);
+        };
+        pendingDecodes.add(cancel);
         const timer = setTimeout(() => done(null), 4000);
         video.muted = true;
         video.setAttribute("preload", "auto");
@@ -255,14 +280,20 @@
     async function insertFile(kind, file) {
       const ext = extOf(file?.name);
       if (!ext || FORMATS[ext].kind !== kind) return say(KIND_NAMES[kind] + problem(kind));
+      const epoch = deckEpoch;
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (epoch !== deckEpoch) return;
       if (bytes.length === 0 || bytes.length > MAX_CLIP_BYTES) return say(KIND_NAMES[kind] + " 넣지 못했습니다: 최대 " + MAX_CLIP_BYTES / 1048576 + " MiB까지 넣을 수 있습니다.");
       if (!headerMatches(ext, bytes)) return say(KIND_NAMES[kind] + " 넣지 못했습니다: 손상되었거나 " + ext + " 파일이 아닙니다.");
       if (deckBytes(deps.slideDeckState) + bytes.length > MAX_TOTAL_BYTES) return say("전체 미디어 용량 한도(" + MAX_TOTAL_BYTES / 1048576 + " MiB)를 초과했습니다.");
       const mediaId = register(bytes, ext);
       if (!mediaId) return say(KIND_NAMES[kind] + problem(kind));
       const frame = kind === "video" ? await videoFrame(urlOf(clipOf(mediaId))) : null;
-      if (!clipOf(mediaId)) return;
+      if (epoch !== deckEpoch || !clipOf(mediaId)) { releaseClip(mediaId); return; }
+      if (deckBytes(deps.slideDeckState) + bytes.length > MAX_TOTAL_BYTES) {
+        releaseClip(mediaId);
+        return say("전체 미디어 용량 한도(" + MAX_TOTAL_BYTES / 1048576 + " MiB)를 초과했습니다.");
+      }
       const poster = frame?.base64 || canvasBase64(drawPoster(kind)) || BLANK_POSTER;
       const stage = canvas.stageSize();
       const [natW, natH] = frame ? [frame.width, frame.height] : kind === "video" ? [16, 9] : [1, 1];

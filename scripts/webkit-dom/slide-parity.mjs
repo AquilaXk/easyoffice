@@ -266,4 +266,67 @@ export const slideParitySteps = [
     await page.waitForFunction(() => document.querySelectorAll("#print-preview-stage .print-preview-sheet").length === 3);
     assert.equal(await page.locator("#print-preview-stage .print-preview-sheet:first-child .eo-print-handout-lines").count(), 3);
   }],
+
+  ["slide media keeps its blob URL on pane leave and bfcache pagehide, and revokes it in WebKit on pagehide and reload", async (page) => {
+    // Minimal valid 48-byte PCM WAV (1ch, 8000 Hz, 8-bit, 4 silence samples) so WebKit `<audio>` decodes metadata.
+    const wavBytes = Buffer.from([
+      0x52, 0x49, 0x46, 0x46, 40, 0, 0, 0, 0x57, 0x41, 0x56, 0x45,
+      0x66, 0x6d, 0x74, 0x20, 16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x40, 0x1f, 0, 0, 1, 0, 8, 0,
+      0x64, 0x61, 0x74, 0x61, 4, 0, 0, 0, 0x80, 0x80, 0x80, 0x80,
+    ]);
+    const uploadAudio = async (name) => {
+      await page.setInputFiles("#slide-audio-file-input", { name, mimeType: "audio/wav", buffer: wavBytes });
+      await page.waitForSelector('#slide-canvas-layer audio.slide-el-media[src^="blob:"]');
+      return page.evaluate(() => {
+        const els = window.__EASYOFFICE_SLIDE_CANVAS__.getElements();
+        const el = els[els.length - 1];
+        const players = document.querySelectorAll("#slide-canvas-layer audio.slide-el-media");
+        const src = players[players.length - 1]?.getAttribute("src") || "";
+        return { mediaId: el?.mediaId || "", src };
+      });
+    };
+    const probeAudioBlob = (url) => page.evaluate((u) => new Promise((resolve) => {
+      const a = document.createElement("audio");
+      const timer = setTimeout(() => { a.removeAttribute("src"); a.load(); resolve("timeout"); }, 3000);
+      const finish = (status) => { clearTimeout(timer); a.removeAttribute("src"); a.load(); resolve(status); };
+      a.addEventListener("loadedmetadata", () => finish("loaded"));
+      a.addEventListener("error", () => finish("error"));
+      a.setAttribute("preload", "metadata");
+      a.setAttribute("src", u);
+    }), url);
+
+    const first = await uploadAudio("clip1.wav");
+    assert.match(first.src, /^blob:/);
+    assert.equal(await probeAudioBlob(first.src), "loaded", "real WebKit audio loads the live blob URL");
+
+    // Leaving the SLIDE pane (closeAll) and persisted bfcache pagehide keep the clip and blob URL alive.
+    await page.evaluate(() => {
+      window.__EASYOFFICE_SLIDE_CANVAS__.onLeaveModule();
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    });
+    assert.equal(await page.evaluate((id) => Boolean(window.__EASYOFFICE_SLIDE_MEDIA__.clipOf(id)), first.mediaId), true);
+    assert.equal(await probeAudioBlob(first.src), "loaded", "blob URL stays loadable after leave/bfcache");
+
+    // Non-persisted pagehide clears the registry and WebKit refuses loading the revoked blob URL.
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })));
+    assert.equal(await page.evaluate((id) => window.__EASYOFFICE_SLIDE_MEDIA__.clipOf(id), first.mediaId), null);
+    assert.equal(await probeAudioBlob(first.src), "error", "revoked blob URL fails to load in WebKit");
+
+    // Real WebKit page teardown (reload) fires pagehide and revokes active clip blob URLs automatically.
+    const second = await uploadAudio("clip2.wav");
+    assert.match(second.src, /^blob:/);
+    await page.evaluate(() => {
+      sessionStorage.setItem("__eo_revoked_probe", "[]");
+      const orig = URL.revokeObjectURL.bind(URL);
+      URL.revokeObjectURL = (u) => {
+        const seen = JSON.parse(sessionStorage.getItem("__eo_revoked_probe") || "[]");
+        seen.push(String(u));
+        sessionStorage.setItem("__eo_revoked_probe", JSON.stringify(seen));
+        return orig(u);
+      };
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const revokedOnUnload = await page.evaluate(() => JSON.parse(sessionStorage.getItem("__eo_revoked_probe") || "[]"));
+    assert.ok(revokedOnUnload.includes(second.src), `WebKit pagehide on reload revoked ${second.src}: ${JSON.stringify(revokedOnUnload)}`);
+  }],
 ];

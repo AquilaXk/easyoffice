@@ -245,7 +245,7 @@ test("a failed element insert or a reset mid-insert leaks neither clips nor blob
   const origCreate = h.document.createElement.bind(h.document);
   h.document.createElement = (tag) => {
     const node = origCreate(tag);
-    if (tag === "canvas") node.getContext = () => ({ fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, drawImage() {} });
+    if (tag === "canvas") node.getContext = () => ({ fillRect() {}, rect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, drawImage() {} });
     if (tag === "video") {
       const origSetAttr = node.setAttribute.bind(node);
       node.setAttribute = (k, v) => {
@@ -261,27 +261,121 @@ test("a failed element insert or a reset mid-insert leaks neither clips nor blob
   assert.equal(media.clipOf(lastRegisteredId), null, "rejected insert removes the orphan clip");
   assert.ok(h.revokedUrls.length > before, "rejected insert revokes the orphan blob URL");
 
-  // Concurrent reset while videoFrame is pending must not insert a dangling mediaId.
+  // Concurrent reset while videoFrame is pending must abort immediately without waiting 4s or inserting a dangling clip.
   let addedAfterReset = 0;
-  let triggerVideoError = null;
+  let videoLoadCalls = 0;
+  let fireLateError = null;
   h.document.createElement = (tag) => {
     const node = origCreate(tag);
     if (tag === "canvas") node.getContext = () => ({ drawImage() {} });
     if (tag === "video") {
+      node.load = () => { videoLoadCalls += 1; };
       const origSetAttr = node.setAttribute.bind(node);
       node.setAttribute = (k, v) => {
         origSetAttr(k, v);
-        if (k === "src" && v) triggerVideoError = () => node.dispatchEvent({ type: "error" });
+        if (k === "src" && v) fireLateError = () => node.dispatchEvent({ type: "error" });
       };
     }
     return node;
   };
   const raceCanvas = { stageSize: () => canvas.stageSize(), addElement: () => { addedAfterReset += 1; return {}; } };
   const raceTool = h.host.__EASYOFFICE_CREATE_SLIDE_MEDIA__({ document: h.document, slideDeckState: [canvas.currentSlide()] }, raceCanvas);
+  const startedAt = Date.now();
   const pending = raceTool.insertFile("video", file("race.mp4", mp4()));
   await flushAsyncTurns(4);
   media.reset();
-  triggerVideoError();
   await pending;
+  assert.ok(Date.now() - startedAt < 1000, "reset cancels pending videoFrame decode immediately instead of waiting 4s");
+  assert.ok(videoLoadCalls >= 1, "cancelled video element releases decoder resources via load()");
+  fireLateError?.();
   assert.equal(addedAfterReset, 0, "a deck reset while decoding the poster aborts without inserting a dangling clip");
+});
+
+test("reset while reading file bytes aborts without registering clips or creating blob URLs", async () => {
+  const { h, canvas, tool } = await openSlide();
+  const media = h.host.__EASYOFFICE_SLIDE_MEDIA__;
+  let resolveBuf = null;
+  const slowFile = { name: "slow.mp4", arrayBuffer: () => new Promise((resolve) => { resolveBuf = resolve; }) };
+  const origCreateUrl = h.host.URL.createObjectURL;
+  let createdUrls = 0;
+  h.host.URL.createObjectURL = (blob) => { createdUrls += 1; return origCreateUrl(blob); };
+  const pending = tool.insertFile("video", slowFile);
+  await flushAsyncTurns(3);
+  media.reset();
+  const buf = mp4();
+  resolveBuf(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  await pending;
+  assert.equal(canvas.getElements().length, 0, "no element inserted after reset");
+  assert.equal(createdUrls, 0, "no blob URL allocated after reset");
+});
+
+test("concurrent inserts cannot exceed MAX_TOTAL_BYTES and rejected clip revokes its blob URL", async () => {
+  const { h, canvas, tool, status } = await openSlide();
+  const media = h.host.__EASYOFFICE_SLIDE_MEDIA__;
+  const origCreate = h.document.createElement.bind(h.document);
+  let finishVideoDecode = null;
+  h.document.createElement = (tag) => {
+    const node = origCreate(tag);
+    if (tag === "canvas") node.getContext = () => ({ fillRect() {}, rect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, drawImage() {} });
+    if (tag === "video") {
+      const origSetAttr = node.setAttribute.bind(node);
+      node.setAttribute = (k, v) => {
+        origSetAttr(k, v);
+        if (k === "src" && v) finishVideoDecode = () => node.dispatchEvent({ type: "error" });
+      };
+    }
+    return node;
+  };
+  const sixMibWav = () => {
+    const b = new Uint8Array(6 * 1024 * 1024);
+    b.set(wav());
+    return b;
+  };
+  const before = h.revokedUrls.length;
+  const firstPending = tool.insertFile("video", file("first.mp4", mp4(6 * 1024 * 1024)));
+  await flushAsyncTurns(4);
+  assert.equal(typeof finishVideoDecode, "function", "first video paused in poster decode");
+  await tool.insertFile("audio", file("second.wav", sixMibWav()));
+  assert.equal(canvas.getElements().length, 1, "second audio inserted while first video is decoding");
+  finishVideoDecode();
+  await firstPending;
+  assert.equal(canvas.getElements().length, 1, "concurrent first video is rejected when total would exceed 10 MiB");
+  assert.ok(media.deckBytes([canvas.currentSlide()]) <= media.MAX_TOTAL_BYTES, "deck bytes stay within MAX_TOTAL_BYTES");
+  assert.match(status(), /전체 미디어 용량 한도/);
+  assert.ok(h.revokedUrls.length > before, "rejected concurrent video revokes its blob URL");
+});
+
+test("hydrate enforces total byte cap, deduplicates media ids, and drops unreferenced orphan clips", async () => {
+  const { h } = await openSlide();
+  const codec = h.host.__EASYOFFICE_SLIDE_CANVAS_CODEC__;
+  const media = h.host.__EASYOFFICE_SLIDE_MEDIA__;
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const b64 = (u8) => Buffer.from(u8).toString("base64");
+  const sixMib = mp4(6 * 1024 * 1024);
+  const res = {
+    aspect: "16:9", orientation: "landscape",
+    media: [
+      { id: "med-dup", ext: "mp4", dataBase64: b64(mp4(64)) },
+      { id: "med-dup", ext: "mp4", dataBase64: b64(mp4(128)) },
+      { id: "med-orphan", ext: "mp4", dataBase64: b64(mp4(96)) },
+      { id: "med-big-1", ext: "mp4", dataBase64: b64(sixMib) },
+      { id: "med-big-2", ext: "mp4", dataBase64: b64(sixMib) },
+    ],
+    slides: [{ title: "", bullets: [], notes: "", layout: "blank", elements: [
+      { kind: "image", id: "e-dup", x: 10, y: 10, w: 100, h: 100, mime: "image/png", dataBase64: png, mediaRef: "med-dup" },
+      { kind: "image", id: "e-big-1", x: 10, y: 10, w: 100, h: 100, mime: "image/png", dataBase64: png, mediaRef: "med-big-1" },
+      { kind: "image", id: "e-big-2", x: 10, y: 10, w: 100, h: 100, mime: "image/png", dataBase64: png, mediaRef: "med-big-2" },
+    ] }],
+  };
+  const slides = codec.hydrateDecodedDeck(res, () => ({}));
+  const byId = Object.fromEntries(slides[0].elements.map((e) => [e.id, e]));
+  assert.equal(media.clipOf(byId["e-dup"].mediaId).bytes.length, 64, "duplicate media id keeps first entry without leaking second");
+  assert.ok(byId["e-big-1"].mediaId, "first 6 MiB clip fits the 10 MiB budget");
+  assert.equal(byId["e-big-2"].mediaId, undefined, "second 6 MiB clip exceeding 10 MiB total budget is refused");
+  // Verify no orphan clips remain registered beyond the two attached clips.
+  const kept = new Set([byId["e-dup"].mediaId, byId["e-big-1"].mediaId]);
+  for (let n = 1; n <= 16; n += 1) {
+    const id = "m-" + n;
+    if (!kept.has(id)) assert.equal(media.clipOf(id), null, `orphan clip ${id} was released`);
+  }
 });
