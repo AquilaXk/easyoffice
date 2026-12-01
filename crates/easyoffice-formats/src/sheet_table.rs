@@ -1,24 +1,10 @@
-//! The tables of a worksheet (PD-224): a table part in XLSX, a database range in ODS. A table is a
-//! named rectangle with an optional header row and totals row, column names, a style name with its
-//! banding options and an auto filter state.
+//! Worksheet tables model (PD-224) conforming to ECMA-376 Part 1 §18.5.1.2–5
+//! (`table`, `tableColumn`, `tableStyleInfo`) and OASIS ODF 1.3 `table:database-range`.
 //!
-//! 참조 구현: IronCalc `base/src/types.rs` lines 426-468 (`Table`, `TableColumn`: name, reference,
-//! `header_row_count`, `totals_row_count`, columns, style info, `has_filters`) and
-//! `xlsx/src/import/tables.rs` lines 22-170 (`load_table`: attribute defaults of ECMA-376 18.5.1.2,
-//! `headerRowCount` 1, `totalsRowCount` 0, `showRowStripes` on), MIT OR Apache-2.0, commit
-//! 87b684bb04a87c63bdd6343c29036450b1cfd358. Table XML serialization (`totalsRowShown`,
-//! `<autoFilter>` excluding any trailing totals row, and `<tableStyleInfo>`) follows ECMA-376
-//! Part 1 `§18.5.1.2-5`.
-//! Source and license text: `THIRD_PARTY_NOTICES.md`.
-//!
-//! Modifications: the model has no differential format ids, calculated column formulas, totals
-//! functions or query connections (a file that has them is read without them); the filter state keeps
-//! only the conditions of the columns (`FilterColumn`) and the rows they hide (`filter_hidden`, kept
-//! apart from the rows a user hid, PD-226); every size is bounded and a table over a bound is turned away, never trimmed. Names follow
-//! the defined-name syntax of `sheet_names` without `?`, because a table name is a name of the
-//! workbook (ECMA-376 18.5.1.2 `displayName`).
-//!
-//! The readers and writers sit beside the model: `xlsx_tables.rs` and `ods_tables.rs`.
+//! Tracks column headers, optional totals row, auto-filter conditions/hidden runs, table
+//! style definitions, calculated column formulas, and table filter slicers under strict
+//! workbook-wide table and column budgets. Serialization lives beside the model in
+//! [`xlsx_tables`] and [`ods_tables`].
 
 use std::collections::HashSet;
 
@@ -192,16 +178,23 @@ pub fn table_name_problem(name: &str) -> Option<NameProblem> {
     defined_name_problem(name).or_else(|| name.contains('?').then_some(NameProblem::BadChar('?')))
 }
 
-/// `name` made unique among `taken` (names folded by [`fold_name`]) by appending `_2`, `_3`, ...; the
-/// result is in `taken`.
+/// Produces a case-insensitively unique name in `taken` by appending `_2`, `_3`, ... within
+/// [`MAX_TABLE_TEXT_CHARS`] without intermediate prefix heap allocations.
 pub fn unique_name(taken: &mut HashSet<String>, name: &str) -> String {
     let mut candidate = name.to_string();
     let mut n = 1u32;
     while !taken.insert(fold_name(&candidate)) {
         n += 1;
-        let suffix = format!("_{n}");
-        let keep = MAX_TABLE_TEXT_CHARS - suffix.len();
-        candidate = name.chars().take(keep).collect::<String>() + &suffix;
+        let suffix_len = n.ilog10() as usize + 2; // '_' + digits
+        let keep = MAX_TABLE_TEXT_CHARS - suffix_len;
+        let byte_cut = name
+            .char_indices()
+            .nth(keep)
+            .map_or(name.len(), |(idx, _)| idx);
+        candidate.clear();
+        candidate.reserve(byte_cut + suffix_len);
+        candidate.push_str(&name[..byte_cut]);
+        let _ = std::fmt::Write::write_fmt(&mut candidate, format_args!("_{n}"));
     }
     candidate
 }

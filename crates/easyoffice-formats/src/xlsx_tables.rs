@@ -1,7 +1,5 @@
-//! Tables in SpreadsheetML (PD-224): the `tableParts` element of a worksheet part, the sheet's
-//! relationships of type `table` and the table parts `xl/tables/tableN.xml` (ECMA-376 18.5.1.2
-//! `table`, 18.5.1.3 `tableColumn`, 18.5.1.5 `tableStyleInfo`, 18.3.1.88 `tableParts`). The model is
-//! `sheet_table`; its header lists the reference implementations.
+//! Tables in SpreadsheetML (PD-224): worksheet `tableParts`, `table` relationships, and
+//! `xl/tables/tableN.xml` (ECMA-376 Part 1 §18.5.1.2–5, §18.3.1.88), backed by [`crate::sheet_table`].
 //!
 //! The reader takes the tables a sheet lists in order, resolves each relationship against the sheet's
 //! directory and reads the part with the event stream. A part that cannot be read, a table that

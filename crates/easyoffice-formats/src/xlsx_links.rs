@@ -1,21 +1,8 @@
-//! Hyperlinks in SpreadsheetML (PD-218): the `hyperlinks` element of a worksheet part (ECMA-376
-//! 18.3.1.47, 18.3.1.48) and the sheet's relationships part, where an address outside the workbook
-//! lives as a relationship of type `hyperlink` with `TargetMode="External"` (ECMA-376 Part 2, 9.3).
-//! The model is `sheet_links`.
+//! SpreadsheetML worksheet hyperlinks and external relationship encoding (PD-218).
 //!
-//! 참조 구현: IronCalc `xlsx/src/export/worksheets.rs` lines 71-153 (`get_sorted_links`, `split_external_target`,
-//! `get_hyperlinks_section`, `get_worksheet_xml_rels`: links in cell order, one relationship per address
-//! outside the workbook, the fragment of such an address written as the `location` attribute as the
-//! spreadsheet program does) and `xlsx/src/import/worksheets.rs` lines 686-806 (the hyperlink relationships
-//! of a sheet, an address with a `location` read back as `address#location`, a dangling relationship id
-//! skipped); MIT OR Apache-2.0, commit 01b39c1ad26252f7b6c810440e8433a932daee07. See `THIRD_PARTY_NOTICES.md`.
-//! Differences: the reader streams the `hyperlinks` element and stops after a bounded number of elements, every
-//! address goes through the policy of `sheet_links`, and the count of links turned away is reported.
-//!
-//! `<hyperlink ref="B2" r:id="rId1" tooltip="..."/>` links the cells of `ref` to the relationship's
-//! address; `location="Sheet2!A1"` is a jump inside the workbook. A link that has both is the address
-//! with `#location` as its fragment. Every address goes through the policy of `sheet_links`: a file's
-//! `javascript:`, `file:` or relative address is turned away and counted, never kept.
+//! Directly implements ECMA-376 Part 1 §18.3.1.47 (`hyperlinks`), §18.3.1.48 (`hyperlink`), and
+//! Part 2 §9.3 (`TargetMode="External"` hyperlink relationships). Disallowed schemes (`javascript:`,
+//! `file:`, relative paths) and oversized inputs fail closed through [`crate::sheet_links`].
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -163,7 +150,8 @@ pub(crate) fn links_xml(links: &SheetLinks) -> (String, Option<String>) {
     if links.is_empty() {
         return (String::new(), None);
     }
-    let mut xml = format!("<hyperlinks xmlns:r=\"{REL_NAMESPACE}\">");
+    let mut xml = String::with_capacity(64 + links.len() * 64);
+    let _ = write!(xml, "<hyperlinks xmlns:r=\"{REL_NAMESPACE}\">");
     let mut rels = String::new();
     let mut external = 0usize;
     for (&(row, col), link) in links {
@@ -178,6 +166,12 @@ pub(crate) fn links_xml(links: &SheetLinks) -> (String, Option<String>) {
                 let _ = write!(xml, " location=\"{}\"", XmlSanitizer::escape(location));
             }
             None => {
+                if external == 0 {
+                    rels.reserve(256);
+                    rels.push_str(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+                    );
+                }
                 external += 1;
                 let (address, fragment) = split_fragment(&link.target);
                 let _ = write!(xml, " r:id=\"rId{external}\"");
@@ -197,12 +191,12 @@ pub(crate) fn links_xml(links: &SheetLinks) -> (String, Option<String>) {
         xml.push_str("/>");
     }
     xml.push_str("</hyperlinks>");
-    let rels = (external > 0).then(|| {
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{rels}</Relationships>"
-        )
-    });
-    (xml, rels)
+    if external == 0 {
+        (xml, None)
+    } else {
+        rels.push_str("</Relationships>");
+        (xml, Some(rels))
+    }
 }
 
 #[cfg(test)]

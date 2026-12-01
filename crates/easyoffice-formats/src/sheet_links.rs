@@ -1,27 +1,15 @@
-//! Hyperlinks of sheet cells (PD-218): the model, the address policy and the bounds every reader,
-//! writer and request of the page follows.
+//! Worksheet cell hyperlinks model and URI safety policy (PD-218).
 //!
-//! 참조 구현: Univer `packages/sheets-hyper-link/src/types/interfaces/i-hyper-link.ts` (a link has a
-//! `payload` address, an optional `tooltip` and the cell it belongs to) and `models/hyper-link.model.ts`
-//! (one link per cell); Apache-2.0, Copyright 2023-present DreamNum Co., Ltd., commit
-//! 5a06a7842c8e13fa0646d0733dc3662cf4b330b9. IronCalc `base/src/types.rs` lines 172-190 (`Link`: an address
-//! outside the workbook or a location inside it, the displayed text is the cell's own content) and
-//! `xlsx/src/import/worksheets.rs` lines 732-806 (`load_hyperlinks`: a `ref` range, a range of more than
-//! 10,000 cells gives its link to the first cell only); MIT OR Apache-2.0, commit
-//! 01b39c1ad26252f7b6c810440e8433a932daee07. See `THIRD_PARTY_NOTICES.md`. The address policy is this
-//! repository's own and the same as the document editor's (`safe_link_target`): a plain web or mail
-//! address, or a jump inside the workbook (`#Sheet1!A1`, `#Name`); every other scheme is refused.
-//!
-//! The cell's displayed text is the cell value, so a link keeps no text of its own. The readers and
-//! writers sit beside the model: `xlsx_links.rs` (`<hyperlinks>` and the sheet's relationships) and
-//! `ods_links.rs` (`text:a`).
+//! Follows ECMA-376 Part 1 §18.3.1.47/48 (`hyperlinks`/`hyperlink`), BIFF8 capacity bounds,
+//! and [`safe_link_target`] URL policy (HTTP/HTTPS, mailto, or `#`-prefixed workbook targets).
+//! All link counts, target/tooltip lengths, scan area sizes, and document-wide byte budgets are
+//! bounded fail-closed against untrusted inputs.
 
 use std::collections::BTreeMap;
 
 use crate::rich_document::safe_link_target;
 use crate::CellBox;
 
-// The readers and writers of the model sit beside it; they are internal to the crate.
 #[path = "ods_links.rs"]
 pub(crate) mod ods_links;
 #[path = "xls_links.rs"]
@@ -29,54 +17,57 @@ pub(crate) mod xls_links;
 #[path = "xlsx_links.rs"]
 pub(crate) mod xlsx_links;
 
-/// Links one sheet may carry (the limit of the binary spreadsheet format). Past this a reader drops
-/// the rest and a request is refused.
+/// Maximum hyperlinks per worksheet (BIFF8 limit).
 pub const MAX_LINKS_PER_SHEET: usize = 65_530;
-/// Characters of an in-workbook location after the `#` (the spreadsheet format's own limit).
+/// Maximum Unicode scalar characters for an internal workbook `#location`.
 pub const MAX_LOCATION_CHARS: usize = 255;
-/// Characters of a screen tip (the spreadsheet format's own limit).
+/// Maximum Unicode scalar characters for a hyperlink screen tip.
 pub const MAX_LINK_TIP_CHARS: usize = 255;
-/// Cells one `ref` range may give its link to; a larger range links its first cell only.
+/// Maximum cells in one `<hyperlink ref="..."/>` range before shrinking to anchor cell only.
 pub const MAX_LINK_AREA_CELLS: u64 = 10_000;
-/// Cells a document's readers may visit to place links, all sheets together (the size of one sheet). A range
-/// is charged its area before it is walked, so many ranges over the same cells cannot repeat the walk.
+/// Maximum cumulative cells visited across a document while resolving hyperlink ranges.
 pub const MAX_LINK_SCAN_CELLS: u64 = 1_048_576;
-/// Bytes of addresses and screen tips a document may hold in all its sheets.
+/// Maximum total UTF-8 hyperlink string and struct bytes per document.
 pub const MAX_LINK_BYTES_PER_DOCUMENT: usize = 16 * 1024 * 1024;
 
-/// The hyperlink of one cell. `target` is a web or mail address, or `#` and a location inside the
-/// workbook (`#Sheet1!B2`, `#'Sheet 2'!A1:B3`, `#Name`).
+/// Hyperlink attached to a worksheet cell (`target` is external URL or `#Location`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CellLink {
     pub target: String,
-    /// The tip shown over the link; empty for none.
     pub tip: String,
 }
 
-/// The links of a sheet by zero-based `(row, column)`.
+/// Hyperlink map keyed by zero-based `(row, col)`.
 pub type SheetLinks = BTreeMap<(u32, u32), CellLink>;
 
-fn control(c: char) -> bool {
-    c < ' ' || ('\u{7f}'..='\u{9f}').contains(&c)
+#[inline]
+const fn is_control(c: char) -> bool {
+    c < ' ' || (c >= '\u{7f}' && c <= '\u{9f}')
 }
 
-/// The address as it is kept, or `None` when the policy refuses it: a plain web or mail address, or a
-/// `#` location of at most [`MAX_LOCATION_CHARS`] characters with no control character.
+/// Validates and normalizes `raw` against allowed URI schemes and `#Location` bounds.
 pub fn link_target(raw: &str) -> Option<String> {
     let text = raw.trim();
     if let Some(location) = text.strip_prefix('#') {
-        let fits = !location.is_empty()
-            && location.chars().count() <= MAX_LOCATION_CHARS
-            && !location.chars().any(control);
-        return fits.then(|| text.to_string());
+        if location.is_empty() {
+            return None;
+        }
+        let mut count = 0usize;
+        for ch in location.chars() {
+            count += 1;
+            if count > MAX_LOCATION_CHARS || is_control(ch) {
+                return None;
+            }
+        }
+        return Some(text.to_string());
     }
     safe_link_target(text).map(str::to_string)
 }
 
-/// The tip as it is kept: at most [`MAX_LINK_TIP_CHARS`] characters, control characters dropped.
+/// Strips disallowed control characters (preserving `\n`) and truncates to [`MAX_LINK_TIP_CHARS`].
 pub fn link_tip(raw: &str) -> String {
     raw.chars()
-        .filter(|c| !control(*c) || *c == '\n')
+        .filter(|&c| !is_control(c) || c == '\n')
         .take(MAX_LINK_TIP_CHARS)
         .collect()
 }

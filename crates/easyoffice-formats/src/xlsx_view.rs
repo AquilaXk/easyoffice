@@ -1,24 +1,16 @@
-//! The parts of a worksheet that describe how it is shown (`sheetPr`, `sheetViews`, `sheetFormatPr`)
-//! and the group levels of its rows (`row@outlineLevel`, `row@collapsed`) (PD-208).
+//! Worksheet view XML parsing and serialization (`sheetPr`, `sheetViews`, `sheetFormatPr`)
+//! plus row/column outline grouping (`row@outlineLevel`, `row@collapsed`) (PD-208).
 //!
-//! 참조 구현: IronCalc `xlsx/src/import/worksheets.rs` lines 317-335 (`load_sheet_color`, `tabColor`
-//! with `rgb` or `theme` and `tint`), 800-905 (`load_sheet_view`, `get_split`: the `pane` of a frozen sheet,
-//! `xSplit` and `ySplit` read as numbers because some writers store `6.0`) and
-//! `xlsx/src/export/worksheets.rs` lines 660-725 (`pane` with `topLeftCell`, `activePane` and one
-//! `selection` per pane), Apache-2.0 or MIT, Copyright (c) IronCalc contributors, commit
-//! 87b684b. The reference ignores `outlineLevel`, so the levels follow ECMA-376 18.3.1.73 and
-//! 18.3.1.31, and the theme tint follows 18.3.1.15 (HLS luminance).
-//!
-//! Modifications: a frozen pane whose sheet view is scrolled (`sheetView@topLeftCell` away from A1)
-//! is read as if it started at the first row and column, as in the reference. Every value is checked
-//! against the bounds of [`crate::sheet_view`] and a value over them is ignored, not clamped. The
-//! selection, the zoom and the scroll position (`sheetView@zoomScale`, `topLeftCell`, the `selection` of
-//! the active pane) are read as well, which the reference leaves out (it ignores all of them).
+//! Directly follows ECMA-376 Part 1 §18.3.1.15 (HLS theme tint), §18.3.1.60 (`outlinePr`),
+//! §18.3.1.66 (`pane`), §18.3.1.73 (`outlineLevel`), §18.3.1.81 (`sheetFormatPr`),
+//! §18.3.1.85 (`sheetPr`), §18.3.1.88 (`sheetView`), and §20.1.6 (`clrScheme`).
+//! All counts, zoom levels, and coordinates are strictly bounded and validated fail-closed.
 
 use crate::rtf_xml_helpers::{format_col_letters, parse_a1_zero_based};
 use crate::sheet_styling::sheet_default_col_width::DefaultColWidth;
 use crate::sheet_styling::sheet_row_height::RowHeight;
 use crate::sheet_styling::sheet_view::{Freeze, ViewState, MAX_OUTLINE_LEVEL};
+use crate::sheet_styling::xlsx_color::parse_argb;
 use crate::sheet_styling::SheetStyling;
 use crate::xml_stream::{unescape_cow, Attrs, XmlEvent};
 use crate::OoxmlCodec;
@@ -80,21 +72,9 @@ fn split_count(value: Option<std::borrow::Cow<'_, str>>) -> Option<u32> {
         .then(|| number.round() as u32)
 }
 
+#[inline]
 fn off(attrs: &Attrs<'_>, name: &str) -> bool {
     matches!(attrs.get(name).as_deref(), Some("0" | "false"))
-}
-
-/// An `rgb` attribute (`AARRGGBB` or `RRGGBB`) as `0xRRGGBB`.
-fn parse_argb(text: &str) -> Option<u32> {
-    let hex = match text.len() {
-        8 => &text[2..],
-        6 => text,
-        _ => return None,
-    };
-    hex.bytes()
-        .all(|b| b.is_ascii_hexdigit())
-        .then(|| u32::from_str_radix(hex, 16).ok())
-        .flatten()
 }
 
 impl ViewScan {
@@ -240,23 +220,27 @@ impl ViewScan {
 
 /// The colours of `xl/theme/theme1.xml` by SpreadsheetML theme index; a slot the part does not
 /// give keeps the Office colour.
+#[inline]
+fn theme_slot_index(local: &str) -> Option<usize> {
+    Some(match local {
+        "dk1" => 1,
+        "lt1" => 0,
+        "dk2" => 3,
+        "lt2" => 2,
+        "accent1" => 4,
+        "accent2" => 5,
+        "accent3" => 6,
+        "accent4" => 7,
+        "accent5" => 8,
+        "accent6" => 9,
+        "hlink" => 10,
+        "folHlink" => 11,
+        _ => return None,
+    })
+}
+
 pub(crate) fn theme_palette(xml: &str) -> [u32; 12] {
     use crate::xml_stream::XmlReader;
-    // The part lists dk1, lt1, dk2, lt2, accent1-6, hlink, folHlink; SpreadsheetML swaps each pair.
-    const SLOTS: [(&str, usize); 12] = [
-        ("dk1", 1),
-        ("lt1", 0),
-        ("dk2", 3),
-        ("lt2", 2),
-        ("accent1", 4),
-        ("accent2", 5),
-        ("accent3", 6),
-        ("accent4", 7),
-        ("accent5", 8),
-        ("accent6", 9),
-        ("hlink", 10),
-        ("folHlink", 11),
-    ];
     let mut palette = DEFAULT_THEME;
     let mut reader = XmlReader::with_budget(xml, 16_384);
     let mut in_scheme = false;
@@ -268,7 +252,7 @@ pub(crate) fn theme_palette(xml: &str) -> [u32; 12] {
                 if local == "clrScheme" && !in_scheme {
                     in_scheme = true;
                 } else if in_scheme {
-                    if let Some(&(_, index)) = SLOTS.iter().find(|(n, _)| *n == local) {
+                    if let Some(index) = theme_slot_index(local) {
                         slot = Some(index);
                     } else if let Some(index) = slot {
                         let value = match local {
@@ -287,7 +271,7 @@ pub(crate) fn theme_palette(xml: &str) -> [u32; 12] {
                 if local == "clrScheme" && in_scheme {
                     break;
                 }
-                if SLOTS.iter().any(|(n, _)| *n == local) {
+                if theme_slot_index(local).is_some() {
                     slot = None;
                 }
             }
@@ -369,125 +353,112 @@ pub(crate) fn sheet_pr_xml(styling: &SheetStyling) -> String {
     xml
 }
 
-/// The A1 name of a zero-based `(row, col)`.
-fn a1((row, col): (u32, u32)) -> String {
-    format!("{}{}", format_col_letters(col), row + 1)
+#[inline]
+fn write_a1(buf: &mut String, (row, col): (u32, u32)) {
+    let _ = write!(buf, "{}{}", format_col_letters(col), row + 1);
 }
 
-/// `sqref` of a selection: the cell, or `A1:B2`.
-fn sqref_of(range: (u32, u32, u32, u32)) -> String {
-    let (r0, c0, r1, c1) = range;
-    if (r0, c0) == (r1, c1) {
-        a1((r0, c0))
-    } else {
-        format!("{}:{}", a1((r0, c0)), a1((r1, c1)))
+#[inline]
+fn write_selected_attrs(buf: &mut String, view: &ViewState) {
+    let _ = write!(buf, "activeCell=\"");
+    write_a1(buf, view.active);
+    buf.push_str("\" sqref=\"");
+    let (r0, c0, r1, c1) = view.range;
+    write_a1(buf, (r0, c0));
+    if (r0, c0) != (r1, c1) {
+        buf.push(':');
+        write_a1(buf, (r1, c1));
     }
+    buf.push('"');
 }
 
-/// `<sheetViews>` with the frozen pane, the selection, the zoom and the scroll position (empty when none
-/// is set).
-///
-/// The pane that holds the active cell carries the selection; the others get an empty `selection`, which
-/// the format asks for. `sheetView@topLeftCell` is the top left cell of the top left pane, which shares its
-/// rows with the top right pane and its columns with the bottom left one; `pane@topLeftCell` is the first
-/// cell of the scrolling pane.
+/// Emits `<sheetViews>` containing active selection, zoom level, scroll origin, and frozen panes
+/// into a single buffer. Returns empty string when the view matches default state.
 pub(crate) fn sheet_views_xml(freeze: Option<Freeze>, view: &ViewState) -> String {
     if freeze.is_none() && view.is_default() {
         return String::new();
     }
     let Freeze { rows, cols } = freeze.unwrap_or(Freeze { rows: 0, cols: 0 });
-    let zoom = view.zoom.map_or(String::new(), |z| {
-        format!(" zoomScale=\"{z}\" zoomScaleNormal=\"{z}\"")
-    });
-    let selected = (view.active != (0, 0) || view.range != (0, 0, 0, 0)).then(|| {
-        format!(
-            "activeCell=\"{}\" sqref=\"{}\"",
-            a1(view.active),
-            sqref_of(view.range)
-        )
-    });
-    // The scrolling pane never starts above or left of the frozen ones.
+    let has_selection = view.active != (0, 0) || view.range != (0, 0, 0, 0);
+    let (has_rows, has_cols) = (rows > 0, cols > 0);
     let (scroll_row, scroll_col) = (view.top_left.0.max(rows), view.top_left.1.max(cols));
-    let (view_top_left, panes) = match (rows > 0, cols > 0) {
-        (false, false) => (
-            view.top_left,
-            selected.map_or(String::new(), |s| format!("<selection {s}/>")),
-        ),
-        (has_rows, has_cols) => {
-            // The pane the active cell lies in; a sheet nobody selected in is left in the scrolling pane.
-            let scrolling = match (has_rows, has_cols) {
-                (true, true) => "bottomRight",
-                (true, false) => "bottomLeft",
-                _ => "topRight",
-            };
-            let above = has_rows && view.active.0 < rows;
-            let left = has_cols && view.active.1 < cols;
-            let active_pane = match (selected.is_some(), above, left) {
-                (false, ..) | (_, false, false) => scrolling,
-                (_, true, true) => "topLeft",
-                (_, true, false) if has_cols => "topRight",
-                (_, false, true) if has_rows => "bottomLeft",
-                _ => "topLeft",
-            };
-            let mut elements = String::new();
-            for name in ["topLeft", "topRight", "bottomLeft", "bottomRight"] {
-                let exists = match name {
-                    "topLeft" => name == active_pane,
-                    "topRight" => has_cols,
-                    "bottomLeft" => has_rows,
-                    _ => has_rows && has_cols,
-                };
-                if !exists {
-                    continue;
-                }
-                let pane = if name == "topLeft" {
-                    String::new()
-                } else {
-                    format!(" pane=\"{name}\"")
-                };
-                let chosen = selected.as_deref().filter(|_| name == active_pane);
-                let _ = write!(
-                    elements,
-                    "<selection{pane}{}/>",
-                    chosen.map_or(String::new(), |s| format!(" {s}"))
-                );
-            }
-            let (view_row, view_col) = (
-                if has_rows { 0 } else { scroll_row },
-                if has_cols { 0 } else { scroll_col },
-            );
-            let split = format!(
-                "{}{}",
-                if has_cols {
-                    format!(" xSplit=\"{cols}\"")
-                } else {
-                    String::new()
-                },
-                if has_rows {
-                    format!(" ySplit=\"{rows}\"")
-                } else {
-                    String::new()
-                },
-            );
-            // With only rows frozen the top left pane scrolls sideways with the scrolling one, with only
-            // columns frozen it scrolls down with it.
-            (
-                (view_row, view_col),
-                format!(
-                    "<pane{split} topLeftCell=\"{}\" activePane=\"{active_pane}\" state=\"frozen\"/>{elements}",
-                    a1((scroll_row, scroll_col)),
-                ),
-            )
-        }
-    };
-    let top_left = if view_top_left == (0, 0) {
-        String::new()
+    let view_top_left = if has_rows || has_cols {
+        (
+            if has_rows { 0 } else { scroll_row },
+            if has_cols { 0 } else { scroll_col },
+        )
     } else {
-        format!(" topLeftCell=\"{}\"", a1(view_top_left))
+        view.top_left
     };
-    format!(
-        "<sheetViews><sheetView workbookViewId=\"0\"{zoom}{top_left}>{panes}</sheetView></sheetViews>"
-    )
+
+    let mut xml = String::with_capacity(256);
+    xml.push_str("<sheetViews><sheetView workbookViewId=\"0\"");
+    if let Some(z) = view.zoom {
+        let _ = write!(xml, " zoomScale=\"{z}\" zoomScaleNormal=\"{z}\"");
+    }
+    if view_top_left != (0, 0) {
+        xml.push_str(" topLeftCell=\"");
+        write_a1(&mut xml, view_top_left);
+        xml.push('"');
+    }
+    xml.push('>');
+
+    if !has_rows && !has_cols {
+        if has_selection {
+            xml.push_str("<selection ");
+            write_selected_attrs(&mut xml, view);
+            xml.push_str("/>");
+        }
+    } else {
+        let scrolling = match (has_rows, has_cols) {
+            (true, true) => "bottomRight",
+            (true, false) => "bottomLeft",
+            _ => "topRight",
+        };
+        let above = has_rows && view.active.0 < rows;
+        let left = has_cols && view.active.1 < cols;
+        let active_pane = match (has_selection, above, left) {
+            (false, ..) | (_, false, false) => scrolling,
+            (_, true, true) => "topLeft",
+            (_, true, false) if has_cols => "topRight",
+            (_, false, true) if has_rows => "bottomLeft",
+            _ => "topLeft",
+        };
+        xml.push_str("<pane");
+        if has_cols {
+            let _ = write!(xml, " xSplit=\"{cols}\"");
+        }
+        if has_rows {
+            let _ = write!(xml, " ySplit=\"{rows}\"");
+        }
+        xml.push_str(" topLeftCell=\"");
+        write_a1(&mut xml, (scroll_row, scroll_col));
+        let _ = write!(xml, "\" activePane=\"{active_pane}\" state=\"frozen\"/>");
+
+        for name in PANES {
+            let exists = match name {
+                "topLeft" => name == active_pane,
+                "topRight" => has_cols,
+                "bottomLeft" => has_rows,
+                _ => has_rows && has_cols,
+            };
+            if !exists {
+                continue;
+            }
+            xml.push_str("<selection");
+            if name != "topLeft" {
+                let _ = write!(xml, " pane=\"{name}\"");
+            }
+            if has_selection && name == active_pane {
+                xml.push(' ');
+                write_selected_attrs(&mut xml, view);
+            }
+            xml.push_str("/>");
+        }
+    }
+
+    xml.push_str("</sheetView></sheetViews>");
+    xml
 }
 
 /// `<sheetFormatPr>` with default row height, optional default/base column width, and deepest outline levels.

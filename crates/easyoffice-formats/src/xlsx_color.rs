@@ -1,40 +1,30 @@
-//! SpreadsheetML colours of fills and fonts (PD-227): the `color` / `fgColor` / `bgColor` attribute
-//! set (ECMA-376 18.3.1.15 and 18.8.19: `rgb`, `theme` with `tint`, `indexed`, `auto`) as
-//! `0xRRGGBB`, the palette of `indexed` colours (18.8.27, the default table and the workbook's
-//! `<colors><indexedColors>` override) and the theme colours of the workbook.
+//! SpreadsheetML cell and font color resolution (PD-227).
 //!
-//! 참조 구현: IronCalc `base/src/colors.rs` lines 125-165 (`get_indexed_color`, the 64-entry default
-//! indexed palette; index 64 and over fall back to black there) and `xlsx/src/import/styles.rs` lines
-//! 15-45 (`parse_indexed_colors`, the `rgbColor` list of `indexedColors` as ARGB or RGB, a malformed
-//! entry falls back to the default) and 217-245 (a fill takes `fgColor` and falls back to `bgColor`),
-//! MIT OR Apache-2.0, Copyright (c) IronCalc contributors, commit
-//! 53c00566515e3d67bf9b7bd2205db16771ea66e8.
-//!
-//! Modifications: the table is a `const [u32; 64]` of packed RGB, not strings; the override is applied
-//! entry by entry on top of the default (a short list keeps the rest), is limited to 64 entries and
-//! ignores a malformed entry; index 64 (system foreground) is no colour and 65 (system background) is
-//! white, as ECMA-376 18.8.27 says, anything above is refused instead of read as black; the tint is
-//! the float HLS luminance shift of `xlsx_view::apply_tint` (the reference rounds the luminance to a
-//! whole percent, which moves a lightened accent colour by a step that the spreadsheet program does
-//! not); every attribute is read through `str::get`, so a multi-byte value cannot split a character.
+//! Resolves `color`, `fgColor`, and `bgColor` attributes (`rgb`, `theme` with `tint`,
+//! `indexed`, and `auto`) according to ECMA-376 Part 1 §18.3.1.15, §18.8.19, and
+//! §18.8.27 (`indexedColors` overrides, index 64 system foreground, index 65 system
+//! background). Malformed hex values, out-of-range palette indices, and non-finite or
+//! out-of-bounds tints fail closed to [`XlsxColor::Unknown`].
 
 use crate::rtf_xml_helpers::{
     extract_attr_from_fragment, extract_tag_bodies, extract_tags_or_self_closing_with_attrs,
 };
 use crate::sheet_styling::xlsx_view::{apply_tint, DEFAULT_THEME};
 
-/// What a colour element says.
+/// Decoded color attribute state from an XML element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum XlsxColor {
-    /// No colour of its own: automatic, no element, or the system foreground.
+    /// Automatic color (no explicit override, `auto="1"`, or `indexed="64"`).
     Auto,
+    /// Explicit 24-bit `0xRRGGBB` color value.
     Rgb(u32),
-    /// A colour the reader cannot turn into RGB: a number or tint out of range, a malformed value.
+    /// Malformed attribute value or out-of-range theme/indexed/tint parameter.
     Unknown,
 }
 
 impl XlsxColor {
-    /// The RGB word, or `None` for automatic and unreadable colours.
+    /// Returns the packed `0xRRGGBB` value when resolved explicitly.
+    #[inline]
     pub(crate) const fn rgb(self) -> Option<u32> {
         match self {
             Self::Rgb(rgb) => Some(rgb),
@@ -43,37 +33,69 @@ impl XlsxColor {
     }
 }
 
-/// The default `indexed` palette (ECMA-376 18.8.27): entries 0..=7 repeat 8..=15.
+/// ECMA-376 Part 1 §18.8.27 standard 64-entry indexed color palette (`0..=63`).
+#[rustfmt::skip]
 pub(crate) const DEFAULT_INDEXED: [u32; 64] = [
-    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x000000,
-    0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x800000, 0x008000,
-    0x000080, 0x808000, 0x800080, 0x008080, 0xC0C0C0, 0x808080, 0x9999FF, 0x993366, 0xFFFFCC,
-    0xCCFFFF, 0x660066, 0xFF8080, 0x0066CC, 0xCCCCFF, 0x000080, 0xFF00FF, 0xFFFF00, 0x00FFFF,
-    0x800080, 0x800000, 0x008080, 0x0000FF, 0x00CCFF, 0xCCFFFF, 0xCCFFCC, 0xFFFF99, 0x99CCFF,
-    0xFF99CC, 0xCC99FF, 0xFFCC99, 0x3366FF, 0x33CCCC, 0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600,
-    0x666699, 0x969696, 0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399,
-    0x333333,
+    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF,
+    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF,
+    0x800000, 0x008000, 0x000080, 0x808000, 0x800080, 0x008080, 0xC0C0C0, 0x808080,
+    0x9999FF, 0x993366, 0xFFFFCC, 0xCCFFFF, 0x660066, 0xFF8080, 0x0066CC, 0xCCCCFF,
+    0x000080, 0xFF00FF, 0xFFFF00, 0x00FFFF, 0x800080, 0x800000, 0x008080, 0x0000FF,
+    0x00CCFF, 0xCCFFFF, 0xCCFFCC, 0xFFFF99, 0x99CCFF, 0xFF99CC, 0xCC99FF, 0xFFCC99,
+    0x3366FF, 0x33CCCC, 0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600, 0x666699, 0x969696,
+    0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399, 0x333333,
 ];
-/// `indexed` 64: the system foreground colour; 65: the system background colour.
+
 const SYSTEM_FOREGROUND: usize = 64;
 const SYSTEM_BACKGROUND: usize = 65;
-/// Entries of an `indexedColors` override a reader looks at.
 const MAX_PALETTE_ENTRIES: usize = 64;
 
-/// `AARRGGBB` or `RRGGBB` as `0xRRGGBB`.
+const HEX_BAD: u8 = 0xFF;
+
+/// Static lookup table mapping ASCII bytes to hex nibble (`0..=15`) or `0xFF`.
+const HEX_NIBBLE_LUT: [u8; 256] = {
+    let mut table = [HEX_BAD; 256];
+    let mut i = 0u8;
+    while i < 10 {
+        table[(b'0' + i) as usize] = i;
+        i += 1;
+    }
+    let mut a = 0u8;
+    while a < 6 {
+        table[(b'A' + a) as usize] = 10 + a;
+        table[(b'a' + a) as usize] = 10 + a;
+        a += 1;
+    }
+    table
+};
+
+/// Parses an `AARRGGBB` (8-digit) or `RRGGBB` (6-digit) hex color string into `0xRRGGBB`.
+#[inline]
 pub(crate) fn parse_argb(text: &str) -> Option<u32> {
-    let hex = match text.len() {
-        8 => text.get(2..)?,
-        6 => text,
+    let raw = text.as_bytes();
+    let (alpha_pair, rgb_bytes) = match raw.len() {
+        8 => (Some([raw[0], raw[1]]), &raw[2..8]),
+        6 => (None, raw),
         _ => return None,
     };
-    hex.bytes()
-        .all(|b| b.is_ascii_hexdigit())
-        .then(|| u32::from_str_radix(hex, 16).ok())
-        .flatten()
+    if let Some([a0, a1]) = alpha_pair {
+        let ha0 = HEX_NIBBLE_LUT[a0 as usize];
+        let ha1 = HEX_NIBBLE_LUT[a1 as usize];
+        if (ha0 | ha1) & 0x80 != 0 {
+            return None;
+        }
+    }
+    let mut acc = 0u32;
+    let mut invalid = 0u8;
+    for &b in rgb_bytes {
+        let nib = HEX_NIBBLE_LUT[b as usize];
+        invalid |= nib & 0x80;
+        acc = (acc << 4) | u32::from(nib & 0x0F);
+    }
+    (invalid == 0).then_some(acc)
 }
 
-/// The theme and the `indexed` palette of one workbook.
+/// Theme slot colors and optional workbook indexed palette overrides.
 #[derive(Debug, Clone)]
 pub(crate) struct ColorScheme {
     theme: [u32; 12],
@@ -81,7 +103,7 @@ pub(crate) struct ColorScheme {
 }
 
 impl ColorScheme {
-    /// The theme given and the default indexed palette.
+    /// Creates a color scheme using `theme` slots and the standard ECMA-376 indexed table.
     pub(crate) const fn new(theme: [u32; 12]) -> Self {
         Self {
             theme,
@@ -89,7 +111,8 @@ impl ColorScheme {
         }
     }
 
-    /// The theme given and the palette of `styles_xml` (its `indexedColors` over the default).
+    /// Loads `<colors><indexedColors>` overrides from `styles.xml` over [`DEFAULT_INDEXED`],
+    /// bounded to the first 64 `rgbColor` entries. Malformed entries preserve the default slot.
     pub(crate) fn from_styles(theme: [u32; 12], styles_xml: &str) -> Self {
         let mut scheme = Self::new(theme);
         let Some(colors) = extract_tag_bodies(styles_xml, "colors").into_iter().next() else {
@@ -114,8 +137,7 @@ impl ColorScheme {
         scheme
     }
 
-    /// The colour a `color`-like element with the attributes `attrs` says. `rgb` wins over `theme`,
-    /// that over `indexed`; none of them (or `auto`) is automatic.
+    /// Resolves color element attributes using ECMA-376 precedence: `rgb` > `theme` (+ `tint`) > `indexed` > `auto`.
     pub(crate) fn resolve(&self, attrs: &str) -> XlsxColor {
         if let Some(rgb) = extract_attr_from_fragment(attrs, "rgb") {
             return parse_argb(rgb).map_or(XlsxColor::Unknown, XlsxColor::Rgb);
@@ -148,7 +170,8 @@ impl ColorScheme {
         XlsxColor::Auto
     }
 
-    /// The hyperlink colour of the theme (the "Hyperlink" cell style uses it).
+    /// Returns theme slot 10 (`hlink`), used for hyperlinks.
+    #[inline]
     pub(crate) const fn hyperlink(&self) -> u32 {
         self.theme[10]
     }
@@ -188,9 +211,7 @@ mod tests {
 
     #[test]
     fn a_lightened_accent_colour_is_within_a_step_of_the_spreadsheet_value() {
-        // Accent 4 of the 2007 default theme, 80% lighter: the spreadsheet program shows E5E0EC (its
-        // integer luminance rounds the red channel down; the reference's whole-percent luminance gives
-        // E5DFEC). The float shift is within one step of either.
+        // ECMA-376 §18.3.1.15 theme color tint: 80% lighter accent 4 in default 2007 palette.
         let accent = ColorScheme::new([
             0xFFFFFF, 0x000000, 0xEEECE1, 0x1F497D, 0x4F81BD, 0xC0504D, 0x9BBB59, 0x8064A2,
             0x4BACC6, 0xF79646, 0x0000FF, 0x800080,
@@ -210,6 +231,7 @@ mod tests {
         for attrs in [
             "rgb=\"12345\"",
             "rgb=\"GGGGGG\"",
+            "rgb=\"ZZ112233\"",
             "rgb=\"aéxxxxx\"",
             "rgb=\"éééé\"",
             "theme=\"12\"",

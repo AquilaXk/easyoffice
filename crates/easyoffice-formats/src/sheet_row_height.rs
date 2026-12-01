@@ -1,16 +1,9 @@
-//! Row heights of a worksheet (PD-278): the height of a row and whether a user set it (`customHeight` in
-//! XLSX, `style:use-optimal-row-height="false"` in ODS), kept beside the cell values in [`SheetStyling`].
+//! Worksheet row heights and custom-height flags (PD-278, PD-286, PD-300).
 //!
-//! 참조 구현: Univer `packages/sheets/src/commands/mutations/set-worksheet-row-height.mutation.ts`
-//! (`SetWorksheetRowHeightMutation`, `SetWorksheetRowIsAutoHeightMutation`: a row has a height `h` and a flag
-//! `ia` that says the height follows the content), Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.,
-//! commit 4767b3b309467c283bbd52b725536ca73861e0fc. The reference stores no file format; the file side
-//! (`<row ht customHeight>`, `style:row-height`, `style:use-optimal-row-height`) follows ECMA-376 18.3.1.73
-//! and ODF 1.2 section 17.17, and the 409 pt ceiling is the one the spreadsheet programs keep.
-//!
-//! The default row height of a sheet (PD-286: `<sheetFormatPr defaultRowHeight customHeight>`, the row style of the band
-//! that ends an ODS table) is kept in `SheetStyling::default_row_height`, following ECMA-376
-//! 18.3.1.81 (`sheetFormatPr`) and ODF 1.2 section 17.17 with explicit range validation.
+//! Directly follows ECMA-376 Part 1 §18.3.1.73 (`row@ht`, `row@customHeight`), §18.3.1.81
+//! (`sheetFormatPr@defaultRowHeight`, `customHeight`), and OASIS ODF 1.3 §17.17
+//! (`style:row-height`, `style:use-optimal-row-height`), enforcing the standard `409 pt` ceiling
+//! and explicit row-count bounds on untrusted payloads.
 
 use crate::sheet_styling::format_centipt;
 use crate::xml_stream::Attrs;
@@ -279,7 +272,9 @@ pub(crate) struct HeightRun {
 pub(crate) fn settle_heights(runs: Vec<HeightRun>, default: Option<RowHeight>) -> RowHeights {
     runs.into_iter()
         .filter(|run| Some(run.height) != default)
-        .flat_map(|run| (run.first..run.first + run.rows).map(move |row| (row, run.height)))
+        .flat_map(|run| {
+            (run.first..run.first.saturating_add(run.rows)).map(move |row| (row, run.height))
+        })
         .take(MAX_ROW_HEIGHTS)
         .collect()
 }

@@ -1,64 +1,68 @@
-//! The `border` of a differential format (`dxf`, ECMA-376 18.8.14 and 18.8.4): the four sides a
-//! conditional format can set, read from and written into the `dxfs` list of `styles.xml`.
+//! Differential formatting (`dxf`) outer cell border serialization and parsing.
 //!
-//! 구조 참조 (reference implementation, structure only): IronCalc `xlsx/src/import/styles.rs`
-//! `parse_dxf` lines 485-640 and `base/src/types.rs` `Dxf` lines 560-567, MIT OR Apache-2.0,
-//! Copyright (c) IronCalc contributors, commit f93662006b8fb1c401dc870bbda26c5d60ac6037.
-//! The model uses `CellBorders` directly, and the edge reader and writer reuse `xlsx_styles`.
-//!
-//! A side the `dxf` does not name stays as the cell has it. `diagonal`, `vertical` and `horizontal`
-//! (the inner lines of a table style) do not apply to a rule and are not read. A line kind the
-//! editor cannot draw folds onto the nearest one (`hair` reads as thin, `dashDot` as dashed);
-//! the writer gives the kinds the editor has back. The colour is `rgb`, a theme slot with its tint or
-//! an `indexed` entry; automatic and unreadable colours read as the default (black).
+//! Implements ECMA-376 Part 1 §18.8.14 (`dxf`) and §18.8.4 (`border`) for the four cell
+//! perimeter sides (`left`, `right`, `top`, `bottom`). Inner table-style borders (`diagonal`,
+//! `vertical`, `horizontal`) do not apply to conditional formatting cell rules and are ignored.
+//! Unspecified sides leave existing cell borders intact, while unreadable or automatic edge
+//! colors fall back to [`BORDER_DEFAULT_RGB`].
 
 use crate::rtf_xml_helpers::extract_tag_bodies;
 use crate::sheet_styling::sheet_look::{BorderEdge, CellBorders, BORDER_DEFAULT_RGB};
 use crate::sheet_styling::xlsx_color::ColorScheme;
 use crate::sheet_styling::xlsx_styles::parse_border_edge;
+use std::fmt::Write;
 
-/// One side of a border as SpreadsheetML writes it (`left`, `right`, `top`, `bottom`); `None` for no edge.
-pub(crate) fn edge_xml(tag: &str, edge: BorderEdge) -> Option<String> {
-    let style = edge.line().xlsx()?;
-    Some(format!(
+#[inline]
+fn write_edge(buf: &mut String, tag: &str, edge: BorderEdge) -> bool {
+    let Some(style) = edge.line().xlsx() else {
+        return false;
+    };
+    let _ = write!(
+        buf,
         "<{tag} style=\"{style}\"><color rgb=\"FF{:06X}\"/></{tag}>",
         edge.rgb()
-    ))
+    );
+    true
 }
 
-/// The `<border>` element of a differential format, "" when no side is set. A side with no edge is
-/// left out (an empty side would read as "no line" where the cell has one).
+/// Formats one outer border element (`left`, `right`, `top`, `bottom`); returns `None` when empty.
+pub(crate) fn edge_xml(tag: &str, edge: BorderEdge) -> Option<String> {
+    let mut xml = String::with_capacity(64);
+    write_edge(&mut xml, tag, edge).then_some(xml)
+}
+
+/// Formats a `<border>` element for `dxfs` when at least one side is present.
+/// Omitted sides are not emitted so differential application preserves existing cell edges.
 pub(crate) fn dxf_border_xml(borders: CellBorders) -> String {
+    if borders.is_none() {
+        return String::new();
+    }
+    let mut xml = String::with_capacity(256);
+    xml.push_str("<border>");
     let sides = [
         ("left", borders.left),
         ("right", borders.right),
         ("top", borders.top),
         ("bottom", borders.bottom),
     ];
-    if borders.is_none() {
-        return String::new();
-    }
-    let mut xml = String::from("<border>");
     for (tag, edge) in sides {
-        if let Some(side) = edge_xml(tag, edge) {
-            xml.push_str(&side);
-        }
+        write_edge(&mut xml, tag, edge);
     }
     xml.push_str("</border>");
     xml
 }
 
-/// The sides of the `border` of the `dxf` body `dxf`; none when it has no border element.
+/// Parses the first `<border>` element inside a `<dxf>` body into [`CellBorders`].
 pub(crate) fn parse_dxf_border(dxf: &str, colors: &ColorScheme) -> CellBorders {
     let Some(body) = extract_tag_bodies(dxf, "border").into_iter().next() else {
         return CellBorders::default();
     };
-    let color = |attrs: &str| colors.resolve(attrs).rgb().unwrap_or(BORDER_DEFAULT_RGB);
+    let resolve_edge_rgb = |attrs: &str| colors.resolve(attrs).rgb().unwrap_or(BORDER_DEFAULT_RGB);
     CellBorders {
-        top: parse_border_edge(body, "top", color),
-        right: parse_border_edge(body, "right", color),
-        bottom: parse_border_edge(body, "bottom", color),
-        left: parse_border_edge(body, "left", color),
+        top: parse_border_edge(body, "top", resolve_edge_rgb),
+        right: parse_border_edge(body, "right", resolve_edge_rgb),
+        bottom: parse_border_edge(body, "bottom", resolve_edge_rgb),
+        left: parse_border_edge(body, "left", resolve_edge_rgb),
     }
 }
 
@@ -76,8 +80,6 @@ mod tests {
         BorderEdge::new(line, rgb)
     }
 
-    // ECMA-376 §18.8.14 differential format borders: tinted theme accents, automatic colour,
-    // empty side placeholders, and inner table lines that do not apply to cell rules.
     #[test]
     fn dxf_borders_a_spreadsheet_program_wrote_are_read() {
         let top_bottom = read(concat!(
@@ -95,7 +97,6 @@ mod tests {
         assert_eq!(auto.bottom, edge(BorderLine::Thin, BORDER_DEFAULT_RGB));
         assert!(auto.top.is_none() && auto.left.is_none() && auto.right.is_none());
 
-        // The inner line of a table style does not apply to a rule.
         let inner =
             read("<border><horizontal style=\"dashed\"><color theme=\"5\"/></horizontal></border>");
         assert!(inner.is_none());
@@ -150,8 +151,6 @@ mod tests {
         ] {
             assert!(read(&dxf).is_none(), "{}", &dxf[..dxf.len().min(60)]);
         }
-        // A colour that cannot be read, or that is over its bound, is the automatic one, never a
-        // partial value: the edge keeps its line and takes the default colour.
         for color in [
             "rgb=\"ZZZZZZZZ\"".to_string(),
             "rgb=\"FF12\"".to_string(),

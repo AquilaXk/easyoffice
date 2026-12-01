@@ -1,17 +1,12 @@
-//! The page setup of a worksheet for printing: paper, orientation, margins, scale (a percentage or a number
-//! of pages across and down), centring, grid lines and headings, the print area and the rows and columns
-//! repeated on every page (PD-213).
+//! Worksheet print page setup model (PD-213).
 //!
-//! 참조 구현: none. IronCalc (`xlsx/src/import/worksheets.rs` comment) and Univer
-//! (`packages/sheets-ui/src/services/print-interceptor.service.ts`) do not store page setup fields,
-//! so the model directly follows the standards: ECMA-376 18.3.1.62 `pageSetup`
-//! (`paperSize`, `scale` 10 to 400, `fitToWidth`, `fitToHeight`, `orientation`), 18.3.1.63 `pageMargins`
-//! (inches), 18.3.1.70 `printOptions`, 18.3.1.65 `pageSetUpPr@fitToPage`, and the built-in defined names
-//! `_xlnm.Print_Area` and `_xlnm.Print_Titles` of 18.2.5; ODF 1.2 `style:page-layout-properties` and
-//! `table:print-ranges` for ODS.
+//! Directly follows ECMA-376 Part 1 §18.3.1.62 (`pageSetup`: `paperSize`, `scale`,
+//! `fitToWidth`, `fitToHeight`, `orientation`), §18.3.1.63 (`pageMargins`), §18.3.1.65
+//! (`pageSetUpPr@fitToPage`), §18.3.1.70 (`printOptions`), §18.2.5 (`_xlnm.Print_Area` and
+//! `_xlnm.Print_Titles`), and OASIS ODF 1.3 `style:page-layout-properties` / `table:print-ranges`.
 //!
-//! Every size is bounded: the ranges, the repeated rows and columns, the scale, the pages across and down,
-//! and the margins, so a hostile file or payload cannot make the print path build an unbounded page list.
+//! All dimensions, counts, scales, and margins are explicitly bounded to prevent unbounded
+//! pagination from untrusted payloads.
 
 use crate::CellBox;
 

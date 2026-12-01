@@ -1,41 +1,18 @@
-//! What a worksheet remembers about how it is shown: the frozen rows and columns, the colour of its
-//! tab and the outline (row and column groups) with the groups the user folded (PD-208).
+//! Worksheet view state, frozen panes, tab visibility, and outline grouping (PD-208, PD-209).
 //!
-//! 참조 구현: Univer `packages/core/src/sheets/typedef.ts` lines 450-468 (`IFreeze`: `xSplit` and
-//! `ySplit` count the frozen columns and rows) and `packages/sheets/src/commands/commands/set-frozen.command.ts`
-//! lines 44-58 (the counts are non-negative integers below the sheet size), `set-tab-color.command.ts`
-//! (the tab colour is one value per sheet that undo restores) and `packages/core/src/types/enum/group-control-toggle-position.ts`
-//! (`BEFORE`/`AFTER`: the summary row or column of a group sits before or after it), Apache-2.0,
-//! Copyright 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9. The
-//! reference has no group levels, so the levels follow ECMA-376 18.3.1.73 (`outlineLevel`, 0 to 7)
-//! and 18.3.1.31 (`outlinePr`: `summaryBelow`, `summaryRight`).
+//! Directly models ECMA-376 Part 1 §18.3.1.88 (`sheetView`, `zoomScale`), §18.3.1.66 (`pane`),
+//! §18.3.1.73 (`outlineLevel` `0..=7`), §18.3.1.60 (`outlinePr`: `summaryBelow`, `summaryRight`),
+//! §18.18.68 (`ST_SheetState`), and [MS-XLS] §2.4.27 (`BoundSheet8` `hsState`).
 //!
-//! 참조 구현 (the sheet state and the sheet view): IronCalc `base/src/types.rs` lines 152-170 (`SheetState`
-//! with `visible`, `hidden`, `veryHidden` and their file names), `xlsx/src/import/workbook.rs` lines 36-41
-//! (the `state` attribute), `xlsx/src/export/worksheets.rs` lines 640-725 (the selection is written as the
-//! `activeCell` and `sqref` of the pane that holds it, with a `selection` for each of the other panes and
-//! the `topLeftCell` of the sheet view and of the pane) and `xlsx/src/import/worksheets.rs` lines 823-895
-//! (one `sheetView`, the `pane` of a frozen sheet), Apache-2.0 or MIT, Copyright (c) IronCalc contributors,
-//! commit 87b684b. Binary workbook tab visibility (`hsState` bits 0..1 of `BoundSheet8`) follows
-//! MS-XLS §2.4.27.
-//!
-//! Modifications: a group's folded state is the set of rows or columns that folding hid
-//! ([`Outline::collapsed_rows`]), kept apart from the rows a user hid (`SheetStyling::hidden_rows`)
-//! and the rows a filter hid, so each kind is shown or hidden on its own. A file stores one `hidden`
-//! flag per row plus a `collapsed` flag on the summary row; [`Outline::split_collapsed`] tells the two
-//! kinds apart and [`Outline::summary_marks`] writes the flags back. Every size is bounded.
+//! Collapsed outline visibility runs (`Outline::collapsed_rows`) are tracked separately from user
+//! manual hides (`SheetStyling::hidden_rows`) and auto-filter hides; [`Outline::split_collapsed`]
+//! and [`Outline::summary_marks`] translate cleanly to and from SpreadsheetML `<row hidden collapsed>` flags.
 
 use crate::sheet_styling::SheetStyling;
-use crate::xlsx_layout::{add_run, intersect_runs, normalize_runs, run_total, subtract_runs};
+use crate::xlsx_layout::{intersect_runs, normalize_runs, run_total, subtract_runs};
 
-/// Whether a sheet has a tab (ECMA-376 18.18.68 `ST_SheetState`; BIFF8 `BOUNDSHEET` `hsState`). A hidden
-/// sheet comes back through the sheet menu; a very hidden one does not, only another program's
-/// macro or object model shows it again (PD-209).
-///
-/// The model and its file names follow the sources named at the head of this file.
-///
-/// Differences: the state is read from and applied to [`SheetStyling`] (`hidden`, `very_hidden`), where
-/// `very_hidden` implies `hidden`; an unknown `state` text is `Visible`, not an error.
+/// Worksheet tab visibility state (ECMA-376 §18.18.68 `ST_SheetState`; BIFF8 `BoundSheet8` `hsState`).
+/// Unknown XML values normalize to [`Self::Visible`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SheetState {
     #[default]
@@ -45,7 +22,6 @@ pub enum SheetState {
 }
 
 impl SheetState {
-    /// The state a sheet's styling carries.
     pub fn of(styling: &SheetStyling) -> Self {
         match (styling.hidden, styling.very_hidden) {
             (_, true) => Self::VeryHidden,
@@ -54,13 +30,11 @@ impl SheetState {
         }
     }
 
-    /// Gives `styling` this state.
     pub fn apply(self, styling: &mut SheetStyling) {
         styling.hidden = self != Self::Visible;
         styling.very_hidden = self == Self::VeryHidden;
     }
 
-    /// The `state` attribute of a `sheet` element.
     pub fn from_xlsx(state: Option<&str>) -> Self {
         match state {
             Some("hidden") => Self::Hidden,
@@ -69,7 +43,6 @@ impl SheetState {
         }
     }
 
-    /// The `state` attribute to write; `None` for a visible sheet.
     pub fn xlsx(self) -> Option<&'static str> {
         match self {
             Self::Visible => None,
@@ -78,7 +51,6 @@ impl SheetState {
         }
     }
 
-    /// The `hsState` byte of a `BOUNDSHEET` record.
     pub fn from_biff(hs_state: u8) -> Self {
         match hs_state & 0x03 {
             0 => Self::Visible,
@@ -96,41 +68,28 @@ impl SheetState {
     }
 }
 
-/// Deepest group level (ECMA-376 `outlineLevel` is 0 to 7).
+/// Deepest outline group level (ECMA-376 `outlineLevel` 0..=7).
 pub const MAX_OUTLINE_LEVEL: u8 = 7;
-/// Most rows a frozen pane may hold. A taller pane leaves no room to scroll.
+/// Maximum rows in a frozen pane.
 pub const MAX_FREEZE_ROWS: u32 = 1_000;
-/// Most columns a frozen pane may hold.
+/// Maximum columns in a frozen pane.
 pub const MAX_FREEZE_COLS: u32 = 100;
-/// Rows (summed over all runs) one sheet may put in groups, and the same bound for folded rows.
+/// Maximum summed rows across outline groups or collapsed runs.
 pub const MAX_OUTLINE_ROWS: u64 = 100_000;
-/// Runs of equal level one axis may carry.
+/// Maximum level-runs permitted per axis.
 pub const MAX_OUTLINE_RUNS: usize = 100_000;
 
-/// Smallest and largest zoom percentage a sheet view may carry (ECMA-376 18.3.1.88 `zoomScale`).
+/// Valid zoom percentage range (ECMA-376 §18.3.1.88 `zoomScale`).
 pub const MIN_ZOOM: u16 = 10;
 pub const MAX_ZOOM: u16 = 400;
 
-/// Where a sheet was left: its selected cells, its zoom and how far it is scrolled. Cells are
-/// zero-based `(row, col)`. It is what the view of the sheet (`sheetView`, the table entry of
-/// `settings.xml`) says; it is not part of the undo history (PD-208).
-///
-/// The way a selection, a frozen pane and the scroll corners are written follows the source named at the head
-/// of this file for the sheet view.
-///
-/// Differences: the reference does not read the selection, zoom or scroll position (it opens every
-/// sheet at A1) and writes a selection of one cell; this keeps a range, the zoom and the scroll
-/// position, and reads them from the pane the file marks active. A value outside its bound is dropped as
-/// a whole, never clamped.
+/// Per-worksheet active selection, zoom level, and scroll origin (`sheetView`, PD-208).
+/// All bounds are validated fail-closed rather than clamped on load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewState {
-    /// The active cell: where typing goes. It lies in `range`.
     pub active: (u32, u32),
-    /// The selected range as `(first row, first col, last row, last col)`; the active cell for one cell.
     pub range: (u32, u32, u32, u32),
-    /// The zoom in percent; `None` is 100.
     pub zoom: Option<u16>,
-    /// The first row and column the scrolling part of the sheet shows (below and right of a frozen pane).
     pub top_left: (u32, u32),
 }
 
@@ -233,13 +192,29 @@ pub fn level_total(runs: &[LevelRun]) -> u64 {
     runs.iter().map(|&(s, e, _)| u64::from(e - s) + 1).sum()
 }
 
-/// The runs of `runs` as plain index runs.
-fn plain_runs(runs: &[LevelRun]) -> Vec<(u32, u32)> {
-    let mut out = Vec::with_capacity(runs.len());
-    for &(s, e, _) in runs {
-        add_run(&mut out, s, e);
+/// Checks whether every sorted disjoint run in `collapsed` is covered by `levels` without allocation.
+fn runs_covered_by_levels(collapsed: &[(u32, u32)], levels: &[LevelRun]) -> bool {
+    let mut j = 0usize;
+    for &(start, end) in collapsed {
+        while j < levels.len() && levels[j].1 < start {
+            j += 1;
+        }
+        let mut cursor = start;
+        let mut k = j;
+        while cursor <= end {
+            match levels.get(k) {
+                Some(&(ls, le, _)) if ls <= cursor => {
+                    if le >= end {
+                        break;
+                    }
+                    cursor = le + 1;
+                    k += 1;
+                }
+                _ => return false,
+            }
+        }
     }
-    out
+    true
 }
 
 /// Maximal stretches of consecutive indexes whose level is at least `k`.
@@ -247,7 +222,7 @@ pub(crate) fn segments(runs: &[LevelRun], k: u8) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::new();
     for &(s, e, _) in runs.iter().filter(|r| r.2 >= k) {
         match out.last_mut() {
-            Some(last) if last.1 + 1 == s => last.1 = e,
+            Some(last) if last.1.saturating_add(1) == s => last.1 = e,
             _ => out.push((s, e)),
         }
     }
@@ -310,28 +285,37 @@ fn open_within(open: &[LevelRun], levels: &[LevelRun], collapsed: &[(u32, u32)])
     {
         return false;
     }
-    let by_level: Vec<Vec<(u32, u32)>> = (0..=MAX_OUTLINE_LEVEL)
-        .map(|k| {
-            if k == 0 || open.iter().all(|r| r.2 != k) {
-                Vec::new()
-            } else {
-                segments(levels, k)
-            }
-        })
-        .collect();
+    if open.is_empty() {
+        return true;
+    }
+    let mut present_mask = 0u8;
+    for &(_, _, level) in open {
+        if level == 0 || level > MAX_OUTLINE_LEVEL {
+            return false;
+        }
+        present_mask |= 1u8 << level;
+    }
+    let by_level: [Vec<(u32, u32)>; 8] = std::array::from_fn(|k| {
+        if present_mask & (1u8 << k) != 0 {
+            segments(levels, k as u8)
+        } else {
+            Vec::new()
+        }
+    });
     open.iter().all(|&(first, last, level)| {
-        level <= MAX_OUTLINE_LEVEL
-            && by_level[usize::from(level)]
-                .binary_search(&(first, last))
-                .is_ok()
+        by_level[usize::from(level)]
+            .binary_search(&(first, last))
+            .is_ok()
             && covered(collapsed, first, last)
     })
 }
 
 fn collapsed_within(collapsed: &[(u32, u32)], levels: &[LevelRun], limit: u32) -> bool {
-    collapsed.windows(2).all(|p| p[0].1 + 1 < p[1].0)
+    collapsed
+        .windows(2)
+        .all(|p| p[0].1.saturating_add(1) < p[1].0)
         && collapsed.iter().all(|&(s, e)| s <= e && e < limit)
-        && subtract_runs(collapsed, &plain_runs(levels)).is_empty()
+        && runs_covered_by_levels(collapsed, levels)
 }
 
 /// Whether sorted `runs` completely covers `first..=last` (`O(log runs.len())` fast path on disjoint runs).

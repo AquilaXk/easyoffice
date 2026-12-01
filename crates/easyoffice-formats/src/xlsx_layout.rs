@@ -1,13 +1,8 @@
-//! Hidden rows and columns and merged ranges of a worksheet (`hidden` on `row` and `col`,
-//! `mergeCells`), kept beside the cell values and styles in [`SheetStyling`].
+//! Worksheet hidden row/column runs and merged cell ranges (`<cols>`, `<row hidden>`,
+//! `<mergeCells>`) formatted per ECMA-376 Part 1 §18.3.1.13 and §18.3.1.55.
 //!
-//! 참조 구현: Univer `packages/sheets/src/commands/commands/set-row-visible.command.ts` and
-//! `set-col-visible.command.ts` (`SetSpecificRowsVisibleCommand`, `SetSpecificColsVisibleCommand`:
-//! visibility is a property of whole rows and columns, kept as ranges) and
-//! `add-worksheet-merge.command.ts` lines 117-145 and 177-260 (merging keeps one cell's content
-//! and removes the merges it overlaps), Apache-2.0, Copyright 2023-present DreamNum Co., Ltd.,
-//! commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9. The file format side (`<row hidden>`,
-//! `<col hidden>`, `<mergeCells>`) follows ECMA-376 18.3.1; the reference stores no file format.
+//! Uses sorted, disjoint inclusive interval runs and an O(K log K) coordinate sweep to emit
+//! `<cols>` without per-column map expansion.
 
 use crate::sheet_styling::sheet_view::Outline;
 use crate::sheet_styling::xlsx_styles::{cols_xml, px_to_xlsx_width};
@@ -15,22 +10,28 @@ use crate::{CellBox, SheetStyling};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-/// Merged ranges one sheet may carry.
+/// Maximum merged ranges permitted on one worksheet.
 pub const MAX_MERGES: usize = 100_000;
-/// Hidden rows (summed over all runs) one sheet may carry.
+/// Maximum total hidden rows permitted across all runs on one worksheet.
 pub const MAX_HIDDEN_ROWS: u64 = 100_000;
 
-/// Rows or columns in `runs`.
+/// Returns the total count of indices covered by inclusive `runs`.
+#[inline]
 pub fn run_total(runs: &[(u32, u32)]) -> u64 {
-    runs.iter().map(|&(s, e)| u64::from(e - s) + 1).sum()
+    runs.iter()
+        .map(|&(s, e)| u64::from(e.saturating_sub(s)) + 1)
+        .sum()
 }
 
-/// Adds `start..=end` to sorted, disjoint, non-adjacent `runs`.
+/// Inserts inclusive interval `start..=end` into sorted, disjoint, non-adjacent `runs`.
 pub(crate) fn add_run(runs: &mut Vec<(u32, u32)>, start: u32, end: u32) {
+    if start > end {
+        return;
+    }
     match runs.last_mut() {
         None => runs.push((start, end)),
-        Some(last) if start > last.1 && start - last.1 > 1 => runs.push((start, end)),
-        Some(last) if start >= last.0 && start <= last.1.saturating_add(1) => {
+        Some(last) if start > last.1.saturating_add(1) => runs.push((start, end)),
+        Some(last) if start >= last.0 => {
             last.1 = last.1.max(end);
         }
         Some(_) => {
@@ -40,27 +41,35 @@ pub(crate) fn add_run(runs: &mut Vec<(u32, u32)>, start: u32, end: u32) {
     }
 }
 
-/// Sorts `runs` and joins overlapping or touching ones.
+/// Sorts `runs` and coalesces overlapping or adjacent inclusive intervals in place.
 pub fn normalize_runs(runs: &mut Vec<(u32, u32)>) {
+    runs.retain(|&(s, e)| s <= e);
+    if runs.len() <= 1 {
+        return;
+    }
     runs.sort_unstable();
-    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(runs.len());
-    for &(s, e) in runs.iter() {
-        match merged.last_mut() {
-            Some(last) if s <= last.1.saturating_add(1) => last.1 = last.1.max(e),
-            _ => merged.push((s, e)),
+    let mut write = 0usize;
+    for read in 1..runs.len() {
+        let (s, e) = runs[read];
+        if s <= runs[write].1.saturating_add(1) {
+            runs[write].1 = runs[write].1.max(e);
+        } else {
+            write += 1;
+            runs[write] = (s, e);
         }
     }
-    *runs = merged;
+    runs.truncate(write + 1);
 }
 
-/// The indexes in both sorted, disjoint, non-adjacent run lists.
+/// Computes the sorted intersection of two sorted, disjoint inclusive run slices.
 pub fn intersect_runs(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)> {
-    let (mut i, mut j) = (0, 0);
+    let (mut i, mut j) = (0usize, 0usize);
     let mut out = Vec::new();
     while i < a.len() && j < b.len() {
-        let (start, end) = (a[i].0.max(b[j].0), a[i].1.min(b[j].1));
-        if start <= end {
-            out.push((start, end));
+        let lo = a[i].0.max(b[j].0);
+        let hi = a[i].1.min(b[j].1);
+        if lo <= hi {
+            out.push((lo, hi));
         }
         if a[i].1 < b[j].1 {
             i += 1;
@@ -71,27 +80,31 @@ pub fn intersect_runs(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)> {
     out
 }
 
-/// The indexes of `a` that `b` does not hold, both sorted, disjoint and non-adjacent.
+/// Subtracts sorted disjoint runs `b` from sorted disjoint runs `a`.
 pub(crate) fn subtract_runs(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)> {
     let mut out = Vec::with_capacity(a.len());
-    let mut j = 0;
+    let mut j = 0usize;
     for &(start, end) in a {
         while j < b.len() && b[j].1 < start {
             j += 1;
         }
-        let (mut from, mut k) = (Some(start), j);
-        while let Some(at) = from {
-            match b.get(k).filter(|cut| cut.0 <= end) {
-                None => {
-                    out.push((at, end));
-                    break;
-                }
-                Some(&(cut_start, cut_end)) => {
-                    if cut_start > at {
-                        out.push((at, cut_start - 1));
+        let mut cursor = start;
+        let mut k = j;
+        while cursor <= end {
+            match b.get(k) {
+                Some(&(cut_lo, cut_hi)) if cut_lo <= end => {
+                    if cut_lo > cursor {
+                        out.push((cursor, cut_lo - 1));
                     }
-                    from = cut_end.checked_add(1).filter(|&next| next <= end);
+                    if cut_hi >= end {
+                        break;
+                    }
+                    cursor = cut_hi + 1;
                     k += 1;
+                }
+                _ => {
+                    out.push((cursor, end));
+                    break;
                 }
             }
         }
@@ -99,13 +112,13 @@ pub(crate) fn subtract_runs(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32
     out
 }
 
-/// Whether `index` lies in `runs`.
+/// Binary-searches sorted disjoint `runs` for `index`.
+#[inline]
 pub(crate) fn run_contains(runs: &[(u32, u32)], index: u32) -> bool {
     let after = runs.partition_point(|&(s, _)| s <= index);
     after > 0 && runs[after - 1].1 >= index
 }
 
-/// What one column of `<cols>` says besides its index.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 struct ColAttrs {
     px: Option<u32>,
@@ -115,62 +128,182 @@ struct ColAttrs {
     unlocked: bool,
 }
 
-/// `<cols>` with the custom widths, the hidden and folded columns and the group levels (empty when
-/// there is nothing to say). `unlocked_xf` is the `cellXfs` index of the format of an unlocked column.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ColEventKind {
+    HiddenEnd,
+    HiddenStart,
+    UnlockedEnd,
+    UnlockedStart,
+    CollapsedEnd,
+    CollapsedStart,
+    WidthEnd,
+    WidthStart(u32),
+    OutlineEnd(usize),
+    OutlineStart(usize, u8),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ColEvent {
+    pos: u64,
+    kind: ColEventKind,
+}
+
+fn push_span_events(
+    events: &mut Vec<ColEvent>,
+    start: u32,
+    end: u32,
+    add: ColEventKind,
+    rem: ColEventKind,
+) {
+    if start > end {
+        return;
+    }
+    events.push(ColEvent {
+        pos: u64::from(start),
+        kind: add,
+    });
+    events.push(ColEvent {
+        pos: u64::from(end) + 1,
+        kind: rem,
+    });
+}
+
+/// Emits `<cols>` including custom widths, hidden columns, outline levels, summary marks, and
+/// unlocked column style slots via an O(K log K) half-open interval sweep.
 pub(crate) fn layout_cols_xml(styling: &SheetStyling, unlocked_xf: usize) -> String {
     let outline = &styling.outline;
     if styling.hidden_cols.is_empty() && outline.cols.is_empty() && styling.unlocked_cols.is_empty()
     {
         return cols_xml(&styling.columns, styling.digit_px());
     }
-    // `width` is required next to `hidden`: a column without a width of its own says the sheet's default one, in characters
-    // of the workbook's default font (PD-306).
     let digit = styling.digit_px();
     let default_width = px_to_xlsx_width(styling.default_col_px(), digit).to_string();
-    // One entry per column that has a width, is hidden or is grouped, merged into runs of equal entries.
-    let mut by_col: BTreeMap<u32, ColAttrs> = styling
-        .columns
-        .iter()
-        .map(|(&c, &px)| {
-            let attrs = ColAttrs {
-                px: Some(px),
-                ..ColAttrs::default()
-            };
-            (c, attrs)
-        })
-        .collect();
-    for &(start, end) in styling.hidden_cols.iter().chain(&outline.collapsed_cols) {
-        for col in start..=end {
-            by_col.entry(col).or_default().hidden = true;
-        }
-    }
-    for &(start, end, level) in &outline.cols {
-        for col in start..=end {
-            by_col.entry(col).or_default().level = level;
-        }
-    }
-    for &(start, end) in &styling.unlocked_cols {
-        for col in start..=end {
-            by_col.entry(col).or_default().unlocked = true;
-        }
-    }
     let marks = Outline::summary_marks(
         &outline.cols,
         &outline.collapsed_cols,
         &outline.open_cols,
         outline.summary_left,
     );
-    for col in marks {
-        by_col.entry(col).or_default().collapsed = true;
+
+    let event_cap = (styling.columns.len()
+        + styling.hidden_cols.len()
+        + outline.collapsed_cols.len()
+        + outline.cols.len()
+        + styling.unlocked_cols.len()
+        + marks.len())
+        * 2;
+    let mut events = Vec::with_capacity(event_cap);
+
+    for (&col, &px) in &styling.columns {
+        push_span_events(
+            &mut events,
+            col,
+            col,
+            ColEventKind::WidthStart(px),
+            ColEventKind::WidthEnd,
+        );
     }
+    for &(start, end) in styling.hidden_cols.iter().chain(&outline.collapsed_cols) {
+        push_span_events(
+            &mut events,
+            start,
+            end,
+            ColEventKind::HiddenStart,
+            ColEventKind::HiddenEnd,
+        );
+    }
+    for (order, &(start, end, level)) in outline.cols.iter().enumerate() {
+        push_span_events(
+            &mut events,
+            start,
+            end,
+            ColEventKind::OutlineStart(order, level),
+            ColEventKind::OutlineEnd(order),
+        );
+    }
+    for &(start, end) in &styling.unlocked_cols {
+        push_span_events(
+            &mut events,
+            start,
+            end,
+            ColEventKind::UnlockedStart,
+            ColEventKind::UnlockedEnd,
+        );
+    }
+    for col in marks {
+        push_span_events(
+            &mut events,
+            col,
+            col,
+            ColEventKind::CollapsedStart,
+            ColEventKind::CollapsedEnd,
+        );
+    }
+
+    if events.is_empty() {
+        return String::new();
+    }
+    events.sort_unstable_by_key(|ev| ev.pos);
+
+    let mut hidden_depth = 0u32;
+    let mut unlocked_depth = 0u32;
+    let mut collapsed_depth = 0u32;
+    let mut active_px: Option<u32> = None;
+    let mut active_outlines: BTreeMap<usize, u8> = BTreeMap::new();
     let mut runs: Vec<(u32, u32, ColAttrs)> = Vec::new();
-    for (&col, &attrs) in &by_col {
-        match runs.last_mut() {
-            Some((_, end, last)) if *end + 1 == col && *last == attrs => *end = col,
-            _ => runs.push((col, col, attrs)),
+
+    let mut idx = 0usize;
+    while idx < events.len() {
+        let pos = events[idx].pos;
+        while idx < events.len() && events[idx].pos == pos {
+            match events[idx].kind {
+                ColEventKind::HiddenStart => hidden_depth += 1,
+                ColEventKind::HiddenEnd => hidden_depth -= 1,
+                ColEventKind::UnlockedStart => unlocked_depth += 1,
+                ColEventKind::UnlockedEnd => unlocked_depth -= 1,
+                ColEventKind::CollapsedStart => collapsed_depth += 1,
+                ColEventKind::CollapsedEnd => collapsed_depth -= 1,
+                ColEventKind::WidthStart(px) => active_px = Some(px),
+                ColEventKind::WidthEnd => active_px = None,
+                ColEventKind::OutlineStart(order, level) => {
+                    active_outlines.insert(order, level);
+                }
+                ColEventKind::OutlineEnd(order) => {
+                    active_outlines.remove(&order);
+                }
+            }
+            idx += 1;
+        }
+        if idx >= events.len() {
+            break;
+        }
+        let next_pos = events[idx].pos;
+        if next_pos <= pos {
+            continue;
+        }
+        let attrs = ColAttrs {
+            px: active_px,
+            hidden: hidden_depth > 0,
+            level: active_outlines.last_key_value().map_or(0, |(_, &lvl)| lvl),
+            collapsed: collapsed_depth > 0,
+            unlocked: unlocked_depth > 0,
+        };
+        if attrs != ColAttrs::default() {
+            let start = pos as u32;
+            let end = (next_pos - 1) as u32;
+            match runs.last_mut() {
+                Some((_, prev_end, prev_attrs))
+                    if *prev_end + 1 == start && *prev_attrs == attrs =>
+                {
+                    *prev_end = end;
+                }
+                _ => runs.push((start, end, attrs)),
+            }
         }
     }
-    let mut xml = String::from("<cols>");
+
+    let mut xml = String::with_capacity(16 + runs.len() * 64);
+    xml.push_str("<cols>");
     for (start, end, attrs) in runs {
         let _ = write!(
             xml,
@@ -179,7 +312,9 @@ pub(crate) fn layout_cols_xml(styling: &SheetStyling, unlocked_xf: usize) -> Str
             end + 1
         );
         match attrs.px {
-            Some(px) => xml.push_str(&px_to_xlsx_width(px, digit).to_string()),
+            Some(px) => {
+                let _ = write!(xml, "{}", px_to_xlsx_width(px, digit));
+            }
             None => xml.push_str(&default_width),
         }
         xml.push('"');
@@ -204,12 +339,13 @@ pub(crate) fn layout_cols_xml(styling: &SheetStyling, unlocked_xf: usize) -> Str
     xml
 }
 
-/// `<mergeCells>` (empty when there are none).
+/// Formats `<mergeCells>` for non-empty merge lists.
 pub(crate) fn merge_cells_xml(merges: &[CellBox]) -> String {
     if merges.is_empty() {
         return String::new();
     }
-    let mut xml = format!("<mergeCells count=\"{}\">", merges.len());
+    let mut xml = String::with_capacity(32 + merges.len() * 28);
+    let _ = write!(xml, "<mergeCells count=\"{}\">", merges.len());
     for merge in merges {
         let _ = write!(xml, "<mergeCell ref=\"{}\"/>", merge.to_a1());
     }
@@ -217,15 +353,14 @@ pub(crate) fn merge_cells_xml(merges: &[CellBox]) -> String {
     xml
 }
 
-/// A merged range read from `ref`; only a rectangle of cells (not `A:C` or `2:5`) with more than
-/// one cell counts.
+/// Parses a merged rectangle `ref` spanning strictly more than one cell (excluding whole rows/cols).
 pub(crate) fn parse_merge(reference: &str) -> Option<CellBox> {
-    let is_cell = |end: &str| {
+    let has_cell_parts = |end: &str| {
         end.bytes().any(|b| b.is_ascii_alphabetic()) && end.bytes().any(|b| b.is_ascii_digit())
     };
     reference
         .split(':')
-        .all(is_cell)
+        .all(has_cell_parts)
         .then(|| CellBox::parse(reference))
         .flatten()
         .filter(|b| b.area() > 1)

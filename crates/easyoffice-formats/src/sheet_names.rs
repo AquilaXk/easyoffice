@@ -1,30 +1,20 @@
-//! Defined names of a workbook (PD-214): a name for a cell range, a constant or a formula, visible in the
-//! whole workbook or in one sheet.
+//! Workbook and sheet defined names (PD-214) conforming to ECMA-376 Part 1 §18.2.5 (`definedName`).
 //!
-//! 참조 구현: Univer `packages/sheets/src/basics/defined-name-utils.ts` (`validateDefinedName`: empty,
-//! duplicate, invalid, same as a sheet or a function) and `packages/engine-formula/src/services/
-//! defined-names.service.ts` (fields `name`, `formulaOrRefString`, `comment`, `localSheetId`, `hidden`);
-//! IronCalc `base/src/model.rs` (`DefinedNameEntry`, `is_valid_defined_name`, comment of at most 255
-//! characters; Apache-2.0 or MIT). The syntax follows ECMA-376 18.2.5 `definedName` and the rules of the
-//! spreadsheet programs: a letter, `_` or `\` first, then letters, digits, `_`, `.`, `\` and `?`, at most
-//! 255 characters, never a cell address (`A1`, `XFD1048576`), a row/column style address (`R1C1`, `R`, `C`)
-//! or a boolean. Case never tells two names apart.
-//!
-//! Every size is bounded so a hostile file or payload cannot make the engine build an unbounded table.
+//! Validates defined name syntax in a single pass with strict capacity bounds so malformed
+//! or hostile files cannot allocate unbounded name tables or formula strings.
 
 use crate::CellBox;
 
-/// Names a workbook may carry. Past this a reader drops the rest and a request is refused.
+/// Maximum defined names permitted per workbook.
 pub const MAX_NAMES: usize = 10_000;
-/// Characters of a name (ECMA-376 18.2.5).
+/// Maximum Unicode scalar characters in a defined name (ECMA-376 §18.2.5).
 pub const MAX_NAME_CHARS: usize = 255;
-/// Characters of what a name refers to, as many as a formula may have.
+/// Maximum characters in a `refersTo` formula expression.
 pub const MAX_REFERS_TO_CHARS: usize = 8_192;
-/// Characters of a name's comment.
+/// Maximum characters in a defined name comment.
 pub const MAX_NAME_COMMENT_CHARS: usize = 255;
 
-/// One defined name. `refers_to` is a formula without the leading `=`; its references name their sheet
-/// (`Sheet1!$A$1:$B$2`). `scope` is the sheet the name belongs to, `None` for the whole workbook.
+/// One workbook-scoped or sheet-scoped defined name (`refers_to` omits leading `=`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DefinedName {
     pub name: String,
@@ -34,81 +24,115 @@ pub struct DefinedName {
     pub hidden: bool,
 }
 
-/// Why a text cannot be the name of a defined name.
+/// First lexical rule violated by a candidate defined name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameProblem {
     Empty,
     TooLong,
-    /// The first character is not a letter, `_` or `\`.
+    /// First character is neither alphabetic, `_`, nor `\`.
     BadStart(char),
-    /// A character a name cannot hold (a space, an operator, a bracket, ...).
+    /// Disallowed character inside the name body.
     BadChar(char),
-    /// Reads as a cell address (`A1`).
+    /// Collides with an A1-style grid coordinate (`A1`..=`XFD1048576`).
     CellAddress,
-    /// Reads as a row/column address (`R1C1`, `R`, `C`).
+    /// Collides with an R1C1-style token (`R`, `C`, `RC`, `R1C1`, `R2C`).
     RowColumnAddress,
-    /// `TRUE` or `FALSE`.
+    /// Collides with boolean literal `TRUE` or `FALSE`.
     Boolean,
-    /// A name the format keeps for itself (`_xlnm.Print_Area` and the other built-in names).
+    /// Uses SpreadsheetML built-in prefix `_xlnm.`.
     BuiltIn,
 }
 
-/// The first rule `name` breaks. Whether another name or a sheet already has the name is for the caller.
+#[inline]
+const fn is_valid_body_ascii(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'\\' | b'?')
+}
+
+/// Validates `name` in a single pass according to ECMA-376 §18.2.5 and spreadsheet lexical rules.
 pub fn defined_name_problem(name: &str) -> Option<NameProblem> {
     let Some(first) = name.chars().next() else {
         return Some(NameProblem::Empty);
     };
-    if name.len() >= 6 && name.is_char_boundary(6) && name[..6].eq_ignore_ascii_case("_xlnm.") {
+    if name
+        .as_bytes()
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"_xlnm."))
+    {
         return Some(NameProblem::BuiltIn);
     }
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Some(NameProblem::TooLong);
+
+    let mut char_count = 0usize;
+    let mut bad_char = None;
+    for ch in name.chars() {
+        char_count += 1;
+        if char_count > MAX_NAME_CHARS {
+            return Some(NameProblem::TooLong);
+        }
+        if bad_char.is_none()
+            && !(if ch.is_ascii() {
+                is_valid_body_ascii(ch as u8)
+            } else {
+                ch.is_alphanumeric()
+            })
+        {
+            bad_char = Some(ch);
+        }
     }
+
     if !(first.is_alphabetic() || first == '_' || first == '\\') {
         return Some(NameProblem::BadStart(first));
     }
-    if let Some(c) = name
-        .chars()
-        .find(|c| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?')))
-    {
-        return Some(NameProblem::BadChar(c));
+    if let Some(ch) = bad_char {
+        return Some(NameProblem::BadChar(ch));
     }
-    if looks_like_cell(name) {
+    if looks_like_cell(name.as_bytes(), name) {
         return Some(NameProblem::CellAddress);
     }
-    if looks_like_row_column(name) {
+    if looks_like_row_column(name.as_bytes()) {
         return Some(NameProblem::RowColumnAddress);
     }
     (name.eq_ignore_ascii_case("TRUE") || name.eq_ignore_ascii_case("FALSE"))
         .then_some(NameProblem::Boolean)
 }
 
-/// `A1` to `XFD1048576`: one to three letters, then digits, inside the sheet's grid.
-fn looks_like_cell(name: &str) -> bool {
-    let letters = name.bytes().take_while(u8::is_ascii_alphabetic).count();
-    let digits = &name.as_bytes()[letters..];
-    (1..=3).contains(&letters)
-        && !digits.is_empty()
-        && digits.iter().all(u8::is_ascii_digit)
-        && CellBox::parse(name).is_some()
+#[inline]
+fn looks_like_cell(bytes: &[u8], raw: &str) -> bool {
+    let mut letters = 0usize;
+    while letters < bytes.len() && bytes[letters].is_ascii_alphabetic() {
+        letters += 1;
+        if letters > 3 {
+            return false;
+        }
+    }
+    if letters == 0 || letters == bytes.len() {
+        return false;
+    }
+    bytes[letters..].iter().all(u8::is_ascii_digit) && CellBox::parse(raw).is_some()
 }
 
-/// `R`, `C`, `RC`, `R1`, `C1`, `R1C1`: an optional `R` with digits, then an optional `C` with digits.
-fn looks_like_row_column(name: &str) -> bool {
-    let rest = name.strip_prefix(['R', 'r']);
-    let after_row = rest.map(|r| r.trim_start_matches(|c: char| c.is_ascii_digit()));
-    let rest = match (rest, after_row) {
-        (Some(_), Some(after)) => after,
-        _ => name,
-    };
-    let after_col = match rest.strip_prefix(['C', 'c']) {
-        Some(r) => r.trim_start_matches(|c: char| c.is_ascii_digit()),
-        None => rest,
-    };
-    after_col.is_empty() && !name.is_empty()
+#[inline]
+fn looks_like_row_column(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut i = 0usize;
+    if matches!(bytes[i], b'R' | b'r') {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    if i < bytes.len() && matches!(bytes[i], b'C' | b'c') {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    i == bytes.len()
 }
 
-/// The text a name is compared by: names differ without regard to case.
+/// Normalizes a defined name for case-insensitive comparison.
+#[inline]
 pub fn fold_name(name: &str) -> String {
     if name.is_ascii() {
         name.to_ascii_lowercase()

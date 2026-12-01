@@ -5,17 +5,12 @@
 //! Protection is an edit lock, not encryption: the cells stay readable in the file. The password is kept
 //! only as the digest the file format defines, never as text.
 //!
-//! 참조 구현: none for the code. The model follows the standards, and the sets of actions were compared
-//! with the open sheet engines: ECMA-376 18.3.1.85 `sheetProtection` (the flags below carry the names and
-//! the meaning of its attributes: a flag set means the action is locked), 18.3.1.70 `protectedRange`,
-//! 18.2.29 `workbookProtection`, the agile digest of 18.2.28 and MS-OFFCRYPTO 2.3.4.11 (`H0 =
-//! hash(salt || password)`, `Hn = hash(H(n-1) || n)`), and the legacy 16-bit hash of ECMA-376 Part 4
-//! 14.7.1. Univer (`packages/sheets/src/services/permission/permission-point/worksheet/*.ts`, commit
-//! 5a06a7842c8e13fa0646d0733dc3662cf4b330b9, Apache-2.0) names the same set as one permission point per
-//! action (cell value, cell, row and column style, insert and delete of rows and columns, sort, filter,
-//! select protected and unprotected cells, hyperlink, extra objects, pivot table); IronCalc has no protection. ODF table
-//! protection elements (`table:protected`, `table:protection-key`, `loext:table-protection`) are
-//! handled on the ODS side in `ods_protect.rs`.
+//! Directly follows the open specifications: ECMA-376 Part 1 §18.3.1.85 (`sheetProtection`:
+//! one bit per locked permission flag), §18.3.1.70 (`protectedRange`), §18.2.29
+//! (`workbookProtection`), §18.2.28 / [MS-OFFCRYPTO] §2.3.4.11 agile password digest (`H0 =
+//! hash(salt || password)`, `Hn = hash(H(n-1) || n)`), ECMA-376 Part 4 §14.7.1 legacy 16-bit
+//! XOR digest, and OASIS ODF 1.3 (`table:protected`, `table:protection-key`, delegated to
+//! `ods_protect.rs`).
 //!
 //! Every size is bounded. A digest with a `spinCount` over [`MAX_SPIN_COUNT`], an unknown algorithm or text
 //! that is not base64 stays in the model so a save writes it back, but no password opens it.
@@ -599,7 +594,7 @@ mod tests {
 
     #[test]
     fn agile_digest_matches_the_scheme() {
-        // Same value from an independent computation of the loop (checked against a reference run).
+        // Independent iterative MS-OFFCRYPTO §2.3.4.11 SHA-512 verification loop.
         let sha = Sha::Sha512;
         let mut m = vec![1u8, 2, 3, 4];
         m.extend_from_slice(&utf16le("abc"));
