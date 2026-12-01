@@ -7,6 +7,7 @@
 //! - Uses `PptxThemePalette` to resolve slots and swaps only the `<a:clrScheme>` block inside the base theme.
 
 use std::fmt::Write;
+use std::sync::OnceLock;
 
 use crate::ooxml_shared_parts::drawingml_theme_xml;
 use crate::pptx_theme_color::{rgb_to_hex, PptxThemePalette, ThemeSlot};
@@ -60,14 +61,18 @@ pub(crate) fn theme_xml(name: &str, settings: &DeckSettings) -> String {
     let (Some(start), Some(end)) = (xml.find("<a:clrScheme"), xml.find("</a:clrScheme>")) else {
         return xml;
     };
-    let mut block = format!(
+    let mut out = String::with_capacity(xml.len() + 256);
+    out.push_str(&xml[..start]);
+    let _ = write!(
+        out,
         "<a:clrScheme name=\"{}\">",
         XmlSanitizer::escape(&scheme.name)
     );
     for ((tag, _), hex) in SLOT_TAGS.iter().zip(&scheme.colors) {
-        let _ = write!(block, "<a:{tag}><a:srgbClr val=\"{hex}\"/></a:{tag}>");
+        let _ = write!(out, "<a:{tag}><a:srgbClr val=\"{hex}\"/></a:{tag}>");
     }
-    format!("{}{}{}", &xml[..start], block, &xml[end..])
+    out.push_str(&xml[end..]);
+    out
 }
 
 /// The deck settings of a package: the repeat flag of `ppt/presProps.xml` and the theme's color scheme when it differs
@@ -104,14 +109,17 @@ fn scheme_of(theme_xml: &str) -> Result<Option<ColorScheme>, EasyOfficeError> {
     let name = extract_attr(theme_xml, "<a:clrScheme", "name").unwrap_or("");
     let scheme = ColorScheme::checked(&XmlSanitizer::unescape(name), &colors);
     let default = scheme_of_default();
-    Ok(scheme.filter(|s| s.colors != default))
+    Ok(scheme.filter(|s| s.colors.as_slice() != default.as_slice()))
 }
 
 /// The twelve colors of the scheme the writer emits when the deck names none.
-fn scheme_of_default() -> [String; COLOR_SCHEME_SLOTS] {
-    let palette =
-        PptxThemePalette::from_theme_xml(&drawingml_theme_xml("EasyOffice")).unwrap_or_default();
-    SLOT_TAGS.map(|(_, slot)| rgb_to_hex(palette.slot_rgb(slot)))
+fn scheme_of_default() -> &'static [String; COLOR_SCHEME_SLOTS] {
+    static DEFAULT_SCHEME: OnceLock<[String; COLOR_SCHEME_SLOTS]> = OnceLock::new();
+    DEFAULT_SCHEME.get_or_init(|| {
+        let palette = PptxThemePalette::from_theme_xml(&drawingml_theme_xml("EasyOffice"))
+            .unwrap_or_default();
+        SLOT_TAGS.map(|(_, slot)| rgb_to_hex(palette.slot_rgb(slot)))
+    })
 }
 
 #[cfg(test)]

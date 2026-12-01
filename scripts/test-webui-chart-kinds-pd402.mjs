@@ -102,3 +102,17 @@ test("a kind with too little data says so and an unknown kind is not drawn by th
   assert.deepEqual(Object.keys(registry).sort((a, b) => a.localeCompare(b)), ["bubble", "combo", "doughnut", "radar", "stock"]);
   assert.equal(Object.hasOwn(registry, "constructor"), false);
 });
+
+test("방사형, 거품형 and 주식형 handle missing series values and noisy OHLC bounds safely", async () => {
+  const h = await openSlide();
+  assert.doesNotThrow(() => add(h, "radar", [s("가", [4, 6, 8, 5]), { name: "빈" }]));
+  assert.doesNotThrow(() => add(h, "bubble", [s("Y", [2, 4, 6]), null, null, s("크기", [10, 20, 30])]));
+  const stockSvg = add(h, "stock", [s("시가", [5, 12, 11, 15]), s("고가", [14, 15, 13, 18]), s("저가", [8, 10, 9, 12]), s("종가", [25, 11, 12, 14])]);
+  const candles = stockSvg.querySelectorAll(".eo-chart-candle");
+  assert.equal(candles.length, 4);
+  for (const c of candles) {
+    const y = Number(c.getAttribute("y"));
+    const height = Number(c.getAttribute("height"));
+    assert.ok(Number.isFinite(y) && y >= 0 && Number.isFinite(height) && height >= 0, `y=${y} h=${height}`);
+  }
+});

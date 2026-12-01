@@ -281,4 +281,24 @@ test("the overview scale and grid follow the reference overview: a fifth of the 
   assert.equal(m.stepTarget("ArrowDown", 8, 4, 10), 9, "the last row stops at the last slide");
   assert.equal(m.stepTarget("ArrowLeft", 0, 4, 10), 0);
   assert.equal(m.stepTarget("x", 0, 4, 10), null);
+
+  let builds = 0;
+  const deck = [{ title: "s", elements: [{ x: 100.0001, y: 1, w: 10, h: 10 }] }];
+  const overview = h.host.__EASYOFFICE_CREATE_SLIDE_OVERVIEW__(
+    { document: h.document, slideDeckState: deck, getActiveSlideIndex: () => 0, getPanels: () => [] },
+    null,
+    { deckAspect: () => "16:9", deckOrientation: () => "landscape", buildFrame: () => (builds += 1, h.document.createElement("div")), moveSlide() {} },
+  );
+  const sorter = $(h.document, "slide-sorter");
+  sorter.hidden = false;
+  overview.render(true);
+  assert.equal(builds, 1);
+  overview.render(true);
+  assert.equal(builds, 1, "identical slide keeps cached thumbnail");
+  deck[0].elements[0].x = 100.0004;
+  overview.render(true);
+  assert.equal(builds, 2, "sub-0.001 float change invalidates thumbnail hash");
+  deck[0].elements[0].y = 4294967297;
+  overview.render(true);
+  assert.equal(builds, 3, ">32-bit coordinate change invalidates thumbnail hash");
 });

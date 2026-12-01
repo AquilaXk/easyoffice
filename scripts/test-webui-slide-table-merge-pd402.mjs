@@ -100,6 +100,10 @@ test("a hostile merge list is cut down to merges that fit and do not overlap", a
   assert.deepEqual(span.normalizeMerges(hostile, 3, 3), [{ row: 0, col: 0, rowSpan: 2, colSpan: 2 }]);
   assert.deepEqual(span.normalizeMerges("nope", 3, 3), []);
   assert.deepEqual(span.normalizeMerges(Array(5000).fill({ row: 0, col: 0, rowSpan: 2, colSpan: 2 }), 3, 3).length, 1);
+  assert.deepEqual(
+    span.normalizeMerges([{ row: 0, col: 0, rowSpan: 1, colSpan: 32 }, { row: 0, col: 31, rowSpan: 2, colSpan: 1 }], 2, 32),
+    [{ row: 0, col: 0, rowSpan: 1, colSpan: 32 }],
+  );
   const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
   canvas.addElement({ kind: "table", x: 40, y: 40, w: 300, h: 150, rows: [["a", "b"], ["c", "d"]], merges: hostile });
   assert.deepEqual(canvas.getElements()[0].merges, [{ row: 0, col: 0, rowSpan: 2, colSpan: 2 }]);

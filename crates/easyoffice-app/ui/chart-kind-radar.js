@@ -95,11 +95,12 @@
     const legendItems = new Array(series.length);
     for (let idx = 0; idx < series.length; idx += 1) {
       const s = series[idx];
+      const vals = Array.isArray(s?.values) ? s.values : [];
       const color = seriesColor(idx);
       const pts = new Array(n);
       let polyPts = "";
       for (let i = 0; i < n; i += 1) {
-        const raw = s.values[i];
+        const raw = vals[i];
         const v = typeof raw === "number" && Number.isFinite(raw) ? raw : scale.min;
         const r = ((v - scale.min) / span) * radius;
         const px = round2(cx + r * spokes[i].cos);
@@ -128,7 +129,7 @@
           "data-index": i,
         }));
       }
-      legendItems[idx] = { color, label: s.name };
+      legendItems[idx] = { color, label: s?.name || "" };
     }
     return { ok: true, legendItems };
   }

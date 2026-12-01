@@ -182,18 +182,23 @@
 
   // Whether an OMML string is within the bounds the engine keeps equations to: its size, its number of elements and its depth.
   function withinBounds(omml) {
-    if (omml.length > MAX_OMML_CHARS) return false;
+    if (typeof omml !== "string" || omml.length > MAX_OMML_CHARS) return false;
     let nodes = 0;
     let depth = 0;
-    for (const m of omml.matchAll(/<(\/?)m:[A-Za-z]+/g)) {
-      if (m[1] === "/") depth -= 1;
-      else {
+    for (const m of omml.matchAll(/<(\/?)m:[A-Za-z]+[^>]*?(\/?)>/g)) {
+      if (m[1] === "/") {
+        depth -= 1;
+        if (depth < 0) return false;
+      } else {
         nodes += 1;
-        depth += 1;
-        if (nodes > MAX_NODES || depth > MAX_DEPTH) return false;
+        if (nodes > MAX_NODES) return false;
+        if (m[2] !== "/") {
+          depth += 1;
+          if (depth > MAX_DEPTH) return false;
+        }
       }
     }
-    return true;
+    return depth === 0;
   }
 
   // `{ omml, text, changed }` for the MathML of an equation (with or without its `math` element), or null when it is no MathML, is

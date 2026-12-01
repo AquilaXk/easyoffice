@@ -86,11 +86,12 @@ pub(crate) fn read_pic_media(events: &[XmlEvent<'_>], ctx: &mut SlideCtx<'_>) ->
         match loc(name) {
             "videoFile" | "audioFile" | "wavAudioFile" | "quickTimeFile" => {
                 named = true;
-                candidates.extend(attr(attrs, "r:link").or_else(|| attr(attrs, "r:embed")));
+                candidates.extend(attr(attrs, "r:link").filter(|v| !v.is_empty()));
+                candidates.extend(attr(attrs, "r:embed").filter(|v| !v.is_empty()));
             }
             "media" => {
                 named = true;
-                candidates.extend(attr(attrs, "r:embed"));
+                candidates.extend(attr(attrs, "r:embed").filter(|v| !v.is_empty()));
             }
             _ => {}
         }

@@ -43,8 +43,12 @@
       if (!c) continue;
       if (c.low < minVal) minVal = c.low;
       if (c.high < minVal) minVal = c.high;
+      if (c.close < minVal) minVal = c.close;
+      if (c.open !== null && c.open < minVal) minVal = c.open;
       if (c.high > maxVal) maxVal = c.high;
       if (c.low > maxVal) maxVal = c.low;
+      if (c.close > maxVal) maxVal = c.close;
+      if (c.open !== null && c.open > maxVal) maxVal = c.open;
     }
     if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return { ok: false, legendItems: [] };
 

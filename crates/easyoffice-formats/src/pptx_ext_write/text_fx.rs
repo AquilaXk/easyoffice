@@ -22,9 +22,15 @@ fn effects_of(fx: Option<&ElementFx>) -> Option<&TextEffects> {
 /// `a:bodyPr` with `attrs` (already written as ` name="value"` pairs) and the warp of the text when it has one.
 pub(crate) fn body_pr(attrs: &str, fx: Option<&ElementFx>) -> String {
     let Some(w) = effects_of(fx).and_then(|t| t.warp.as_ref()) else {
-        return format!("<a:bodyPr{attrs}/>");
+        let mut s = String::with_capacity(11 + attrs.len());
+        s.push_str("<a:bodyPr");
+        s.push_str(attrs);
+        s.push_str("/>");
+        return s;
     };
-    let mut s = format!(
+    let mut s = String::with_capacity(64 + attrs.len() + w.adj.len() * 32);
+    let _ = write!(
+        s,
         "<a:bodyPr{attrs}><a:prstTxWarp prst=\"{}\"><a:avLst>",
         w.preset
     );

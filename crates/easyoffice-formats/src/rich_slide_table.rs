@@ -54,13 +54,12 @@ impl TableSpan {
 
     #[inline]
     fn col_mask(self) -> u64 {
-        let width = usize::from(self.col_span);
-        let base = if width >= 64 {
-            u64::MAX
-        } else {
-            (1u64 << width) - 1
-        };
-        base << usize::from(self.col)
+        let width = usize::from(self.col_span.min(MAX_SLIDE_TABLE_COLS as u16));
+        if width == 0 {
+            return 0;
+        }
+        let base = u64::MAX >> (64 - width);
+        base.checked_shl(u32::from(self.col)).unwrap_or(0)
     }
 }
 

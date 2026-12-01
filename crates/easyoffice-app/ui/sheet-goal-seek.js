@@ -1,4 +1,4 @@
-// Clean-room 1D goal-seek root finder (PD-400 / PD-415):
+// Clean-room 1D Goal Seek root finder (PD-400 / PD-415):
 // solves `evaluate(x) - goal = 0` with guarded secant + bracketed Dekker-Brent fallback,
 // strict `MAX_ITERATIONS` (100), residual `TOLERANCE` (0.001), step damping, and non-finite fail-closed abort.
 (function (host) {
@@ -37,7 +37,8 @@
    * Aborts fail-closed (`found: false, value: null`) on any non-finite or `null` sample.
    */
   async function seek({ evaluate, start, goal, tolerance = TOLERANCE, maxIterations = MAX_ITERATIONS, maxStep = Infinity }) {
-    if (!Number.isFinite(start) || !Number.isFinite(goal) || !Number.isFinite(tolerance) || tolerance < 0 || !Number.isInteger(maxIterations) || maxIterations < 0) {
+    const validMaxStep = maxStep === Infinity || (Number.isFinite(maxStep) && maxStep > 0);
+    if (!Number.isFinite(start) || !Number.isFinite(goal) || !Number.isFinite(tolerance) || tolerance < 0 || !Number.isInteger(maxIterations) || maxIterations < 0 || !validMaxStep) {
       return { found: false, x: start, value: null, iterations: 0 };
     }
     const f0 = await evaluate(start);
@@ -121,11 +122,12 @@
         const slope = dx !== 0 ? dy / dx : 0;
         if (!Number.isFinite(slope)) return { found: false, x: bestX, value: null, iterations: iter };
         if (Math.abs(slope) <= FLAT_SLOPE_EPS) {
-          stallCount += 1;
           if (stallCount >= STALL_LIMIT) {
             return { found: false, x: bestX, value: bestF, iterations: iter };
           }
-          const nudge = (stallCount % 2 === 0 ? 1 : -1) * Math.max(1e-3, 0.05 * (Math.abs(bestX) + 1));
+          const dir = (stallCount & 1) === 0 ? 1 : -1;
+          const scale = Math.pow(2, Math.min(stallCount, 12));
+          const nudge = dir * Math.max(1e-2, 0.25 * (Math.abs(bestX) + 1)) * scale;
           nextX = clampStep(bestX, bestX + nudge, maxStep);
         } else {
           const secantTo = xCurr - yCurr / slope;

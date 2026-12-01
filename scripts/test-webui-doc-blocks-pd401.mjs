@@ -363,4 +363,13 @@ test("a page with a hundred tab characters in a paragraph wraps no more than the
   const math = h.host.__EASYOFFICE_DOC_WORD_MATH__;
   const doc = { createElementNS: (ns, name) => ({ ns, name, children: [], setAttribute() {}, appendChild(c) { this.children.push(c); } }), createTextNode: (text) => ({ text }) };
   assert.equal(math.toMathML(doc, "<m:oMath><m:r><m:t>" + "가".repeat(40000) + "</m:t></m:r></m:oMath>"), null);
+  const rendered = math.toMathML(doc, '<m:oMath><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:e><m:r><m:t>&#x03b1;&#43;1</m:t></m:r></m:e></m:rad></m:oMath>');
+  const root = rendered?.children[0]?.children[0];
+  assert.equal(root?.name, "msqrt");
+  const leafTexts = root.children[0].children.map((el) => el.children[0].text);
+  assert.deepEqual(leafTexts, ["α", "+", "1"]);
+  const conv = h.host.__EASYOFFICE_DOC_MATH_CONVERT__;
+  assert.equal(conv.withinBounds("<m:oMath><m:r><m:t>x</m:t></m:r>"), false);
+  assert.equal(conv.withinBounds("</m:oMath><m:oMath/>"), false);
+  assert.equal(conv.withinBounds('<m:oMath><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad></m:oMath>'), true);
 });

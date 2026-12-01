@@ -62,21 +62,23 @@ pub(crate) fn needs_view_props(settings: &DeckSettings) -> bool {
 
 /// The `p:guideLst` of the guides (its elements under the prefix `pp`, `"p:"` or `""`), empty when there are none.
 fn guide_list_xml(settings: &DeckSettings, pp: &str) -> String {
-    let mut list = String::new();
-    for g in settings
+    let mut guides = settings
         .guides
         .iter()
         .take(MAX_SLIDE_GUIDES)
         .filter(|g| g.is_valid())
-    {
+        .peekable();
+    if guides.peek().is_none() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(128);
+    let _ = write!(out, "<{pp}guideLst>");
+    for g in guides {
         let orient = if g.vertical { "" } else { " orient=\"horz\"" };
-        let _ = write!(list, "<{pp}guide{orient} pos=\"{}\"/>", g.pos);
+        let _ = write!(out, "<{pp}guide{orient} pos=\"{}\"/>", g.pos);
     }
-    if list.is_empty() {
-        list
-    } else {
-        format!("<{pp}guideLst>{list}</{pp}guideLst>")
-    }
+    let _ = write!(out, "</{pp}guideLst>");
+    out
 }
 
 /// `ppt/viewProps.xml` with the guides (and whether they are shown). A deck read from a file keeps the part it came with, so

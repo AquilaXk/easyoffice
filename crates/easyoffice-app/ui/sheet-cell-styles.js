@@ -7,11 +7,12 @@
   // 서식 > 셀 스타일 of the sheet window (PD-400, PD-404): standard built-in and workbook-scoped named styles.
   const ACCENTS = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47"];
   const hexByte = (n) => (n < 16 ? "0" : "") + n.toString(16);
+  const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
   function mix(rgb, tint) {
     const num = parseInt(rgb, 16);
-    const r = Math.round(((num >> 16) & 255) + (255 - ((num >> 16) & 255)) * tint);
-    const g = Math.round(((num >> 8) & 255) + (255 - ((num >> 8) & 255)) * tint);
-    const b = Math.round((num & 255) + (255 - (num & 255)) * tint);
+    const r = clampByte(((num >> 16) & 255) + (255 - ((num >> 16) & 255)) * tint);
+    const g = clampByte(((num >> 8) & 255) + (255 - ((num >> 8) & 255)) * tint);
+    const b = clampByte((num & 255) + (255 - (num & 255)) * tint);
     return hexByte(r) + hexByte(g) + hexByte(b);
   }
   const TEXT2 = "44546A";
@@ -67,6 +68,7 @@
   ]);
   const CUSTOM_TITLE = "사용자 지정";
   const BY_NAME = new Map(GROUPS.flatMap((group) => group.styles).map((style) => [style.name, style]));
+  const BY_NAME_LOWER = new Set(Array.from(BY_NAME.keys(), (name) => name.toLowerCase()));
   const PT_PER_PX = 0.75;
   const MAX_CELLS = 500000;
   const DEFAULT_NAME = "스타일 ";
@@ -107,7 +109,13 @@
 
     const isBuiltinName = (name) => BY_NAME.has(name);
     // The custom styles of the workbook: the entries of the list that are not the gallery's own.
-    const customEntries = () => styles.names().filter((name) => !isBuiltinName(name)).map((name) => styles.get(name));
+    const customEntries = () => {
+      const entries = [];
+      for (const name of styles.names()) {
+        if (!isBuiltinName(name)) entries.push(styles.get(name));
+      }
+      return entries;
+    };
 
     function render() {
       const list = $("sheet-cellstyle-list");
@@ -178,7 +186,8 @@
     // 새 셀 스타일 and 수정 (the 스타일 dialog): the name, 서식… (the 셀 서식 dialog, whose format the style then takes from the cell it formats)
     // and the groups the style carries.
     function openEditor(entry) {
-      const used = new Set(styles.names().concat([...BY_NAME.keys()]).map((n) => n.toLowerCase()));
+      const used = new Set(BY_NAME_LOWER);
+      for (const n of styles.names()) used.add(n.toLowerCase());
       let name = entry?.name;
       for (let n = 1; !name; n += 1) if (!used.has((DEFAULT_NAME + n).toLowerCase())) name = DEFAULT_NAME + n;
       draft = { editing: entry ? entry.name : "", builtin: entry?.builtin, style: entry ? styles.fromWire(entry.style) : activeCellStyle() };
@@ -197,10 +206,12 @@
     // 확인 of the 스타일 dialog: the style is defined (or changed) and applied to the selection; a name that is taken refuses it.
     async function applyEditor() {
       const name = kit.val("sheet-newcellstyle-name");
-      const same = (n) => n.toLowerCase() === name.toLowerCase();
+      const nameLower = name.toLowerCase();
       if (!styles.cleanName(name)) return kit.note("sheet-newcellstyle-status", "스타일 이름이 올바르지 않습니다. 앞뒤 공백과 제어 문자는 쓸 수 없습니다.");
-      const renaming = !draft.editing || !same(draft.editing);
-      if (renaming && (styles.names().some(same) || [...BY_NAME.keys()].some(same))) return kit.note("sheet-newcellstyle-status", "같은 이름의 스타일이 이미 있습니다.");
+      const renaming = !draft.editing || draft.editing.toLowerCase() !== nameLower;
+      if (renaming && (BY_NAME_LOWER.has(nameLower) || styles.names().some((n) => n.toLowerCase() === nameLower))) {
+        return kit.note("sheet-newcellstyle-status", "같은 이름의 스타일이 이미 있습니다.");
+      }
       const parts = readParts();
       const style = limitToParts(draft.style, parts);
       const made = styles.define({ name, builtin: draft.editing && !renaming ? draft.builtin : undefined, parts, style: styles.toWire(style) });

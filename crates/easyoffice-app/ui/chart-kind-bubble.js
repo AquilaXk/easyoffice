@@ -154,7 +154,7 @@
           "data-size": b.size,
         }));
       }
-      legendItems[g] = { color: seriesColor(groups[g].index), label: groups[g].y.name };
+      legendItems[g] = { color: seriesColor(groups[g].index), label: groups[g].y?.name || "" };
     }
 
     return { ok: true, legendItems };

@@ -27,24 +27,28 @@
     return Math.max(0, Math.min(count - 1, from + step));
   }
 
-  // Dual 32-bit FNV-1a / Murmur-style hash avoiding repeated `JSON.stringify` allocations per slide.
+  // Dual 32-bit FNV-1a / Murmur-style hash with exact IEEE-754 double serialization (zero `JSON.stringify` allocations).
+  const F64_BUF = new ArrayBuffer(8);
+  const F64_VIEW = new Float64Array(F64_BUF);
+  const U32_VIEW = new Uint32Array(F64_BUF);
+
   function mixStep(h, code) {
     h[0] = Math.imul((h[0] ^ code) >>> 0, 0x01000193) >>> 0;
     h[1] = Math.imul((h[1] ^ (code + 0x9e3779b9)) >>> 0, 0x85ebca6b) >>> 0;
   }
 
   function hashValue(val, h, depth) {
-    if (depth > MAX_SIG_DEPTH) return;
+    if (depth > MAX_SIG_DEPTH) return mixStep(h, 0x99);
     if (val === undefined) return mixStep(h, 0x11);
     if (val === null) return mixStep(h, 0x22);
     const t = typeof val;
     if (t === "boolean") return mixStep(h, val ? 0x33 : 0x44);
     if (t === "number") {
+      if (!Number.isFinite(val)) return mixStep(h, 0x22);
+      F64_VIEW[0] = val === 0 ? 0 : val;
       mixStep(h, 0x55);
-      const lo = val | 0;
-      const hi = Math.floor(val * 1000) | 0;
-      mixStep(h, lo);
-      return mixStep(h, hi);
+      mixStep(h, U32_VIEW[0]);
+      return mixStep(h, U32_VIEW[1]);
     }
     if (t === "string") {
       mixStep(h, 0x66);
@@ -61,13 +65,13 @@
     if (t === "object") {
       mixStep(h, 0x88);
       const keys = Object.keys(val);
-      mixStep(h, keys.length);
       for (let i = 0; i < keys.length; i += 1) {
         const k = keys[i];
         if (val[k] === undefined) continue;
         hashValue(k, h, depth + 1);
         hashValue(val[k], h, depth + 1);
       }
+      mixStep(h, 0x89);
     }
   }
 

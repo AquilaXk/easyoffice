@@ -330,3 +330,29 @@ fn an_odp_plugin_without_a_poster_gets_the_generated_one() {
         easyoffice_formats::media_poster(MediaKind::Audio).bytes()
     );
 }
+
+#[test]
+fn an_empty_legacy_link_falls_back_to_embed_on_the_same_tag() {
+    let video = MediaClip::new(mp4(256, 3), MediaFormat::Mp4).unwrap();
+    let bytes =
+        OoxmlCodec::pack_pptx_rich(&deck_of(vec![picture("v", Some(video.clone()))]), false)
+            .unwrap();
+    let edited_pkg = edited(&bytes, "ppt/slides/slide1.xml", |xml| {
+        let link_start = xml.find("r:link=\"").unwrap();
+        let link_end = link_start + 8 + xml[link_start + 8..].find('"').unwrap() + 1;
+        let embed_start = xml.find("r:embed=\"").unwrap();
+        let embed_end = embed_start + 9 + xml[embed_start + 9..].find('"').unwrap() + 1;
+        let embed_attr = &xml[embed_start..embed_end];
+        let ext_start = xml.find("<p:extLst><p:ext uri=\"{DAA4B4D4").unwrap();
+        let ext_end = xml[ext_start..].find("</p:extLst>").unwrap() + ext_start + 11;
+        format!(
+            "{}r:link=\"\" {}{}{}",
+            &xml[..link_start],
+            embed_attr,
+            &xml[link_end..ext_start],
+            &xml[ext_end..]
+        )
+    });
+    let back = OoxmlCodec::unpack_pptx_rich(&edited_pkg).unwrap();
+    assert_eq!(clip_of(&back, "v"), Some(video));
+}

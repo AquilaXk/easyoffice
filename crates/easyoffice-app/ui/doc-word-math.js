@@ -11,9 +11,16 @@
   const MAX_NODES = 2000;
   // The engine's bound on one equation, in bytes of its OMML (an equation in characters is never longer than in bytes).
   const MAX_OMML_CHARS = 32768;
-  const TOKEN = /<(\/?)m:([A-Za-z]+)(?:\s+m:val="([^"]*)")?\s*>|([^<]+)/g;
-  const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&apos;": "'" };
-  const unescapeXml = (s) => s.replace(/&(?:amp|lt|gt|quot|apos);/g, (e) => ENTITIES[e]);
+  const TOKEN = /<(\/?)m:([A-Za-z]+)(?:\s+m:val="([^"]*)")?\s*(\/?)>|([^<]+)/g;
+  const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };
+  function unescapeXml(s) {
+    if (!s.includes("&")) return s;
+    return s.replace(/&(?:(amp|lt|gt|quot|apos)|#([0-9]{1,7})|#x([0-9a-fA-F]{1,6}));/g, (full, named, dec, hex) => {
+      if (named) return ENTITIES[named];
+      const cp = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+      return cp >= 1 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : full;
+    });
+  }
 
   // The elements of an OMML string in the engine's form: `{ name, val, text, children }`, or null when it is not that form.
   function parseOmml(omml) {
@@ -24,17 +31,17 @@
     for (const m of omml.matchAll(TOKEN)) {
       consumed += m[0].length;
       const top = stack[stack.length - 1];
-      if (m[4] !== undefined) {
-        top.text += unescapeXml(m[4]);
+      if (m[5] !== undefined) {
+        top.text += unescapeXml(m[5]);
       } else if (m[1] === "/") {
-        if (stack.length < 2 || top.name !== m[2]) return null;
+        if (m[3] !== undefined || m[4] === "/" || stack.length < 2 || top.name !== m[2]) return null;
         stack.pop();
       } else {
         nodes += 1;
         if (nodes > MAX_NODES || stack.length > MAX_DEPTH + 1) return null;
         const node = { name: m[2], val: m[3] === undefined ? null : unescapeXml(m[3]), text: "", children: [] };
         top.children.push(node);
-        stack.push(node);
+        if (m[4] !== "/") stack.push(node);
       }
     }
     return stack.length === 1 && consumed === omml.length ? root : null;
@@ -58,12 +65,16 @@
   }
 
   const child = (el, name) => el.children.find((c) => c.name === name);
+  function propOf(el, name, key) {
+    const pr = child(el, name + "Pr");
+    return pr ? child(pr, key) ?? null : null;
+  }
   // A property element of the `...Pr` of `el` that is on (`m:val` absent, or not 0, false or off).
   function flag(el, name, key) {
-    const f = child(child(el, name + "Pr") ?? { children: [] }, key);
-    return Boolean(f) && (f.val === null || !["0", "false", "off"].includes(f.val));
+    const f = propOf(el, name, key);
+    return f !== null && (f.val === null || !["0", "false", "off"].includes(f.val));
   }
-  const charOf = (el, name, key, fallback) => child(child(el, name + "Pr") ?? { children: [] }, key)?.val ?? fallback;
+  const charOf = (el, name, key, fallback) => propOf(el, name, key)?.val ?? fallback;
 
   // The MathML children of an OMML element.
   function render(doc, el) {
@@ -73,16 +84,26 @@
     const out = [];
     for (const c of el.children) {
       switch (c.name) {
-        case "r": for (const t of c.children.filter((x) => x.name === "t")) out.push(...tokens(doc, t.text)); break;
+        case "r":
+          for (const t of c.children) {
+            if (t.name === "t") out.push(...tokens(doc, t.text));
+          }
+          break;
         case "f": out.push(make(doc, "mfrac", [arg(c, "num"), arg(c, "den")])); break;
         case "rad": out.push(flag(c, "rad", "degHide") ? make(doc, "msqrt", [arg(c, "e")]) : make(doc, "mroot", [arg(c, "e"), arg(c, "deg")])); break;
         case "sSup": out.push(make(doc, "msup", [arg(c, "e"), arg(c, "sup")])); break;
         case "sSub": out.push(make(doc, "msub", [arg(c, "e"), arg(c, "sub")])); break;
         case "sSubSup": out.push(make(doc, "msubsup", [arg(c, "e"), arg(c, "sub"), arg(c, "sup")])); break;
         case "sPre": out.push(make(doc, "mrow", [make(doc, "msubsup", [make(doc, "mo"), arg(c, "sub"), arg(c, "sup")]), arg(c, "e")])); break;
-        case "d":
-          out.push(make(doc, "mrow", [mo(charOf(c, "d", "begChr", "(")), ...c.children.filter((x) => x.name === "e").map(row), mo(charOf(c, "d", "endChr", ")"))]));
+        case "d": {
+          const items = [mo(charOf(c, "d", "begChr", "("))];
+          for (const x of c.children) {
+            if (x.name === "e") items.push(row(x));
+          }
+          items.push(mo(charOf(c, "d", "endChr", ")")));
+          out.push(make(doc, "mrow", items));
           break;
+        }
         case "nary": {
           const op = mo(charOf(c, "nary", "chr", "∫"));
           const sub = child(c, "sub") && !flag(c, "nary", "subHide") ? arg(c, "sub") : null;
@@ -101,8 +122,27 @@
           break;
         }
         case "bar": out.push(make(doc, "mrow", render(doc, c), { style: "text-decoration: " + (charOf(c, "bar", "pos", "bot") === "top" ? "overline" : "underline") })); break;
-        case "eqArr": out.push(make(doc, "mtable", c.children.filter((x) => x.name === "e").map((e) => make(doc, "mtr", [make(doc, "mtd", [row(e)])])))); break;
-        case "m": out.push(make(doc, "mtable", c.children.filter((x) => x.name === "mr").map((mr) => make(doc, "mtr", mr.children.filter((x) => x.name === "e").map((e) => make(doc, "mtd", [row(e)])))))); break;
+        case "eqArr": {
+          const rows = [];
+          for (const x of c.children) {
+            if (x.name === "e") rows.push(make(doc, "mtr", [make(doc, "mtd", [row(x)])]));
+          }
+          out.push(make(doc, "mtable", rows));
+          break;
+        }
+        case "m": {
+          const rows = [];
+          for (const mr of c.children) {
+            if (mr.name !== "mr") continue;
+            const cells = [];
+            for (const x of mr.children) {
+              if (x.name === "e") cells.push(make(doc, "mtd", [row(x)]));
+            }
+            rows.push(make(doc, "mtr", cells));
+          }
+          out.push(make(doc, "mtable", rows));
+          break;
+        }
         case "e": case "num": case "den": case "box": case "borderBox": case "phant": case "oMath": out.push(row(c)); break;
         default: break;
       }
@@ -117,7 +157,12 @@
     const top = tree?.children[0];
     if (!top || tree.children.length !== 1) return null;
     const display = top.name === "oMathPara";
-    const roots = display ? top.children.filter((c) => c.name === "oMath") : [top];
+    const roots = [];
+    if (display) {
+      for (const c of top.children) if (c.name === "oMath") roots.push(c);
+    } else {
+      roots.push(top);
+    }
     return make(doc, "math", render(doc, { children: roots }), display ? { display: "block" } : {});
   }
 

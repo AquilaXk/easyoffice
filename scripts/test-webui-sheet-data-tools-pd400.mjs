@@ -347,3 +347,16 @@ test("고급 필터 copies the header and the rows to another place with the uni
   assert.equal(text("A2"), "가", "the list is untouched");
   assert.equal(h.host.__EASYOFFICE_SHEET_LAYOUT__.get(sheetName(h))?.filter?.hidden?.length ?? 0, 0, "nothing is hidden when the rows are copied");
 });
+
+test("목표값 찾기 solver fails closed on invalid maxStep and escapes flat exponential plateaus", async () => {
+  const h = await openLinearSheet();
+  const { seek, TOLERANCE } = h.host.__EASYOFFICE_SHEET_GOAL_SEEK__;
+  for (const maxStep of [0, -5, -Infinity, NaN]) {
+    const out = await seek({ evaluate: (x) => x, start: 1, goal: 2, maxStep });
+    assert.deepEqual(out, { found: false, x: 1, value: null, iterations: 0 });
+  }
+  const plateau = await seek({ evaluate: (x) => Math.exp(x) - 1000, start: -30, goal: 0 });
+  assert.equal(plateau.found, true);
+  assert.ok(Math.abs(plateau.x - Math.log(1000)) < TOLERANCE, String(plateau.x));
+  assert.ok(Math.abs(plateau.value) <= TOLERANCE, String(plateau.value));
+});

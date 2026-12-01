@@ -13,7 +13,7 @@
   const asInt = (v) => (Number.isInteger(v) && v >= 0 && v <= 65535 ? v : null);
 
   function colMaskOf(col, colSpan) {
-    const base = colSpan === 32 ? 0xffffffff : (1 << colSpan) - 1;
+    const base = 0xffffffff >>> (32 - colSpan);
     return (base << col) >>> 0;
   }
 
