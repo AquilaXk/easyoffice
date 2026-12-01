@@ -874,7 +874,7 @@
     function boardEntries(op, entries, change) {
       const nodes = Array.isArray(op.nodes) ? op.nodes : [];
       const edges = Array.isArray(op.edges) ? op.edges : [];
-      const summary = nodes.slice(0, 6).map((n) => n.text || n.label || n.id).join(" → ");
+      const summary = nodes.slice(0, 6).map((n) => n.text || n.label || n.id).join(" · ");
       entries.push(change("insert", `다이어그램 추가 (노드 ${nodes.length}개 · 연결선 ${edges.length}개)`, "", summary, { module: "BOARD", label: "보드 캔버스" }));
     }
 

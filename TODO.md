@@ -63,7 +63,6 @@
 
 ## 디자인 가드 (PD-375)
 - [ ] 레이아웃 단계가 아직 열지 않는 대화상자: BASE 가져오기(파일을 고른 뒤 열림), 파일이 필요한 슬라이드·PDF 대화상자, 시트 피벗·차트 하위 대화상자(PD-389), 시트 `목표값 찾기 상태`(답을 구한 뒤 열림, PD-400)
-- [ ] 코파일럿 작업이 끝나면 `copilot-ext-ops.js`의 글자 화살표 `→` 1곳(`KNOWN_GLYPH_ARROWS`)을 글로 바꾸고 목록을 비운다(PD-389)
 
 ## 배포
 - [ ] 릴리스 발행 잡의 쓰기 403: 수동 실행(`workflow_dispatch`)에서만 나서 릴리스를 태그 push로 시작해 우회 중이다. 원인은 미확정이고, 수동 실행이 필요해질 때 "Record the token's release access…" 경고와 `x-accepted-github-permissions`·`x-github-request-id`로 확정한다(PD-283 6항 (d))
