@@ -1,11 +1,10 @@
 (function (host) {
   "use strict";
 
-  // 슬라이드 쇼 > 쇼 설정 and 화면 전환 of the slide editor (PD-398). 쇼 설정 holds what belongs to the whole show: repeat until Esc
-  // (`showLoop`) and the slide advance, by hand or by the set times (`manualAdvance`). 화면 전환 holds what belongs to one
-  // slide: the effect, its side, 마우스를 클릭할 때 (`noClickAdvance` off) and 다음 시간 후 (`advanceAfterMs`). The effects and their
-  // side go to `p:transition`; the show plays them with `slide-show-timing.js` (reveal.js's auto-slide and loop) and the
-  // transition styles of `styles.css`.
+  // 슬라이드 쇼 > 쇼 설정 and 화면 전환 of the slide editor (`ECMA-376-1` §§19.2.1.27, 19.5, `PD-398` / `PD-415`).
+  // 쇼 설정 stores deck-wide show controls (`showLoop`, `manualAdvance`), while 화면 전환 stores per-slide
+  // transition effects, directional sides, click advance (`noClickAdvance` off), and auto-advance timing (`advanceAfterMs`).
+  // The show drives playback via `slide-show-timing.js` and the transition rules in `styles.css`.
   const AXIS_EFFECTS = new Set(["split", "randomBar"]);
   const NO_DIRECTION = new Set(["none", "fade", "zoom"]);
   const MAX_SECONDS = 86400;

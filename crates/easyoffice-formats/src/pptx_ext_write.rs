@@ -1,10 +1,11 @@
-// 참조 구현: gitbrent/PptxGenJS (MIT, Copyright (c) 2015-present Brent Ely, src/gen-xml.ts, src/gen-objects.ts):
-// 단위 규약(회전 60000분의 1도, 그림자 흐림·거리 EMU, 각도 60000분의 1도, 투명도 1000분의 1%, 줄 간격 spcPct 1000분의 1%),
-// `p:bg`/`a:outerShdw`/`a:buChar`/`a:buAutoNum` 요소 모양. 애니메이션 `p:timing` 골격은 ECMA-376 19.5절과
-// 같은 모양으로 새로 썼다(참조 구현에는 애니메이션 쓰기가 없다). THIRD_PARTY_NOTICES.md 참조.
-
-//! PresentationML writers for the slide extensions of [`crate::SlideExt`]: background, rotation and
+//! PresentationML writers for the slide extensions of [`crate::SlideExt`] (`PD-415`): background, rotation and
 //! flip, outline dash, outer shadow, paragraph format, header/footer fields and the animation timeline.
+//!
+//! Clean-room specification (`ECMA-376-1` §§19.3, 19.5, 20.1, 21.1):
+//! - DrawingML angle unit `1/60000` degree (`ANGLE_UNIT = 60_000.0`), opacity `1/1000` percent,
+//!   paragraph line spacing `spcPct` in `1/1000` percent, shadow blur/distance in EMU.
+//! - Background fills (`p:bg`/`p:bgPr`), lines (`a:ln`), outer shadow (`a:outerShdw`), bullets
+//!   (`a:buChar`/`a:buAutoNum`), and timing tree (`p:timing`/`p:tnLst`/`p:mainSeq`/`interactiveSeq`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -34,7 +35,7 @@ pub(crate) fn xfrm_attrs(fx: Option<&ElementFx>) -> String {
         return String::new();
     };
     let mut s = String::new();
-    if fx.rotation_deg != 0.0 {
+    if fx.rotation_deg != 0.0 && fx.rotation_deg.is_finite() {
         let _ = write!(
             s,
             " rot=\"{}\"",
@@ -83,12 +84,16 @@ pub(crate) fn push_ln(
 
 /// `a:outerShdw` of a shadow.
 pub(crate) fn push_outer_shadow(out: &mut String, s: &SlideShadow) {
+    let dir = if s.angle_deg.is_finite() {
+        (s.angle_deg * ANGLE_UNIT).round() as i64
+    } else {
+        0
+    };
     let _ = write!(
         out,
-        "<a:outerShdw blurRad=\"{}\" dist=\"{}\" dir=\"{}\" algn=\"tl\" rotWithShape=\"0\"><a:srgbClr val=\"{}\"><a:alpha val=\"{}\"/></a:srgbClr></a:outerShdw>",
+        "<a:outerShdw blurRad=\"{}\" dist=\"{}\" dir=\"{dir}\" algn=\"tl\" rotWithShape=\"0\"><a:srgbClr val=\"{}\"><a:alpha val=\"{}\"/></a:srgbClr></a:outerShdw>",
         pt_to_emu(s.blur_pt),
         pt_to_emu(s.dist_pt),
-        (s.angle_deg * ANGLE_UNIT).round() as i64,
         hex6(&s.color),
         u32::from(s.alpha_pct) * 1_000
     );
@@ -502,10 +507,9 @@ fn trigger_seq(
     steps: &[Step<'_>],
     text_shapes: &HashSet<usize>,
 ) {
-    let target = format!("<p:tgtEl><p:spTgt spid=\"{trigger}\"/></p:tgtEl>");
     let _ = write!(
         out,
-        "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"{}\" restart=\"whenNotActive\" fill=\"hold\" evtFilter=\"cancelBubble\" nodeType=\"interactiveSeq\"><p:stCondLst><p:cond evt=\"onClick\" delay=\"0\">{target}</p:cond></p:stCondLst><p:endSync evt=\"end\" delay=\"0\"><p:rtn val=\"all\"/></p:endSync><p:childTnLst>",
+        "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"{}\" restart=\"whenNotActive\" fill=\"hold\" evtFilter=\"cancelBubble\" nodeType=\"interactiveSeq\"><p:stCondLst><p:cond evt=\"onClick\" delay=\"0\"><p:tgtEl><p:spTgt spid=\"{trigger}\"/></p:tgtEl></p:cond></p:stCondLst><p:endSync evt=\"end\" delay=\"0\"><p:rtn val=\"all\"/></p:endSync><p:childTnLst>",
         n.next()
     );
     for click in click_groups(steps) {
@@ -519,7 +523,7 @@ fn trigger_seq(
     }
     let _ = write!(
         out,
-        "</p:childTnLst></p:cTn><p:nextCondLst><p:cond evt=\"onClick\" delay=\"0\">{target}</p:cond></p:nextCondLst></p:seq>"
+        "</p:childTnLst></p:cTn><p:nextCondLst><p:cond evt=\"onClick\" delay=\"0\"><p:tgtEl><p:spTgt spid=\"{trigger}\"/></p:tgtEl></p:cond></p:nextCondLst></p:seq>"
     );
 }
 

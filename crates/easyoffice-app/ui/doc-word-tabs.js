@@ -1,15 +1,9 @@
 (function (host) {
   "use strict";
 
-  // 서식 > 탭…: the tab stops of a paragraph (PD-401) and how the editor draws them. Each tab character of a paragraph that has
-  // stops sits in its own `span.eo-tab` whose width the stop gives. The rule is `updateTabStop` of the Apache-2.0 DOCX renderer
-  // docx-preview (`src/javascript.ts` lines 24-93, commit 28682e30): the stops are sorted, default stops fill the width past the last one,
-  // the tab takes the first stop to the right of where it begins, and a right or center stop leaves room for the text up to the
-  // next tab (the decimal stop for the text up to the decimal point). docx-preview widens a non-breaking space with
-  // `word-spacing`; here the span is an inline box of the width itself and the leader is a background pattern. The text of the
-  // paragraph is unchanged by the spans (they hold the tab character), so the save and the undo see the same text.
-  // Reuse (구현 원칙 3단계): (1) no library does this on an editable DOM; (2) the dialog kit, the undo wrapper and the model
-  // (`doc-word-blocks.js`) are used; (3) the width rule is the one port, with the caret kept through the span changes.
+  // 서식 > 탭… (`ECMA-376-1` §17.3.1.38 `w:tabs`, `PD-401` / `PD-415`):
+  // wraps each literal tab in a `span.eo-tab` and computes inline widths from sorted custom/default tab stops
+  // (`left`, `center`, `right`, `decimal` alignment and CSS leaders), preserving caret and raw `\t` text.
 
   const TWIPS_PER_PX = 15;
   const TWIPS_PER_MM = 1440 / 25.4;
@@ -82,7 +76,7 @@
     return stops;
   }
 
-  const widthOfText = (doc, from, to, p, decimal) => {
+  const widthOfText = (doc, from, to, p, decimal, textNodes) => {
     const range = doc.createRange();
     range.setStartAfter(from);
     if (to) range.setEndBefore(to);
@@ -95,7 +89,7 @@
     const cut = doc.createRange();
     cut.setStart(range.startContainer, range.startOffset);
     let remaining = at;
-    for (const node of ownTextNodes(p)) {
+    for (const node of textNodes ?? ownTextNodes(p)) {
       if (!range.intersectsNode(node)) continue;
       const len = node.nodeValue.length;
       if (remaining <= len) {
@@ -116,20 +110,18 @@
       span.style.width = "";
       delete span.dataset.eoLeader;
     }
-    // One write (every tab at width 0), one read (where each tab begins and how wide the text after it is), then the widths
-    // are worked out from the numbers: a tab moves everything after it by its own width, so the place a tab begins at is where
-    // it began at width 0 plus the widths before it. This is one layout for the paragraph, not one per tab; a line that wraps
-    // is not followed (the stops are measured from the start of the text, as the renderer's rule does).
+    // Single-pass layout measurement: set width 0, measure stop positions & text widths, then apply computed widths.
     for (const span of spans) span.style.width = "0px";
     const cs = host.getComputedStyle(p);
     const box = p.getBoundingClientRect();
     const widthPx = box.width - parseFloat(cs.paddingRight || "0");
     const leftEdge = box.left + parseFloat(cs.paddingLeft || "0") + parseFloat(cs.borderLeftWidth || "0");
     const stops = stopsOf(p, widthPx, Math.max(8, defaultTwips / TWIPS_PER_PX));
+    const textNodes = ownTextNodes(p);
     const measured = spans.map((span, i) => ({
       left: span.getBoundingClientRect().left - leftEdge,
-      text: widthOfText(doc, span, spans[i + 1] ?? null, p, false),
-      decimal: widthOfText(doc, span, spans[i + 1] ?? null, p, true),
+      text: widthOfText(doc, span, spans[i + 1] ?? null, p, false, textNodes),
+      decimal: widthOfText(doc, span, spans[i + 1] ?? null, p, true, textNodes),
     }));
     let shift = 0;
     const widths = measured.map((m) => {

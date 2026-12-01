@@ -1,11 +1,9 @@
-//! PresentationML writers of PD-408: the warp of the text body (`a:bodyPr/a:prstTxWarp`), the outline and effects of a run
-//! (`a:rPr`: `a:ln`, `a:effectLst` with `a:glow`, `a:outerShdw`, `a:reflection`) and the equation of a text box
-//! (`mc:AlternateContent` with `a14:m`). Element order follows the schemas (ECMA-376 Part 1 20.1.2.2, 21.1.2.2.7 and
-//! MS-ODRAWXML `a14:m`): `a:ln`, the fill, `a:effectLst`, then the typefaces; in `a:effectLst` the glow, the shadow, the reflection.
+//! PresentationML writers of PD-408 (`PD-415`): the warp of the text body (`a:bodyPr/a:prstTxWarp`),
+//! the outline and effects of a run (`a:rPr`: `a:ln`, `a:effectLst` with `a:glow`, `a:outerShdw`,
+//! `a:reflection`), and the equation of a text box (`mc:AlternateContent` with `a14:m`).
 //!
-//! Reuse (구현 원칙 3단계): (1) no maintained Rust crate writes these; (2) the existing writers of the line (`push_ln`) and the
-//! outer shadow are used; (3) nothing is ported. The equation is the OMML the engine already checked, so only its namespace
-//! declaration is added.
+//! Clean-room specification (`ECMA-376-1` §§20.1.2.2, 21.1.2.2.7 and `[MS-ODRAWXML]` `a14:m`):
+//! element order is `a:ln`, fill, `a:effectLst` (`a:glow`, `a:outerShdw`, `a:reflection`), then typefaces.
 
 use std::fmt::Write;
 

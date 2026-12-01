@@ -1,19 +1,9 @@
 (function (host) {
   "use strict";
 
-  // 날짜 및 시간, 책갈피, 상호 참조, 캡션 삽입 and 필드 업데이트 of the word processor window (PD-395). The fields and the bookmark
-  // markers are the editor's own elements (`doc-word-model.js` keeps how they are stored and saved). The date and time
-  // pictures are the Word program's (`yyyy`, `MM`, `dddd`, `AM/PM`, ...): the field instruction `DATE \@ "<picture>"` is what a
-  // DOCX file keeps, and the text is what the picture shows now. Reuse (구현 원칙 3단계): (1) the picture syntax is the
-  // field-code grammar of ECMA-376 17.16.4; no maintained library formats it, (2) the dialog kit, the undo wrapper and the
-  // selection of `doc-runs-ui.js` are used as they are, (3) the formatter below is written for the tokens the list needs.
-  //
-  // 상호 참조 > 페이지 번호 and 위/아래 (PD-405): the page number is a `PAGEREF <bookmark>` field and the position a `REF <bookmark> \p`
-  // field (ECMA-376 17.16.5.45 and 17.16.5.50; the DOCX renderer docx-preview shows the result a file holds and has no rule for
-  // them). Reuse (구현 원칙 3단계): (1) no library evaluates a field of the editor's DOM; (2) the page of a bookmark is read from the
-  // layout the status bar and the table of contents already use (`doc-pages.js` `pageOf`), and the hidden `_Ref` bookmark and
-  // the field insertion are the ones the text reference uses; (3) the position rule is the specification's: the field shows 위
-  // when the start of the bookmark comes before it in the document and 아래 when it comes after.
+  // 날짜 및 시간, 책갈피, 상호 참조, 캡션 삽입 and 필드 업데이트 (`ECMA-376-1` §§17.16.4, 17.16.5.45, 17.16.5.50,
+  // `PD-395` / `PD-405` / `PD-415`): formats `DATE`/`TIME` picture switches (`\@ "..."`), evaluates `SEQ` numbering,
+  // evaluates `REF`/`PAGEREF`/`REF \p` cross-references against `doc-pages.js` and document order (`위`/`아래`).
 
   const M = () => host.__EASYOFFICE_DOC_WORD_MODEL__;
   const DAYS = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];

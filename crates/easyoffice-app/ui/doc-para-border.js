@@ -1,13 +1,9 @@
 (function (host) {
   "use strict";
 
-  // 서식 > 테두리 및 음영…: the border and the shading of a paragraph (PD-401). The dialog is the one the word processor has
-  // (the 테두리 and 음영 tabs, 설정 없음/상자, 스타일, 색, 너비, 미리 보기 with the four side buttons) in the markup of the table
-  // cell border dialog (`#doc-cell-border-dialog`, `doc-table-style.js`), whose line list and swatch classes it uses. The
-  // paragraph shows the border as inline border styles, as the DOCX renderer docx-preview does (`parseBorderProperties`, `src/document-parser.ts`
-  // lines 1536 and on, and its `pBdr` case at 1304, commit 28682e30: the `w:pBdr` sides become CSS borders of the paragraph), and keeps the values in `data-eo-border` and `data-eo-shade`
-  // (`doc-word-blocks.js`). Reuse (구현 원칙 3단계): (1) no library does this on the editor's DOM; (2) the dialog kit, the
-  // undo wrapper, the swatch classes and the border model of PD-401 are used; (3) the preview is a box with the same CSS.
+  // 서식 > 테두리 및 음영… (`ECMA-376-1` §17.3.1.24 `w:pBdr` / §17.3.1.31 `w:shd`, `PD-401` / `PD-415`):
+  // renders paragraph borders as CSS edge borders (`data-eo-border`) and fill shading (`data-eo-shade`),
+  // preserving standard border widths in eighths of a point and side offsets in pt.
 
   const WIDTHS = [2, 4, 6, 8, 12, 18, 24, 36, 48];
   const SIDES = ["top", "bottom", "left", "right"];

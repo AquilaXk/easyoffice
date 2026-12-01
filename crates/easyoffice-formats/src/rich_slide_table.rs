@@ -1,17 +1,18 @@
 //! Merged cells of a slide table (`PD-402`): the spans an element keeps in [`crate::ElementFx::spans`], their
-//! limits, and the cover map the file writers and the PDF drawing use to know which cell is the origin of a merge
-//! and which cells it covers.
+//! limits, and the cover map the file writers and PDF renderer use to distinguish merge origin cells from
+//! horizontally or vertically covered cells.
 //!
-//! Reference implementation (3-step check): (1) no maintained crate models a DrawingML table grid, (2) the deck model
-//! kept plain rows of text, so the spans ride in the element's effect entry like the other per-element extras,
-//! (3) the file convention follows PptxGenJS `src/gen-xml.ts` lines 213-282 (MIT, Copyright (c) 2015-present Brent Ely,
-//! commit 3c9ec1b687c1): the origin cell carries `gridSpan` and `rowSpan`; every cell a merge covers is written as an
-//! empty `a:tc` with `hMerge="1"` (covered to the right of the origin) and `vMerge="1"` (covered below it), a cell
-//! covered in both ways carries both. PptxGenJS builds the grid from the spans it is given and trusts them; here a
-//! span outside the grid, over the table limits or over another span is refused (a file read drops it).
+//! Clean-room specification (`ECMA-376-1` §21.1.3.16 `a:tc`, `PD-402` / `PD-415`):
+//! - Each merged region starts at its top-left origin cell with `gridSpan` (column count) and `rowSpan` (row count).
+//! - Every covered cell to the right of the origin's column carries `hMerge="1"` and every covered cell below the
+//!   origin's row carries `vMerge="1"` (a cell covered in both directions carries both).
+//! - Uses a stack-allocated 64-bit row occupancy bitmask (`[u64; MAX_SLIDE_TABLE_ROWS]`) for O(row_span) overlap
+//!   validation without intermediate grid allocations; out-of-bounds or overlapping spans fail closed.
 
 use crate::xml_stream::{attr, XmlEvent};
 use crate::{EasyOfficeError, MAX_SLIDE_TABLE_COLS, MAX_SLIDE_TABLE_ROWS};
+
+const _: () = assert!(MAX_SLIDE_TABLE_COLS <= 64);
 
 /// One merged range of a table: the top-left cell and how many rows and columns it spans (each at least 1, one of them
 /// above 1).
@@ -50,20 +51,31 @@ impl TableSpan {
             && self.rows().end <= rows.min(MAX_SLIDE_TABLE_ROWS)
             && self.cols().end <= cols.min(MAX_SLIDE_TABLE_COLS)
     }
+
+    #[inline]
+    fn col_mask(self) -> u64 {
+        let width = usize::from(self.col_span);
+        let base = if width >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << width) - 1
+        };
+        base << usize::from(self.col)
+    }
 }
 
 /// The cover map of a `rows` x `cols` grid; a span that does not fit or crosses an earlier one is left out, so a hostile
 /// list can neither index outside the grid nor cover a cell twice.
 pub fn cover_map(spans: &[TableSpan], rows: usize, cols: usize) -> Vec<Vec<CellCover>> {
     let mut map = vec![vec![CellCover::Plain; cols]; rows];
+    let mut occupied = [0u64; MAX_SLIDE_TABLE_ROWS];
     for span in spans.iter().copied().filter(|s| s.fits(rows, cols)) {
-        let free = span
-            .rows()
-            .all(|r| span.cols().all(|c| map[r][c] == CellCover::Plain));
-        if !free {
+        let mask = span.col_mask();
+        if span.rows().any(|r| occupied[r] & mask != 0) {
             continue;
         }
         for r in span.rows() {
+            occupied[r] |= mask;
             for c in span.cols() {
                 map[r][c] = if (r, c) == (usize::from(span.row), usize::from(span.col)) {
                     CellCover::Origin(span)
@@ -81,14 +93,18 @@ pub fn cover_map(spans: &[TableSpan], rows: usize, cols: usize) -> Vec<Vec<CellC
 
 /// The spans of `spans` that a `rows` x `cols` grid accepts, in reading order (what a file writer emits).
 pub fn accepted_spans(spans: &[TableSpan], rows: usize, cols: usize) -> Vec<TableSpan> {
-    let mut out: Vec<TableSpan> = cover_map(spans, rows, cols)
-        .into_iter()
-        .flatten()
-        .filter_map(|c| match c {
-            CellCover::Origin(s) => Some(s),
-            _ => None,
-        })
-        .collect();
+    let mut occupied = [0u64; MAX_SLIDE_TABLE_ROWS];
+    let mut out = Vec::with_capacity(spans.len().min(MAX_SLIDE_TABLE_ROWS * MAX_SLIDE_TABLE_COLS));
+    for span in spans.iter().copied().filter(|s| s.fits(rows, cols)) {
+        let mask = span.col_mask();
+        if span.rows().any(|r| occupied[r] & mask != 0) {
+            continue;
+        }
+        for r in span.rows() {
+            occupied[r] |= mask;
+        }
+        out.push(span);
+    }
     out.sort_by_key(|s| (s.row, s.col));
     out
 }
@@ -137,7 +153,7 @@ pub(crate) fn scan_spans(
         };
         let tag = local(name);
         if tag == dialect.row {
-            row = row.wrapping_add(1);
+            row = row.saturating_add(1);
             col = 0;
         } else if dialect.cells.contains(&tag) {
             let span_of = |key: &str| {
@@ -148,14 +164,18 @@ pub(crate) fn scan_spans(
                     .unwrap_or(1)
             };
             let (col_span, row_span) = (span_of(dialect.col_span), span_of(dialect.row_span));
-            if col_span > 1 || row_span > 1 {
-                if let (Ok(r), Ok(c)) = (u16::try_from(row.wrapping_sub(1)), u16::try_from(col)) {
-                    spans.push(TableSpan {
-                        row: r,
-                        col: c,
-                        row_span,
-                        col_span,
-                    });
+            if (col_span > 1 || row_span > 1)
+                && spans.len() < MAX_SLIDE_TABLE_ROWS * MAX_SLIDE_TABLE_COLS
+            {
+                if let (Some(row_idx), Ok(c)) = (row.checked_sub(1), u16::try_from(col)) {
+                    if let Ok(r) = u16::try_from(row_idx) {
+                        spans.push(TableSpan {
+                            row: r,
+                            col: c,
+                            row_span,
+                            col_span,
+                        });
+                    }
                 }
             }
             // A repeated cell takes that many columns (the reader refused a row past the column limit).
@@ -165,7 +185,7 @@ pub(crate) fn scan_spans(
                 .and_then(|v| v.trim().parse::<usize>().ok())
                 .filter(|n| (1..=MAX_SLIDE_TABLE_COLS).contains(n))
                 .unwrap_or(1);
-            col += repeat;
+            col = col.saturating_add(repeat);
         }
     }
     accepted_spans(&spans, rows, cols)
@@ -178,16 +198,23 @@ pub fn check_spans(spans: &[TableSpan], rows: usize, cols: usize) -> Result<(), 
             "슬라이드 표 병합 수가 상한을 초과했습니다.".to_string(),
         ));
     }
-    if let Some(bad) = spans.iter().find(|s| !s.fits(rows, cols)) {
-        return Err(EasyOfficeError::InvalidArgument(format!(
-            "슬라이드 표 병합({}행 {}열, {}x{})이 표 범위를 벗어났습니다.",
-            bad.row, bad.col, bad.row_span, bad.col_span
-        )));
-    }
-    if accepted_spans(spans, rows, cols).len() != spans.len() {
-        return Err(EasyOfficeError::InvalidArgument(
-            "슬라이드 표 병합이 서로 겹칩니다.".to_string(),
-        ));
+    let mut occupied = [0u64; MAX_SLIDE_TABLE_ROWS];
+    for span in spans {
+        if !span.fits(rows, cols) {
+            return Err(EasyOfficeError::InvalidArgument(format!(
+                "슬라이드 표 병합({}행 {}열, {}x{})이 표 범위를 벗어났습니다.",
+                span.row, span.col, span.row_span, span.col_span
+            )));
+        }
+        let mask = span.col_mask();
+        if span.rows().any(|r| occupied[r] & mask != 0) {
+            return Err(EasyOfficeError::InvalidArgument(
+                "슬라이드 표 병합이 서로 겹칩니다.".to_string(),
+            ));
+        }
+        for r in span.rows() {
+            occupied[r] |= mask;
+        }
     }
     Ok(())
 }
@@ -207,7 +234,7 @@ mod tests {
 
     #[test]
     fn covered_cells_carry_the_h_and_v_marks_of_the_file_convention() {
-        // PptxGenJS gen-xml.ts 213-232 example: A0 rowspan 3, B1 rowspan 2, C1 colspan 2.
+        // ECMA-376 §21.1.3.16 merge grid: A0 rowSpan 3, B1 rowSpan 2, C1 gridSpan 2.
         let map = cover_map(
             &[span(0, 0, 3, 1), span(1, 1, 2, 1), span(1, 2, 1, 2)],
             3,

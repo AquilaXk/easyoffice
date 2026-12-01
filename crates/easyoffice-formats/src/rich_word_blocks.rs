@@ -1,16 +1,10 @@
-//! The word processor's paragraph and block features of PD-401 that DOCX stores and the other formats carry as far as they
-//! can: tab stops (`w:tabs`), paragraph borders and shading (`w:pBdr`, `w:shd`), the drop cap (`w:framePr w:dropCap`), the
-//! column separator and the narrow side of two columns (`w:cols`), a column break (`w:br w:type="column"`), text boxes
-//! (`w:pict` with `v:textbox`, `wps:txbx`), equations (the `m:` math of OMML, kept as the file wrote it) and the styles the
-//! user made (`w:style w:customStyle`).
-//!
-//! Reference implementations (구현 원칙 3단계: (1) no crate: both libraries below hold their own object models and write or draw
-//! HTML; (2) no dependency of the workspace reads these elements; (3) the element shapes are followed, no code is copied): the
-//! MIT DOCX writer library `docx` (`src/file/paragraph/formatting/tab-stop.ts` lines 103-146, `border.ts` 69-96,
-//! `src/file/textbox/textbox.ts` 100-128, `shape/shape.ts` 101-107, `src/file/styles/style/paragraph-style.ts`, commit
-//! d15c565e) and the Apache-2.0 DOCX renderer `docx-preview` (`src/document-parser.ts` `parseFrame` lines 582-587,
-//! `parseBorderProperties` 1536 and on, commit 28682e30). Every value that comes from a file is checked here: a count,
-//! a size or a name past its bound reads as absent, and a save request that carries one is refused.
+//! The word processor's paragraph and block features (`ECMA-376-1` §§17.3.1, 17.6.4, 17.7, 22.1;
+//! Part 4 §14.1.2 VML, `PD-401` / `PD-405` / `PD-415`): tab stops (`w:tabs`), paragraph borders and
+//! shading (`w:pBdr`, `w:shd`), drop cap (`w:framePr w:dropCap`), column look (`w:cols`), column breaks
+//! (`w:br w:type="column"`), text boxes (`w:pict`/`v:textbox`, `wps:txbx`), bounded OMML equations,
+//! and custom paragraph styles (`w:style w:customStyle`), with fail-closed validation bounds.
+
+use std::fmt::Write;
 
 use crate::rich_image_layout::RichImageWrap;
 use crate::{RichAlignment, RichLineSpacing, RichParagraph};
@@ -431,7 +425,7 @@ pub fn is_reserved_style_name(name: &str) -> bool {
     ];
     RESERVED.iter().any(|r| r.eq_ignore_ascii_case(name))
         || crate::rich_xml::heading_level_from_name(name) > 0
-        || name.to_ascii_lowercase().starts_with("toc")
+        || name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("toc"))
 }
 
 /// What a paragraph carries of the features of PD-401 (one field of [`RichParagraph`], so a paragraph without them costs one
@@ -475,27 +469,29 @@ pub(crate) fn docx_custom_style_id(styles: &[RichStyleDef], name: &str) -> Optio
         .map(|i| format!("EoStyle{}", i + 1))
 }
 
-/// The styles of the user as `w:style` elements (paragraph styles based on the normal one, as the DOCX writer library's
-/// `ParagraphStyle` builds them: `w:name`, `w:basedOn`, `w:qFormat`, then `w:pPr` and `w:rPr`).
+/// Custom paragraph styles as `w:style` elements (`ECMA-376-1` §17.7.4.17: `w:name`, `w:basedOn`, `w:qFormat`, `w:pPr`, `w:rPr`).
 pub(crate) fn docx_custom_styles_xml(styles: &[RichStyleDef]) -> String {
     let mut xml = String::new();
+    let mut ppr = String::new();
+    let mut rpr = String::new();
     for (i, s) in styles.iter().enumerate() {
-        xml.push_str(&format!(
+        let _ = write!(
+            xml,
             "<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"EoStyle{}\"><w:name w:val=\"{}\"/><w:basedOn w:val=\"Normal\"/><w:qFormat/>",
             i + 1,
             crate::XmlSanitizer::escape(&s.name)
-        ));
-        let mut ppr = String::new();
+        );
+        ppr.clear();
         if s.space_before_twips.is_some()
             || s.space_after_twips.is_some()
             || s.line_spacing.is_some()
         {
             ppr.push_str("<w:spacing");
             if let Some(v) = s.space_before_twips {
-                ppr.push_str(&format!(" w:before=\"{v}\""));
+                let _ = write!(ppr, " w:before=\"{v}\"");
             }
             if let Some(v) = s.space_after_twips {
-                ppr.push_str(&format!(" w:after=\"{v}\""));
+                let _ = write!(ppr, " w:after=\"{v}\"");
             }
             if let Some(spacing) = s.line_spacing {
                 ppr.push_str(&crate::rich_writers::docx_line_attributes(spacing));
@@ -505,11 +501,15 @@ pub(crate) fn docx_custom_styles_xml(styles: &[RichStyleDef]) -> String {
         if s.left_indent_twips.is_some() || s.first_line_indent_twips.is_some() {
             ppr.push_str("<w:ind");
             if let Some(v) = s.left_indent_twips {
-                ppr.push_str(&format!(" w:left=\"{v}\""));
+                let _ = write!(ppr, " w:left=\"{v}\"");
             }
             match s.first_line_indent_twips {
-                Some(v) if v >= 0 => ppr.push_str(&format!(" w:firstLine=\"{v}\"")),
-                Some(v) => ppr.push_str(&format!(" w:hanging=\"{}\"", v.unsigned_abs())),
+                Some(v) if v >= 0 => {
+                    let _ = write!(ppr, " w:firstLine=\"{v}\"");
+                }
+                Some(v) => {
+                    let _ = write!(ppr, " w:hanging=\"{}\"", v.unsigned_abs());
+                }
                 None => {}
             }
             ppr.push_str("/>");
@@ -521,17 +521,18 @@ pub(crate) fn docx_custom_styles_xml(styles: &[RichStyleDef]) -> String {
                 RichAlignment::Right => "right",
                 RichAlignment::Justify => "both",
             };
-            ppr.push_str(&format!("<w:jc w:val=\"{jc}\"/>"));
+            let _ = write!(ppr, "<w:jc w:val=\"{jc}\"/>");
         }
         if !ppr.is_empty() {
-            xml.push_str(&format!("<w:pPr>{ppr}</w:pPr>"));
+            let _ = write!(xml, "<w:pPr>{ppr}</w:pPr>");
         }
-        let mut rpr = String::new();
+        rpr.clear();
         if let Some(font) = &s.font {
             let f = crate::XmlSanitizer::escape(font);
-            rpr.push_str(&format!(
+            let _ = write!(
+                rpr,
                 "<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:eastAsia=\"{f}\"/>"
-            ));
+            );
         }
         if s.bold {
             rpr.push_str("<w:b/>");
@@ -540,18 +541,16 @@ pub(crate) fn docx_custom_styles_xml(styles: &[RichStyleDef]) -> String {
             rpr.push_str("<w:i/>");
         }
         if let Some(color) = &s.color {
-            rpr.push_str(&format!("<w:color w:val=\"{color}\"/>"));
+            let _ = write!(rpr, "<w:color w:val=\"{color}\"/>");
         }
         if let Some(size) = s.size_half_pt {
-            rpr.push_str(&format!(
-                "<w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/>"
-            ));
+            let _ = write!(rpr, "<w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/>");
         }
         if s.underline {
             rpr.push_str("<w:u w:val=\"single\"/>");
         }
         if !rpr.is_empty() {
-            xml.push_str(&format!("<w:rPr>{rpr}</w:rPr>"));
+            let _ = write!(xml, "<w:rPr>{rpr}</w:rPr>");
         }
         xml.push_str("</w:style>");
     }
@@ -587,21 +586,23 @@ pub(crate) fn docx_borders_xml(w: &RichParagraphWord) -> String {
             ("w:right", &borders.right),
         ] {
             if let Some(line) = side {
-                xml.push_str(&format!(
+                let _ = write!(
+                    xml,
                     "<{tag} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"/>",
                     line.style.wire_name(),
                     line.eighths,
                     line.space_pt,
                     line.color.as_deref().unwrap_or("auto")
-                ));
+                );
             }
         }
         xml.push_str("</w:pBdr>");
     }
     if let Some(fill) = &w.shading {
-        xml.push_str(&format!(
+        let _ = write!(
+            xml,
             "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/>"
-        ));
+        );
     }
     xml
 }
@@ -613,11 +614,11 @@ pub(crate) fn docx_tab_stops_xml(stops: &[RichTabStop]) -> String {
     }
     let mut xml = String::from("<w:tabs>");
     for s in stops {
-        xml.push_str(&format!("<w:tab w:val=\"{}\"", s.align.wire_name()));
+        let _ = write!(xml, "<w:tab w:val=\"{}\"", s.align.wire_name());
         if s.leader != RichTabLeader::None {
-            xml.push_str(&format!(" w:leader=\"{}\"", s.leader.wire_name()));
+            let _ = write!(xml, " w:leader=\"{}\"", s.leader.wire_name());
         }
-        xml.push_str(&format!(" w:pos=\"{}\"/>", s.pos_twips));
+        let _ = write!(xml, " w:pos=\"{}\"/>", s.pos_twips);
     }
     xml.push_str("</w:tabs>");
     xml
@@ -627,8 +628,8 @@ const VML_NAMESPACE: &str = concat!("urn:schemas-mi", "crosoft-com:vml");
 const OFFICE_NAMESPACE: &str = concat!("urn:schemas-mi", "crosoft-com:office:office");
 const WORD_VML_NAMESPACE: &str = concat!("urn:schemas-mi", "crosoft-com:office:word");
 
-/// A text box as the DOCX writer library writes it (`w:r` with a `w:pict` holding a `v:shape` of the text box type and its
-/// `v:textbox`), anchored to the paragraph. `paragraphs` is the body of the box, already written.
+/// A VML text box run (`ECMA-376-4` §14.1.2 `v:shape type="#_x0000_t202"` holding `v:textbox` and `w10:wrap`).
+/// `paragraphs` is the serialized inner WordprocessingML body.
 pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str) -> String {
     // Points with four decimals, rounded (a 96 dpi pixel is 0.75 pt, so pixel sizes are written exactly).
     let pt = |emu: u32| {

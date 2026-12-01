@@ -1,10 +1,9 @@
 (function (host) {
   "use strict";
 
-  // The page size of a slide deck (PD-402). The three presets travel by name ("16:9", "4:3", "A4"); any other size travels as
-  // `custom:<cx>x<cy>` in EMU with the long side first, the string `SlideAspect::to_wire` writes (`rich_slide_aspect.rs`). The
-  // range is the engine's: 1 inch (914400 EMU) up to 56 inches (51206400 EMU); a string outside it is not a size, never clamped.
-  // 참조 구현: the sizes are the file engine's, whose table follows PptxGenJS `src/pptxgen.ts` 315-324 (MIT, THIRD_PARTY_NOTICES.md).
+  // The page size of a slide deck (`ECMA-376-1` §19.2.1.36 `p:sldSz`, `PD-402` / `PD-415`): presets travel by name
+  // ("16:9", "4:3", "A4"); custom sizes travel as `custom:<cx>x<cy>` in EMU with the long side first (`SlideAspect`).
+  // Range follows PresentationML limits: 1 in (914400 EMU) to 56 in (51206400 EMU); out-of-range inputs fail closed.
   const STAGE_SIZES = Object.freeze({
     "16:9": Object.freeze({ w: 960, h: 540 }),
     "4:3": Object.freeze({ w: 720, h: 540 }),

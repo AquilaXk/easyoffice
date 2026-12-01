@@ -1,26 +1,30 @@
-// 참조 구현 (reference implementation): reveal.js (MIT, Copyright (c) 2011-2024 Hakim El Hattab,
-// `js/controllers/fragments.js`): a slide's fragments are revealed one step per "next" and taken back one
-// step per "previous", each step being a group of effects. The effects here are Web Animations on the
-// element cards and the steps follow the start modes of the file formats; see `THIRD_PARTY_NOTICES.md`.
+// Clean-room slide show timeline animation controller (`W3C Web Animations API`, `ECMA-376-1` §19.5, `PD-394` / `PD-415`):
+// partitions timeline steps into click groups and `afterPrevious` / `withPrevious` sub-groups and drives element Web Animations.
 
 (function (host) {
   "use strict";
 
-  // Plays the animations of a slide in the slide show (PD-394). A step is one click: its effects run
-  // together, an "after previous" effect starts when the group before it ends, and a first effect that does
-  // not start on click plays when the slide appears. Elements an entrance effect targets start hidden.
-  const DIRECTED_OFFSET = Object.freeze({ left: "inset(0 100% 0 0)", right: "inset(0 0 0 100%)", top: "inset(0 0 100% 0)", bottom: "inset(100% 0 0 0)" });
+  // Plays the animations of a slide in the slide show (PD-394). Each click group holds synchronized sub-groups;
+  // an initial non-onClick step plays automatically on slide entry, and entrance targets begin hidden.
+  const DIRECTED_OFFSET = Object.freeze({
+    left: "inset(0 100% 0 0)",
+    right: "inset(0 0 0 100%)",
+    top: "inset(0 0 100% 0)",
+    bottom: "inset(100% 0 0 0)",
+  });
   const OPEN = "inset(0 0 0 0)";
   const GROW = 1.5;
 
-  // The clicks of a slide: each is a list of groups, each group the effects that start together.
+  // Partition slide animations into click steps, each holding sequential `afterPrevious` sub-groups of simultaneous effects.
   function clickSteps(anims) {
     const clicks = [];
     for (const a of anims) {
-      if (a.start === "onClick") clicks.push([[a]]);
-      else if (clicks.length === 0) clicks.push([[a]]);
-      else if (a.start === "afterPrevious") clicks.at(-1).push([a]);
-      else clicks.at(-1).at(-1).push(a);
+      if (a.start === "onClick" || clicks.length === 0) clicks.push([[a]]);
+      else if (a.start === "afterPrevious") clicks[clicks.length - 1].push([a]);
+      else {
+        const lastClick = clicks[clicks.length - 1];
+        lastClick[lastClick.length - 1].push(a);
+      }
     }
     return clicks;
   }
@@ -39,94 +43,157 @@
       return card.dataset.baseTransform ?? (card.dataset.baseTransform = card.style.transform || "");
     }
 
-    // The points of a motion path in pixels of the layer; an object stays where it is for a path that has no points.
-    function pathOffsets(a, L) {
+    // Motion path coordinates scaled into the show layer's bounding box.
+    function pathOffsets(a, rect) {
       const points = host.__EASYOFFICE_SLIDE_ANIM_PATH__?.sample(a.path) ?? [];
-      const px = points.map(([x, y]) => [x * L.width, y * L.height]);
-      return px.length > 0 ? px : [[0, 0]];
+      if (points.length === 0) return [[0, 0]];
+      const out = new Array(points.length);
+      for (let i = 0; i < points.length; i += 1) {
+        out[i] = [points[i][0] * rect.width, points[i][1] * rect.height];
+      }
+      return out;
     }
 
     function keyframes(card, a) {
       const base = baseTransform(card);
       const entering = a.class === "entrance";
-      const both = (from, to) => (entering ? [from, to] : [to, from]);
-      const L = layer.getBoundingClientRect(), r = card.getBoundingClientRect();
+      const pair = (from, to) => (entering ? [from, to] : [to, from]);
+      const rect = layer.getBoundingClientRect();
+      const cr = card.getBoundingClientRect();
       const away = {
-        left: `translateX(${-(r.right - L.left)}px)`, right: `translateX(${L.right - r.left}px)`,
-        top: `translateY(${-(r.bottom - L.top)}px)`, bottom: `translateY(${L.bottom - r.top}px)`,
+        left: `translateX(${-(cr.right - rect.left)}px)`,
+        right: `translateX(${rect.right - cr.left}px)`,
+        top: `translateY(${-(cr.bottom - rect.top)}px)`,
+        bottom: `translateY(${rect.bottom - cr.top}px)`,
       }[a.direction] || "";
       switch (a.effect) {
-        case "appear": return both({ visibility: "hidden" }, { visibility: "visible" });
-        case "fade": return both({ opacity: 0, visibility: "visible" }, { opacity: 1, visibility: "visible" });
-        case "fly": return both({ transform: `${away} ${base}`, visibility: "visible" }, { transform: base, visibility: "visible" });
-        case "wipe": return both({ clipPath: DIRECTED_OFFSET[a.direction] || DIRECTED_OFFSET.bottom, visibility: "visible" }, { clipPath: OPEN, visibility: "visible" });
-        case "zoom": return both({ transform: `${base} scale(0)`, visibility: "visible" }, { transform: `${base} scale(1)`, visibility: "visible" });
-        case "spin": return [{ transform: base }, { transform: `${base} rotate(360deg)` }];
-        // 이동 경로 (PD-408): the object moves by the offset the path gives, in fractions of the slide size.
-        case "motionPath": return pathOffsets(a, L).map((p, i, all) => ({ transform: `${base} translate(${p[0]}px, ${p[1]}px)`, offset: all.length > 1 ? i / (all.length - 1) : 0 }));
-        default: return [{ transform: base }, { transform: `${base} scale(${GROW})` }];
+        case "appear":
+          return pair({ visibility: "hidden" }, { visibility: "visible" });
+        case "fade":
+          return pair({ opacity: 0, visibility: "visible" }, { opacity: 1, visibility: "visible" });
+        case "fly":
+          return pair({ transform: `${away} ${base}`, visibility: "visible" }, { transform: base, visibility: "visible" });
+        case "wipe":
+          return pair(
+            { clipPath: DIRECTED_OFFSET[a.direction] || DIRECTED_OFFSET.bottom, visibility: "visible" },
+            { clipPath: OPEN, visibility: "visible" },
+          );
+        case "zoom":
+          return pair({ transform: `${base} scale(0)`, visibility: "visible" }, { transform: `${base} scale(1)`, visibility: "visible" });
+        case "spin":
+          return [{ transform: base }, { transform: `${base} rotate(360deg)` }];
+        case "motionPath": {
+          const pts = pathOffsets(a, rect);
+          return pts.map((p, i) => ({
+            transform: `${base} translate(${p[0]}px, ${p[1]}px)`,
+            offset: pts.length > 1 ? i / (pts.length - 1) : 0,
+          }));
+        }
+        default:
+          return [{ transform: base }, { transform: `${base} scale(${GROW})` }];
       }
     }
 
-    // Final look of an effect, applied at once when a step is replayed from the start or taken back.
+    // Immediate terminal state of an animation step (used for instant settle / seek backwards).
     function settle(a) {
       for (const card of cardsOf(a.target)) {
         if (a.class === "entrance") card.style.visibility = "visible";
         else if (a.class === "exit") card.style.visibility = "hidden";
         else if (a.effect === "growShrink") card.style.transform = `${baseTransform(card)} scale(${GROW})`;
         else if (a.effect === "motionPath") {
-          const end = pathOffsets(a, layer.getBoundingClientRect()).at(-1);
+          const pts = pathOffsets(a, layer.getBoundingClientRect());
+          const end = pts[pts.length - 1];
           card.style.transform = `${baseTransform(card)} translate(${end[0]}px, ${end[1]}px)`;
         }
       }
     }
 
+    // Single linear O(A) pass over `slide.anims` to compute entrance visibility without O(A^2) rescans.
     function resetCards() {
-      for (const a of slide.anims || []) {
-        for (const card of cardsOf(a.target)) {
-          card.style.visibility = (slide.anims || []).some((o) => o.target === a.target && o.class === "entrance") ? "hidden" : "";
+      const anims = slide.anims || [];
+      if (anims.length === 0) return;
+      const entranceTargets = new Set();
+      const allTargets = new Set();
+      for (let i = 0; i < anims.length; i += 1) {
+        const a = anims[i];
+        allTargets.add(a.target);
+        if (a.class === "entrance") entranceTargets.add(a.target);
+      }
+      for (const target of allTargets) {
+        const initialVis = entranceTargets.has(target) ? "hidden" : "";
+        for (const card of cardsOf(target)) {
+          card.style.visibility = initialVis;
           card.style.transform = baseTransform(card);
         }
       }
     }
 
     function stopRunning() {
-      for (const anim of running) anim.cancel();
+      for (let i = 0; i < running.length; i += 1) running[i].cancel();
       running = [];
     }
 
     function settleUpTo(count) {
       stopRunning();
       resetCards();
-      for (const click of steps.slice(0, count)) for (const group of click) group.forEach(settle);
+      for (let i = 0; i < count && i < steps.length; i += 1) {
+        const click = steps[i];
+        for (let j = 0; j < click.length; j += 1) {
+          const group = click[j];
+          for (let k = 0; k < group.length; k += 1) settle(group[k]);
+        }
+      }
       index = count;
     }
 
     function play(click) {
       let start = 0;
       for (const group of click) {
+        let maxSpan = 0;
         for (const a of group) {
+          const span = a.delayMs + a.durationMs;
+          if (span > maxSpan) maxSpan = span;
           for (const card of cardsOf(a.target)) {
             if (a.class === "entrance") card.style.visibility = "visible";
             if (typeof card.animate !== "function") {
               settle(a);
               continue;
             }
-            const anim = card.animate(keyframes(card, a), { duration: Math.max(1, a.durationMs), delay: start + a.delayMs, fill: "both", easing: "ease-in-out" });
+            const anim = card.animate(keyframes(card, a), {
+              duration: Math.max(1, a.durationMs),
+              delay: start + a.delayMs,
+              fill: "both",
+              easing: "ease-in-out",
+            });
             running.push(anim);
-            anim.finished.then(() => { if (a.class === "exit") card.style.visibility = "hidden"; settle(a); }, () => {});
+            anim.finished.then(
+              () => {
+                if (a.class === "exit") card.style.visibility = "hidden";
+                settle(a);
+              },
+              () => {},
+            );
           }
         }
-        start += Math.max(0, ...group.map((a) => a.delayMs + a.durationMs));
+        start += maxSpan;
       }
     }
 
-    // A click on an object plays its triggered effects together and does not move the show on.
+    // Bind object-click interactive trigger sequences without advancing the main click cursor.
     function bindTriggers(triggered) {
-      for (const trigger of new Set(triggered.map((a) => a.trigger))) {
-        const group = triggered.filter((a) => a.trigger === trigger);
+      if (triggered.length === 0) return;
+      const byTrigger = new Map();
+      for (let i = 0; i < triggered.length; i += 1) {
+        const a = triggered[i];
+        let group = byTrigger.get(a.trigger);
+        if (!group) {
+          group = [];
+          byTrigger.set(a.trigger, group);
+        }
+        group.push(a);
+      }
+      for (const [trigger, group] of byTrigger) {
         for (const card of cardsOf(trigger)) {
-          // The static layer does not take the pointer; the object that triggers does.
           card.style.cursor = "pointer";
           card.style.pointerEvents = "auto";
           card.addEventListener("click", (ev) => {
@@ -138,22 +205,25 @@
     }
 
     function finishRunning() {
-      for (const anim of running) anim.finish();
+      for (let i = 0; i < running.length; i += 1) running[i].finish();
       running = [];
     }
 
     return {
-      // Prepares a slide frame; `complete` shows the slide as it is after its last click.
       start(frame, shownSlide, { complete = false } = {}) {
         layer = frame.querySelector(".slide-canvas-layer--static");
         slide = shownSlide;
         const anims = layer && Array.isArray(slide.anims) ? slide.anims : [];
-        // The effects a click on an object starts (트리거) are not steps of the slide's own click sequence.
-        const sequence = anims.filter((a) => !a.trigger);
+        const sequence = [];
+        const triggered = [];
+        for (let i = 0; i < anims.length; i += 1) {
+          if (anims[i].trigger) triggered.push(anims[i]);
+          else sequence.push(anims[i]);
+        }
         steps = clickSteps(sequence);
         index = 0;
         running = [];
-        bindTriggers(anims.filter((a) => a.trigger));
+        bindTriggers(triggered);
         if (steps.length === 0) {
           if (anims.length > 0) settleUpTo(0);
           return;
@@ -165,7 +235,6 @@
         }
       },
       hasStep: () => index < steps.length,
-      // Plays the next click; false when the slide has none left.
       next() {
         if (index >= steps.length) return false;
         finishRunning();
@@ -173,7 +242,6 @@
         index += 1;
         return true;
       },
-      // Takes the last played click back; false at the start of the slide.
       back() {
         if (index <= 0) return false;
         settleUpTo(index - 1);

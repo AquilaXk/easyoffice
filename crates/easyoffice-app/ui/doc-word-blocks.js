@@ -1,19 +1,14 @@
 (function (host) {
   "use strict";
 
-  // How the paragraph and block features of PD-401 are kept in the editor, and the two directions between that and the
-  // engine's document JSON (`convert_structured_blocks.rs`):
-  //  - tab stops are the paragraph's `data-eo-tabs` ("8000:right:dot;2000:center:none"), painted by `doc-word-tabs.js`;
-  //  - the border is `data-eo-border` ("top=single,6,FF0000,4;bottom=..."), shown by inline border styles, and the shading
-  //    is `data-eo-shade` with the background color; both follow `parseBorderProperties` of the DOCX renderer docx-preview;
-  //  - a drop cap paragraph has `data-eo-dropcap` ("3,drop", or "3,drop,283" with the distance from the text in twips), which
-  //    floats it left as docx-preview's `parseFrame` does;
-  //  - a column break is `data-eo-col-break`, a style of the user `data-eo-style`;
-  //  - a text box is `div.eo-textbox` inside the paragraph that holds its anchor, with its own paragraphs;
-  //  - an equation is `span.eo-math[data-eo-omml]`: the OMML stays as the file wrote it, and `doc-word-math.js` draws it as
-  //    MathML.
-  // Open side: `paragraph`, `mathSpec`. Save side: `paragraphKeys`, `mathRun`. The document's styles and column look ride in
-  // `eoWordMeta` (`save-payload-doc-meta.js`): `cleanStyles`, `cleanColumns`.
+  // Clean-room WordprocessingML block codec (`ECMA-376-1` §17.3.1, §22.1, Part 4 §14.1.2, `PD-401` / `PD-405` / `PD-415`):
+  //  - tab stops (`data-eo-tabs`: `"8000:right:dot;2000:center:none"`), rendered by `doc-word-tabs.js`;
+  //  - paragraph borders (`data-eo-border`) & shading (`data-eo-shade`), mapped cleanly to CSS borders and fills;
+  //  - drop cap paragraphs (`data-eo-dropcap`: `"3,drop"` or `"3,drop,283"`), floated beside the following body paragraph;
+  //  - column breaks (`data-eo-col-break`) & user style names (`data-eo-style`);
+  //  - anchored text boxes (`div.eo-textbox`) holding nested block paragraphs;
+  //  - inline/block equations (`span.eo-math[data-eo-omml]`), rendered as MathML by `doc-word-math.js`.
+  // Open side: `paragraph`, `mathSpec`. Save side: `paragraphKeys`, `mathRun`, `cleanStyles`, `cleanColumns`.
 
   const MAX_TABS = 64;
   const MAX_TAB_POSITION = 31680;
@@ -40,11 +35,13 @@
 
   function decodeTabs(text) {
     const out = [];
+    const seenPos = new Set();
     for (const part of String(text ?? "").split(";")) {
       const [pos, align, leader] = part.split(":");
       const p = Number(pos);
       if (!/^\d+$/.test(pos ?? "") || p > MAX_TAB_POSITION || !TAB_ALIGNS.includes(align) || !TAB_LEADERS.includes(leader)) continue;
-      if (out.some((t) => t.pos === p)) continue;
+      if (seenPos.has(p)) continue;
+      seenPos.add(p);
       out.push({ pos: p, align, leader });
       if (out.length >= MAX_TABS) break;
     }
@@ -74,7 +71,7 @@
       .map((side) => side + "=" + [b[side].style, b[side].eighths, b[side].color || "-", b[side].space].join(","))
       .join(";");
 
-  // The CSS the border of a side shows as (docx-preview: width in points, the line style, the color or black).
+  // CSS shorthand border string (pixel width clamped >=1 or >=3 for double, line style, hex color).
   function borderCss(line) {
     const width = Math.max(line.style === "double" ? 3 : 1, Math.round((line.eighths / 8) * PX_PER_PT));
     return width + "px " + CSS_BORDER[line.style] + " #" + (line.color || "000000");
@@ -100,10 +97,7 @@
 
   const el = (tag, attrs, data, children, style) => ({ t: "el", tag, attrs: attrs || {}, data: data || {}, style: style || {}, children: children || [] });
 
-  // ---- the look of a text box (PD-405): the outline's color, width and dash and the direction of the text. The data of the box:
-  // `data-eo-tb-line` (color), `data-eo-tb-line-w` (eighths of a point), `data-eo-tb-dash` (dashed, dotted; none is solid) and
-  // `data-eo-tb-dir` (rotate90, rotate270; none is horizontal). The outline is drawn the way the DOCX renderer docx-preview draws
-  // a border (width in points, a line style, a color), the direction as the CSS writing mode of the box.
+  // Text box outline (`data-eo-tb-line`, `data-eo-tb-line-w`, `data-eo-tb-dash`) & CSS writing mode (`data-eo-tb-dir`).
   const TB_DASHES = ["dashed", "dotted"];
   const TB_DIRECTIONS = ["rotate90", "rotate270"];
   const TB_DASH_CSS = { dashed: "dashed", dotted: "dotted" };
@@ -251,7 +245,7 @@
   // The same rule as `is_reserved_style_name` and `heading_level_from_name` of the engine (`rich_word_blocks.rs`, `rich_xml.rs`):
   // the names compare without regard to ASCII case, a heading is `Title` or `heading`, `outline`, `제목`, `개요` and a number up
   // to 255 with white space, `_` or `-` between and around them, and `TOC` starts the table-of-contents styles.
-  const RESERVED = ["표준", "본문", "normal", "caption", "hyperlink", "list bullet", "list number", "table normal", "header", "footer", "default paragraph font"];
+  const RESERVED = new Set(["표준", "본문", "normal", "caption", "hyperlink", "list bullet", "list number", "table normal", "header", "footer", "default paragraph font"]);
   const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
   const SEPARATORS = /^[\s_-]+|[\s_-]+$/g;
   function isHeadingName(name) {
@@ -260,16 +254,17 @@
     const m = /^(?:heading|outline|제목|개요)[\s_-]*\+?(\d+)$/i.exec(s);
     return Boolean(m) && Number(m[1]) <= 255;
   }
-  const isReservedStyleName = (name) => RESERVED.includes(asciiLower(String(name))) || isHeadingName(name) || asciiLower(String(name)).startsWith("toc");
+  const isReservedStyleName = (name) => RESERVED.has(asciiLower(String(name))) || isHeadingName(name) || asciiLower(String(name)).startsWith("toc");
 
   const RUN_KEYS = ["font", "color", "align"];
   const LINE_KINDS = ["atLeast", "exact", "between"];
   function cleanStyles(raw) {
     const out = [];
+    const seenNames = new Set();
     for (const s of Array.isArray(raw) ? raw : []) {
-      // A name with white space around it is taken without it, as the engine does.
       const name = String(s?.name ?? "").trim();
-      if (!name || Array.from(name).length > MAX_STYLE_NAME || /[\u0000-\u001f\u007f-\u009f]/.test(name) || isReservedStyleName(name) || out.some((o) => o.name === name)) continue;
+      if (!name || Array.from(name).length > MAX_STYLE_NAME || /[\u0000-\u001f\u007f-\u009f]/.test(name) || isReservedStyleName(name) || seenNames.has(name)) continue;
+      seenNames.add(name);
       const style = { name };
       for (const key of RUN_KEYS) if (typeof s[key] === "string" && s[key]) style[key] = s[key].slice(0, 64);
       if (style.color && !hex(style.color)) delete style.color;

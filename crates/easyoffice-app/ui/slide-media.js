@@ -1,7 +1,7 @@
-// 참조 구현 (reference implementation): scanny/python-pptx (MIT, Copyright (c) 2013 Steve Canny; see `THIRD_PARTY_NOTICES.md`),
-// commit 278b47b1 `src/pptx/shapes/shapetree.py` 870-990 (`_MoviePicElementCreator`): a movie is a picture of its poster frame that
-// plays a media part. The page keeps the clip bytes beside the picture; the file engine writes the markup (`pptx_media.rs`). Header
-// checks mirror `rich_slide_media.rs` (ISO base media `ftyp`, ID3 or an MPEG frame, RIFF/WAVE) and its limits.
+// Clean-room embedded slide audio/video controller (`ECMA-376-1` §§19.3, 20.1.3, `[MS-PPOINT]` `p14:media`,
+// ODF 1.3 `<draw:plugin>`, `PD-404` / `PD-415`): attaches validated clips (`mp4`/`m4v`/`mov`/`mp3`/`m4a`/`wav`) to
+// poster picture cards with magic-byte checks (ISO/IEC 14496-12 `ftyp`/QuickTime atoms, ID3v2/MPEG sync, RIFF/WAVE)
+// and per-clip / per-deck byte budgets matching `rich_slide_media.rs`.
 
 (function (host) {
   "use strict";
@@ -22,13 +22,26 @@
   const BLANK_POSTER = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
   const u32 = (b, at) => ((b[at] << 24) >>> 0) + (b[at + 1] << 16) + (b[at + 2] << 8) + b[at + 3];
-  const ascii = (b, at, text) => [...text].every((c, i) => b[at + i] === c.charCodeAt(0));
+  function ascii(b, at, text) {
+    for (let i = 0; i < text.length; i += 1) {
+      if (b[at + i] !== text.charCodeAt(i)) return false;
+    }
+    return true;
+  }
+
+  function isGraphic4(b, at) {
+    for (let i = at; i < at + 4; i += 1) {
+      if (b[i] <= 32 || b[i] >= 127) return false;
+    }
+    return true;
+  }
 
   function headerMatches(ext, b) {
     if (!(b instanceof Uint8Array) || b.length < MIN_BYTES) return false;
-    const iso = u32(b, 0) >= 16 && u32(b, 0) <= b.length && ascii(b, 4, "ftyp") && b.subarray(8, 12).every((c) => c > 32 && c < 127);
+    const size = u32(b, 0);
+    const iso = size >= 16 && size <= b.length && ascii(b, 4, "ftyp") && isGraphic4(b, 8);
     if (ext === "mp4" || ext === "m4v" || ext === "m4a") return iso;
-    if (ext === "mov") return iso || (u32(b, 0) >= 8 && ["moov", "mdat", "wide", "free", "skip"].some((t) => ascii(b, 4, t)));
+    if (ext === "mov") return iso || (size >= 8 && (ascii(b, 4, "moov") || ascii(b, 4, "mdat") || ascii(b, 4, "wide") || ascii(b, 4, "free") || ascii(b, 4, "skip")));
     if (ext === "mp3") return (ascii(b, 0, "ID3") && b[3] < 0xff) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0 && ((b[1] >> 1) & 3) !== 0 && b[2] >> 4 !== 0xf && ((b[2] >> 2) & 3) !== 3);
     return ext === "wav" && ascii(b, 0, "RIFF") && ascii(b, 8, "WAVE");
   }

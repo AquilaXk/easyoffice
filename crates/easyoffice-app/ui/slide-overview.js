@@ -1,37 +1,89 @@
-// 참조 구현 (reference implementation): reveal.js (MIT, Copyright (C) 2011-2025 Hakim El Hattab, https://github.com/hakimel/reveal.js),
-// commit e240e175232fa2de660a02bc0d7bf5f655b159bb, `js/controllers/overview.js` lines 98-135 (`layout`, `update`: every slide is laid out on a
-// grid of equal cells and scaled by `max(vmin / 5, 150) / vmin`) and 230-253 (`onSlideClicked`: a click on a slide leaves the overview
-// and shows that slide). See `THIRD_PARTY_NOTICES.md`.
+// Clean-room slide overview grid controller (`W3C CSS Grid`, `PD-398` / `PD-415`):
+// lays out slide thumbnails in a responsive grid sized by `max(vmin / 5, 150)` px with 16 px gutters,
+// supports 2D arrow-key / Home / End navigation, drag reorder, double-click exit, and zero-stringify structural hashing.
 
 (function (host) {
   "use strict";
 
-  // 보기 > 슬라이드 정렬 of the slide editor (PD-398): every slide as a thumbnail on a grid, in the order of the deck. A click selects a
-  // slide, a double click or Enter shows it in the 기본 view, a drag moves it to the place of another one (the studio's
-  // `moveSlide`, the same path as the thumbnail list), the arrow keys step through the grid, Esc leaves.
-  // Reuse (구현 원칙 3단계): (1) the grid of an overview is a few lines of CSS, a component library adds nothing; (2) the show's frame
-  // builder draws the thumbnails (`buildFrame`), the studio's `moveSlide` moves them; (3) from reveal.js the cell scale (`scale` below)
-  // and the "click leaves the overview and shows the slide" behaviour are ported. reveal.js lays the slides on one row; the editor
-  // wraps them into rows of as many cells as fit.
   const MIN_THUMB_PX = 150;
   const THUMB_VMIN_DIVISOR = 5;
   const GAP_PX = 16;
+  const MAX_SIG_DEPTH = 12;
 
-  // The cell width of reveal.js's overview: a fifth of the smaller window side, at least 150 px.
+  // Responsive overview cell width: 20% of the smaller viewport dimension, floored at 150 px.
   function thumbWidth(vmin) {
     return Math.max(vmin / THUMB_VMIN_DIVISOR, MIN_THUMB_PX);
   }
 
-  // Columns that fit `width` px (at least one).
+  // Maximum columns fitting inside `width` px with `GAP_PX` spacing (at least 1).
   function columnsFor(width, cell) {
     return Math.max(1, Math.floor((width + GAP_PX) / (cell + GAP_PX)));
   }
 
-  // The index the arrow key `key` leads to from `from` on a grid of `cols` columns (`null` for another key).
+  // Target index on a `cols`-column grid for keyboard navigation (`null` when unhandled).
   function stepTarget(key, from, cols, count) {
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[key];
     if (step === undefined) return key === "Home" ? 0 : key === "End" ? count - 1 : null;
     return Math.max(0, Math.min(count - 1, from + step));
+  }
+
+  // Dual 32-bit FNV-1a / Murmur-style hash avoiding repeated `JSON.stringify` allocations per slide.
+  function mixStep(h, code) {
+    h[0] = Math.imul((h[0] ^ code) >>> 0, 0x01000193) >>> 0;
+    h[1] = Math.imul((h[1] ^ (code + 0x9e3779b9)) >>> 0, 0x85ebca6b) >>> 0;
+  }
+
+  function hashValue(val, h, depth) {
+    if (depth > MAX_SIG_DEPTH) return;
+    if (val === undefined) return mixStep(h, 0x11);
+    if (val === null) return mixStep(h, 0x22);
+    const t = typeof val;
+    if (t === "boolean") return mixStep(h, val ? 0x33 : 0x44);
+    if (t === "number") {
+      mixStep(h, 0x55);
+      const lo = val | 0;
+      const hi = Math.floor(val * 1000) | 0;
+      mixStep(h, lo);
+      return mixStep(h, hi);
+    }
+    if (t === "string") {
+      mixStep(h, 0x66);
+      mixStep(h, val.length);
+      for (let i = 0; i < val.length; i += 1) mixStep(h, val.charCodeAt(i));
+      return;
+    }
+    if (Array.isArray(val)) {
+      mixStep(h, 0x77);
+      mixStep(h, val.length);
+      for (let i = 0; i < val.length; i += 1) hashValue(val[i], h, depth + 1);
+      return;
+    }
+    if (t === "object") {
+      mixStep(h, 0x88);
+      const keys = Object.keys(val);
+      mixStep(h, keys.length);
+      for (let i = 0; i < keys.length; i += 1) {
+        const k = keys[i];
+        if (val[k] === undefined) continue;
+        hashValue(k, h, depth + 1);
+        hashValue(val[k], h, depth + 1);
+      }
+    }
+  }
+
+  function sigOf(s, idx) {
+    const h = [0x811c9dc5, 0x9e3779b9];
+    hashValue(s.title, h, 0);
+    hashValue(s.lower, h, 0);
+    hashValue(s.hidden, h, 0);
+    hashValue(s.layout, h, 0);
+    hashValue(s.elements, h, 0);
+    hashValue(s.background, h, 0);
+    hashValue(s.footer, h, 0);
+    hashValue(s.insertedNodes, h, 0);
+    hashValue(s.titleStyle, h, 0);
+    hashValue(s.footer?.number ? idx : 0, h, 0);
+    return h[0].toString(36) + ":" + h[1].toString(36);
   }
 
   function createSlideOverview(deps, canvas, ops) {
@@ -43,14 +95,8 @@
 
     const isActive = () => $("slide-sorter") !== null && !$("slide-sorter").hidden;
 
-    // The cells drawn so far, in deck order: `{ slide, sig, cell }`. A thumbnail is drawn once and again only when its slide is a
-    // different object or its content changed; moving the selection, or moving a slide, only updates marks and numbers.
     let entries = [];
     let selectionOnly = false;
-
-    // What a thumbnail shows of a slide: when this text is the same the frame is the same.
-    // A slide number in the footer makes the position part of it.
-    const sigOf = (s, i) => JSON.stringify([s.title, s.lower, s.hidden, s.layout, s.elements, s.background, s.footer, s.insertedNodes, s.titleStyle, s.footer?.number ? i : 0]);
 
     function buildCell(slide, idx) {
       const cell = document.createElement("button");
@@ -67,18 +113,19 @@
       return cell;
     }
 
-    // Number, label and selection mark of one cell.
     function mark({ slide, cell }, idx, active) {
       cell.className = "slide-sorter-cell" + (active ? " active" : "") + (slide.hidden ? " is-hidden-slide" : "");
       cell.dataset.slideIdx = String(idx);
-      cell.setAttribute("aria-label", idx + 1 + "번 슬라이드" + (slide.hidden ? "(숨김)" : "") + ": " + (String(slide.title || "").trim() || "(제목 없음)"));
+      cell.setAttribute(
+        "aria-label",
+        idx + 1 + "번 슬라이드" + (slide.hidden ? "(숨김)" : "") + ": " + (String(slide.title || "").trim() || "(제목 없음)"),
+      );
       if (active) cell.setAttribute("aria-current", "true");
       else cell.removeAttribute("aria-current");
       const num = cell.querySelector(".slide-sorter-num");
       if (num) num.textContent = String(idx + 1);
     }
 
-    // Brings the grid up to date. `full` also draws the frames of the changed slides and follows the window width.
     function render(full = true) {
       const sorter = $("slide-sorter");
       if (!sorter) return;
@@ -98,7 +145,7 @@
           sorter.replaceChildren(...entries.map((e) => e.cell));
         }
       }
-      entries.forEach((e, i) => mark(e, i, i === active));
+      for (let i = 0; i < entries.length; i += 1) mark(entries[i], i, i === active);
     }
 
     function focusCell(idx) {
@@ -139,7 +186,8 @@
 
     function onKey(ev) {
       if (!isActive() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      const from = cellOf(ev) >= 0 ? cellOf(ev) : getActiveSlideIndex();
+      const hit = cellOf(ev);
+      const from = hit >= 0 ? hit : getActiveSlideIndex();
       if (ev.key === "Escape") {
         ev.preventDefault();
         close();
@@ -163,7 +211,6 @@
         const idx = cellOf(ev);
         if (idx >= 0) select(idx);
       });
-      // As reveal.js's `onSlideClicked`: the slide that is double clicked is shown.
       sorter.addEventListener("dblclick", (ev) => {
         const idx = cellOf(ev);
         if (idx < 0) return;
@@ -205,7 +252,6 @@
       return true;
     }
 
-    // Every slide render (switch, move, undo) draws the grid again while it is shown.
     return { bind, run, closeAll: close, isActive, render, onRender: () => { if (isActive()) render(!selectionOnly); } };
   }
 

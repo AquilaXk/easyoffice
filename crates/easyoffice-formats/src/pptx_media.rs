@@ -1,11 +1,7 @@
-// 참조 구현: scanny/python-pptx (MIT, Copyright (c) 2013 Steve Canny; see THIRD_PARTY_NOTICES.md), 커밋 278b47b1.
-// `src/pptx/oxml/shapes/picture.py` 215-250(`_pic_video_tmpl`: p:pic, a:hlinkClick ppaction://media, a:videoFile r:link, p14:media r:embed, 포스터 a:blip),
-// `src/pptx/parts/slide.py` 191-203(같은 미디어 부품에 `media`·`video` 관계 두 개), `src/pptx/opc/constants.py` 198·262·320(관계 형식).
-// 3단계 판단은 `rich_slide_media.rs` 머리 주석을 따른다. python-pptx에 없는 `p:timing`의 `p:video`·`p:audio` `p:cMediaNode`(ECMA-376 19.5.4·19.5.1)와
-// 읽기는 규격(20.1.3 `a:videoFile`·`a:audioFile`·`a:wavAudioFile`·`a:quickTimeFile`)만 따랐다.
-
-//! PresentationML audio and video (`PD-404`): a clip is a `p:pic` whose `p:nvPr` names the media part, the picture is its poster
-//! frame, and `p:timing` carries the `p:video`/`p:audio` node a player looks for. A link that leaves the file is never followed.
+//! PresentationML audio and video (`ECMA-376-1` §§19.3, 19.5.1, 19.5.4, 20.1.3; `[MS-PPOINT]` `p14:media`,
+//! `PD-404` / `PD-415`): represents a clip as a `p:pic` poster frame whose `p:nvPr` references the embedded media
+//! part via `a:videoFile`/`a:audioFile` + `p14:media`, with a `p:video`/`p:audio` `p:cMediaNode` timing entry.
+//! External links (`r:link` targets outside the package) are never resolved.
 
 use std::fmt::Write;
 

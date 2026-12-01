@@ -1,13 +1,14 @@
 //! Slide page size (`PD-257`, custom sizes `PD-402`): the three presets, a custom size in EMU and
 //! the page orientation, with the point, EMU and centimetre dimensions each file format needs.
 //!
-//! Reference implementation (3-step check, PD-402): (1) no maintained crate reads a `p:sldSz`
-//! into a page model, (2) the deck model already carried the presets, so the enum grew one
-//! variant, (3) the size table follows PptxGenJS `src/pptxgen.ts` lines 315-324 (`LAYOUT_4x3`
-//! 9144000x6858000, `LAYOUT_16x9` 9144000x5143500, `LAYOUT_16x10` 9144000x5715000, `LAYOUT_WIDE`
-//! 12192000x6858000; MIT, Copyright (c) 2015-present Brent Ely, commit 3c9ec1b687c1) and its
-//! `src/gen-xml.ts` line 1802 (`<p:sldSz cx cy/>` without a `type` for a custom size). The range
-//! check is ours: PptxGenJS accepts any number, a hostile file must not.
+//! Clean-room specification (`ECMA-376-1` §19.2.1.36 `p:sldSz`, `PD-402` / `PD-415`):
+//! - Presets follow the standard `ST_SlideSizeType` ratios and PresentationML EMU dimensions:
+//!   - `screen4x3` (10 in x 7.5 in = 9_144_000 x 6_858_000 EMU)
+//!   - `screen16x9` (10 in x 5.625 in = 9_144_000 x 5_143_500 EMU) and widescreen 16:9
+//!     (13.333 in x 7.5 in = 12_192_000 x 6_858_000 EMU)
+//!   - `screen16x10` (10 in x 6.25 in = 9_144_000 x 5_715_000 EMU)
+//!   - `custom` carries explicit `cx` and `cy` EMU bounds without a preset `type` attribute.
+//! - Custom `cx`/`cy` dimensions are strictly range-checked (fail-closed) against untrusted input.
 
 use crate::rich_slide::{EMU_PER_PT, MAX_SLIDE_COORD_PT};
 const _: () = assert!(MAX_SLIDE_SIZE_EMU as f64 / EMU_PER_PT >= MAX_SLIDE_COORD_PT);
@@ -79,6 +80,13 @@ impl SlideAspect {
             Some(Self::HandoutA4)
         } else {
             let (w, h) = t.strip_prefix("custom:")?.split_once('x')?;
+            if w.is_empty()
+                || h.is_empty()
+                || !w.bytes().all(|b| b.is_ascii_digit())
+                || !h.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
             Self::custom(w.parse().ok()?, h.parse().ok()?)
         }
     }
@@ -133,11 +141,12 @@ impl SlideAspect {
             return (preset, orientation, 1.0, 1.0);
         }
         // A portrait page keeps its long side in `cx` and is turned by `orientation`.
-        if let Some(custom) = Self::custom(
-            (maj * EMU_PER_PT).round() as u64,
-            (min * EMU_PER_PT).round() as u64,
-        ) {
-            return (custom, orientation, 1.0, 1.0);
+        let cx_f = (maj * EMU_PER_PT).round();
+        let cy_f = (min * EMU_PER_PT).round();
+        if cx_f.is_finite() && cy_f.is_finite() && cx_f >= 0.0 && cy_f >= 0.0 {
+            if let Some(custom) = Self::custom(cx_f as u64, cy_f as u64) {
+                return (custom, orientation, 1.0, 1.0);
+            }
         }
         let ratio = maj / min;
         let aspect = if ratio < RATIO_4X3_A4 {

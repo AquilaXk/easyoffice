@@ -67,7 +67,7 @@ fn slide_xml(pptx: &[u8]) -> String {
 
 #[test]
 fn merges_are_written_with_the_origin_and_the_covered_marks_and_read_back() {
-    // The PptxGenJS example: A0 rowspan 3, B1 rowspan 2, C1 colspan 2.
+    // ECMA-376 §21.1.3.16 merge grid example: A0 rowSpan 3, B1 rowSpan 2, C1 gridSpan 2.
     let spans = vec![span(0, 0, 3, 1), span(1, 1, 2, 1), span(1, 2, 1, 2)];
     let src = deck(grid(), spans.clone());
     let bytes = OoxmlCodec::pack_pptx_rich(&src, false).unwrap();

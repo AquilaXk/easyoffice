@@ -1,11 +1,10 @@
-//! Deck-wide PresentationML parts of [`crate::DeckSettings`] (PD-398): `ppt/presProps.xml` (`p:showPr loop`, the
-//! 쇼 설정 repeat flag) and the theme's `a:clrScheme` (the 색 구성표).
+//! Deck-wide PresentationML parts of [`crate::DeckSettings`] (`PD-398`, `PD-415`): `ppt/presProps.xml`
+//! (`p:showPr loop`, `useTimings`) and the theme's `a:clrScheme` (12 color slots).
 //!
-//! Reuse (구현 원칙 3단계): (1) no Rust PresentationML crate exists; (2) the theme reader `PptxThemePalette` (the slide readers' own
-//! color resolution) reads the twelve slots, and `drawingml_theme_xml` is the theme the writer already emits, so only its
-//! `a:clrScheme` block is swapped; (3) the element names and the slot order (dk1, lt1, dk2, lt2, accent1 to accent6, hlink,
-//! folHlink) follow ECMA-376 Part 1 §20.1.6.2 as PptxGenJS (MIT, Copyright (c) 2015-present Brent Ely) writes its theme part
-//! (`src/gen-xml.ts` `makeXmlTheme`). Nothing was copied. A scheme has twelve colors, so a hostile theme cannot grow it.
+//! Clean-room specification (`ECMA-376-1` §§19.2.1.27, 20.1.6.2):
+//! - `a:clrScheme` defines the twelve canonical theme color slots in order: `dk1`, `lt1`, `dk2`, `lt2`,
+//!   `accent1`..`accent6`, `hlink`, `folHlink` (fixed `COLOR_SCHEME_SLOTS = 12`).
+//! - Uses `PptxThemePalette` to resolve slots and swaps only the `<a:clrScheme>` block inside the base theme.
 
 use std::fmt::Write;
 

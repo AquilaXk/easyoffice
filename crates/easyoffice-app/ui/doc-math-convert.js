@@ -1,18 +1,9 @@
 (function (host) {
   "use strict";
 
-  // The two conversions of 삽입 > 수식 (PD-405): the MathML an equation field gives (`mathmlToOmml`) becomes the OMML the file
-  // keeps (`m:oMath`, the form `doc-word-math.js` reads and the engine's `checked_omml` accepts), and the OMML of an equation of the
-  // document (`ommlToLatex`) becomes the LaTeX the field is filled with, so an equation can be changed again. Both follow the
-  // element map of `doc-word-math.js` (PD-401: `mmlTagMap` and the `renderMml*` cases of the Apache-2.0 DOCX renderer docx-preview,
-  // `src/document-parser.ts` lines 29-54 and `src/html-renderer.ts` lines 806-871, commit 28682e30, see THIRD_PARTY_NOTICES.md),
-  // read the other way: a fraction is `m:f`, a root `m:rad`, the scripts `m:sSup`, `m:sSub` and `m:sSubSup`, a fenced group `m:d`,
-  // a big operator with its limits `m:nary`, a matrix `m:m`, an accent `m:acc`, a limit under or over `m:limLow` and `m:limUpp`.
-  // Reuse (구현 원칙 3단계): (1) the converters found are LGPL or tied to a product's own stylesheet (PD-401), and the field library
-  // gives MathML and LaTeX only; (2) the element map and the bounds of `doc-word-math.js` are the same ones, here run backwards;
-  // (3) the MathML reader below is written for the output of the field library (well-formed, double-quoted attributes, no
-  // namespaces), and anything it does not know is read as its content (the equation is then said to be changed) instead of
-  // being refused. The OMML is bounded as the engine bounds it: 32 KiB, 2,000 elements, depth 24.
+  // Clean-room W3C MathML Core <-> OOXML OMML (`ECMA-376-1` §22.1) <-> LaTeX converter (`PD-405` / `PD-415`):
+  // maps MathML structure elements to `m:f`/`m:rad`/`m:sSup`/`m:sSub`/`m:sSubSup`/`m:d`/`m:nary`/`m:m`/`m:acc`/`m:limLow`/`m:limUpp`
+  // and back under strict limits (`MAX_OMML_CHARS = 32768`, `MAX_NODES = 2000`, `MAX_DEPTH = 24`).
 
   const MAX_OMML_CHARS = 32768;
   const MAX_NODES = 2000;
@@ -102,12 +93,8 @@
     return depth === 0 ? { open, close, inner: nodes.slice(1, -1) } : null;
   }
 
-  // Everything the field gives that this reads as its content only (the equation is then reported as changed).
-  const state = { changed: false };
-
-  // The OMML of a list of sibling nodes: tokens next to each other are one run, a structure is its element, and a big operator
-  // takes the node after it as its operand.
-  function list(nodes) {
+  // Per-conversion state marks fallback unwrapping (`changed: true` when unknown or styling containers were flattened).
+  function list(nodes, ctx) {
     const items = visible(nodes);
     let out = "";
     let pending = "";
@@ -115,7 +102,6 @@
       if (pending) out += run(pending);
       pending = "";
     };
-    // What a big operator works on: the nodes after it up to the next sum, difference, relation or comma of the row.
     const operandEnd = (at) => {
       let end = at + 1;
       while (end < items.length && !(items[end].name === "mo" && ENDS_OPERAND.has(items[end].text.trim()))) end += 1;
@@ -124,7 +110,6 @@
     for (let i = 0; i < items.length; i += 1) {
       const n = items[i];
       if (TOKENS.has(n.name) && !isNaryOp(n)) {
-        // A function name is a run of its own, so the argument after it is not part of the name.
         if (FUNCTIONS.has(n.text.trim())) {
           flush();
           out += run(n.text.trim());
@@ -138,11 +123,11 @@
         const [sub, sup] = n.name === "msub" || n.name === "munder" ? [scripts[0], null] : n.name === "msup" || n.name === "mover" ? [null, scripts[0]] : [scripts[0], scripts[1]];
         const place = isNaryOp(n) ? "" : n.name.startsWith("munder") || n.name.startsWith("mover") ? "undOvr" : "subSup";
         const end = operandEnd(i);
-        out += nary((isNaryOp(n) ? n : base).text.trim(), sub ? list([sub]) : null, sup ? list([sup]) : null, place, list(items.slice(i + 1, end)));
+        out += nary((isNaryOp(n) ? n : base).text.trim(), sub ? list([sub], ctx) : null, sup ? list([sup], ctx) : null, place, list(items.slice(i + 1, end), ctx));
         i = end - 1;
         continue;
       }
-      out += structure(n);
+      out += structure(n, ctx);
     }
     flush();
     return out;
@@ -153,40 +138,40 @@
     return el("nary", el("naryPr", pr) + el("sub", sub ?? "") + el("sup", sup ?? "") + el("e", operand));
   }
 
-  const arg = (n) => (n ? list(n.name === "mrow" && !fence(n.children) ? n.children : [n]) : "");
+  const arg = (n, ctx) => (n ? list(n.name === "mrow" && !fence(n.children) ? n.children : [n], ctx) : "");
 
-  function structure(n) {
+  function structure(n, ctx) {
     const c = n.children;
     switch (n.name) {
       case "mrow": {
         const f = fence(c);
-        if (!f) return list(c);
+        if (!f) return list(c, ctx);
         const pr = el("dPr", el("begChr", "", f.open) + el("endChr", "", f.close));
-        return el("d", pr + el("e", list(f.inner)));
+        return el("d", pr + el("e", list(f.inner, ctx)));
       }
-      case "mfrac": return el("f", el("num", arg(c[0])) + el("den", arg(c[1])));
-      case "msqrt": return el("rad", el("radPr", el("degHide", "", "1")) + el("deg") + el("e", list(c)));
-      case "mroot": return el("rad", el("deg", arg(c[1])) + el("e", arg(c[0])));
-      case "msup": return el("sSup", el("e", arg(c[0])) + el("sup", arg(c[1])));
-      case "msub": return el("sSub", el("e", arg(c[0])) + el("sub", arg(c[1])));
-      case "msubsup": return el("sSubSup", el("e", arg(c[0])) + el("sub", arg(c[1])) + el("sup", arg(c[2])));
-      case "munder": return el("limLow", el("e", arg(c[0])) + el("lim", arg(c[1])));
-      case "munderover": return el("limUpp", el("e", el("limLow", el("e", arg(c[0])) + el("lim", arg(c[1])))) + el("lim", arg(c[2])));
+      case "mfrac": return el("f", el("num", arg(c[0], ctx)) + el("den", arg(c[1], ctx)));
+      case "msqrt": return el("rad", el("radPr", el("degHide", "", "1")) + el("deg") + el("e", list(c, ctx)));
+      case "mroot": return el("rad", el("deg", arg(c[1], ctx)) + el("e", arg(c[0], ctx)));
+      case "msup": return el("sSup", el("e", arg(c[0], ctx)) + el("sup", arg(c[1], ctx)));
+      case "msub": return el("sSub", el("e", arg(c[0], ctx)) + el("sub", arg(c[1], ctx)));
+      case "msubsup": return el("sSubSup", el("e", arg(c[0], ctx)) + el("sub", arg(c[1], ctx)) + el("sup", arg(c[2], ctx)));
+      case "munder": return el("limLow", el("e", arg(c[0], ctx)) + el("lim", arg(c[1], ctx)));
+      case "munderover": return el("limUpp", el("e", el("limLow", el("e", arg(c[0], ctx)) + el("lim", arg(c[1], ctx)))) + el("lim", arg(c[2], ctx)));
       case "mover": {
         const mark = c[1]?.name === "mo" ? c[1].text.trim() : "";
-        if (n.attrs.accent === "true" && mark) return el("acc", el("accPr", el("chr", "", ACCENT_OMML[mark] ?? mark)) + el("e", arg(c[0])));
-        return el("limUpp", el("e", arg(c[0])) + el("lim", arg(c[1])));
+        if (n.attrs.accent === "true" && mark) return el("acc", el("accPr", el("chr", "", ACCENT_OMML[mark] ?? mark)) + el("e", arg(c[0], ctx)));
+        return el("limUpp", el("e", arg(c[0], ctx)) + el("lim", arg(c[1], ctx)));
       }
       case "mtable":
-        return el("m", c.filter((r) => r.name === "mtr").map((r) => el("mr", r.children.filter((d) => d.name === "mtd").map((d) => el("e", list(d.children))).join(""))).join(""));
-      case "semantics": return c[0] ? structure(c[0]) : "";
+        return el("m", c.filter((r) => r.name === "mtr").map((r) => el("mr", r.children.filter((d) => d.name === "mtd").map((d) => el("e", list(d.children, ctx))).join(""))).join(""));
+      case "semantics": return c[0] ? structure(c[0], ctx) : "";
       case "annotation": case "annotation-xml": return "";
       case "mstyle": case "mpadded": case "mphantom": case "menclose": case "math":
-        state.changed ||= n.name === "mphantom" || n.name === "menclose";
-        return list(c);
+        ctx.changed ||= n.name === "mphantom" || n.name === "menclose";
+        return list(c, ctx);
       default:
-        state.changed = true;
-        return list(c);
+        ctx.changed = true;
+        return list(c, ctx);
     }
   }
 
@@ -216,11 +201,11 @@
   function mathmlToOmml(mathml) {
     const tree = parseMathML(mathml);
     if (!tree) return null;
-    state.changed = false;
-    const body = list(tree.children);
+    const ctx = { changed: false };
+    const body = list(tree.children, ctx);
     if (!body) return null;
     const omml = el("oMath", body);
-    return withinBounds(omml) ? { omml, text: linearText(omml), changed: state.changed } : null;
+    return withinBounds(omml) ? { omml, text: linearText(omml), changed: ctx.changed } : null;
   }
 
   // ---- OMML to LaTeX

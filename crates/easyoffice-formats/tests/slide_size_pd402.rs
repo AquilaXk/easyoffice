@@ -97,7 +97,7 @@ fn a_portrait_custom_size_keeps_orientation_and_both_sides() {
 }
 
 #[test]
-fn a_preset_size_stays_a_preset_and_a_pptxgenjs_size_becomes_custom() {
+fn a_preset_size_stays_a_preset_and_a_non_wide_16x9_size_becomes_custom() {
     let bytes = OoxmlCodec::pack_pptx_rich(
         &deck(SlideAspect::Widescreen16x9, SlideOrientation::Landscape),
         false,
@@ -107,7 +107,7 @@ fn a_preset_size_stays_a_preset_and_a_pptxgenjs_size_becomes_custom() {
         OoxmlCodec::unpack_pptx_rich(&bytes).unwrap().aspect,
         SlideAspect::Widescreen16x9
     );
-    // PptxGenJS `LAYOUT_16x9` is 10 in x 5.625 in, not the 13.333 in x 7.5 in wide preset.
+    // ECMA-376 `screen16x9` is 10 in x 5.625 in, distinct from the 13.333 in x 7.5 in widescreen preset.
     let gen = with_size(&bytes, 9_144_000, 5_143_500);
     let back = OoxmlCodec::unpack_pptx_rich(&gen).unwrap();
     assert_eq!(

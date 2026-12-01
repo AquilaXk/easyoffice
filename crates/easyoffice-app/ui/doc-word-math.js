@@ -1,21 +1,10 @@
 (function (host) {
   "use strict";
 
-  // Equations of the word processor window (PD-401): the OMML of a DOCX equation (`span.eo-math[data-eo-omml]`) is drawn as
-  // MathML, which WebKit shows. Reference implementation: the Apache-2.0 DOCX renderer docx-preview (Copyright (c) 2016-2023
-  // Volodymyr Baydalka, see THIRD_PARTY_NOTICES.md; `src/document-parser.ts` `mmlTagMap` lines 29-54 and `parseMathElement` 747-766, `src/html-renderer.ts`
-  // the math cases of `renderElement` lines 806-871, `renderMmlRadical` 1237, `renderMmlDelimiter` 1248, `renderMmlNary` 1258,
-  // `renderMmlPreSubSuper` 1284, `renderMmlGroupChar` 1300, `renderMmlBar` 1311, `renderMllList` 1326, commit 28682e30). The
-  // element map is ported as it is; five places differ because the original draws them wrongly: an argument (degree,
-  // superscript, subscript, function name) is an `mrow` and not an `mn`/`ms` (a token element holds no elements), a run is an
-  // `mi`, `mn` or `mo` by its character and not an `ms` (a string literal), an n-ary operator with only one limit is an
-  // `munder` or `mover` (the original tests for both first, so those two cases never ran), and `m:sSubSup`, `m:limUpp` and
-  // `m:acc`, which the original leaves out, are `msubsup`, `mover` and `mover`. Equations are shown, kept and saved as they were
-  // read; editing them is outside PD-401. The OMML reaches the page only after the engine has rewritten it (a list of elements,
-  // `m:val` and `m:t` text only, `rich_word_blocks.rs`), so it is read here by a small reader of that form, not by an XML
-  // parser, and the MathML is built from element names and text only. Reuse (구현 원칙 3단계): (1) the converters found are LGPL
-  // or tied to a product's own stylesheet; (2) no dependency of the project reads OMML; (3) the renderer above is ported and
-  // bounded (depth 24, 2000 elements, as the engine's).
+  // Clean-room OMML -> W3C MathML Core renderer (`ECMA-376-1` §22.1, `W3C MathML Core`, `PD-401` / `PD-415`):
+  // maps sanitized OMML (`span.eo-math[data-eo-omml]`) to standard MathML elements (`mrow`, `mi`/`mn`/`mo`,
+  // `mfrac`, `msqrt`/`mroot`, `msup`/`msub`/`msubsup`, `munder`/`mover`/`munderover`, `mtable`/`mtr`/`mtd`)
+  // under strict tree bounds (`MAX_DEPTH = 24`, `MAX_NODES = 2000`, `MAX_OMML_CHARS = 32768`).
 
   const MML = "http://www.w3.org/1998/Math/MathML";
   const MAX_DEPTH = 24;

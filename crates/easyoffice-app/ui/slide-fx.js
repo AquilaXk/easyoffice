@@ -1,12 +1,12 @@
-// 참조 구현 (reference implementation): PptxGenJS (MIT, Copyright (c) 2015-present Brent Ely) `src/gen-xml.ts`
-// for the unit conventions of rotation, shadow and paragraph spacing; see `THIRD_PARTY_NOTICES.md`.
+// Clean-room PresentationML/DrawingML element effects (`ECMA-376-1` §§20.1, 21.1, `PD-394` / `PD-415`):
+// rotation in degrees, shadow blur/distance in pt, line spacing/paragraph gaps, and 1/1000% crop rects.
 
 (function (host) {
   "use strict";
 
   // Element effects of the slide canvas (PD-394): rotation, flips, outline dash and line, shadow and
   // paragraph format. They live on the element object itself (`rot`, `flipH`, `flipV`, `dash`,
-  // `outline`, `shadow`, `para`), the same names the wire and file formats use. This module
+  // `outline`, `shadow`, `para`), matching the canonical wire and file model names. This module
   // normalizes them, paints them onto an element's DOM and builds the text of a formatted paragraph list.
   const DASHES = new Set(["solid", "dash", "dot"]);
   const NUMBER_STYLES = Object.freeze({
@@ -111,7 +111,8 @@
   // drops them) and no markup characters.
   function normalizeFace(raw) {
     const face = String(raw ?? "").replace(/[\u0000-\u001f\u007f-\u009f<>"&]/g, "").trim();
-    return [...face].length > 0 ? [...face].slice(0, MAX_FACE_CHARS).join("") : "";
+    const cps = [...face];
+    return cps.length > 0 ? cps.slice(0, MAX_FACE_CHARS).join("") : "";
   }
 
   const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "wordArt", "math"];

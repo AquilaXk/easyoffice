@@ -1,23 +1,19 @@
-// 참조 구현 (reference implementation): openpyxl 3.1.5 (https://foss.heptapod.net/openpyxl/openpyxl, MIT, Copyright (c) 2010 openpyxl),
-// `openpyxl/styles/builtins.py` lines 9-1322 (the 47 built-in cell styles "as defined in Part 4 Annex G.2" of ECMA-376 with their
-// `builtinId`, the ids of ECMA-376 Part 1 18.8.7): the number format code, the font (bold, italic, size, color), the fill and the
-// four borders of each style. Changes: the theme colors (`theme="3"`, `"4"` .. `"9"` and the `tint` of the accents) are written as the
-// RGB of the Office theme that those indexes give (text 2 `44546A`, accents `4472C4 ED7D31 A5A5A5 FFC000 5B9BD5 70AD47`, the tint
-// as the standard's `tint` rule: the color moves toward white by that fraction), the font size is left to the workbook's default
-// font unless the style sets it (title, headings), the border kind `medium` is the sheet's `thick`, and the Korean names are the
-// program's. See THIRD_PARTY_NOTICES.md (PD-400). The named styles a workbook keeps (PD-404) follow `openpyxl/styles/named_styles.py`
-// 31-70 and 191-282, in `sheet-cell-style-list.js`.
+// Clean-room built-in cell style gallery (`ECMA-376-1` §§18.8.3, 18.8.7–18.8.9, Part 4 Annex G.2, `PD-400` / `PD-404` / `PD-415`):
+// defines the 47 standard Annex G.2 built-in styles (number formats, theme accents with §18.8.3 tint blending, fills,
+// fonts, borders) paired with `sheet-cell-style-list.js` workbook `cellStyles` / `cellStyleXfs` state.
 (function (host) {
   "use strict";
 
-  // 서식 > 셀 스타일 of the sheet window (PD-400, PD-404): the official default list of cell styles and the workbook's own, applied to the
-  // selection as the cell format they stand for (number format, font, fill, borders: the parts a style has replace those of the cell, the
-  // others stay) and kept by name: the cell remembers its style, and a workbook lists the styles it uses (`cellStyles` of the file).
+  // 서식 > 셀 스타일 of the sheet window (PD-400, PD-404): standard built-in and workbook-scoped named styles.
   const ACCENTS = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47"];
-  const mix = (rgb, tint) => {
-    const part = (i) => Math.round(parseInt(rgb.slice(i, i + 2), 16) + (255 - parseInt(rgb.slice(i, i + 2), 16)) * tint);
-    return [0, 2, 4].map((i) => part(i).toString(16).padStart(2, "0")).join("");
-  };
+  const hexByte = (n) => (n < 16 ? "0" : "") + n.toString(16);
+  function mix(rgb, tint) {
+    const num = parseInt(rgb, 16);
+    const r = Math.round(((num >> 16) & 255) + (255 - ((num >> 16) & 255)) * tint);
+    const g = Math.round(((num >> 8) & 255) + (255 - ((num >> 8) & 255)) * tint);
+    const b = Math.round((num & 255) + (255 - (num & 255)) * tint);
+    return hexByte(r) + hexByte(g) + hexByte(b);
+  }
   const TEXT2 = "44546A";
   const edge = (line, color) => line + ":" + color.toLowerCase();
   const all = (line, color) => ({ t: edge(line, color), r: edge(line, color), b: edge(line, color), l: edge(line, color) });

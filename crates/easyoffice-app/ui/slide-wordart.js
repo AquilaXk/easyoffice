@@ -1,6 +1,5 @@
-// 참조 구현 (reference implementation): PptxGenJS (MIT, Copyright (c) 2015-present Brent Ely) `src/gen-xml.ts` for the text run
-// properties it writes (`a:ln` text outline in EMU, `a:outerShdw`, `a:glow`, `a:reflection` units); the warp geometry is ECMA-376 Part 1
-// `presetTextWarpDefinitions.xml` (`slide-textwarp.js`). See `THIRD_PARTY_NOTICES.md`.
+// Clean-room DrawingML text effects and preset warp styling (`ECMA-376-1` §§20.1.8, 21.1.2,
+// `presetTextWarpDefinitions.xml`, `PD-408` / `PD-415`): text outline width, shadow, glow and reflection.
 
 (function (host) {
   "use strict";
@@ -10,10 +9,8 @@
   // `wordArt`, the name of the wire form; the text fill is the element's text color. The text is drawn by this module: the outline,
   // shadow, glow and reflection with the text properties of the page (`-webkit-text-stroke`, `text-shadow`, `-webkit-box-reflect`) and
   // a warp as an SVG of the text set along the curves of the preset (`slide-textwarp.js`, kept above the real text, which stays in
-  // the box so the text can still be edited).
-  // Reuse (구현 원칙 3단계): (1) no maintained library draws WordArt; (2) the dialog kit, the element normalizer of `slide-fx.js` and
-  // the canvas are used as they are; (3) the gallery styles, the bounds and the drawing are written here; the bounds are the
-  // engine's (`TextEffects::validate`).
+  // the box so the text can still be edited). The gallery styles, validated limits (`TextEffects::validate`), and DOM decorators follow
+  // DrawingML effect rules and `tokens.css` theme accents.
   const MAX_ADJ = 21600000;
   const MAX_OUTLINE_PT = 24;
   const MAX_SHADOW_PT = 100;

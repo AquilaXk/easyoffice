@@ -1,18 +1,12 @@
 (function (host) {
   "use strict";
 
-  // 삽입 > 드롭 캡 (없음, 텍스트에 넣기, 여백에 넣기, 드롭 캡 옵션…) of the word processor window (PD-401). As the word
-  // processor does, the drop cap is a paragraph of its own that holds the first letter and the next paragraph wraps around it
-  // (DOCX `w:framePr w:dropCap`). The editor floats that paragraph left, which is the rule of the DOCX renderer docx-preview
-  // (`parseFrame` of `src/document-parser.ts` lines 582-587, commit 28682e30: `dropCap="drop"` is `float: left`); its size follows its line count in CSS
-  // (`content.css`). Removing the drop cap puts the letter back in front of the next paragraph. Reuse (구현 원칙 3단계): (1) no
-  // library does this on the editor's DOM; (2) the dialog kit and the undo wrapper are used; (3) the split and the merge are
-  // plain DOM work.
+  // 삽입 > 드롭 캡 (없음, 텍스트에 넣기, 여백에 넣기, 드롭 캡 옵션…) of the word processor window (`ECMA-376-1` §17.3.1.11
+  // `w:framePr w:dropCap`, `PD-401` / `PD-405` / `PD-415`): represents the drop cap as its own floating leading paragraph
+  // followed by body text, tracking line count and `w:hSpace` twip gap (`data-eo-dropcap`).
 
   const DEFAULT_LINES = 3;
-  // 본문과의 거리 (PD-405): `w:framePr w:hSpace`, the distance between the letter and the text. The DOCX renderer docx-preview has
-  // no rule for it (its `parseFrame` reads the `dropCap` value only), so the rule is the specification's (ECMA-376 17.3.1.11): the
-  // letter's right margin, in twips (15 to a pixel, a centimetre is 567 twips). The font is the font of the letter's own run.
+  // `w:framePr w:hSpace`: margin-right gap in twips (15 twips/px, 566.929 twips/cm) up to 2880 twips.
   const TWIPS_PER_PX = 15;
   const TWIPS_PER_CM = 566.929;
   const MAX_DISTANCE_TWIPS = 2880;

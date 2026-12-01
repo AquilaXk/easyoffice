@@ -1,10 +1,9 @@
-// 참조 구현: openpyxl 3.1.5 (MIT; see THIRD_PARTY_NOTICES.md), `openpyxl/styles/named_styles.py` 191-282(`_NamedCellStyle`·목록의 중복 건너뛰기),
-// `openpyxl/styles/stylesheet.py` 108-165(`cellStyles`와 `cellStyleXfs`를 이름과 `xfId`로 잇고 쓸 때 나눔). 3단계 판단은 `sheet_cell_styles.rs` 머리 주석을 따른다.
-
-//! `cellStyles` and `cellStyleXfs` of `xl/styles.xml` (PD-404, ECMA-376 18.8.7 and 18.8.9): the named cell styles a workbook lists and the
-//! formats they stand for. A cell format (`cellXfs`) names its style by `xfId`, the place of the style's format in `cellStyleXfs`.
+//! `cellStyles` and `cellStyleXfs` reader/writer for `xl/styles.xml` (`ECMA-376-1` §§18.8.7, 18.8.9,
+//! `PD-404` / `PD-415`): links workbook-level named styles via `xfId` into `cellStyleXfs` and tracks
+//! `apply*` component masks without altering hyperlink built-in styles (`builtinId` 8 and 9).
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 
 use crate::rtf_xml_helpers::{
     extract_attr_from_fragment, extract_tag_bodies, extract_tags_or_self_closing_with_attrs,
@@ -134,24 +133,30 @@ pub(crate) fn cell_styles_xml(
     named: &[NamedCellStyle],
     first_named_xf: usize,
 ) -> String {
-    let mut out = String::from("<cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/>");
-    let mut count = 1;
+    let count = 1 + usize::from(linked) + named.len();
+    let mut out = String::with_capacity(96 + named.len() * 64);
+    let _ = write!(
+        out,
+        "<cellStyles count=\"{count}\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/>"
+    );
     if linked {
-        out.push_str(&format!(
+        let _ = write!(
+            out,
             "<cellStyle name=\"Hyperlink\" xfId=\"1\" builtinId=\"{BUILTIN_HYPERLINK}\"/>"
-        ));
-        count += 1;
+        );
     }
-    count += named.len();
     for (i, style) in named.iter().enumerate() {
-        let builtin = style
-            .builtin_id
-            .map_or_else(String::new, |id| format!(" builtinId=\"{id}\""));
-        out.push_str(&format!(
-            "<cellStyle name=\"{}\" xfId=\"{}\"{builtin}/>",
+        let _ = write!(
+            out,
+            "<cellStyle name=\"{}\" xfId=\"{}\"",
             XmlSanitizer::escape(&style.name),
             first_named_xf + i
-        ));
+        );
+        if let Some(id) = style.builtin_id {
+            let _ = write!(out, " builtinId=\"{id}\"");
+        }
+        out.push_str("/>");
     }
-    format!("<cellStyles count=\"{count}\">{out}</cellStyles>")
+    out.push_str("</cellStyles>");
+    out
 }

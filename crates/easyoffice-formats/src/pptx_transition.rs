@@ -1,12 +1,11 @@
-//! `p:transition` of a PresentationML slide (PD-398): the effect (`p:fade`, `p:push`, `p:wipe`, `p:split`, `p:cover`,
-//! `p:pull`, `p:zoom`, `p:randomBar`), the side it moves toward (`dir`) and the show timing (`advClick`, `advTm`).
+//! `p:transition` of a PresentationML slide (`PD-398`, `PD-415`): the effect (`p:fade`, `p:push`, `p:wipe`,
+//! `p:split`, `p:cover`, `p:pull`, `p:zoom`, `p:randomBar`), its directional side (`dir`) and slide timing
+//! (`advClick`, `advTm`).
 //!
-//! Reuse (구현 원칙 3단계): (1) no Rust PresentationML crate exists; (2) the slide readers' `XmlEvent` stream and
-//! `xml_stream::attr` are used as they are; (3) element names, attributes and values follow the schema as PptxGenJS (MIT,
-//! Copyright (c) 2015-present Brent Ely) writes slide transitions and as ECMA-376 Part 1 §19.5 defines them
-//! (`ST_TransitionSideDirectionType`: `l`, `u`, `r`, `d`; `ST_Direction`: `horz`, `vert`; `ST_TransitionInOutDirectionType`:
-//! `in`, `out`). Nothing was copied. Only the base schema is written: the extension transitions (`p14:*`) need an
-//! `mc:AlternateContent` wrapper.
+//! Clean-room specification (`ECMA-376-1` §19.5):
+//! - Side directions follow `ST_TransitionSideDirectionType` (`l`, `u`, `r`, `d`).
+//! - Split and random-bar axes follow `ST_Direction` (`horz`, `vert`) and `ST_TransitionInOutDirectionType` (`in`, `out`).
+//! - `advTm` is strictly clamped to `MAX_ADVANCE_MS` so malformed values cannot produce runaway timers.
 
 use std::fmt::Write;
 
@@ -38,28 +37,42 @@ pub(crate) fn transition_xml(
     advance_after_ms: Option<u32>,
     no_click_advance: bool,
 ) -> String {
-    let child = match transition {
-        SlideTransition::None => String::new(),
-        SlideTransition::Fade => "<p:fade/>".to_string(),
-        SlideTransition::Zoom => "<p:zoom dir=\"in\"/>".to_string(),
-        SlideTransition::Push => format!("<p:push dir=\"{}\"/>", side(dir)),
-        SlideTransition::Wipe => format!("<p:wipe dir=\"{}\"/>", side(dir)),
-        SlideTransition::Cover => format!("<p:cover dir=\"{}\"/>", side(dir)),
-        SlideTransition::Pull => format!("<p:pull dir=\"{}\"/>", side(dir)),
-        SlideTransition::Split => format!("<p:split orient=\"{}\" dir=\"out\"/>", axis(dir)),
-        SlideTransition::RandomBar => format!("<p:randomBar dir=\"{}\"/>", axis(dir)),
-    };
-    if child.is_empty() && advance_after_ms.is_none() && !no_click_advance {
+    if transition == SlideTransition::None && advance_after_ms.is_none() && !no_click_advance {
         return String::new();
     }
-    let mut out = String::from("<p:transition");
+    let mut out = String::with_capacity(96);
+    out.push_str("<p:transition");
     if no_click_advance {
         out.push_str(" advClick=\"0\"");
     }
     if let Some(ms) = advance_after_ms {
         let _ = write!(out, " advTm=\"{}\"", ms.min(MAX_ADVANCE_MS));
     }
-    let _ = write!(out, ">{child}</p:transition>");
+    out.push('>');
+    match transition {
+        SlideTransition::None => {}
+        SlideTransition::Fade => out.push_str("<p:fade/>"),
+        SlideTransition::Zoom => out.push_str("<p:zoom dir=\"in\"/>"),
+        SlideTransition::Push => {
+            let _ = write!(out, "<p:push dir=\"{}\"/>", side(dir));
+        }
+        SlideTransition::Wipe => {
+            let _ = write!(out, "<p:wipe dir=\"{}\"/>", side(dir));
+        }
+        SlideTransition::Cover => {
+            let _ = write!(out, "<p:cover dir=\"{}\"/>", side(dir));
+        }
+        SlideTransition::Pull => {
+            let _ = write!(out, "<p:pull dir=\"{}\"/>", side(dir));
+        }
+        SlideTransition::Split => {
+            let _ = write!(out, "<p:split orient=\"{}\" dir=\"out\"/>", axis(dir));
+        }
+        SlideTransition::RandomBar => {
+            let _ = write!(out, "<p:randomBar dir=\"{}\"/>", axis(dir));
+        }
+    }
+    out.push_str("</p:transition>");
     out
 }
 

@@ -1,7 +1,9 @@
-//! The PD-401 parts of the DOCX walk: tab stops, paragraph borders and shading, the drop cap, the column separator and narrow
-//! side, column breaks, text boxes (`w:pict` with `v:textbox`, `wps:txbx`), equations (OMML) and the styles of the user.
-//! Rules after the Apache-2.0 renderer `docx-preview` (`parseFrame`, `parseBorderProperties` of `src/document-parser.ts`); the
-//! bounds are the ones of [`crate::rich_word_blocks`].
+//! The PD-401 / PD-405 WordprocessingML & OMML block reader (`ECMA-376-1` §§17.3.1, 17.6.4, 22.1;
+//! Part 4 §14.1.2 VML, `PD-415`): parses tab stops, paragraph borders and shading, drop caps,
+//! column separators/narrow sides, column breaks, text boxes (`w:pict`/`v:textbox`, `wps:txbx`),
+//! bounded OMML equations, and custom paragraph styles within [`crate::rich_word_blocks`] limits.
+
+use std::fmt::Write;
 
 use super::*;
 use crate::rich_image_layout::RichImageWrap;
@@ -14,103 +16,103 @@ use crate::rich_word_blocks::{
 };
 use crate::{normalize_hex_color, RichAlignment};
 
-/// The elements of OMML an equation keeps (ECMA-376 22.1); the control properties (`m:ctrlPr`) and every other element, with
-/// its whole subtree, are left out.
+/// Sorted OMML element whitelist (`ECMA-376-1` §22.1) for O(log N) lookup; `m:ctrlPr` and unknown subtrees are skipped.
 const OMML_NAMES: &[&str] = &[
+    "m:acc",
+    "m:accPr",
+    "m:aln",
+    "m:bar",
+    "m:barPr",
+    "m:baseJc",
+    "m:begChr",
+    "m:borderBox",
+    "m:borderBoxPr",
+    "m:box",
+    "m:boxPr",
+    "m:brk",
+    "m:cGp",
+    "m:cGpRule",
+    "m:cSp",
+    "m:chr",
+    "m:count",
+    "m:d",
+    "m:dPr",
+    "m:deg",
+    "m:degHide",
+    "m:den",
+    "m:e",
+    "m:endChr",
+    "m:eqArr",
+    "m:eqArrPr",
+    "m:f",
+    "m:fName",
+    "m:fPr",
+    "m:func",
+    "m:funcPr",
+    "m:groupChr",
+    "m:groupChrPr",
+    "m:grow",
+    "m:jc",
+    "m:lim",
+    "m:limLoc",
+    "m:limLow",
+    "m:limLowPr",
+    "m:limUpp",
+    "m:limUppPr",
+    "m:lit",
+    "m:m",
+    "m:mPr",
+    "m:maxDist",
+    "m:mc",
+    "m:mcJc",
+    "m:mcPr",
+    "m:mcs",
+    "m:mr",
+    "m:nary",
+    "m:naryPr",
+    "m:nor",
+    "m:num",
     "m:oMath",
     "m:oMathPara",
     "m:oMathParaPr",
-    "m:jc",
-    "m:r",
-    "m:rPr",
-    "m:t",
-    "m:sty",
-    "m:scr",
-    "m:nor",
-    "m:lit",
-    "m:brk",
-    "m:aln",
-    "m:f",
-    "m:fPr",
-    "m:type",
-    "m:num",
-    "m:den",
-    "m:rad",
-    "m:radPr",
-    "m:degHide",
-    "m:deg",
-    "m:e",
-    "m:sSup",
-    "m:sSupPr",
-    "m:sup",
-    "m:sSub",
-    "m:sSubPr",
-    "m:sub",
-    "m:sSubSup",
-    "m:sSubSupPr",
-    "m:sPre",
-    "m:sPrePr",
-    "m:d",
-    "m:dPr",
-    "m:begChr",
-    "m:sepChr",
-    "m:endChr",
-    "m:grow",
-    "m:nary",
-    "m:naryPr",
-    "m:chr",
-    "m:limLoc",
-    "m:subHide",
-    "m:supHide",
-    "m:func",
-    "m:fName",
-    "m:limLow",
-    "m:limUpp",
-    "m:lim",
-    "m:eqArr",
-    "m:m",
-    "m:mr",
-    "m:bar",
-    "m:barPr",
-    "m:pos",
-    "m:groupChr",
-    "m:groupChrPr",
-    "m:limLowPr",
-    "m:limUppPr",
-    "m:funcPr",
-    "m:eqArrPr",
-    "m:mPr",
-    "m:vertJc",
-    "m:maxDist",
-    "m:baseJc",
-    "m:rSp",
-    "m:rSpRule",
-    "m:cGp",
-    "m:cSp",
-    "m:cGpRule",
-    "m:mcs",
-    "m:mc",
-    "m:mcPr",
-    "m:count",
-    "m:mcJc",
-    "m:acc",
-    "m:accPr",
-    "m:box",
-    "m:boxPr",
-    "m:borderBox",
-    "m:borderBoxPr",
     "m:phant",
     "m:phantPr",
+    "m:pos",
+    "m:r",
+    "m:rPr",
+    "m:rSp",
+    "m:rSpRule",
+    "m:rad",
+    "m:radPr",
+    "m:sPre",
+    "m:sPrePr",
+    "m:sSub",
+    "m:sSubPr",
+    "m:sSubSup",
+    "m:sSubSupPr",
+    "m:sSup",
+    "m:sSupPr",
+    "m:scr",
+    "m:sepChr",
     "m:show",
-    "m:zeroWid",
+    "m:sty",
+    "m:sub",
+    "m:subHide",
+    "m:sup",
+    "m:supHide",
+    "m:t",
+    "m:transp",
+    "m:type",
+    "m:vertJc",
     "m:zeroAsc",
     "m:zeroDesc",
-    "m:transp",
+    "m:zeroWid",
 ];
 
-/// Whether a start tag is an OMML element of the list.
+/// Whether a start tag is a supported OMML element.
+#[inline]
 fn omml_name(name: &str) -> bool {
-    OMML_NAMES.contains(&name)
+    OMML_NAMES.binary_search(&name).is_ok()
 }
 
 /// The checked OMML and the linear text of the `m:oMath` or `m:oMathPara` that `events` hold, or `None` when the equation is
@@ -153,7 +155,7 @@ pub(crate) fn read_math(events: &[XmlEvent<'_>]) -> Option<(String, String)> {
                 if let Some(val) = attr(attrs, "m:val")
                     .filter(|v| v.len() <= 64 && !v.chars().any(char::is_control))
                 {
-                    omml.push_str(&format!(" m:val=\"{}\"", XmlSanitizer::escape(&val)));
+                    let _ = write!(omml, " m:val=\"{}\"", XmlSanitizer::escape(&val));
                 }
                 omml.push('>');
                 in_text = *name == "m:t";
@@ -168,7 +170,7 @@ pub(crate) fn read_math(events: &[XmlEvent<'_>]) -> Option<(String, String)> {
                 if opened != *name {
                     return None;
                 }
-                omml.push_str(&format!("</{opened}>"));
+                let _ = write!(omml, "</{opened}>");
                 in_text = false;
             }
             XmlEvent::Text(t) if skipping == 0 && in_text => {
@@ -298,7 +300,7 @@ pub(super) fn apply_ppr(top: &mut ParaState, name: &str, attrs: &Attrs<'_>) {
                 .and_then(normalize_hex_color)
         }
         "w:framePr" => {
-            // docx-preview `parseFrame`: the paragraph of a drop cap is the one that floats left.
+            // `w:dropCap` = `drop` | `margin` (`ECMA-376-1` §17.3.1.11).
             let in_margin = match attr(attrs, "w:dropCap").as_deref() {
                 Some("drop") => false,
                 Some("margin") => true,
@@ -408,13 +410,18 @@ fn emu_to_eighths(emu: u64) -> u8 {
         as u8
 }
 
-/// The line of an outline from the name of a dash (VML `dashstyle`, DrawingML `a:prstDash`): the dotted ones, the solid one and
-/// every dash.
+fn contains_ascii_ci(haystack: &str, needle: &[u8]) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+/// The line of an outline from the name of a dash (VML `dashstyle`, DrawingML `a:prstDash`).
 fn dash_of(name: &str) -> RichBorderStyle {
-    let name = name.to_ascii_lowercase();
-    if name == "solid" {
+    if name.eq_ignore_ascii_case("solid") {
         RichBorderStyle::Single
-    } else if name.contains("dot") && !name.contains("dash") {
+    } else if contains_ascii_ci(name, b"dot") && !contains_ascii_ci(name, b"dash") {
         RichBorderStyle::Dotted
     } else {
         RichBorderStyle::Dashed

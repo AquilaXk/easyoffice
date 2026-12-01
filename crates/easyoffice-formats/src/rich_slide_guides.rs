@@ -1,13 +1,11 @@
 //! Drawing guides of a slide deck (`PD-402`, 보기 ▸ 안내선): the `p:guideLst` of `ppt/viewProps.xml`.
 //!
-//! Reference implementation (3-step check): (1) no maintained crate reads or writes a PresentationML view part, and the
-//! reference writers named for this work (PptxGenJS, python-pptx) write no guides, so there is no source to take; (2) the
-//! deck settings (`DeckSettings`) and the part helpers of the PPTX package already carry the other deck-wide parts, so the
-//! guides join them, and the part is read and patched with the `quick-xml` tokenizer the other readers use
-//! (`pptx_view_props.rs`); (3) the element names and attributes follow ECMA-376 Part 1 19.2.1.15 (`p:guide`, `orient` `horz` or
-//! `vert` with `vert` the default, `pos` in 1/8 point, which is what the Korean presentation program writes: the center guides of a 10 in x 7.5 in
-//! slide are `pos="2880"` and `pos="2160"`) and 19.2.1.16 (`p:guideLst` inside `p:cSldViewPr`, whose `showGuides` attribute is
-//! the 안내선 check box). Nothing is copied. Guides are capped in number and position; a part past a limit is refused.
+//! Clean-room specification (`ECMA-376-1` §19.2.1.15 `p:guide`, §19.2.1.16 `p:guideLst`, `PD-402` / `PD-415`):
+//! - Guides reside in `p:cSldViewPr/p:guideLst` inside `ppt/viewProps.xml`, with `showGuides`
+//!   controlling guide visibility (`안내선`).
+//! - Each `p:guide` specifies `orient` (`horz` or `vert`, default `vert`) and `pos` in 1/8 pt units
+//!   (center guides of a 10 in x 7.5 in slide sit at `pos="2880"` and `pos="2160"`).
+//! - Guide counts and positions are strictly bounded; inputs exceeding limits fail closed.
 
 use std::fmt::Write;
 

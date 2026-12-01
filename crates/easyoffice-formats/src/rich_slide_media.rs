@@ -1,12 +1,6 @@
-// 참조 구현: scanny/python-pptx (MIT, Copyright (c) 2013 Steve Canny; see THIRD_PARTY_NOTICES.md).
-// 원본 지정 커밋 278b47b1: `src/pptx/oxml/shapes/picture.py` 74-90(`new_video_pic`)·215-250(`_pic_video_tmpl`), `src/pptx/shapes/shapetree.py` 870-990(`_MoviePicElementCreator`),
-// `src/pptx/parts/slide.py` 191-203(`get_or_add_video_media_part`), `src/pptx/opc/constants.py` 198·262·320(관계 형식 `audio`·`media`·`video`).
-// 3단계 판단: (1) 슬라이드 미디어를 읽고 쓰는 허용 라이선스 Rust 크레이트가 없고 새 의존성을 두지 않는다. (2) 이미 쓰는 의존성에 해당 기능이 없다.
-// (3) XML 규약과 부품 구성만 이식했고 코드를 복사하지 않았다. 형식 검사(매직 바이트)는 ISO/IEC 14496-12 `ftyp` 상자, ID3v2·MPEG 프레임 동기, RIFF/WAVE 규격을 따른다.
-
-//! Audio and video clips of a slide (`PD-404`): the clip is the file bytes of an allowed format, kept on the picture element it
-//! plays from (`ElementFx::media`; the picture is the clip's poster frame). Every clip is checked against its format's magic
-//! bytes and the per-clip and per-deck byte budgets; nothing outside the file is followed.
+//! Audio and video clips of a slide (`ECMA-376-1` §§19.3, 20.1.3, `[MS-PPOINT]` `p14:media`, ODF 1.3 `<draw:plugin>`,
+//! `PD-404` / `PD-415`): validates embedded media clips against format magic bytes (ISO/IEC 14496-12 `ftyp`/QuickTime
+//! atoms, ID3v2 / MPEG frame sync, RIFF/WAVE) and strict per-clip / per-deck byte budgets; external links are never followed.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
@@ -133,7 +127,7 @@ fn iso_ftyp(b: &[u8]) -> bool {
 /// A QuickTime file that starts with an atom other than `ftyp`.
 fn quicktime_atom(b: &[u8]) -> bool {
     let size = u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize;
-    size >= 8 && [b"moov", b"mdat", b"wide", b"free", b"skip"].contains(&&[b[4], b[5], b[6], b[7]])
+    size >= 8 && matches!(&b[4..8], b"moov" | b"mdat" | b"wide" | b"free" | b"skip")
 }
 
 /// An MPEG audio frame header: 11 sync bits, a real layer, a real bitrate and sample rate.

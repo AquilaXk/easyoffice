@@ -1,12 +1,6 @@
-//! Sparklines of one sheet (PD-406): the groups the XLSX worksheet extension `x14:sparklineGroups` carries, as the sheet window
-//! draws them inside a cell and writes them back.
-//!
-//! Reuse judgement (구현 원칙 3단계): (1) no maintained Rust crate with an allowed licence reads or writes this extension, and the
-//! spreadsheet library openpyxl (MIT) only names its URI; (2) nothing of the engine's own model holds it, the closest part is the
-//! data-bar extension (`xlsx_rules_x14.rs`), whose element scanner this module's reader shares; (3) the element and attribute
-//! names, the defaults and the limits (`lineWeight` 0 to 1584) come from the open specification of the extension (MS-XLSX 2.4.8
-//! `sparklineGroups`, 2.6.6 to 2.6.8) and nothing is ported. The drawing rules are in the page (`sheet-spark-svg.js`), which adapts
-//! the geometry of a BSD-3 library (THIRD_PARTY_NOTICES.md).
+//! Sparklines of one sheet (`[MS-XLSX]` §§2.4.8, 2.6.6–2.6.8 `x14:sparklineGroups`, `PD-406` / `PD-415`):
+//! parses and emits the worksheet sparkline group extension within fail-closed `lineWeight` (`0..=1584`) and
+//! group/series count limits, delegating SVG viewport geometry to `sheet-spark-svg.js`.
 //!
 //! A reader of untrusted files stops at the limits here: groups and sparklines per sheet, characters of a reference and cells of
 //! the data a sparkline reads. What breaks a limit or does not parse is left out and counted (`rejected`); the sheet is not refused.

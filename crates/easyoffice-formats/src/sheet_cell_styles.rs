@@ -1,13 +1,7 @@
-// 참조 구현: openpyxl 3.1.5 (MIT, Copyright (c) 2010 openpyxl; see THIRD_PARTY_NOTICES.md), 이름 있는 셀 스타일의 규약.
-// 원본 3.1.5 sdist: `openpyxl/styles/named_styles.py` 31-70(`NamedStyle`: 이름, `builtinId`, 스타일 한 벌), 97-145(`_recalculate`·`as_xf`·`as_name`),
-// 146-190(`NamedStyleList`: 이름 있는 스타일마다 `xfId`를 매김), 191-282(`_NamedCellStyle`의 `name`·`xfId`·`builtinId`·`customBuiltin`, 같은 `xfId`나 이름은 건너뜀),
-// `openpyxl/styles/stylesheet.py` 108-165(`_merge_named_styles`·`_split_named_styles`: `cellStyles`와 `cellStyleXfs`를 이름으로 잇고 쓸 때 나눔), 199-243(`apply_stylesheet`).
-// 3단계 판단: (1) 허용 라이선스의 유지되는 Rust 크레이트가 없고 새 의존성을 두지 않는다. (2) 이 저장소의 `styles.xml` 읽기·쓰기(`xlsx_styles.rs`)에 `cellStyleXfs`·`cellStyles` 뼈대
-// (표준 스타일과 하이퍼링크)가 이미 있어 그 위에 얹었다. (3) 이름·`builtinId`·`xfId` 연결 규약과 `apply*` 플래그의 뜻만 이식했고 코드를 복사하지 않았다.
-
-//! Named cell styles (`PD-404`, ECMA-376 18.8.7 `cellStyles`, 18.8.9 `cellStyleXfs`): a workbook-wide list of styles with a name,
-//! the format they stand for and the parts of a format they carry. A cell points at its style by the 1-based place in the list
-//! (`CellStyle::cell_style`, packed into [`crate::sheet_styling::StyleKey`] beside the colours, so the key keeps its size).
+//! Named cell styles (`ECMA-376-1` §§18.8.7 `cellStyles`, 18.8.9 `cellStyleXfs`, `PD-404` / `PD-415`):
+//! workbook-wide named style registry pairing a display name, optional Annex G `builtinId`,
+//! applied-component bitmask (`PART_*`), base `CellStyle`, and workbook-portable format/font strings.
+//! Cell references use 1-based style indices (`CellStyle::cell_style`) packed into `StyleKey` bits.
 
 use crate::sheet_styling::{clean_font_name, code_within_bounds, CellStyle, SheetStyling};
 use crate::EasyOfficeError;
@@ -27,9 +21,6 @@ pub const PART_BORDER: u8 = 1 << 3;
 pub const PART_FILL: u8 = 1 << 4;
 pub const PART_PROTECTION: u8 = 1 << 5;
 pub const ALL_PARTS: u8 = 0x3F;
-
-/// The names of the standard style, which every file has (the writer writes it as `Normal`, builtin 0); a style cannot take them.
-const RESERVED_NAMES: [&str; 2] = ["normal", "표준"];
 
 /// One named cell style. The number format and the font travel as their text (the ids of a sheet's tables mean nothing to the
 /// other sheets of a workbook); `style.num_fmt` and `style.font` stay 0 and `style.cell_style` is 0.
@@ -53,7 +44,8 @@ pub fn valid_cell_style_name(name: &str) -> bool {
         && trimmed == name
         && name.chars().count() <= MAX_CELL_STYLE_NAME_CHARS
         && !name.chars().any(char::is_control)
-        && !RESERVED_NAMES.contains(&trimmed.to_lowercase().as_str())
+        && !trimmed.eq_ignore_ascii_case("normal")
+        && trimmed != "표준"
 }
 
 impl NamedCellStyle {
