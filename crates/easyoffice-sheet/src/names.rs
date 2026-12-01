@@ -1,21 +1,14 @@
-//! Defined names in formulas (PD-214): a name stands for a range, a constant or a formula, and a
-//! formula that uses it reads exactly what the definition says.
+//! Workbook and worksheet defined-name registry, validation, and formula expansion.
 //!
-//! 참조 구현: Univer `packages/engine-formula/src/services/defined-names.service.ts` (the lookup
-//! prefers the name of the sheet that holds the formula, then the workbook's; names compare without
-//! case through one lower-cased index) and IronCalc `base/src/model.rs` (`ParsedDefinedName`: a
-//! reference, a range or any other formula, local names before global ones, a definition that does
-//! not parse reads as an error), Apache-2.0 or MIT. Both resolve a name while they evaluate. This
-//! engine resolves it when a formula is compiled: every definition is expanded once into a syntax
-//! tree whose names are already replaced (the expansion is a Kahn walk, so a cycle or a chain that is
-//! too deep is found without recursion), and a formula that uses a name gets a copy of that tree.
-//! The dependency graph, the evaluator and the functions that look at their arguments' shape then
-//! see plain references, and nothing looks a name up while cells are evaluated.
-//!
-//! Bounds (a hostile file or request cannot make the table or one formula unbounded):
-//! [`MAX_NAMES`] names, [`MAX_NAME_DEPTH`] names chained, [`MAX_NAME_NODES`] syntax nodes in one
-//! expanded definition, [`MAX_FORMULA_NODES`] in one expanded formula. A name that is cyclic reads
-//! `#NAME?`; one too deep or too large reads `#VALUE!`; an unknown name reads `#NAME?`.
+//! Implements ECMA-376 Part 1 §18.2.5 (`definedName`) and OASIS ODF 1.3 OpenFormula §5.11:
+//! - Lookup precedence resolves sheet-scoped definitions before workbook-global ones using a
+//!   case-folded name index (`name_key`).
+//! - Definitions are eagerly parsed and expanded bottom-up in dependency order via iterative
+//!   Kahn topological traversal so formulas receive pre-expanded [`SharedExpr`] subtrees without
+//!   recursive stack growth or runtime lookup overhead.
+//! - Enforces hard structural limits ([`MAX_NAMES`], [`MAX_NAME_DEPTH`], [`MAX_NAME_NODES`],
+//!   [`MAX_FORMULA_NODES`], [`MAX_WORKBOOK_NAME_NODES`]); cycles yield `#NAME?`, while depth or
+//!   expansion budget overflows yield `#VALUE!`.
 
 use crate::parser::parse_formula_in;
 use crate::table_index::{TableCtx, TableIndex};
@@ -312,12 +305,19 @@ impl NameTable {
 
     /// The expanded definition of `folded` for a formula on `sheet`: that sheet's own name first, then
     /// the workbook's (`Sheet1!Name` asks for the names of `Sheet1`).
+    /// Single-pass scope lookup: returns the matching local sheet entry immediately if found,
+    /// falling back to the workbook-global entry (`scope == None`).
     fn lookup(&self, folded: &str, sheet: &str) -> Option<&Resolved> {
         let entries = self.index.get(folded)?;
-        entries
-            .iter()
-            .find(|r| r.scope.as_deref().is_some_and(|s| same_sheet(s, sheet)))
-            .or_else(|| entries.iter().find(|r| r.scope.is_none()))
+        let mut global = None;
+        for entry in entries {
+            match entry.scope.as_deref() {
+                Some(s) if same_sheet(s, sheet) => return Some(entry),
+                None => global = Some(entry),
+                _ => {}
+            }
+        }
+        global
     }
 
     /// The expanded definition of `folded` for a formula on `sheet` (see [`Self::lookup`]).

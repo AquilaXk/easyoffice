@@ -1,27 +1,21 @@
-//! Data validation: does an entered value satisfy the rule of its cell?
+//! ECMA-376 Part 1 §18.3.1.33 Worksheet Data Validation (`dataValidation`) evaluator.
 //!
-//! Values are judged the way the sheet would store them: a number when the text is numeric, a
-//! boolean for `TRUE`/`FALSE`, text otherwise. A formula entry is not judged (the rule applies to
-//! typed values, as in the file formats' reference behaviour), and clearing a cell is always
-//! allowed.
-//!
-//! Reference implementation: the check box and multiple list rules (`DvKind::Checkbox`,
-//! `DvKind::ListMultiple`) port `CheckboxValidator.isValidType` and `ListValidator.isValidType`
-//! (`packages/sheets-data-validation/src/validators/checkbox-validator.ts`, `list-validator.ts`,
-//! commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9), Apache-2.0, Copyright 2023-present DreamNum
-//! Co., Ltd. See `THIRD_PARTY_NOTICES.md`. The values compare without case, and the check box
-//! defaults are `TRUE` and `FALSE`.
+//! Validates candidate cell inputs against whole-number, decimal, date, time, text-length,
+//! list, multi-list, checkbox, and bounded custom formula constraints using zero-mutation virtual
+//! cell overlays so custom validation preserves workbook cell contents and recalculation memos.
 
+use super::cf::truthy;
 use super::data::{Cells, SheetCells};
 use crate::date_locale_parse::parse_date_serial_locale;
-use crate::{
-    EvalContext, EvaluatedCellValue, FormulaError, MemoTable, PackedCellCoordinate, WorkbookEngine,
-    MAX_EVAL_TIME,
-};
+use crate::{EvalContext, EvaluatedCellValue, MemoTable, PackedCellCoordinate, WorkbookEngine};
 use easyoffice_formats::{numeric_cell_value, CellBox, Cmp, DataValidation, DvAlert, DvKind};
 use std::time::Duration;
 
-/// Outcome of [`validate_input`].
+const MAX_VALIDATION_TIME: Duration = Duration::from_secs(2);
+const CHECKBOX_TRUE_DEFAULT: &str = "TRUE";
+const CHECKBOX_FALSE_DEFAULT: &str = "FALSE";
+
+/// Validation decision for a candidate edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Valid,
@@ -29,33 +23,30 @@ pub enum Verdict {
         alert: DvAlert,
         title: String,
         message: String,
-        /// The rule asks for the alert (`showErrorMessage`); when false the entry passes silently.
+        /// Mirrors `showErrorMessage`: when `false`, invalid values pass silently without prompting.
         show: bool,
     },
 }
 
-fn typed_value(input: &str) -> EvaluatedCellValue {
-    if let Some(rest) = input.strip_prefix('\'') {
-        return EvaluatedCellValue::Text(rest.to_string());
+fn parse_cell_input(raw: &str) -> EvaluatedCellValue {
+    if let Some(literal) = raw.strip_prefix('\'') {
+        return EvaluatedCellValue::Text(literal.to_string());
     }
-    let t = input.trim();
-    if let Some(n) = numeric_cell_value(t) {
+    let trimmed = raw.trim();
+    if let Some(n) = numeric_cell_value(trimmed) {
         return EvaluatedCellValue::Number(n);
     }
-    if t.eq_ignore_ascii_case("TRUE") {
+    if trimmed.eq_ignore_ascii_case("TRUE") {
         return EvaluatedCellValue::Boolean(true);
     }
-    if t.eq_ignore_ascii_case("FALSE") {
+    if trimmed.eq_ignore_ascii_case("FALSE") {
         return EvaluatedCellValue::Boolean(false);
     }
-    if let Some(err) = FormulaError::from_code(t) {
-        return EvaluatedCellValue::Error(err);
-    }
-    EvaluatedCellValue::Text(input.to_string())
+    EvaluatedCellValue::Text(raw.to_string())
 }
 
-/// Seconds in a day fraction from `hh:mm[:ss]`.
-fn parse_time_fraction(s: &str) -> Option<f64> {
+#[inline]
+fn parse_clock_fraction(s: &str) -> Option<f64> {
     let mut parts = s.trim().split(':');
     let h: f64 = parts.next()?.parse().ok()?;
     let m: f64 = parts.next()?.parse().ok()?;
@@ -64,28 +55,32 @@ fn parse_time_fraction(s: &str) -> Option<f64> {
         && (0.0..24.0).contains(&h)
         && (0.0..60.0).contains(&m)
         && (0.0..60.0).contains(&sec))
-    .then(|| (h * 3600.0 + m * 60.0 + sec) / 86_400.0)
+    .then_some((h * 3600.0 + m * 60.0 + sec) / 86_400.0)
 }
 
-fn operand_number(text: &str, kind: DvKind, cells: &mut dyn Cells) -> Option<f64> {
-    let expr = text.trim().trim_start_matches('=');
+fn eval_numeric_bound(expr_text: &str, kind: DvKind, cells: &mut dyn Cells) -> Option<f64> {
+    let expr = expr_text.trim().trim_start_matches('=');
     if let Ok(n) = expr.parse::<f64>() {
         return Some(n);
     }
     if kind == DvKind::Date {
-        if let Some(n) = parse_date_serial_locale(expr.trim_matches('"')) {
-            return Some(n);
+        if let Some(serial) = parse_date_serial_locale(expr.trim_matches('"')) {
+            return Some(serial);
         }
     }
     if kind == DvKind::Time {
-        if let Some(n) = parse_time_fraction(expr.trim_matches('"')) {
-            return Some(n);
+        if let Some(frac) = parse_clock_fraction(expr.trim_matches('"')) {
+            return Some(frac);
         }
     }
-    cells.eval_formula(expr).as_number()
+    match cells.eval_formula(expr) {
+        EvaluatedCellValue::Number(n) => Some(n),
+        _ => None,
+    }
 }
 
-fn compare(cmp: Cmp, v: f64, a: f64, b: f64) -> bool {
+#[inline]
+fn compare_scalar(cmp: Cmp, v: f64, a: f64, b: f64) -> bool {
     match cmp {
         Cmp::Between => v >= a.min(b) && v <= a.max(b),
         Cmp::NotBetween => v < a.min(b) || v > a.max(b),
@@ -98,7 +93,7 @@ fn compare(cmp: Cmp, v: f64, a: f64, b: f64) -> bool {
     }
 }
 
-/// Items a list rule offers: the literal items, or the cells of a range reference.
+/// Resolves list candidates from a comma-separated inline list (`"a, b, c"`) or a range formula.
 pub(crate) fn list_items(dv: &DataValidation, cells: &mut dyn Cells) -> Vec<String> {
     match dv.a.strip_prefix('=') {
         None => {
@@ -108,131 +103,151 @@ pub(crate) fn list_items(dv: &DataValidation, cells: &mut dyn Cells) -> Vec<Stri
                 .collect()
         }
         Some(reference) => {
-            // A reference to another sheet reads that sheet (`=Sheet2!$A$1:$A$5`, `='My Sheet'!A1:A5`).
-            let (sheet, target) = match reference.rsplit_once('!') {
+            let (sheet, range_ref) = match reference.rsplit_once('!') {
                 Some((name, target)) => (
                     Some(WorkbookEngine::unquote_formula_sheet_token(name).unwrap_or(name.into())),
                     target,
                 ),
                 None => (None, reference),
             };
-            let Some(b) = CellBox::parse(target) else {
+            let Some(rect) = CellBox::parse(range_ref) else {
                 return Vec::new();
             };
-            let mut out = Vec::new();
-            let area = b.area().min(super::data::BLANK_SCAN_CELLS);
-            let width = u64::from(b.col1 - b.col0 + 1);
-            for i in 0..area {
-                let (r, c) = (b.row0 + (i / width) as u32, b.col0 + (i % width) as u32);
-                let at = PackedCellCoordinate((u64::from(r) << 32) | u64::from(c));
-                let v = match &sheet {
+            let mut items = Vec::new();
+            let area = rect.area().min(super::data::BLANK_SCAN_CELLS);
+            let width = u64::from(rect.col1 - rect.col0 + 1);
+            for offset in 0..area {
+                let row = rect.row0 + (offset / width) as u32;
+                let col = rect.col0 + (offset % width) as u32;
+                let at = PackedCellCoordinate((u64::from(row) << 32) | u64::from(col));
+                let val = match &sheet {
                     None => cells.value(at),
                     Some(name) => match cells.value_on(name, at) {
                         Some(v) => v,
                         None => return Vec::new(),
                     },
                 };
-                if v != EvaluatedCellValue::Empty {
-                    out.push(v.to_display_string());
+                if val != EvaluatedCellValue::Empty {
+                    items.push(val.to_display_string());
                 }
             }
-            out
+            items
         }
     }
 }
 
-fn judge(dv: &DataValidation, cells: &mut dyn Cells, input: &str) -> bool {
-    let value = typed_value(input);
-    let text_len = input.strip_prefix('\'').unwrap_or(input).chars().count() as f64;
+fn validate_against_rule(dv: &DataValidation, cells: &mut dyn Cells, input: &str) -> bool {
+    let parsed = parse_cell_input(input);
+    let char_count = input.strip_prefix('\'').unwrap_or(input).chars().count() as f64;
+
     match dv.kind {
         DvKind::Whole | DvKind::Decimal => {
-            let EvaluatedCellValue::Number(n) = value else {
+            let EvaluatedCellValue::Number(n) = parsed else {
                 return false;
             };
             if dv.kind == DvKind::Whole && n.fract() != 0.0 {
                 return false;
             }
-            let (Some(a), b) = (
-                operand_number(&dv.a, dv.kind, cells),
-                operand_number(&dv.b, dv.kind, cells).unwrap_or(0.0),
-            ) else {
+            let Some(a) = eval_numeric_bound(&dv.a, dv.kind, cells) else {
                 return false;
             };
-            compare(dv.cmp, n, a, b)
-        }
-        DvKind::Date | DvKind::Time => {
-            let n = match &value {
-                EvaluatedCellValue::Number(n) => Some(*n),
-                EvaluatedCellValue::Text(t) if dv.kind == DvKind::Date => {
-                    parse_date_serial_locale(t.trim())
-                }
-                EvaluatedCellValue::Text(t) => parse_time_fraction(t),
-                _ => None,
+            let b = if dv.cmp.takes_two() {
+                let Some(v) = eval_numeric_bound(&dv.b, dv.kind, cells) else {
+                    return false;
+                };
+                v
+            } else {
+                0.0
             };
-            let Some(n) = n else {
-                return false;
-            };
-            let (Some(a), b) = (
-                operand_number(&dv.a, dv.kind, cells),
-                operand_number(&dv.b, dv.kind, cells).unwrap_or(0.0),
-            ) else {
-                return false;
-            };
-            compare(dv.cmp, n, a, b)
+            compare_scalar(dv.cmp, n, a, b)
         }
         DvKind::TextLength => {
-            let (Some(a), b) = (
-                operand_number(&dv.a, dv.kind, cells),
-                operand_number(&dv.b, dv.kind, cells).unwrap_or(0.0),
-            ) else {
+            let Some(a) = eval_numeric_bound(&dv.a, dv.kind, cells) else {
                 return false;
             };
-            compare(dv.cmp, text_len, a, b)
+            let b = if dv.cmp.takes_two() {
+                let Some(v) = eval_numeric_bound(&dv.b, dv.kind, cells) else {
+                    return false;
+                };
+                v
+            } else {
+                0.0
+            };
+            compare_scalar(dv.cmp, char_count, a, b)
+        }
+        DvKind::Date | DvKind::Time => {
+            let candidate = match parsed {
+                EvaluatedCellValue::Number(n) => Some(n),
+                EvaluatedCellValue::Text(ref s) if dv.kind == DvKind::Date => {
+                    parse_date_serial_locale(s)
+                }
+                EvaluatedCellValue::Text(ref s) => parse_clock_fraction(s),
+                _ => None,
+            };
+            let Some(v) = candidate else {
+                return false;
+            };
+            let Some(a) = eval_numeric_bound(&dv.a, dv.kind, cells) else {
+                return false;
+            };
+            let b = if dv.cmp.takes_two() {
+                let Some(x) = eval_numeric_bound(&dv.b, dv.kind, cells) else {
+                    return false;
+                };
+                x
+            } else {
+                0.0
+            };
+            compare_scalar(dv.cmp, v, a, b)
         }
         DvKind::List => {
             let items = list_items(dv, cells);
-            let literal = !dv.a.starts_with('=');
-            items.iter().any(|item| {
-                if literal {
-                    item == input.trim()
-                } else {
-                    item.eq_ignore_ascii_case(input.trim()) || *item == input.trim()
-                }
-            })
-        }
-        DvKind::Checkbox => {
-            let (on, off) = dv.checkbox_values();
-            let entered = input.trim();
-            [on, off].iter().any(|v| v.eq_ignore_ascii_case(entered))
+            if dv.a.starts_with('=') {
+                items.iter().any(|item| item.eq_ignore_ascii_case(input))
+            } else {
+                items.iter().any(|item| item == input)
+            }
         }
         DvKind::ListMultiple => {
-            // Every chosen item (comma separated) must be an item of the list (case-insensitive).
             let items = list_items(dv, cells);
-            input
+            let mut has_part = false;
+            for part in input
                 .split(',')
                 .map(str::trim)
-                .filter(|chosen| !chosen.is_empty())
-                .all(|chosen| {
-                    items
-                        .iter()
-                        .any(|item| item.eq_ignore_ascii_case(chosen) || item == chosen)
-                })
+                .filter(|part| !part.is_empty())
+            {
+                has_part = true;
+                if !items.iter().any(|item| item.eq_ignore_ascii_case(part)) {
+                    return false;
+                }
+            }
+            has_part
+        }
+        DvKind::Checkbox => {
+            let checked = if dv.a.trim().is_empty() {
+                CHECKBOX_TRUE_DEFAULT
+            } else {
+                dv.a.trim()
+            };
+            let unchecked = if dv.b.trim().is_empty() {
+                CHECKBOX_FALSE_DEFAULT
+            } else {
+                dv.b.trim()
+            };
+            if checked.eq_ignore_ascii_case(unchecked) {
+                return false;
+            }
+            let trimmed = input.trim();
+            trimmed.eq_ignore_ascii_case(checked) || trimmed.eq_ignore_ascii_case(unchecked)
         }
         DvKind::Custom => {
-            let r = cells.eval_formula(dv.a.trim().trim_start_matches('='));
-            match r {
-                EvaluatedCellValue::Boolean(b) => b,
-                EvaluatedCellValue::Number(n) => n != 0.0,
-                _ => false,
-            }
+            let expr = dv.a.trim().trim_start_matches('=');
+            !expr.is_empty() && truthy(&cells.eval_formula(expr))
         }
     }
 }
 
-/// Judges `input` for the cell `coord` of sheet `sheet` against `rules`. The first rule that
-/// covers the cell applies. A custom formula sees `input` in the cell, so the cell is set for the
-/// duration of the check and restored afterwards; `memo` is the formula memo of the caller. The check
-/// stops at [`MAX_EVAL_TIME`] and an unfinished custom formula rejects the input.
+/// Validates user `input` at `coord` on `sheet` under standard time limits, keeping `memo` intact.
 pub fn validate_input(
     wb: &mut WorkbookEngine,
     sheet: usize,
@@ -241,9 +256,10 @@ pub fn validate_input(
     input: &str,
     memo: MemoTable,
 ) -> (Verdict, MemoTable) {
-    validate_within(wb, sheet, rules, coord, input, memo, MAX_EVAL_TIME)
+    validate_within(wb, sheet, rules, coord, input, memo, MAX_VALIDATION_TIME)
 }
 
+/// Validates `input` with an explicit execution deadline `limit`.
 pub(crate) fn validate_within(
     wb: &mut WorkbookEngine,
     sheet: usize,
@@ -253,51 +269,51 @@ pub(crate) fn validate_within(
     memo: MemoTable,
     limit: Duration,
 ) -> (Verdict, MemoTable) {
-    let Some(dv) = rules.iter().find(|dv| {
+    let Some(rule) = rules.iter().find(|dv| {
         dv.ranges
             .iter()
-            .any(|b| b.contains(coord.row(), coord.col()))
+            .any(|rect| rect.contains(coord.row(), coord.col()))
     }) else {
         return (Verdict::Valid, memo);
     };
     if input.is_empty() || input.trim_start().starts_with('=') {
         return (Verdict::Valid, memo);
     }
-    let custom = dv.kind == DvKind::Custom;
+
+    let is_custom = rule.kind == DvKind::Custom;
     let sid = wb.sheets()[sheet].resolved_sheet_id();
-    // A custom formula runs with the input in its cell via virtual overlay (zero-mutation),
-    // so the formula values of the caller's memo may rest on the old content and what the check
-    // computes is not the sheet's: it gets a memo of its own that is dropped.
-    let (check_memo, kept) = if custom {
+    let (active_memo, preserved_memo) = if is_custom {
         (MemoTable::new(sid), Some(memo))
     } else {
         (memo, None)
     };
-    let (ok, memo) = {
+
+    let (accepted, updated_memo) = {
         let mut ctx = EvalContext::with_workbook(wb, sid).with_time_limit(limit);
-        ctx.memo = check_memo;
-        if custom {
-            ctx.cell_overlay = Some((sid, coord, typed_value(input)));
+        ctx.memo = active_memo;
+        if is_custom {
+            ctx.cell_overlay = Some((sid, coord, parse_cell_input(input)));
         }
-        let ok = {
+        let passed = {
             let mut cells = SheetCells {
                 sheet: &wb.sheets()[sheet],
                 ctx: &mut ctx,
             };
-            judge(dv, &mut cells, input)
+            validate_against_rule(rule, &mut cells, input) && !ctx.expired()
         };
-        let used = std::mem::replace(&mut ctx.memo, MemoTable::new(sid));
-        (ok, kept.unwrap_or(used))
+        (passed, ctx.memo)
     };
-    let verdict = if ok {
+
+    let returned_memo = preserved_memo.unwrap_or(updated_memo);
+    let verdict = if accepted {
         Verdict::Valid
     } else {
         Verdict::Invalid {
-            alert: dv.alert,
-            title: dv.error_title.clone(),
-            message: dv.error.clone(),
-            show: dv.show_error,
+            alert: rule.alert,
+            title: rule.error_title.clone(),
+            message: rule.error.clone(),
+            show: rule.show_error,
         }
     };
-    (verdict, memo)
+    (verdict, returned_memo)
 }

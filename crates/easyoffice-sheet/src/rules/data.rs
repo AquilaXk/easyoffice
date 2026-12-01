@@ -192,10 +192,6 @@ impl RangeData {
                 .map_or(0, |sorted| sorted.capacity() * std::mem::size_of::<f64>())
     }
 
-    pub fn count(&self) -> usize {
-        self.numbers.len()
-    }
-
     pub fn average(&self) -> Option<f64> {
         (!self.numbers.is_empty()).then(|| self.sum / self.numbers.len() as f64)
     }

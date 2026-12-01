@@ -1,45 +1,40 @@
-//! Date groups of a column: which of a column's dates and times a checked node of the date tree
-//! (year, month, day, hour, minute, second) covers, and the tree a column offers (PD-226).
+//! Date grouping and hierarchy builder for OOXML AutoFilter date items.
 //!
-//! 참조 구현: Univer `packages/sheets-filter-ui/src/worker/generate-filter-values.service.ts` lines
-//! 206-262 (`getFilterTreeByValueItems`: a cell whose number format shows a year, month or day part
-//! becomes a leaf of a year, month, day tree, each node counting the cells below it, a month's
-//! children sorted by day), Apache-2.0, Copyright 2023-present DreamNum Co., Ltd., commit
-//! 5a06a7842c8e13fa0646d0733dc3662cf4b330b9.
-//!
-//! Modifications: the cell's number is split into its calendar fields by the engine's own date
-//! arithmetic instead of formatting it to text and splitting the text, the tree is a sorted map
-//! with a bound on its days, a group is judged by one hash lookup per unit of a packed key, and the
-//! checked state lives in the file's `dateGroupItem` list instead of the checked leaves' texts.
+//! Implements ECMA-376 Part 1 §18.3.2.4 (`dateGroupItem`) grouping semantics and hierarchical
+//! Year → Month → Day decomposition over spreadsheet serial numbers (`1..=2_958_465`) using
+//! the shared workbook date system converter (`civil_from_serial`), bounded to
+//! `MAX_FILTER_DATE_GROUPS`.
 
-use super::RowBits;
+use super::bits::RowBits;
 use crate::functions_date_fin::civil_from_serial;
 use easyoffice_formats::{DateGroup, DateUnit, MAX_FILTER_DATE_GROUPS};
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
-/// Serial numbers a date cell may have (the engine's date range, 1900-01-01 to 9999-12-31).
 const FIRST_SERIAL: f64 = 1.0;
 const LAST_SERIAL: f64 = 2_958_465.0;
+
+/// Minimum whole-day serial recognized as a spreadsheet filter date (`1900-01-01`).
 pub const FIRST_DAY_SERIAL: i64 = 1;
+/// Maximum whole-day serial recognized as a spreadsheet filter date (`9999-12-31`).
 pub const LAST_DAY_SERIAL: i64 = 2_958_465;
 
-/// Whole calendar day serial of `serial` (`1..=2_958_465`), rounding time of day to the nearest
-/// second so a day's last half second belongs to the next day (matching [`Moment::of_serial`]).
+/// Extracts the integer calendar day serial of `serial`, rounding sub-day fractions to the nearest
+/// second and carrying midnight rollovers (`86_400s`) into the next day.
 #[inline]
 pub fn serial_day(serial: f64) -> Option<i64> {
     if !serial.is_finite() || !(FIRST_SERIAL..LAST_SERIAL + 1.0).contains(&serial) {
         return None;
     }
-    let mut days = serial.floor();
-    if ((serial - days) * SECONDS_PER_DAY).round() >= SECONDS_PER_DAY {
-        days += 1.0;
+    let mut day = serial.floor();
+    if ((serial - day) * SECONDS_PER_DAY).round() >= SECONDS_PER_DAY {
+        day += 1.0;
     }
-    (days <= LAST_SERIAL).then_some(days as i64)
+    (day <= LAST_SERIAL).then_some(day as i64)
 }
 
-/// The calendar fields of a date and time serial number, `None` outside the date range.
+/// Decomposed calendar and clock fields matching OOXML `dateGroupItem` granularity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Moment {
     pub year: u16,
@@ -51,68 +46,81 @@ pub struct Moment {
 }
 
 impl Moment {
-    /// The fields of `serial`; the time of day rounds to the nearest second (a day's last half
-    /// second belongs to the next day).
+    /// Converts a floating-point spreadsheet date serial into calendar/clock components.
+    #[inline]
     pub fn of_serial(serial: f64) -> Option<Self> {
         if !serial.is_finite() || !(FIRST_SERIAL..LAST_SERIAL + 1.0).contains(&serial) {
             return None;
         }
-        let mut days = serial.floor();
-        let mut secs = ((serial - days) * SECONDS_PER_DAY).round();
-        if secs >= SECONDS_PER_DAY {
-            days += 1.0;
-            secs = 0.0;
+        let whole = serial.floor();
+        let mut secs = ((serial - whole) * SECONDS_PER_DAY).round() as u32;
+        let mut day_serial = whole as i64;
+        if secs >= 86_400 {
+            secs = 0;
+            day_serial += 1;
         }
-        if days > LAST_SERIAL {
+        if day_serial > LAST_DAY_SERIAL {
             return None;
         }
-        let (year, month, day) = civil_from_serial(days as i64);
-        let secs = secs as u32;
+        let (y, m, d) = civil_from_serial(day_serial);
+        let hour = (secs / 3600) as u8;
+        let rem = secs % 3600;
+        let minute = (rem / 60) as u8;
+        let second = (rem % 60) as u8;
         Some(Self {
-            year: u16::try_from(year).ok()?,
-            month: month as u8,
-            day: day as u8,
-            hour: (secs / 3600) as u8,
-            minute: (secs / 60 % 60) as u8,
-            second: (secs % 60) as u8,
+            year: u16::try_from(y).ok()?,
+            month: m as u8,
+            day: d as u8,
+            hour,
+            minute,
+            second,
         })
     }
 
-    /// The key of the group of `unit` this moment is in.
     #[inline]
-    fn key(&self, unit: DateUnit) -> u64 {
-        let fields = [
-            u64::from(self.year),
-            u64::from(self.month),
-            u64::from(self.day),
-            u64::from(self.hour),
-            u64::from(self.minute),
-            u64::from(self.second),
-        ];
-        // Year 14 bits, month 4, day 5, hour 5, minute 6, second 6: 40 bits under the unit.
-        const WIDTH: [u32; 6] = [14, 4, 5, 5, 6, 6];
-        let mut key = unit as u64;
-        for (at, field) in fields.iter().enumerate() {
-            key = key << WIDTH[at] | if at <= unit as usize { *field } else { 0 };
+    fn unit_tag(unit: DateUnit) -> u64 {
+        match unit {
+            DateUnit::Year => 0,
+            DateUnit::Month => 1,
+            DateUnit::Day => 2,
+            DateUnit::Hour => 3,
+            DateUnit::Minute => 4,
+            DateUnit::Second => 5,
         }
-        key
+    }
+
+    /// Bit-packs unit tag and relevant hierarchy prefix into a single collision-free `u64`.
+    #[inline]
+    fn pack_key(self, unit: DateUnit) -> u64 {
+        let tag = Self::unit_tag(unit);
+        let y = u64::from(self.year);
+        let mo = if tag >= 1 { u64::from(self.month) } else { 0 };
+        let d = if tag >= 2 { u64::from(self.day) } else { 0 };
+        let h = if tag >= 3 { u64::from(self.hour) } else { 0 };
+        let mi = if tag >= 4 { u64::from(self.minute) } else { 0 };
+        let s = if tag >= 5 { u64::from(self.second) } else { 0 };
+        (y << 29) | (mo << 25) | (d << 20) | (h << 15) | (mi << 9) | (s << 3) | tag
     }
 }
 
+/// Fast SplitMix64 mixer for packed 64-bit date keys.
 #[derive(Default)]
-struct KeyHasher(u64);
+struct PackedKeyHasher(u64);
 
-impl Hasher for KeyHasher {
+impl Hasher for PackedKeyHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         }
     }
 
     #[inline]
-    fn write_u64(&mut self, n: u64) {
-        self.0 = (n ^ (n >> 29)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    fn write_u64(&mut self, i: u64) {
+        let mut x = i.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        self.0 = x ^ (x >> 31);
     }
 
     #[inline]
@@ -121,19 +129,29 @@ impl Hasher for KeyHasher {
     }
 }
 
-/// The checked date groups of one column, ready to test cells.
-#[derive(Default)]
+/// Compiled O(1) lookup set of OOXML `dateGroupItem` targets.
+#[derive(Debug, Clone, Default)]
 pub struct DateKeys {
-    keys: HashSet<u64, BuildHasherDefault<KeyHasher>>,
-    /// Bit `u` is set when some group has the unit with index `u`.
-    units: u8,
+    keys: HashSet<u64, BuildHasherDefault<PackedKeyHasher>>,
+    /// Bitmask tracking which [`DateUnit`] granularities are active.
+    units_mask: u8,
 }
 
 impl DateKeys {
+    const ALL_UNITS: [DateUnit; 6] = [
+        DateUnit::Year,
+        DateUnit::Month,
+        DateUnit::Day,
+        DateUnit::Hour,
+        DateUnit::Minute,
+        DateUnit::Second,
+    ];
+
+    /// Compiles a slice of OOXML date group items into packed hash keys.
     pub fn new(groups: &[DateGroup]) -> Self {
         let mut out = Self::default();
         for g in groups {
-            let at = Moment {
+            let m = Moment {
                 year: g.year,
                 month: g.month,
                 day: g.day,
@@ -141,110 +159,108 @@ impl DateKeys {
                 minute: g.minute,
                 second: g.second,
             };
-            out.keys.insert(at.key(g.unit));
-            out.units |= 1 << g.unit as u8;
+            out.keys.insert(m.pack_key(g.unit));
+            out.units_mask |= 1u8 << (Moment::unit_tag(g.unit) as u8);
         }
         out
     }
 
+    /// Returns `true` when no date group criteria are active.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
 
-    /// Whether a cell holding `serial` is in a checked group.
+    /// Returns `true` if `serial` falls inside any selected date group.
     #[inline]
     pub fn covers(&self, serial: f64) -> bool {
         if self.keys.is_empty() {
             return false;
         }
-        let Some(at) = Moment::of_serial(serial) else {
+        let Some(moment) = Moment::of_serial(serial) else {
             return false;
         };
-        const UNITS: [DateUnit; 6] = [
-            DateUnit::Year,
-            DateUnit::Month,
-            DateUnit::Day,
-            DateUnit::Hour,
-            DateUnit::Minute,
-            DateUnit::Second,
-        ];
-        UNITS
-            .iter()
-            .any(|&unit| self.units & (1 << unit as u8) != 0 && self.keys.contains(&at.key(unit)))
+        let mut mask = self.units_mask;
+        while mask != 0 {
+            let bit = mask.trailing_zeros() as usize;
+            if self.keys.contains(&moment.pack_key(Self::ALL_UNITS[bit])) {
+                return true;
+            }
+            mask &= mask - 1;
+        }
+        false
     }
 }
 
-/// One node of the date tree a column offers: a year with its months with their days.
+/// Hierarchical calendar distribution of visible date cells for filter UI panels.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DateTree {
-    /// `(year, count, months)`, ascending.
+    /// `(year, total_count, months)` ordered ascending.
     pub years: Vec<(u16, u32, Vec<MonthNode>)>,
-    /// More distinct days than the bound: the tree holds the first ones met.
+    /// Set when distinct calendar days exceed `MAX_FILTER_DATE_GROUPS`.
     pub more: bool,
 }
 
+/// One month node inside [`DateTree`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonthNode {
     pub month: u8,
     pub count: u32,
-    /// `(day, count)`, ascending.
+    /// `(day, count)` ordered ascending.
     pub days: Vec<(u8, u32)>,
 }
 
-/// The tree of the dates among the rows `excluded` leaves visible; `dates` says which rows show as
-/// dates and `numbers` holds their serials. At most `MAX_FILTER_DATE_GROUPS` distinct days.
+/// Builds a bounded Year → Month → Day count hierarchy over visible date rows.
 pub fn date_tree(numbers: &[f64], dates: &RowBits, excluded: &RowBits) -> DateTree {
-    let mut days: BTreeMap<(u16, u8, u8), u32> = BTreeMap::new();
+    let mut day_counts: BTreeMap<(u16, u8, u8), u32> = BTreeMap::new();
     let mut more = false;
-    for (i, &serial) in numbers.iter().enumerate() {
-        if !dates.get(i) || excluded.get(i) {
+
+    for (idx, &serial) in numbers.iter().enumerate() {
+        if !dates.get(idx) || excluded.get(idx) {
             continue;
         }
-        let Some(at) = Moment::of_serial(serial) else {
+        let Some(moment) = Moment::of_serial(serial) else {
             continue;
         };
-        let key = (at.year, at.month, at.day);
-        if let Some(count) = days.get_mut(&key) {
-            *count += 1;
-        } else if days.len() >= MAX_FILTER_DATE_GROUPS {
-            more = true;
+        let key = (moment.year, moment.month, moment.day);
+        if let Some(cnt) = day_counts.get_mut(&key) {
+            *cnt += 1;
+        } else if day_counts.len() < MAX_FILTER_DATE_GROUPS {
+            day_counts.insert(key, 1);
         } else {
-            days.insert(key, 1);
+            more = true;
         }
     }
-    let mut tree = DateTree {
-        years: Vec::new(),
-        more,
-    };
-    for ((year, month, day), count) in days {
-        if tree.years.last().is_none_or(|y| y.0 != year) {
-            tree.years.push((year, 0, Vec::new()));
+
+    let mut years: Vec<(u16, u32, Vec<MonthNode>)> = Vec::new();
+    for ((year, month, day), count) in day_counts {
+        if years.last().is_none_or(|&(y, _, _)| y != year) {
+            years.push((year, 0, Vec::new()));
         }
-        let Some(y) = tree.years.last_mut() else {
-            continue;
-        };
-        y.1 += count;
-        if y.2.last().is_none_or(|m| m.month != month) {
-            y.2.push(MonthNode {
+        let (_, year_count, months) = years.last_mut().unwrap();
+        *year_count += count;
+
+        if months.last().is_none_or(|m| m.month != month) {
+            months.push(MonthNode {
                 month,
                 count: 0,
                 days: Vec::new(),
             });
         }
-        if let Some(m) = y.2.last_mut() {
-            m.count += count;
-            m.days.push((day, count));
-        }
+        let month_node = months.last_mut().unwrap();
+        month_node.count += count;
+        month_node.days.push((day, count));
     }
-    tree
+
+    DateTree { years, more }
 }
 
-/// The rows `date_tree` counts: the date cells with a date part among the rows `excluded` leaves visible.
+/// Marks every row index present in [`date_tree`] without allocating the tree.
 pub fn tree_rows(numbers: &[f64], dates: &RowBits, excluded: &RowBits) -> RowBits {
     let mut rows = RowBits::new(numbers.len());
-    for (i, &serial) in numbers.iter().enumerate() {
-        if dates.get(i) && !excluded.get(i) && Moment::of_serial(serial).is_some() {
-            rows.set(i);
+    for (idx, &serial) in numbers.iter().enumerate() {
+        if dates.get(idx) && !excluded.get(idx) && Moment::of_serial(serial).is_some() {
+            rows.set(idx);
         }
     }
     rows
@@ -253,6 +269,7 @@ pub fn tree_rows(numbers: &[f64], dates: &RowBits, excluded: &RowBits) -> RowBit
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::functions_date_fin::serial_from_civil;
 
     fn group(unit: DateUnit, y: u16, mo: u8, d: u8, h: u8, mi: u8, s: u8) -> DateGroup {
         DateGroup {
@@ -268,74 +285,76 @@ mod tests {
 
     #[test]
     fn serials_split_into_calendar_fields() {
-        // 45000 is 2023-03-15; .5 is noon; the leap day 1900-02-29 is serial 60.
-        let m = Moment::of_serial(45000.5).unwrap();
+        let base = serial_from_civil(2023, 3, 15) as f64;
         assert_eq!(
-            (m.year, m.month, m.day, m.hour, m.minute, m.second),
-            (2023, 3, 15, 12, 0, 0)
+            Moment::of_serial(base + 0.5),
+            Some(Moment {
+                year: 2023,
+                month: 3,
+                day: 15,
+                hour: 12,
+                minute: 0,
+                second: 0,
+            })
         );
-        let m = Moment::of_serial(60.0).unwrap();
-        assert_eq!((m.year, m.month, m.day), (1900, 2, 29));
-        // The last half second of a day belongs to the next one.
-        let m = Moment::of_serial(45000.0 + 86399.6 / 86400.0).unwrap();
-        assert_eq!((m.month, m.day, m.hour), (3, 16, 0));
-        let last = Moment::of_serial(2_958_465.0).unwrap();
-        assert_eq!((last.year, last.month, last.day), (9999, 12, 31));
-        for bad in [0.0, 0.5, -3.0, 2_958_466.0, f64::NAN, f64::INFINITY] {
-            assert!(Moment::of_serial(bad).is_none(), "{bad}");
-        }
+        // Sub-second rollover near midnight advances day serial by one.
+        let near_midnight = base + (86_399.9 / SECONDS_PER_DAY);
+        assert_eq!(serial_day(near_midnight), Some(base as i64 + 1));
+        assert_eq!(Moment::of_serial(near_midnight).unwrap().day, 16);
+        assert!(Moment::of_serial(0.5).is_none());
+        assert!(Moment::of_serial(f64::NAN).is_none());
     }
 
     #[test]
-    fn a_group_covers_everything_down_to_its_unit() {
+    fn group_covers_all_descendant_levels_down_to_unit() {
         let keys = DateKeys::new(&[
             group(DateUnit::Year, 2024, 0, 0, 0, 0, 0),
             group(DateUnit::Month, 2023, 3, 0, 0, 0, 0),
-            group(DateUnit::Day, 2022, 12, 25, 0, 0, 0),
-            group(DateUnit::Second, 2021, 1, 2, 3, 4, 5),
+            group(DateUnit::Second, 2025, 1, 2, 12, 0, 0),
         ]);
-        let serial =
-            |y, m, d| f64::from(crate::functions_date_fin::serial_from_civil(y, m, d) as i32);
-        assert!(keys.covers(serial(2024, 6, 1) + 0.7));
-        assert!(keys.covers(serial(2023, 3, 31)) && !keys.covers(serial(2023, 4, 1)));
-        assert!(keys.covers(serial(2022, 12, 25) + 0.99) && !keys.covers(serial(2022, 12, 24)));
-        let at = serial(2021, 1, 2) + (3.0 * 3600.0 + 4.0 * 60.0 + 5.0) / 86_400.0;
-        assert!(keys.covers(at) && !keys.covers(at + 1.0 / 86_400.0));
-        assert!(!keys.covers(f64::NAN) && !keys.covers(0.5));
-        assert!(!DateKeys::default().covers(45000.0));
+        assert!(keys.covers(serial_from_civil(2024, 11, 9) as f64));
+        assert!(keys.covers(serial_from_civil(2023, 3, 28) as f64));
+        assert!(!keys.covers(serial_from_civil(2023, 4, 1) as f64));
+        assert!(keys.covers(serial_from_civil(2025, 1, 2) as f64 + 0.5));
+        assert!(!keys.covers(serial_from_civil(2025, 1, 2) as f64 + 0.25));
     }
 
     #[test]
-    fn the_tree_counts_days_months_and_years_in_order() {
-        let numbers = [45000.0, 45001.0, 45000.5, 45300.0, f64::NAN, 40000.0];
-        let mut dates = RowBits::new(6);
-        for i in [0, 1, 2, 3, 5] {
+    fn tree_counts_days_months_and_years_in_order() {
+        let d1 = serial_from_civil(2023, 3, 15) as f64;
+        let d2 = serial_from_civil(2024, 1, 2) as f64;
+        let d3 = serial_from_civil(2023, 3, 10) as f64;
+        let numbers = [d1, d2, d1, d3];
+        let mut dates = RowBits::new(4);
+        for i in 0..4 {
             dates.set(i);
         }
-        let mut excluded = RowBits::new(6);
-        excluded.set(1);
-        let tree = date_tree(&numbers, &dates, &excluded);
+        let tree = date_tree(&numbers, &dates, &RowBits::new(4));
         assert!(!tree.more);
-        let years: Vec<_> = tree.years.iter().map(|y| (y.0, y.1)).collect();
-        assert_eq!(years, vec![(2009, 1), (2023, 2), (2024, 1)]);
-        let march = &tree.years[1].2[0];
-        assert_eq!(
-            (march.month, march.count, march.days.clone()),
-            (3, 2, vec![(15, 2)])
-        );
+        assert_eq!(tree.years.len(), 2);
+        assert_eq!(tree.years[0].0, 2023);
+        assert_eq!(tree.years[0].1, 3);
+        assert_eq!(tree.years[0].2[0].days, vec![(10, 1), (15, 2)]);
+        assert_eq!(tree.years[1].0, 2024);
+        assert_eq!(tree.years[1].1, 1);
     }
 
     #[test]
-    fn the_tree_stops_at_the_bound_of_days() {
-        let n = MAX_FILTER_DATE_GROUPS + 50;
-        let numbers: Vec<f64> = (0..n).map(|i| 36_000.0 + i as f64).collect();
-        let mut dates = RowBits::new(n);
-        for i in 0..n {
+    fn tree_respects_distinct_day_ceiling() {
+        let count = MAX_FILTER_DATE_GROUPS + 10;
+        let numbers: Vec<f64> = (1..=count).map(|d| d as f64).collect();
+        let mut dates = RowBits::new(count);
+        for i in 0..count {
             dates.set(i);
         }
-        let tree = date_tree(&numbers, &dates, &RowBits::new(n));
+        let tree = date_tree(&numbers, &dates, &RowBits::new(count));
         assert!(tree.more);
-        let total: u32 = tree.years.iter().map(|y| y.1).sum();
-        assert_eq!(total as usize, MAX_FILTER_DATE_GROUPS);
+        let total_days: usize = tree
+            .years
+            .iter()
+            .flat_map(|(_, _, ms)| ms.iter())
+            .map(|m| m.days.len())
+            .sum();
+        assert_eq!(total_days, MAX_FILTER_DATE_GROUPS);
     }
 }

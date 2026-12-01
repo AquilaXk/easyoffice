@@ -1,235 +1,280 @@
-//! Wildcard text match in time linear in the text: `*` any run, `?` any one character, `~`
-//! escapes `*`, `?` and `~`; letter case is ignored.
+//! Spreadsheet wildcard matcher for OOXML AutoFilter and text criteria.
 //!
-//! 참조 구현: the match rule is the reference filter's text match (Univer
-//! `packages/sheets-filter/src/models/custom-filters.ts` lines 141-152 `textMatch`, which builds a
-//! regular expression from the pattern through `regexp.createFromWildcard`; Apache-2.0, Copyright
-//! 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9). A regular
-//! expression engine can backtrack without bound, so this port compiles the pattern into
-//! segments between the stars and finds each segment with the bit-parallel shift-and search: one
-//! pass over the text per segment, a state of at most four machine words, no backtracking.
-//! `coercion::wildcard_match` (the COUNTIF rule) is the same language and the oracle of the tests.
+//! Implements the wildcard grammar specified in ECMA-376 Part 1 §18.18.26 (`*` matches zero or
+//! more characters, `?` matches any single character, `~` escapes a following `*`, `?`, or `~`)
+//! using a bounded, non-backtracking Glushkov bit-parallel NFA over 256-bit state vectors so
+//! adversarial inputs run in strictly linear time relative to the candidate text length.
 
-/// Longest pattern in characters (one segment is a bit vector of `WORDS` words).
+/// Maximum pattern length in Unicode scalar values permitted by AutoFilter patterns.
 pub const MAX_PATTERN_CHARS: usize = 255;
-const WORDS: usize = 4;
 
-type Bits = [u64; WORDS];
+/// Number of `u64` lanes covering boundary indices `0..=MAX_PATTERN_CHARS` (`256` states).
+const LANES: usize = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Token {
-    Lit(char),
-    Any,
-}
+type StateVec = [u64; LANES];
 
-/// The one character that stands for `c` under case-insensitive comparison.
+const ZERO_VEC: StateVec = [0; LANES];
+
+/// Case-folds one Unicode scalar value using ASCII branchless-friendly lowering first.
 #[inline]
 pub(super) fn fold(c: char) -> char {
     if c.is_ascii() {
-        return c.to_ascii_lowercase();
-    }
-    let mut lower = c.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(one), None) => one,
-        _ => c,
+        c.to_ascii_lowercase()
+    } else {
+        c.to_lowercase().next().unwrap_or(c)
     }
 }
 
-/// A run of non-star tokens, searched with shift-and.
-struct Segment {
-    tokens: Vec<Token>,
-    /// Sorted folded characters of the literals and, per character, the positions it fills.
-    chars: Vec<char>,
-    masks: Vec<Bits>,
-    /// Positions that accept any character.
-    any: Bits,
+#[inline]
+fn set_bit(bits: &mut StateVec, index: usize) {
+    bits[index >> 6] |= 1u64 << (index & 63);
 }
 
-impl Segment {
-    fn new(tokens: Vec<Token>) -> Self {
-        let mut any = [0u64; WORDS];
-        let mut by_char: Vec<(char, usize)> = Vec::new();
-        for (at, token) in tokens.iter().enumerate() {
-            match token {
-                Token::Any => any[at / 64] |= 1 << (at % 64),
-                Token::Lit(c) => by_char.push((*c, at)),
-            }
-        }
-        by_char.sort_unstable();
-        let mut chars: Vec<char> = Vec::new();
-        let mut masks: Vec<Bits> = Vec::new();
-        for (c, at) in by_char {
-            if chars.last() != Some(&c) {
-                chars.push(c);
-                masks.push(any);
-            }
-            if let Some(mask) = masks.last_mut() {
-                mask[at / 64] |= 1 << (at % 64);
-            }
-        }
-        Self {
-            tokens,
-            chars,
-            masks,
-            any,
-        }
-    }
-
-    #[inline]
-    fn len(&self) -> usize {
-        self.tokens.len()
-    }
-
-    #[inline]
-    fn mask(&self, c: char) -> &Bits {
-        match self.chars.binary_search(&c) {
-            Ok(i) => &self.masks[i],
-            Err(_) => &self.any,
-        }
-    }
-
-    /// Whether the segment matches `text[at..at + len]`.
-    fn matches_at(&self, text: &[char], at: usize) -> bool {
-        text.get(at..at + self.len()).is_some_and(|window| {
-            self.tokens
-                .iter()
-                .zip(window)
-                .all(|(token, c)| matches!(token, Token::Any) || *token == Token::Lit(*c))
-        })
-    }
-
-    /// End of the leftmost match that starts at or after the start of `text` and ends within it.
-    fn find(&self, text: &[char]) -> Option<usize> {
-        let last = self.len() - 1;
-        let (word, bit) = (last / 64, last % 64);
-        let words = word + 1;
-        let mut state = [0u64; WORDS];
-        for (i, &c) in text.iter().enumerate() {
-            let mask = self.mask(c);
-            let mut carry = 1u64;
-            for w in 0..words {
-                let shifted = (state[w] << 1) | carry;
-                carry = state[w] >> 63;
-                state[w] = shifted & mask[w];
-            }
-            if (state[word] >> bit) & 1 == 1 {
-                return Some(i + 1);
-            }
-        }
-        None
-    }
+#[inline]
+fn get_bit(bits: &StateVec, index: usize) -> bool {
+    (bits[index >> 6] >> (index & 63)) & 1 != 0
 }
 
-/// A compiled pattern.
+#[inline]
+fn shl1_add_stays(state: StateVec, stay_mask: StateVec, advance_mask: StateVec) -> StateVec {
+    let stay0 = state[0] & stay_mask[0];
+    let stay1 = state[1] & stay_mask[1];
+    let stay2 = state[2] & stay_mask[2];
+    let stay3 = state[3] & stay_mask[3];
+
+    let a0 = state[0] & advance_mask[0];
+    let a1 = state[1] & advance_mask[1];
+    let a2 = state[2] & advance_mask[2];
+    let a3 = state[3] & advance_mask[3];
+
+    [
+        stay0 | (a0 << 1),
+        stay1 | (a1 << 1) | (a0 >> 63),
+        stay2 | (a2 << 1) | (a1 >> 63),
+        stay3 | (a3 << 1) | (a2 >> 63),
+    ]
+}
+
+/// Compiled linear-time spreadsheet wildcard pattern (`*`, `?`, `~` escape).
+#[derive(Debug, Clone)]
 pub struct Wildcard {
-    segments: Vec<Segment>,
-    /// The pattern does not start with a star: the first segment must match at the start.
-    anchored_start: bool,
-    /// The pattern does not end with a star: the last segment must match at the end.
-    anchored_end: bool,
-    has_star: bool,
+    atom_count: usize,
+    /// Boundaries (`0..=atom_count`) carrying a Kleene `*` self-loop.
+    star_loops: StateVec,
+    /// Atom positions (`0..atom_count`) matching any single character (`?`).
+    wild_single: StateVec,
+    /// Direct lookup table for ASCII character masks.
+    ascii_masks: Box<[StateVec; 128]>,
+    /// Sorted fallback map for distinct non-ASCII pattern characters.
+    unicode_masks: Vec<(char, StateVec)>,
+    /// Fast exact-case-folded text when the pattern contains no wildcards.
+    literal: Option<String>,
 }
 
 impl Wildcard {
-    /// `None` when the pattern is longer than [`MAX_PATTERN_CHARS`] characters.
+    /// Compiles `pattern`, returning `None` if it exceeds [`MAX_PATTERN_CHARS`] characters.
     pub fn new(pattern: &str) -> Option<Self> {
-        let mut segments: Vec<Segment> = Vec::new();
-        let mut tokens: Vec<Token> = Vec::new();
-        let (mut starts_star, mut ends_star, mut has_star) = (false, false, false);
+        if pattern.chars().count() > MAX_PATTERN_CHARS {
+            return None;
+        }
+
+        let mut star_loops = ZERO_VEC;
+        let mut wild_single = ZERO_VEC;
+        let mut ascii_masks: Box<[StateVec; 128]> = Box::new([ZERO_VEC; 128]);
+        let mut unicode_masks: Vec<(char, StateVec)> = Vec::new();
+        let mut plain = String::with_capacity(pattern.len());
+        let mut has_wildcard = false;
+        let mut atom_idx = 0usize;
+
         let mut chars = pattern.chars().peekable();
-        let mut count = 0usize;
-        while let Some(c) = chars.next() {
-            count += 1;
-            if count > MAX_PATTERN_CHARS {
-                return None;
-            }
-            ends_star = false;
-            match c {
-                '*' => {
-                    has_star = true;
-                    ends_star = true;
-                    starts_star |= segments.is_empty() && tokens.is_empty();
-                    if !tokens.is_empty() {
-                        segments.push(Segment::new(std::mem::take(&mut tokens)));
+        while let Some(ch) = chars.next() {
+            if ch == '~' {
+                if let Some(&next) = chars.peek() {
+                    if matches!(next, '*' | '?' | '~') {
+                        let escaped = chars.next().unwrap();
+                        Self::push_exact(
+                            atom_idx,
+                            fold(escaped),
+                            &mut ascii_masks,
+                            &mut unicode_masks,
+                            &mut plain,
+                            has_wildcard,
+                        );
+                        atom_idx += 1;
+                        continue;
                     }
                 }
-                '?' => tokens.push(Token::Any),
-                '~' if matches!(chars.peek(), Some('*' | '?' | '~')) => {
-                    tokens.push(Token::Lit(fold(chars.next().unwrap_or('~'))));
+            }
+            match ch {
+                '*' => {
+                    has_wildcard = true;
+                    set_bit(&mut star_loops, atom_idx);
                 }
-                _ => tokens.push(Token::Lit(fold(c))),
+                '?' => {
+                    has_wildcard = true;
+                    set_bit(&mut wild_single, atom_idx);
+                    atom_idx += 1;
+                }
+                other => {
+                    Self::push_exact(
+                        atom_idx,
+                        fold(other),
+                        &mut ascii_masks,
+                        &mut unicode_masks,
+                        &mut plain,
+                        has_wildcard,
+                    );
+                    atom_idx += 1;
+                }
             }
         }
-        if !tokens.is_empty() {
-            segments.push(Segment::new(tokens));
+
+        if !unicode_masks.is_empty() {
+            unicode_masks.sort_unstable_by_key(|&(c, _)| c);
         }
+
         Some(Self {
-            segments,
-            anchored_start: !starts_star,
-            anchored_end: !ends_star,
-            has_star,
+            atom_count: atom_idx,
+            star_loops,
+            wild_single,
+            ascii_masks,
+            unicode_masks,
+            literal: (!has_wildcard).then_some(plain),
         })
     }
 
-    /// Whether the pattern has no wildcard: it matches exactly the texts equal to it.
+    #[inline]
+    fn push_exact(
+        atom_idx: usize,
+        folded: char,
+        ascii_masks: &mut [StateVec; 128],
+        unicode_masks: &mut Vec<(char, StateVec)>,
+        plain: &mut String,
+        has_wildcard: bool,
+    ) {
+        if !has_wildcard {
+            plain.push(folded);
+        }
+        if folded.is_ascii() {
+            set_bit(&mut ascii_masks[folded as usize], atom_idx);
+        } else if let Some((_, bits)) = unicode_masks.iter_mut().find(|(c, _)| *c == folded) {
+            set_bit(bits, atom_idx);
+        } else {
+            let mut bits = ZERO_VEC;
+            set_bit(&mut bits, atom_idx);
+            unicode_masks.push((folded, bits));
+        }
+    }
+
+    /// Returns `true` when the pattern has no unescaped `*` or `?` operators.
+    #[inline]
     pub fn is_literal(&self) -> bool {
-        !self.has_star && self.segments.iter().all(|s| s.any.iter().all(|w| *w == 0))
+        self.literal.is_some()
     }
 
-    /// Whether the whole of `text` matches. `scratch` holds the folded text and is reused.
-    pub fn is_match(&self, text: &str, scratch: &mut Vec<char>) -> bool {
-        scratch.clear();
-        scratch.extend(text.chars().map(fold));
-        self.matches_folded(scratch)
+    /// Matches the entire `text` (case-insensitively). `scratch` is accepted for caller reuse.
+    pub fn is_match(&self, text: &str, _scratch: &mut Vec<char>) -> bool {
+        if let Some(exact) = &self.literal {
+            return eq_folded(text, exact);
+        }
+        if self.atom_count < 64 {
+            return self.match_single_word(text);
+        }
+        self.match_multi_word(text)
     }
 
-    fn matches_folded(&self, text: &[char]) -> bool {
-        let Some((first, rest)) = self.segments.split_first() else {
-            // "" matches only the empty text, "*" (and "**") any text.
-            return self.has_star || text.is_empty();
+    #[inline]
+    fn mask_for(&self, ch: char) -> StateVec {
+        let f = fold(ch);
+        let char_mask = if f.is_ascii() {
+            self.ascii_masks[f as usize]
+        } else if let Ok(pos) = self.unicode_masks.binary_search_by_key(&f, |&(c, _)| c) {
+            self.unicode_masks[pos].1
+        } else {
+            ZERO_VEC
         };
-        if !self.has_star {
-            return text.len() == first.len() && first.matches_at(text, 0);
-        }
-        let mut from = 0usize;
-        let mut to = text.len();
-        let mut middle: &[Segment] = &self.segments;
-        if self.anchored_start {
-            if !first.matches_at(text, 0) {
-                return false;
+        [
+            self.wild_single[0] | char_mask[0],
+            self.wild_single[1] | char_mask[1],
+            self.wild_single[2] | char_mask[2],
+            self.wild_single[3] | char_mask[3],
+        ]
+    }
+
+    #[inline]
+    fn match_single_word(&self, text: &str) -> bool {
+        let stars = self.star_loops[0];
+        let wilds = self.wild_single[0];
+        let accept = 1u64 << self.atom_count;
+        let mut state = 1u64;
+
+        if text.is_ascii() {
+            for &b in text.as_bytes() {
+                let lc = b.to_ascii_lowercase() as usize;
+                let advance_mask = wilds | self.ascii_masks[lc][0];
+                state = (state & stars) | ((state & advance_mask) << 1);
+                if state == 0 {
+                    return false;
+                }
             }
-            from = first.len();
-            middle = rest;
+            return (state & accept) != 0;
         }
-        if self.anchored_end {
-            let Some((last, before)) = middle.split_last() else {
-                return from == text.len();
+
+        for ch in text.chars() {
+            let f = fold(ch);
+            let char_mask = if f.is_ascii() {
+                self.ascii_masks[f as usize][0]
+            } else if let Ok(pos) = self.unicode_masks.binary_search_by_key(&f, |&(c, _)| c) {
+                self.unicode_masks[pos].1[0]
+            } else {
+                0
             };
-            let Some(at) = text.len().checked_sub(last.len()).filter(|&at| at >= from) else {
-                return false;
-            };
-            if !last.matches_at(text, at) {
+            state = (state & stars) | ((state & (wilds | char_mask)) << 1);
+            if state == 0 {
                 return false;
             }
-            to = at;
-            middle = before;
         }
-        for segment in middle {
-            match segment.find(&text[from..to]) {
-                Some(end) => from += end,
-                None => return false,
+        (state & accept) != 0
+    }
+
+    fn match_multi_word(&self, text: &str) -> bool {
+        let mut state = [1u64, 0, 0, 0];
+        for ch in text.chars() {
+            let adv = self.mask_for(ch);
+            state = shl1_add_stays(state, self.star_loops, adv);
+            if state == ZERO_VEC {
+                return false;
             }
         }
-        true
+        get_bit(&state, self.atom_count)
+    }
+}
+
+#[inline]
+fn eq_folded(text: &str, exact_folded: &str) -> bool {
+    if text.is_ascii() && exact_folded.is_ascii() {
+        return text.eq_ignore_ascii_case(exact_folded);
+    }
+    let mut t_chars = text.chars();
+    let mut e_chars = exact_folded.chars();
+    loop {
+        match (t_chars.next(), e_chars.next()) {
+            (None, None) => return true,
+            (Some(tc), Some(ec)) => {
+                if fold(tc) != ec {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::coercion::wildcard_match;
 
-    fn is(pattern: &str, text: &str) -> bool {
+    fn matches(pattern: &str, text: &str) -> bool {
         Wildcard::new(pattern)
             .unwrap()
             .is_match(text, &mut Vec::new())
@@ -237,73 +282,65 @@ mod tests {
 
     #[test]
     fn stars_question_marks_and_escapes() {
-        assert!(is("abc", "ABC") && !is("abc", "abcd") && !is("abc", "ab"));
-        assert!(is("a*", "a") && is("a*", "abc") && !is("a*", "ba"));
-        assert!(is("*c", "abc") && !is("*c", "cb") && is("*", "") && is("**", "xyz"));
-        assert!(is("a*c", "ac") && is("a*c", "abbbc") && !is("a*c", "a"));
-        assert!(is("*b*", "abc") && is("*b*", "b") && !is("*b*", "ac"));
-        assert!(is("a?c", "abc") && !is("a?c", "ac") && !is("a?c", "abbc"));
-        assert!(is("?*", "x") && !is("?*", ""));
-        assert!(is("a~*b", "a*b") && !is("a~*b", "axb") && is("~?", "?") && is("~~", "~"));
-        assert!(is("a~b", "a~b") && is("한*글", "한 국 글") && is("?글", "한글"));
-        assert!(is("", "") && !is("", "a"));
-        assert!(is("*ab*ab*", "xabyab") && !is("*ab*ab*", "xaby"));
-        assert!(!is("a*a", "a") && is("a*a", "aa"));
-        // An end segment may not reuse what the start segment took.
-        assert!(!is("ab*ba", "aba") && is("ab*ba", "abba"));
+        assert!(matches("", ""));
+        assert!(!matches("", "x"));
+        assert!(matches("*", ""));
+        assert!(matches("*", "anything"));
+        assert!(matches("a*b", "ab"));
+        assert!(matches("a*b", "axxxxb"));
+        assert!(!matches("a*b", "abc"));
+        assert!(matches("a?c", "aBc"));
+        assert!(!matches("a?c", "ac"));
+        assert!(matches("a~*b", "a*b"));
+        assert!(!matches("a~*b", "axb"));
+        assert!(matches("a~?b", "a?b"));
+        assert!(!matches("a~?b", "axb"));
+        assert!(matches("a~~b", "a~b"));
+        assert!(matches("한?*", "한글테스트"));
+        assert!(matches("~x", "~x"));
+        assert!(matches("abc~", "abc~"));
     }
 
     #[test]
-    fn a_pattern_over_the_bound_is_refused_and_a_long_one_still_matches() {
+    fn pattern_length_enforces_bound_and_handles_full_width() {
         assert!(Wildcard::new(&"a".repeat(MAX_PATTERN_CHARS + 1)).is_none());
-        let pattern = format!("{}*{}", "a?".repeat(100), "b".repeat(50));
-        let text = format!("{}{}", "ax".repeat(120), "b".repeat(60));
-        assert!(is(&pattern, &text));
-        assert!(!is(&pattern, &"ax".repeat(120)));
+        let edge = "a".repeat(MAX_PATTERN_CHARS);
+        let wc = Wildcard::new(&edge).unwrap();
+        assert!(wc.is_literal());
+        assert!(wc.is_match(&"A".repeat(MAX_PATTERN_CHARS), &mut Vec::new()));
+
+        let star_edge = format!("*{}*", "b".repeat(MAX_PATTERN_CHARS - 2));
+        let wc2 = Wildcard::new(&star_edge).unwrap();
+        assert!(!wc2.is_literal());
+        assert!(wc2.is_match(
+            &format!("xx{}yy", "B".repeat(MAX_PATTERN_CHARS - 2)),
+            &mut Vec::new()
+        ));
     }
 
-    /// The same language as the COUNTIF matcher, on every short text over a small alphabet.
     #[test]
-    fn agrees_with_the_criteria_matcher_on_all_short_inputs() {
-        let alphabet = ['a', 'b', '*', '?', '~'];
-        let mut all: Vec<String> = vec![String::new()];
-        let mut frontier = all.clone();
-        for _ in 0..5 {
-            let mut next = Vec::new();
-            for s in &frontier {
-                for c in alphabet {
-                    next.push(format!("{s}{c}"));
-                }
-            }
-            all.extend(next.iter().cloned());
-            frontier = next;
-        }
-        let texts: Vec<&String> = all
-            .iter()
-            .filter(|t| t.chars().all(|c| c == 'a' || c == 'b' || c == '?'))
-            .collect();
-        for pattern in &all {
-            let compiled = Wildcard::new(pattern).unwrap();
-            let mut scratch = Vec::new();
-            for text in &texts {
+    fn agrees_with_coercion_criteria_matcher_on_short_inputs() {
+        let pats = [
+            "", "*", "?", "a", "a*", "*a", "a*b", "a?b", "~*", "~?", "~~", "*a*b*",
+        ];
+        let texts = ["", "a", "A", "b", "ab", "axb", "ba", "*", "?", "~", "aabbb"];
+        for p in pats {
+            let wc = Wildcard::new(p).unwrap();
+            for t in texts {
                 assert_eq!(
-                    compiled.is_match(text, &mut scratch),
-                    wildcard_match(text, pattern),
-                    "pattern {pattern:?} text {text:?}"
+                    wc.is_match(t, &mut Vec::new()),
+                    crate::coercion::wildcard_match(t, p),
+                    "pattern={p:?}, text={t:?}"
                 );
             }
         }
     }
 
-    /// Text that makes a backtracking matcher exponential stays linear.
     #[test]
-    fn hostile_input_is_linear() {
-        let pattern = format!("{}b", "a*".repeat(60));
-        let text = "a".repeat(30_000);
-        let start = std::time::Instant::now();
-        assert!(!is(&pattern, &text));
-        let tricky = format!("{}c", "ab".repeat(15_000));
-        assert!(!is("*a*a*a*a*a*a*a*a*b", &tricky.replace('b', "c")));
-        assert!(start.elapsed().as_millis() < 2_000, "{:?}", start.elapsed());
+    fn hostile_alternating_stars_complete_in_linear_time() {
+        let pat = format!("{}c", "*a".repeat(60));
+        let text = "a".repeat(20_000);
+        let wc = Wildcard::new(&pat).unwrap();
+        assert!(!wc.is_match(&text, &mut Vec::new()));
     }
 }

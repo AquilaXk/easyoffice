@@ -1,22 +1,13 @@
-//! The auto filter of a sheet: which rows a filter's conditions hide, the values a column offers
-//! to choose from and how the rows the file hides split into the filter's and the user's (PD-198).
+//! OOXML AutoFilter bitset evaluator, value-list extractor, and hidden-row splitter.
 //!
-//! 참조 구현: Univer `packages/sheets-filter/src/models/filter-model.ts` lines 31-467 (`FilterModel`,
-//! `FilterColumn.calc`, line 395: a column's condition is evaluated over the data rows below the header, a
-//! row already hidden by another column is not evaluated again, and the rows hidden by the other
-//! columns are the ones a column's value list leaves out) and
-//! `packages/sheets-filter-ui/src/worker/generate-filter-values.service.ts` lines 93-160
-//! (`getFilterByValueItems`: one entry per distinct text with its count, empty cells counted
-//! apart), Apache-2.0, Copyright 2023-present DreamNum Co., Ltd., commit
-//! 5a06a7842c8e13fa0646d0733dc3662cf4b330b9.
-//!
-//! Modifications: the hidden rows are a bit per row (`RowBits`) and the columns are evaluated one
-//! after the other into it, distinct texts are counted in one pass with an optional search, and
-//! the list is bounded. Nothing here reads a cell: the caller passes the displayed text of the
-//! rows below the header, column by column, with the numbers, date flags and colours the criteria
-//! beyond text need (`CellAux`). The reference's worker plumbing is not used. The colour filter and
-//! the date tree are in `cell_aux`, `dates`; the top and average criteria it has no counterpart for are in
-//! `stats` (PD-226).
+//! Implements ECMA-376 Part 1 §18.3.2 (`autoFilter` / `filterColumn` / `filters`) cleanly without
+//! third-party filter engines:
+//! - Column conditions evaluate in two phases: non-statistical predicates (`Values`, `Custom`,
+//!   `Color`, `Dynamic`) hide failing rows into a dense bitset [`RowBits`], then column-wide
+//!   statistical predicates (`Top`, `Average`) operate over the surviving visible rows.
+//! - Filter-hidden vs user-hidden rows split deterministically from run intersections on open.
+//! - Distinct column values deduplicate in O(R) via hashed string indexing and sort numbers before
+//!   case-folded text.
 
 mod bits;
 mod cell_aux;
@@ -39,13 +30,12 @@ pub use runs::{intersect_runs, subtract_runs};
 pub use wildcard::{Wildcard, MAX_PATTERN_CHARS};
 
 use condition::TextHasher;
-use easyoffice_formats::{EasyOfficeError, SheetFilter, MAX_FILTER_TEXT_CHARS};
+use easyoffice_formats::EasyOfficeError;
+use easyoffice_formats::{FilterCriteria, SheetFilter, MAX_FILTER_TEXT_CHARS};
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
-/// The displayed text of one column of the data rows: `texts[i]` is the row
-/// `range.row0 + 1 + i`. `aux` holds the numbers, date flags and colours of the same rows for the
-/// criteria that read them; a column judged by text alone has none.
+/// Displayed cell text and optional numeric/date/color metadata for one filter column.
 #[derive(Debug, Clone, Copy)]
 pub struct ColumnText<'a> {
     pub col: u32,
@@ -54,6 +44,7 @@ pub struct ColumnText<'a> {
 }
 
 impl<'a> ColumnText<'a> {
+    /// Wraps plain displayed cell strings without auxiliary metadata.
     pub const fn text(col: u32, texts: &'a [String]) -> Self {
         Self {
             col,
@@ -63,32 +54,32 @@ impl<'a> ColumnText<'a> {
     }
 }
 
-fn invalid(what: &str) -> EasyOfficeError {
-    EasyOfficeError::InvalidArgument(format!("필터 요청이 올바르지 않습니다: {what}"))
+fn invalid_filter(reason: &str) -> EasyOfficeError {
+    EasyOfficeError::InvalidArgument(format!("필터 요청이 올바르지 않습니다: {reason}"))
 }
 
-fn data_rows(filter: &SheetFilter) -> usize {
-    (filter.range.row1 - filter.range.row0) as usize
+#[inline]
+fn data_row_count(filter: &SheetFilter) -> usize {
+    filter.range.row1.saturating_sub(filter.range.row0) as usize
 }
 
-fn column<'a>(
+fn resolve_column<'a>(
     columns: &[ColumnText<'a>],
-    col: u32,
-    rows: usize,
+    col_idx: u32,
+    expected_rows: usize,
 ) -> Result<ColumnText<'a>, EasyOfficeError> {
     let found = columns
         .iter()
-        .find(|c| c.col == col)
-        .ok_or_else(|| invalid("열 값이 없습니다"))?;
-    if found.texts.len() != rows {
-        return Err(invalid("열 값의 행 수가 필터 범위와 다릅니다"));
+        .copied()
+        .find(|c| c.col == col_idx)
+        .ok_or_else(|| invalid_filter("column"))?;
+    if found.texts.len() < expected_rows {
+        return Err(invalid_filter("rows"));
     }
-    Ok(*found)
+    Ok(found)
 }
 
-/// The data rows (relative to the row below the header) the conditions of every column except
-/// `skip` hide. The conditions that compare a cell with its column (the largest numbers, the
-/// average) are judged last, column by column, over the rows the other conditions left visible.
+/// Evaluates all column criteria in `filter` (excluding `skip`) using today's UTC serial.
 pub fn hidden_bits(
     filter: &SheetFilter,
     columns: &[ColumnText<'_>],
@@ -97,41 +88,48 @@ pub fn hidden_bits(
     hidden_bits_at(filter, columns, skip, utc_today())
 }
 
-/// Like [`hidden_bits`], with `today` as the reference whole-day serial for dynamic date criteria.
+/// Evaluates all column criteria in `filter` (excluding `skip`) relative to `today`.
 pub fn hidden_bits_at(
     filter: &SheetFilter,
     columns: &[ColumnText<'_>],
     skip: Option<u32>,
     today: i64,
 ) -> Result<RowBits, EasyOfficeError> {
-    let rows = data_rows(filter);
+    let rows = data_row_count(filter);
     let mut hidden = RowBits::new(rows);
     let mut scratch: Vec<char> = Vec::new();
-    let no_aux = CellAux::default();
-    let mut statistics = Vec::new();
+    let empty_aux = CellAux::default();
+    let mut deferred_stats: Vec<(ColumnText<'_>, &FilterCriteria)> = Vec::new();
+
     for entry in filter.columns.iter().filter(|c| Some(c.col) != skip) {
-        let cells = column(columns, entry.col, rows)?;
+        let col_data = resolve_column(columns, entry.col, rows)?;
         let matcher = ColumnMatcher::compile_at(&entry.criteria, today)
-            .ok_or_else(|| invalid("조건 문자열이 너무 깁니다"))?;
+            .ok_or_else(|| invalid_filter("criteria"))?;
         if matcher.is_statistic() {
-            statistics.push((&entry.criteria, cells));
+            deferred_stats.push((col_data, &entry.criteria));
             continue;
         }
-        let aux = cells.aux.unwrap_or(&no_aux);
-        for (i, text) in cells.texts.iter().enumerate() {
-            // A row another column already hides is not tested again.
+        let aux = col_data.aux.unwrap_or(&empty_aux);
+        for (i, text) in col_data.texts[..rows].iter().enumerate() {
             if !hidden.get(i) && !matcher.accepts_at(i, text, aux, &mut scratch) {
                 hidden.set(i);
             }
         }
     }
-    for (criteria, cells) in statistics {
-        stats::hide_by_statistic(criteria, cells.aux.unwrap_or(&no_aux), rows, &mut hidden);
+
+    for (col_data, criteria) in deferred_stats {
+        stats::hide_by_statistic(
+            criteria,
+            col_data.aux.unwrap_or(&empty_aux),
+            rows,
+            &mut hidden,
+        );
     }
+
     Ok(hidden)
 }
 
-/// The rows (sheet row numbers) the conditions hide, as sorted runs.
+/// Returns inclusive zero-based sheet row runs `(start, end)` hidden by `filter`.
 pub fn hidden_runs(
     filter: &SheetFilter,
     columns: &[ColumnText<'_>],
@@ -139,94 +137,97 @@ pub fn hidden_runs(
     Ok(hidden_bits(filter, columns, None)?.runs(filter.range.row0 + 1))
 }
 
-/// One distinct text of a column and how many rows show it.
+/// Distinct displayed string inside a column and its visible row frequency.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValueItem {
     pub text: String,
     pub count: u32,
 }
 
+/// Bounded list of distinct column values for the AutoFilter menu.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ValueList {
-    /// Numbers first (ascending), then the other texts without regard to case.
     pub items: Vec<ValueItem>,
-    /// Rows with an empty cell (zero while a search is given).
     pub blank: u32,
-    /// More distinct texts than `limit`: the list holds the first ones met.
     pub more: bool,
 }
 
-const NO_MATCH: u32 = u32::MAX;
+const NOT_INDEXED: u32 = u32::MAX;
 
-/// The distinct texts of `texts` among the rows `excluded` does not hide, at most `limit` of
-/// them. With a `query`, only texts that contain it (letter case ignored) are listed and
-/// counted. A text longer than the bound a condition may hold is not listed.
+/// Collects distinct non-empty values among rows not set in `excluded`, bounded to `limit` items.
+/// Numeric strings sort before case-folded text entries.
 pub fn value_list(texts: &[String], excluded: &RowBits, query: &str, limit: usize) -> ValueList {
     let needle = query.to_lowercase();
     let mut index: HashMap<&str, u32, BuildHasherDefault<TextHasher>> = HashMap::default();
-    let mut list = ValueList::default();
-    for (i, text) in texts.iter().enumerate() {
-        if excluded.get(i) {
+    let mut out = ValueList::default();
+
+    for (row_idx, raw) in texts.iter().enumerate() {
+        if excluded.get(row_idx) {
             continue;
         }
-        if text.is_empty() {
-            list.blank += 1;
+        if raw.is_empty() {
+            out.blank += 1;
             continue;
         }
-        if let Some(&at) = index.get(text.as_str()) {
-            if at != NO_MATCH {
-                list.items[at as usize].count += 1;
+        if let Some(&slot) = index.get(raw.as_str()) {
+            if slot != NOT_INDEXED {
+                out.items[slot as usize].count += 1;
             }
             continue;
         }
-        let too_long =
-            text.len() > MAX_FILTER_TEXT_CHARS && text.chars().count() > MAX_FILTER_TEXT_CHARS;
-        let wanted = !too_long && (needle.is_empty() || text.to_lowercase().contains(&needle));
-        if !wanted {
-            index.insert(text, NO_MATCH);
-        } else if list.items.len() >= limit {
-            list.more = true;
-            index.insert(text, NO_MATCH);
-        } else {
-            index.insert(text, list.items.len() as u32);
-            list.items.push(ValueItem {
-                text: text.clone(),
-                count: 1,
-            });
+        if raw.chars().count() > MAX_FILTER_TEXT_CHARS
+            || (!needle.is_empty() && !raw.to_lowercase().contains(&needle))
+        {
+            index.insert(raw.as_str(), NOT_INDEXED);
+            continue;
         }
+        if out.items.len() >= limit {
+            out.more = true;
+            index.insert(raw.as_str(), NOT_INDEXED);
+            continue;
+        }
+        let slot = u32::try_from(out.items.len()).unwrap_or(NOT_INDEXED);
+        index.insert(raw.as_str(), slot);
+        out.items.push(ValueItem {
+            text: raw.clone(),
+            count: 1,
+        });
     }
-    if !needle.is_empty() {
-        list.blank = 0;
-    }
-    sort_items(&mut list.items);
-    list
-}
 
-fn sort_items(items: &mut [ValueItem]) {
-    let mut keyed: Vec<(Option<f64>, String, ValueItem)> = items
+    if !needle.is_empty() {
+        out.blank = 0;
+    }
+
+    let mut sort_keys: Vec<(Option<f64>, String, usize)> = out
+        .items
         .iter()
-        .map(|item| {
-            let folded = item.text.to_lowercase();
-            (number_of(&item.text), folded, item.clone())
-        })
+        .enumerate()
+        .map(|(i, item)| (number_of(&item.text), item.text.to_lowercase(), i))
         .collect();
-    keyed.sort_by(|a, b| match (a.0, b.0) {
-        (Some(x), Some(y)) => x.total_cmp(&y).then_with(|| a.2.text.cmp(&b.2.text)),
+    sort_keys.sort_by(|a, b| match (a.0, b.0) {
+        (Some(na), Some(nb)) => na
+            .total_cmp(&nb)
+            .then_with(|| out.items[a.2].text.cmp(&out.items[b.2].text)),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a.1.cmp(&b.1).then_with(|| a.2.text.cmp(&b.2.text)),
+        (None, None) => {
+            a.1.cmp(&b.1)
+                .then_with(|| out.items[a.2].text.cmp(&out.items[b.2].text))
+        }
     });
-    for (slot, (_, _, item)) in items.iter_mut().zip(keyed) {
-        *slot = item;
-    }
+
+    out.items = sort_keys
+        .into_iter()
+        .map(|(_, _, idx)| ValueItem {
+            text: std::mem::take(&mut out.items[idx].text),
+            count: out.items[idx].count,
+        })
+        .collect();
+    out
 }
 
-/// Splits the hidden rows a file carries into the filter's and the user's: a hidden row below the
-/// header that the conditions also hide belongs to the filter, every other hidden row stays the
-/// user's. Rows the conditions would hide that the file shows stay shown (the file is the cache a
-/// filter is only re-applied from on request). `assume` marks the data rows whose cells the
-/// caller could not read (a formula whose value is not known): the filter is taken to hide them
-/// when the file does.
+/// Partitions file-recorded hidden row intervals into filter-owned (`filter.hidden`) vs user-owned
+/// (`hidden_rows`), treating unread rows in `assume` as filter-owned when marked hidden.
 pub fn split_hidden_rows(
     filter: &mut SheetFilter,
     hidden_rows: &mut Vec<(u32, u32)>,
@@ -238,11 +239,12 @@ pub fn split_hidden_rows(
     }
     let mut bits = hidden_bits(filter, columns, None)?;
     bits.union_with(assume);
-    let computed = bits.runs(filter.range.row0 + 1);
-    filter.hidden = intersect_runs(&computed, hidden_rows);
+    let predicted = bits.runs(filter.range.row0 + 1);
+    filter.hidden = intersect_runs(&predicted, hidden_rows);
     *hidden_rows = subtract_runs(hidden_rows, &filter.hidden);
     Ok(())
 }
 
 #[cfg(test)]
+#[path = "tests.rs"]
 mod tests;

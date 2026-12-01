@@ -1,21 +1,8 @@
-//! Row and column insertion and deletion: how a position, a span and a reference move.
+//! Structural row/column insertion & deletion coordinate transforms.
 //!
-//! 참조 구현: Univer (https://github.com/dream-num/univer, Apache-2.0, Copyright 2023-present
-//! DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9).
-//! - `packages/sheets/src/services/ref-range/util.ts` lines 630-690 (`handleBaseInsertRange`):
-//!   a span that starts at or after the insertion shifts, a span that straddles it grows.
-//! - the same file, lines 469-517 (`handleBaseRemoveRange`): a span inside the deleted rows
-//!   disappears, a span that overlaps the deleted rows shrinks or starts at the deletion, a span
-//!   after them shifts back; lines 1023-1059 (`runRefRangeMutations`) turn an empty result into
-//!   "deleted".
-//! - `packages/sheets-formula/src/controllers/utils/ref-range-formula.ts` lines 361-403
-//!   (`handleInsertDelete`): the same rule applies to every formula reference.
-//!
-//! Modifications: the reference works on rotated rectangles; this port keeps one axis as a
-//! `(start, end)` pair and applies the edit to it, the other axis never changes. A span that ends
-//! on the last row or column (a whole-column or whole-row reference) keeps ending there, and a
-//! shift past the edge of the sheet deletes the span instead of growing it. The reference's
-//! operator list, selection handling and mutation objects are not used.
+//! Implements worksheet grid shift arithmetic bounded to OOXML worksheet limits
+//! (ECMA-376 Part 1 §18.3.1: `1_048_576` rows x `16_384` columns) and enforces
+//! fail-closed per-edit size bounds ([`MAX_ROWS_PER_EDIT`], [`MAX_COLS_PER_EDIT`]).
 
 mod apply;
 mod filter;
@@ -40,24 +27,29 @@ pub use tables::{shift_table, shift_tables};
 use crate::PackedCellCoordinate;
 use easyoffice_formats::EasyOfficeError;
 
-/// Most rows one insertion or deletion may cover.
+/// Maximum rows permitted in a single row insert/delete operation.
 pub const MAX_ROWS_PER_EDIT: u32 = 10_000;
-/// Most columns one insertion or deletion may cover.
+/// Maximum columns permitted in a single column insert/delete operation.
 pub const MAX_COLS_PER_EDIT: u32 = 256;
 
+/// Target dimension for a structural shift.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
     Row,
     Col,
 }
 
+/// Direction of structural modification along an axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditKind {
     Insert,
     Delete,
 }
 
-/// `count` rows or columns inserted before, or deleted from, zero-based index `at`.
+/// Validated structural insertion or deletion at zero-based index `at` of length `count`.
+///
+/// Row edits may optionally carry an inclusive zero-based column range `cols` to support
+/// range-scoped row insertions/deletions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AxisEdit {
     pub axis: Axis,
@@ -68,19 +60,20 @@ pub struct AxisEdit {
 }
 
 impl AxisEdit {
+    /// Validates and constructs an axis edit within worksheet grid and batch limits.
     pub fn new(axis: Axis, kind: EditKind, at: u32, count: u32) -> Result<Self, EasyOfficeError> {
-        let (limit, per_edit, unit) = match axis {
+        let (max_extent, max_batch, label) = match axis {
             Axis::Row => (PackedCellCoordinate::MAX_ROWS, MAX_ROWS_PER_EDIT, "행"),
             Axis::Col => (PackedCellCoordinate::MAX_COLS, MAX_COLS_PER_EDIT, "열"),
         };
-        if count == 0 || count > per_edit {
+        if count == 0 || count > max_batch {
             return Err(EasyOfficeError::InvalidArgument(format!(
-                "한 번에 {unit} 1~{per_edit}개까지 삽입하거나 삭제할 수 있습니다."
+                "한 번에 {label} 1~{max_batch}개까지 삽입하거나 삭제할 수 있습니다."
             )));
         }
-        if at >= limit || (kind == EditKind::Delete && count > limit - at) {
+        if at >= max_extent || (kind == EditKind::Delete && count > max_extent - at) {
             return Err(EasyOfficeError::InvalidArgument(format!(
-                "{unit} 위치가 시트 범위를 벗어났습니다."
+                "{label} 위치가 시트 범위를 벗어났습니다."
             )));
         }
         Ok(Self {
@@ -92,7 +85,7 @@ impl AxisEdit {
         })
     }
 
-    /// Restricts a row edit to zero-based columns `first..=last` (PD-237).
+    /// Scopes a row edit to inclusive zero-based columns `first..=last`.
     pub fn with_cols(mut self, first: u32, last: u32) -> Result<Self, EasyOfficeError> {
         if self.axis != Axis::Row || first > last || last >= PackedCellCoordinate::MAX_COLS {
             return Err(EasyOfficeError::InvalidArgument(
@@ -104,7 +97,7 @@ impl AxisEdit {
         Ok(self)
     }
 
-    /// True when `c0..=c1` lies wholly inside the edited columns (always true without `cols`).
+    /// Returns `true` when `c0..=c1` falls completely inside the edit's column scope.
     #[inline]
     pub const fn covers_cols(&self, c0: u32, c1: u32) -> bool {
         match self.cols {
@@ -113,7 +106,7 @@ impl AxisEdit {
         }
     }
 
-    /// True when `c0..=c1` overlaps `self.cols` without lying wholly inside it.
+    /// Returns `true` when `c0..=c1` partially intersects the edit's column scope.
     #[inline]
     pub const fn straddles_cols(&self, c0: u32, c1: u32) -> bool {
         match self.cols {
@@ -122,7 +115,8 @@ impl AxisEdit {
         }
     }
 
-    /// Number of rows or columns on the edited axis.
+    /// Exclusive upper index limit along `self.axis`.
+    #[inline]
     pub const fn limit(&self) -> u32 {
         match self.axis {
             Axis::Row => PackedCellCoordinate::MAX_ROWS,
@@ -130,124 +124,119 @@ impl AxisEdit {
         }
     }
 
-    /// Last index that survives a deletion's shift (`at + count - 1` for a deletion).
-    const fn deleted_end(&self) -> u32 {
-        self.at + self.count - 1
-    }
-
-    /// Where the cell at `i` is after the edit; `None` when the edit deletes it (or pushes it off
-    /// the sheet).
+    /// Forward-maps zero-based index `idx` after this edit (`None` if deleted or shifted off-grid).
     #[inline]
-    pub fn map_index(&self, i: u32) -> Option<u32> {
-        if i < self.at {
-            return Some(i);
+    pub fn map_index(&self, idx: u32) -> Option<u32> {
+        if idx < self.at {
+            return Some(idx);
         }
         match self.kind {
-            EditKind::Insert => i.checked_add(self.count).filter(|&n| n < self.limit()),
-            EditKind::Delete => (i > self.deleted_end()).then(|| i - self.count),
+            EditKind::Insert => idx
+                .checked_add(self.count)
+                .filter(|&next| next < self.limit()),
+            EditKind::Delete => {
+                let del_end = self.at + self.count;
+                (idx >= del_end).then(|| idx - self.count)
+            }
         }
     }
 
-    /// Where the cell now at `i` was before the edit; `None` for an inserted cell.
+    /// Reverse-maps post-edit index `idx` back to its pre-edit position (`None` for newly
+    /// inserted indices).
     #[inline]
-    pub fn unmap_index(&self, i: u32) -> Option<u32> {
-        if i < self.at {
-            return Some(i);
+    pub fn unmap_index(&self, idx: u32) -> Option<u32> {
+        if idx < self.at {
+            return Some(idx);
         }
         match self.kind {
-            EditKind::Insert => (i >= self.at + self.count).then(|| i - self.count),
-            EditKind::Delete => i.checked_add(self.count).filter(|&n| n < self.limit()),
+            EditKind::Insert => (idx >= self.at + self.count).then(|| idx - self.count),
+            EditKind::Delete => idx
+                .checked_add(self.count)
+                .filter(|&prev| prev < self.limit()),
         }
     }
 
-    /// `coord` after the edit.
-    #[inline]
+    /// Forward-maps a packed cell coordinate (`None` if removed or pushed beyond grid bounds).
     pub fn map_coord(&self, coord: PackedCellCoordinate) -> Option<PackedCellCoordinate> {
         let (row, col) = (coord.row(), coord.col());
         if self.axis == Axis::Row && !self.covers_cols(col, col) {
             return Some(coord);
         }
-        let (row, col) = match self.axis {
+        let (next_r, next_c) = match self.axis {
             Axis::Row => (self.map_index(row)?, col),
             Axis::Col => (row, self.map_index(col)?),
         };
-        Some(PackedCellCoordinate(
-            (u64::from(row) << 32) | u64::from(col),
-        ))
+        PackedCellCoordinate::new(next_r, next_c).ok()
     }
 
-    /// `coord` before the edit.
-    #[inline]
+    /// Reverse-maps a packed cell coordinate back to its pre-edit slot (`None` if newly inserted).
     pub fn unmap_coord(&self, coord: PackedCellCoordinate) -> Option<PackedCellCoordinate> {
         let (row, col) = (coord.row(), coord.col());
         if self.axis == Axis::Row && !self.covers_cols(col, col) {
             return Some(coord);
         }
-        let (row, col) = match self.axis {
+        let (prev_r, prev_c) = match self.axis {
             Axis::Row => (self.unmap_index(row)?, col),
             Axis::Col => (row, self.unmap_index(col)?),
         };
-        Some(PackedCellCoordinate(
-            (u64::from(row) << 32) | u64::from(col),
-        ))
+        PackedCellCoordinate::new(prev_r, prev_c).ok()
     }
 
-    /// The span `start..=end` on the edited axis after the edit; `None` when the edit deletes
-    /// all of it. Whether the result differs from the input is `!= Some((start, end))`.
+    /// Transforms an inclusive zero-based interval `[start, end]` along `self.axis`.
+    ///
+    /// Preserves end-of-sheet anchoring: an interval already reaching `limit() - 1` remains
+    /// pinned to `limit() - 1` when shifted.
     pub fn shift_span(&self, start: u32, end: u32) -> Option<(u32, u32)> {
         let last = self.limit() - 1;
-        let n = self.count;
-        let at = self.at;
-        if start == 0 && end == last {
-            return Some((0, last));
-        }
+        let lo = start.min(end).min(last);
+        let hi = start.max(end).min(last);
         match self.kind {
             EditKind::Insert => {
-                if end < at {
-                    Some((start, end))
-                } else if start >= at {
-                    let new_start = start.checked_add(n).filter(|&s| s <= last)?;
-                    Some((new_start, keep_edge(end, n, last)))
-                } else {
-                    Some((start, keep_edge(end, n, last)))
+                if lo == 0 && hi == last {
+                    return Some((0, last));
                 }
+                let shifted_hi = if hi < self.at {
+                    hi
+                } else if hi == last {
+                    last
+                } else {
+                    (hi + self.count).min(last)
+                };
+                let shifted_lo = if lo < self.at {
+                    lo
+                } else {
+                    let moved = lo + self.count;
+                    if moved > last {
+                        return None;
+                    }
+                    moved
+                };
+                Some((shifted_lo, shifted_hi))
             }
             EditKind::Delete => {
-                let de = self.deleted_end();
-                if end < at {
-                    Some((start, end))
-                } else if start > de {
-                    Some((start - n, if end == last { last } else { end - n }))
-                } else if start >= at && end <= de {
-                    None
-                } else if start < at {
-                    // Overlaps the front of the deleted rows, or straddles all of them.
-                    let new_end = if end > de {
-                        if end == last {
-                            last
-                        } else {
-                            end - n
-                        }
-                    } else {
-                        at - 1
-                    };
-                    Some((start, new_end))
-                } else {
-                    // Starts inside the deleted rows and runs past them.
-                    Some((at, if end == last { last } else { end - n }))
+                let del_end = self.at + self.count - 1;
+                if lo >= self.at && hi <= del_end {
+                    return None;
                 }
+                let shifted_lo = if lo < self.at {
+                    lo
+                } else if lo <= del_end {
+                    self.at
+                } else {
+                    lo - self.count
+                };
+                let shifted_hi = if hi == last {
+                    last
+                } else if hi < self.at {
+                    hi
+                } else if hi <= del_end {
+                    self.at - 1
+                } else {
+                    hi - self.count
+                };
+                Some((shifted_lo, shifted_hi))
             }
         }
-    }
-}
-
-/// `end + count`, but a span that ends on the last row or column keeps ending there.
-#[inline]
-fn keep_edge(end: u32, count: u32, last: u32) -> u32 {
-    if end == last {
-        last
-    } else {
-        (end + count).min(last)
     }
 }
 

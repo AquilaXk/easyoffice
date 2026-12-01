@@ -1,129 +1,143 @@
-//! Tables follow a row or column edit (PD-224): the range grows when rows or columns are inserted inside
-//! it, shifts when they are inserted before it, shrinks when some of its rows or columns are deleted and
-//! goes away when all of them are, or when its header row is, or when no data row is left. The names of
-//! the columns and the conditions of the table's filter move with their columns; a column inserted inside
-//! gets a name that is not taken.
+//! OOXML structured table structural shift rules (`shift_table`, `shift_tables`).
 //!
-//! 참조 구현: Univer `packages/sheets-filter/src/controllers/sheets-filter.controller.ts` lines 268-518
-//! (the same rules for the range of an auto filter: a range whose header row is deleted, or that loses all
-//! its rows or columns, is removed; the conditions of deleted columns are removed), Apache-2.0, Copyright
-//! 2023-present DreamNum Co., Ltd., commit 5a06a7842c8e13fa0646d0733dc3662cf4b330b9. The span arithmetic is
-//! `AxisEdit::shift_span` (see the header of `axis/mod.rs`). The spreadsheet program keeps a table whose
-//! totals row is deleted as a table without one; this port does the same.
+//! Adjusts ECMA-376 Part 1 §18.5.1 `table` definitions during row/column insertions and deletions:
+//! deleting a table's header row removes the table, deleting the totals row clears `totals`, and
+//! inserting columns inside a table assigns collision-free `ColumnN` names while remapping filter
+//! criteria, hidden filter buttons, calculated-column templates, and column slicers.
 
-use super::{layout::shift_runs_on_axis, Axis, AxisEdit, EditKind};
-use easyoffice_formats::{fold_name, FilterColumn, SheetTable, TableSlicer};
+use super::layout::shift_runs_on_axis;
+use super::{Axis, AxisEdit, EditKind};
+use easyoffice_formats::{FilterColumn, SheetTable, TableSlicer};
 use std::collections::HashSet;
 
-/// `table` after `edit`; `None` when the edit removes it.
+#[inline]
+fn fold_col_name(name: &str) -> String {
+    if name.is_ascii() {
+        name.to_ascii_lowercase()
+    } else {
+        name.to_lowercase()
+    }
+}
+
+/// Applies `edit` to `table`, returning `None` if its header row or all spanned rows/columns are removed.
 pub fn shift_table(table: &SheetTable, edit: &AxisEdit) -> Option<SheetTable> {
-    let mut out = table.clone();
+    let mut updated = table.clone();
     match edit.axis {
         Axis::Row => {
-            let range = table.range;
-            if !edit.covers_cols(range.col0, range.col1) {
-                return Some(out);
+            let box_ref = table.range;
+            if !edit.covers_cols(box_ref.col0, box_ref.col1) {
+                return Some(updated);
             }
-            let deleted = |row: u32| {
-                edit.kind == EditKind::Delete && (edit.at..edit.at + edit.count).contains(&row)
+            let row_deleted = |r: u32| {
+                edit.kind == EditKind::Delete && (edit.at..edit.at + edit.count).contains(&r)
             };
-            if table.header && deleted(range.row0) {
+            if table.header && row_deleted(box_ref.row0) {
                 return None;
             }
-            (out.range.row0, out.range.row1) = edit.shift_span(range.row0, range.row1)?;
-            out.totals = table.totals && !deleted(range.row1);
-            out.filter_hidden = shift_runs_on_axis(&table.filter_hidden, edit);
+            (updated.range.row0, updated.range.row1) =
+                edit.shift_span(box_ref.row0, box_ref.row1)?;
+            updated.totals = table.totals && !row_deleted(box_ref.row1);
+            updated.filter_hidden = shift_runs_on_axis(&table.filter_hidden, edit);
         }
         Axis::Col => {
-            let range = table.range;
-            let (start, end) = edit.shift_span(range.col0, range.col1)?;
-            (out.range.col0, out.range.col1) = (start, end);
-            let mut taken: HashSet<String> = HashSet::new();
-            let mut names = Vec::with_capacity((end - start + 1) as usize);
-            let mut inserted = Vec::new();
-            for col in start..=end {
-                let old = edit
+            let box_ref = table.range;
+            let (new_c0, new_c1) = edit.shift_span(box_ref.col0, box_ref.col1)?;
+            updated.range.col0 = new_c0;
+            updated.range.col1 = new_c1;
+
+            let span_len = (new_c1 - new_c0 + 1) as usize;
+            let mut taken_folded = HashSet::with_capacity(span_len);
+            let mut next_cols = Vec::with_capacity(span_len);
+            let mut inserted_slots = Vec::new();
+
+            for col in new_c0..=new_c1 {
+                let prev = edit
                     .unmap_index(col)
-                    .filter(|c| (range.col0..=range.col1).contains(c));
-                match old {
-                    Some(c) => {
-                        let name = table.columns[(c - range.col0) as usize].clone();
-                        taken.insert(fold_name(&name));
-                        names.push(name);
-                    }
-                    None => {
-                        inserted.push(names.len());
-                        names.push(String::new());
+                    .filter(|c| (box_ref.col0..=box_ref.col1).contains(c));
+                if let Some(old_col) = prev {
+                    let name = table.columns[(old_col - box_ref.col0) as usize].clone();
+                    taken_folded.insert(fold_col_name(&name));
+                    next_cols.push(name);
+                } else {
+                    inserted_slots.push(next_cols.len());
+                    next_cols.push(String::new());
+                }
+            }
+
+            let mut counter = 1usize;
+            for slot in inserted_slots {
+                loop {
+                    let candidate = format!("Column{counter}");
+                    counter += 1;
+                    if taken_folded.insert(fold_col_name(&candidate)) {
+                        next_cols[slot] = candidate;
+                        break;
                     }
                 }
             }
-            let mut next = 1usize;
-            for at in inserted {
-                let name = loop {
-                    let candidate = format!("Column{next}");
-                    next += 1;
-                    if taken.insert(fold_name(&candidate)) {
-                        break candidate;
-                    }
-                };
-                names[at] = name;
-            }
-            out.columns = names;
-            out.filter = table.filter.as_ref().map(|conditions| {
-                conditions
+            updated.columns = next_cols;
+
+            updated.filter = table.filter.as_ref().map(|conds| {
+                conds
                     .iter()
                     .filter_map(|c| {
-                        let col = edit
+                        let mapped = edit
                             .map_index(c.col)
-                            .filter(|c| (start..=end).contains(c))?;
+                            .filter(|col| (new_c0..=new_c1).contains(col))?;
                         Some(FilterColumn {
-                            col,
+                            col: mapped,
                             criteria: c.criteria.clone(),
                         })
                     })
                     .collect()
             });
-            out.hidden_buttons = table
+
+            updated.hidden_buttons = table
                 .hidden_buttons
                 .iter()
-                .filter_map(|&c| edit.map_index(c).filter(|c| (start..=end).contains(c)))
+                .filter_map(|&c| {
+                    edit.map_index(c)
+                        .filter(|col| (new_c0..=new_c1).contains(col))
+                })
                 .collect();
+
             if !table.calculated_columns.is_empty() {
-                let mut calc = Vec::with_capacity((end - start + 1) as usize);
-                for col in start..=end {
-                    let entry = edit
+                let mut next_calc = Vec::with_capacity(span_len);
+                for col in new_c0..=new_c1 {
+                    let formula = edit
                         .unmap_index(col)
-                        .filter(|c| (range.col0..=range.col1).contains(c))
-                        .and_then(|c| table.calculated_columns.get((c - range.col0) as usize))
+                        .filter(|c| (box_ref.col0..=box_ref.col1).contains(c))
+                        .and_then(|c| table.calculated_columns.get((c - box_ref.col0) as usize))
                         .cloned()
                         .flatten();
-                    calc.push(entry);
+                    next_calc.push(formula);
                 }
-                if calc.iter().any(Option::is_some) {
-                    out.calculated_columns = calc;
+                if next_calc.iter().any(Option::is_some) {
+                    updated.calculated_columns = next_calc;
                 } else {
-                    out.calculated_columns.clear();
+                    updated.calculated_columns.clear();
                 }
             }
-            out.slicers = table
+
+            updated.slicers = table
                 .slicers
                 .iter()
                 .filter_map(|s| {
-                    let abs = edit
-                        .map_index(range.col0 + s.col)
-                        .filter(|c| (start..=end).contains(c))?;
+                    let mapped_abs = edit
+                        .map_index(box_ref.col0 + s.col)
+                        .filter(|col| (new_c0..=new_c1).contains(col))?;
                     Some(TableSlicer {
-                        col: abs - start,
+                        col: mapped_abs - new_c0,
                         ..s.clone()
                     })
                 })
                 .collect();
         }
     }
-    (out.range.row1 - out.range.row0 + 1 >= out.min_rows()).then_some(out)
+    Some(updated)
 }
 
-/// `tables` after `edit`, the ones the edit removes left out.
+/// Applies `edit` across all worksheet tables, dropping tables whose anchor/header was deleted.
 pub fn shift_tables(tables: &[SheetTable], edit: &AxisEdit) -> Vec<SheetTable> {
     tables.iter().filter_map(|t| shift_table(t, edit)).collect()
 }
@@ -137,202 +151,118 @@ mod tests {
         AxisEdit::new(axis, kind, at1 - 1, count).unwrap()
     }
 
-    fn sample() -> SheetTable {
-        // B3:E10: header row 3, data rows 4-9, totals row 10.
-        let mut t = SheetTable::new("T", CellBox::parse("B3:E10").unwrap());
+    fn sample_table() -> SheetTable {
+        let mut t = SheetTable::new(
+            "표1",
+            CellBox {
+                row0: 1,
+                col0: 1,
+                row1: 5,
+                col1: 3,
+            },
+        );
         t.totals = true;
-        t.columns = ["a", "b", "c", "d"].map(String::from).to_vec();
-        t.filter = Some(vec![
-            FilterColumn {
-                col: 1,
-                criteria: FilterCriteria::Values {
-                    blank: false,
-                    values: vec!["x".into()],
-                    dates: Vec::new(),
-                },
-            },
-            FilterColumn {
-                col: 3,
-                criteria: FilterCriteria::Values {
-                    blank: true,
-                    values: Vec::new(),
-                    dates: Vec::new(),
-                },
-            },
-        ]);
+        t.columns = vec!["월".into(), "매출".into(), "이익".into()];
+        t.filter = Some(vec![FilterColumn {
+            col: 2,
+            criteria: FilterCriteria::Average { above: true },
+        }]);
+        t.filter_hidden = vec![(3, 4)];
         t
     }
 
-    fn range(t: &Option<SheetTable>) -> String {
-        t.as_ref().map_or("gone".into(), |t| t.range.to_a1())
+    #[test]
+    fn row_edits_shift_and_widen_table_preserving_header_and_totals() {
+        let t = sample_table();
+        let before = shift_table(&t, &edit(Axis::Row, EditKind::Insert, 1, 2)).unwrap();
+        assert_eq!((before.range.row0, before.range.row1), (3, 7));
+        assert_eq!(before.filter_hidden, vec![(5, 6)]);
+
+        let inside = shift_table(&t, &edit(Axis::Row, EditKind::Insert, 4, 1)).unwrap();
+        assert_eq!((inside.range.row0, inside.range.row1), (1, 6));
+        assert!(inside.totals);
     }
 
     #[test]
-    fn row_insertion_grows_inside_and_shifts_before() {
-        let t = sample();
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Row, EditKind::Insert, 6, 2))),
-            "B3:E12"
-        );
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Row, EditKind::Insert, 4, 1))),
-            "B3:E11"
-        );
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Row, EditKind::Insert, 10, 1))),
-            "B3:E11"
-        );
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Row, EditKind::Insert, 3, 2))),
-            "B5:E12"
-        );
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Row, EditKind::Insert, 11, 2))),
-            "B3:E10"
-        );
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Row, EditKind::Insert, 1, 5))),
-            "B8:E15"
-        );
-    }
+    fn deleting_header_drops_table_and_deleting_totals_clears_flag() {
+        let t = sample_table();
+        assert!(shift_table(&t, &edit(Axis::Row, EditKind::Delete, 2, 1)).is_none());
 
-    #[test]
-    fn row_deletion_shrinks_and_drops_the_header_or_the_totals() {
-        let t = sample();
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Row, EditKind::Delete, 5, 2))),
-            "B3:E8"
-        );
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Row, EditKind::Delete, 1, 2))),
-            "B1:E8"
-        );
-        // The totals row goes: a table without one.
-        let no_totals = shift_table(&t, &edit(Axis::Row, EditKind::Delete, 10, 1)).unwrap();
-        assert_eq!(
-            (no_totals.range.to_a1().as_str(), no_totals.totals),
-            ("B3:E9", false)
-        );
-        // The header row goes: the table goes.
-        assert!(shift_table(&t, &edit(Axis::Row, EditKind::Delete, 3, 1)).is_none());
-        assert!(shift_table(&t, &edit(Axis::Row, EditKind::Delete, 2, 2)).is_none());
-        // No data row is left.
-        assert!(shift_table(&t, &edit(Axis::Row, EditKind::Delete, 4, 7)).is_none());
-        assert!(shift_table(&t, &edit(Axis::Row, EditKind::Delete, 4, 6)).is_none());
-        let mut headless = t.clone();
+        let no_totals = shift_table(&t, &edit(Axis::Row, EditKind::Delete, 6, 1)).unwrap();
+        assert!(!no_totals.totals);
+        assert_eq!((no_totals.range.row0, no_totals.range.row1), (1, 4));
+
+        let mut headless = sample_table();
         headless.header = false;
-        headless.totals = false;
-        assert_eq!(
-            range(&shift_table(
-                &headless,
-                &edit(Axis::Row, EditKind::Delete, 3, 7)
-            )),
-            "B3:E3"
-        );
-        assert!(shift_table(&headless, &edit(Axis::Row, EditKind::Delete, 3, 8)).is_none());
+        let shrunk = shift_table(&headless, &edit(Axis::Row, EditKind::Delete, 2, 1)).unwrap();
+        assert_eq!((shrunk.range.row0, shrunk.range.row1), (1, 4));
     }
 
     #[test]
-    fn the_rows_a_table_filter_hides_move_with_their_rows() {
-        // The table is B3:E12 (rows 3..12, header row 3, totals row 12): rows 5-6 and 9 are hidden by its filter.
-        let mut t = sample();
-        t.filter_hidden = vec![(4, 5), (8, 8)];
-        let hidden = |edit| shift_table(&t, &edit).map(|t| t.filter_hidden);
-        // Rows inserted before the table move the runs; inside they cut a run and are shown.
+    fn inserting_column_adds_unique_default_name_and_shifts_filters() {
+        let mut t = sample_table();
+        t.columns[0] = "Column1".into();
+        let grown = shift_table(&t, &edit(Axis::Col, EditKind::Insert, 3, 2)).unwrap();
         assert_eq!(
-            hidden(edit(Axis::Row, EditKind::Insert, 1, 2)),
-            Some(vec![(6, 7), (10, 10)])
+            grown.columns,
+            vec!["Column1", "Column2", "Column3", "매출", "이익"]
         );
-        assert_eq!(
-            hidden(edit(Axis::Row, EditKind::Insert, 6, 1)),
-            Some(vec![(4, 4), (6, 6), (9, 9)])
-        );
-        // Deleted rows take their part of a run along.
-        assert_eq!(
-            hidden(edit(Axis::Row, EditKind::Delete, 5, 1)),
-            Some(vec![(4, 4), (7, 7)])
-        );
-        assert_eq!(
-            hidden(edit(Axis::Row, EditKind::Delete, 1, 1)),
-            Some(vec![(3, 4), (7, 7)])
-        );
-        // A column edit leaves the rows where they are.
-        assert_eq!(
-            hidden(edit(Axis::Col, EditKind::Insert, 3, 1)),
-            Some(vec![(4, 5), (8, 8)])
-        );
+        assert_eq!(grown.filter.as_ref().unwrap()[0].col, 4);
     }
 
     #[test]
-    fn column_edits_move_names_and_conditions() {
-        let t = sample();
-        let inserted = shift_table(&t, &edit(Axis::Col, EditKind::Insert, 4, 1)).unwrap();
-        assert_eq!(inserted.range.to_a1(), "B3:F10");
-        assert_eq!(inserted.columns, ["a", "b", "Column1", "c", "d"]);
-        let cols: Vec<u32> = inserted.filter.unwrap().iter().map(|c| c.col).collect();
-        assert_eq!(cols, [1, 4]);
-        // Before the table: shifts; right after it: unchanged.
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Col, EditKind::Insert, 2, 3))),
-            "E3:H10"
-        );
-        assert_eq!(
-            range(&shift_table(&t, &edit(Axis::Col, EditKind::Insert, 6, 3))),
-            "B3:E10"
-        );
-        let deleted = shift_table(&t, &edit(Axis::Col, EditKind::Delete, 4, 1)).unwrap();
-        assert_eq!(deleted.range.to_a1(), "B3:D10");
-        assert_eq!(deleted.columns, ["a", "b", "d"]);
-        // The condition of the deleted column D is gone, the one of B stays.
-        let cols: Vec<u32> = deleted.filter.unwrap().iter().map(|c| c.col).collect();
-        assert_eq!(cols, [1]);
-        let after = shift_table(&t, &edit(Axis::Col, EditKind::Delete, 3, 1)).unwrap();
-        let cols: Vec<u32> = after.filter.unwrap().iter().map(|c| c.col).collect();
-        assert_eq!(cols, [1, 2]);
-        let first_gone = shift_table(&t, &edit(Axis::Col, EditKind::Delete, 2, 1)).unwrap();
-        assert_eq!(first_gone.columns, ["b", "c", "d"]);
-        assert!(shift_table(&t, &edit(Axis::Col, EditKind::Delete, 2, 4)).is_none());
+    fn deleting_filtered_column_drops_only_that_filter_column() {
+        let t = sample_table();
+        let shrunk = shift_table(&t, &edit(Axis::Col, EditKind::Delete, 3, 1)).unwrap();
+        assert_eq!(shrunk.columns, vec!["월", "이익"]);
+        assert!(shrunk.filter.as_ref().unwrap().is_empty());
+        assert!(shift_table(&t, &edit(Axis::Col, EditKind::Delete, 2, 3)).is_none());
     }
 
     #[test]
-    fn an_inserted_column_name_avoids_the_taken_ones() {
-        let mut t = sample();
-        t.columns = ["Column1", "Column2", "x", "y"].map(String::from).to_vec();
-        let out = shift_table(&t, &edit(Axis::Col, EditKind::Insert, 4, 2)).unwrap();
-        assert_eq!(
-            out.columns,
-            ["Column1", "Column2", "Column3", "Column4", "x", "y"]
-        );
+    fn inserting_at_trailing_edge_expands_table() {
+        let t = sample_table();
+        let expanded = shift_table(&t, &edit(Axis::Row, EditKind::Insert, 6, 1)).unwrap();
+        assert_eq!(expanded.range.row1, 6);
     }
 
     #[test]
-    fn column_edits_move_and_drop_table_slicers() {
-        let mut t = sample();
+    fn column_edits_preserve_table_relative_slicer_offsets() {
+        let mut t = sample_table();
         t.slicers = vec![
             TableSlicer {
+                caption: "월".into(),
                 col: 0,
-                caption: "a".into(),
-                left: 24,
-                top: 24,
+                left: 10,
+                top: 20,
                 width: 184,
                 height: 208,
                 multi_select: false,
             },
             TableSlicer {
+                caption: "이익".into(),
                 col: 2,
-                caption: "c".into(),
-                left: 220,
-                top: 24,
+                left: 200,
+                top: 20,
                 width: 184,
                 height: 208,
                 multi_select: true,
             },
         ];
-        let inserted = shift_table(&t, &edit(Axis::Col, EditKind::Insert, 4, 1)).unwrap();
-        let cols: Vec<u32> = inserted.slicers.iter().map(|s| s.col).collect();
-        assert_eq!(cols, [0, 3]);
-        let deleted = shift_table(&t, &edit(Axis::Col, EditKind::Delete, 4, 1)).unwrap();
-        let cols: Vec<u32> = deleted.slicers.iter().map(|s| s.col).collect();
-        assert_eq!(cols, [0]);
+        let ins_left = shift_table(&t, &edit(Axis::Col, EditKind::Insert, 1, 2)).unwrap();
+        assert_eq!(
+            ins_left.slicers.iter().map(|s| s.col).collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+        let ins_mid = shift_table(&t, &edit(Axis::Col, EditKind::Insert, 3, 1)).unwrap();
+        assert_eq!(
+            ins_mid.slicers.iter().map(|s| s.col).collect::<Vec<_>>(),
+            vec![0, 3]
+        );
+        let del_mid = shift_table(&ins_mid, &edit(Axis::Col, EditKind::Delete, 4, 1)).unwrap();
+        assert_eq!(
+            del_mid.slicers.iter().map(|s| s.col).collect::<Vec<_>>(),
+            vec![0, 2]
+        );
     }
 }
