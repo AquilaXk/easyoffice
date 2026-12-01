@@ -130,10 +130,18 @@
       $("btn-slide-layout-ok")?.focus?.();
     }
 
+    function syncLayoutMenu(layoutKey) {
+      const active = codec.normalizeLayout(layoutKey);
+      document.querySelectorAll('#menu-bar [data-slide-act^="set-layout:"]').forEach((el) => {
+        el.setAttribute("aria-checked", el.dataset.slideAct === "set-layout:" + active ? "true" : "false");
+      });
+    }
+
     function applyLayoutDialog() {
       const chosen = codec.normalizeLayout(kit.val("slide-layout-dialog-select"));
       kit.closeDialog("slide-layout-dialog");
       canvas.setSlideLayout(chosen, { recordUndo: true });
+      syncLayoutMenu(chosen);
     }
 
     // ---- 2. Shape dialog ---------------------------------------------------------------------
@@ -356,6 +364,10 @@
         canvas.sendToBack();
       } else if (act === "delete-element") {
         canvas.deleteElement();
+      } else if (act.startsWith("set-layout:")) {
+        const chosen = codec.normalizeLayout(act.slice("set-layout:".length));
+        canvas.setSlideLayout(chosen, { recordUndo: true });
+        syncLayoutMenu(chosen);
       } else if (act.startsWith("align-") || act.startsWith("distribute-")) {
         host.__EASYOFFICE_SLIDE_CONTEXT_MENU__?.alignElements?.(act);
       } else {

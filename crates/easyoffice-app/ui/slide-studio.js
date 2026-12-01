@@ -21,6 +21,7 @@
     up: "moveUp",
     down: "moveDown",
     hide: "toggleHidden",
+    layout: "openLayout",
   };
 
   function slideLabel(slide) {
@@ -210,7 +211,11 @@
     const moveUp = (idx = getActiveSlideIndex()) => moveSlide(idx, idx - 1);
     const moveDown = (idx = getActiveSlideIndex()) => moveSlide(idx, idx + 1);
     const toggleHidden = (idx = getActiveSlideIndex()) => slidePage?.toggleHidden?.(idx);
-    const operations = { add: addSlide, duplicate: duplicateSlide, remove: removeSlide, moveUp, moveDown, toggleHidden };
+    const openLayout = (idx = getActiveSlideIndex()) => {
+      if (idx !== getActiveSlideIndex()) getPanels().switchToSlideIndex(idx);
+      slideDialogs?.openLayoutDialog?.();
+    };
+    const operations = { add: addSlide, duplicate: duplicateSlide, remove: removeSlide, moveUp, moveDown, toggleHidden, openLayout };
 
     function setDeckAspect(value, options = {}) {
       if (!pageSize.isKnownAspect(value) || value === deckAspect()) return;
@@ -360,6 +365,9 @@
       if (select) select.value = pageSize.customSizeOf(aspect) ? "custom" : aspect;
       const layoutSel = byId("slide-layout-select");
       if (layoutSel) layoutSel.value = layout;
+      document.querySelectorAll('#menu-bar [data-slide-act^="set-layout:"]').forEach((el) => {
+        el.setAttribute("aria-checked", el.dataset.slideAct === "set-layout:" + layout ? "true" : "false");
+      });
       if (stage) host.__EASYOFFICE_SLIDE_EXT__?.paintStage(document, stage, deck[activeIdx], activeIdx, slideCanvas?.stageSize?.() || { w: 960, h: 540 });
       slidePage?.refresh?.(activeIdx);
       slideCanvas?.render?.();

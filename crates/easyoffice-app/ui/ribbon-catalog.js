@@ -11,12 +11,12 @@
   };
 
   const MODULE_SPECS = {
-    DOC: "워드프로세서 문서 (.docx / .dotx / .rtf)",
-    HWP: "한글 문서 (.hwpx / .hwtx / .hwp / .hwt)",
-    SHEET: "스프레드시트 통합 문서 (.xlsx / .xls / .ods)",
-    SLIDE: "프레젠테이션 슬라이드 (.pptx / .ppsx / .odp)",
-    PDF: "PDF 문서 검토 및 양식 (.pdf)",
-    CONV: "통합 문서 포맷 상호 변환",
+    DOC: "문서",
+    HWP: "한글",
+    SHEET: "시트",
+    SLIDE: "슬라이드",
+    PDF: "PDF",
+    CONV: "변환",
   };
 
   const CONTEXTUAL_TOOL_BADGES = {

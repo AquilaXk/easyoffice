@@ -7371,3 +7371,12 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 하이픈 패턴 크레이트는 ~1.5 MB 바이너리 크기 증가가 PD-293 예산과 충돌해 도입하지 않고 WebKit 네이티브 CSS 하이픈 엔진을 사용한다. (2) 기존 `RichPageFrame`, `safe_field_code`, `safe_bookmark_name`, `push_marked_run`, `doc-pages.js` `printPlan`, `sheet-dialog-kit`, `withUndo`를 그대로 확장했다. (3) 이식한 외부 코드는 없다.
 - **Verified by** `cargo test -p easyoffice-formats --test doc_p15_pd421 --test doc_parity_pd395 --test hwpx_pages_ppt_pd332`, `cargo test -p easyoffice-app --test doc_p15_ipc_pd421`, `cargo test -p easyoffice-desktop native_menu`, `node --test scripts/test-webui-doc-p15-pd421.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-native-menu.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** 오프라인 Rust PDF 내보내기에서 다국어 하이픈 줄 바꿈이 필요하거나 워터마크 글꼴·색·그림 워터마크를 추가할 때.
+
+## PD-422 — 슬라이드별 레이아웃 변경 메뉴·썸네일 우클릭 연동 및 리본 카탈로그 문구 정리 (2026-12-02)
+
+- **Decision (P2 로드맵)** `docs/office-parity.md`의 슬라이드 `슬라이드 레이아웃 바꾸기`를 `일부` → `있음`으로 완성하고(슬라이드 86.2% → 87.2%, 전체 92.7% → 93.0%) `ribbon-catalog.js`의 미표시 설명 문자열(`MODULE_SPECS`)을 짧은 모듈 이름으로 정리한다.
+  1. **슬라이드별 레이아웃 변경 (`index.html`, `slide-dialogs.js`, `slide-studio.js`)**: `슬라이드 ▸ 레이아웃` 하위 메뉴에 5종(`제목 슬라이드`, `제목 및 내용`, `구역 머리글`, `콘텐츠 2개`, `빈 화면`)을 `menuitemradio`로 두고 현재 슬라이드 전환·실행 취소·다시 실행마다 `aria-checked`를 동기화한다. 썸네일 우클릭 메뉴(`#slide-context-menu`)에도 `레이아웃…` 항목을 추가해 해당 슬라이드로 전환 뒤 레이아웃 대화상자를 연다.
+  2. **리본 카탈로그 정리 (`ribbon-catalog.js`)**: 테스트 호환을 위해 내보내기 키(`MODULE_SPECS`, `CONTEXTUAL_TOOL_BADGES`)는 유지하되, 화면에 노출되지 않는 `MODULE_SPECS`의 장문 확장자 설명을 짧은 모듈 이름(`문서`·`한글`·`시트`·`슬라이드`·`PDF`·`변환`)으로 축약했다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 의존성 없음. (2) 기존 `slide-canvas.js::setSlideLayout`({ recordUndo: true }), `SlideMasterLayout` 5종 PPTX/ODP 왕복, `slide-dialogs.js::openLayoutDialog`를 그대로 연결했다. (3) 이식 코드 없음.
+- **Verified by** `node --test scripts/test-webui-slide-layout-pd422.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
+- **Revisit when** `비교`·`제목만` 등 추가 마스터 레이아웃 프리셋이나 마스터 개체 직접 편집을 도입할 때.
