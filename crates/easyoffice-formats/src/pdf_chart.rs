@@ -652,8 +652,13 @@ fn draw_pie_chart(
         .enumerate()
         .filter_map(|(i, v)| v.filter(|x| x.is_finite() && *x > 0.0).map(|x| (i, x)))
         .collect();
-    let total: f64 = positive.iter().map(|(_, v)| *v).sum();
-    if !total.is_finite() || total <= 0.0 {
+    let max_val = positive.iter().map(|&(_, v)| v).fold(0.0_f64, f64::max);
+    let scaled_total: f64 = if max_val > 0.0 && max_val.is_finite() {
+        positive.iter().map(|&(_, v)| v / max_val).sum()
+    } else {
+        0.0
+    };
+    if !scaled_total.is_finite() || scaled_total <= 0.0 {
         let _ = scale;
         fill_circle(canvas, cx, cy, r, GRID_RGB);
         return;
@@ -662,7 +667,8 @@ fn draw_pie_chart(
     let lbl_pt = label_pt * 0.85;
     let mut angle = std::f64::consts::FRAC_PI_2;
     for (i, val) in positive {
-        let sweep = (val / total) * std::f64::consts::TAU;
+        let frac = (val / max_val) / scaled_total;
+        let sweep = frac * std::f64::consts::TAU;
         let next = angle - sweep;
         fill_pie_wedge(
             canvas,
@@ -676,7 +682,7 @@ fn draw_pie_chart(
             (0.8 * scale).max(0.4),
         );
         let cat_lbl = category_label(series, i);
-        if let Some(lbl) = fmt.format_label(val, Some(&cat_lbl), Some(val / total), format_tick) {
+        if let Some(lbl) = fmt.format_label(val, Some(&cat_lbl), Some(frac), format_tick) {
             let mid = (angle + next) * 0.5;
             let lw = width_pt(&lbl, lbl_pt);
             canvas.colored_text(

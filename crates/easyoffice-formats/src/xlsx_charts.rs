@@ -251,6 +251,7 @@ struct AxisParseState {
     title: String,
     min: Option<ChartAxisBound>,
     max: Option<ChartAxisBound>,
+    invalid_bound: bool,
     has_gridlines: bool,
 }
 
@@ -329,16 +330,20 @@ pub(crate) fn parse_chart_xml(
                     }
                     "scaling" if ax.depth > 0 && ax.scaling_depth == 0 => ax.scaling_depth = depth,
                     "min" if ax.scaling_depth > 0 => {
-                        ax.min = attrs
-                            .get("val")
-                            .and_then(|v| v.trim().parse::<f64>().ok())
-                            .and_then(ChartAxisBound::new);
+                        if let Some(raw) = attrs.get("val").filter(|v| !v.trim().is_empty()) {
+                            match raw.trim().parse::<f64>().ok().and_then(ChartAxisBound::new) {
+                                Some(b) => ax.min = Some(b),
+                                None => ax.invalid_bound = true,
+                            }
+                        }
                     }
                     "max" if ax.scaling_depth > 0 => {
-                        ax.max = attrs
-                            .get("val")
-                            .and_then(|v| v.trim().parse::<f64>().ok())
-                            .and_then(ChartAxisBound::new);
+                        if let Some(raw) = attrs.get("val").filter(|v| !v.trim().is_empty()) {
+                            match raw.trim().parse::<f64>().ok().and_then(ChartAxisBound::new) {
+                                Some(b) => ax.max = Some(b),
+                                None => ax.invalid_bound = true,
+                            }
+                        }
                     }
                     "majorGridlines" if ax.depth > 0 => ax.has_gridlines = true,
                     "title" if ax.depth > 0 && ax.title_depth == 0 => ax.title_depth = depth,
@@ -534,6 +539,9 @@ pub(crate) fn parse_chart_xml(
                         let is_primary_val =
                             !kind.is_some_and(ChartKind::has_numeric_x) || ax.pos != Some('b');
                         if is_primary_val {
+                            if ax.invalid_bound {
+                                return Ok(None);
+                            }
                             if ax.min.is_some() {
                                 format.y_min = ax.min;
                             }

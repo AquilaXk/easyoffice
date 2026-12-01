@@ -810,4 +810,62 @@ export const sheetSteps = [
     assert.ok(icons.every((c) => c.color === "rgba(0, 0, 0, 0)"), "the value the icon set hides is not drawn");
     assert.ok(printed.some((c) => c.text === "40" && c.icon), "the hidden value is still in the cell");
   }],
+
+  ["sheet chart dialog rejects overflowing and badInput bounds fail-closed and renders extreme single-bound SVG without NaN or Infinity (PD-419)", async (page) => {
+    const rows = [["항목", "값"], ["A", "1e308"], ["B", "5e307"]];
+    await page.click(td("A1"));
+    await paste(page, { "text/plain": asText(rows) });
+    await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="B3"]')?.textContent === "5e307");
+
+    await page.evaluate(() => document.querySelector('#menu-bar [data-studio-menu-cmd="insert-chart"]').click());
+    await page.waitForSelector("#sheet-chart-dialog[open]");
+    await page.fill("#sheet-chart-range", "A1:B3");
+
+    // 1. Overflowing pair (-1e308 / 1e308) stays open with error and creates no chart.
+    await page.fill("#sheet-chart-y-min", "-1e308");
+    await page.fill("#sheet-chart-y-max", "1e308");
+    await page.click("#btn-sheet-chart-ok");
+    const overflowState = await page.evaluate(() => ({
+      open: document.getElementById("sheet-chart-dialog").open,
+      status: document.getElementById("sheet-chart-status").textContent,
+      count: window.__EASYOFFICE_SHEET_LAYOUT__.chartsOf("Sheet1").length,
+    }));
+    assert.equal(overflowState.open, true, "overflowing yMin/yMax must keep dialog open");
+    assert.ok(overflowState.status.includes("범위"), `unexpected status: ${overflowState.status}`);
+    assert.equal(overflowState.count, 0);
+
+    // 2. Typing 1e309 into <input type="number"> triggers WebKit badInput and must fail closed.
+    await page.click("#sheet-chart-y-min");
+    await page.keyboard.press("Meta+a");
+    await page.keyboard.type("1e309");
+    await page.fill("#sheet-chart-y-max", "");
+    await page.click("#btn-sheet-chart-ok");
+    const badInputState = await page.evaluate(() => ({
+      open: document.getElementById("sheet-chart-dialog").open,
+      status: document.getElementById("sheet-chart-status").textContent,
+      count: window.__EASYOFFICE_SHEET_LAYOUT__.chartsOf("Sheet1").length,
+    }));
+    assert.equal(badInputState.open, true, "1e309 badInput must keep dialog open");
+    assert.ok(badInputState.status.includes("유한한 숫자"), `unexpected badInput status: ${badInputState.status}`);
+    assert.equal(badInputState.count, 0);
+
+    // 3. Single bound yMin=-1e308 paired with 1e308 cell value renders a valid live SVG with zero NaN/Infinity.
+    await page.fill("#sheet-chart-y-min", "-1e308");
+    await page.fill("#sheet-chart-y-max", "");
+    await page.click("#btn-sheet-chart-ok");
+    await page.waitForSelector(".sheet-chart-card svg.eo-chart-svg");
+    const svgAudit = await page.evaluate(() => {
+      const svg = document.querySelector(".sheet-chart-card svg.eo-chart-svg");
+      const html = svg?.outerHTML || "";
+      const bad = /(?:^|[^a-z])(?:nan|infinity)(?:[^a-z]|$)/i.test(html);
+      return {
+        bad,
+        bars: svg?.querySelectorAll(".eo-chart-bar").length || 0,
+        ticks: svg?.querySelectorAll(".eo-chart-tick").length || 0,
+      };
+    });
+    assert.equal(svgAudit.bad, false, "live WebKit chart SVG must contain no NaN/Infinity");
+    assert.equal(svgAudit.bars, 2, "expected 2 rendered bars");
+    assert.ok(svgAudit.ticks >= 2, "expected rendered Y-axis ticks");
+  }],
 ];

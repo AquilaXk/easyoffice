@@ -410,6 +410,38 @@ fn overflowing_axis_bound_span_fails_closed_in_model_and_xlsx() {
         unpacked[0].1.charts.is_empty(),
         "external XLSX chart with overflowing yMin/yMax span must fail closed"
     );
+
+    // External XLSX with non-finite <c:min val="NaN"/> or <c:max val="1e999"/> must fail closed.
+    for (label, min_val, max_val) in [
+        ("nan_min", "NaN", "300"),
+        ("inf_max", "0", "1e999"),
+        ("garbage_min", "not-a-num", "300"),
+    ] {
+        let entries = ZipArchiveCodec::unpack(&xlsx, &ZipSecurityPolicy::default()).unwrap();
+        let patched: Vec<(String, Vec<u8>)> = entries
+            .into_iter()
+            .map(|e| {
+                if e.path == "xl/charts/chart1.xml" {
+                    let xml = String::from_utf8(e.data)
+                        .unwrap()
+                        .replace(
+                            "<c:max val=\"300\"/>",
+                            &format!("<c:max val=\"{max_val}\"/>"),
+                        )
+                        .replace("<c:min val=\"0\"/>", &format!("<c:min val=\"{min_val}\"/>"));
+                    (e.path, xml.into_bytes())
+                } else {
+                    (e.path, e.data)
+                }
+            })
+            .collect();
+        let bad_xlsx = ZipArchiveCodec::pack(&patched).unwrap();
+        let (_, unpacked_bad) = OoxmlCodec::unpack_xlsx_with_styling(&bad_xlsx).unwrap();
+        assert!(
+            unpacked_bad[0].1.charts.is_empty(),
+            "{label}: external XLSX chart with non-finite/invalid axis bound must fail closed"
+        );
+    }
 }
 
 #[test]
@@ -559,7 +591,8 @@ fn pdf_chart_extreme_bounds_and_cell_values_emit_no_nan_or_inf() {
         }
     }
 
-    // Pie chart with sum overflowing f64::MAX must also emit no NaN/inf.
+    // Pie chart with sum overflowing f64::MAX must normalize by max_val, draw real 50%/50% wedges,
+    // and emit zero NaN/inf.
     let pie_styling = SheetStyling {
         charts: vec![SheetChart {
             id: "c-pie-overflow".to_string(),
@@ -591,4 +624,38 @@ fn pdf_chart_extreme_bounds_and_cell_values_emit_no_nan_or_inf() {
     let pie_pdf =
         encode_sheet_pdf("원형극단", &extreme_pie_sheets, &[pie_styling], &[]).expect("pie pdf");
     assert_pdf_streams_have_no_nan_or_inf(&pie_pdf, "pie_overflow_sum");
+    // Verify the normalized pie rendered actual wedge strokes ("h B Q") and 50% labels, not blank circle fallback.
+    let mut pie_streams = String::new();
+    let mut pos = 0usize;
+    while let Some(rel) = pie_pdf[pos..].windows(6).position(|w| w == b"stream") {
+        let mut start = pos + rel + 6;
+        if pie_pdf.get(start) == Some(&b'\r') {
+            start += 1;
+        }
+        if pie_pdf.get(start) == Some(&b'\n') {
+            start += 1;
+        } else {
+            pos = start;
+            continue;
+        }
+        let Some(end_rel) = pie_pdf[start..].windows(9).position(|w| w == b"endstream") else {
+            break;
+        };
+        let mut end = start + end_rel;
+        while end > start && matches!(pie_pdf[end - 1], b'\n' | b'\r') {
+            end -= 1;
+        }
+        let decoded = inflate_zlib(&pie_pdf[start..end], 4 * 1024 * 1024)
+            .unwrap_or_else(|_| pie_pdf[start..end].to_vec());
+        pie_streams.push_str(&String::from_utf8_lossy(&decoded));
+        pos = start + end_rel + 9;
+    }
+    assert!(
+        pie_streams.matches(" h B Q").count() >= 2,
+        "pie chart with [1e308, 1e308] must draw two normalized wedges, not a blank fallback circle"
+    );
+    assert!(
+        pie_streams.contains("50%"),
+        "pie chart with [1e308, 1e308] must emit 50% data labels"
+    );
 }

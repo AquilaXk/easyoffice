@@ -37,9 +37,13 @@
   function render(kit, document, svg, dataset, box, colors, chart) {
     if (!(box?.width > 0 && box?.height > 0)) return { ok: false, legendItems: [] };
     const rows = sliceRows(dataset);
-    let total = 0;
-    for (let i = 0; i < rows.length; i += 1) total += rows[i].value;
-    if (rows.length === 0 || !(total > 0) || !Number.isFinite(total)) return { ok: false, legendItems: [] };
+    let maxVal = 0;
+    for (let i = 0; i < rows.length; i += 1) if (rows[i].value > maxVal) maxVal = rows[i].value;
+    let scaledTotal = 0;
+    for (let i = 0; i < rows.length; i += 1) scaledTotal += rows[i].value / maxVal;
+    if (rows.length === 0 || !(maxVal > 0) || !(scaledTotal > 0) || !Number.isFinite(scaledTotal)) {
+      return { ok: false, legendItems: [] };
+    }
 
     const { makeSvgEl, seriesColor, round2 } = kit;
     const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
@@ -55,7 +59,8 @@
     let angle = START_RAD;
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i];
-      const sweep = rows.length === 1 ? TAU - FULL_CIRCLE_EPS : (row.value / total) * TAU;
+      const frac = (row.value / maxVal) / scaledTotal;
+      const sweep = rows.length === 1 ? TAU - FULL_CIRCLE_EPS : frac * TAU;
       const mid = angle + sweep / 2;
       const color = seriesColor(row.index);
       svg.appendChild(makeSvgEl(document, "path", {
@@ -72,10 +77,10 @@
         y: cy + midR * Math.sin(mid) + 3,
         val: row.value,
         cat: row.label,
-        pct: row.value / total,
+        pct: frac,
         allPercent: dataset.allPercent,
       });
-      legendItems[i] = { color, label: row.label + " (" + Math.round((row.value / total) * 1000) / 10 + "%)" };
+      legendItems[i] = { color, label: row.label + " (" + Math.round(frac * 1000) / 10 + "%)" };
       angle += sweep;
     }
     fmtApi?.renderDataLabels(document, svg, labels, chart, colors, kit);

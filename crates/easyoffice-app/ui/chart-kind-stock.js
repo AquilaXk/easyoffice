@@ -34,6 +34,7 @@
     }
 
     const { makeSvgEl, round2, buildNiceScale, formatTickValue, truncateLabel } = kit;
+    const norm = kit.normRatio || ((v, m, s) => (Number.isFinite(v) && Number.isFinite(m) && Number.isFinite(s) && s > 0 ? Math.max(0, Math.min(1, (v - m) / s || 0)) : 0));
     const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
     const showGrid = !fmtApi || fmtApi.showGridlines(chart);
     const candles = new Array(n);
@@ -57,9 +58,8 @@
     const scale = fmtApi
       ? fmtApi.resolveScale(buildNiceScale, minVal, maxVal, false, TARGET_TICKS, chart)
       : buildNiceScale(minVal, maxVal, false, TARGET_TICKS);
-    const span = scale.max - scale.min || 1;
-    const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
-    const clampY = (y) => Math.max(box.top, Math.min(box.top + box.height, y));
+    const span = scale.max - scale.min;
+    const yOf = (v) => box.top + box.height - norm(v, scale.min, span) * box.height;
 
     for (let t = 0; t < scale.ticks.length; t += 1) {
       const ty = round2(yOf(scale.ticks[t]));
@@ -119,8 +119,8 @@
       if (!c) continue;
       const color = c.close >= (c.open ?? c.close) ? RISE : FALL;
       const rx = round2(cx);
-      const yHigh = clampY(yOf(c.high));
-      const yLow = clampY(yOf(c.low));
+      const yHigh = yOf(c.high);
+      const yLow = yOf(c.low);
       svg.appendChild(makeSvgEl(document, "line", {
         class: "eo-chart-whisker",
         x1: rx,
@@ -132,7 +132,7 @@
         "data-index": i,
       }));
       if (c.open === null) {
-        const yClose = round2(clampY(yOf(c.close)));
+        const yClose = round2(yOf(c.close));
         svg.appendChild(makeSvgEl(document, "line", {
           class: "eo-chart-close-tick",
           x1: rx,
@@ -146,8 +146,8 @@
       } else {
         const topVal = Math.max(c.open, c.close);
         const botVal = Math.min(c.open, c.close);
-        const yTop = clampY(yOf(topVal));
-        const bodyH = Math.max(1, clampY(yOf(botVal)) - yTop);
+        const yTop = yOf(topVal);
+        const bodyH = Math.max(1, yOf(botVal) - yTop);
         svg.appendChild(makeSvgEl(document, "rect", {
           class: "eo-chart-candle",
           x: round2(cx - halfBody),

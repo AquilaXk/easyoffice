@@ -26,12 +26,13 @@
     if (!extent) return { ok: false, legendItems: [] };
 
     const { makeSvgEl, seriesColor, round2, buildNiceScale, formatTickValue, truncateLabel } = kit;
+    const norm = kit.normRatio || ((v, m, s) => (Number.isFinite(v) && Number.isFinite(m) && Number.isFinite(s) && s > 0 ? Math.max(0, Math.min(1, (v - m) / s || 0)) : 0));
     const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
     const scale = fmtApi
       ? fmtApi.resolveScale(buildNiceScale, Math.min(0, extent.min), Math.max(0, extent.max), true, TARGET_TICKS, chart)
       : buildNiceScale(Math.min(0, extent.min), Math.max(0, extent.max), true, TARGET_TICKS);
     const showGrid = !fmtApi || fmtApi.showGridlines(chart);
-    const span = scale.max - scale.min || 1;
+    const span = scale.max - scale.min;
     const cx = round2(box.left + box.width / 2);
     const cy = round2(box.top + box.height / 2);
     const radius = Math.max(MIN_RADIUS_PX, (Math.min(box.width, box.height) / 2) * RADIUS_RATIO);
@@ -54,7 +55,7 @@
     for (let t = 0; t < scale.ticks.length; t += 1) {
       const tick = scale.ticks[t];
       if (tick <= scale.min) continue;
-      const r = ((tick - scale.min) / span) * radius;
+      const r = norm(tick, scale.min, span) * radius;
       if (showGrid) {
         svg.appendChild(makeSvgEl(document, "polygon", {
           class: "eo-chart-gridline",
@@ -110,7 +111,7 @@
         const raw = vals[i];
         const finite = typeof raw === "number" && Number.isFinite(raw);
         const v = finite ? raw : scale.min;
-        const r = Math.max(0, Math.min(radius, ((v - scale.min) / span) * radius));
+        const r = norm(v, scale.min, span) * radius;
         const px = round2(cx + r * spokes[i].cos);
         const py = round2(cy - r * spokes[i].sin);
         pts[i] = { x: px, y: py };

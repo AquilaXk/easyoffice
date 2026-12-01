@@ -13,15 +13,15 @@
     const extent = kit.seriesExtent(dataset.series);
     if (n === 0 || !extent) return { ok: false, legendItems: [] };
     const { makeSvgEl, seriesColor, round2, buildNiceScale, formatTickValue, truncateLabel } = kit;
+    const norm = kit.normRatio || ((v, m, s) => (Number.isFinite(v) && Number.isFinite(m) && Number.isFinite(s) && s > 0 ? Math.max(0, Math.min(1, (v - m) / s || 0)) : 0));
     const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
     const scale = fmtApi
       ? fmtApi.resolveScale(buildNiceScale, Math.min(0, extent.min), Math.max(0, extent.max), true, 5, chart)
       : buildNiceScale(Math.min(0, extent.min), Math.max(0, extent.max), true, 5);
     const showGrid = !fmtApi || fmtApi.showGridlines(chart);
-    const span = scale.max - scale.min || 1;
-    const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
-    const clampY = (y) => Math.max(box.top, Math.min(box.top + box.height, y));
-    const baseNum = clampY(yOf(Math.max(scale.min, Math.min(0, scale.max))));
+    const span = scale.max - scale.min;
+    const yOf = (v) => box.top + box.height - norm(v, scale.min, span) * box.height;
+    const baseNum = yOf(Math.max(scale.min, Math.min(0, scale.max)));
     const base = round2(baseNum);
     const labels = [];
     for (const t of scale.ticks) {
@@ -39,7 +39,7 @@
     const [columns, ...lines] = dataset.series;
     columns.values.forEach((v, i) => {
       if (typeof v !== "number" || !Number.isFinite(v)) return;
-      const y = clampY(yOf(v));
+      const y = yOf(v);
       const topY = Math.min(y, baseNum);
       const barH = Math.max(1, Math.abs(baseNum - y));
       svg.appendChild(makeSvgEl(document, "rect", {
@@ -50,7 +50,7 @@
     });
     lines.forEach((s, k) => {
       const color = seriesColor(k + 1);
-      const pts = s.values.map((v, i) => (typeof v === "number" && Number.isFinite(v) ? { x: xOf(i), y: clampY(yOf(v)), i, v } : null)).filter(Boolean);
+      const pts = s.values.map((v, i) => (typeof v === "number" && Number.isFinite(v) ? { x: xOf(i), y: yOf(v), i, v } : null)).filter(Boolean);
       if (pts.length > 1) {
         svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-line", d: pts.map((p, j) => (j === 0 ? "M " : "L ") + round2(p.x) + " " + round2(p.y)).join(" "), fill: "none", stroke: color, "stroke-width": "2", "data-series": k + 1 }));
       }

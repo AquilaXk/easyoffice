@@ -389,12 +389,14 @@
     const n = Math.max(2, targetTicks);
     const step = span / (n - 1);
     if (!Number.isFinite(step) || !(step > 0)) return null;
+    const eps = step * 1e-9;
     const ticks = [];
     for (let i = 0; i < n; i += 1) {
       const t = i === 0 ? lo : i === n - 1 ? hi : Math.max(lo, Math.min(hi, lo + step * i));
-      ticks.push(Math.abs(t) < 1e-12 ? 0 : t);
+      const v = Math.abs(t) < eps ? 0 : t;
+      if (ticks.length === 0 || v > ticks[ticks.length - 1]) ticks.push(v);
     }
-    return { min: lo, max: hi, step, ticks };
+    return ticks.length >= 2 ? { min: lo, max: hi, step, ticks } : null;
   }
 
   function buildNiceScale(rawMin, rawMax, includeZero, targetTicks = 5) {
@@ -431,21 +433,25 @@
       !Number.isFinite(niceMin) ||
       !Number.isFinite(niceMax) ||
       !Number.isFinite(niceSpan) ||
-      !(niceSpan > 0)
+      !(niceSpan > 0) ||
+      !(niceMin + step > niceMin && niceMax - step < niceMax)
     ) {
       return linearScale(lo, hi, targetTicks) || defaultScale();
     }
     const count = Math.min(16, Math.max(1, Math.round(niceSpan / step)));
+    const keepExact = Math.max(Math.abs(niceMin), Math.abs(niceMax)) > step * 1e10;
     const ticks = [];
     for (let i = 0; i <= count; i += 1) {
-      const raw = niceMin + i * step;
-      const v = Math.abs(raw) < step * 1e-9 ? 0 : Number(raw.toPrecision(12));
-      if (!Number.isFinite(v)) return linearScale(lo, hi, targetTicks) || defaultScale();
+      const raw = i === 0 ? niceMin : i === count ? niceMax : Math.max(niceMin, Math.min(niceMax, niceMin + i * step));
+      const v = Math.abs(raw) < step * 1e-9 ? 0 : keepExact ? raw : Number(raw.toPrecision(12));
+      if (!Number.isFinite(v) || (ticks.length > 0 && v <= ticks[ticks.length - 1])) {
+        return linearScale(lo, hi, targetTicks) || defaultScale();
+      }
       ticks.push(v);
     }
     const outMin = ticks[0];
     const outMax = ticks[ticks.length - 1];
-    if (!Number.isFinite(outMax - outMin) || !(outMax > outMin)) {
+    if (ticks.length < 2 || !Number.isFinite(outMax - outMin) || !(outMax > outMin)) {
       return linearScale(lo, hi, targetTicks) || defaultScale();
     }
     return { min: outMin, max: outMax, step, ticks };
@@ -556,15 +562,19 @@
   const scaleOf = (lo, hi, z, n, ch) => (fmtApi() ? fmtApi().resolveScale(buildNiceScale, lo, hi, z, n, ch) : buildNiceScale(lo, hi, z, n));
   const showGrid = (ch) => !fmtApi() || fmtApi().showGridlines(ch);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const normRatio = (v, min, span) => {
+    if (!Number.isFinite(v) || !Number.isFinite(min) || !Number.isFinite(span) || !(span > 0)) return 0;
+    const r = (v - min) / span;
+    return Number.isNaN(r) ? 0 : clamp(r, 0, 1);
+  };
 
   function renderColumnPlot(document, svg, dataset, box, colors, chart) {
     const ext = seriesExtent(dataset.series);
     if (!ext) return false;
     const scale = scaleOf(ext.min, ext.max, true, 5, chart);
-    const span = scale.max - scale.min || 1;
-    const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
-    const clampY = (y) => clamp(y, box.top, box.top + box.height);
-    const zeroY = clampY(yOf(0));
+    const span = scale.max - scale.min;
+    const yOf = (v) => box.top + box.height - normRatio(v, scale.min, span) * box.height;
+    const zeroY = yOf(0);
     const labels = [];
 
     for (const tick of scale.ticks) {
@@ -591,7 +601,7 @@
       for (let s = 0; s < sCount; s += 1) {
         const val = dataset.series[s].values[c];
         if (typeof val !== "number" || !Number.isFinite(val)) continue;
-        const vy = clampY(yOf(val));
+        const vy = yOf(val);
         const topY = Math.min(vy, zeroY);
         const barH = Math.max(val === 0 ? 1 : 0.5, Math.abs(zeroY - vy));
         const bx = box.left + c * groupW + padX + s * barW;
@@ -614,10 +624,9 @@
     const ext = seriesExtent(dataset.series);
     if (!ext) return false;
     const scale = scaleOf(ext.min, ext.max, true, 5, chart);
-    const span = scale.max - scale.min || 1;
-    const xOf = (v) => box.left + ((v - scale.min) / span) * box.width;
-    const clampX = (x) => clamp(x, box.left, box.left + box.width);
-    const zeroX = clampX(xOf(0));
+    const span = scale.max - scale.min;
+    const xOf = (v) => box.left + normRatio(v, scale.min, span) * box.width;
+    const zeroX = xOf(0);
     const labels = [];
 
     for (const tick of scale.ticks) {
@@ -637,7 +646,7 @@
       for (let s = 0; s < sCount; s += 1) {
         const val = dataset.series[s].values[c];
         if (typeof val !== "number" || !Number.isFinite(val)) continue;
-        const vx = clampX(xOf(val));
+        const vx = xOf(val);
         const leftX = Math.min(vx, zeroX);
         const barW = Math.max(val === 0 ? 1 : 0.5, Math.abs(vx - zeroX));
         const by = box.top + c * groupH + padY + s * barH;
@@ -660,10 +669,9 @@
     const ext = seriesExtent(dataset.series);
     if (!ext) return false;
     const scale = scaleOf(ext.min, ext.max, true, 5, chart);
-    const span = scale.max - scale.min || 1;
-    const yOf = (v) => box.top + box.height - ((v - scale.min) / span) * box.height;
-    const clampY = (y) => clamp(y, box.top, box.top + box.height);
-    const zeroY = round2(clampY(yOf(0)));
+    const span = scale.max - scale.min;
+    const yOf = (v) => box.top + box.height - normRatio(v, scale.min, span) * box.height;
+    const zeroY = round2(yOf(0));
     const labels = [];
 
     for (const tick of scale.ticks) {
@@ -688,7 +696,7 @@
           continue;
         }
         const px = round2(xAt(c));
-        const py = round2(clampY(yOf(val)));
+        const py = round2(yOf(val));
         segments.push((penDown ? "L " : "M ") + px + " " + py);
         penDown = true;
         markers.push({ px, py, c, val });
@@ -710,20 +718,25 @@
     const first = dataset.series[0];
     if (!first) return { ok: false, legendItems: [] };
     const slices = [];
-    let total = 0;
+    let maxVal = 0;
     for (let i = 0; i < first.values.length; i += 1) {
       const v = first.values[i];
       if (typeof v === "number" && Number.isFinite(v) && v > 0) {
         slices.push({ index: i, label: dataset.categories[i] || String(i + 1), value: v, color: seriesColor(i) });
-        total += v;
+        if (v > maxVal) maxVal = v;
       }
     }
-    if (slices.length === 0 || !(total > 0) || !Number.isFinite(total)) return { ok: false, legendItems: [] };
+    let scaledTotal = 0;
+    for (let i = 0; i < slices.length; i += 1) scaledTotal += slices[i].value / maxVal;
+    if (slices.length === 0 || !(maxVal > 0) || !(scaledTotal > 0) || !Number.isFinite(scaledTotal)) {
+      return { ok: false, legendItems: [] };
+    }
 
     const cx = round2(box.left + box.width / 2);
     const cy = round2(box.top + box.height / 2);
     const radius = round2(Math.max(16, Math.min(box.width, box.height) * 0.43));
-    const legendItems = slices.map((sl) => ({ color: sl.color, label: sl.label + " (" + Math.round((sl.value / total) * 1000) / 10 + "%)" }));
+    const shareOf = (v) => (v / maxVal) / scaledTotal;
+    const legendItems = slices.map((sl) => ({ color: sl.color, label: sl.label + " (" + Math.round(shareOf(sl.value) * 1000) / 10 + "%)" }));
     const labels = [];
 
     if (slices.length === 1) {
@@ -735,7 +748,8 @@
 
     let angle = -Math.PI / 2;
     for (const sl of slices) {
-      const sweep = (sl.value / total) * Math.PI * 2;
+      const frac = shareOf(sl.value);
+      const sweep = frac * Math.PI * 2;
       const nextAngle = angle + sweep;
       const mid = angle + sweep / 2;
       const x1 = round2(cx + radius * Math.cos(angle));
@@ -745,7 +759,7 @@
       const largeArc = sweep > Math.PI ? 1 : 0;
       const d = `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2} Z`;
       svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-slice", d, fill: sl.color, stroke: colors.bg, "stroke-width": "1.2", "data-index": sl.index, "data-value": sl.value }));
-      labels.push({ x: cx + radius * 0.65 * Math.cos(mid), y: cy + radius * 0.65 * Math.sin(mid) + 3, val: sl.value, cat: sl.label, pct: sl.value / total, allPercent: dataset.allPercent });
+      labels.push({ x: cx + radius * 0.65 * Math.cos(mid), y: cy + radius * 0.65 * Math.sin(mid) + 3, val: sl.value, cat: sl.label, pct: frac, allPercent: dataset.allPercent });
       angle = nextAngle;
     }
     fmtApi()?.renderDataLabels(document, svg, labels, chart, colors, CHART_KIT);
@@ -778,21 +792,19 @@
 
     const xScale = buildNiceScale(minX, maxX, minX >= 0 && minX <= maxX * 0.25, 5);
     const yScale = scaleOf(minY, maxY, minY >= 0 && minY <= maxY * 0.25, 5, chart);
-    const xSpan = xScale.max - xScale.min || 1;
-    const ySpan = yScale.max - yScale.min || 1;
-    const xOf = (v) => box.left + ((v - xScale.min) / xSpan) * box.width;
-    const yOf = (v) => box.top + box.height - ((v - yScale.min) / ySpan) * box.height;
-    const clampX = (x) => clamp(x, box.left, box.left + box.width);
-    const clampY = (y) => clamp(y, box.top, box.top + box.height);
+    const xSpan = xScale.max - xScale.min;
+    const ySpan = yScale.max - yScale.min;
+    const xOf = (v) => box.left + normRatio(v, xScale.min, xSpan) * box.width;
+    const yOf = (v) => box.top + box.height - normRatio(v, yScale.min, ySpan) * box.height;
     const labels = [];
 
     for (const txVal of xScale.ticks) {
-      const tx = round2(clampX(xOf(txVal)));
+      const tx = round2(xOf(txVal));
       if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: tx, y1: box.top, x2: tx, y2: round2(box.top + box.height), stroke: colors.grid, "stroke-width": "1" }));
       svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-tick", x: tx, y: round2(box.top + box.height + 14), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "middle" }, formatTickValue(txVal, false)));
     }
     for (const tyVal of yScale.ticks) {
-      const ty = round2(clampY(yOf(tyVal)));
+      const ty = round2(yOf(tyVal));
       if (showGrid(chart)) svg.appendChild(makeSvgEl(document, "line", { class: "eo-chart-gridline", x1: box.left, y1: ty, x2: round2(box.left + box.width), y2: ty, stroke: colors.grid, "stroke-width": "1" }));
       svg.appendChild(makeSvgEl(document, "text", { class: "eo-chart-tick", x: round2(box.left - 6), y: round2(ty + 3), fill: colors.muted, "font-size": "9.5", "font-family": "sans-serif", "text-anchor": "end" }, formatTickValue(tyVal, dataset.allPercent)));
     }
@@ -804,12 +816,12 @@
       const pts = seriesPoints[s];
       if (pts.length > 1) {
         const sorted = [...pts].sort((a, b) => a.x - b.x);
-        const d = sorted.map((p, idx) => (idx === 0 ? "M " : "L ") + round2(clampX(xOf(p.x))) + " " + round2(clampY(yOf(p.y)))).join(" ");
+        const d = sorted.map((p, idx) => (idx === 0 ? "M " : "L ") + round2(xOf(p.x)) + " " + round2(yOf(p.y))).join(" ");
         svg.appendChild(makeSvgEl(document, "path", { class: "eo-chart-scatter-line", d, fill: "none", stroke: color, "stroke-width": "1.2", "stroke-opacity": "0.55", "data-series": s }));
       }
       for (const p of pts) {
-        const px = round2(clampX(xOf(p.x)));
-        const py = round2(clampY(yOf(p.y)));
+        const px = round2(xOf(p.x));
+        const py = round2(yOf(p.y));
         svg.appendChild(makeSvgEl(document, "circle", { class: "eo-chart-point", cx: px, cy: py, r: "3.6", fill: color, "data-series": s, "data-index": p.index, "data-x": p.x, "data-y": p.y }));
         labels.push({ x: px, y: Math.max(box.top + 8, py - 6), val: p.y, cat: dataset.categories[p.index], allPercent: dataset.allPercent });
       }
@@ -819,7 +831,7 @@
   }
 
   // What the renderers of the other kinds take from this file.
-  const CHART_KIT = Object.freeze({ makeSvgEl, seriesColor, round2, buildNiceScale, formatTickValue, truncateLabel, seriesExtent });
+  const CHART_KIT = Object.freeze({ makeSvgEl, seriesColor, round2, buildNiceScale, formatTickValue, truncateLabel, seriesExtent, normRatio });
 
   function renderChartSvg(opts) {
     const { document, chart, sheetName, sheetDataStore, forPrint = false } = opts;

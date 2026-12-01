@@ -386,4 +386,75 @@ test("Chart format rejects overflowing f64 axis span fail-closed and guards SVG 
     chart: { chartType: "doughnut", title: "Sub", dataRange: "A1:B3", legend: "right", showDataLabels: true, showDataLabelPct: true },
   });
   assertSvgHasNoNonFinite(subnormalDoughnutSvg, "subnormal_doughnut");
+
+  // 5. Real WebKit badInput (e.g. typing 1e309 into <input type="number">) must fail closed.
+  const badInputKit = {
+    $: (id) => (id === "sheet-chart-y-min" ? { value: "", validity: { badInput: true } } : { value: "", validity: { badInput: false } }),
+    val: () => "",
+    checked: () => false,
+  };
+  assert.ok(fmtApi.readDialog(badInputKit).error, "readDialog must reject validity.badInput on numeric bound inputs");
+  assert.throws(
+    () => fmtApi.copyFormat({ yMin: [10], yMax: 20 }, {}, { strict: true }),
+    /유한한 숫자/,
+    "copyFormat must reject non-scalar bound types"
+  );
+
+  // 6. Small positive custom bounds (1e-13..5e-13) keep distinct ticks and stay strictly inside SVG viewport.
+  const smallScale = fmtApi.resolveScale(svgApi.buildNiceScale, 1e-13, 5e-13, false, 5, { yMin: 1e-13, yMax: 5e-13 });
+  assert.ok(smallScale.ticks.length >= 2 && smallScale.ticks[0] > 0 && smallScale.ticks[smallScale.ticks.length - 1] === 5e-13);
+  for (let i = 1; i < smallScale.ticks.length; i += 1) {
+    assert.ok(smallScale.ticks[i] > smallScale.ticks[i - 1], `smallScale ticks must strictly increase: ${smallScale.ticks}`);
+  }
+  const smallStore = {
+    Sheet1: {
+      A1: { value: "X" }, B1: { value: "Y" },
+      A2: { value: "A" }, B2: { value: "2e-13" },
+      A3: { value: "B" }, B3: { value: "4e-13" },
+    },
+  };
+  const smallColSvg = svgApi.renderChartSvg({
+    document: h.document, sheetName: "Sheet1", sheetDataStore: smallStore, width: 420, height: 260,
+    chart: { chartType: "column", title: "Small", dataRange: "A1:B3", legend: "right", yMin: 1e-13, yMax: 5e-13, showGridlines: true },
+  });
+  for (const line of smallColSvg.querySelectorAll(".eo-chart-gridline")) {
+    const y1 = Number(line.getAttribute("y1"));
+    assert.ok(y1 >= 30 && y1 <= 245, `small-bound gridline escaped SVG viewport: y1=${y1}`);
+  }
+
+  // 7. Single-bound scales honor large bounds (1e20 / -1e20) and do not corrupt fractional ranges.
+  const largeMinSc = fmtApi.resolveScale(svgApi.buildNiceScale, 0, 100, true, 5, { yMin: 1e20 });
+  assert.equal(largeMinSc.min, 1e20);
+  assert.ok(largeMinSc.max > 1e20);
+  const largeNegMaxSc = fmtApi.resolveScale(svgApi.buildNiceScale, 0, 100, true, 5, { yMax: -1e20 });
+  assert.equal(largeNegMaxSc.max, -1e20);
+  assert.ok(largeNegMaxSc.min < -1e20);
+  const fracMaxSc = fmtApi.resolveScale(svgApi.buildNiceScale, 0.1, 0.5, true, 5, { yMax: 0.6 });
+  assert.equal(fracMaxSc.min, 0);
+  assert.equal(fracMaxSc.max, 0.6);
+
+  // 8. Large offset narrow spread (1e12..1e12+10) must produce strictly increasing ticks.
+  const narrowLarge = svgApi.buildNiceScale(1e12, 1e12 + 10, false, 5);
+  assert.ok(narrowLarge.ticks.length >= 2);
+  for (let i = 1; i < narrowLarge.ticks.length; i += 1) {
+    assert.ok(narrowLarge.ticks[i] > narrowLarge.ticks[i - 1], `narrowLarge ticks collapsed: ${narrowLarge.ticks}`);
+  }
+
+  // 9. Pie and doughnut charts with [1e308, 1e308] normalize by maxVal and render 2 valid slices (50% each).
+  const extremePieStore = {
+    Sheet1: {
+      A1: { value: "X" }, B1: { value: "Y" },
+      A2: { value: "A" }, B2: { value: "1e308" },
+      A3: { value: "B" }, B3: { value: "1e308" },
+    },
+  };
+  for (const kind of ["pie", "doughnut"]) {
+    const s = svgApi.renderChartSvg({
+      document: h.document, sheetName: "Sheet1", sheetDataStore: extremePieStore, width: 420, height: 260,
+      chart: { chartType: kind, title: kind, dataRange: "A1:B3", legend: "right", showDataLabels: true, showDataLabelPct: true },
+    });
+    assertSvgHasNoNonFinite(s, `extreme_${kind}_normalized`);
+    assert.equal(s.querySelectorAll(".eo-chart-slice").length, 2, `${kind} [1e308, 1e308] must render 2 normalized slices`);
+    assert.equal(s.querySelector(".eo-chart-empty"), null, `${kind} [1e308, 1e308] must not fall back to empty`);
+  }
 });

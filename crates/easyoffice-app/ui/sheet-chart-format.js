@@ -16,6 +16,9 @@
 
   function parseOptionalBound(raw) {
     if (raw === undefined || raw === null) return { ok: true, value: undefined };
+    if (typeof raw !== "number" && typeof raw !== "string") {
+      return { ok: false, error: "축 최솟값·최댓값은 유한한 숫자여야 합니다." };
+    }
     const text = String(raw).trim();
     if (text === "") return { ok: true, value: undefined };
     const n = Number(text);
@@ -67,6 +70,11 @@
   }
 
   function readDialog(kit) {
+    const minEl = typeof kit.$ === "function" ? kit.$("sheet-chart-y-min") : null;
+    const maxEl = typeof kit.$ === "function" ? kit.$("sheet-chart-y-max") : null;
+    if (minEl?.validity?.badInput || maxEl?.validity?.badInput) {
+      return { error: "축 최솟값·최댓값은 유한한 숫자여야 합니다." };
+    }
     const lo = parseOptionalBound(kit.val("sheet-chart-y-min"));
     if (!lo.ok) return { error: lo.error };
     const hi = parseOptionalBound(kit.val("sheet-chart-y-max"));
@@ -116,8 +124,9 @@
     const hasMax = typeof chart?.yMax === "number" && Number.isFinite(chart.yMax);
     if (!hasMin && !hasMax) return buildNiceScale(rawMin, rawMax, includeZero, maxTicks);
     const base = buildNiceScale(rawMin, rawMax, includeZero && !hasMin, maxTicks);
-    const lo = hasMin ? chart.yMin : Math.min(base.min, hasMax ? chart.yMax - 1 : base.min);
-    const hi = hasMax ? chart.yMax : Math.max(base.max, lo + 1);
+    const padFor = (v) => Math.max(1, Math.abs(v) * 0.1);
+    const lo = hasMin ? chart.yMin : (hasMax && base.min >= chart.yMax ? chart.yMax - padFor(chart.yMax) : base.min);
+    const hi = hasMax ? chart.yMax : (hasMin && base.max <= lo ? lo + padFor(lo) : base.max);
     const span = hi - lo;
     if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(span) || !(span > 0)) {
       return base;
@@ -125,11 +134,14 @@
     const count = Math.max(2, maxTicks);
     const step = span / (count - 1);
     if (!Number.isFinite(step) || !(step > 0)) return base;
+    const eps = step * 1e-9;
     const ticks = [];
     for (let i = 0; i < count; i += 1) {
       const raw = i === 0 ? lo : i === count - 1 ? hi : Math.max(lo, Math.min(hi, lo + step * i));
-      ticks.push(Math.abs(raw) < 1e-12 ? 0 : raw);
+      const v = Math.abs(raw) < eps ? 0 : raw;
+      if (ticks.length === 0 || v > ticks[ticks.length - 1]) ticks.push(v);
     }
+    if (ticks.length < 2) return base;
     return { min: lo, max: hi, step, ticks };
   }
 

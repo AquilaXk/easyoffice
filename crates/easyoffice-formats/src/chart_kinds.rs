@@ -438,21 +438,23 @@ fn linear_scale(lo: f64, hi: f64, max_ticks: usize) -> Option<NiceScale> {
     if !step.is_finite() || step <= 0.0 {
         return None;
     }
-    let ticks = (0..count)
-        .map(|i| match i {
+    let eps = step * 1e-9;
+    let mut ticks = Vec::with_capacity(count);
+    for k in 0..count {
+        let raw = match k {
             0 => lo,
-            k if k + 1 == count => hi,
-            k => {
-                let v = (lo + step * k as f64).clamp(lo, hi);
-                if v.abs() < step * 1e-9 {
-                    0.0
-                } else {
-                    v
-                }
-            }
-        })
-        .collect();
-    Some(NiceScale {
+            i if i + 1 == count => hi,
+            i => (lo + step * i as f64).clamp(lo, hi),
+        };
+        let v = if raw.abs() < eps { 0.0 } else { raw };
+        if !v.is_finite() {
+            return None;
+        }
+        if ticks.last().is_none_or(|&prev| v > prev) {
+            ticks.push(v);
+        }
+    }
+    (ticks.len() >= 2).then_some(NiceScale {
         min: lo,
         max: hi,
         ticks,
@@ -482,8 +484,8 @@ pub(crate) fn build_nice_scale(raw_min: f64, raw_max: f64, max_ticks: usize) -> 
     } else {
         (raw_max, raw_min)
     };
-    if (hi - lo).abs() < 1e-12 {
-        if lo.abs() < 1e-12 {
+    if lo == hi {
+        if lo == 0.0 {
             (lo, hi) = (0.0, 1.0);
         } else if lo > 0.0 {
             lo = 0.0;
@@ -500,38 +502,42 @@ pub(crate) fn build_nice_scale(raw_min: f64, raw_max: f64, max_ticks: usize) -> 
     let nice_min = (lo / step).floor() * step;
     let nice_max = (hi / step).ceil() * step;
     let nice_span = nice_max - nice_min;
+    let steps_f = (nice_span / step).round();
     if !step.is_finite()
         || step <= 0.0
         || !nice_min.is_finite()
         || !nice_max.is_finite()
         || !nice_span.is_finite()
         || nice_span <= 0.0
+        || !steps_f.is_finite()
+        || !(1.0..=16.0).contains(&steps_f)
+        || !(nice_min + step > nice_min && nice_max - step < nice_max)
     {
         return linear_scale(lo, hi, max_ticks).unwrap_or_else(default_scale);
     }
-    let mut ticks = Vec::with_capacity(max_ticks + 2);
-    let mut cur = nice_min;
-    let limit = nice_max + step * 0.25;
-    while cur.is_finite() && cur <= limit && ticks.len() < 12 {
-        let clamped = cur.clamp(nice_min, nice_max);
-        ticks.push(if clamped.abs() < step * 1e-9 {
-            0.0
+    let steps = steps_f as usize;
+    let eps = step * 1e-9;
+    let mut ticks = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let raw = if i == 0 {
+            nice_min
+        } else if i == steps {
+            nice_max
         } else {
-            clamped
-        });
-        cur += step;
+            (nice_min + step * i as f64).clamp(nice_min, nice_max)
+        };
+        let v = if raw.abs() < eps { 0.0 } else { raw };
+        if !v.is_finite() || ticks.last().is_some_and(|&prev| v <= prev) {
+            return linear_scale(lo, hi, max_ticks).unwrap_or_else(default_scale);
+        }
+        ticks.push(v);
     }
-    let max = if nice_span.abs() < 1e-12 {
-        nice_min + 1.0
-    } else {
-        nice_max
-    };
-    if ticks.is_empty() || !(max - nice_min).is_finite() || max <= nice_min {
+    if ticks.len() < 2 {
         return linear_scale(lo, hi, max_ticks).unwrap_or_else(default_scale);
     }
     NiceScale {
         min: nice_min,
-        max,
+        max: nice_max,
         ticks,
     }
 }
@@ -547,19 +553,28 @@ pub(crate) fn scale_with_format(
     if lo_opt.is_none() && hi_opt.is_none() {
         return base;
     }
-    let lo = lo_opt.unwrap_or_else(|| base.min.min(hi_opt.map_or(base.min, |h| h - 1.0)));
-    let hi = hi_opt.unwrap_or_else(|| base.max.max(lo + 1.0));
+    let pad = |v: f64| 1.0_f64.max(v.abs() * 0.1);
+    let lo = match (lo_opt, hi_opt) {
+        (Some(l), _) => l,
+        (None, Some(h)) if base.min >= h => h - pad(h),
+        _ => base.min,
+    };
+    let hi = match (lo_opt, hi_opt) {
+        (_, Some(h)) => h,
+        (Some(l), None) if base.max <= l => l + pad(l),
+        _ => base.max,
+    };
     linear_scale(lo, hi, max_ticks).unwrap_or(base)
 }
 
 pub(crate) fn format_tick(v: f64) -> String {
-    if !v.is_finite() || v.abs() < 1e-9 {
+    if !v.is_finite() || v == 0.0 {
         return "0".to_string();
     }
-    if (v - v.round()).abs() < 1e-6 && v.abs() < 1e12 {
+    if (v - v.round()).abs() < 1e-6 && v.abs() >= 1.0 && v.abs() < 1e12 {
         return format!("{}", v.round() as i64);
     }
-    if v.abs() >= 1e15 {
+    if v.abs() < 1e-2 || v.abs() >= 1e15 {
         return format!("{v:.2e}");
     }
     let s = format!("{v:.2}");
@@ -675,5 +690,91 @@ mod tests {
         assert_eq!(format_tick(f64::NAN), "0");
         assert_eq!(format_tick(f64::INFINITY), "0");
         assert!(format_tick(1e308).len() < 16);
+    }
+
+    #[test]
+    fn scale_ticks_stay_strictly_increasing_for_small_ranges_ulp_spreads_and_single_bounds() {
+        let assert_strict = |label: &str, s: &NiceScale| {
+            let span = s.max - s.min;
+            assert!(
+                s.min.is_finite() && s.max.is_finite() && span.is_finite() && span > 0.0,
+                "{label}: invalid bounds {}..{}",
+                s.min,
+                s.max
+            );
+            assert!(
+                s.ticks.len() >= 2,
+                "{label}: expected >=2 ticks, got {:?}",
+                s.ticks
+            );
+            for w in s.ticks.windows(2) {
+                assert!(
+                    w[0].is_finite() && w[1].is_finite() && w[1] > w[0],
+                    "{label}: non-monotonic or duplicate ticks {:?}",
+                    s.ticks
+                );
+            }
+            assert!(
+                s.ticks.first().copied().unwrap() >= s.min
+                    && s.ticks.last().copied().unwrap() <= s.max,
+                "{label}: ticks {:?} out of {}..{}",
+                s.ticks,
+                s.min,
+                s.max
+            );
+        };
+
+        // 1. Small positive scientific range must preserve its scale rather than collapsing to 0..1.
+        let small = build_nice_scale(1e-13, 5e-13, 5);
+        assert_strict("small_range", &small);
+        assert!(
+            small.max <= 1e-11,
+            "small range collapsed to wide scale: {}..{}",
+            small.min,
+            small.max
+        );
+        assert_ne!(format_tick(1e-13), "0");
+
+        // 2. 1-ULP spread at 1e20 must not ULP-stall into 12 duplicate ticks.
+        let ulp_spread = build_nice_scale(1e20, 1e20 + 16_384.0, 5);
+        assert_strict("ulp_spread_1e20", &ulp_spread);
+
+        // 3. Large single bound must not collapse lo + 1.0 == lo and drop user bound.
+        let large_min = ChartFormatOptions {
+            y_min: ChartAxisBound::new(1e20),
+            ..ChartFormatOptions::default()
+        };
+        let sc_large_min = scale_with_format(0.0, 100.0, 5, &large_min);
+        assert_strict("single_min_1e20", &sc_large_min);
+        assert_eq!(sc_large_min.min, 1e20);
+        assert!(sc_large_min.max > 1e20);
+
+        let large_neg_max = ChartFormatOptions {
+            y_max: ChartAxisBound::new(-1e20),
+            ..ChartFormatOptions::default()
+        };
+        let sc_large_neg_max = scale_with_format(0.0, 100.0, 5, &large_neg_max);
+        assert_strict("single_max_neg_1e20", &sc_large_neg_max);
+        assert_eq!(sc_large_neg_max.max, -1e20);
+        assert!(sc_large_neg_max.min < -1e20);
+
+        // 4. Fractional range single bound must not force negative floor / +1 ceiling.
+        let frac_max = ChartFormatOptions {
+            y_max: ChartAxisBound::new(0.6),
+            ..ChartFormatOptions::default()
+        };
+        let sc_frac_max = scale_with_format(0.0, 0.5, 5, &frac_max);
+        assert_strict("frac_single_max", &sc_frac_max);
+        assert_eq!(sc_frac_max.min, 0.0);
+        assert_eq!(sc_frac_max.max, 0.6);
+
+        let frac_min = ChartFormatOptions {
+            y_min: ChartAxisBound::new(0.2),
+            ..ChartFormatOptions::default()
+        };
+        let sc_frac_min = scale_with_format(0.1, 0.5, 5, &frac_min);
+        assert_strict("frac_single_min", &sc_frac_min);
+        assert_eq!(sc_frac_min.min, 0.2);
+        assert_eq!(sc_frac_min.max, 0.5);
     }
 }

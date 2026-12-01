@@ -29,6 +29,7 @@
   function render(kit, document, svg, dataset, box, colors, chart) {
     if (!(box?.width > 0 && box?.height > 0)) return { ok: false, legendItems: [] };
     const { makeSvgEl, seriesColor, round2, buildNiceScale, formatTickValue } = kit;
+    const norm = kit.normRatio || ((v, m, s) => (Number.isFinite(v) && Number.isFinite(m) && Number.isFinite(s) && s > 0 ? Math.max(0, Math.min(1, (v - m) / s || 0)) : 0));
     const fmtApi = host.__EASYOFFICE_SHEET_CHART_FORMAT__;
     const showGrid = !fmtApi || fmtApi.showGridlines(chart);
     const groups = pairs(dataset);
@@ -67,15 +68,13 @@
     const yScale = fmtApi
       ? fmtApi.resolveScale(buildNiceScale, minY, maxY, minY >= 0 && minY <= maxY * 0.25, TARGET_TICKS, chart)
       : buildNiceScale(minY, maxY, minY >= 0 && minY <= maxY * 0.25, TARGET_TICKS);
-    const xSpan = xScale.max - xScale.min || 1;
-    const ySpan = yScale.max - yScale.min || 1;
-    const xOf = (v) => box.left + ((v - xScale.min) / xSpan) * box.width;
-    const yOf = (v) => box.top + box.height - ((v - yScale.min) / ySpan) * box.height;
-    const clampX = (x) => Math.max(box.left, Math.min(box.left + box.width, x));
-    const clampY = (y) => Math.max(box.top, Math.min(box.top + box.height, y));
+    const xSpan = xScale.max - xScale.min;
+    const ySpan = yScale.max - yScale.min;
+    const xOf = (v) => box.left + norm(v, xScale.min, xSpan) * box.width;
+    const yOf = (v) => box.top + box.height - norm(v, yScale.min, ySpan) * box.height;
 
     for (let i = 0; i < xScale.ticks.length; i += 1) {
-      const tx = round2(clampX(xOf(xScale.ticks[i])));
+      const tx = round2(xOf(xScale.ticks[i]));
       if (showGrid) {
         svg.appendChild(makeSvgEl(document, "line", {
           class: "eo-chart-gridline",
@@ -149,8 +148,8 @@
       const sorted = bubbles[g].slice().sort((a, b) => b.size - a.size);
       for (let i = 0; i < sorted.length; i += 1) {
         const b = sorted[i];
-        const bx = round2(clampX(xOf(b.x)));
-        const by = round2(clampY(yOf(b.y)));
+        const bx = round2(xOf(b.x));
+        const by = round2(yOf(b.y));
         const br = round2(radiusOf(b.size, maxSize, maxRadius));
         svg.appendChild(makeSvgEl(document, "circle", {
           class: "eo-chart-bubble",
