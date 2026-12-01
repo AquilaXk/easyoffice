@@ -16,6 +16,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 # The desktop shell crate (crates/easyoffice-desktop, Tauri v2: WebView2 on Windows, WKWebView on
 # macOS, WebKitGTK on Linux) is excluded from the cross-platform engine gates and verified on its own in
@@ -206,7 +208,7 @@ jobs:
   verify:
     name: verify
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -531,7 +533,7 @@ jobs:
     name: Verify Rust Core & Tauri Shell (Windows x64)
     runs-on: windows-latest
     # Cold build after the rhwp 0.9.1 bump ran past 50 min; the Rust cache saves only on success, so allow a cold run to finish once.
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
