@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "easyoffice-formats"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "adler2",
  "aes",
@@ -487,7 +487,7 @@ dependencies = [
 
 [[package]]
 name = "easyoffice-quicklook-ffi"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "easyoffice-formats",
