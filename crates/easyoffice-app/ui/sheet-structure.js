@@ -98,6 +98,7 @@
     const tabs = host.__EASYOFFICE_CREATE_SHEET_TABS__({ ...deps, ui: tabUi });
     const tabMenu = host.__EASYOFFICE_CREATE_SHEET_TAB_MENU__({ document, getTabs: () => tabs, ui: tabUi });
     const mediaUi = host.__EASYOFFICE_CREATE_SHEET_MEDIA_UI__?.(deps) ?? null;
+    const shapeUi = host.__EASYOFFICE_CREATE_SHEET_SHAPE_UI__?.(deps) ?? null;
     const noteUi = host.__EASYOFFICE_CREATE_SHEET_NOTE_UI__?.(deps) ?? null;
     const viewOptions = host.__EASYOFFICE_CREATE_SHEET_VIEW_OPTIONS__?.(deps) ?? null;
     const gotoUi = host.__EASYOFFICE_CREATE_SHEET_GOTO__?.(deps) ?? null;
@@ -234,6 +235,7 @@
         charts: json.charts || [],
         chartRefs: otherChartRefs(name),
         images: (json.images || []).map(({ data, ...rest }) => rest),
+        shapes: json.shapes || [],
         notes: json.notes || [],
         sparklines: json.sparklines || null,
         sparklineRefs: otherSparklineRefs(name),
@@ -604,6 +606,7 @@
       ...linkUi.actions,
       ...tableUi.actions,
       ...(mediaUi?.actions || {}),
+      ...(shapeUi?.actions || {}),
       ...(noteUi?.actions || {}),
       ...(viewOptions?.actions || {}),
       ...(gotoUi?.actions || {}),
@@ -800,6 +803,7 @@
       linkUi.bind();
       tableUi.bind();
       mediaUi?.bind();
+      shapeUi?.bind();
       noteUi?.bind();
       sparkUi?.bind();
       rowResize.bind();
@@ -854,6 +858,7 @@
 
     function syncLayers() {
       mediaUi?.syncLayer();
+      shapeUi?.syncLayer();
       noteUi?.syncLayer();
     }
 

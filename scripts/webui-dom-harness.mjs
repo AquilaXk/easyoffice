@@ -258,6 +258,7 @@ const PROD_APP_SCRIPTS = [
   "../crates/easyoffice-app/ui/sheet-tab-ui.js",
   "../crates/easyoffice-app/ui/sheet-tab-menu.js",
   "../crates/easyoffice-app/ui/sheet-media-ui.js",
+  "../crates/easyoffice-app/ui/sheet-shape-ui.js",
   "../crates/easyoffice-app/ui/sheet-note-ui.js",
   "../crates/easyoffice-app/ui/sheet-row-resize.js",
   "../crates/easyoffice-app/ui/sheet-size-dialogs.js",

@@ -255,6 +255,7 @@ const INSERT_SHEET: MenuSpec = menu(
         "table:insert",
         "sheet:insert-picture",
         "insert:shape",
+        "sheet:insert-textbox",
         "insert:chart",
         SHEET_SPARK,
         "insert:symbol",

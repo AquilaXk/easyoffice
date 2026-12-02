@@ -6,6 +6,11 @@
   const MAX_CHART_SERIES = 32;
   const MAX_IMAGES_PER_SHEET = 64;
   const MAX_IMAGES_WORKBOOK = 256;
+  const MAX_SHAPES_PER_SHEET = 64;
+  const MAX_SHAPES_WORKBOOK = 256;
+  const MAX_SHAPE_TEXT_BYTES = 8192;
+  const SHAPE_KINDS = Object.freeze(["rect", "roundRect", "ellipse", "triangle", "diamond", "rightArrow", "callout", "textBox"]);
+  const SHAPE_KIND_SET = new Set(SHAPE_KINDS);
   const MAX_SINGLE_IMAGE_BYTES = 32 * 1024 * 1024;
   const MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024;
   const MAX_NOTES_PER_SHEET = 4096;
@@ -227,11 +232,54 @@
     return [...byRef.values()];
   }
 
+  function normalizeShapeColor(val, fallback) {
+    if (val === "none" || val === null) return "none";
+    const s = String(val ?? "").trim();
+    if (!s) return fallback;
+    if (s.toLowerCase() === "none") return "none";
+    return /^#[0-9a-f]{6}$/i.test(s) ? s.toUpperCase() : fallback;
+  }
+
+  function shapesFromJson(rawList) {
+    if (rawList === undefined || rawList === null) return [];
+    if (!Array.isArray(rawList)) throw new Error("도형 목록 형식이 올바르지 않습니다.");
+    if (rawList.length > MAX_SHAPES_PER_SHEET) {
+      throw new Error("시트당 도형 수 한도(" + MAX_SHAPES_PER_SHEET + "개)를 초과했습니다.");
+    }
+    return rawList.map((item, idx) => {
+      if (!item || typeof item !== "object") throw new Error("도형 항목이 올바르지 않습니다.");
+      const kind = SHAPE_KIND_SET.has(item.kind) ? item.kind : "rect";
+      const isTb = kind === "textBox";
+      const fill = normalizeShapeColor(item.fill, isTb ? "#FFFFFF" : "#D9E1F2");
+      const stroke = normalizeShapeColor(item.stroke, "#4472C4");
+      const swNum = Number(item.strokeWidthPt);
+      const strokeWidthPt = Number.isFinite(swNum) && swNum >= 0 ? Math.min(100, Math.round(swNum * 100) / 100) : stroke === "none" ? 0 : 1.25;
+      const textColor = normalizeShapeColor(item.textColor, "#1F2937");
+      const fsNum = Number(item.fontSizePt);
+      const fontSizePt = Number.isFinite(fsNum) ? Math.max(6, Math.min(144, Math.round(fsNum))) : 11;
+      return {
+        id: trimUtf8(item.id || "shape-" + (idx + 1), 128),
+        name: trimUtf8(item.name || (isTb ? "텍스트 상자 " : "도형 ") + (idx + 1), 256),
+        kind,
+        text: trimUtf8(item.text ?? "", MAX_SHAPE_TEXT_BYTES),
+        fill,
+        stroke,
+        strokeWidthPt,
+        textColor: textColor === "none" ? "#1F2937" : textColor,
+        fontSizePt,
+        bold: item.bold === true,
+        italic: item.italic === true,
+        anchor: normalizeImageAnchor(item.anchor, isTb ? 200 : 180, isTb ? 76 : 96),
+      };
+    });
+  }
+
   host.__EASYOFFICE_SHEET_LAYOUT_OBJECTS__ = {
     MAX_CHARTS_PER_SHEET, MAX_CHART_SERIES, MAX_IMAGES_PER_SHEET, MAX_IMAGES_WORKBOOK,
+    MAX_SHAPES_PER_SHEET, MAX_SHAPES_WORKBOOK, MAX_SHAPE_TEXT_BYTES, SHAPE_KINDS,
     MAX_SINGLE_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES, MAX_NOTES_PER_SHEET, MAX_NOTES_WORKBOOK,
     MAX_NOTE_AUTHOR_BYTES, MAX_NOTE_TEXT_BYTES, EMU_PER_PX, DEFAULT_COL_PX,
     CHART_TYPES, CHART_LEGENDS, editAsOf, emuOffsets, trimUtf8, parseRef1,
-    normalizeChartAnchor, chartsFromJson, parseImageHeader, normalizeImageAnchor, imagesFromJson, notesFromJson,
+    normalizeChartAnchor, chartsFromJson, parseImageHeader, normalizeImageAnchor, imagesFromJson, shapesFromJson, notesFromJson,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

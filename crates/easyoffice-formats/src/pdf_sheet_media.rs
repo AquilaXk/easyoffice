@@ -358,6 +358,10 @@ pub(crate) fn extend_used_bounds(
         let (fc, fr, _, _, tc, tr, _, _) = effective_image_two_cell(&img.anchor, &grid);
         used = expand_bounds(used, (fr, fc, tr, tc), max_cells);
     }
+    for shape in &styling.shapes {
+        let (fc, fr, _, _, tc, tr, _, _) = effective_image_two_cell(&shape.anchor, &grid);
+        used = expand_bounds(used, (fr, fc, tr, tc), max_cells);
+    }
     for &packed in styling.notes.keys() {
         let r = (packed >> 32) as u32;
         let c = (packed & 0xFFFF_FFFF) as u32;
@@ -396,7 +400,7 @@ pub(crate) fn render_sheet_overlays(
         ys
     };
     draw_sheet_notes_indicators(canvas, styling, page_cols, page_rows, col_xs, row_ys, scale);
-    if styling.charts.is_empty() && styling.images.is_empty() {
+    if styling.charts.is_empty() && styling.images.is_empty() && styling.shapes.is_empty() {
         return Vec::new();
     }
     let grid = match RowOffsets::of_with_area_pt(styling, area_rows.0, area_rows.1) {
@@ -409,7 +413,13 @@ pub(crate) fn render_sheet_overlays(
             row_ys, area_rows, scale,
         );
     }
-    draw_sheet_floating_images(
+    let xobjects = draw_sheet_floating_images(
         canvas, styling, &grid, page_cols, page_rows, col_xs, row_ys, area_rows, scale,
-    )
+    );
+    if !styling.shapes.is_empty() {
+        crate::sheet_styling::sheet_shapes::draw_sheet_floating_shapes(
+            canvas, styling, &grid, page_cols, page_rows, col_xs, row_ys, area_rows, scale,
+        );
+    }
+    xobjects
 }

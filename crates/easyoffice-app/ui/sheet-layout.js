@@ -24,6 +24,7 @@
   const MAX_MERGES = 100000;
   const MAX_CHARTS_PER_SHEET = OBJ?.MAX_CHARTS_PER_SHEET ?? 64, MAX_CHART_SERIES = OBJ?.MAX_CHART_SERIES ?? 32;
   const MAX_IMAGES_PER_SHEET = OBJ?.MAX_IMAGES_PER_SHEET ?? 64, MAX_IMAGES_WORKBOOK = OBJ?.MAX_IMAGES_WORKBOOK ?? 256, MAX_SINGLE_IMAGE_BYTES = OBJ?.MAX_SINGLE_IMAGE_BYTES ?? 32 * 1024 * 1024, MAX_TOTAL_IMAGE_BYTES = OBJ?.MAX_TOTAL_IMAGE_BYTES ?? 128 * 1024 * 1024;
+  const MAX_SHAPES_PER_SHEET = OBJ?.MAX_SHAPES_PER_SHEET ?? 64, MAX_SHAPES_WORKBOOK = OBJ?.MAX_SHAPES_WORKBOOK ?? 256, MAX_SHAPE_TEXT_BYTES = OBJ?.MAX_SHAPE_TEXT_BYTES ?? 8192;
   const MAX_NOTES_PER_SHEET = OBJ?.MAX_NOTES_PER_SHEET ?? 4096, MAX_NOTES_WORKBOOK = OBJ?.MAX_NOTES_WORKBOOK ?? 16384, MAX_NOTE_AUTHOR_BYTES = OBJ?.MAX_NOTE_AUTHOR_BYTES ?? 256, MAX_NOTE_TEXT_BYTES = OBJ?.MAX_NOTE_TEXT_BYTES ?? 32768, EMU_PER_PX = OBJ?.EMU_PER_PX ?? 9525;
   const CHART_TYPES = OBJ?.CHART_TYPES ?? Object.freeze(["column", "bar", "line", "pie", "scatter", "doughnut", "radar", "bubble", "stock", "combo"]);
   const CHART_LEGENDS = OBJ?.CHART_LEGENDS ?? Object.freeze(["right", "bottom", "top", "none", "left"]);
@@ -33,13 +34,13 @@
   let version = 0;
 
   function blank() {
-    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], notes: [], sparklines: null, noteMap: null, index: null, rows: null };
+    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], shapes: [], notes: [], sparklines: null, noteMap: null, index: null, rows: null };
   }
 
   const entry = (name) => bySheet[name] || (bySheet[name] = blank());
 
   function isEmpty(l) {
-    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.notes.length && !l.sparklines);
+    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.shapes.length && !l.notes.length && !l.sparklines);
   }
 
   function touch() {
@@ -325,6 +326,7 @@
     if (layout.charts?.length) out.charts = structuredClone(layout.charts);
     if (layout.pivots?.length) out.pivots = structuredClone(layout.pivots);
     if (layout.images?.length) out.images = structuredClone(layout.images);
+    if (layout.shapes?.length) out.shapes = structuredClone(layout.shapes);
     if (layout.notes?.length) out.notes = structuredClone(layout.notes);
     if (layout.sparklines) out.sparklines = structuredClone(layout.sparklines);
     return out;
@@ -365,6 +367,7 @@
   const parseImageHeader = (u8) => objApi()?.parseImageHeader(u8) ?? null;
   const normalizeImageAnchor = (raw, w, h) => objApi()?.normalizeImageAnchor(raw, w, h) ?? raw;
   const imagesFromJson = (rawList) => (objApi() ? objApi().imagesFromJson(rawList) : Array.isArray(rawList) ? structuredClone(rawList) : []);
+  const shapesFromJson = (rawList) => (objApi() ? objApi().shapesFromJson(rawList) : Array.isArray(rawList) ? structuredClone(rawList) : []);
   const notesFromJson = (rawList) => (objApi() ? objApi().notesFromJson(rawList) : Array.isArray(rawList) ? structuredClone(rawList) : []);
 
   function fromJson(json) {
@@ -402,6 +405,7 @@
         ? structuredClone(json.pivots)
         : [];
     layout.images = imagesFromJson(json?.images);
+    layout.shapes = shapesFromJson(json?.shapes);
     layout.notes = notesFromJson(json?.notes);
     layout.sparklines = Array.isArray(json?.sparklines?.groups) && json.sparklines.groups.length > 0 ? structuredClone(json.sparklines) : null; // PD-406
     return layout;
@@ -433,6 +437,7 @@
     const prevCharts = json && json.charts === undefined ? prev?.charts : undefined;
     const prevPivots = json && json.pivots === undefined ? prev?.pivots : undefined;
     const prevImages = json && json.images === undefined ? prev?.images : undefined;
+    const prevShapes = json && json.shapes === undefined ? prev?.shapes : undefined;
     const prevNotes = json && json.notes === undefined ? prev?.notes : undefined;
     // The engine's answer to a row or column edit does not carry the default row height: the sheet keeps its own.
     const prevDefault = json && json.defaultRowHeight === undefined ? prev?.defaultRowHeight : null;
@@ -453,6 +458,7 @@
     if (prevCharts?.length && layout.charts.length === 0) layout.charts = structuredClone(prevCharts);
     if (prevPivots?.length && layout.pivots.length === 0) layout.pivots = structuredClone(prevPivots);
     if (prevImages?.length && layout.images.length === 0) layout.images = structuredClone(prevImages);
+    if (prevShapes?.length && layout.shapes.length === 0) layout.shapes = structuredClone(prevShapes);
     // A fresh layout has no note index (`noteMap` is null), so the kept notes need none either.
     if (prevNotes?.length && layout.notes.length === 0) layout.notes = structuredClone(prevNotes);
     if (isEmpty(layout)) delete bySheet[name];
@@ -474,6 +480,15 @@
     const next = imagesFromJson(images);
     const layout = entry(name);
     layout.images = next;
+    if (isEmpty(layout)) delete bySheet[name];
+    touch();
+  }
+
+  const shapesOf = (name) => bySheet[name]?.shapes || [];
+  function setShapes(name, shapes) {
+    const next = shapesFromJson(shapes);
+    const layout = entry(name);
+    layout.shapes = next;
     if (isEmpty(layout)) delete bySheet[name];
     touch();
   }
@@ -805,9 +820,10 @@
     colHidden, hiddenColRuns, freezeOf, setFreeze, tabColorOf, setTabColor, hiddenOf, veryHiddenOf, setHiddenSheet,
     outlineOf, setOutline, rowHeightsOf, setRowHeights, defaultRowHeightOf, setDefaultRowHeight, defaultColPxOf: (name) => bySheet[name]?.defaultColPx || host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.colPx() || DEFAULT_COL_PX, DEFAULT_COL_PX, pageOf, setPage, protectOf, setProtect, unlockedOf, setUnlocked,
     getAll, replaceAll, setSheet, toJson, chartsOf, setCharts, pivotsOf, setPivots, pivotBox, pivotsIn, pivotAt,
-    imagesOf, setImages, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, parseImageHeader, normalizeImageAnchor, trimUtf8,
+    imagesOf, setImages, shapesOf, setShapes, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, parseImageHeader, normalizeImageAnchor, trimUtf8,
     MAX_MERGES, MAX_CHARTS_PER_SHEET, MAX_CHART_SERIES, CHART_TYPES, CHART_LEGENDS,
     MAX_IMAGES_PER_SHEET, MAX_IMAGES_WORKBOOK, MAX_SINGLE_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES,
+    MAX_SHAPES_PER_SHEET, MAX_SHAPES_WORKBOOK, MAX_SHAPE_TEXT_BYTES,
     MAX_NOTES_PER_SHEET, MAX_NOTES_WORKBOOK, MAX_NOTE_AUTHOR_BYTES, MAX_NOTE_TEXT_BYTES, EMU_PER_PX,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

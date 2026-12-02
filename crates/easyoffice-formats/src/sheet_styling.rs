@@ -70,6 +70,8 @@ pub(crate) mod sheet_row_height;
 pub(crate) mod sheet_row_offsets;
 #[path = "sheet_rules.rs"]
 pub(crate) mod sheet_rules;
+#[path = "sheet_shapes.rs"]
+pub(crate) mod sheet_shapes;
 #[path = "sheet_sparkline.rs"]
 pub(crate) mod sheet_sparkline;
 #[path = "sheet_spill.rs"]
@@ -178,6 +180,7 @@ pub use sheet_row_height::{
 };
 pub use sheet_row_offsets::{RowOffsets, SheetGrid};
 pub use sheet_rules::*;
+pub use sheet_shapes::*;
 pub use sheet_sparkline::*;
 pub use sheet_spill::*;
 pub use sheet_table::{
@@ -651,6 +654,10 @@ pub struct SheetStyling {
     pub images: Vec<SheetFloatingImage>,
     /// Floating pictures a reader turned away because a part was invalid or unsupported (PD-256).
     pub images_rejected: u32,
+    /// Floating vector shapes and text boxes attached to the sheet (PD-425).
+    pub shapes: Vec<SheetFloatingShape>,
+    /// Floating shapes a reader turned away because an entry was invalid or out of bounds (PD-425).
+    pub shapes_rejected: u32,
     /// Cell notes keyed by packed `(row << 32) | col` cell key (PD-256).
     pub notes: BTreeMap<u64, SheetCellNote>,
     /// Cell notes a reader turned away because a ref or entry was invalid (PD-256).
@@ -724,6 +731,7 @@ impl SheetStyling {
             && self.charts.is_empty()
             && self.pivots.is_empty()
             && self.images.is_empty()
+            && self.shapes.is_empty()
             && self.notes.is_empty()
             && self.phonetics.is_empty()
             && self.sparklines.is_empty()

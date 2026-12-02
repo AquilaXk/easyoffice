@@ -258,7 +258,7 @@
     "slide:align-top": "slide-act:align-top", "slide:align-middle": "slide-act:align-middle", "slide:align-bottom": "slide-act:align-bottom",
     "slide:distribute-h": "slide-act:distribute-h", "slide:distribute-v": "slide-act:distribute-v",
     "slide:delete-element": "slide-act:delete-element",
-    "sheet:insert-picture": "sheet-act:insert-picture",
+    "sheet:insert-picture": "sheet-act:insert-picture", "sheet:insert-textbox": "sheet-act:insert-textbox",
     "sheet:note-insert": "sheet-act:note-insert",
     "sheet:note-toggle-all": "sheet-act:note-toggle-all",
     "table:insert": "studio-cmd:insert-table",

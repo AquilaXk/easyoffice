@@ -106,6 +106,7 @@ const SHEET_DIALOGS = [
   ["슬라이서", "sheet-slicer-dialog", [...MAKE_TABLE, press('[data-table-act="slicer"]')]],
   ["새 표 스타일", "sheet-table-style-dialog", [...MAKE_TABLE, press("#btn-table-style"), press("[data-table-style-new]")]],
   ["그림", "sheet-image-dialog", [openPicture]],
+  ["도형 삽입", "sheet-shape-dialog", [click('[data-studio-menu-cmd="insert-shape"]')]],
   ["문서 속성", "doc-properties-dialog", [click('[data-studio-menu-cmd="doc-properties"]')]],
   ["문서 암호화", "office-password-dialog", [click('[data-studio-menu-cmd="doc-encrypt"]')]],
 ];

@@ -86,6 +86,7 @@ mod sheet_refs_ipc_tests;
 mod sheet_rules_ipc_tests;
 mod sheet_rules_json;
 mod sheet_session;
+mod sheet_shapes_json;
 mod sheet_sort_ipc;
 mod sheet_sparkline_json;
 mod sheet_structure_ipc;

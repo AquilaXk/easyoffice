@@ -71,7 +71,7 @@ pub(crate) fn write_edit_as(out: &mut String, edit_as: AnchorEdit) {
     }
 }
 
-fn parse_image_anchor(
+pub(crate) fn parse_image_anchor(
     val: Option<&StrictJsonValue>,
     grid: &SheetGrid<'_>,
 ) -> Result<ChartAnchor, EasyOfficeError> {
@@ -266,7 +266,7 @@ pub(crate) fn parse_images(
     Ok(out)
 }
 
-fn write_anchor_json(out: &mut String, a: &ChartAnchor) {
+pub(crate) fn write_anchor_json(out: &mut String, a: &ChartAnchor) {
     let _ = write!(
         out,
         "{{\"fromCol\":{},\"fromRow\":{},\"colOffEmu\":{},\"rowOffEmu\":{},\"toCol\":{},\"toRow\":{},\"toColOffEmu\":{},\"toRowOffEmu\":{},\"leftPx\":{},\"topPx\":{},\"widthPx\":{},\"heightPx\":{}",
@@ -395,6 +395,34 @@ pub(crate) fn shift_anchor_span(lo: u32, hi: u32, edit: &AxisEdit) -> (u32, u32)
     }
 }
 
+pub(crate) fn shift_floating_anchor(
+    mut anchor: ChartAnchor,
+    edit: &AxisEdit,
+    grid: &SheetGrid<'_>,
+) -> ChartAnchor {
+    // An absolute anchor stays where it is; the others move with their cells (a one-cell one keeps its size).
+    if anchor.edit_as != AnchorEdit::Absolute {
+        match edit.axis {
+            Axis::Row => {
+                let (fr, tr) = shift_anchor_span(anchor.from_row, anchor.to_row, edit);
+                anchor.from_row = fr;
+                anchor.to_row = tr;
+            }
+            Axis::Col => {
+                let (fc, tc) = shift_anchor_span(anchor.from_col, anchor.to_col, edit);
+                anchor.from_col = fc;
+                anchor.to_col = tc;
+            }
+        }
+    }
+    match anchor.edit_as {
+        AnchorEdit::TwoCell => sync_image_px_from_grid(&mut anchor, grid),
+        AnchorEdit::OneCell => anchor.start_on_cell(grid, sync_image_grid_from_px),
+        AnchorEdit::Absolute => sync_image_grid_from_px(&mut anchor, grid),
+    }
+    anchor
+}
+
 pub(crate) fn shift_structure_images(
     images: &[StructureImage],
     edit: &AxisEdit,
@@ -402,37 +430,14 @@ pub(crate) fn shift_structure_images(
 ) -> Vec<StructureImage> {
     images
         .iter()
-        .map(|im| {
-            let mut anchor = im.anchor;
-            // An absolute anchor stays where it is; the others move with their cells (a one-cell one keeps its size).
-            if anchor.edit_as != AnchorEdit::Absolute {
-                match edit.axis {
-                    Axis::Row => {
-                        let (fr, tr) = shift_anchor_span(anchor.from_row, anchor.to_row, edit);
-                        anchor.from_row = fr;
-                        anchor.to_row = tr;
-                    }
-                    Axis::Col => {
-                        let (fc, tc) = shift_anchor_span(anchor.from_col, anchor.to_col, edit);
-                        anchor.from_col = fc;
-                        anchor.to_col = tc;
-                    }
-                }
-            }
-            match anchor.edit_as {
-                AnchorEdit::TwoCell => sync_image_px_from_grid(&mut anchor, grid),
-                AnchorEdit::OneCell => anchor.start_on_cell(grid, sync_image_grid_from_px),
-                AnchorEdit::Absolute => sync_image_grid_from_px(&mut anchor, grid),
-            }
-            StructureImage {
-                id: im.id.clone(),
-                name: im.name.clone(),
-                alt: im.alt.clone(),
-                mime: im.mime.clone(),
-                image_id: im.image_id.clone(),
-                data: im.data.clone(),
-                anchor,
-            }
+        .map(|im| StructureImage {
+            id: im.id.clone(),
+            name: im.name.clone(),
+            alt: im.alt.clone(),
+            mime: im.mime.clone(),
+            image_id: im.image_id.clone(),
+            data: im.data.clone(),
+            anchor: shift_floating_anchor(im.anchor, edit, grid),
         })
         .collect()
 }

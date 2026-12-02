@@ -654,21 +654,28 @@
 /* Floating sheet pictures and cell notes (PD-256). */
 #pane-sheet td[data-note="true"] { position: relative; }
 #pane-sheet td[data-note="true"]::after { content: ""; position: absolute; top: 0; right: 0; width: 0; height: 0; border-top: 6px solid var(--ui-danger); border-left: 6px solid transparent; pointer-events: none; }
-.sheet-image-layer, .sheet-note-layer { grid-area: 2 / 2; position: relative; pointer-events: none; overflow: hidden; }
+.sheet-image-layer, .sheet-shape-layer, .sheet-note-layer { grid-area: 2 / 2; position: relative; pointer-events: none; overflow: hidden; }
 .sheet-image-layer { z-index: 5; }
+.sheet-shape-layer { z-index: 6; }
 .sheet-note-layer { z-index: 7; }
-.sheet-image-layer[hidden], .sheet-note-layer[hidden] { display: none; }
-.sheet-image-card { position: absolute; pointer-events: auto; box-sizing: border-box; border: 1px solid transparent; background: transparent; cursor: move; user-select: none; outline: none; }
-.sheet-image-card:hover { border-color: var(--ui-border-strong); }
-.sheet-image-card.selected, .sheet-image-card:focus-visible { border-color: var(--accent-primary); outline: 1px solid var(--accent-primary); }
-.sheet-image-el { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
-.sheet-image-actions { position: absolute; top: 4px; right: 4px; display: none; align-items: center; gap: 2px; padding: 2px; background: var(--color-surface-raised); border: 1px solid var(--ui-border); }
-.sheet-image-card:hover .sheet-image-actions, .sheet-image-card.selected .sheet-image-actions { display: inline-flex; }
+.sheet-image-layer[hidden], .sheet-shape-layer[hidden], .sheet-note-layer[hidden] { display: none; }
+.sheet-image-card, .sheet-shape-card { position: absolute; pointer-events: auto; box-sizing: border-box; border: 1px solid transparent; background: transparent; cursor: move; user-select: none; outline: none; }
+.sheet-image-card:hover, .sheet-shape-card:hover { border-color: var(--ui-border-strong); }
+.sheet-image-card.selected, .sheet-image-card:focus-visible, .sheet-shape-card.selected, .sheet-shape-card:focus-visible { border-color: var(--accent-primary); outline: 1px solid var(--accent-primary); }
+.sheet-image-el, .sheet-shape-svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+.sheet-image-el { object-fit: fill; }
+.sheet-shape-label { position: absolute; inset: 4px 6px; display: flex; align-items: center; justify-content: center; text-align: center; white-space: pre-wrap; overflow: hidden; word-break: break-word; pointer-events: none; }
+.sheet-image-actions, .sheet-shape-actions { position: absolute; top: 4px; right: 4px; display: none; align-items: center; gap: 2px; padding: 2px; background: var(--color-surface-raised); border: 1px solid var(--ui-border); }
+.sheet-image-card:hover .sheet-image-actions, .sheet-image-card.selected .sheet-image-actions, .sheet-shape-card:hover .sheet-shape-actions, .sheet-shape-card.selected .sheet-shape-actions { display: inline-flex; }
 .sheet-image-btn { display: inline-flex; align-items: center; justify-content: center; height: var(--control-height-sm); padding: 0 var(--space-3); border: 1px solid transparent; background: transparent; color: var(--color-text-secondary); font-size: var(--font-size-xs); cursor: pointer; }
 .sheet-image-btn:hover { border-color: var(--ui-border); background: var(--ui-hover-strong); color: var(--color-text); }
-.sheet-image-btn[data-image-act="delete"]:hover { color: var(--ui-danger); }
+.sheet-image-btn[data-image-act="delete"]:hover, .sheet-image-btn[data-shape-act="delete"]:hover { color: var(--ui-danger); }
 .sheet-image-resize-handle { position: absolute; right: -4px; bottom: -4px; width: 10px; height: 10px; box-sizing: border-box; border: 1px solid var(--ui-surface); background: var(--resize-handle); cursor: nwse-resize; display: none; }
-.sheet-image-card.selected .sheet-image-resize-handle, .sheet-image-card:hover .sheet-image-resize-handle { display: block; }
+.sheet-image-card.selected .sheet-image-resize-handle, .sheet-image-card:hover .sheet-image-resize-handle, .sheet-shape-card.selected .sheet-image-resize-handle, .sheet-shape-card:hover .sheet-image-resize-handle { display: block; }
+#sheet-shape-dialog { width: min(460px, calc(100vw - 32px)); }
+#sheet-shape-dialog .dialog-label { width: 64px; min-width: 64px; flex-shrink: 0; }
+#sheet-shape-dialog #btn-sheet-shape-delete { margin-right: auto; color: var(--ui-danger); }
+#sheet-shape-dialog #btn-sheet-shape-delete[hidden] { display: none; }
 .sheet-note-card { position: absolute; pointer-events: auto; min-width: 140px; max-width: 240px; padding: 6px 8px; box-sizing: border-box; background: var(--ui-warning-bg); color: var(--ui-text); border: 1px solid var(--ui-warning-border); box-shadow: var(--shadow-dropdown); font-size: var(--font-size-sm); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
 .sheet-note-author { display: block; margin-bottom: 2px; font-weight: 700; color: var(--ui-text); }
 .sheet-note-body { color: var(--ui-text); }

@@ -343,8 +343,8 @@ fn parse_floating_objects(
     let present = |key: &str| {
         StrictJsonValue::get_field(obj, key).filter(|v| !matches!(v, StrictJsonValue::Null))
     };
-    let (charts, images) = (present("charts"), present("images"));
-    if charts.is_none() && images.is_none() {
+    let (charts, images, shapes) = (present("charts"), present("images"), present("shapes"));
+    if charts.is_none() && images.is_none() && shapes.is_none() {
         return Ok(());
     }
     let grid = SheetGrid::new(
@@ -357,6 +357,9 @@ fn parse_floating_objects(
     }
     if let Some(v) = images {
         styling.images = crate::sheet_media_notes_json::parse_images(v, &grid)?;
+    }
+    if let Some(v) = shapes {
+        styling.shapes = crate::sheet_shapes_json::parse_shapes(v, &grid)?;
     }
     Ok(())
 }
@@ -503,6 +506,10 @@ pub(crate) fn write_layout_split(
     if !styling.images.is_empty() {
         out.push_str(",\"images\":");
         crate::sheet_media_notes_json::write_images_json(out, &styling.images);
+    }
+    if !styling.shapes.is_empty() {
+        out.push_str(",\"shapes\":");
+        crate::sheet_shapes_json::write_shapes_json(out, &styling.shapes);
     }
     if !styling.notes.is_empty() {
         out.push_str(",\"notes\":");

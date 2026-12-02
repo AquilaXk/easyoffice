@@ -899,6 +899,7 @@
         getWorkspacePanels().openDocShapeDialog();
         return Promise.resolve(null);
       }
+      if (cmdId === "sheet-insert-shape") { host.__EASYOFFICE_SHEET_SHAPES__?.openShapeDialog(null, "rect"); return Promise.resolve(null); }
       if (cmdId === "document-insert-chart" || cmdId === "hwp-insert-chart") {
         getWorkspacePanels().openDocChartDialog();
         return Promise.resolve(null);

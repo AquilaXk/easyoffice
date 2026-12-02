@@ -746,6 +746,7 @@ pub(crate) fn push_rejected_object_warnings(
             st.images_rejected,
             "지원하지 않는 형식이거나 손상되어",
         ),
+        ("도형", st.shapes_rejected, "한도를 넘거나 올바르지 않아"),
         ("메모", st.notes_rejected, "한도를 넘거나 올바르지 않아"),
         (
             "스파크라인",

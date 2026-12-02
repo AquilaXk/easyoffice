@@ -27,4 +27,5 @@ pub const SHEET_ITEMS: &[MenuItemSpec] = &[
     sa!("sheet:spark-column", "열", "spark-column"),
     sa!("sheet:spark-winloss", "승패", "spark-winloss"),
     sa!("sheet:cell-styles", "셀 스타일…", "cell-styles"),
+    sa!("sheet:insert-textbox", "텍스트 상자", "insert-textbox"),
 ];

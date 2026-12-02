@@ -557,6 +557,10 @@
         const tr = Number(img?.anchor?.toRow);
         if (Number.isFinite(tr) && tr >= 0) maxRow = Math.max(maxRow, Math.trunc(tr) + 1);
       });
+      (sheet.shapes || []).forEach((sh) => {
+        const tr = Number(sh?.anchor?.toRow);
+        if (Number.isFinite(tr) && tr >= 0) maxRow = Math.max(maxRow, Math.trunc(tr) + 1);
+      });
       store[sheet.name] = map;
       rowCounts[sheet.name] = Math.max(12, maxRow);
       const widths = columnWidthMap(sheet.columns);

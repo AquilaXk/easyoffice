@@ -278,9 +278,9 @@ fn moved_layout_json(
     }
     let present = |key: &str| field(key).filter(|v| !matches!(v, StrictJsonValue::Null));
     // The objects are read on the rows the request has and move onto the rows the edit leaves.
-    let (charts, images) = (present("charts"), present("images"));
+    let (charts, images, shapes) = (present("charts"), present("images"), present("shapes"));
     let widths_before = parsed_widths.clone().unwrap_or_default();
-    let (rows_before, rows_after) = if charts.is_some() || images.is_some() {
+    let (rows_before, rows_after) = if charts.is_some() || images.is_some() || shapes.is_some() {
         (
             RowOffsets::of(&request_rows(entries)?),
             RowOffsets::of(&after_rows),
@@ -334,6 +334,15 @@ fn moved_layout_json(
             out,
             ",\"images\":{}",
             crate::sheet_media_notes_json::structure_images_json(&moved)
+        );
+    }
+    if let Some(v) = shapes {
+        let parsed = crate::sheet_shapes_json::parse_shapes(v, &before)?;
+        let moved = crate::sheet_shapes_json::shift_shapes(&parsed, edit, &after);
+        let _ = write!(
+            out,
+            ",\"shapes\":{}",
+            crate::sheet_shapes_json::shapes_json(&moved)
         );
     }
     if let Some(v) = field("notes").filter(|v| !matches!(v, StrictJsonValue::Null)) {

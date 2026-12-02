@@ -890,7 +890,11 @@ impl OoxmlCodec {
                 } else {
                     SheetGrid::plain()
                 };
-                (styling.charts_rejected, styling.images_rejected) = read_sheet_drawings(
+                (
+                    styling.charts_rejected,
+                    styling.images_rejected,
+                    styling.shapes_rejected,
+                ) = read_sheet_drawings(
                     &sheet_name,
                     sheet_xml,
                     part_path,
@@ -899,6 +903,7 @@ impl OoxmlCodec {
                     &mut drawing_budget,
                     &mut styling.charts,
                     &mut styling.images,
+                    &mut styling.shapes,
                 )?;
                 styling.notes_rejected = read_sheet_comments(
                     sheet_xml,

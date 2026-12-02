@@ -281,6 +281,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "sheet-rules-ui.js",
     "sheet-rules.js",
     "sheet-selection-chrome.js",
+    "sheet-shape-ui.js",
     "sheet-shortcuts.js",
     "sheet-size-dialogs.js",
     "sheet-slicer.js",

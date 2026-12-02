@@ -20,6 +20,10 @@ use crate::sheet_styling::sheet_media_notes::{
     MAX_WORKBOOK_SHEET_IMAGE_BYTES,
 };
 use crate::sheet_styling::sheet_row_offsets::SheetGrid;
+use crate::sheet_styling::sheet_shapes::{
+    emit_shape_anchor, validate_workbook_sheet_shapes, RawShapeState, SheetFloatingShape,
+    MAX_SHEET_SHAPES_PER_SHEET, MAX_WORKBOOK_SHAPES,
+};
 use crate::sheet_styling::xlsx_charts::{
     build_chart_xml, local_name, parse_chart_xml, CHART_CONTENT_TYPE, CHART_REL_TYPE,
 };
@@ -67,6 +71,7 @@ impl<'a> DrawingWriter<'a> {
     ) -> Result<Self, EasyOfficeError> {
         validate_workbook_charts(stylings)?;
         validate_workbook_sheet_images(stylings)?;
+        validate_workbook_sheet_shapes(stylings)?;
         Ok(Self {
             sheets,
             caches,
@@ -95,15 +100,17 @@ impl<'a> DrawingWriter<'a> {
     ) -> Result<SheetDrawingPart, EasyOfficeError> {
         let charts = styling.map_or(&[][..], |st| &st.charts[..]);
         let images = styling.map_or(&[][..], |st| &st.images[..]);
-        if charts.is_empty() && images.is_empty() {
+        let shapes = styling.map_or(&[][..], |st| &st.shapes[..]);
+        if charts.is_empty() && images.is_empty() && shapes.is_empty() {
             return Ok(SheetDrawingPart::default());
         }
         let grid = styling.map_or_else(SheetGrid::plain, SheetGrid::of);
         let d = self.next_drawing_id;
         self.next_drawing_id += 1;
 
-        let mut drawing_xml =
-            String::with_capacity(512 + (charts.len() + images.len()).saturating_mul(512));
+        let mut drawing_xml = String::with_capacity(
+            512 + (charts.len() + images.len() + shapes.len()).saturating_mul(512),
+        );
         drawing_xml.push_str(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
              <xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
@@ -164,6 +171,10 @@ impl<'a> DrawingWriter<'a> {
                 r_num
             };
             emit_picture_anchor(&mut drawing_xml, img, shape_id, img_rid, &grid);
+        }
+        for shape in shapes {
+            shape_id += 1;
+            emit_shape_anchor(&mut drawing_xml, shape, shape_id, &grid);
         }
 
         drawing_xml.push_str("</xdr:wsDr>");
@@ -309,6 +320,7 @@ pub(crate) struct DrawingReadBudget {
     pub(crate) charts: usize,
     pub(crate) images: usize,
     pub(crate) image_bytes: usize,
+    pub(crate) shapes: usize,
 }
 
 fn rels_for_part_types(
@@ -419,6 +431,7 @@ struct DrawingAnchorRaw {
     chart_rid: Option<String>,
     has_pic: bool,
     pic_rid: Option<String>,
+    shape: RawShapeState,
 }
 
 fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeError> {
@@ -521,12 +534,25 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                         );
                     }
                 }
+                tag if cur.is_some() => {
+                    if let Some(a) = cur.as_mut() {
+                        a.shape.on_start(tag, &attrs);
+                    }
+                }
                 _ => {}
             },
-            XmlEvent::Text(t) if capture && text.len() + t.len() <= 64 => text.push_str(&t),
+            XmlEvent::Text(t) => {
+                if capture && text.len() + t.len() <= 64 {
+                    text.push_str(&t);
+                } else if let Some(a) = cur.as_mut() {
+                    a.shape.on_text(&t);
+                }
+            }
             XmlEvent::End(name) => match local_name(name) {
                 "twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor" => {
-                    if let Some(anchor) = cur.take().filter(|a| a.chart_rid.is_some() || a.has_pic)
+                    if let Some(anchor) = cur
+                        .take()
+                        .filter(|a| a.chart_rid.is_some() || a.has_pic || a.shape.has_sp)
                     {
                         out.push(anchor);
                         if out.len() > MAX_DRAWING_ANCHORS {
@@ -557,9 +583,12 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                     }
                     text.clear();
                 }
-                _ => {}
+                tag => {
+                    if let Some(a) = cur.as_mut() {
+                        a.shape.on_end(tag);
+                    }
+                }
             },
-            _ => {}
         }
     }
     Ok(out)
@@ -699,7 +728,7 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
     s[..cut].to_string()
 }
 
-/// Parses charts and floating images attached to worksheet `part_path`.
+/// Parses charts, floating images, and floating shapes attached to worksheet `part_path`.
 #[expect(
     clippy::too_many_arguments,
     reason = "drawing XML parser takes anchor geometry and decode budget explicitly"
@@ -713,16 +742,17 @@ pub(crate) fn read_sheet_drawings(
     budget: &mut DrawingReadBudget,
     charts_out: &mut Vec<SheetChart>,
     images_out: &mut Vec<SheetFloatingImage>,
-) -> Result<(u32, u32), EasyOfficeError> {
+    shapes_out: &mut Vec<SheetFloatingShape>,
+) -> Result<(u32, u32, u32), EasyOfficeError> {
     let rids = sheet_drawing_rids(sheet_xml)?;
     if rids.is_empty() {
-        return Ok((0, 0));
+        return Ok((0, 0, 0));
     }
     let sheet_rels = rels_for_part_types(entries, part_path)?;
     let sheet_dir = part_path.rsplit_once('/').map_or("", |(d, _)| d);
-    let (mut charts_rejected, mut images_rejected) = (0u32, 0u32);
+    let (mut charts_rejected, mut images_rejected, mut shapes_rejected) = (0u32, 0u32, 0u32);
     let mut seen_drawings = HashSet::new();
-    let (mut charts_in_sheet, mut images_in_sheet) = (0usize, 0usize);
+    let (mut charts_in_sheet, mut images_in_sheet, mut shapes_in_sheet) = (0usize, 0usize, 0usize);
 
     for rid in rids {
         let Some((drawing_path, drawing_bytes)) =
@@ -854,10 +884,33 @@ pub(crate) fn read_sheet_drawings(
                     image: rich_img,
                     anchor,
                 });
+            } else if raw_anchor.shape.has_sp {
+                shapes_in_sheet += 1;
+                if shapes_in_sheet > MAX_SHEET_SHAPES_PER_SHEET {
+                    return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                        "시트 도형 수가 허용 상한({MAX_SHEET_SHAPES_PER_SHEET})을 초과했습니다."
+                    )));
+                }
+                if budget.shapes >= MAX_WORKBOOK_SHAPES {
+                    return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                        "통합 문서 전체 도형 수가 허용 상한({MAX_WORKBOOK_SHAPES})을 초과했습니다."
+                    )));
+                }
+                budget.shapes += 1;
+                let Some(anchor) = build_anchor_from_raw(&raw_anchor, grid, true) else {
+                    shapes_rejected = shapes_rejected.saturating_add(1);
+                    continue;
+                };
+                let shape = raw_anchor.shape.into_shape(
+                    shapes_out.len(),
+                    raw_anchor.name.as_deref(),
+                    anchor,
+                )?;
+                shapes_out.push(shape);
             }
         }
     }
-    Ok((charts_rejected, images_rejected))
+    Ok((charts_rejected, images_rejected, shapes_rejected))
 }
 
 #[cfg(test)]
