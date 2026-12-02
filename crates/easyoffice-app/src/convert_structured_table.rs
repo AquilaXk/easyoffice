@@ -47,9 +47,15 @@ pub(crate) fn write_image_fields(out: &mut String, img: &RichImage) {
     if layout.rotation_degrees != 0 {
         let _ = write!(out, ",\"rotation\":{}", layout.rotation_degrees);
     }
+    if let Some(x) = layout.pos_x_emu {
+        let _ = write!(out, ",\"posXEmu\":{x}");
+    }
+    if let Some(y) = layout.pos_y_emu {
+        let _ = write!(out, ",\"posYEmu\":{y}");
+    }
 }
 
-/// `"wrap"`, `"crop"` and `"rotation"` of a picture: a value the formats do not keep rejects the save.
+/// `"wrap"`, `"crop"`, `"rotation"`, `"posXEmu"` and `"posYEmu"` of a picture: out-of-range values reject the save.
 fn parse_image_layout(obj: &JsonObject) -> Result<RichImageLayout, EasyOfficeError> {
     let wrap = match opt_str(obj, "wrap")?.filter(|w| !w.is_empty()) {
         None => RichImageWrap::Inline,
@@ -72,10 +78,23 @@ fn parse_image_layout(obj: &JsonObject) -> Result<RichImageLayout, EasyOfficeErr
         }
     };
     let rotation_degrees = opt_bounded(obj, "rotation", 0, 359)?.unwrap_or(0) as u16;
+    let max_pos = easyoffice_formats::MAX_IMAGE_POS_EMU;
+    let pos_x_emu = opt_bounded(obj, "posXEmu", -max_pos, max_pos)?;
+    let pos_y_emu = opt_bounded(obj, "posYEmu", -max_pos, max_pos)?;
     RichImageLayout {
         wrap,
         crop,
         rotation_degrees,
+        pos_x_emu: if wrap == RichImageWrap::Inline {
+            None
+        } else {
+            pos_x_emu
+        },
+        pos_y_emu: if wrap == RichImageWrap::Inline {
+            None
+        } else {
+            pos_y_emu
+        },
     }
     .checked()
     .ok_or_else(|| invalid("구조화 저장: 그림 자르기가 그림을 남기지 않습니다."))

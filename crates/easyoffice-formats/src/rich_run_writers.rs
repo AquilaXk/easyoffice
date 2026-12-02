@@ -79,6 +79,7 @@ pub(crate) fn docx_run_properties(run: &RichRun) -> String {
     }
     xml.push_str(&run.advanced.fx.docx_emphasis());
     xml.push_str(&run.advanced.open_type.docx_xml());
+    xml.push_str(&run.advanced.fx.docx_w14_xml());
     if xml.is_empty() {
         xml
     } else {

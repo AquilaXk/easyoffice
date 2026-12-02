@@ -724,6 +724,7 @@ pub(super) struct StyleBuilder {
     def: RichStyleDef,
     para: ParaState,
     fmt: CharFmt,
+    w14_fx_ctx: u8,
     in_ppr: bool,
     in_rpr: bool,
     /// The style holds something the editor does not keep: a next or linked style, a base other than the normal style, a
@@ -747,6 +748,7 @@ impl StyleBuilder {
             def: RichStyleDef::default(),
             para: ParaState::default(),
             fmt: CharFmt::default(),
+            w14_fx_ctx: 0,
             in_ppr: false,
             in_rpr: false,
             lossy: false,
@@ -773,7 +775,7 @@ impl StyleBuilder {
             }
             _ if self.in_rpr => {
                 self.lossy |= !STYLE_RPR_KEPT.contains(&name);
-                apply_run_property(&mut self.fmt, name, attrs);
+                apply_run_property(&mut self.fmt, &mut self.w14_fx_ctx, name, attrs);
             }
             _ => {}
         }
@@ -782,7 +784,10 @@ impl StyleBuilder {
     pub(super) fn on_end(&mut self, name: &str) {
         match name {
             "w:pPr" => self.in_ppr = false,
-            "w:rPr" => self.in_rpr = false,
+            "w:rPr" => {
+                self.in_rpr = false;
+                self.w14_fx_ctx = 0;
+            }
             _ => {}
         }
     }

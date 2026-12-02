@@ -1099,6 +1099,14 @@
 .doc-compare-unchanged { color: var(--ui-text-secondary); }
 /* DOC template gallery, inline form controls, and mail-merge preview (PD-426). */
 #doc-template-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3, 6px); }
+/* Asymmetric 2-column visual rendering (PD-429): uses CSS grid with column width ratios when narrow column is set. */
+#doc-editor[data-eo-col-narrow="first"],
+#doc-editor[data-eo-col-narrow="last"] {
+  display: grid;
+  grid-template-columns: var(--eo-col-w1, 1fr) var(--eo-col-w2, 1fr);
+  column-count: auto !important;
+  align-content: start;
+}
 .doc-template-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 1px solid var(--ui-border); border-radius: var(--radius-sm); background: var(--ui-surface); color: var(--ui-text); cursor: pointer; text-align: left; }
 .doc-template-card:hover { border-color: var(--ui-border-strong); background: var(--ui-hover); }
 .doc-template-card.selected { border-color: var(--accent-primary); background: var(--ui-accent-bg); }

@@ -167,10 +167,13 @@ struct DrawingFields<'e> {
     /// `a:srcRect` (when it is a crop and not an overscan), and `rot` of the picture's `a:xfrm`.
     crop: Option<RichImageCrop>,
     rotation: Option<u16>,
+    /// Floating position offsets (`wp:positionH/wp:posOffset`, `wp:positionV/wp:posOffset` in EMU; PD-429).
+    pos_x_emu: Option<i64>,
+    pos_y_emu: Option<i64>,
 }
 
 impl DrawingFields<'_> {
-    /// The picture's wrap, crop and rotation; a crop that leaves nothing of a side reads as no crop.
+    /// The picture's wrap, crop, rotation and floating position offsets; out-of-range values fall back safely.
     fn layout(&self) -> RichImageLayout {
         let wrap = if !self.anchored {
             RichImageWrap::Inline
@@ -181,10 +184,27 @@ impl DrawingFields<'_> {
                 RichImageWrap::InFront
             })
         };
+        let clamp_pos = |p: Option<i64>| {
+            p.filter(|v| {
+                (-crate::rich_image_layout::MAX_IMAGE_POS_EMU
+                    ..=crate::rich_image_layout::MAX_IMAGE_POS_EMU)
+                    .contains(v)
+            })
+        };
         let layout = RichImageLayout {
             wrap,
             crop: self.crop.unwrap_or_default(),
             rotation_degrees: self.rotation.unwrap_or(0),
+            pos_x_emu: if self.anchored {
+                clamp_pos(self.pos_x_emu)
+            } else {
+                None
+            },
+            pos_y_emu: if self.anchored {
+                clamp_pos(self.pos_y_emu).filter(|v| *v != 0)
+            } else {
+                None
+            },
         };
         layout.checked().unwrap_or(RichImageLayout {
             crop: RichImageCrop::default(),
@@ -195,51 +215,72 @@ impl DrawingFields<'_> {
 
 fn scan_drawing<'e>(events: &[XmlEvent<'e>]) -> DrawingFields<'e> {
     let mut fields = DrawingFields::default();
+    // 0 = none, 1 = inside wp:positionH, 2 = inside wp:positionV
+    let mut pos_axis: u8 = 0;
+    let mut in_pos_offset = false;
     for event in events {
-        let XmlEvent::Start { name, attrs } = event else {
-            continue;
-        };
-        match *name {
-            "wp:anchor" => {
-                fields.anchored = true;
-                fields.behind = toggle_on(attr(attrs, "behindDoc").as_deref());
+        match event {
+            XmlEvent::End(name) => match *name {
+                "wp:positionH" | "wp:positionV" => {
+                    pos_axis = 0;
+                    in_pos_offset = false;
+                }
+                "wp:posOffset" => in_pos_offset = false,
+                _ => {}
+            },
+            XmlEvent::Text(text) if in_pos_offset && pos_axis != 0 => {
+                if let Ok(emu) = text.trim().parse::<i64>() {
+                    if pos_axis == 1 && fields.pos_x_emu.is_none() {
+                        fields.pos_x_emu = Some(emu);
+                    } else if pos_axis == 2 && fields.pos_y_emu.is_none() {
+                        fields.pos_y_emu = Some(emu);
+                    }
+                }
             }
-            "wp:wrapSquare" | "wp:wrapTight" | "wp:wrapThrough" => {
-                fields.wrap = fields.wrap.or(Some(RichImageWrap::Square));
-            }
-            "wp:wrapTopAndBottom" => {
-                fields.wrap = fields.wrap.or(Some(RichImageWrap::TopBottom));
-            }
-            "a:srcRect" if fields.crop.is_none() => {
-                // Each side is a whole number of thousandths of a percent; a missing one is 0 and a negative one (the
-                // picture is padded, not cut) leaves the picture whole.
-                let side = |key| match attr(attrs, key) {
-                    None => Some(0),
-                    Some(v) => v.trim().parse::<u32>().ok(),
-                };
-                fields.crop = Some(match (side("l"), side("t"), side("r"), side("b")) {
-                    (Some(left), Some(top), Some(right), Some(bottom)) => RichImageCrop {
-                        left,
-                        top,
-                        right,
-                        bottom,
-                    },
-                    _ => RichImageCrop::default(),
-                });
-            }
-            "a:xfrm" if fields.rotation.is_none() => {
-                fields.rotation = Some(
-                    attr(attrs, "rot")
-                        .and_then(|v| v.trim().parse::<i64>().ok())
-                        .map_or(0, degrees_of_drawing_angle),
-                );
-            }
-            "a:blip" if fields.embed.is_none() => fields.embed = attr(attrs, "r:embed"),
-            "wp:docPr" if fields.alt.is_none() => fields.alt = attr(attrs, "descr"),
-            "wp:extent" if fields.extent.is_none() => {
-                let side = |key| attr(attrs, key).and_then(|v| v.trim().parse::<u64>().ok());
-                fields.extent = side("cx").zip(side("cy"));
-            }
+            XmlEvent::Start { name, attrs } => match *name {
+                "wp:anchor" => {
+                    fields.anchored = true;
+                    fields.behind = toggle_on(attr(attrs, "behindDoc").as_deref());
+                }
+                "wp:positionH" => pos_axis = 1,
+                "wp:positionV" => pos_axis = 2,
+                "wp:posOffset" if pos_axis != 0 => in_pos_offset = true,
+                "wp:wrapSquare" | "wp:wrapTight" | "wp:wrapThrough" => {
+                    fields.wrap = fields.wrap.or(Some(RichImageWrap::Square));
+                }
+                "wp:wrapTopAndBottom" => {
+                    fields.wrap = fields.wrap.or(Some(RichImageWrap::TopBottom));
+                }
+                "a:srcRect" if fields.crop.is_none() => {
+                    let side = |key| match attr(attrs, key) {
+                        None => Some(0),
+                        Some(v) => v.trim().parse::<u32>().ok(),
+                    };
+                    fields.crop = Some(match (side("l"), side("t"), side("r"), side("b")) {
+                        (Some(left), Some(top), Some(right), Some(bottom)) => RichImageCrop {
+                            left,
+                            top,
+                            right,
+                            bottom,
+                        },
+                        _ => RichImageCrop::default(),
+                    });
+                }
+                "a:xfrm" if fields.rotation.is_none() => {
+                    fields.rotation = Some(
+                        attr(attrs, "rot")
+                            .and_then(|v| v.trim().parse::<i64>().ok())
+                            .map_or(0, degrees_of_drawing_angle),
+                    );
+                }
+                "a:blip" if fields.embed.is_none() => fields.embed = attr(attrs, "r:embed"),
+                "wp:docPr" if fields.alt.is_none() => fields.alt = attr(attrs, "descr"),
+                "wp:extent" if fields.extent.is_none() => {
+                    let side = |key| attr(attrs, key).and_then(|v| v.trim().parse::<u64>().ok());
+                    fields.extent = side("cx").zip(side("cy"));
+                }
+                _ => {}
+            },
             _ => {}
         }
     }

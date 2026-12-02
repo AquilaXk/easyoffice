@@ -4,6 +4,8 @@
 
 /// Largest crop of one side, in thousandths of a percent of the picture (ECMA-376 20.1.10.40: 100000 is the whole side).
 pub const MAX_CROP_SIDE: u32 = 99_000;
+/// Largest arbitrary floating image offset in EMU either way (~55.5 cm; PD-429).
+pub const MAX_IMAGE_POS_EMU: i64 = 20_000_000;
 
 /// How the text goes around a picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -69,13 +71,17 @@ impl RichImageCrop {
     }
 }
 
-/// Wrap, crop and rotation of a picture.
+/// Wrap, crop, rotation, and optional floating position offset (EMU) of a picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct RichImageLayout {
     pub wrap: RichImageWrap,
     pub crop: RichImageCrop,
     /// Clockwise turn in degrees, `0..360`.
     pub rotation_degrees: u16,
+    /// Optional horizontal offset (`wp:positionH/wp:posOffset` in EMU, floating pictures only).
+    pub pos_x_emu: Option<i64>,
+    /// Optional vertical offset (`wp:positionV/wp:posOffset` in EMU, floating pictures only).
+    pub pos_y_emu: Option<i64>,
 }
 
 impl RichImageLayout {
@@ -83,9 +89,16 @@ impl RichImageLayout {
         *self == Self::default()
     }
 
-    /// The layout when its crop and rotation are inside their bounds.
+    /// The layout when its crop, rotation and position offsets are inside their bounds.
     pub fn checked(self) -> Option<Self> {
-        (self.crop.is_valid() && self.rotation_degrees < 360).then_some(self)
+        let valid_pos = |p: Option<i64>| {
+            p.is_none_or(|v| (-MAX_IMAGE_POS_EMU..=MAX_IMAGE_POS_EMU).contains(&v))
+        };
+        (self.crop.is_valid()
+            && self.rotation_degrees < 360
+            && valid_pos(self.pos_x_emu)
+            && valid_pos(self.pos_y_emu))
+        .then_some(self)
     }
 }
 

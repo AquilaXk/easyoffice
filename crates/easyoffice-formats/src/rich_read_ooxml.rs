@@ -213,6 +213,7 @@ pub(super) struct DocxWalker {
     pub(super) in_del_text: bool,
     pub(super) active_comment_ranges: Vec<u32>,
     pub(super) comment_has_runs: HashSet<u32>,
+    w14_fx_ctx: u8,
 }
 
 const MAX_SDT_DEPTH: usize = 16;
@@ -273,7 +274,7 @@ impl DocxWalker {
             }
         }
         if self.in_run && self.in_rpr {
-            apply_run_property(&mut self.fmt, name, attrs);
+            apply_run_property(&mut self.fmt, &mut self.w14_fx_ctx, name, attrs);
         } else if self.in_run && !self.in_ppr {
             self.apply_inline_break(name, attrs)?;
         }
@@ -572,6 +573,7 @@ impl DocxWalker {
             }
             "w:rPr" => {
                 self.in_rpr = false;
+                self.w14_fx_ctx = 0;
                 if let Some(top) = self.paras.last_mut().filter(|_| self.in_ppr) {
                     word_blocks::end_ppr_child(top, name);
                 }

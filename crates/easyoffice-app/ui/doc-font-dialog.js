@@ -44,7 +44,11 @@
   // The color boxes by the run value they set, and the controls that set a part of the packed text effects.
   const COLOR_HOST = { color: "#doc-font-color-host", ucolor: "#doc-font-underline-color-host" };
   // What the sample takes from the effects besides the decoration line (the sample box holds the caps, dimming and marks).
-  const FX_SAMPLE_KEYS = ["textDecorationStyle", "textDecorationColor", "textDecorationThickness", "fontVariantCaps", "textTransform", "opacity", "textEmphasisStyle", "textEmphasisPosition"];
+  const FX_SAMPLE_KEYS = [
+    "textDecorationStyle", "textDecorationColor", "textDecorationThickness", "fontVariantCaps",
+    "textTransform", "opacity", "textEmphasisStyle", "textEmphasisPosition",
+    "webkitTextFillColor", "webkitTextStroke", "textShadow",
+  ];
 
   // The packed text effects of the controls on top of `base` (the selection's value; `null` when it is mixed): only a control
   // the user touched replaces its part.
@@ -168,7 +172,7 @@
 
   // The controls a slide text box has no property for (PD-398): the 고급 tab, the effects, the underline color and the emphasis
   // mark, and the 기본값으로 설정 button. A slide opens the dialog with `limited`; every other caller gets them all back.
-  const LIMITED_OFF = "#doc-font-pane-advanced input, #doc-font-pane-advanced select, .dialog-effects input, #doc-font-emphasis, #doc-font-underline-color-host button";
+  const LIMITED_OFF = "#doc-font-pane-advanced input, #doc-font-pane-advanced select, .dialog-effects input, #doc-font-emphasis, #doc-font-underline-color-host button, #btn-doc-font-effects";
   const LIMITED_ULINE = new Set(["none", "0"]);
 
   function limitControls(document, limited) {
@@ -205,6 +209,15 @@
     const touched = new Set();
     // The 글꼴 색 and 밑줄 색 the dialog holds (6 hex digits; "" is 자동, the text color of the page).
     const colors = { color: "", ucolor: "" };
+    // Office 2010 w14 text effects (PD-429): fill, outline (+ quarter-pt width), shadow, glow, reflection.
+    const fxExt = {
+      tfill: state.tfill && state.tfill !== MIXED ? String(state.tfill) : "",
+      toutline: state.toutline && state.toutline !== MIXED ? String(state.toutline) : "",
+      toutlinew: Number.isInteger(state.toutlinew) ? state.toutlinew : 4,
+      tshadow: state.tshadow === true,
+      tglow: state.tglow && state.tglow !== MIXED ? String(state.tglow) : "",
+      treflect: state.treflect === true,
+    };
     const colorNow = () => colors.color;
     const paintColor = (key) => {
       const host_ = els.dialog.querySelector(COLOR_HOST[key]);
@@ -259,7 +272,18 @@
       const underlined = els.ulStyle.value !== "none";
       css.textDecoration = [underlined ? "underline" : "", els.strike.checked ? "line-through" : ""].filter(Boolean).join(" ") || "none";
       css.color = colorNow() ? `#${colorNow()}` : "";
-      const fx = FX.css({ underline: underlined, strike: els.strike.checked, textfx: fxNow(), ucolor: colors.ucolor });
+      const fx = FX.css({
+        underline: underlined,
+        strike: els.strike.checked,
+        textfx: fxNow(),
+        ucolor: colors.ucolor,
+        tfill: fxExt.tfill,
+        toutline: fxExt.toutline,
+        toutlinew: fxExt.toutlinew,
+        tshadow: fxExt.tshadow,
+        tglow: fxExt.tglow,
+        treflect: fxExt.treflect,
+      });
       if (fx.textDecoration) css.textDecoration = fx.textDecoration;
       for (const key of FX_SAMPLE_KEYS) css[key] = fx[key];
       const twips = spacingTwips(els.kind.value, els.value.value);
@@ -353,11 +377,55 @@
 
     // A modal dialog takes the selection from the editor (WebKit collapses it), so 확인 applies to the range the dialog opened on.
     current = {
-      els, R, initial, runs, document, drawSample, syncValue, showPane, touched, setColor, colors, fxNow,
+      els, R, initial, runs, document, drawSample, syncValue, showPane, touched, setColor, colors, fxExt, fxNow,
       range: runs.getLastRange?.() ?? null,
+    };
+    const openTextFxDialog = () => {
+      const dlg = byId("doc-textfx-dialog");
+      if (!dlg || !current) return;
+      const ext = current.fxExt;
+      const set = (id, fn) => { const el = byId(id); if (el) fn(el); };
+      set("doc-textfx-fill-on", (e) => (e.checked = Boolean(ext.tfill)));
+      set("doc-textfx-fill", (e) => (e.value = "#" + (ext.tfill || "1E88E5")));
+      set("doc-textfx-outline-on", (e) => (e.checked = Boolean(ext.toutline)));
+      set("doc-textfx-outline", (e) => (e.value = "#" + (ext.toutline || "1F2937")));
+      set("doc-textfx-outline-w", (e) => (e.value = String((ext.toutlinew || 4) / 4)));
+      set("doc-textfx-shadow", (e) => (e.checked = Boolean(ext.tshadow)));
+      set("doc-textfx-glow-on", (e) => (e.checked = Boolean(ext.tglow)));
+      set("doc-textfx-glow", (e) => (e.value = "#" + (ext.tglow || "FFC107")));
+      set("doc-textfx-reflect", (e) => (e.checked = Boolean(ext.treflect)));
+      set("doc-textfx-status", (e) => (e.textContent = ""));
+      if (typeof dlg.showModal === "function") dlg.showModal();
+      else dlg.open = true;
+    };
+    const commitTextFxDialog = () => {
+      if (!current) return;
+      const dlg = byId("doc-textfx-dialog");
+      const ext = current.fxExt;
+      const cleanHex = (id) => String(byId(id)?.value || "").replace(/^#/, "").toUpperCase();
+      const fillOn = Boolean(byId("doc-textfx-fill-on")?.checked);
+      const outlineOn = Boolean(byId("doc-textfx-outline-on")?.checked);
+      const glowOn = Boolean(byId("doc-textfx-glow-on")?.checked);
+      const rawPt = Number(byId("doc-textfx-outline-w")?.value);
+      if (outlineOn && (!Number.isFinite(rawPt) || rawPt < 0.25 || rawPt > 100)) {
+        const st = byId("doc-textfx-status");
+        if (st) st.textContent = "윤곽선 두께는 0.25~100pt 사이여야 합니다";
+        return;
+      }
+      ext.tfill = fillOn ? cleanHex("doc-textfx-fill") : "";
+      ext.toutline = outlineOn ? cleanHex("doc-textfx-outline") : "";
+      ext.toutlinew = outlineOn ? Math.max(1, Math.min(400, Math.round(rawPt * 4))) : 4;
+      ext.tshadow = Boolean(byId("doc-textfx-shadow")?.checked);
+      ext.tglow = glowOn ? cleanHex("doc-textfx-glow") : "";
+      ext.treflect = Boolean(byId("doc-textfx-reflect")?.checked);
+      current.touched.add("fxExt");
+      dlg?.close?.();
+      current.drawSample();
     };
     if (!bound) {
       bound = true;
+      byId("btn-doc-font-effects")?.addEventListener("click", () => openTextFxDialog());
+      byId("btn-doc-textfx-ok")?.addEventListener("click", () => commitTextFxDialog());
       for (const tab of document.querySelectorAll("#doc-font-dialog [data-font-tab]")) tab.addEventListener("click", () => current.showPane(tab.dataset.fontTab));
       for (const el of [els.kind, els.posKind, els.kern]) {
         el.addEventListener("change", () => {
@@ -501,6 +569,15 @@
     if (underlined !== initial.underline) patch.underline = underlined ? true : null;
     if (current.touched.has("color")) patch.color = current.colors.color || null;
     if (current.touched.has("ucolor")) patch.ucolor = current.colors.ucolor || null;
+    if (current.touched.has("fxExt")) {
+      const ext = current.fxExt;
+      patch.tfill = ext.tfill || null;
+      patch.toutline = ext.toutline || null;
+      patch.toutlinew = ext.toutline ? ext.toutlinew : null;
+      patch.tshadow = ext.tshadow ? true : null;
+      patch.tglow = ext.tglow || null;
+      patch.treflect = ext.treflect ? true : null;
+    }
     const fxMask = FX.maskOf(current.touched);
     if (fxMask) patch.textfx = { mask: fxMask, value: composeFx(els, 0, current.touched) };
     const advanced = advancedPatch(els, initial, current.touched);

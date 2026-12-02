@@ -182,16 +182,24 @@ pub(crate) fn docx_image_paragraph(img: &RichImage, number: usize, rel_id: &str)
     let frame = if layout.wrap == RichImageWrap::Inline {
         format!("<wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">{picture}</wp:inline>")
     } else {
-        // A floating picture is anchored to its own paragraph, at the left of the column and the top of the paragraph.
+        let pos_h = match layout.pos_x_emu {
+            Some(x) => format!("<wp:positionH relativeFrom=\"column\"><wp:posOffset>{x}</wp:posOffset></wp:positionH>"),
+            None => "<wp:positionH relativeFrom=\"column\"><wp:align>left</wp:align></wp:positionH>".to_string(),
+        };
+        let pos_v = format!(
+            "<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>{}</wp:posOffset></wp:positionV>",
+            layout.pos_y_emu.unwrap_or(0)
+        );
         format!(
             concat!(
                 "<wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" relativeHeight=\"{height}\" ",
                 "behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>",
-                "<wp:positionH relativeFrom=\"column\"><wp:align>left</wp:align></wp:positionH>",
-                "<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV>{picture}</wp:anchor>"
+                "{pos_h}{pos_v}{picture}</wp:anchor>"
             ),
             height = 251_658_240 + number,
             behind = u8::from(layout.wrap == RichImageWrap::Behind),
+            pos_h = pos_h,
+            pos_v = pos_v,
             picture = picture,
         )
     };

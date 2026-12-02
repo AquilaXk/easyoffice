@@ -10,9 +10,9 @@
   // validated first and assigned through element.style / dataset.
 
   const RUN_CLASS = "eo-run";
-  const BOOL_PROPS = ["bold", "italic", "underline", "strike", "superscript", "subscript"];
+  const BOOL_PROPS = ["bold", "italic", "underline", "strike", "superscript", "subscript", "tshadow", "treflect"];
   const BOOL_PROP_SET = new Set(BOOL_PROPS);
-  const VALUE_PROPS = ["size", "font", "eastfont", "face", "color", "highlight", "spacing", "scale", "position", "kerning", "opentype", "nogrid", "textfx", "ucolor"];
+  const VALUE_PROPS = ["size", "font", "eastfont", "face", "color", "highlight", "spacing", "scale", "position", "kerning", "opentype", "nogrid", "textfx", "ucolor", "tfill", "toutline", "toutlinew", "tglow"];
   const PROPS = [...VALUE_PROPS, ...BOOL_PROPS];
   // Letter spacing (`spacing`): twips added after each character, either way up to 1,584 pt (PD-367).
   const MAX_SPACING_TWIPS = 31680;
@@ -23,11 +23,12 @@
   // document's line grid, 문서 눈금이 지정되어 있으면 줄 눈금에 맞춤 off; the save carries it as `snapToGrid: false`).
   // `textfx` is the packed text effects (double strikethrough, capitals, hidden, underline style, emphasis; `doc-text-fx.js`) and
   // `ucolor` the underline colour, a hex colour like `color`.
-  const ADVANCED_RANGE = { scale: [1, 600], position: [-3168, 3168], kerning: [1, 3276], opentype: [1, 2 ** 29 - 1], nogrid: [1, 1], textfx: [1, 2 ** 12 - 1] };
+  const ADVANCED_RANGE = { scale: [1, 600], position: [-3168, 3168], kerning: [1, 3276], opentype: [1, 2 ** 29 - 1], nogrid: [1, 1], textfx: [1, 2 ** 12 - 1], toutlinew: [1, 400] };
   const TWIPS_PER_PX = 15;
   const DATA_KEY = {
     size: "eoSize", font: "eoFont", eastfont: "eoEastfont", face: "eoFace", color: "eoColor", highlight: "eoHighlight", spacing: "eoSpacing",
     scale: "eoScale", position: "eoPosition", kerning: "eoKerning", opentype: "eoOpentype", nogrid: "eoNogrid", textfx: "eoTextfx", ucolor: "eoUcolor",
+    tfill: "eoTfill", toutline: "eoToutline", toutlinew: "eoToutlinew", tglow: "eoTglow", tshadow: "eoTshadow", treflect: "eoTreflect",
     bold: "eoBold", italic: "eoItalic", underline: "eoUnderline", strike: "eoStrike",
     superscript: "eoSuperscript", subscript: "eoSubscript",
   };
@@ -122,7 +123,7 @@
     if (ADVANCED_RANGE[prop]) return advancedValue(prop, value);
     if (prop === "font" || prop === "eastfont") return normalizeFont(value) ?? undefined;
     if (prop === "face") return FACE_RE.test(String(value)) ? String(value) : undefined;
-    if (prop === "color" || prop === "highlight" || prop === "ucolor") return normalizeColor(value) ?? undefined;
+    if (prop === "color" || prop === "highlight" || prop === "ucolor" || prop === "tfill" || prop === "toutline" || prop === "tglow") return normalizeColor(value) ?? undefined;
     return undefined;
   }
 
@@ -170,7 +171,7 @@
     if (eastFont && FONT_RE.test(eastFont)) fmt.eastfont = eastFont;
     const face = el.dataset[DATA_KEY.face];
     if (face && FACE_RE.test(face)) fmt.face = face;
-    ["color", "highlight", "ucolor"].forEach((p) => {
+    ["color", "highlight", "ucolor", "tfill", "toutline", "tglow"].forEach((p) => {
       const c = normalizeColor(el.dataset[DATA_KEY[p]]);
       if (c) fmt[p] = c;
     });
@@ -231,13 +232,15 @@
     return twips ? String(Math.round((twips / TWIPS_PER_PX) * 1000) / 1000) + "px" : "";
   }
 
-  // Screen approximation of the advanced settings (PD-372). A script keeps `vertical-align`; otherwise the raise or lowering
-  // is a length. The width scale is `font-stretch` (limited to 50-200 %, and only fonts with width variants change), and a
-  // kerning threshold turns kerning on (the size threshold has no CSS counterpart).
+  // Screen drawing of the advanced settings (PD-372, PD-429): renders width scale via CSS `scaleX` on an inline-block
+  // run so every font scales even without condensed/expanded face variants.
   function advancedCss(fmt) {
+    const scaled = Boolean(fmt.scale && fmt.scale !== 100);
     return {
       verticalAlign: fmt.superscript ? "super" : fmt.subscript ? "sub" : fmt.position ? halfPtToCss(fmt.position) : "",
-      fontStretch: fmt.scale ? `${Math.min(200, Math.max(50, fmt.scale))}%` : "",
+      display: scaled ? "inline-block" : "",
+      transform: scaled ? `scaleX(${Math.round((fmt.scale / 100) * 1000) / 1000})` : "",
+      transformOrigin: scaled ? "left center" : "",
       fontKerning: fmt.kerning ? "normal" : "",
       ...host.__EASYOFFICE_DOC_OPEN_TYPE__?.css(fmt.opentype || 0),
     };
@@ -292,7 +295,9 @@
     else st.textDecoration = "";
     const advanced = advancedCss(fmt);
     st.verticalAlign = advanced.verticalAlign;
-    st.fontStretch = advanced.fontStretch;
+    st.display = advanced.display;
+    st.transform = advanced.transform;
+    st.transformOrigin = advanced.transformOrigin;
     st.fontKerning = advanced.fontKerning;
     st.fontVariantLigatures = advanced.fontVariantLigatures || "";
     st.fontVariantNumeric = advanced.fontVariantNumeric || "";
@@ -310,7 +315,7 @@
 
   function fromModelRun(run) {
     const patch = normalizePatch({
-      size: run?.sizeHalfPt, spacing: run?.letterSpacingTwips, scale: run?.scalePercent, position: run?.positionHalfPt, kerning: run?.kerningHalfPt, opentype: modelNumber(run?.openType), nogrid: run?.snapToGrid === false ? 1 : undefined, textfx: modelNumber(run?.textFx), ucolor: run?.underlineColor, font: run?.font, eastfont: run?.fontEastAsia, face: run?.fontFace, color: run?.color, highlight: run?.highlight,
+      size: run?.sizeHalfPt, spacing: run?.letterSpacingTwips, scale: run?.scalePercent, position: run?.positionHalfPt, kerning: run?.kerningHalfPt, opentype: modelNumber(run?.openType), nogrid: run?.snapToGrid === false ? 1 : undefined, textfx: modelNumber(run?.textFx), ucolor: run?.underlineColor, tfill: run?.textFillColor, toutline: run?.textOutlineColor, toutlinew: modelNumber(run?.textOutlineWidthQpt), tglow: run?.textGlowColor, tshadow: run?.textShadow === true ? true : undefined, treflect: run?.textReflection === true ? true : undefined, font: run?.font, eastfont: run?.fontEastAsia, face: run?.fontFace, color: run?.color, highlight: run?.highlight,
       bold: run?.bold === true ? true : undefined, italic: run?.italic === true ? true : undefined,
       underline: run?.underline === true ? true : undefined, strike: run?.strike === true ? true : undefined,
       superscript: run?.superscript === true || run?.script === "superscript" ? true : undefined,

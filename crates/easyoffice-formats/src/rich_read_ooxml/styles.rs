@@ -247,7 +247,12 @@ impl Resolver<'_> {
 }
 
 /// Applies a run-property element (`w:b`, `w:sz`, ...) to `fmt`.
-pub(super) fn apply_run_property(fmt: &mut CharFmt, name: &str, attrs: &Attrs<'_>) {
+pub(super) fn apply_run_property(
+    fmt: &mut CharFmt,
+    w14_ctx: &mut u8,
+    name: &str,
+    attrs: &Attrs<'_>,
+) {
     let val = attr(attrs, "w:val");
     let val = val.as_deref();
     match name {
@@ -275,7 +280,10 @@ pub(super) fn apply_run_property(fmt: &mut CharFmt, name: &str, attrs: &Attrs<'_
         "w:w" | "w:kern" | "w:position" | "w:snapToGrid" => {
             fmt.advanced.apply_docx_property(name, val);
         }
-        _ if name.starts_with("w14:") => fmt.advanced.open_type.apply_docx_property(name, attrs),
+        _ if name.starts_with("w14:") => {
+            fmt.advanced.fx.apply_docx_w14(w14_ctx, name, attrs);
+            fmt.advanced.open_type.apply_docx_property(name, attrs);
+        }
         "w:color" => fmt.color = val.and_then(normalize_hex_color),
         "w:highlight" => fmt.highlight = val.and_then(highlight_name_to_hex),
         "w:vertAlign" => {

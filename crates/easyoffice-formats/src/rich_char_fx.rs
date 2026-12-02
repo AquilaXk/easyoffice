@@ -89,6 +89,9 @@ pub const MAX_EMPHASIS: u8 = 4;
 pub const MAX_UNDERLINE_STYLE: u8 = 16;
 /// Largest packed effects value: 4 flag bits, 3 emphasis bits, 5 underline style bits.
 pub const MAX_PACKED_FX: u32 = (1 << 12) - 1;
+/// Largest text outline thickness in quarter-points (100 pt = 400 qpt; 1 qpt = 3,175 EMU).
+pub const MAX_TEXT_OUTLINE_QPT: u16 = 400;
+const EMU_PER_QPT: u64 = 3_175;
 
 const FLAG_DOUBLE_STRIKE: u32 = 1;
 const FLAG_SMALL_CAPS: u32 = 2;
@@ -110,6 +113,18 @@ pub struct TextFx {
     pub underline_style: u8,
     /// Underline colour as 0xRRGGBB; `None` is the text colour (자동).
     pub underline_color: Option<u32>,
+    /// Solid text fill override (`w14:textFill`, PD-429) as 0xRRGGBB.
+    pub text_fill_color: Option<u32>,
+    /// Text outline colour (`w14:textOutline`, PD-429) as 0xRRGGBB.
+    pub text_outline_color: Option<u32>,
+    /// Text outline thickness in quarter-points (`1..=MAX_TEXT_OUTLINE_QPT`, PD-429).
+    pub text_outline_width_qpt: Option<u16>,
+    /// Drop shadow (`w14:shadow`, PD-429).
+    pub text_shadow: bool,
+    /// Glow colour (`w14:glow`, PD-429) as 0xRRGGBB.
+    pub text_glow_color: Option<u32>,
+    /// Reflection (`w14:reflection`, PD-429).
+    pub text_reflection: bool,
 }
 
 fn index_of(names: &[&str], name: Option<&str>) -> Option<usize> {
@@ -148,6 +163,14 @@ impl TextFx {
                 self.underline_style
             },
             underline_color: self.underline_color.or(inherited.underline_color),
+            text_fill_color: self.text_fill_color.or(inherited.text_fill_color),
+            text_outline_color: self.text_outline_color.or(inherited.text_outline_color),
+            text_outline_width_qpt: self
+                .text_outline_width_qpt
+                .or(inherited.text_outline_width_qpt),
+            text_shadow: self.text_shadow || inherited.text_shadow,
+            text_glow_color: self.text_glow_color.or(inherited.text_glow_color),
+            text_reflection: self.text_reflection || inherited.text_reflection,
         }
     }
 
@@ -179,6 +202,7 @@ impl TextFx {
             emphasis,
             underline_style,
             underline_color,
+            ..Self::default()
         })
     }
 
@@ -238,6 +262,93 @@ impl TextFx {
                 self.underline_color = attr(attrs, "w:color").as_deref().and_then(hex_color);
             }
             _ => {}
+        }
+    }
+
+    /// Office 2010 WordprocessingML `w14:` text effects (`w14:textOutline`, `w14:textFill`, `w14:shadow`, `w14:reflection`,
+    /// `w14:glow`), appended at the end of `<w:rPr>` (PD-429).
+    pub(crate) fn docx_w14_xml(&self) -> String {
+        let mut xml = String::new();
+        if let Some(color) = self.text_outline_color {
+            let qpt = self
+                .text_outline_width_qpt
+                .unwrap_or(4)
+                .clamp(1, MAX_TEXT_OUTLINE_QPT);
+            let emu = u64::from(qpt) * EMU_PER_QPT;
+            xml.push_str(&format!(
+                "<w14:textOutline w14:w=\"{emu}\"><w14:solidFill><w14:srgbClr w14:val=\"{color:06X}\"/></w14:solidFill></w14:textOutline>"
+            ));
+        }
+        if let Some(color) = self.text_fill_color {
+            xml.push_str(&format!(
+                "<w14:textFill><w14:solidFill><w14:srgbClr w14:val=\"{color:06X}\"/></w14:solidFill></w14:textFill>"
+            ));
+        }
+        if self.text_shadow {
+            xml.push_str(
+                "<w14:shadow w14:blurRad=\"50800\" w14:dist=\"38100\" w14:dir=\"2700000\" w14:algn=\"tl\"><w14:srgbClr w14:val=\"000000\"><w14:alpha w14:val=\"40000\"/></w14:srgbClr></w14:shadow>",
+            );
+        }
+        if self.text_reflection {
+            xml.push_str(
+                "<w14:reflection w14:blurRad=\"6350\" w14:stA=\"50000\" w14:endPos=\"50000\" w14:dist=\"0\" w14:dir=\"5400000\" w14:sy=\"-100000\"/>",
+            );
+        }
+        if let Some(color) = self.text_glow_color {
+            xml.push_str(&format!(
+                "<w14:glow w14:rad=\"63500\"><w14:srgbClr w14:val=\"{color:06X}\"><w14:alpha w14:val=\"60000\"/></w14:srgbClr></w14:glow>"
+            ));
+        }
+        xml
+    }
+
+    /// Parses `w14:` text effects inside `<w:rPr>` using `ctx` (`1=textFill`, `2=textOutline`, `3=glow`).
+    pub(crate) fn apply_docx_w14(&mut self, ctx: &mut u8, name: &str, attrs: &Attrs<'_>) {
+        match name {
+            "w14:textFill" => *ctx = 1,
+            "w14:textOutline" => {
+                *ctx = 2;
+                if let Some(w_emu) = attr(attrs, "w14:w")
+                    .or_else(|| attr(attrs, "w"))
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .filter(|v| *v > 0)
+                {
+                    let qpt = ((w_emu + EMU_PER_QPT / 2) / EMU_PER_QPT)
+                        .clamp(1, u64::from(MAX_TEXT_OUTLINE_QPT))
+                        as u16;
+                    self.text_outline_width_qpt = Some(qpt);
+                }
+            }
+            "w14:shadow" => {
+                *ctx = 0;
+                self.text_shadow = true;
+            }
+            "w14:reflection" => {
+                *ctx = 0;
+                self.text_reflection = true;
+            }
+            "w14:glow" => *ctx = 3,
+            "w14:solidFill" | "w14:alpha" | "w14:prstDash" | "w14:round" | "w14:miter" => {}
+            "w14:srgbClr" => {
+                if let Some(rgb) = attr(attrs, "w14:val")
+                    .or_else(|| attr(attrs, "val"))
+                    .as_deref()
+                    .and_then(hex_color)
+                {
+                    match *ctx {
+                        1 => self.text_fill_color = Some(rgb),
+                        2 => {
+                            self.text_outline_color = Some(rgb);
+                            if self.text_outline_width_qpt.is_none() {
+                                self.text_outline_width_qpt = Some(4);
+                            }
+                        }
+                        3 => self.text_glow_color = Some(rgb),
+                        _ => {}
+                    }
+                }
+            }
+            _ => *ctx = 0,
         }
     }
 
@@ -315,6 +426,7 @@ impl TextFx {
             underline_color: value("style:text-underline-color")
                 .as_deref()
                 .and_then(hex_color),
+            ..Self::default()
         }
     }
 
@@ -387,6 +499,7 @@ mod tests {
             emphasis: 4,
             underline_style: 16,
             underline_color: Some(0xFF_00FF),
+            ..TextFx::default()
         };
         assert_eq!(TextFx::unpack(fx.pack(), fx.underline_color), Some(fx));
         assert_eq!(TextFx::unpack(0, None), Some(TextFx::default()));

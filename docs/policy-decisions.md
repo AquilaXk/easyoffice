@@ -7447,3 +7447,15 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `OdsStyleTable`, PDF `Canvas`, `sheet-page-print.js::cut`, `sheet-rules.js`, `sheet-history.js`, `sheet-dialog-kit.js`를 그대로 확장했다. (3) 이식한 외부 코드는 없다.
 - **Verified by** `cargo test -p easyoffice-formats --test sheet_extensions_pd428`, `cargo test -p easyoffice-desktop native_menu`, `cargo test -p easyoffice-app --lib webui_assets`, `node --test scripts/test-webui-sheet-extensions-pd428.mjs scripts/test-webui-sheet-*.mjs scripts/test-webui-no-explanations.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-native-menu.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** ODS 스파크라인 확장 요소(`<calcext:sparkline-groups>`) 또는 ODS 명명 셀 스타일 왕복을 도입할 때.
+
+## PD-429 — 문서 창 2차 확장(`w14` 텍스트 효과 대화상자·`scaleX` 글자 배율·기호 글꼴/하위 집합·그림 임의 오프셋/표 칸 그림·비대칭/구역별 단) (2026-12-02)
+
+- **Decision (P2.4 확장)** `TODO.md`에 남아 있던 문서 창 확장 항목을 엔진·IPC·화면에 일괄 구현한다.
+  1. **`w14` 텍스트 효과 서식 (`rich_char_fx.rs`, `rich_char_adv.rs`, `rich_run_writers.rs`, `rich_read_ooxml/styles.rs`, `convert_structured.rs`, `doc-runs.js`, `doc-text-fx.js`, `doc-font-dialog.js`)**: `TextFx`에 단색 채우기(`w14:textFill`), 윤곽선 색·두께(`w14:textOutline`, 1..=400 quarter-pt Fail-Closed), 그림자(`w14:shadow`), 네온(`w14:glow`), 반사(`w14:reflection`)를 추가해 DOCX와 구조화 JSON을 왕복한다. 글꼴 대화상자의 `텍스트 효과(E)…` 단추를 활성화해 `#doc-textfx-dialog`로 편집하고 미리 보기와 편집기 본문에 반영한다.
+  2. **서체 변형 비의존 글자 배율 (`doc-runs.js`)**: 배율(`scalePercent != 100`)을 `font-stretch` 대신 `display: inline-block; transform: scaleX(…); transform-origin: left center`로 그려 폭 변형이 없는 한글·영문 서체에서도 배율이 그대로 드러나게 한다.
+  3. **기호 대화상자 글꼴·하위 집합 (`doc-symbol-dialog.js`, `index.html`)**: `#symbol-picker-dialog`에 글꼴 선택(`#symbol-font-select`)과 하위 집합 선택(`#symbol-subset-select`, 그리스 문자·괘선 포함 9종)을 추가해 선택 글꼴로 미리 보고 삽입한다.
+  4. **그림 임의 위치·표 칸 안 그림 (`rich_image_layout.rs`, `rich_image_writers.rs`, `rich_read_images.rs`, `convert_structured_table.rs`, `doc-word-model.js`, `doc-word-image.js`, `save-payload.js`)**: `RichImageLayout`에 `pos_x_emu`·`pos_y_emu`(±20,000,000 EMU Fail-Closed)를 추가해 DOCX `wp:positionH/V > wp:posOffset`를 왕복하고, `readCellImagesIn`이 `imageFlags(img)`를 포함해 표 칸 안 그림의 배치·자르기·회전·위치를 그대로 저장한다.
+  5. **비대칭 단 너비 표시·구역별 단 (`doc-word-columns.js`, `content.css`, `index.html`)**: `#doc-columns-dialog`에 1열·2열 너비(mm)와 `적용 대상`(`문서 전체`/`이 구역`)을 추가하고, 왼쪽/오른쪽 비대칭 2단은 CSS Grid 비율(`--eo-col-w1`, `--eo-col-w2`)로 화면에 직접 그린다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `TextFx`, `CharAdvanced`, `RichImageLayout`, `docx_run_properties`, `doc-runs.js`, `doc-word-model.js`, `sheet-dialog-kit.js`를 확장했다. (3) 이식한 외부 코드는 없다.
+- **Verified by** `cargo test -p easyoffice-formats --test doc_extensions_pd429 --test doc_parity_pd395 --test char_fx_pd376`, `cargo test -p easyoffice-app --lib char_open_type_tests --lib webui_assets`, `node --test scripts/test-webui-doc-extensions-pd429.mjs scripts/test-webui-doc-font-*.mjs scripts/test-webui-doc-word-*.mjs scripts/test-webui-session-context.mjs scripts/test-design-guard.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
+- **Revisit when** 수식 입력 필드용 KaTeX woff2 글꼴 번들링 및 `--serve` 이진 서빙을 도입할 때.

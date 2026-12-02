@@ -2220,8 +2220,9 @@
           <div class="dialog-row"><label class="dialog-label" for="doc-col-count">단 개수(N)</label><input id="doc-col-count" class="dialog-input" type="number" min="1" max="12" step="1" /></div>
           <div class="dialog-row"><label class="dialog-label" for="doc-col-narrow">미리 설정</label><select id="doc-col-narrow" class="sb-combo dialog-select"><option value="none">같은 너비(둘 또는 셋)</option><option value="first">왼쪽(좁은 단이 앞)</option><option value="last">오른쪽(좁은 단이 뒤)</option></select></div>
           <div class="dialog-row"><label class="dialog-label" for="doc-col-gap">간격(P)</label><input id="doc-col-gap" class="dialog-input" type="number" min="0" max="352" step="0.1" /><span class="dialog-unit">mm</span></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-col-w1">1열 너비</label><input id="doc-col-w1" class="dialog-input" type="number" min="10" max="400" step="0.5" /><span class="dialog-unit">mm</span><label class="dialog-label" for="doc-col-w2">2열 너비</label><input id="doc-col-w2" class="dialog-input" type="number" min="10" max="400" step="0.5" /><span class="dialog-unit">mm</span></div>
           <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-col-sep" type="checkbox" />구분선(B)</label></div>
-          <div class="dialog-row"><span class="dialog-label">적용 대상</span><span>문서 전체</span></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-col-apply-to">적용 대상</label><select id="doc-col-apply-to" class="sb-combo dialog-select"><option value="whole">문서 전체</option><option value="section">이 구역</option></select></div>
           <div class="dialog-status-row"><span id="doc-col-status" class="dialog-status" role="status" aria-live="polite"></span></div>
         </div>
         <div class="dialog-footer">
@@ -2513,9 +2514,41 @@
         </div>
         <div class="dialog-footer dialog-footer-split">
           <button id="btn-doc-font-default" type="button" class="dialog-btn" data-accesskey="d">기본값으로 설정(<span class="dialog-key">D</span>)</button>
-          <button id="btn-doc-font-effects" type="button" class="dialog-btn" data-accesskey="e" data-pending>텍스트 효과(<span class="dialog-key">E</span>)…</button>
+          <button id="btn-doc-font-effects" type="button" class="dialog-btn" data-accesskey="e">텍스트 효과(<span class="dialog-key">E</span>)…</button>
           <span class="dialog-footer-gap"></span>
           <button id="btn-doc-font-apply" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-textfx-dialog" class="tool-dialog" aria-labelledby="doc-textfx-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-textfx-title">텍스트 효과 서식</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row">
+            <label class="dialog-checkbox"><input id="doc-textfx-fill-on" type="checkbox" /> 텍스트 채우기</label>
+            <input id="doc-textfx-fill" class="dialog-input" type="color" value="#1e88e5" aria-label="텍스트 채우기 색" />
+          </div>
+          <div class="dialog-row">
+            <label class="dialog-checkbox"><input id="doc-textfx-outline-on" type="checkbox" /> 텍스트 윤곽선</label>
+            <input id="doc-textfx-outline" class="dialog-input" type="color" value="#1f2937" aria-label="텍스트 윤곽선 색" />
+            <label class="dialog-label" for="doc-textfx-outline-w">너비</label>
+            <input id="doc-textfx-outline-w" class="dialog-input" type="number" min="0.25" max="100" step="0.25" value="1" />
+            <span class="dialog-unit">pt</span>
+          </div>
+          <div class="dialog-row">
+            <label class="dialog-checkbox"><input id="doc-textfx-shadow" type="checkbox" /> 그림자</label>
+            <label class="dialog-checkbox"><input id="doc-textfx-reflect" type="checkbox" /> 반사</label>
+          </div>
+          <div class="dialog-row">
+            <label class="dialog-checkbox"><input id="doc-textfx-glow-on" type="checkbox" /> 네온</label>
+            <input id="doc-textfx-glow" class="dialog-input" type="color" value="#ffc107" aria-label="네온 색" />
+          </div>
+          <div class="dialog-status-row"><span id="doc-textfx-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-textfx-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -3981,6 +4014,12 @@
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="symbol-picker-title">문자표</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-body">
+          <div class="dialog-row">
+            <label class="dialog-label" for="symbol-font-select">글꼴</label>
+            <select id="symbol-font-select" class="sb-combo dialog-select"></select>
+            <label class="dialog-label" for="symbol-subset-select">하위 집합</label>
+            <select id="symbol-subset-select" class="sb-combo dialog-select"></select>
+          </div>
           <div id="symbol-picker-tabs" class="dialog-tabs" role="tablist" aria-label="문자표 분류"></div>
           <div id="symbol-picker-grid" class="symbol-picker-grid" role="listbox" aria-label="문자 목록"></div>
           <div class="dialog-row symbol-preview-row">

@@ -191,10 +191,11 @@ test("기본값으로 설정 asks once and makes the font and size the document'
   assert.equal(byId(h, "doc-font-dialog").open, false, "the font dialog closes");
 });
 
-test("the items the engine does not keep yet are visible and off", async () => {
+test("텍스트 효과(E)… button is enabled in document mode and opens #doc-textfx-dialog (PD-429)", async () => {
   const h = await createRunHarness([p("가나다")]);
   await openDialog(h, "font");
-  for (const id of ["btn-doc-font-effects"]) {
-    assert.equal(byId(h, id).disabled, true, id);
-  }
+  const btn = byId(h, "btn-doc-font-effects");
+  assert.equal(btn.disabled, false, "btn-doc-font-effects is enabled");
+  btn.click();
+  assert.equal(byId(h, "doc-textfx-dialog").open, true, "opens text effects dialog");
 });

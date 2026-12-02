@@ -65,6 +65,7 @@ fn all_effects() -> TextFx {
         emphasis: 1,
         underline_style: 14,
         underline_color: Some(0xFF_0000),
+        ..TextFx::default()
     }
 }
 

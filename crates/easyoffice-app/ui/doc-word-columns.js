@@ -26,22 +26,73 @@
 
   const columnsOf = (editor) => meta().readWordMeta(editor.dataset.eoWordMeta).columns ?? { gap: DEFAULT_GAP, sep: false, narrow: "none" };
 
-  // Draws the document's columns from the editor's `column-count` and the settings in `eoWordMeta` (also after an undo, a tab
-  // switch or an open, which restore the count and the settings but not the CSS gap and rule).
+  // Draws the document's columns (including asymmetric left/right narrow column visual widths and per-section columns; PD-429).
   function sync(editor) {
     if (!editor) return;
     const count = Number.parseInt(editor.style.columnCount || "1", 10) || 1;
-    const { gap, sep } = columnsOf(editor);
+    const { gap, sep, narrow, w1Mm, w2Mm } = columnsOf(editor);
     editor.style.columnGap = count > 1 ? Math.round(gap / TWIPS_PER_PX) + "px" : "";
     editor.style.columnRule = count > 1 && sep ? RULE : "";
+    if (count === 2 && (narrow === "first" || narrow === "last")) {
+      editor.dataset.eoColNarrow = narrow;
+      const a = Number.isFinite(w1Mm) && w1Mm > 0 ? w1Mm : narrow === "first" ? 50 : 100;
+      const b = Number.isFinite(w2Mm) && w2Mm > 0 ? w2Mm : narrow === "first" ? 100 : 50;
+      editor.style.setProperty("--eo-col-w1", a + "fr");
+      editor.style.setProperty("--eo-col-w2", b + "fr");
+    } else {
+      delete editor.dataset.eoColNarrow;
+      editor.style.removeProperty("--eo-col-w1");
+      editor.style.removeProperty("--eo-col-w2");
+    }
   }
 
-  function setColumns(env, { count, gap, sep, narrow }) {
+  // Finds top-level blocks in the section surrounding the active block (between `data-eo-section-break` markers).
+  function sectionBlocksOf(editor, activeBlock) {
+    const kids = Array.from(editor.children || []).filter((el) => {
+      const ds = el.dataset || {};
+      return !ds.eoHf && !ds.eoNotes && !ds.eoComments && el.tagName !== "FOOTER";
+    });
+    if (kids.length === 0) return [];
+    let idx = activeBlock ? kids.indexOf(activeBlock) : 0;
+    if (idx < 0) idx = 0;
+    let start = idx;
+    while (start > 0 && !kids[start - 1].dataset?.eoSectionBreak) start -= 1;
+    let end = idx;
+    while (end < kids.length - 1 && !kids[end].dataset?.eoSectionBreak) end += 1;
+    return kids.slice(start, end + 1);
+  }
+
+  function setColumns(env, { count, gap, sep, narrow, w1Mm, w2Mm, applyTo = "whole" }) {
     const root = env.editor;
+    if (applyTo === "section") {
+      const range = env.runs.currentRange?.();
+      const active = range && host.__EASYOFFICE_DOC_RUNS__?.blocksInRange?.(root, range)?.[0];
+      const blocks = sectionBlocksOf(root, active);
+      if (blocks.length === 0) return false;
+      const look = `${gap},${sep ? 1 : 0},${count === 2 && narrow === "first" ? 1 : count === 2 && narrow === "last" ? 2 : 0}`;
+      env.runs.withUndo(() => {
+        for (const el of blocks) {
+          if (count > 1) {
+            el.dataset.eoCols = String(count);
+            el.dataset.eoColLook = look;
+          } else {
+            delete el.dataset.eoCols;
+            delete el.dataset.eoColLook;
+          }
+        }
+        return { changed: true };
+      });
+      return true;
+    }
     const settings = meta().readWordMeta(root.dataset.eoWordMeta);
-    const cols = { gap, sep, narrow: count === 2 ? narrow : "none" };
+    const cols = {
+      gap,
+      sep,
+      narrow: count === 2 ? narrow : "none",
+      ...(count === 2 && narrow !== "none" && w1Mm > 0 && w2Mm > 0 ? { w1Mm, w2Mm } : {}),
+    };
     const now = columnsOf(root);
-    const same = Number.parseInt(root.style.columnCount || "1", 10) === count && now.gap === cols.gap && now.sep === cols.sep && now.narrow === cols.narrow;
+    const same = Number.parseInt(root.style.columnCount || "1", 10) === count && now.gap === cols.gap && now.sep === cols.sep && now.narrow === cols.narrow && now.w1Mm === cols.w1Mm && now.w2Mm === cols.w2Mm;
     if (same && !root.querySelector("[data-eo-cols]")) return false;
     env.runs.withUndo(() => {
       settings.columns = cols;
@@ -50,7 +101,7 @@
       else delete root.dataset.eoWordMeta;
       root.style.columnCount = count > 1 ? String(count) : "";
       // The columns the file gave to single paragraphs give way to the document's.
-      for (const el of root.querySelectorAll("[data-eo-cols], [data-eo-cols-look]")) {
+      for (const el of root.querySelectorAll("[data-eo-cols], [data-eo-cols-look], [data-eo-col-look]")) {
         delete el.dataset.eoCols;
         delete el.dataset.eoColLook;
       }
@@ -63,11 +114,14 @@
   function openDialog(env, kit) {
     const root = env.editor;
     const count = Math.max(1, Number.parseInt(root.style.columnCount || "1", 10) || 1);
-    const { gap, sep, narrow } = columnsOf(root);
+    const { gap, sep, narrow, w1Mm, w2Mm } = columnsOf(root);
     kit.setVal("doc-col-count", String(count));
     kit.setChecked("doc-col-sep", sep);
     kit.setVal("doc-col-gap", (gap / TWIPS_PER_MM).toFixed(1));
     kit.setSelect("doc-col-narrow", narrow);
+    kit.setVal("doc-col-w1", String(w1Mm || (narrow === "first" ? 50 : narrow === "last" ? 100 : 75)));
+    kit.setVal("doc-col-w2", String(w2Mm || (narrow === "first" ? 100 : narrow === "last" ? 50 : 75)));
+    kit.setSelect("doc-col-apply-to", "whole");
     kit.note("doc-col-status", "");
     kit.openDialog("doc-columns-dialog");
   }
@@ -78,7 +132,13 @@
     if (!(count >= 1 && count <= MAX_COLUMNS)) return kit.note("doc-col-status", "단 개수는 1에서 " + MAX_COLUMNS + " 사이여야 합니다");
     if (!(gap >= 0 && gap <= MAX_GAP_TWIPS)) return kit.note("doc-col-status", "간격은 0에서 " + (MAX_GAP_TWIPS / TWIPS_PER_MM).toFixed(0) + "mm 사이여야 합니다");
     const narrow = count === 2 ? kit.val("doc-col-narrow") : "none";
-    setColumns(env, { count, gap, sep: kit.checked("doc-col-sep"), narrow });
+    const w1Mm = Number(kit.val("doc-col-w1"));
+    const w2Mm = Number(kit.val("doc-col-w2"));
+    if (count === 2 && narrow !== "none" && (!(w1Mm >= 10 && w1Mm <= 400) || !(w2Mm >= 10 && w2Mm <= 400))) {
+      return kit.note("doc-col-status", "단 너비는 10에서 400mm 사이여야 합니다");
+    }
+    const applyTo = kit.val("doc-col-apply-to") === "section" ? "section" : "whole";
+    setColumns(env, { count, gap, sep: kit.checked("doc-col-sep"), narrow, w1Mm, w2Mm, applyTo });
     kit.closeDialog("doc-columns-dialog");
     feedback(env, count > 1 ? "단 " + count + "개 적용 완료" : "한 단으로 되돌렸습니다");
   }

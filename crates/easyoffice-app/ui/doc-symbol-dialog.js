@@ -10,6 +10,27 @@
     { id: "enclosed", label: "원문자", glyphs: Array.from("①②③④⑤⑥⑦⑧⑨⑩ⓐⓑⓒⓓⓔⓕⓖⓗⓘⓙ㉠㉡㉢㉣㉤㉥㉦㉧㉨㉩") },
   ];
 
+  // Additional Unicode subsets for the Word-style 기호 dialog (PD-429).
+  const SYMBOL_SUBSETS = [
+    { id: "all", label: "전체", glyphs: null },
+    { id: "general", label: "일반 기호", glyphs: SYMBOL_CATEGORIES[0].glyphs },
+    { id: "punct", label: "문장부호", glyphs: SYMBOL_CATEGORIES[1].glyphs },
+    { id: "arrow", label: "화살표", glyphs: SYMBOL_CATEGORIES[2].glyphs },
+    { id: "math", label: "수학 연산자", glyphs: SYMBOL_CATEGORIES[3].glyphs },
+    { id: "unit", label: "통화·단위", glyphs: SYMBOL_CATEGORIES[4].glyphs },
+    { id: "enclosed", label: "원문자·괄호", glyphs: SYMBOL_CATEGORIES[5].glyphs },
+    { id: "greek", label: "그리스 문자", glyphs: Array.from("ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω") },
+    { id: "box", label: "괘선", glyphs: Array.from("─│┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬▀▄█▌▐░▒▓") },
+  ];
+  const SYMBOL_FONTS = [
+    { id: "normal", label: "(일반 텍스트)", family: "" },
+    { id: "Malgun Gothic", label: "맑은 고딕", family: '"Malgun Gothic", sans-serif' },
+    { id: "Noto Sans KR", label: "Noto Sans KR", family: '"Noto Sans KR", sans-serif' },
+    { id: "Arial", label: "Arial", family: "Arial, sans-serif" },
+    { id: "Georgia", label: "Georgia", family: "Georgia, serif" },
+    { id: "monospace", label: "고정폭", family: "monospace" },
+  ];
+
   // The symbol dialog of the Word program has two tabs: 기호 and 특수 문자.
   const glyphsOf = (...ids) => SYMBOL_CATEGORIES.filter((c) => ids.includes(c.id)).flatMap((c) => c.glyphs);
   const WORD_CATEGORIES = [
@@ -41,11 +62,56 @@
 
     let selectedChar = DEFAULT_CHAR;
     let activeCatId = "general";
+    let activeSubsetId = "all";
+    let activeFontId = "normal";
     let savedTarget = null;
     let bound = false;
 
     const $ = (id) => document.getElementById(id);
     const categories = () => (isWordDoc(getActiveModule()) ? WORD_CATEGORIES : SYMBOL_CATEGORIES);
+
+    function currentGlyphs() {
+      const subset = activeSubsetId !== "all" ? SYMBOL_SUBSETS.find((s) => s.id === activeSubsetId) : null;
+      if (subset?.glyphs) return subset.glyphs;
+      const cats = categories();
+      const cat = cats.find((c) => c.id === activeCatId) || cats[0];
+      return cat.glyphs;
+    }
+
+    function applySelectedFont() {
+      const font = SYMBOL_FONTS.find((f) => f.id === activeFontId) || SYMBOL_FONTS[0];
+      const grid = $("symbol-picker-grid");
+      const preview = $("symbol-picker-preview-char");
+      if (grid) grid.style.fontFamily = font.family;
+      if (preview) preview.style.fontFamily = font.family;
+    }
+
+    function populateSelectors() {
+      const fontSel = $("symbol-font-select");
+      if (fontSel && fontSel.children.length === 0) {
+        fontSel.replaceChildren(
+          ...SYMBOL_FONTS.map((f) => {
+            const opt = document.createElement("option");
+            opt.value = f.id;
+            opt.textContent = f.label;
+            return opt;
+          }),
+        );
+      }
+      if (fontSel) fontSel.value = activeFontId;
+      const subSel = $("symbol-subset-select");
+      if (subSel && subSel.children.length === 0) {
+        subSel.replaceChildren(
+          ...SYMBOL_SUBSETS.map((s) => {
+            const opt = document.createElement("option");
+            opt.value = s.id;
+            opt.textContent = s.label;
+            return opt;
+          }),
+        );
+      }
+      if (subSel) subSel.value = activeSubsetId;
+    }
 
     function formatCodePoint(ch) {
       const cp = String(ch || DEFAULT_CHAR).codePointAt(0) || 0;
@@ -75,9 +141,8 @@
     function renderGrid() {
       const grid = $("symbol-picker-grid");
       if (!grid) return;
-      const cats = categories();
-      const cat = cats.find((c) => c.id === activeCatId) || cats[0];
-      const buttons = cat.glyphs.map((ch, idx) => {
+      const glyphs = currentGlyphs();
+      const buttons = glyphs.map((ch, idx) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "symbol-cell" + (ch === selectedChar ? " is-selected" : "");
@@ -127,6 +192,9 @@
         btn.textContent = cat.label;
         btn.addEventListener("click", () => {
           activeCatId = cat.id;
+          activeSubsetId = "all";
+          const subSel = $("symbol-subset-select");
+          if (subSel) subSel.value = "all";
           const first = cat.glyphs[0] || DEFAULT_CHAR;
           if (!cat.glyphs.includes(selectedChar)) selectedChar = first;
           renderTabs();
@@ -284,6 +352,17 @@
       bound = true;
       const dlg = $("symbol-picker-dialog");
       $("btn-symbol-insert")?.addEventListener("click", commitInsert);
+      $("symbol-font-select")?.addEventListener("change", (ev) => {
+        activeFontId = String(ev.target?.value || "normal");
+        applySelectedFont();
+      });
+      $("symbol-subset-select")?.addEventListener("change", (ev) => {
+        activeSubsetId = String(ev.target?.value || "all");
+        const glyphs = currentGlyphs();
+        if (glyphs.length > 0 && !glyphs.includes(selectedChar)) selectedChar = glyphs[0];
+        renderGrid();
+        updatePreview();
+      });
       dlg?.querySelectorAll?.("[data-dialog-close]").forEach((btn) => {
         btn.addEventListener("click", cancelInsert);
       });
@@ -303,6 +382,8 @@
         activeCatId = cats[0].id;
         selectedChar = DEFAULT_CHAR;
       }
+      populateSelectors();
+      applySelectedFont();
       renderTabs();
       renderGrid();
       updatePreview();

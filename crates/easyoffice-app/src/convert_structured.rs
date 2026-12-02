@@ -623,21 +623,38 @@ fn opt_advanced(run: &JsonObject) -> Result<CharAdvanced, EasyOfficeError> {
             .and_then(OpenType::unpack)
             .ok_or_else(|| invalid("구조화 저장: 'openType'의 칸 값이 범위를 벗어났습니다."))?,
     };
-    let underline_color = match opt_str(run, "underlineColor")?.filter(|c| !c.is_empty()) {
-        None => None,
-        Some(hex) => Some(
-            normalize_hex_color(hex)
-                .and_then(|c| u32::from_str_radix(&c, 16).ok())
-                .ok_or_else(|| {
-                    invalid("구조화 저장: 'underlineColor'는 6자리 16진 색이어야 합니다.")
-                })?,
-        ),
+    let opt_hex_u32 = |key: &str| -> Result<Option<u32>, EasyOfficeError> {
+        match opt_str(run, key)?.filter(|c| !c.is_empty()) {
+            None => Ok(None),
+            Some(hex) => Ok(Some(
+                normalize_hex_color(hex)
+                    .and_then(|c| u32::from_str_radix(&c, 16).ok())
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "구조화 저장: '{key}'는 6자리 16진 색이어야 합니다."
+                        ))
+                    })?,
+            )),
+        }
     };
+    let underline_color = opt_hex_u32("underlineColor")?;
     let packed_fx = opt_bounded(run, "textFx", 1, i64::from(MAX_PACKED_FX))?.unwrap_or(0);
-    let fx = u32::try_from(packed_fx)
+    let mut fx = u32::try_from(packed_fx)
         .ok()
         .and_then(|packed| TextFx::unpack(packed, underline_color))
         .ok_or_else(|| invalid("구조화 저장: 'textFx'의 칸 값이 범위를 벗어났습니다."))?;
+    fx.text_fill_color = opt_hex_u32("textFillColor")?;
+    fx.text_outline_color = opt_hex_u32("textOutlineColor")?;
+    fx.text_outline_width_qpt = opt_bounded(
+        run,
+        "textOutlineWidthQpt",
+        1,
+        i64::from(easyoffice_formats::MAX_TEXT_OUTLINE_QPT),
+    )?
+    .map(|v| v as u16);
+    fx.text_shadow = opt_bool(run, "textShadow")?;
+    fx.text_glow_color = opt_hex_u32("textGlowColor")?;
+    fx.text_reflection = opt_bool(run, "textReflection")?;
     let grid_snap_off = match field(run, "snapToGrid") {
         None => false,
         Some(v) => !v

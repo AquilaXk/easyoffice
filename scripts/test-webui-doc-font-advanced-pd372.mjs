@@ -202,7 +202,8 @@ test("a script keeps its own vertical position over a raise or lowering", async 
   h.runs.applyFormat(h.editor, range, { superscript: true, position: 6, scale: 200 });
   const run = h.editor.querySelector(".eo-run");
   assert.equal(run.style.verticalAlign, "super");
-  assert.equal(run.style.fontStretch, "200%", "the width scale is font-stretch on screen");
+  assert.equal(run.style.display, "inline-block", "scaled run uses inline-block for scaleX");
+  assert.equal(run.style.transform, "scaleX(2)", "the width scale is drawn with scaleX on screen");
 });
 
 test("the run engine drops advanced values that are not integers inside the bounds", async () => {

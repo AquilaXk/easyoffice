@@ -12,10 +12,9 @@
   const CSS_ALIGN = { left: "left", start: "left", center: "center", right: "right", end: "right", justify: "justify" };
   const TABLE_FUNCS = new Set(["SUM", "AVERAGE", "COUNT", "MAX", "MIN", "PRODUCT"]);
   const TABLE_DIRS = new Set(["ABOVE", "BELOW", "LEFT", "RIGHT"]);
-  const BOOL_KEYS = ["bold", "italic", "underline", "strike"];
-  const VALUE_KEYS = ["size", "spacing", "scale", "position", "kerning", "opentype", "nogrid", "textfx", "ucolor", "font", "eastfont", "face", "color", "highlight"];
-  // Run fields of the structured payload (PD-077): `size` is sent as `sizeHalfPt`, `face` (the variant, PD-368) as `fontFace`; PD-372 adds scale/position/kerning, PD-376 `openType` and `nogrid` (sent as `snapToGrid: false`).
-  const RUN_FIELDS = { size: "sizeHalfPt", spacing: "letterSpacingTwips", scale: "scalePercent", position: "positionHalfPt", kerning: "kerningHalfPt", opentype: "openType", nogrid: "snapToGrid", textfx: "textFx", ucolor: "underlineColor", font: "font", eastfont: "fontEastAsia", face: "fontFace", color: "color", highlight: "highlight" };
+  const BOOL_KEYS = ["bold", "italic", "underline", "strike", "tshadow", "treflect"];
+  const VALUE_KEYS = ["size", "spacing", "scale", "position", "kerning", "opentype", "nogrid", "textfx", "ucolor", "tfill", "toutline", "toutlinew", "tglow", "font", "eastfont", "face", "color", "highlight"];
+  const RUN_FIELDS = { size: "sizeHalfPt", spacing: "letterSpacingTwips", scale: "scalePercent", position: "positionHalfPt", kerning: "kerningHalfPt", opentype: "openType", nogrid: "snapToGrid", textfx: "textFx", ucolor: "underlineColor", tfill: "textFillColor", toutline: "textOutlineColor", toutlinew: "textOutlineWidthQpt", tglow: "textGlowColor", tshadow: "textShadow", treflect: "textReflection", font: "font", eastfont: "fontEastAsia", face: "fontFace", color: "color", highlight: "highlight" };
   const SCRIPT_TAGS = { SUP: "superscript", SUB: "subscript" };
   const LAYOUT_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "ASIDE"]);
   const TWIPS_PER_PX = 15; // 1 px = 3/4 pt = 15 twips
@@ -345,7 +344,7 @@
       const data = img.dataset || {};
       const stored = utils.getDocImage(data.eoImageId);
       if (!stored) continue;
-      const entry = { row, col, format: stored.format, base64: stored.base64, alt: String(data.eoImageAlt ?? "") };
+      const entry = { row, col, format: stored.format, base64: stored.base64, alt: String(data.eoImageAlt ?? ""), ...host.__EASYOFFICE_DOC_WORD_MODEL__?.imageFlags(img) };
       const w = Number(data.eoImageWidthEmu);
       const h = Number(data.eoImageHeightEmu);
       if (w > 0 && h > 0) Object.assign(entry, { widthEmu: w, heightEmu: h });
@@ -425,7 +424,7 @@
         !a.noteRef &&
         !a._keepEmpty &&
         runFlags(a) === runFlags(b) &&
-        a.sizeHalfPt === b.size && a.letterSpacingTwips === b.spacing && a.scalePercent === b.scale && a.positionHalfPt === b.position && a.kerningHalfPt === b.kerning && a.openType === b.opentype && (a.snapToGrid === false) === Boolean(b.nogrid) && a.textFx === b.textfx && a.underlineColor === b.ucolor &&
+        a.sizeHalfPt === b.size && a.letterSpacingTwips === b.spacing && a.scalePercent === b.scale && a.positionHalfPt === b.position && a.kerningHalfPt === b.kerning && a.openType === b.opentype && (a.snapToGrid === false) === Boolean(b.nogrid) && a.textFx === b.textfx && a.underlineColor === b.ucolor && a.textFillColor === b.tfill && a.textOutlineColor === b.toutline && a.textOutlineWidthQpt === b.toutlinew && a.textGlowColor === b.tglow && Boolean(a.textShadow) === Boolean(b.tshadow) && Boolean(a.textReflection) === Boolean(b.treflect) &&
         a.font === b.font && a.fontEastAsia === b.eastfont && a.fontFace === b.face &&
         a.color === b.color &&
         a.highlight === b.highlight &&
@@ -448,7 +447,7 @@
     if (fmt.revision) run.revision = { ...fmt.revision };
     host.__EASYOFFICE_DOC_WORD_MODEL__?.applyMarks(run, fmt);
     BOOL_KEYS.forEach((k) => {
-      if (fmt[k]) run[k] = true;
+      if (fmt[k]) run[RUN_FIELDS[k] || k] = true;
     });
     VALUE_KEYS.forEach((k) => {
       if (fmt[k] !== undefined) run[RUN_FIELDS[k]] = k === "nogrid" ? false : fmt[k];

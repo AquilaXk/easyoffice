@@ -61,25 +61,37 @@
     const out = {
       textDecoration: "", textDecorationStyle: "", textDecorationColor: "", textDecorationThickness: "", fontVariantCaps: "",
       textTransform: "", opacity: "", textEmphasisStyle: "", textEmphasisPosition: "",
+      webkitTextFillColor: "", webkitTextStroke: "", textShadow: "",
     };
     const packed = valid(fmt.textfx || 0) ? fmt.textfx || 0 : 0;
-    if (packed === 0 && !fmt.ucolor) return out;
-    const p = parts(packed);
-    const lines = [fmt.underline ? "underline" : "", fmt.strike || p.doubleStrike ? "line-through" : ""].filter(Boolean);
-    out.textDecoration = lines.join(" ");
-    if (fmt.underline) {
-      const [style, heavy] = UNDERLINE_CSS[p.underline];
-      out.textDecorationStyle = style;
-      if (heavy) out.textDecorationThickness = HEAVY_THICKNESS;
-    } else if (p.doubleStrike) {
-      out.textDecorationStyle = "double";
+    if (packed !== 0 || fmt.ucolor) {
+      const p = parts(packed);
+      const lines = [fmt.underline ? "underline" : "", fmt.strike || p.doubleStrike ? "line-through" : ""].filter(Boolean);
+      out.textDecoration = lines.join(" ");
+      if (fmt.underline) {
+        const [style, heavy] = UNDERLINE_CSS[p.underline];
+        out.textDecorationStyle = style;
+        if (heavy) out.textDecorationThickness = HEAVY_THICKNESS;
+      } else if (p.doubleStrike) {
+        out.textDecorationStyle = "double";
+      }
+      if (fmt.ucolor && fmt.underline) out.textDecorationColor = `#${fmt.ucolor}`;
+      if (p.smallCaps) out.fontVariantCaps = "small-caps";
+      if (p.allCaps) out.textTransform = "uppercase";
+      if (p.hidden) out.opacity = HIDDEN_OPACITY;
+      const mark = EMPHASIS_CSS[p.emphasis];
+      if (mark) [out.textEmphasisStyle, out.textEmphasisPosition] = mark;
     }
-    if (fmt.ucolor && fmt.underline) out.textDecorationColor = `#${fmt.ucolor}`;
-    if (p.smallCaps) out.fontVariantCaps = "small-caps";
-    if (p.allCaps) out.textTransform = "uppercase";
-    if (p.hidden) out.opacity = HIDDEN_OPACITY;
-    const mark = EMPHASIS_CSS[p.emphasis];
-    if (mark) [out.textEmphasisStyle, out.textEmphasisPosition] = mark;
+    if (fmt.tfill) out.webkitTextFillColor = `#${fmt.tfill}`;
+    if (fmt.toutline) {
+      const pt = Math.max(0.25, Math.min(100, (Number(fmt.toutlinew) || 4) / 4));
+      out.webkitTextStroke = `${pt}pt #${fmt.toutline}`;
+    }
+    const shadows = [];
+    if (fmt.tshadow) shadows.push("1.5px 1.5px 2px rgba(0, 0, 0, 0.4)");
+    if (fmt.tglow) shadows.push(`0 0 6px #${fmt.tglow}`);
+    if (fmt.treflect) shadows.push("0 0.7em 2px rgba(0, 0, 0, 0.22)");
+    if (shadows.length > 0) out.textShadow = shadows.join(", ");
     return out;
   }
 

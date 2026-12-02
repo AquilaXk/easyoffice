@@ -136,6 +136,24 @@ impl CharAdvanced {
         if let Some(color) = self.fx.underline_color {
             out.push_str(&format!(",\"underlineColor\":\"{color:06X}\""));
         }
+        if let Some(color) = self.fx.text_fill_color {
+            out.push_str(&format!(",\"textFillColor\":\"{color:06X}\""));
+        }
+        if let Some(color) = self.fx.text_outline_color {
+            out.push_str(&format!(",\"textOutlineColor\":\"{color:06X}\""));
+        }
+        if let Some(qpt) = self.fx.text_outline_width_qpt {
+            out.push_str(&format!(",\"textOutlineWidthQpt\":{qpt}"));
+        }
+        if self.fx.text_shadow {
+            out.push_str(",\"textShadow\":true");
+        }
+        if let Some(color) = self.fx.text_glow_color {
+            out.push_str(&format!(",\"textGlowColor\":\"{color:06X}\""));
+        }
+        if self.fx.text_reflection {
+            out.push_str(",\"textReflection\":true");
+        }
     }
 
     /// The settings of `self`, each filled from `inherited` where `self` names none.

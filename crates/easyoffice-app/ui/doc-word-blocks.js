@@ -290,7 +290,10 @@
     const gap = int(raw.gap) && raw.gap >= 0 && raw.gap <= 5000 ? raw.gap : 720;
     const narrow = raw.narrow === "first" || raw.narrow === "last" ? raw.narrow : "none";
     const sep = raw.sep === true;
-    return gap === 720 && !sep && narrow === "none" ? null : { gap, sep, narrow };
+    const w1Mm = Number.isFinite(raw.w1Mm) && raw.w1Mm >= 10 && raw.w1Mm <= 400 ? Math.round(raw.w1Mm * 10) / 10 : undefined;
+    const w2Mm = Number.isFinite(raw.w2Mm) && raw.w2Mm >= 10 && raw.w2Mm <= 400 ? Math.round(raw.w2Mm * 10) / 10 : undefined;
+    if (gap === 720 && !sep && narrow === "none") return null;
+    return { gap, sep, narrow, ...(narrow !== "none" && w1Mm && w2Mm ? { w1Mm, w2Mm } : {}) };
   }
 
   host.__EASYOFFICE_DOC_WORD_BLOCKS__ = {

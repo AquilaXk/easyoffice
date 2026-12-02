@@ -131,6 +131,11 @@
           run.snapToGrid !== undefined ||
           run.textFx !== undefined ||
           run.underlineColor !== undefined ||
+          run.textFillColor !== undefined ||
+          run.textOutlineColor !== undefined ||
+          run.textShadow ||
+          run.textGlowColor !== undefined ||
+          run.textReflection ||
           run.fontEastAsia !== undefined ||
           run.font !== undefined ||
           run.fontFace !== undefined ||

@@ -19,14 +19,28 @@
     if (el) el.textContent = text;
   };
 
-  // The picture takes `layout`: its data, its class and the two style values.
+  // The picture takes `layout`: its data, its class, transform, clipPath, and floating offsets.
   function applyLayout(img, layout) {
-    for (const key of ["eoImageWrap", "eoImageCrop", "eoImageRotation"]) delete img.dataset[key];
+    for (const key of ["eoImageWrap", "eoImageCrop", "eoImageRotation", "eoImagePosX", "eoImagePosY"]) delete img.dataset[key];
     Object.assign(img.dataset, M().imageData(layout));
     const visual = M().imageVisual(layout);
     img.className = visual.className;
     img.style.transform = visual.transform;
     img.style.clipPath = visual.clipPath;
+    img.style.marginLeft = visual.marginLeft || "";
+    img.style.marginTop = visual.marginTop || "";
+  }
+
+  function setPosition(env, xEmu, yEmu) {
+    const limit = M().MAX_POS_EMU || 20000000;
+    const clampEmu = (v) => (Number.isFinite(Number(v)) ? Math.max(-limit, Math.min(limit, Math.round(Number(v)))) : undefined);
+    return change(env, (layout) => {
+      if (layout.wrap === "inline") layout.wrap = "front";
+      const x = clampEmu(xEmu);
+      const y = clampEmu(yEmu);
+      if (x !== undefined) layout.posXEmu = x;
+      if (y !== undefined) layout.posYEmu = y;
+    }, "그림 위치 이동");
   }
 
   const selectedPicture = (env) => {
@@ -142,5 +156,5 @@
     feedback(env.document, on ? "자르기: 가장자리 핸들을 끌어 자릅니다" : "자르기를 마쳤습니다");
   });
 
-  host.__EASYOFFICE_DOC_WORD_IMAGE__ = { applyLayout, onHandleDown, WRAP_LABELS };
+  host.__EASYOFFICE_DOC_WORD_IMAGE__ = { applyLayout, setPosition, onHandleDown, WRAP_LABELS };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

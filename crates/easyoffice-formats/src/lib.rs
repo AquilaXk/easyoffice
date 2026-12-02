@@ -188,7 +188,7 @@ pub use rich_char_adv::{
     char_kerning, char_position, char_scale, CharAdvanced, MAX_KERNING_HALF_PT,
     MAX_POSITION_HALF_PT, MAX_SCALE_PERCENT,
 };
-pub use rich_char_fx::{TextFx, MAX_PACKED_FX};
+pub use rich_char_fx::{TextFx, MAX_PACKED_FX, MAX_TEXT_OUTLINE_QPT};
 pub use rich_char_open_type::{OpenType, MAX_PACKED_OPEN_TYPE};
 pub use rich_char_spacing::{letter_spacing, MAX_LETTER_SPACING_TWIPS};
 pub use rich_defaults::RichDefaults;
@@ -211,7 +211,9 @@ pub use rich_image::{
     check_document_images, ImageBudget, RichImage, IMAGE_PLACEHOLDER_TEXT, MAX_ALT_TEXT_BYTES,
     MAX_IMAGES_PER_DOCUMENT, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_TOTAL_IMAGE_BYTES,
 };
-pub use rich_image_layout::{RichImageCrop, RichImageLayout, RichImageWrap, MAX_CROP_SIDE};
+pub use rich_image_layout::{
+    RichImageCrop, RichImageLayout, RichImageWrap, MAX_CROP_SIDE, MAX_IMAGE_POS_EMU,
+};
 pub use rich_image_probe::RichImageFormat;
 pub use rich_notes::{
     RichComment, RichNote, RichNoteKind, RichRevision, RichRevisionKind, MAX_ACTIVE_COMMENT_RANGES,

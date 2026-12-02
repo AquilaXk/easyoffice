@@ -558,6 +558,7 @@ fn a_picture_keeps_its_wrap_crop_and_rotation() {
                 bottom: 0,
             },
             rotation_degrees: 90,
+            ..RichImageLayout::default()
         };
         let bytes = encode(&image_doc(layout), DocumentFormat::Docx);
         let body = part(&bytes, "word/document.xml");
