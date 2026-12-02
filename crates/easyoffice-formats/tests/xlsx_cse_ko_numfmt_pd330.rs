@@ -1,6 +1,6 @@
 //! PD-330: Korean locale built-in numFmtId reading / custom writing, and legacy CSE array formula
 //! subordinate cell preservation vs. dynamic array / `cm` spill dropping.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_formats::{
     builtin_code, is_known_builtin, read_sheet_styling, resolve_code, DocumentFormat, NumFmtTable,

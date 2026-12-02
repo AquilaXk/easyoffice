@@ -7,7 +7,7 @@
 //!   `Sheet2:Sheet5`);
 //! - a sheet between the ends moved out of the span leaves the calculation and one moved in joins
 //!   it, which the positions of the ends already give.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{
     axis::{rewrite_sheet_names, SheetChange},

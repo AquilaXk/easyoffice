@@ -4,7 +4,7 @@
 //! - deleting a sheet between the ends removes its values;
 //! - deleting an end moves that end to the neighbor inside the span, and only a span with no sheet
 //!   left becomes `#REF!`.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{
     axis::{rewrite_sheet_names, SheetChange},

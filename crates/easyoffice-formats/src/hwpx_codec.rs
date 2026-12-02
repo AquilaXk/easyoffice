@@ -925,7 +925,10 @@ impl HwpxCodec {
     }
 
     /// Validates XML entries, extracts `Contents/header.xml`, and parses package metadata.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "HWPX parser returns document, styles, and warnings"
+    )]
     pub(crate) fn extract_header_and_metadata<'a>(
         parts: &[(&str, &'a str)],
     ) -> Result<(&'a str, String, bool, Option<String>, Vec<String>), EasyOfficeError> {

@@ -12,7 +12,6 @@ const FRAC_1_SQRT_PI: f64 = 0.564_189_583_547_756_3;
 pub(crate) const FRAC_1_SQRT_2PI: f64 = 0.398_942_280_401_432_7;
 
 /// W. J. Cody (1969) rational Chebyshev approximation for `erf(x)`, accurate to `< 1e-15`.
-#[allow(clippy::excessive_precision)]
 pub(crate) fn erf_cody(x: f64) -> f64 {
     if x == 0.0 {
         return 0.0;
@@ -48,7 +47,10 @@ pub(crate) fn erf_cody(x: f64) -> f64 {
 }
 
 /// W. J. Cody (1969) rational Chebyshev approximation for `erfc(z)` where `z >= 0`.
-#[allow(clippy::excessive_precision)]
+#[expect(
+    clippy::excessive_precision,
+    reason = "Cody (1969) rational Chebyshev coefficients transcribed verbatim"
+)]
 fn erfc_cody_pos(z: f64) -> f64 {
     if z > 27.0 {
         return 0.0;

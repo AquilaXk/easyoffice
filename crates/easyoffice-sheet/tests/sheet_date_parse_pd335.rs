@@ -1,6 +1,6 @@
 //! PD-335: DATEVALUE/TIMEVALUE whitespace & `24:00:00` rollover, Korean/ISO `DATEDIF` & numeric
 //! coercion, and standard `#NUM!` representation for circular references (`FormulaError::Cycle`).
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{
     enter_date_system, EvaluatedCellValue, FormulaError, PackedCellCoordinate, SheetEngine,

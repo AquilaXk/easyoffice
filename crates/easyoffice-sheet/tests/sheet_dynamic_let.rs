@@ -1,5 +1,5 @@
 //! Clean-room `LET` lexical binding, sequential shadowing, nested scope, and spill tests.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

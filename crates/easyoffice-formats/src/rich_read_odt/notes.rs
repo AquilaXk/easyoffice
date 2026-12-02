@@ -520,8 +520,7 @@ impl OdtNotesState {
             return Ok(());
         };
         let (id, _) = self.active_comments.remove(pos);
-        if !self.comment_has_runs.contains(&id) {
-            self.comment_has_runs.insert(id);
+        if self.comment_has_runs.insert(id) {
             budget.charge_run(0, "ODT 메모 앵커")?;
             if let Some(top) = paras.last_mut() {
                 top.runs.push(RichRun {

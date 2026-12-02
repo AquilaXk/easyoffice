@@ -651,7 +651,10 @@ impl OdfCodec {
     }
 
     /// `content.xml`, `meta.xml`, `settings.xml` and `styles.xml` (when the file has them) of an ODF package.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "ODF unpack returns sheets, styling, and metadata"
+    )]
     pub(crate) fn extract_parts(
         bytes: &[u8],
         expected_mime: &str,

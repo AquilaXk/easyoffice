@@ -379,7 +379,10 @@ fn serialize_openai_request(args: &ChatEncodeArgs<'_>) -> String {
     out
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "provider payload builder passes prompt segments explicitly"
+)]
 pub fn build_provider_chat_body_with_all_parts(
     req: &CopilotRunRequest,
     prior_history: &[HistoryMessage],

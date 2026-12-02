@@ -1,6 +1,6 @@
 //! PD-330: Korean `[DBNum]` zero omission and date/time tokens, `date1904` serial 0,
 //! `EOMONTH` 1900-02, local `TODAY`/`NOW`, Korean `DATEVALUE`/`TIMEVALUE`, and bond boundary roots.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{
     enter_date_system, format_number_with_code, EvaluatedCellValue, FormulaError, SheetEngine,

@@ -1,5 +1,5 @@
 //! Clean-room OpenFormula / dynamic-array conformance tests for `ISOMITTED` inside `LAMBDA`.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

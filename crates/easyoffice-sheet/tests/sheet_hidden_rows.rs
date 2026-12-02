@@ -1,6 +1,6 @@
 //! `SUBTOTAL` and the rows a sheet hides (PD-232): the function numbers 1 to 11 leave out the rows a filter hid, 101 to 111 leave out
 //! every hidden row; a change of the hidden rows calculates only the formulas that use `SUBTOTAL`.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::{new_empty_model, DefinedNameEntry, Model};

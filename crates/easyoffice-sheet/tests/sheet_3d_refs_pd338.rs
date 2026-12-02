@@ -1,6 +1,6 @@
 //! PD-338: 3D sheet-span references (`Sheet1:Sheet3!A1`, `'1월:3월'!B2:C3`, `'Sheet 1':'Sheet 3'!A1`),
 //! variadic/positional/array-shape/info functions, incremental recalc, and sheet/axis rewrites.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_formats::{
     parse_sqref, CellBorders, CfKind, CfRule, CfStyle, DefinedName, SheetRules,

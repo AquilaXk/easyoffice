@@ -373,6 +373,5 @@ impl SheetEngine {
         acc.finish()
     }
 
-    #[allow(dead_code)]
     fn _ensure_coord_link(_p: PackedCellCoordinate) {}
 }

@@ -1,6 +1,6 @@
 //! Limits and hostile input of dynamic arrays (PD-217): every case ends in an error value inside the
 //! existing step, memory and time budgets (PD-214, PD-215), never a panic or a hang.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

@@ -544,7 +544,7 @@ impl FracPlan {
 /// `k_k = a_k k_{k-1} + k_{k-2}`), stopping immediately before `k_k > max_den` (ECMA-376 §18.8.31
 /// without semiconvergents, so `# ?/?` on `12.3` yields `12 1/3`).
 fn best_fraction(x: f64, max_den: u32) -> Result<(u64, u64), FormulaError> {
-    const U64_UPPER: f64 = 18_446_744_073_709_551_616.0;
+    const U64_UPPER: f64 = (1u128 << 64) as f64;
     if !(0.0..U64_UPPER).contains(&x) {
         return Err(FormulaError::Num);
     }
@@ -590,7 +590,7 @@ fn render_fraction(
     value: f64,
     out: &mut FormattedText,
 ) -> Result<(), FormulaError> {
-    const U64_UPPER: f64 = 18_446_744_073_709_551_616.0;
+    const U64_UPPER: f64 = (1u128 << 64) as f64;
     let mixed = !plan.int_phs.is_empty();
     let (whole, numer, denom) = match plan.fixed_den {
         Some(den) => {

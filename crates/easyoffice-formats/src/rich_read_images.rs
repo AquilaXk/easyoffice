@@ -88,7 +88,10 @@ impl<'a> DocxRelationships<'a> {
 
 /// Relationship id -> address of the external hyperlinks of `word/document.xml`. An address that
 /// is not a [`safe_link_target`] is left out, so its text reads as plain text.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "compatibility wrapper over DocxRelationships::load"
+)]
 pub(crate) fn load_docx_hyperlinks(
     entries: &[ZipArchiveEntry],
 ) -> Result<HashMap<String, String>, EasyOfficeError> {
@@ -96,7 +99,6 @@ pub(crate) fn load_docx_hyperlinks(
 }
 
 /// Relationship id -> part path of the header and footer parts of `word/document.xml`.
-#[allow(dead_code)]
 pub(crate) fn load_docx_frame_targets(
     entries: &[ZipArchiveEntry],
 ) -> Result<HashMap<String, String>, EasyOfficeError> {
@@ -129,7 +131,7 @@ fn resolve_target(target: &str) -> Option<String> {
 }
 
 impl<'a> DocxMedia<'a> {
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "exercised by rich_read_ooxml unit tests")]
     pub(crate) fn load(entries: &'a [ZipArchiveEntry]) -> Result<Self, EasyOfficeError> {
         Ok(DocxRelationships::load(entries)?.media)
     }

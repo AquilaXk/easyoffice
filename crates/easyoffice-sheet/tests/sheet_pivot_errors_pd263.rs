@@ -1,6 +1,6 @@
 //! PD-263: a pivot value field that holds an error shows that error in Sum, Average, Min and Max
 //! (the cell, the row and column totals and the grand total it feeds), and Count counts it.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{
     pivot_error_of, CellRange, DynamicPivotSpec, FormulaError, PivotAggregation, WorkbookEngine,

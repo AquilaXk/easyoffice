@@ -4,7 +4,10 @@
 //! sentence and no picture, inside the deadline, and the process standing in for the shell must
 //! go on with the next card.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "includes crate modules directly for integration testing"
+)]
 
 #[path = "../src/pdf_edit_budget.rs"]
 mod pdf_edit_budget;

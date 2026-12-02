@@ -491,7 +491,10 @@ pub fn write_slide_context(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "context writer passes selection state and budget explicitly"
+)]
 pub fn write_slide_context_with_budget(
     out: &mut String,
     slides: &[SlideItem],

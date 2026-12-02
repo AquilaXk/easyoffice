@@ -400,7 +400,10 @@ fn quasi_period_length(
 }
 
 /// SIA / OpenFormula 1.3 accrued interest (`ACCRINT`) over quasi-coupon periods anchored at `first_interest`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "bond pricing helper takes standard financial schedule parameters explicitly"
+)]
 fn compute_accrued_interest(
     issue: i64,
     first_interest: i64,

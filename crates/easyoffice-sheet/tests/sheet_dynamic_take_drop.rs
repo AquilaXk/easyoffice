@@ -1,6 +1,6 @@
 //! Clean-room conformance tests for `TAKE` and `DROP`: positive/negative row & column counts,
 //! omitted axes, over-length clamping vs empty `#CALC!` error.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

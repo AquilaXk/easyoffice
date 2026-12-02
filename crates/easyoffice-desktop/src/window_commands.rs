@@ -149,9 +149,9 @@ impl AppWindows {
     }
 
     fn remember(&self, app: &AppHandle, path: &Path) {
-        match locked(&self.recents)
-            .update(self.recents_dir.as_deref(), |r| r.add(path.to_path_buf()))
-        {
+        let res = locked(&self.recents)
+            .update(self.recents_dir.as_deref(), |r| r.add(path.to_path_buf()));
+        match res {
             Ok(()) => crate::recent::notify_changed(app),
             Err(err) => eprintln!("recent: {err}"),
         }
@@ -528,6 +528,10 @@ struct OpenTarget {
 
 impl OpenTarget {
     fn of(path: &Path) -> std::io::Result<Self> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "canonical key; shown strips verbatim"
+        )]
         let canonical = fs::canonicalize(path)?;
         crate::sensitive_path::ensure_safe_symlink_target(&canonical)?;
         let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
@@ -759,7 +763,10 @@ pub fn open_startup_files(app: &AppHandle, args: impl Iterator<Item = String>) -
 }
 
 /// The existing local files among `file:` URLs handed over by the macOS "open" Apple Event.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "macOS Apple Event only")
+)]
 pub fn file_url_paths(urls: &[tauri::Url]) -> Vec<PathBuf> {
     urls.iter()
         .filter_map(|url| url.to_file_path().ok())

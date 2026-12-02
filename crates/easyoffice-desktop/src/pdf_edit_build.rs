@@ -118,7 +118,10 @@ fn placement(page: &Page<'_>, turn: u16) -> Result<Placement, String> {
     let undo = invert(baked)
         .map(|inverse| compose(shift, inverse))
         .ok_or_else(|| "PDF 쪽의 변환 행렬을 계산할 수 없습니다.".to_string())?;
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "PDF transform matrix entries are validated f32 values"
+    )]
     let form = undo.map(|v| v as f32);
     if !form.iter().all(|v| v.is_finite()) {
         return Err("PDF 쪽 변환 행렬이 유효하지 않습니다.".to_string());
@@ -466,7 +469,11 @@ fn copy_pages(
 type OverlayKey = (u32, u32, bool);
 
 fn overlay_key(shown: (f32, f32), first: bool) -> OverlayKey {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "non-negative scaled page size fits in u32"
+    )]
     let hundredths = |v: f32| (v * 100.0).round() as u32;
     (hundredths(shown.0), hundredths(shown.1), first)
 }

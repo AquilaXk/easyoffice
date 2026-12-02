@@ -390,6 +390,10 @@ fn extract_cjk_font_bytes(fonts: &Database) -> Option<Vec<u8>> {
 fn read_bounded_input(path: &Path) -> Result<Vec<u8>, ScreenshotError> {
     let _ = fs::symlink_metadata(path)
         .map_err(|_| ScreenshotError::rt("입력 파일을 확인할 수 없습니다."))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "internal symlink safety check before bounded file read"
+    )]
     let canonical = fs::canonicalize(path)
         .map_err(|_| ScreenshotError::rt("입력 파일 경로를 해석할 수 없습니다."))?;
     ensure_safe_symlink_target(&canonical).map_err(|e| ScreenshotError::rt(e.to_string()))?;
@@ -431,6 +435,10 @@ fn prepare_output_dir(out_dir: &Path) -> Result<PathBuf, ScreenshotError> {
         fs::create_dir_all(out_dir)
             .map_err(|_| ScreenshotError::rt("출력 디렉터리를 생성할 수 없습니다."))?;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "internal symlink and credential-directory boundary check for output directory"
+    )]
     let canon = fs::canonicalize(out_dir)
         .map_err(|_| ScreenshotError::rt("출력 디렉터리 경로를 해석할 수 없습니다."))?;
     if sym_opt.is_some_and(|s| s.file_type().is_symlink()) {

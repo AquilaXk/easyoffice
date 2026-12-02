@@ -473,7 +473,10 @@ fn append_overlay_xobject(
     Ok(ObjectIdentifier::new(id, 0))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "incremental PDF writer takes source, edits, and object tables explicitly"
+)]
 fn apply_page_overlay(
     pdf: &ReadPdf,
     src_page: &Page<'_>,
@@ -508,7 +511,10 @@ fn apply_page_overlay(
     writer.write_val(new_res_id, &res_val)?;
 
     let mut m = upright_matrix(new_rot, width, height);
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "PDF page crop-box offset is stored in f32"
+    )]
     {
         m[4] += crop.x0 as f32;
         m[5] += crop.y0 as f32;
@@ -697,7 +703,11 @@ fn rotation_degrees(rotation: Rotation) -> u16 {
 }
 
 fn overlay_cache_key(shown: (f32, f32), first: bool) -> (u32, u32, bool) {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "non-negative scaled page size fits in u32"
+    )]
     let q = |v: f32| (v * MAX_OVERLAY_KEY_SCALE).round() as u32;
     (q(shown.0), q(shown.1), first)
 }

@@ -1,6 +1,9 @@
 //! A small model over a [`RecalcSession`] for the dynamic array tests: set cells by A1 address, calculate,
 //! read the text of a cell. Two sheets (`Sheet1`, `Sheet2`) exist from the start.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared test helper module; each integration test uses a subset"
+)]
 
 use easyoffice_formats::DefinedName;
 use easyoffice_sheet::{

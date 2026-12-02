@@ -1,6 +1,6 @@
 //! Clean-room conformance tests for `SEQUENCE`: column/2D layout, step/start arithmetic,
 //! omitted parameters, zero-size `#CALC!`, and sheet-edge `#SPILL!` bounds.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

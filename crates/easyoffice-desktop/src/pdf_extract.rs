@@ -166,10 +166,16 @@ impl<'a, F: FnMut() -> Ref> CopyContext<'a, F> {
             Object::Number(n) => {
                 let f = n.as_f64();
                 if f.fract() == 0.0 && f >= f64::from(i32::MIN) && f <= f64::from(i32::MAX) {
-                    #[allow(clippy::cast_possible_truncation)]
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "checked PDF numeric and coordinate conversion to i32/f32"
+                    )]
                     out.primitive(f as i32);
                 } else {
-                    #[allow(clippy::cast_possible_truncation)]
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "checked PDF numeric and coordinate conversion to i32/f32"
+                    )]
                     let f32_val = f as f32;
                     if f32_val.is_finite() {
                         out.primitive(f32_val);
@@ -326,7 +332,10 @@ impl<'a, F: FnMut() -> Ref> CopyContext<'a, F> {
         };
 
         let crop = page.intersected_crop_box();
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "checked PDF numeric and coordinate conversion to i32/f32"
+        )]
         let bbox = Rect::new(
             crop.x0 as f32,
             crop.y0 as f32,
@@ -334,7 +343,10 @@ impl<'a, F: FnMut() -> Ref> CopyContext<'a, F> {
             crop.y1 as f32,
         );
         let baked = page.initial_transform(false).as_coeffs();
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "checked PDF numeric and coordinate conversion to i32/f32"
+        )]
         let matrix = [
             baked[0] as f32,
             baked[1] as f32,

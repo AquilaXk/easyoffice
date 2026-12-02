@@ -524,7 +524,10 @@ pub(crate) fn encode_sheet_pdf(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit PDF page layout parameters"
+)]
 fn sheet_area_pages(
     entries: &mut Vec<PdfLaidPage>,
     area: Area,

@@ -162,9 +162,14 @@ pub fn disk_view(path: &Path, expected: &Fingerprint) -> DiskView {
         // Unreadable metadata (permissions, sharing violation): be careful and ask.
         Err(_) => DiskState::Changed,
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "internal symlink target comparison normalized through path_key"
+    )]
+    let target = fs::canonicalize(path).ok();
     DiskView {
         state,
-        target: fs::canonicalize(path).ok(),
+        target,
         now: now.ok(),
     }
 }

@@ -608,7 +608,7 @@ pub(crate) fn read_ods_sheets(content_xml: &str) -> Result<OdsMultiUnpacked, Eas
     Ok(sink.into_sheets())
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "exercised by ods_grid unit tests")]
 pub(crate) fn read_ods_sheets_with_styling(
     content_xml: &str,
 ) -> Result<(OdsMultiUnpacked, Vec<(String, SheetStyling)>), EasyOfficeError> {

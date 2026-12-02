@@ -570,7 +570,7 @@ mod tests {
         use easyoffice_formats::{BorderEdge, BorderLine};
         use easyoffice_sheet::PackedCellCoordinate;
         // The model before the border: the fields it had.
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "baseline struct kept for size_of regression test")]
         struct OldStyle(Option<u32>, Option<u32>, u8);
         println!(
             "CfStyle {} -> {} bytes, CellVisual {} bytes",

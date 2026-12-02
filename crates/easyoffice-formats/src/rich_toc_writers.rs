@@ -59,7 +59,7 @@ pub(crate) fn docx_field_edges_cached(
 }
 
 /// Field markup to put before and after the runs of the paragraph at `index`.
-#[allow(dead_code)]
+#[expect(dead_code, reason = "stateless wrapper over docx_field_edges_cached")]
 pub(crate) fn docx_field_edges(blocks: &[RichBlock], index: usize) -> (String, &'static str) {
     docx_field_edges_cached(blocks, index, &mut None)
 }

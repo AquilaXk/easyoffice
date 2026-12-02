@@ -673,14 +673,20 @@ impl OoxmlCodec {
     }
 
     /// Unpacks all XLSX worksheets together with their cell and column styling in a single ZIP pass.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "single-pass XLSX unpack returns sheets and styling"
+    )]
     pub fn unpack_xlsx_with_styling(
         bytes: &[u8],
     ) -> Result<(Vec<OdsUnpacked>, Vec<(String, SheetStyling)>), EasyOfficeError> {
         Self::unpack_xlsx_inner(bytes, true)
     }
 
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "single-pass XLSX unpack returns sheets and styling"
+    )]
     fn unpack_xlsx_inner(
         bytes: &[u8],
         with_styling: bool,

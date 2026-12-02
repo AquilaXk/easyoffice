@@ -152,7 +152,10 @@ fn sheet_origin(
 
 /// Resolves the PDF rectangle `(x_left, y_bottom, w, h)` for a floating image or chart on the
 /// current page (`TwoCell`, `OneCell`, `Absolute`, or pixel-only anchor).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF sheet media draws with explicit bounds and stream"
+)]
 pub(crate) fn resolve_overlay_rect(
     anchor: &ChartAnchor,
     (fc, fr, fce, fre, tc, tr, tce, tre): AnchorCells,
@@ -198,7 +201,6 @@ pub(crate) fn resolve_overlay_rect(
     Some((x_left, y_top - h, w, h))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_sheet_notes_indicators(
     canvas: &mut Canvas,
     styling: &SheetStyling,
@@ -249,7 +251,10 @@ pub(crate) fn draw_sheet_notes_indicators(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF sheet media draws with explicit bounds and stream"
+)]
 pub(crate) fn draw_sheet_floating_images(
     canvas: &mut Canvas,
     styling: &SheetStyling,
@@ -361,7 +366,10 @@ pub(crate) fn extend_used_bounds(
     used
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF sheet media draws with explicit bounds and stream"
+)]
 pub(crate) fn render_sheet_overlays(
     canvas: &mut Canvas,
     sheet_name: &str,

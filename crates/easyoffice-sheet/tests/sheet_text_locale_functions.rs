@@ -4,7 +4,7 @@
 //!   and Article 4 triangulation rounding.
 //! - `JIS`, `DBCS`, `ASC`: JIS X 0201 / JIS X 0208 width mapping and dakuten composition.
 //! - `PHONETIC`: Ruby reading lookup, fallback semantics, axis rewrites, and row sorting.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

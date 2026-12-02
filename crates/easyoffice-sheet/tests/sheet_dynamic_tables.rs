@@ -1,6 +1,6 @@
 //! Arrays and tables (PD-224): an array whose anchor is in a table, or whose area crosses one, is
 //! `#SPILL!`; one that ends in a single cell is an ordinary formula there.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

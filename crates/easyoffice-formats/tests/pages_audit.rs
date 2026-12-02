@@ -1,7 +1,10 @@
 //! Pages reader audit: paragraph terminators, silently dropped elements reported as warnings,
 //! merge formula store, floating objects and note settings. Synthetic packages only.
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 mod image_fixture;
 mod pages_fixture;
 mod pages_picture_fixture;

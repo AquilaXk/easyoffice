@@ -136,7 +136,10 @@ pub(crate) fn inspect_tags_and_sigs(pdf: &ReadPdf) -> Result<TagAndSigInfo, Stri
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "incremental form writer passes PDF object tables explicitly"
+)]
 pub(crate) fn apply_incremental_forms(
     pdf: &ReadPdf,
     page_ids: &[ObjectIdentifier],
@@ -354,7 +357,10 @@ pub(crate) fn apply_incremental_forms(
             }
             let value = value_opt.unwrap_or_default();
             let mut rect = new_widget_rect(first_geom, slot);
-            #[allow(clippy::cast_possible_truncation)]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "PDF form coordinates are stored in f32"
+            )]
             {
                 rect[0] += first_crop.x0 as f32;
                 rect[1] += first_crop.y0 as f32;
@@ -445,7 +451,10 @@ fn depends_on_need_appearances(field: &InheritedField, widget: &Dict<'_>) -> boo
             .is_some_and(|ap| has_non_null(&ap, b"N"))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "incremental form writer passes PDF object tables explicitly"
+)]
 pub(crate) fn update_catalog_acroform(
     pdf: &ReadPdf,
     catalog_dict: &Dict<'_>,
@@ -590,7 +599,10 @@ pub(crate) fn resolve_raw_dict<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "incremental form writer passes PDF object tables explicitly"
+)]
 fn walk_field_tree(
     pdf: &ReadPdf,
     field_id: Option<ObjectIdentifier>,
@@ -822,7 +834,10 @@ fn find_parent_owner<'a>(
     Ok(None)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "incremental form writer passes PDF object tables explicitly"
+)]
 fn mutate_acroform_val(
     pdf: &ReadPdf,
     acro_dict: &Dict<'_>,

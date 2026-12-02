@@ -30,7 +30,8 @@ pub unsafe extern "C" fn easyoffice_ffi_dispatch_json(
     payload_ptr: *const c_char,
 ) -> *mut c_char {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        into_raw_c_string(&respond(command_ptr, payload_ptr))
+        // SAFETY: Caller guarantees `command_ptr` and `payload_ptr` are null or valid NUL-terminated C strings.
+        into_raw_c_string(unsafe { &respond(command_ptr, payload_ptr) })
     }));
     outcome.unwrap_or_else(|_| {
         std::panic::catch_unwind(|| into_raw_c_string(PANIC_JSON)).unwrap_or(std::ptr::null_mut())
@@ -47,7 +48,8 @@ unsafe fn respond(command_ptr: *const c_char, payload_ptr: *const c_char) -> Str
     if command_ptr.is_null() {
         return error("null command pointer");
     }
-    let Some(command) = bounded_c_str(command_ptr, MAX_COMMAND_BYTES) else {
+    // SAFETY: Checked non-null above; caller guarantees a valid NUL-terminated C string.
+    let Some(command) = (unsafe { bounded_c_str(command_ptr, MAX_COMMAND_BYTES) }) else {
         return error("command is too long");
     };
     let Ok(command) = std::str::from_utf8(command) else {
@@ -56,7 +58,8 @@ unsafe fn respond(command_ptr: *const c_char, payload_ptr: *const c_char) -> Str
     let payload = if payload_ptr.is_null() {
         &[][..]
     } else {
-        match bounded_c_str(payload_ptr, MAX_PAYLOAD_BYTES) {
+        // SAFETY: Checked non-null above; caller guarantees a valid NUL-terminated C string.
+        match unsafe { bounded_c_str(payload_ptr, MAX_PAYLOAD_BYTES) } {
             Some(bytes) => bytes,
             None => return error("payload exceeds the IPC limit"),
         }
@@ -101,7 +104,8 @@ unsafe fn bounded_c_str<'a>(ptr: *const c_char, limit: usize) -> Option<&'a [u8]
 pub unsafe extern "C" fn easyoffice_ffi_free_string(ptr: *mut c_char) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if !ptr.is_null() {
-            let _ = CString::from_raw(ptr);
+            // SAFETY: Caller passes a pointer previously allocated by `easyoffice_ffi_dispatch_json` at most once.
+            let _ = unsafe { CString::from_raw(ptr) };
         }
     }));
 }

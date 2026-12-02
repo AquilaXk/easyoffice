@@ -1,6 +1,9 @@
 //! PD-262: Pages notes and shapes named by many marks must be read once, not once per mark.
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 mod image_fixture;
 mod pages_fixture;
 mod pages_picture_fixture;

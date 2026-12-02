@@ -8,7 +8,10 @@
 //! 7. Charts (`5021` ext `10000` & `5000`, 28 chart types, blank cells preserved, titles, floating).
 //! 8. Fail-closed budgets (oversized chart grid, >64 KiB equation, >50,000 mark/link entries, invalid cell links).
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 mod image_fixture;
 mod pages_fixture;
 mod pages_picture_fixture;

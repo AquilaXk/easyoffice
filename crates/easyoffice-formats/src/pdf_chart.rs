@@ -28,7 +28,10 @@ const AXIS_RGB: u32 = 0x6B7280;
 const GRID_RGB: u32 = 0xE5E7EB;
 const LABEL_RGB: u32 = 0x4B5563;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "vector chart renderer takes axes and bounds explicitly"
+)]
 pub(crate) fn draw_sheet_charts(
     canvas: &mut Canvas,
     sheet_name: &str,
@@ -838,7 +841,10 @@ fn fill_circle(canvas: &mut Canvas, cx: f64, cy: f64, r: f64, rgb: u32) {
     ));
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "vector chart renderer takes axes and bounds explicitly"
+)]
 fn fill_pie_wedge(
     canvas: &mut Canvas,
     cx: f64,

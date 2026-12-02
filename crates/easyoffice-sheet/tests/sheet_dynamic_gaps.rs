@@ -1,6 +1,6 @@
 //! Arrays next to merged cells and next to formulas that compute their reference (PD-222): a merged range
 //! blocks an area, and `OFFSET` and `INDIRECT` read the cells arrays fill in the same calculation.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

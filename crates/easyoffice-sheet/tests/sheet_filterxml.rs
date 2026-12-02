@@ -1,5 +1,5 @@
 //! `FILTERXML` (PD-320): cleanroom W3C XPath 1.0 queries over XML text, and fail-closed limits.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

@@ -495,7 +495,10 @@ fn eval_rel(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "XPath step evaluation passes node tree, context, and budget explicitly"
+)]
 fn eval_xexpr(
     expr: &XExpr,
     arena: &mut XmlArena<'_>,

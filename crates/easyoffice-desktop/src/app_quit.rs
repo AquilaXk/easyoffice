@@ -213,7 +213,13 @@ pub fn request_terminate(app: &AppHandle) -> Terminate {
 /// replies ([`reply_to_terminate`]).
 ///
 /// Built on every OS so that a development machine type-checks it; macOS never calls it.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(
+        dead_code,
+        reason = "called by Windows/Linux session-end hooks; compiled on macOS for type checks"
+    )
+)]
 pub fn request_session_end(app: &AppHandle) {
     if terminate_decision(app, true) == Terminate::Now {
         reply_to_terminate(app, true);

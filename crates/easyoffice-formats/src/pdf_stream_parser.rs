@@ -669,8 +669,7 @@ type PdfTextChars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
 
 /// Reads exactly four leading hex digits from a cloned iterator; `None` if fewer are available.
 #[inline]
-fn peek_hex4(chars: &PdfTextChars<'_>) -> Option<u16> {
-    let mut cloned = chars.clone();
+fn peek_hex4(mut cloned: impl Iterator<Item = char>) -> Option<u16> {
     let mut value = 0u16;
     for _ in 0..4 {
         let digit = cloned.next().and_then(|c| c.to_digit(16))?;
@@ -680,8 +679,7 @@ fn peek_hex4(chars: &PdfTextChars<'_>) -> Option<u16> {
 }
 
 /// Low surrogate of a following `\uDC00`-style escape (non-hex characters inside it are skipped).
-fn peek_low_surrogate(chars: &PdfTextChars<'_>) -> Option<u16> {
-    let mut look = chars.clone();
+fn peek_low_surrogate(mut look: impl Iterator<Item = char>) -> Option<u16> {
     if look.next() != Some('\\') || look.next() != Some('u') {
         return None;
     }
@@ -703,7 +701,7 @@ fn peek_low_surrogate(chars: &PdfTextChars<'_>) -> Option<u16> {
 
 /// Handles the text after `\u`: four hex digits (with surrogate pairs) or a literal `u`.
 fn decode_unicode_escape(chars: &mut PdfTextChars<'_>, out: &mut String) {
-    let Some(code) = peek_hex4(chars) else {
+    let Some(code) = peek_hex4(chars.clone()) else {
         out.push('u');
         return;
     };
@@ -711,7 +709,7 @@ fn decode_unicode_escape(chars: &mut PdfTextChars<'_>, out: &mut String) {
         let _ = chars.next();
     }
     if (0xD800..=0xDBFF).contains(&code) {
-        if let Some(low) = peek_low_surrogate(chars) {
+        if let Some(low) = peek_low_surrogate(chars.clone()) {
             for _ in 0..6 {
                 let _ = chars.next();
             }

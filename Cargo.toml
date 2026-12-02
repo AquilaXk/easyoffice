@@ -53,6 +53,50 @@ edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.88"
 
+# Staged workspace lint policy (PD-424): every workspace member inherits these lints via
+# `[lints] workspace = true`. Individual lints are opted into by name so toolchain upgrades stay
+# deterministic; site-local exceptions use `#[expect(lint, reason = "...")]` when fulfilled across
+# all targets/features, or `#[allow(lint, reason = "...")]` when target/cfg-conditional.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+meta_variable_misuse = "warn"
+redundant_lifetimes = "warn"
+unit_bindings = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "warn"
+clear_with_drain = "warn"
+collection_is_never_read = "warn"
+dbg_macro = "warn"
+debug_assert_with_mut_call = "warn"
+empty_drop = "warn"
+fallible_impl_from = "warn"
+iter_on_empty_collections = "warn"
+iter_on_single_items = "warn"
+lossy_float_literal = "warn"
+mem_forget = "warn"
+non_send_fields_in_send_ty = "warn"
+path_buf_push_overwrite = "warn"
+rc_mutex = "warn"
+read_zero_byte_vec = "warn"
+set_contains_or_insert = "warn"
+significant_drop_in_scrutinee = "warn"
+string_lit_as_bytes = "warn"
+string_lit_chars_any = "warn"
+todo = "warn"
+trait_duplication_in_bounds = "warn"
+trivial_regex = "warn"
+type_repetition_in_bounds = "warn"
+unimplemented = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+unused_peekable = "warn"
+unused_result_ok = "warn"
+unused_rounding = "warn"
+verbose_file_reads = "warn"
+
 # PD-101: the desktop shell turns page SVGs into searchable PDFs with svg2pdf. rhwp pins a vendored
 # copy with deterministic object order and PDF fixes; the patch only affects crates that depend on
 # svg2pdf (the engine crates do not).

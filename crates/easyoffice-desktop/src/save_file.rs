@@ -205,7 +205,7 @@ impl SaveRequest {
         Self::verified(file_name, extension, bytes)
     }
 
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "exercised by save_file unit tests")]
     pub fn parse(file_name: &str, base64: &str) -> Result<Self, String> {
         let (base, extension) = split_file_name(file_name)?;
         if base64.len() / 4 * 3 > MAX_SAVE_BYTES + 3 {
@@ -386,6 +386,10 @@ fn reject_if_directory(path: &Path) -> Result<(), SaveError> {
     let is_dir = if meta.file_type().is_dir() {
         true
     } else if meta.file_type().is_symlink() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "internal symlink target safety check before directory rejection"
+        )]
         if let Ok(canonical) = fs::canonicalize(path) {
             ensure_safe_symlink_target(&canonical).map_err(|err| SaveError::from_io(path, &err))?;
             fs::symlink_metadata(&canonical).is_ok_and(|target| target.file_type().is_dir())
@@ -436,6 +440,10 @@ pub(crate) use crate::sensitive_path::{
 /// The file a save really replaces. A symbolic link is followed: renaming the temporary file over
 /// the link would swap the link for a regular file and leave its target unchanged. A link that
 /// points nowhere is an error, so nothing is created behind it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "internal symlink and credential-directory boundary checks before atomic rename"
+)]
 fn resolve_link(path: &Path) -> std::io::Result<PathBuf> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => {

@@ -8,7 +8,10 @@ use easyoffice_formats::{
 };
 use std::collections::HashSet;
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 mod image_fixture;
 
 const REPEATS: usize = 40;

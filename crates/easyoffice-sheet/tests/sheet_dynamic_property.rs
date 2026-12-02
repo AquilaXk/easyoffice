@@ -4,7 +4,7 @@
 //! For any sheet free of history-dependent `#SPILL!` collisions or `#NUM!` errors, full recalc,
 //! repeated recalc (fixed point), shuffled cell insertion order, and incremental per-edit recalc
 //! must converge to identical visible sheet state.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::{new_empty_model, Model};

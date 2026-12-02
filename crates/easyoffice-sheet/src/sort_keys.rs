@@ -68,7 +68,7 @@ fn fold_collation_into(out: &mut String, text: &str) {
                 buf[n] = mapped;
                 n += 1;
                 if n == buf.len() {
-                    // SAFETY: `mapped` is strictly ASCII (< 128).
+                    // `mapped` is strictly ASCII (< 128).
                     out.push_str(std::str::from_utf8(&buf[..n]).unwrap_or_default());
                     n = 0;
                 }

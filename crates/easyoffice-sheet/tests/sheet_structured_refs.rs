@@ -1,5 +1,5 @@
 //! Structured references (PD-225): `Table1[Q1]`, `[@Q1]`, the special items, names, edits.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

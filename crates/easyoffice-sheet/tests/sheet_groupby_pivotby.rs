@@ -4,7 +4,7 @@
 //! documentation (`field_headers`, `total_depth`, `sort_order`, `filter_array`,
 //! `field_relationship`, `relative_to`). The labels of total rows (`Total`, `<item> Total`) and the
 //! generated header names are this engine's choice and are fixed here.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

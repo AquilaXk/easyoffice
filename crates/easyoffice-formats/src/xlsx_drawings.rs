@@ -700,7 +700,10 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
 }
 
 /// Parses charts and floating images attached to worksheet `part_path`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "drawing XML builder takes anchor geometry explicitly"
+)]
 pub(crate) fn read_sheet_drawings(
     sheet_name: &str,
     sheet_xml: &str,

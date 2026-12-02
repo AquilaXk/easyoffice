@@ -411,7 +411,7 @@ fn axis_edit_shifts_cell_meta_formats_alignments_widths_and_locks() {
     wb.add_sheet("Sheet1");
 
     let mut st = SheetStyling {
-        columns: [(1, 165)].into_iter().collect(), // col B -> width 20
+        columns: std::iter::once((1, 165)).collect(), // col B -> width 20
         ..SheetStyling::default()
     };
     st.num_fmts = std::sync::Arc::new(vec!["0.00".to_string()]);

@@ -1,6 +1,6 @@
 //! Clean-room conformance tests for `SORT`, `SORTBY`, `UNIQUE`, and `FILTER`
 //! (ascending/descending, multi-key sorting, `by_col`, `exactly_once`, `if_empty` fallback).
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

@@ -1,6 +1,6 @@
 //! PD-263: in the 1904 date system a serial is 1,462 lower for the same day; the calendar functions, `TEXT`, the weekday and the
 //! period rules follow it, and the 1900 system is untouched (including its day 60 and day 0).
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{enter_date_system, EvaluatedCellValue, SheetEngine};
 

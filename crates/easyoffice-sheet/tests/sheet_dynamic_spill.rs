@@ -1,5 +1,5 @@
 //! Where arrays go (PD-217): areas, `#SPILL!`, `A1#`, edits inside an area, what a recalculation reports.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

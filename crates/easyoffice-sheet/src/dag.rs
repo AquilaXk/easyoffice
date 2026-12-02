@@ -326,7 +326,10 @@ impl CellIndex {
 
     /// Checks whether any populated cell or external spill cell exists inside `[min_r..=max_r, min_c..=max_c]`
     /// excluding `anchor`, with zero heap allocations.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "dependency graph range walk passes bounds and visitor state explicitly"
+    )]
     pub(crate) fn has_spill_collision(
         &self,
         min_r: u32,
@@ -441,7 +444,7 @@ impl CellIndex {
 
     /// Iterates populated rows in column `col` inside `[min_r..=max_r]` using bitmask
     /// `(word & mask).trailing_zeros()` scans without vector allocation.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "exercised by dag unit tests")]
     #[inline]
     pub(crate) fn for_each_col_row(
         &self,

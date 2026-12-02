@@ -592,7 +592,10 @@ pub(super) fn write_session_readback(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sheet readback serializer takes table parts explicitly"
+)]
 fn write_sheet_summary(
     out: &mut String,
     name: &str,
@@ -764,7 +767,10 @@ fn write_sheet_summary(
     out.push('}');
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sheet readback serializer takes table parts explicitly"
+)]
 fn write_range_readback(
     out: &mut String,
     sheet_name: &str,

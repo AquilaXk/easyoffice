@@ -75,7 +75,6 @@ const PASSPORT_PREFIX_MASK: u32 = (1 << (b'M' - b'A'))
 const VALID_FIRST_GROUP_MASK: u32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 6);
 
 /// Luhn (mod 10) checksum over ASCII digits using branchless table lookup.
-#[allow(clippy::manual_is_multiple_of)]
 pub(crate) fn passes_luhn(digits: &[u8]) -> bool {
     let mut sum = 0u32;
     for (i, &d) in digits.iter().rev().enumerate() {
@@ -87,7 +86,7 @@ pub(crate) fn passes_luhn(digits: &[u8]) -> bool {
         };
         sum += v;
     }
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 /// 13-19 contiguous digits with a card-network first digit (2-6 or 9) and a valid Luhn checksum.

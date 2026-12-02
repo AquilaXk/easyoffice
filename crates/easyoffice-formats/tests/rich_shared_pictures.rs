@@ -6,7 +6,10 @@ use easyoffice_formats::{
     ZipArchiveCodec, ZipSecurityPolicy,
 };
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 mod image_fixture;
 
 const REFERENCES: usize = 40;

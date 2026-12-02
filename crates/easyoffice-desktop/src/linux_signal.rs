@@ -11,7 +11,13 @@
 //!
 //! The module builds on every Unix so the signal path is tested on any development machine; only
 //! Linux installs it.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "installed only on Linux; compiled on Unix for unit tests"
+    )
+)]
 
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, Ordering};

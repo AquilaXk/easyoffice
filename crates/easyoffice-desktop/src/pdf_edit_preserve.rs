@@ -188,7 +188,10 @@ impl PageDestMap {
                 .ok_or("쪽의 원본 PDF가 없습니다.")?;
             let page = pdf.pages().get(plan.index).ok_or("없는 쪽을 가리킵니다.")?;
             let crop = page.intersected_crop_box();
-            #[allow(clippy::cast_possible_truncation)]
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "PDF page coordinates fit within f32/i32 quantization"
+            )]
             let target = PageTarget {
                 page_ref,
                 dx: -(crop.x0 as f32),
@@ -267,7 +270,10 @@ impl PageDestMap {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "PDF page preservation passes source and writer state explicitly"
+    )]
     fn walk_name_tree(
         &mut self,
         source: usize,
@@ -492,13 +498,19 @@ pub type OrientedQuad = [f32; 8];
 pub type MarkupKey = (u8, i32, i32, i32, i32);
 
 pub fn markup_key(kind_tag: u8, rect: [f32; 4]) -> MarkupKey {
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "PDF page coordinates fit within f32/i32 quantization"
+    )]
     let q = |v: f32| (v * 10.0).round() as i32;
     (kind_tag, q(rect[0]), q(rect[1]), q(rect[2]), q(rect[3]))
 }
 
 /// Preserves safe `/Link` and existing text/markup annotations on one page.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF page preservation passes source and writer state explicitly"
+)]
 pub fn preserve_page_annots(
     out: &mut Pdf,
     next: &mut Ref,
@@ -514,7 +526,10 @@ pub fn preserve_page_annots(
         return Ok(Vec::new());
     };
     let crop = src_page.intersected_crop_box();
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "PDF page coordinates fit within f32/i32 quantization"
+    )]
     let (dx, dy) = (-(crop.x0 as f32), -(crop.y0 as f32));
     let mut kept = Vec::new();
     for (idx, annot) in annots.iter::<Dict<'_>>().enumerate() {
@@ -621,7 +636,10 @@ pub fn read_rgb_color(dict: &Dict<'_>) -> Option<[f32; 3]> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF page preservation passes source and writer state explicitly"
+)]
 fn write_link_annot(
     out: &mut Pdf,
     next: &mut Ref,
@@ -678,7 +696,10 @@ fn write_link_annot(
     Some(annot_ref)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF page preservation passes source and writer state explicitly"
+)]
 fn write_existing_markup_annot(
     out: &mut Pdf,
     next: &mut Ref,
@@ -732,7 +753,10 @@ fn write_existing_markup_annot(
 
 /// Writes a text markup annotation (`/Highlight`, `/Underline`, `/StrikeOut`, `/Squiggly`) and its
 /// self-contained `/AP /N` form XObject stream.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF page preservation passes source and writer state explicitly"
+)]
 pub fn write_markup_annotation(
     out: &mut Chunk,
     next: &mut Ref,

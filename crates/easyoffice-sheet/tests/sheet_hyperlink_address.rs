@@ -1,6 +1,6 @@
 //! The address a `HYPERLINK` formula opens (PD-223): the first argument evaluated on its sheet under the rules of
 //! the function, and nothing for a formula that is not such a call.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{FormulaError, WorkbookEngine};
 

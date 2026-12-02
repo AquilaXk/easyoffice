@@ -1,5 +1,13 @@
 use super::*;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests verify canonical path identity returned by OpenTarget::of"
+)]
+fn canonical_for_test(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap()
+}
+
 #[test]
 fn document_kinds_exclude_the_start_screen_and_unknown_names() {
     assert_eq!(parse_document_kind("sheet"), Ok(WindowKind::Sheet));
@@ -183,7 +191,7 @@ fn an_abandoned_open_lets_go_of_the_file_and_its_bytes() {
     let dir = scratch_dir("abandon");
     let file = dir.join("a.docx");
     fs::write(&file, b"x").unwrap();
-    let canonical = fs::canonicalize(&file).unwrap();
+    let canonical = canonical_for_test(&file);
     let state = AppWindows::new(None);
     locked(&state.registry).register("doc-1-a", WindowKind::Doc);
     locked(&state.registry)
@@ -267,7 +275,7 @@ fn a_file_opened_through_a_link_keeps_the_links_name() {
     let link = dir.join("분기 보고서.docx");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let target = OpenTarget::of(&link).unwrap();
-    assert_eq!(target.canonical, fs::canonicalize(&real).unwrap());
+    assert_eq!(target.canonical, canonical_for_test(&real));
     assert_eq!(display_name(&target.shown), "분기 보고서.docx");
     assert_eq!(WindowKind::for_path(&target.shown), Some(WindowKind::Doc));
     // A plain file is shown as the disk names it (the case of the name on a case-insensitive disk).
@@ -356,7 +364,7 @@ fn symlinks_to_dotfiles_and_credential_dirs_are_refused() {
     let ok_link = dir.join("보고서.docx");
     std::os::unix::fs::symlink(&allowed, &ok_link).unwrap();
     let target = OpenTarget::of(&ok_link).unwrap();
-    assert_eq!(target.canonical, fs::canonicalize(&allowed).unwrap());
+    assert_eq!(target.canonical, canonical_for_test(&allowed));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -494,7 +502,7 @@ fn windows_symlinks_and_ntfs_junctions_open_save_and_refuse_sensitive_targets() 
     let link = dir.join("분기 보고서.docx");
     symlink_file(&real, &link).unwrap();
     let OpenTarget { canonical, shown } = OpenTarget::of(&link).unwrap();
-    assert_eq!(canonical, fs::canonicalize(&real).unwrap());
+    assert_eq!(canonical, canonical_for_test(&real));
     assert_eq!(display_name(&shown), "분기 보고서.docx");
     assert!(!shown.to_string_lossy().starts_with(r"\\?\"));
     assert_eq!(WindowKind::for_path(&shown), Some(WindowKind::Doc));
@@ -680,8 +688,8 @@ fn export_only_dialog_save_preserves_original_tracked_file_and_duplicate_open_lo
         fs::write(p, p.to_string_lossy().as_bytes()).unwrap();
     }
 
-    let orig_canon = fs::canonicalize(&orig).unwrap();
-    let other_canon = fs::canonicalize(&other_win).unwrap();
+    let orig_canon = canonical_for_test(&orig);
+    let other_canon = canonical_for_test(&other_win);
     let orig_fp = Fingerprint::of(&orig_canon).unwrap();
     let other_fp = Fingerprint::of(&other_canon).unwrap();
 
@@ -724,7 +732,7 @@ fn export_only_dialog_save_preserves_original_tracked_file_and_duplicate_open_lo
         );
     }
     assert_eq!(
-        locked(&state.registry).find_by_path(&path_key(&fs::canonicalize(&export_same).unwrap())),
+        locked(&state.registry).find_by_path(&path_key(&canonical_for_test(&export_same))),
         None
     );
 
@@ -733,7 +741,7 @@ fn export_only_dialog_save_preserves_original_tracked_file_and_duplicate_open_lo
     let shown = state
         .finish_dialog_save("doc-1-a", &save_as_target, Some(save_as_fp), true)
         .unwrap();
-    let save_as_canon = fs::canonicalize(&save_as_target).unwrap();
+    let save_as_canon = canonical_for_test(&save_as_target);
     assert_eq!(
         shown,
         crate::windows::strip_windows_verbatim(save_as_canon.clone())
@@ -800,9 +808,9 @@ fn save_route_pipeline_keeps_original_in_place_after_export_and_blocks_lossy_in_
     fs::write(&other_docx, &other_initial).unwrap();
     fs::write(&single_pages, &pages_bytes).unwrap();
 
-    let orig_canon = fs::canonicalize(&orig_docx).unwrap();
-    let other_canon = fs::canonicalize(&other_docx).unwrap();
-    let pages_canon = fs::canonicalize(&single_pages).unwrap();
+    let orig_canon = canonical_for_test(&orig_docx);
+    let other_canon = canonical_for_test(&other_docx);
+    let pages_canon = canonical_for_test(&single_pages);
     let orig_fp = Fingerprint::of(&orig_canon).unwrap();
     let other_fp = Fingerprint::of(&other_canon).unwrap();
     let pages_fp = Fingerprint::of(&pages_canon).unwrap();

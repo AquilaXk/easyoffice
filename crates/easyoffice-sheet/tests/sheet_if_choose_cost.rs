@@ -2,7 +2,7 @@
 //! before they evaluate the condition. A call whose branches hold plain values is evaluated as a value,
 //! and a condition that was evaluated while looking for a reference must not be evaluated again: nested
 //! in each other the cost doubled at every level.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

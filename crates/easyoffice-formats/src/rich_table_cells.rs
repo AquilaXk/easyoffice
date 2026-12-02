@@ -152,7 +152,10 @@ pub(crate) fn estimate_cell_paragraphs_bytes(paras: &[RichCellParagraph]) -> usi
 /// and (when non-default formatting fits within cell limits) the structured [`RichCellParagraph`] list.
 /// When a cell exceeds [`MAX_PARAGRAPHS_PER_CELL`] or any paragraph exceeds [`MAX_RUNS_PER_CELL_PARA`],
 /// structured formatting drops to `None` so plain `text` retains all paragraphs without silent truncation.
-#[allow(clippy::type_complexity)]
+#[expect(
+    clippy::type_complexity,
+    reason = "returns plain text, optional runs, and paragraph breaks"
+)]
 pub(crate) fn join_rich_cell_paragraphs(
     paras: &[RichParagraph],
 ) -> (

@@ -1,7 +1,10 @@
 //! Self-authored synthetic Pages packages: protobuf writer, Snappy encoders, IWA framing and a
 //! document builder that follows the schema recorded in `pages_schema.rs`. No third-party or
 //! vendor-authored bytes are used.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 
 use easyoffice_formats::ZipArchiveCodec;
 

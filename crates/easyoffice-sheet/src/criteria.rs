@@ -240,7 +240,7 @@ impl CompiledCriteria {
         }
     }
 
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "exact-key adapter kept for lookup-index dispatch")]
     #[inline]
     pub(crate) fn to_exact_lookup_key(&self) -> Option<crate::lookup_index::LookupKey> {
         match self {

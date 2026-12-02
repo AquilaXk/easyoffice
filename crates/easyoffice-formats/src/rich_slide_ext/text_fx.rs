@@ -245,7 +245,7 @@ pub fn canonical_motion_path(raw: &str) -> Option<String> {
         return None;
     }
     let mut out = String::new();
-    let mut tokens = raw.split_ascii_whitespace().peekable();
+    let mut tokens = raw.split_ascii_whitespace();
     let (mut commands, mut moved) = (0usize, false);
     while let Some(cmd) = tokens.next() {
         let args = match cmd {

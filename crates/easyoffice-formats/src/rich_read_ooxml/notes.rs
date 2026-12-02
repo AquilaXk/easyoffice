@@ -409,9 +409,8 @@ impl DocxWalker {
             }
             "w:commentReference" if self.in_run && !self.in_ppr && !self.in_rpr => {
                 if let Some(id) = attr(attrs, "w:id").and_then(|v| v.trim().parse::<u32>().ok()) {
-                    if !self.comment_has_runs.contains(&id) {
+                    if self.comment_has_runs.insert(id) {
                         self.flush_current_run_text()?;
-                        self.comment_has_runs.insert(id);
                         self.text_budget.charge_run(0, "DOCX 메모 앵커")?;
                         if let Some(top) = self.paras.last_mut() {
                             top.runs.push(RichRun {

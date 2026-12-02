@@ -174,7 +174,10 @@ impl PivotWriter {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "XLSX pivot writer takes cache and parts explicitly"
+)]
 fn emit_cache_parts(
     cid: u32,
     src_sheet: &str,

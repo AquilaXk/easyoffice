@@ -14,7 +14,13 @@
 //! window close and from the command that destroys one, not after the `Destroyed` event, when the
 //! system has already dropped the reason and nothing holds the shutdown for a moment. The same call
 //! after the event is the fallback for a window destroyed any other way.
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "installed only on Windows; compiled everywhere for unit tests"
+    )
+)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

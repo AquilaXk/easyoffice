@@ -22,7 +22,10 @@ use crate::{
 pub type DecodedSlide = (String, Vec<String>, String);
 
 /// Decoded editor content.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "top-level decode result; boxing adds extra allocation"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodedContent {
     /// Ordered paragraphs and tables (DOC/HWP/PDF modules).
@@ -173,7 +176,6 @@ impl UniversalFormatConverter {
 
     /// Decodes `bytes` into the structured editor model together with per-sheet styling in a
     /// single archive/XML pass for XLSX and ODS containers.
-    #[allow(clippy::type_complexity)]
     pub fn decode_rich_with_styling(
         bytes: &[u8],
         file_name_hint: Option<&str>,
@@ -184,7 +186,10 @@ impl UniversalFormatConverter {
 
     /// Decodes `bytes` into the structured editor model together with per-sheet styling and
     /// optional rich coordinate slide deck for `.pptx`/`.ppsx`/`.odp`.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "single-pass decode returns rich content and style maps"
+    )]
     pub fn decode_rich_full(
         bytes: &[u8],
         file_name_hint: Option<&str>,
@@ -199,7 +204,10 @@ impl UniversalFormatConverter {
         Self::decode_rich_inner(bytes, file_name_hint, true, true)
     }
 
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "single-pass decode returns rich content and style maps"
+    )]
     fn decode_rich_inner(
         bytes: &[u8],
         file_name_hint: Option<&str>,

@@ -1,7 +1,7 @@
 //! Integration tests for `FORECAST.ETS`, `FORECAST.ETS.CONFINT`, `FORECAST.ETS.SEASONALITY` and
 //! `FORECAST.ETS.STAT` through the sheet engine: documented argument rules, calendar date
 //! timelines, dynamic array spilling, closed-form intervals, and untrusted-input budgets.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::{new_empty_model, Model};

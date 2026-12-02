@@ -88,7 +88,10 @@ fn glyph_text(glyph: &Glyph<'_>) -> Option<BfString> {
         .flatten()
 }
 
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "PDF coordinates are stored in f32"
+)]
 fn make_quad(s0: (f64, f64), s1: (f64, f64), u_up: (f64, f64), em: f64) -> OrientedQuad {
     let asc = ASCENT_RATIO * em;
     let desc = DESCENT_RATIO * em;
@@ -290,7 +293,10 @@ fn quads_bbox(quads: &[OrientedQuad]) -> [f32; 4] {
 
 /// Scans `src_page` for all occurrences of `markup.text` and appends `/Highlight` or `/Underline`
 /// annotations to `out`, returning their indirect references.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF text placement passes transform and metrics explicitly"
+)]
 pub fn add_page_phrase_markups<'a>(
     out: &mut Pdf,
     next: &mut Ref,
@@ -320,7 +326,10 @@ pub fn add_page_phrase_markups<'a>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF text placement passes transform and metrics explicitly"
+)]
 pub(crate) fn add_page_phrase_markups_in_space<'a>(
     out: &mut Chunk,
     next: &mut Ref,

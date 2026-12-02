@@ -433,7 +433,10 @@ pub(crate) fn expand_wrapped_row_heights(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sheet PDF wrapper passes cell bounds and styles"
+)]
 pub(crate) fn draw_wrapped_cell(
     canvas: &mut Canvas,
     cell_box: (f64, f64, f64, f64),

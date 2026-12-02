@@ -283,7 +283,10 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(clippy::single_range_in_vec_init)] // the expected values are lists of ranges
+    #[expect(
+        clippy::single_range_in_vec_init,
+        reason = "expected values are lists of ranges"
+    )]
     fn ranges_are_read_from_one_and_ends_may_be_open() {
         assert_eq!(parse_ranges("1-3, 5, 7-", 9), Ok(vec![0..3, 4..5, 6..9]));
         assert_eq!(parse_ranges("-2", 5), Ok(vec![0..2]));

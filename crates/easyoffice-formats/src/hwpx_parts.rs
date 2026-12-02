@@ -361,7 +361,6 @@ pub(crate) fn header_xml_with(
 }
 
 /// [`header_xml_with`] with explicit `hh:numberings` XML when `numberings_xml` is `Some`.
-#[allow(dead_code)]
 pub(crate) fn header_xml_with_lists(
     char_shapes: &[HwpxCharShape],
     para_shapes: &[HwpxParaShape],

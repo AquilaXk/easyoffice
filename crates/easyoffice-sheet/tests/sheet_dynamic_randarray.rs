@@ -1,6 +1,6 @@
 //! Clean-room tests for `RANDARRAY`: dimensions, `[min, max]` interval bounds, integer mode,
 //! volatile recalculation, omitted defaults, and sheet-edge / zero-size error guards.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

@@ -315,7 +315,7 @@ fn a_sheet_gives_its_first_cells_with_formula_values() {
             "{extension}: a formula that reads another sheet"
         );
     }
-    let csv = content_of("a,b\n1,2\n".as_bytes(), "csv").unwrap();
+    let csv = content_of(b"a,b\n1,2\n", "csv").unwrap();
     let Content::Grid(rows) = csv else { panic!() };
     assert_eq!(rows[1][..2], ["1", "2"]);
 }

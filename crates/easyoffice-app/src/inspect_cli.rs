@@ -59,6 +59,10 @@ pub fn ensure_safe_inspect_target(canonical: &Path) -> Result<(), String> {
 fn read_bounded_regular_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, String> {
     let sym_meta = fs::symlink_metadata(path)
         .map_err(|err| format!("파일을 확인할 수 없습니다 ('{}'): {err}", path.display()))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "internal symlink target audit; user-facing errors display the original path"
+    )]
     let canonical = fs::canonicalize(path).map_err(|err| {
         format!(
             "파일 경로를 해석할 수 없습니다 ('{}'): {err}",

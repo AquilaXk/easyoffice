@@ -136,7 +136,10 @@ pub(crate) fn inspect_dangerous(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "incremental PDF sanitizer passes object maps and limits explicitly"
+)]
 pub(crate) fn apply_unsigned_catalog_sanitization(
     pdf: &ReadPdf,
     catalog_dict: &Dict<'_>,
@@ -240,7 +243,10 @@ pub(crate) fn apply_unsigned_catalog_sanitization(
 /// Sanitizes `/AA` and unsafe `/A` on existing page `/Annots` (indirect and inline) and
 /// `/AcroForm /Fields` + `/Kids` (indirect and inline) after `apply_incremental_forms` so widget
 /// updates and removals compose.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "incremental PDF sanitizer passes object maps and limits explicitly"
+)]
 pub(crate) fn sanitize_page_annots_and_fields(
     pdf: &ReadPdf,
     catalog_dict: &Dict<'_>,

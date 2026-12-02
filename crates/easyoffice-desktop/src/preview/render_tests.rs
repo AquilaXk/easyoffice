@@ -77,7 +77,8 @@ pub(super) fn drawn(state: &PreviewState, id: &str, path: &Path) -> Arc<Thumbnai
         drawn
     });
     found.unwrap_or_else(|| {
-        let why = match *outcome.lock().unwrap() {
+        let recorded = *outcome.lock().unwrap();
+        let why = match recorded {
             None => "the render never started or did not answer (Busy or TimedOut)".to_string(),
             Some((Err(error), took)) => format!("the render failed with {error:?} after {took:?}"),
             Some((Ok(()), took)) => format!("the render took {took:?} but its picture was refused"),

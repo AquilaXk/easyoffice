@@ -6,7 +6,10 @@ use super::{
 use crate::xpath_ast::XExpr;
 use crate::{EvalContext, FormulaError};
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "XPath evaluator passes node tree, context, and limits explicitly"
+)]
 fn eval_arg(
     expr: &XExpr,
     arena: &mut XmlArena<'_>,
@@ -29,7 +32,10 @@ fn eval_arg(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "XPath evaluator passes node tree, context, and limits explicitly"
+)]
 fn first_node_from_optional_arg(
     name_check_arity: usize,
     args: &[XExpr],
@@ -56,7 +62,10 @@ fn first_node_from_optional_arg(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "XPath evaluator passes node tree, context, and limits explicitly"
+)]
 fn optional_string_arg(
     args: &[XExpr],
     arena: &mut XmlArena<'_>,
@@ -96,7 +105,10 @@ fn push_id_keys(text: &str, keys: &mut Vec<String>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "XPath evaluator passes node tree, context, and limits explicitly"
+)]
 fn node_id_match(
     args: &[XExpr],
     arena: &mut XmlArena<'_>,
@@ -217,7 +229,10 @@ fn fn_lang(arena: &XmlArena<'_>, ctx_node: u32, target: &str) -> bool {
     false
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "XPath evaluator passes node tree, context, and limits explicitly"
+)]
 pub(super) fn eval_core_fn(
     name: &str,
     args: &[XExpr],

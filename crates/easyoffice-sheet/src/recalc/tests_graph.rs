@@ -149,12 +149,9 @@ fn adversarial_huge_coordinate_gaps_and_dense_diamond_and_cycle_detection() {
     assert_eq!(dirty.to_vec(), vec![v0, v1, v2]);
 
     let mut dag = DepGraph::default();
-    let mut layers = Vec::new();
     for layer in 0..20u32 {
-        let mut row = Vec::new();
         for col in 0..10u32 {
             let v = dag.add_vertex(0, pcc(layer, col));
-            row.push(v);
             if layer > 0 {
                 let refs: Vec<Ref> = (0..10u32)
                     .map(|pc| Ref::Cell {
@@ -165,7 +162,6 @@ fn adversarial_huge_coordinate_gaps_and_dense_diamond_and_cycle_detection() {
                 dag.register(v, &refs);
             }
         }
-        layers.push(row);
     }
     assert!(!dag.detect_cycle().unwrap());
     let mut d = IdSet::default();

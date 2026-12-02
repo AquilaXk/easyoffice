@@ -505,6 +505,10 @@ fn a_tracked_real_path_replaced_by_a_link_while_the_question_is_open_is_asked_ab
     let dir = scratch_dir("conflict-replaced");
     let (tracked, other) = (dir.join("a.docx"), dir.join("other.docx"));
     fs::write(&tracked, b"old").unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test fixture matches tracked canonical path"
+    )]
     let tracked = fs::canonicalize(&tracked).unwrap();
     let seen = Fingerprint::of(&tracked).unwrap();
     fs::write(&tracked, b"edited elsewhere").unwrap();

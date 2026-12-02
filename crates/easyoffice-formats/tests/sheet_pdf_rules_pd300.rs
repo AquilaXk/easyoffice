@@ -310,7 +310,7 @@ fn the_edges_of_a_rule_are_drawn_on_the_sides_of_the_cell_over_the_grid() {
     );
     let mut styling = sheet().1;
     styling.page.grid_lines = true;
-    let pdf = pdf_with(styling, [fill].into_iter().collect());
+    let pdf = pdf_with(styling, std::iter::once(fill).collect());
     let (x, y, w, h) = fills(&pdf, 0x445566)[0];
     let color = format!("{} RG", rgb(RED));
     let right = format!(
@@ -552,17 +552,16 @@ fn a_hostile_rule_stays_inside_its_cell_and_writes_numbers() {
 
 #[test]
 fn a_sheet_without_rules_is_the_same_page_as_before() {
-    let formatted: SheetShown = [(
+    let formatted: SheetShown = std::iter::once((
         (1, 1),
         CellShown {
             numeric: true,
             color: Some(0xFF0000),
             ..CellShown::default()
         },
-    )]
-    .into_iter()
+    ))
     .collect();
-    let with_none: SheetShown = [(
+    let with_none: SheetShown = std::iter::once((
         (1, 1),
         CellShown {
             numeric: true,
@@ -570,8 +569,7 @@ fn a_sheet_without_rules_is_the_same_page_as_before() {
             rule: None,
             ..CellShown::default()
         },
-    )]
-    .into_iter()
+    ))
     .collect();
     assert_eq!(
         pdf_with(sheet().1, formatted),

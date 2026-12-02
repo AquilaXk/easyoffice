@@ -106,3 +106,6 @@ tempfile = "3"
 # Tests read the compressed content streams of the exported PDF (PD-131); already in the graph
 # through svg2pdf.
 miniz_oxide = { workspace = true }
+
+[lints]
+workspace = true

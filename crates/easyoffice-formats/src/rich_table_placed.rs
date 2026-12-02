@@ -27,7 +27,10 @@ pub(crate) struct PlacedCell {
 /// Lays addressed cells out as a grid. Cells at a taken address and cells beyond the size limits
 /// are dropped and counted; a span that does not fit is reduced to one cell. The grid is as large
 /// as the farthest accepted cell or region.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "exercised by rich_table_placed unit tests")
+)]
 pub(crate) fn table_from_placed(
     cells: Vec<PlacedCell>,
     budget: &mut DecodeBudget,

@@ -2,7 +2,10 @@
 //! in nested text, duplicate header pictures counted once, hostile footnote tables. Synthetic
 //! packages only.
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 mod image_fixture;
 mod pages_fixture;
 mod pages_picture_fixture;

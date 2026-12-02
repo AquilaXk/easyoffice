@@ -205,7 +205,10 @@ pub(super) fn read_page_frame_with_targets(
     Ok((frame, warnings))
 }
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "compatibility wrapper over read_page_frame_from_rels"
+)]
 pub(super) fn read_page_frame(
     entries: &[crate::ZipArchiveEntry],
     parts: &[(&str, &str)],

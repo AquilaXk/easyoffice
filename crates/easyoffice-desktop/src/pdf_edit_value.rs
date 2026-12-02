@@ -371,7 +371,10 @@ fn read_raw(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF value rewriter passes object allocator and context explicitly"
+)]
 fn read_raw_inlined(
     raw: &MaybeRef<Object<'_>>,
     depth: usize,
@@ -404,7 +407,10 @@ fn read_raw_inlined(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF value rewriter passes object allocator and context explicitly"
+)]
 fn read_object_inlined(
     object: &Object<'_>,
     depth: usize,

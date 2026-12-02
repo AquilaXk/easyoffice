@@ -1,6 +1,6 @@
 //! Multi-aggregation function vectors (`HSTACK`/`VSTACK`), eta-reduced built-ins, omitted axes
 //! in `PIVOTBY`, and `[MS-XLSX]` `_xleta.` round-tripping in `easyoffice-sheet`.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::{new_empty_model, DefinedNameEntry};

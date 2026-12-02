@@ -4,7 +4,7 @@
 //! No reference engine has a body for the function, so the cases follow the function documentation:
 //! `#REF!` for a reference outside any pivot table, for a field that is not shown and for data that
 //! does not exist.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{
     CellRange, EvaluatedCellValue as V, PivotAggregation, PivotFieldFilter, PivotTableDef,

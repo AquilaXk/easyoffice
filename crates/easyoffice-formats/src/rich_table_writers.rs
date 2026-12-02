@@ -217,7 +217,10 @@ fn push_docx_cell_paragraphs(out: &mut String, paras: &[RichCellParagraph], link
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "table cell writer takes borders and layout explicitly"
+)]
 fn push_docx_cell(
     out: &mut String,
     tc_w: Option<u32>,
@@ -583,7 +586,10 @@ fn push_odt_cell_paragraphs(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "table cell writer takes borders and layout explicitly"
+)]
 fn push_odt_cell_body(
     body: &mut String,
     cell: &str,

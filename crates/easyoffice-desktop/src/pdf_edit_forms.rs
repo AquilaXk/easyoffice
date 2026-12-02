@@ -85,14 +85,21 @@ pub struct FormBuildOutput {
 pub(crate) type WidgetCacheKey = (u32, u32, OverlayKind);
 
 pub(crate) fn widget_cache_key(w: f32, h: f32, kind: OverlayKind) -> WidgetCacheKey {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "non-negative scaled dimensions fit in u32"
+    )]
     let q = |v: f32| (v * 100.0).round() as u32;
     (q(w), q(h), kind)
 }
 
 /// Preserves existing `/AcroForm` widgets on each output page, applies `form` updates, adds missing
 /// studio fields on page 1, and appends widget references to `page_annots`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF form builder takes geometry and object tables explicitly"
+)]
 pub fn process_forms(
     out: &mut Pdf,
     next: &mut Ref,
@@ -125,7 +132,10 @@ pub fn process_forms(
             continue;
         };
         let crop = src_page.intersected_crop_box();
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "PDF crop-box coordinates are stored in f32"
+        )]
         let (dx, dy) = (-(crop.x0 as f32), -(crop.y0 as f32));
 
         for annot in annots.iter::<Dict<'_>>() {
@@ -508,7 +518,10 @@ pub(crate) fn new_widget_rect(geom: PageGeom, slot: usize) -> [f32; 4] {
     let box_h = 20.0_f32.min((shown_h * 0.12).max(12.0));
     let x0 = 36.0_f32.min((shown_w - box_w) * 0.5).max(4.0);
     let base_y = 24.0_f32.min((shown_h - box_h * 2.5).max(4.0));
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "small bounded slot index converts exactly to f32"
+    )]
     let y0 = base_y + (slot as f32) * (box_h + 4.0);
     let (x1, y1) = (x0 + box_w, y0 + box_h);
     let m = upright_matrix(geom.rotate, geom.width, geom.height);
@@ -518,7 +531,10 @@ pub(crate) fn new_widget_rect(geom: PageGeom, slot: usize) -> [f32; 4] {
     [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF form builder takes geometry and object tables explicitly"
+)]
 pub(crate) fn build_widget_ap(
     out: &mut Chunk,
     next: &mut Ref,
@@ -623,7 +639,10 @@ pub(crate) fn fallback_ascii_ap(
     Some(ap_ref)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF form builder takes geometry and object tables explicitly"
+)]
 pub(crate) fn write_merged_widget(
     out: &mut Chunk,
     next: &mut Ref,

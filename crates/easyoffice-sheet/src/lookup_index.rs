@@ -154,7 +154,7 @@ impl LookupColIndex {
         }
     }
 
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "index helper kept for exact-match offset queries")]
     #[inline]
     pub(crate) fn matching_offsets(&self, key: &LookupKey) -> Option<&[u32]> {
         self.by_key.get(key).map(|v| v.as_slice())
@@ -550,7 +550,10 @@ impl SheetEngine {
 impl SheetEngine {
     /// Exact match over a single contiguous 1D slice (`Col` or `Row`), returning `Ok(None)`
     /// when the range resides on a virtual array sheet so the caller falls back to dense scan.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "lookup scan forwards query bounds and index slices explicitly"
+    )]
     pub(crate) fn exact_lookup_slice(
         &self,
         sheet_opt: Option<&str>,

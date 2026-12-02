@@ -1,7 +1,10 @@
 //! Word-style document features (PD-395): each one is written to DOCX and read back, and the readers refuse what
 //! a hostile file claims beyond the bounds.
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 mod image_fixture;
 
 use easyoffice_formats::{

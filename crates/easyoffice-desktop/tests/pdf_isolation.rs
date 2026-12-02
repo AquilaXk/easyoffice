@@ -7,7 +7,10 @@
 //! The wire format, the supervisor and the fixtures are the shell's own source files, included by
 //! path, because a binary crate has no library to link.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "includes crate modules directly for integration testing"
+)]
 
 #[path = "../src/pdf_edit_budget.rs"]
 mod pdf_edit_budget;

@@ -28,7 +28,10 @@ fn percentile_stats(mut samples: Vec<u64>) -> (u64, u64, u64, u64) {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "benchmark runner passes workload parameters explicitly"
+)]
 fn suite(
     suite_id: &'static str,
     title: &'static str,

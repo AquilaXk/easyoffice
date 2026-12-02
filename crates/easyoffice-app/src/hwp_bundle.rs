@@ -222,6 +222,10 @@ fn disk_roots() -> Vec<PathBuf> {
 }
 
 /// Reads `rel` below `root`; the resolved file must stay inside the canonical root (symlink guard).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "internal symlink containment check; canonical paths never leave this function"
+)]
 pub fn read_from_dir(root: &Path, rel: &str) -> Option<Vec<u8>> {
     let canonical_root = root.canonicalize().ok()?;
     let file = canonical_root.join(rel).canonicalize().ok()?;

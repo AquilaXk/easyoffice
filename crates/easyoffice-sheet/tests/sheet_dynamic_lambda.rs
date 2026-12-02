@@ -1,6 +1,6 @@
 //! Clean-room `LAMBDA` lexical scoping, currying, defined-name lookup, optional parameters,
 //! and single-cell reference preservation tests per ECMA-376 dynamic-array semantics.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::{new_empty_model, DefinedNameEntry};

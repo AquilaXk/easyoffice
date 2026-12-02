@@ -1,6 +1,9 @@
 //! Shared builders for synthetic Pages packages that carry pictures (`Data/` files, package
 //! metadata, picture drawables, anchors) plus small readers over the decoded document.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared test fixture module; each integration test uses a subset"
+)]
 
 use crate::image_fixture::{png_chunk, PNG_SIGNATURE};
 use crate::pages_fixture::*;

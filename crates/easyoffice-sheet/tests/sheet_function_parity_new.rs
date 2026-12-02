@@ -1,7 +1,7 @@
 //! Function parity bundle (PD-270): text splitting, regular expressions, range trimming,
 //! information predicates, and rounding/depreciation evaluators checked against ECMA-376 /
 //! OpenFormula specification examples, plus fail-closed bounds for adversarial inputs.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

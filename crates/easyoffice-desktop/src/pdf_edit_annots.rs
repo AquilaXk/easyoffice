@@ -103,7 +103,10 @@ pub fn scan_page(
         return Ok(Vec::new());
     };
     let crop = page.intersected_crop_box();
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "PDF annotation coordinates are validated f32 values"
+    )]
     let (dx, dy) = (-(crop.x0 as f32), -(crop.y0 as f32));
     let mut carried = Vec::new();
     for (idx, annot) in annots.iter::<Dict<'_>>().enumerate() {
@@ -251,7 +254,10 @@ fn carry_annot(
         return Ok(None);
     };
     let moved = cm.transform_rectangle(rect);
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "PDF annotation coordinates are validated f32 values"
+    )]
     let moved_f32 = moved.map(|n| n as f32);
     if !moved_f32.iter().all(|n| n.is_finite()) {
         return Ok(None);
@@ -332,7 +338,10 @@ fn transform_point_pairs(items: &mut [Value], cm: &Matrix) -> bool {
             f64::from(x.as_f32().unwrap_or_default()),
             f64::from(y.as_f32().unwrap_or_default()),
         );
-        #[allow(clippy::cast_possible_truncation)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "PDF annotation coordinates are validated f32 values"
+        )]
         let (px, py) = (px as f32, py as f32);
         if !px.is_finite() || !py.is_finite() {
             return false;

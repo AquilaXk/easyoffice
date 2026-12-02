@@ -1,7 +1,7 @@
 //! `INDEX` with an array for `row_num` or `column_num` returns one element per array item, as in
 //! the reference spreadsheet app (365 edition), where `=SUM(INDEX(A1:A10,{1,3}))` adds the first and third cell. It does not read
 //! only the first item of the array.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

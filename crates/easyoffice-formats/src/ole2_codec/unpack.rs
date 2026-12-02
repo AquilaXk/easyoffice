@@ -375,7 +375,10 @@ impl<'a> Ole2Reader<'a> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "OLE2 stream reader takes directory slices explicitly"
+    )]
     fn visit_node(
         &mut self,
         dir_id: u32,

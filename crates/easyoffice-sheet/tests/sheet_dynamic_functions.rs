@@ -1,7 +1,7 @@
 //! `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY` and the array forms of ordinary functions
 //! (PD-217), verified against spreadsheet lambda-array semantics (`sheet_dynamic_lambda.rs`
 //! exercises additional `LAMBDA` binding and reference rules).
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

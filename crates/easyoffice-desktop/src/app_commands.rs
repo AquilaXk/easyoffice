@@ -2,7 +2,7 @@
 // (which declares them deny-by-default in the app manifest) and the capability file; a unit test
 // keeps `capabilities/main-window.json` in lockstep (PD-088).
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "shared with build.rs and unit tests via include!")]
 pub const APP_COMMANDS: &[&str] = &[
     "ipc_dispatch",
     "save_document_file",

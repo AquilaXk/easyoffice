@@ -1,6 +1,6 @@
 //! `WEBSERVICE`, `RTD`, `IMAGE`, `CALL`, `REGISTER.ID` and `STOCKHISTORY` (PD-271, PD-318):
 //! names that are known and not served offline or under workbook security policy.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

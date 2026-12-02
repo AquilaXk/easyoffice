@@ -1,7 +1,7 @@
 //! A reference into another workbook (`[Book2.xlsx]Sheet2!A1`, `'[Book2.xlsx]Sheet2:Sheet6'!A1`)
 //! names sheets of that workbook, so a rename, deletion or move of a sheet of this workbook with
 //! the same name and a row or column edit leave it as written.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::axis::{
     rewrite_formula_refs, rewrite_sheet_names, Axis, AxisEdit, EditKind, SheetChange,

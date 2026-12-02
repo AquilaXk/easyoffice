@@ -3,7 +3,13 @@
 // 출처와 라이선스는 THIRD_PARTY_NOTICES.md에 있다. 사용자가 이미 정한 환경 변수는 덮어쓰지 않는다.
 //
 // 이 모듈은 Linux 빌드에서 쓰이고, 다른 OS에서는 결정 로직을 단위 테스트할 때만 컴파일된다.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#![cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "installed only on Linux; compiled everywhere for unit tests"
+    )
+)]
 
 use std::{
     env,

@@ -1,6 +1,6 @@
 //! Measurements of dynamic arrays (PD-217), release build:
 //! `cargo test -p easyoffice-sheet --release --test sheet_dynamic_bench -- --ignored --nocapture --test-threads=1`
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{CellChange, PackedCellCoordinate, RecalcSession, WorkbookEngine};
 use std::time::Instant;

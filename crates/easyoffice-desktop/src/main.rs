@@ -205,7 +205,10 @@ async fn ipc_dispatch(
 /// Saves converted document bytes to a location the user picks in the native save dialog.
 /// The WebView never supplies a file-system path: it only proposes a file name, and the path
 /// comes from the dialog shown by this process.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri command signature mirrors IPC invocation parameters"
+)]
 #[tauri::command]
 async fn save_document_file(
     _caller: ShellCaller,

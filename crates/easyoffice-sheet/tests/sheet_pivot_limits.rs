@@ -1,6 +1,6 @@
 //! Pivot limits (PD-171): every cell read has its own step budget, the answer's size is checked while
 //! the groups are collected, and the pass stops at its deadline.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use easyoffice_sheet::{
     CellRange, PivotAggregation, PivotError, PivotSpec, SheetEngine, WorkbookEngine,

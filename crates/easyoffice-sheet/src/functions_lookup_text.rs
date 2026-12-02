@@ -131,7 +131,10 @@ fn substitute_text(text: &str, old: &str, new: &str, target: Option<usize>) -> C
 }
 
 /// SEARCH: case-insensitive wildcard search; `start` is 1-based.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "stateless wrapper kept alongside search_wildcard_ctx"
+)]
 pub(crate) fn search_wildcard(needle: &str, hay: &str, start: isize) -> CellResult {
     search_wildcard_ctx(needle, hay, start, None)
 }

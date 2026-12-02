@@ -1,6 +1,6 @@
 //! PD-309: `INFO("RECALC")` reflection and bounded iterative circular calculation in both
 //! stateless `WorkbookEngine` evaluation and stateful `RecalcSession`.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 use std::time::Duration;
 

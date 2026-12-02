@@ -1,6 +1,6 @@
 //! Clean-room conformance tests for `TOCOL` and `TOROW` flattening: row-major vs column-major
 //! traversal and `ignore` blank/error filtering modes.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, reason = "integration tests assert via unwrap")]
 
 mod dynamic_support;
 use dynamic_support::new_empty_model;

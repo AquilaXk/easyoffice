@@ -1,0 +1,16 @@
+# Workspace Clippy configuration (EasyOffice).
+#
+# Guard cross-platform path and temporary-file invariants at compile time.
+# An audited call site that genuinely needs a disallowed method documents why
+# with `#[expect(clippy::disallowed_methods, reason = "...")]`.
+
+disallowed-methods = [
+  { path = "std::fs::canonicalize", reason = "returns a Windows verbatim (\\\\?\\) path; use strip_windows_verbatim/path_key or document an internal symlink boundary with #[expect]" },
+  { path = "std::path::Path::canonicalize", reason = "returns a Windows verbatim (\\\\?\\) path; use strip_windows_verbatim/path_key or document an internal symlink boundary with #[expect]" },
+  { path = "tempfile::NamedTempFile::keep", reason = "fails past Windows MAX_PATH; write a unique sibling file and publish with std::fs::rename (save_file::write_document_bytes)" },
+  { path = "tempfile::NamedTempFile::persist", reason = "fails past Windows MAX_PATH; write a unique sibling file and publish with std::fs::rename (save_file::write_document_bytes)" },
+  { path = "tempfile::NamedTempFile::persist_noclobber", reason = "fails past Windows MAX_PATH; write a unique sibling file and publish with std::fs::rename (save_file::write_document_bytes)" },
+  { path = "tempfile::TempPath::keep", reason = "fails past Windows MAX_PATH; write a unique sibling file and publish with std::fs::rename (save_file::write_document_bytes)" },
+  { path = "tempfile::TempPath::persist", reason = "fails past Windows MAX_PATH; write a unique sibling file and publish with std::fs::rename (save_file::write_document_bytes)" },
+  { path = "tempfile::TempPath::persist_noclobber", reason = "fails past Windows MAX_PATH; write a unique sibling file and publish with std::fs::rename (save_file::write_document_bytes)" },
+]
