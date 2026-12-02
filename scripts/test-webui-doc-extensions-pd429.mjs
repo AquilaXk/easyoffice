@@ -127,8 +127,8 @@ test("PD-429 floating image offsets, table-cell image layout save, and asymmetri
   document.getElementById("btn-doc-col-ok").click();
   await flushAsyncTurns(4);
   assert.equal(editor.dataset.eoColNarrow, "first");
-  assert.equal(editor.style.getPropertyValue("--eo-col-w1"), "55fr");
-  assert.equal(editor.style.getPropertyValue("--eo-col-w2"), "110fr");
+  assert.equal(editor.style.getPropertyValue("--col-w1"), "55fr");
+  assert.equal(editor.style.getPropertyValue("--col-w2"), "110fr");
 
   // Per-section apply targets only the current section's blocks
   document.querySelector('.md-item[data-kinds="DOC"][data-studio-menu-cmd="layout-columns"]')?.click();

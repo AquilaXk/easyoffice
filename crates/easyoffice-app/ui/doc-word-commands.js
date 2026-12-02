@@ -14,6 +14,7 @@
     "text-case-upper", "text-case-lower",
     "image-wrap-inline", "image-wrap-square", "image-wrap-topBottom", "image-wrap-top-bottom", "image-wrap-behind", "image-wrap-front",
     "image-crop", "image-rotate-right", "image-rotate-left",
+    "para-tabs", "layout-columns-dialog", "insert-dropcap-none", "insert-dropcap-drop", "insert-dropcap-margin", "insert-dropcap-options",
   ]);
   const isPagesWindow = (env) => env.module === "DOC" && env.editor?.dataset?.eoDocFlavor === "pages";
   const isWordWindow = (env) => env.module === "DOC" && env.editor?.dataset?.eoDocFlavor !== "pages";

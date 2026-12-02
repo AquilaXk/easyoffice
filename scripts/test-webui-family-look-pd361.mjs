@@ -496,11 +496,11 @@ test("The Pages format sidebar has the product's structure and its controls form
 
   // Structure and words
   assert.deepEqual(["format", "document"].map((kind) => attr(`[data-pages-sidebar-toggle="${kind}"]`, "title")), ["포맷", "문서"]);
-  assert.deepEqual([...doc.querySelectorAll("#pages-format-sidebar .pages-insp-tab")].map((el) => el.textContent), ["스타일", "레이아웃"]);
+  assert.deepEqual([...doc.querySelectorAll("#pages-format-sidebar .pages-insp-tab")].map((el) => el.textContent), ["스타일", "레이아웃", "추가"]);
   const sectionLabels = (pane) => [...doc.querySelectorAll(`#pages-pane-${pane} > .pages-insp-section > .pages-insp-label`)].map((el) => el.textContent);
   assert.deepEqual(sectionLabels("style"), ["단락 스타일", "서체", "정렬", "간격", "구분점 및 목록"]);
   assert.deepEqual([...byId("pages-insp-list").querySelectorAll("option")].map((o) => o.textContent), ["없음", "텍스트 구분점", "숫자"]);
-  assert.deepEqual(sectionLabels("layout"), ["들여쓰기"]);
+  assert.deepEqual(sectionLabels("layout"), ["들여쓰기", "열", "탭"]);
   assert.deepEqual([...doc.querySelectorAll("[data-pages-style-btn]")].map((el) => [el.getAttribute("title"), el.getAttribute("aria-label"), el.dataset.icon]), [
     ["볼드체", "볼드체", "bold"], ["이탤릭체", "이탤릭체", "italic"], ["밑줄체", "밑줄체", "underline"], ["취소선", "취소선", "strikethrough"],
   ]);

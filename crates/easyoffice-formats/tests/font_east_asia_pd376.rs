@@ -152,12 +152,23 @@ fn one_font_opens_and_saves_to_the_same_font_words() {
 }
 
 #[test]
-fn pages_cannot_keep_the_pair_and_the_save_says_so() {
+fn pages_splits_latin_and_east_asian_fonts_without_loss() {
     let loss = pages_write_loss(&sample());
-    assert_eq!(loss.formats, 2, "the pair and the East Asian-only run");
     assert_eq!(
-        pages_write_loss(&document(vec![run("하나", Some("Arial"), None)])).formats,
-        0
+        loss.formats, 0,
+        "valid East Asian fonts write via script-split runs (PD-430)"
+    );
+    let bytes = UniversalFormatConverter::encode_rich(&sample(), DocumentFormat::Pages, None)
+        .expect("encode pages");
+    let back = decode(&bytes, "a.pages");
+    assert_eq!(fonts_of(&back, "둘").0, Some("맑은 고딕".into()));
+    assert_eq!(fonts_of(&back, "하나").0, Some("Arial".into()));
+    assert_eq!(fonts_of(&back, "한글만").0, Some("바탕".into()));
+    let hostile = document(vec![run("가", Some("Arial"), Some(&"가".repeat(60)))]);
+    assert_eq!(
+        pages_write_loss(&hostile).formats,
+        1,
+        "oversized East Asian font name is still flagged as loss"
     );
 }
 

@@ -372,14 +372,18 @@
       const sel = env.getSelection?.();
       if (sel && typeof document.createRange === "function") {
         const range = document.createRange();
-        range.selectNodeContents(target);
+        if (typeof range.selectNodeContents === "function") range.selectNodeContents(target);
+        else {
+          range.setStart?.(target, 0);
+          range.setEnd?.(target, target.childNodes.length);
+        }
         if (target.childNodes.length === 1 && target.firstChild?.nodeType === 1 && target.firstChild.tagName === "BR") {
           range.setStart(target, 0);
         }
-        range.collapse(false);
+        range.collapse?.(false);
         sel.removeAllRanges();
         sel.addRange(range);
-        savedRange = range.cloneRange();
+        savedRange = typeof range.cloneRange === "function" ? range.cloneRange() : range;
       }
       return true;
     }

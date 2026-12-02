@@ -148,5 +148,5 @@
       host.__EASYOFFICE_DOC_WORD_COMMANDS__.run(cmd, env);
     });
   }
-  host.__EASYOFFICE_DOC_DROP_CAP__ = { capOf };
+  host.__EASYOFFICE_DOC_DROP_CAP__ = { capOf, pairAt, setCap };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

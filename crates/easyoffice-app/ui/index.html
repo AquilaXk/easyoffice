@@ -1250,6 +1250,7 @@
                   <div class="pages-insp-tabs" role="tablist" aria-label="포맷">
                     <button id="btn-pages-tab-style" type="button" class="pages-insp-tab active" role="tab" aria-selected="true" data-pages-tab="style">스타일</button>
                     <button id="btn-pages-tab-layout" type="button" class="pages-insp-tab" role="tab" aria-selected="false" data-pages-tab="layout">레이아웃</button>
+                    <button id="btn-pages-tab-more" type="button" class="pages-insp-tab" role="tab" aria-selected="false" data-pages-tab="more">추가</button>
                   </div>
                   <div id="pages-pane-style" class="pages-insp-body" role="tabpanel" data-pages-pane="style">
                     <div class="pages-insp-section">
@@ -1279,6 +1280,24 @@
                       <div class="pages-insp-row">
                         <label class="pages-insp-sublabel" for="pages-insp-textcolor">텍스트 색상</label>
                         <input id="pages-insp-textcolor" class="pages-insp-color" type="color" value="#000000" aria-label="텍스트 색상" title="텍스트 색상" />
+                      </div>
+                      <div class="pages-insp-row">
+                        <select id="pages-insp-fill-mode" class="sb-combo sb-select" aria-label="텍스트 채우기">
+                          <option value="solid">단색 채우기</option>
+                          <option value="gradient">그라디언트 채우기</option>
+                          <option value="image">이미지 채우기</option>
+                        </select>
+                      </div>
+                      <div id="pages-insp-grad-row" class="pages-insp-row" hidden>
+                        <input id="pages-insp-grad-start" class="pages-insp-color" type="color" value="#1e5eff" aria-label="그라디언트 시작 색" title="그라디언트 시작 색" />
+                        <input id="pages-insp-grad-end" class="pages-insp-color" type="color" value="#0ea5e9" aria-label="그라디언트 끝 색" title="그라디언트 끝 색" />
+                        <input id="pages-insp-grad-angle" class="pages-insp-num" type="number" min="0" max="360" step="15" value="90" aria-label="그라디언트 각도" />
+                        <span class="pages-insp-unit">°</span>
+                      </div>
+                      <div id="pages-insp-imgfill-row" class="pages-insp-row" hidden>
+                        <button id="btn-pages-insp-imgfill" type="button" class="dialog-btn">이미지 선택…</button>
+                        <button id="btn-pages-insp-imgfill-clear" type="button" class="dialog-btn">해제</button>
+                        <input id="pages-insp-imgfill-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
                       </div>
                     </div>
                     <div class="pages-insp-section">
@@ -1331,6 +1350,89 @@
                         <input id="pages-insp-indent-left" class="pages-insp-num" type="number" min="0" max="5" step="0.1" value="0" aria-label="왼쪽" />
                         <span class="pages-insp-unit">cm</span>
                       </div>
+                      <div class="pages-insp-row">
+                        <label class="pages-insp-sublabel" for="pages-insp-indent-right">오른쪽</label>
+                        <input id="pages-insp-indent-right" class="pages-insp-num" type="number" min="0" max="5" step="0.1" value="0" aria-label="오른쪽" />
+                        <span class="pages-insp-unit">cm</span>
+                      </div>
+                    </div>
+                    <div class="pages-insp-section">
+                      <span class="pages-insp-label">열</span>
+                      <div class="pages-insp-row">
+                        <label class="pages-insp-sublabel" for="pages-insp-cols">열 수</label>
+                        <input id="pages-insp-cols" class="pages-insp-num" type="number" min="1" max="12" step="1" value="1" aria-label="열 수" />
+                      </div>
+                      <div class="pages-insp-row">
+                        <label class="pages-insp-sublabel" for="pages-insp-col-gap">간격</label>
+                        <input id="pages-insp-col-gap" class="pages-insp-num" type="number" min="0" max="88" step="0.5" value="12.7" aria-label="열 간격" />
+                        <span class="pages-insp-unit">mm</span>
+                      </div>
+                      <div class="pages-insp-row">
+                        <button id="btn-pages-insp-cols-dialog" type="button" class="dialog-btn">열 설정…</button>
+                      </div>
+                    </div>
+                    <div class="pages-insp-section">
+                      <span class="pages-insp-label">탭</span>
+                      <div class="pages-insp-row">
+                        <input id="pages-insp-tab-pos" class="pages-insp-num" type="number" min="0" max="558" step="5" value="20" aria-label="탭 중단 지점" />
+                        <span class="pages-insp-unit">mm</span>
+                        <button id="btn-pages-insp-tab-add" type="button" class="dialog-btn">추가</button>
+                      </div>
+                      <div class="pages-insp-row">
+                        <button id="btn-pages-insp-tab-dialog" type="button" class="dialog-btn">탭…</button>
+                      </div>
+                      <p id="pages-insp-tab-summary" class="pages-insp-summary">없음</p>
+                    </div>
+                  </div>
+                  <div id="pages-pane-more" class="pages-insp-body" role="tabpanel" data-pages-pane="more" hidden>
+                    <div class="pages-insp-section">
+                      <label class="pages-insp-label" for="pages-insp-caps">대문자</label>
+                      <div class="pages-insp-row">
+                        <select id="pages-insp-caps" class="sb-combo sb-select" aria-label="대문자">
+                          <option value="none">없음</option>
+                          <option value="all">모두 대문자</option>
+                          <option value="small">작은 대문자</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="pages-insp-section">
+                      <label class="pages-insp-label" for="pages-insp-ligatures">합자</label>
+                      <div class="pages-insp-row">
+                        <select id="pages-insp-ligatures" class="sb-combo sb-select" aria-label="합자">
+                          <option value="0">없음</option>
+                          <option value="1">표준</option>
+                          <option value="3">표준 및 상황</option>
+                          <option value="15">모두</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="pages-insp-section">
+                      <span class="pages-insp-label">기준선</span>
+                      <div class="pages-insp-row">
+                        <label class="pages-insp-sublabel" for="pages-insp-baseline">기준선 이동</label>
+                        <input id="pages-insp-baseline" class="pages-insp-num" type="number" min="-50" max="50" step="0.5" value="0" aria-label="기준선 이동" />
+                        <span class="pages-insp-unit">pt</span>
+                      </div>
+                    </div>
+                    <div class="pages-insp-section">
+                      <span class="pages-insp-label">첫 글자 확대</span>
+                      <div class="pages-insp-row">
+                        <label class="dialog-checkbox"><input id="pages-insp-dropcap" type="checkbox" /> 첫 글자 확대</label>
+                      </div>
+                      <div class="pages-insp-row">
+                        <label class="pages-insp-sublabel" for="pages-insp-dropcap-lines">줄</label>
+                        <input id="pages-insp-dropcap-lines" class="pages-insp-num" type="number" min="2" max="10" step="1" value="3" aria-label="첫 글자 확대 줄 수" />
+                      </div>
+                    </div>
+                    <div class="pages-insp-section">
+                      <span class="pages-insp-label">윤곽선 및 그림자</span>
+                      <div class="pages-insp-row">
+                        <label class="dialog-checkbox"><input id="pages-insp-outline" type="checkbox" /> 윤곽선</label>
+                        <input id="pages-insp-outline-color" class="pages-insp-color" type="color" value="#000000" aria-label="윤곽선 색상" title="윤곽선 색상" />
+                      </div>
+                      <div class="pages-insp-row">
+                        <label class="dialog-checkbox"><input id="pages-insp-shadow" type="checkbox" /> 그림자</label>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1338,15 +1440,48 @@
                 <div id="pages-pane-doc" class="pages-insp-body" data-pages-pane="document">
                   <div class="pages-insp-section">
                     <span class="pages-insp-label">프린터 및 용지 크기</span>
+                    <div class="pages-insp-row">
+                      <select id="pages-doc-paper" class="sb-combo sb-select" aria-label="용지 크기">
+                        <option value="A4">A4</option>
+                        <option value="A3">A3</option>
+                        <option value="B4">B4</option>
+                        <option value="B5">B5</option>
+                        <option value="Letter">Letter</option>
+                        <option value="Legal">Legal</option>
+                      </select>
+                    </div>
+                    <div class="pages-insp-seg pages-insp-seg-2" role="group" aria-label="페이지 방향">
+                      <button id="btn-pages-doc-portrait" type="button" class="eo-glyph-btn active" data-pages-orient="portrait" aria-pressed="true" title="세로" aria-label="세로">세로</button>
+                      <button id="btn-pages-doc-landscape" type="button" class="eo-glyph-btn" data-pages-orient="landscape" aria-pressed="false" title="가로" aria-label="가로">가로</button>
+                    </div>
                     <button id="btn-pages-insp-setup" type="button" class="dialog-btn">페이지 설정…</button>
-                    <p id="pages-insp-margin-summary" class="pages-insp-summary"></p>
                   </div>
                   <div class="pages-insp-section">
                     <span class="pages-insp-label">머리말 및 꼬리말</span>
                     <div class="pages-insp-row">
+                      <label class="dialog-checkbox"><input id="pages-doc-header-chk" type="checkbox" /> 머리말</label>
                       <button id="btn-pages-insp-header" type="button" class="dialog-btn">머리말</button>
+                    </div>
+                    <div class="pages-insp-row">
+                      <label class="dialog-checkbox"><input id="pages-doc-footer-chk" type="checkbox" /> 꼬리말</label>
                       <button id="btn-pages-insp-footer" type="button" class="dialog-btn">꼬리말</button>
                     </div>
+                  </div>
+                  <div class="pages-insp-section">
+                    <span class="pages-insp-label">문서 여백</span>
+                    <div class="pages-insp-row">
+                      <label class="pages-insp-sublabel" for="pages-doc-margin-top">상단</label>
+                      <input id="pages-doc-margin-top" class="pages-insp-num" type="number" min="0" max="20" step="0.1" value="2.0" aria-label="상단 여백" />
+                      <label class="pages-insp-sublabel" for="pages-doc-margin-bottom">하단</label>
+                      <input id="pages-doc-margin-bottom" class="pages-insp-num" type="number" min="0" max="20" step="0.1" value="2.0" aria-label="하단 여백" />
+                    </div>
+                    <div class="pages-insp-row">
+                      <label class="pages-insp-sublabel" for="pages-doc-margin-left">왼쪽</label>
+                      <input id="pages-doc-margin-left" class="pages-insp-num" type="number" min="0" max="20" step="0.1" value="2.0" aria-label="왼쪽 여백" />
+                      <label class="pages-insp-sublabel" for="pages-doc-margin-right">오른쪽</label>
+                      <input id="pages-doc-margin-right" class="pages-insp-num" type="number" min="0" max="20" step="0.1" value="2.0" aria-label="오른쪽 여백" />
+                    </div>
+                    <p id="pages-insp-margin-summary" class="pages-insp-summary"></p>
                   </div>
                 </div>
                 </div>

@@ -5,7 +5,9 @@
 //! 참조 구현: iwork-rs (MIT, Copyright (c) 2026 Zebra Pig; see THIRD_PARTY_NOTICES.md),
 //! `src/pages.rs`, `src/create.rs`.
 
-use super::body::{alignment_value, clean, look_of, para_look_of};
+use super::body::{
+    alignment_value, clean, look_of, look_of_for_script, para_look_of, split_script_slices,
+};
 use super::package::Blueprint;
 use super::styles::{default_half_points, Styles};
 use super::wire::{msg, reference, string, varint, Fld};
@@ -164,13 +166,13 @@ fn write_zone_storage(
         para_entries.push(table_entry(offset, Some(pstyle)));
 
         for run in &para.runs {
-            let look = look_of(run, default_half_points(0));
-            let wanted = if look.is_plain() {
-                None
-            } else {
-                Some(styles.character(bp, look)?)
-            };
             if let Some(field_kind) = run.field {
+                let look = look_of(run, default_half_points(0));
+                let wanted = if look.is_plain() {
+                    None
+                } else {
+                    Some(styles.character(bp, look)?)
+                };
                 match field_kind {
                     RichField::PageNumber | RichField::TotalPages => {
                         if wanted != current_char {
@@ -214,12 +216,21 @@ fn write_zone_storage(
             if piece.is_empty() {
                 continue;
             }
-            if wanted != current_char {
-                char_entries.push((offset, wanted));
-                current_char = wanted;
+            let split_scripts = run.font_face.is_none() && run.font_east_asia.is_some();
+            for (slice, is_ea) in split_script_slices(&piece, split_scripts) {
+                let slice_look = look_of_for_script(run, default_half_points(0), is_ea);
+                let slice_wanted = if slice_look.is_plain() {
+                    None
+                } else {
+                    Some(styles.character(bp, slice_look)?)
+                };
+                if slice_wanted != current_char {
+                    char_entries.push((offset, slice_wanted));
+                    current_char = slice_wanted;
+                }
+                text.push_str(slice);
+                offset += slice.encode_utf16().count() as u64;
             }
-            text.push_str(&piece);
-            offset += piece.encode_utf16().count() as u64;
         }
     }
 

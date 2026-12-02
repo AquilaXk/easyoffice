@@ -836,6 +836,14 @@
   font-family: var(--font-family-ui);
   font-size: var(--font-size-base);
 }
+.eo-text-grad,
+.eo-text-img {
+  background-size: cover;
+  background-position: center;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
 .doc-review-head {
   display: flex;
   align-items: center;
@@ -1102,8 +1110,10 @@
 /* Asymmetric 2-column visual rendering (PD-429): uses CSS grid with column width ratios when narrow column is set. */
 #doc-editor[data-eo-col-narrow="first"],
 #doc-editor[data-eo-col-narrow="last"] {
+  --col-w1: 1fr;
+  --col-w2: 1fr;
   display: grid;
-  grid-template-columns: var(--eo-col-w1, 1fr) var(--eo-col-w2, 1fr);
+  grid-template-columns: var(--col-w1) var(--col-w2);
   column-count: auto !important;
   align-content: start;
 }

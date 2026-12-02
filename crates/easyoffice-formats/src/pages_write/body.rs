@@ -75,10 +75,57 @@ fn parse_rgb(raw: &str) -> Option<[u8; 3]> {
     Some([ch(0)?, ch(2)?, ch(4)?])
 }
 
+/// Whether `c` belongs to East Asian scripts (Hangul, CJK Ideographs, Kana, Fullwidth).
+pub(super) fn is_east_asian_char(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x1100..=0x11FF
+            | 0x2E80..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA960..=0xA97F
+            | 0xAC00..=0xD7A3
+            | 0xD7B0..=0xD7FF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x3FFFF
+    )
+}
+
+/// Splits `text` into contiguous `(slice, is_east_asian)` runs when a run carries an East Asian
+/// font pair, because Pages `TSWP.CharacterStylePropertiesArchive` stores a single `font_name`
+/// (field 5) per character style entry (PD-430).
+pub(super) fn split_script_slices(text: &str, split_scripts: bool) -> Vec<(&str, bool)> {
+    if !split_scripts || text.is_empty() {
+        return vec![(text, false)];
+    }
+    let mut out = Vec::new();
+    let mut chars = text.char_indices();
+    let Some((_, first)) = chars.next() else {
+        return out;
+    };
+    let mut start = 0usize;
+    let mut cur_ea = is_east_asian_char(first);
+    for (idx, ch) in chars {
+        let ea = is_east_asian_char(ch);
+        if ea != cur_ea {
+            out.push((&text[start..idx], cur_ea));
+            start = idx;
+            cur_ea = ea;
+        }
+    }
+    out.push((&text[start..], cur_ea));
+    out
+}
+
 /// What the writer still drops from a run or a paragraph (counted for the save warning).
 pub(super) fn run_loses_format(run: &RichRun) -> bool {
     !run.advanced.is_none()
-        || run.font_east_asia.is_some()
+        || run
+            .font_east_asia
+            .as_deref()
+            .is_some_and(|f| f.trim().is_empty() || f.trim().len() > MAX_FONT_NAME_BYTES)
         || run
             .link
             .as_deref()
@@ -132,7 +179,21 @@ pub(super) fn drawable_archive_fields(w_pt: f32, h_pt: f32, description: Option<
 
 /// The look of a run; `default_half_points` is the size its paragraph draws it at when the run names none.
 pub(super) fn look_of(run: &RichRun, default_half_points: u16) -> CharLook {
+    look_of_for_script(run, default_half_points, false)
+}
+
+/// The look of a run slice for either Latin (`east_asian = false`) or East Asian (`east_asian = true`).
+pub(super) fn look_of_for_script(
+    run: &RichRun,
+    default_half_points: u16,
+    east_asian: bool,
+) -> CharLook {
     let size = run.size_half_pt.or(Some(default_half_points));
+    let picked_font = if east_asian {
+        run.font_east_asia.as_deref().or(run.font.as_deref())
+    } else {
+        run.font.as_deref()
+    };
     CharLook {
         tracking_permille: run.letter_spacing_twips.map_or(0, |t| {
             i32::try_from(crate::rich_char_spacing::to_permille(t, size)).unwrap_or(0)
@@ -143,14 +204,13 @@ pub(super) fn look_of(run: &RichRun, default_half_points: u16) -> CharLook {
         // Pages has no double line: a double strikethrough is written as a strikethrough.
         strike: run.strike || run.advanced.fx.double_strike,
         size_half_pt: run.size_half_pt.filter(|s| *s > 0 && *s <= MAX_HALF_POINTS),
-        // The variant's PostScript name when the run has one (PD-368), else the font name.
+        // The variant's PostScript name when the run has one (PD-368), else the script-matched font name.
         font: run
             .font_face
             .as_deref()
             .and_then(crate::font_face)
             .or_else(|| {
-                run.font
-                    .as_deref()
+                picked_font
                     .map(str::trim)
                     .filter(|f| !f.is_empty() && f.len() <= MAX_FONT_NAME_BYTES)
                     .map(str::to_string)
@@ -382,26 +442,9 @@ pub(super) fn write_body<'a>(
                     if piece.is_empty() {
                         continue;
                     }
-                    runs += 1;
-                    if runs > MAX_RUNS {
-                        return Err(EasyOfficeError::ResourceBudgetExceeded(
-                            "Pages 쓰기: 글자 구간 수가 열기 한도를 넘었습니다".to_string(),
-                        ));
-                    }
-                    let mut look = look_of(run, default_half_points(paragraph.heading_level));
-                    if run.note_ref.is_some() {
-                        look.script = CharLook::script_code(crate::RichScript::Superscript);
-                    }
-                    let wanted = if look.is_plain() {
-                        None
-                    } else {
-                        Some(styles.character(bp, look)?)
-                    };
-                    if wanted != current_char {
-                        character_entries.push((offset, wanted));
-                        current_char = wanted;
-                    }
-
+                    let split_scripts = run.note_ref.is_none()
+                        && run.font_face.is_none()
+                        && run.font_east_asia.is_some();
                     let wanted_link = run.link.as_deref().and_then(valid_pages_link);
                     if wanted_link != active_link {
                         if active_link.is_some() {
@@ -421,8 +464,33 @@ pub(super) fn write_body<'a>(
                         active_link = wanted_link;
                     }
 
-                    text.push_str(&piece);
-                    offset += piece.encode_utf16().count() as u64;
+                    for (slice, is_ea) in split_script_slices(&piece, split_scripts) {
+                        runs += 1;
+                        if runs > MAX_RUNS {
+                            return Err(EasyOfficeError::ResourceBudgetExceeded(
+                                "Pages 쓰기: 글자 구간 수가 열기 한도를 넘었습니다".to_string(),
+                            ));
+                        }
+                        let mut look = look_of_for_script(
+                            run,
+                            default_half_points(paragraph.heading_level),
+                            is_ea,
+                        );
+                        if run.note_ref.is_some() {
+                            look.script = CharLook::script_code(crate::RichScript::Superscript);
+                        }
+                        let wanted = if look.is_plain() {
+                            None
+                        } else {
+                            Some(styles.character(bp, look)?)
+                        };
+                        if wanted != current_char {
+                            character_entries.push((offset, wanted));
+                            current_char = wanted;
+                        }
+                        text.push_str(slice);
+                        offset += slice.encode_utf16().count() as u64;
+                    }
                 }
                 close_link(&mut active_link, &mut smartfield_entries, offset);
             }

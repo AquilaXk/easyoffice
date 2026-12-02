@@ -37,12 +37,12 @@
       editor.dataset.eoColNarrow = narrow;
       const a = Number.isFinite(w1Mm) && w1Mm > 0 ? w1Mm : narrow === "first" ? 50 : 100;
       const b = Number.isFinite(w2Mm) && w2Mm > 0 ? w2Mm : narrow === "first" ? 100 : 50;
-      editor.style.setProperty("--eo-col-w1", a + "fr");
-      editor.style.setProperty("--eo-col-w2", b + "fr");
+      editor.style.setProperty("--col-w1", a + "fr");
+      editor.style.setProperty("--col-w2", b + "fr");
     } else {
       delete editor.dataset.eoColNarrow;
-      editor.style.removeProperty("--eo-col-w1");
-      editor.style.removeProperty("--eo-col-w2");
+      editor.style.removeProperty("--col-w1");
+      editor.style.removeProperty("--col-w2");
     }
   }
 
@@ -189,5 +189,5 @@
 
   // Opens the 단 dialog for `env` (`{ document, editor, runs }`): the ribbon command and the menu's 기타 단… call it.
   const open = (env) => host.__EASYOFFICE_DOC_WORD_COMMANDS__.run("layout-columns-dialog", { module: "DOC", ...env });
-  host.__EASYOFFICE_DOC_WORD_COLUMNS__ = { sync, open, PRESETS };
+  host.__EASYOFFICE_DOC_WORD_COLUMNS__ = { sync, open, columnsOf, setColumns, PRESETS };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

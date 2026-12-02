@@ -7459,3 +7459,14 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `TextFx`, `CharAdvanced`, `RichImageLayout`, `docx_run_properties`, `doc-runs.js`, `doc-word-model.js`, `sheet-dialog-kit.js`를 확장했다. (3) 이식한 외부 코드는 없다.
 - **Verified by** `cargo test -p easyoffice-formats --test doc_extensions_pd429 --test doc_parity_pd395 --test char_fx_pd376`, `cargo test -p easyoffice-app --lib char_open_type_tests --lib webui_assets`, `node --test scripts/test-webui-doc-extensions-pd429.mjs scripts/test-webui-doc-font-*.mjs scripts/test-webui-doc-word-*.mjs scripts/test-webui-session-context.mjs scripts/test-design-guard.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** 수식 입력 필드용 KaTeX woff2 글꼴 번들링 및 `--serve` 이진 서빙을 도입할 때.
+
+## PD-430 — Pages 포맷·문서 사이드바 확장 UI 연결 및 `.pages` 한영 글꼴 분할 저장 (2026-12-02)
+- **Status** Implemented (`feat/p2-p3-office-parity`).
+- **Context** 문서 엔진이 이미 지원하는 합자·기준선 이동·첫 글자 확대·윤곽선·그림자·오른쪽 들여쓰기·다단·탭 정지·페이지 설정이 Pages 사이드바에 연결되지 않았고, `.pages` 저장은 한글·영어 글꼴 쌍의 동아시아 글꼴을 떨어뜨린 채 경고에 세고 있었다.
+- **Decision**
+  1. **`.pages` 한영 글꼴 분할 쓰기 (`pages_write/body.rs`, `pages_write/sections.rs`)**: `TSWP.CharacterStylePropertiesArchive`는 확인된 단일 `font_name`(필드 5)만 가지므로, `font_east_asia`가 지정된 런은 동아시아 문자 구간(한글 자모·음절, 한자, 가나, 전각)과 비동아시아 구간으로 분할해 각각 `font_east_asia`와 `font`를 필드 5로 기록한다. 모든 분할 구간이 기존 `MAX_RUNS` 예산과 `MAX_FONT_NAME_BYTES`(128바이트) 상한을 Fail-Closed로 지키며, 정상 글꼴 쌍은 `pages_write_loss`에 잡지 않는다.
+  2. **포맷 사이드바 `추가` 탭 및 채우기 팝업 (`index.html`, `pages-ui.js`, `content.css`)**: 포맷 사이드바에 세 번째 탭 `추가`(대문자, 합자, 기준선 이동, 첫 글자 확대, 윤곽선, 그림자)를 추가하고, `서체` 구역에 `단색 채우기`·`그라디언트 채우기`·`이미지 채우기`(PNG/JPEG/WebP 5 MiB 상한, 악의적 MIME 거부)를 연결했다. `doc-runs.js::sameFormat`이 누락하던 `tfill`·`toutline`·`toutlinew`·`tglow`·`tshadow`·`treflect` 비교를 보완했다.
+  3. **레이아웃·문서 사이드바 직접 편집**: `레이아웃` 탭에 `오른쪽` 들여쓰기, `열`(수·간격·`열 설정…`), `탭`(빠른 추가·요약·`탭…`)을 연결하고 `doc-word-commands.js`의 Pages 허용 목록에 관련 명령을 추가했다. `문서` 사이드바에서 용지 크기·세로/가로 방향·4면 여백(cm)·머리말/꼬리말 체크상자를 직접 수정하며 `doc-page-setup.js`의 `violation` 검증을 그대로 거친다. 기존 `syncMarginSummary()`가 존재하지 않는 `core.decode`를 부르던 결함을 `core.parse`로 바로잡았다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 허용 라이선스 외부 크레이트 해당 없음, (2) 기존 `pages_write`·`doc-runs`·`doc-open-type`·`doc-text-fx`·`doc-drop-cap`·`doc-word-columns`·`doc-word-tabs`·`doc-page-setup` 엔진 모듈을 그대로 재사용, (3) 스크립트 경계 분할 함수와 사이드바 바인딩만 최소 작성했다.
+- **Verified by** `crates/easyoffice-formats/tests/pages_extensions_pd430.rs`, `crates/easyoffice-formats/tests/font_east_asia_pd376.rs`, `scripts/test-webui-pages-sidebar-pd430.mjs`, `scripts/test-webui-pages-official-pd399.mjs`, `scripts/test-webui-family-look-pd361.mjs`, `scripts/test-design-guard.mjs`, `scripts/test-webui-theme.mjs`.
+- **Revisit when** 실제 `.pages` 문서로 `baseline_shift`·`kerning`·`tracking`·단락/줄 간격 단위를 실측해 나머지 `.pages` 손실 경고를 줄일 때.

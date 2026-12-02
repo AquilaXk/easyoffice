@@ -630,6 +630,12 @@
       (a.nogrid || 0) === (b.nogrid || 0) &&
       (a.textfx || 0) === (b.textfx || 0) &&
       (a.ucolor || "") === (b.ucolor || "") &&
+      (a.tfill || "") === (b.tfill || "") &&
+      (a.toutline || "") === (b.toutline || "") &&
+      (a.toutlinew || 0) === (b.toutlinew || 0) &&
+      (a.tglow || "") === (b.tglow || "") &&
+      Boolean(a.tshadow) === Boolean(b.tshadow) &&
+      Boolean(a.treflect) === Boolean(b.treflect) &&
       (a.font || "") === (b.font || "") &&
       (a.eastfont || "") === (b.eastfont || "") &&
       (a.face || "") === (b.face || "") &&
