@@ -40,7 +40,7 @@ test("the cell menu follows the spreadsheet program: 필터 and 정렬 are subme
     "메모 삽입", "셀 서식…", "드롭다운 목록에서 선택…", "하이퍼링크…",
   ]);
   const sub = (title) => [...menu.querySelectorAll(":scope > .md-sub")].find((el) => el.querySelector(":scope > .md-label").textContent === title).querySelector(":scope > .md-sub-panel");
-  assert.deepEqual(labels(sub("필터")), ["필터 지우기", "다시 적용", "선택한 셀의 값으로 필터링", "선택한 셀의 색으로 필터링", "선택한 셀의 글꼴 색으로 필터링"]);
+  assert.deepEqual(labels(sub("필터")), ["필터 지우기", "다시 적용", "선택한 셀의 값으로 필터링", "선택한 셀의 색으로 필터링", "선택한 셀의 글꼴 색으로 필터링", "선택한 셀의 서식 아이콘으로 필터링"]);
   assert.deepEqual(labels(sub("정렬")).slice(-1), ["사용자 지정 정렬…"]);
 });
 

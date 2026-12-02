@@ -680,7 +680,7 @@
       }
       $("doc-mailmerge-dialog")?.querySelectorAll?.("[data-dialog-close]").forEach((b) => b.addEventListener("click", cancelMm));
       $("doc-mailmerge-dialog")?.addEventListener("close", () => { pendingMailMergeRun = null; });
-      host.__EASYOFFICE_DOC_FORM_CONTROLS__?.bindEditorInteractions?.(document, { document, runs: getDocRuns() });
+      host.__EASYOFFICE_DOC_FORM_CONTROLS__?.bindEditorInteractions?.(document, { document, runs: typeof getDocRuns === "function" ? getDocRuns() : null });
     }
 
     bind();

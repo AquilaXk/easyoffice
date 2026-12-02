@@ -366,6 +366,9 @@ function buildTempHwpModules() {
     s.replace("../engine/navigation-keymap.ts", "../engine/navigation-keymap.mjs")
   );
   writeTs("embed/shell-shortcuts.mjs", "apps/hwp-studio/src/embed/shell-shortcuts.ts");
+  writeTs("command/official-shortcuts.mjs", "apps/hwp-studio/src/command/official-shortcuts.ts", (s) =>
+    s.replaceAll("'../embed/shell-shortcuts.ts'", "'../embed/shell-shortcuts.mjs'")
+  );
   writeTs("command/shortcut-map.mjs", "apps/hwp-studio/src/command/shortcut-map.ts", (s) =>
     s
       .replaceAll("'@upstream/command/shortcut-map'", "'../upstream/command/shortcut-map.mjs'")
@@ -377,6 +380,7 @@ function buildTempHwpModules() {
       .replaceAll("'@/command/shortcut-map'", "'../command/shortcut-map.mjs'")
       .replaceAll("'@/command/document-shortcut-guard'", "'../upstream/command/document-shortcut-guard.mjs'")
       .replaceAll("'./shell-shortcuts.ts'", "'./shell-shortcuts.mjs'")
+      .replaceAll("'../command/official-shortcuts.ts'", "'../command/official-shortcuts.mjs'")
   );
   return dir;
 }

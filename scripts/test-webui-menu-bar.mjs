@@ -90,6 +90,7 @@ const CLIENT_DIALOG_BY_COMMAND = {
   "hwp-insert-link": "doc-link-dialog",
   "hwp-data-fn-browser": "doc-fn-dialog",
   "hwp-review-comment": "doc-comment-dialog",
+  "sheet-insert-shape": "sheet-shape-dialog",
   "slide-insert-table": "slide-table-dialog",
   "slide-insert-chart": "slide-chart-dialog",
   "slide-insert-shape": "slide-shape-dialog",
@@ -332,7 +333,7 @@ test("menu and toolbar labels name what their command does", async () => {
     ...document.querySelectorAll(".md-item").filter(shown).map((el) => el.querySelector(".md-label")?.textContent || ""),
     ...document.querySelectorAll("#icon-toolbar [title]").map((el) => el.getAttribute("title")),
   ];
-  for (const hwpOnlyTerm of ["편집 용지", "머리말", "꼬리말", "메일 머지 치환", "차트 개체"]) {
+  for (const hwpOnlyTerm of ["편집 용지", "머리말", "꼬리말", "글자 모양", "문단 모양", "메일 머지 치환", "차트 개체"]) {
     assert.ok(!docVisibleNames.some((text) => text.includes(hwpOnlyTerm)), `DOC must not display ${hwpOnlyTerm}`);
   }
   const hwp = await openModule("HWP");
@@ -348,7 +349,7 @@ test("menu and toolbar labels name what their command does", async () => {
     ...document.querySelectorAll(".md-label").map((el) => el.textContent),
     ...document.querySelectorAll("#icon-toolbar [title]").map((el) => el.getAttribute("title")),
   ];
-  for (const promised of ["모양 복사", "개체 속성", "글자 모양", "문단 모양", "그림 삽입", "(F)", "메일 머지 치환", "차트 개체"]) {
+  for (const promised of ["모양 복사", "개체 속성", "그림 삽입", "(F)", "메일 머지 치환", "차트 개체"]) {
     assert.ok(!named.some((text) => text.includes(promised)), `${promised} is not a feature of the app`);
   }
 });

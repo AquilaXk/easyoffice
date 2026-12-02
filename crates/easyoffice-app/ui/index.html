@@ -374,8 +374,8 @@
               </div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="font-dialog" role="menuitem" tabindex="-1"><span class="md-label">글꼴…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="para-dialog" role="menuitem" tabindex="-1"><span class="md-label">단락…</span></div>
-              <div class="md-item" data-kinds="HWP" data-hwp-web-cmd="hwp-char-shape" role="menuitem" tabindex="-1"><span class="md-label">글자 모양…</span><span class="md-shortcut">Alt+L</span></div>
-              <div class="md-item" data-kinds="HWP" data-hwp-web-cmd="hwp-para-shape" role="menuitem" tabindex="-1"><span class="md-label">문단 모양…</span><span class="md-shortcut">Alt+T</span></div>
+              <div class="md-item" data-kinds="HWP" data-hwp-web-cmd="hwp-char-shape" role="menuitem" tabindex="-1"><span class="md-label">글자 모양…</span></div>
+              <div class="md-item" data-kinds="HWP" data-hwp-web-cmd="hwp-para-shape" role="menuitem" tabindex="-1"><span class="md-label">문단 모양…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="para-tabs" role="menuitem" tabindex="-1"><span class="md-label">탭…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-borders" role="menuitem" tabindex="-1"><span class="md-label">테두리 및 음영…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-styles" role="menuitem" tabindex="-1"><span class="md-label">스타일…</span></div>
@@ -972,7 +972,7 @@
         id="file-open-input"
         type="file"
         hidden
-        accept=".docx,.doc,.odt,.rtf,.md,.markdown,.txt,.hwp,.hwpx,.hwt,.hwtx,.xlsx,.xls,.ods,.csv,.tsv,.pptx,.ppt,.ppsx,.odp,.pdf,.pages,.eobase,.eoboard"
+        accept=".docx,.dotx,.doc,.odt,.rtf,.md,.markdown,.txt,.hwp,.hwpx,.hwt,.hwtx,.xlsx,.xls,.ods,.csv,.tsv,.pptx,.ppt,.ppsx,.odp,.pdf,.pages,.eobase,.eoboard"
         aria-label="열 문서 파일 선택"
       />
       <input id="doc-image-input" type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="그림" />
@@ -1300,7 +1300,7 @@
                       <div id="pages-insp-imgfill-row" class="pages-insp-row" hidden>
                         <button id="btn-pages-insp-imgfill" type="button" class="dialog-btn">이미지 선택…</button>
                         <button id="btn-pages-insp-imgfill-clear" type="button" class="dialog-btn">해제</button>
-                        <input id="pages-insp-imgfill-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+                        <input id="pages-insp-imgfill-file" type="file" accept="image/png,image/jpeg,image/webp" aria-label="텍스트 이미지 채우기 파일 선택" hidden />
                       </div>
                     </div>
                     <div class="pages-insp-section">
@@ -1908,7 +1908,7 @@
                   id="conv-source-file"
                   type="file"
                   class="sb-select"
-                  accept=".docx,.doc,.odt,.rtf,.md,.markdown,.txt,.hwp,.hwpx,.hwt,.hwtx,.xlsx,.xls,.ods,.csv,.tsv,.pptx,.ppt,.ppsx,.odp,.pdf,.pages"
+                  accept=".docx,.dotx,.doc,.odt,.rtf,.md,.markdown,.txt,.hwp,.hwpx,.hwt,.hwtx,.xlsx,.xls,.ods,.csv,.tsv,.pptx,.ppt,.ppsx,.odp,.pdf,.pages"
                   aria-label="변환할 원본 파일 선택"
                 />
                 <span id="conv-source-name">선택 안 함</span>
@@ -4193,7 +4193,7 @@
         <div class="dialog-body">
           <div class="dialog-row">
             <button id="btn-doc-mailmerge-source" type="button" class="dialog-btn">데이터 원본…</button>
-            <input id="doc-mailmerge-file-input" type="file" accept=".csv,.tsv,.json" hidden />
+            <input id="doc-mailmerge-file-input" type="file" accept=".csv,.tsv,.json" aria-label="편지 병합 데이터 파일 선택" hidden />
             <div id="doc-mailmerge-nav" class="doc-mm-nav" hidden>
               <button id="btn-doc-mailmerge-prev" type="button" class="dialog-btn" aria-label="이전 레코드">이전</button>
               <span id="doc-mailmerge-rec-label" class="dialog-unit">1 / 1</span>
@@ -4291,7 +4291,7 @@
         <div class="dialog-title"><span id="doc-template-title">서식 파일로 새로 만들기</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-body">
           <div id="doc-template-list" class="dialog-stack" role="group" aria-label="서식 파일 목록"></div>
-          <input id="doc-template-file-input" type="file" accept=".dotx,.docx" hidden />
+          <input id="doc-template-file-input" type="file" accept=".dotx,.docx" aria-label="서식 파일 선택" hidden />
         </div>
         <div class="dialog-footer">
           <button id="btn-doc-template-dotx" type="button" class="dialog-btn">.dotx 파일 열기…</button>

@@ -45,7 +45,7 @@ test("a window reports its menu kind, theme and module state to the shell", asyn
   const { reports } = await shellPage();
   const last = reports.at(-1);
   assert.ok(last, "the window reported its state at start");
-  assert.deepEqual(Object.keys(last).sort(byName), ["disabled", "kind", "theme", "toolbarLabels"]);
+  assert.deepEqual(Object.keys(last).sort(byName), ["disabled", "kind", "sheetFormulaBar", "sheetHeadings", "theme", "toolbarLabels"]);
   assert.equal(last.toolbarLabels, true);
   assert.equal(last.theme, "system");
   assert.equal(last.kind, "DOC");
