@@ -114,6 +114,7 @@ const FILE_DOC: MenuSpec = menu(
         S,
         "file:doc-paper",
         "file:doc-properties",
+        "file:doc-encrypt",
         "file:print-preview",
         "file:print",
     ],

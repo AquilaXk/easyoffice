@@ -5,6 +5,7 @@
   // so `shell-chrome.js` stays under the 1,000-line ceiling (`PD-417`, `PD-420`).
   const ACTIONS = Object.freeze({
     "file:doc-properties": "studio-cmd:doc-properties",
+    "file:doc-encrypt": "studio-cmd:doc-encrypt",
     "tool:doc-compare": "studio-cmd:doc-compare",
     "edit:doc-paste-text": "studio-cmd:paste-text-only",
     "view:doc-multipage": "studio-cmd:view-multipage",

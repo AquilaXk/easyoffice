@@ -12,6 +12,7 @@ macro_rules! sc {
 pub const DOC_ITEMS: &[MenuItemSpec] = &[
     // 파일 / 도구
     sc!("file:doc-properties", "문서 속성…", "doc-properties"),
+    sc!("file:doc-encrypt", "암호로 암호화…", "doc-encrypt"),
     sc!("tool:doc-compare", "문서 비교…", "doc-compare"),
     // 편집
     sc!("edit:doc-paste-text", "텍스트만 유지", "paste-text-only"),

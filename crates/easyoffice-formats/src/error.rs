@@ -27,6 +27,8 @@ pub enum EasyOfficeError {
     EncryptedDocumentUnsupported(DocumentFormat),
     /// Extension-less `[MS-OFFCRYPTO]` OLE2 wrapper whose inner OOXML kind cannot be read without decryption (PD-416).
     EncryptedOoxmlUnknownKind,
+    /// Password supplied to decrypt an encrypted container did not match its verifier.
+    WrongPassword,
     XxeOrExternalEntityDetected,
     FormulaError(String),
     InvalidArgument(String),
@@ -71,6 +73,7 @@ impl fmt::Display for EasyOfficeError {
                 f,
                 "암호화되거나 배포 제한된 OOXML 문서(종류 미상)는 복호화 키 없이 열 수 없습니다."
             ),
+            Self::WrongPassword => write!(f, "암호가 올바르지 않습니다."),
             Self::XxeOrExternalEntityDetected => write!(
                 f,
                 "XML 외부 엔티티(XXE) 또는 DTD 선언이 감지되어 파싱을 차단했습니다."

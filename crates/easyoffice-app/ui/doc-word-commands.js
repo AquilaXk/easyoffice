@@ -26,6 +26,9 @@
     if (cmd === "doc-properties" && (env?.module === "SHEET" || env?.module === "SLIDE")) {
       return Boolean(host.__EASYOFFICE_OFFICE_PROPS__?.openForModule(env));
     }
+    if (cmd === "doc-encrypt" && (env?.module === "DOC" || env?.module === "SHEET" || env?.module === "SLIDE")) {
+      return Boolean(host.__EASYOFFICE_OFFICE_PASSWORD__?.openEncryptDialog(env));
+    }
     const handler = handlers.get(cmd);
     if (!handler) return false;
     if (isWordWindow(env) || (isPagesWindow(env) && PAGES_COMMANDS.has(cmd))) handler(env);

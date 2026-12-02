@@ -174,6 +174,22 @@ impl UniversalFormatConverter {
         Ok(Self::decode_rich_inner(bytes, file_name_hint, false, false)?.0)
     }
 
+    /// Decodes `bytes` into the structured editor model, decrypting `[MS-OFFCRYPTO]` OOXML
+    /// containers first when `open_password` is provided.
+    pub fn decode_rich_with_password(
+        bytes: &[u8],
+        file_name_hint: Option<&str>,
+        open_password: Option<&str>,
+    ) -> Result<DecodedDocument, EasyOfficeError> {
+        if let Some(pw) = open_password {
+            if crate::encrypted_container::is_ole2_offcrypto_encrypted(bytes) {
+                let decrypted = crate::ooxml_crypto::decrypt_ooxml(bytes, pw)?;
+                return Ok(Self::decode_rich_inner(&decrypted, file_name_hint, false, false)?.0);
+            }
+        }
+        Self::decode_rich(bytes, file_name_hint)
+    }
+
     /// Decodes `bytes` into the structured editor model together with per-sheet styling in a
     /// single archive/XML pass for XLSX and ODS containers.
     pub fn decode_rich_with_styling(
@@ -202,6 +218,37 @@ impl UniversalFormatConverter {
         EasyOfficeError,
     > {
         Self::decode_rich_inner(bytes, file_name_hint, true, true)
+    }
+
+    /// Like [`decode_rich_full`](Self::decode_rich_full), decrypting `[MS-OFFCRYPTO]` OOXML
+    /// containers first when `open_password` is provided. Returns `(doc, styling, deck, was_encrypted)`.
+    #[expect(
+        clippy::type_complexity,
+        reason = "single-pass decrypt and rich decode returns content, styling, deck, and encrypted flag"
+    )]
+    pub fn decode_rich_full_with_password(
+        bytes: &[u8],
+        file_name_hint: Option<&str>,
+        open_password: Option<&str>,
+    ) -> Result<
+        (
+            DecodedDocument,
+            Vec<(String, crate::SheetStyling)>,
+            Option<crate::RichSlideDeck>,
+            bool,
+        ),
+        EasyOfficeError,
+    > {
+        if let Some(pw) = open_password {
+            if crate::encrypted_container::is_ole2_offcrypto_encrypted(bytes) {
+                let decrypted = crate::ooxml_crypto::decrypt_ooxml(bytes, pw)?;
+                let (doc, styling, deck) =
+                    Self::decode_rich_inner(&decrypted, file_name_hint, true, true)?;
+                return Ok((doc, styling, deck, true));
+            }
+        }
+        let (doc, styling, deck) = Self::decode_rich_inner(bytes, file_name_hint, true, true)?;
+        Ok((doc, styling, deck, false))
     }
 
     #[expect(

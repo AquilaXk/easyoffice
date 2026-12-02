@@ -22,7 +22,10 @@ use std::fmt::Write;
 
 use crate::convert_hwp::ShellWriters;
 use crate::convert_open_tables::{FontIndex, NumFmtIndex};
-use crate::convert_password::{accepts_loss, password_lost, REFUSED_PASSWORD_LOSS};
+use crate::convert_password::{
+    accepts_loss, format_supports_open_password, open_password, password_lost,
+    REFUSED_PASSWORD_LOSS,
+};
 use crate::convert_structured::convert_structured_table::{write_image_fields, write_table_extras};
 use crate::convert_structured::{
     convert_structured_defaults, convert_structured_notes, convert_structured_word,
@@ -826,14 +829,40 @@ impl EasyOfficeIpcRouter {
             let query = crate::readback::ReadbackQuery::from_entries(entries)?;
             return crate::readback::inspect_source_bytes(&bytes, file_name, source_hint, &query);
         }
+        let open_pw = open_password(entries)?;
         if action == "decode" {
             if let Some(kind) = file_name.and_then(PackageKind::from_file_name) {
                 return Self::decode_native_package(kind, &bytes);
             }
             let max_rows = limit(entries, "maxRows")?;
             let max_cols = limit(entries, "maxCols")?;
-            let (decoded, styling, slide_deck) =
-                UniversalFormatConverter::decode_rich_full(&bytes, source_hint)?;
+            let (decoded, styling, slide_deck, was_encrypted) =
+                match UniversalFormatConverter::decode_rich_full_with_password(
+                    &bytes,
+                    source_hint,
+                    open_pw,
+                ) {
+                    Ok(ok) => ok,
+                    Err(
+                        EasyOfficeError::EncryptedDocumentUnsupported(_)
+                        | EasyOfficeError::EncryptedOoxmlUnknownKind,
+                    ) if open_pw.is_none()
+                        && easyoffice_formats::encrypted_container::is_ole2_offcrypto_encrypted(
+                            &bytes,
+                        ) =>
+                    {
+                        return Ok(
+                            "{\"status\":\"PASSWORD_REQUIRED\",\"encrypted\":true}".to_string()
+                        );
+                    }
+                    Err(EasyOfficeError::WrongPassword) => {
+                        return Ok(
+                            "{\"status\":\"WRONG_PASSWORD\",\"encrypted\":true,\"message\":\"암호가 올바르지 않습니다.\"}"
+                                .to_string(),
+                        );
+                    }
+                    Err(err) => return Err(err),
+                };
             let mut out = decode_response_with_deck(
                 &decoded,
                 &styling,
@@ -843,6 +872,10 @@ impl EasyOfficeIpcRouter {
                 max_rows,
                 max_cols,
             )?;
+            if was_encrypted && out.ends_with('}') {
+                out.pop();
+                out.push_str(",\"encrypted\":true}");
+            }
             if decoded.format == DocumentFormat::Pdf {
                 crate::readback::doc_slide_pdf::append_pdf_outlines_json(&mut out, &bytes);
             }
@@ -867,8 +900,8 @@ impl EasyOfficeIpcRouter {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("변환_문서");
-        let (decoded, styling, slide_deck) =
-            UniversalFormatConverter::decode_rich_full(&bytes, source_hint)?;
+        let (decoded, styling, slide_deck, _was_encrypted) =
+            UniversalFormatConverter::decode_rich_full_with_password(&bytes, source_hint, open_pw)?;
         let decoded_title = decoded.title.trim();
         let title = if !decoded_title.is_empty()
             && !matches!(
@@ -889,7 +922,7 @@ impl EasyOfficeIpcRouter {
         if !allow_loss && password_lost(&content, dst_fmt) {
             return Ok(REFUSED_PASSWORD_LOSS.to_string());
         }
-        let dst_bytes = encode_source_target(
+        let mut dst_bytes = encode_source_target(
             &content,
             &bytes,
             dst_fmt,
@@ -898,13 +931,23 @@ impl EasyOfficeIpcRouter {
             writers,
             &mut warnings,
         )?;
-        Self::conversion_response(
+        let out_pw = match Self::optional_json_str(entries, "savePassword")? {
+            Some(pw) if !pw.is_empty() => Some(pw),
+            _ => None,
+        };
+        if let Some(pw) = out_pw {
+            if format_supports_open_password(dst_fmt) {
+                dst_bytes = easyoffice_formats::encrypt_ooxml_agile(&dst_bytes, pw)?;
+            }
+        }
+        Self::conversion_response_with_password(
             src_fmt,
             dst_fmt,
             bytes.len(),
             &dst_bytes,
             &warnings,
             writers.hwp.is_some(),
+            out_pw.filter(|_| format_supports_open_password(dst_fmt)),
         )
     }
 }

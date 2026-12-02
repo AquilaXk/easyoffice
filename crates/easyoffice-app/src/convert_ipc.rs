@@ -5,7 +5,10 @@ use easyoffice_formats::{
 use easyoffice_sheet::{EvaluatedCellValue, PackedCellCoordinate, SheetEngine};
 
 use crate::convert_hwp::{write_hwp, written_compatibility, ShellWriters};
-use crate::convert_password::{accepts_loss, password_lost, REFUSED_PASSWORD_LOSS};
+use crate::convert_password::{
+    accepts_loss, format_supports_open_password, open_password, password_lost_with_open_password,
+    REFUSED_PASSWORD_LOSS,
+};
 use crate::convert_structured::{
     encode_structured, encode_target, parse_structured_content, StructuredContent,
 };
@@ -165,6 +168,7 @@ impl EasyOfficeIpcRouter {
         let mut warnings: Vec<String> = Vec::new();
         let mut accept_loss = false;
         let mut for_save = false;
+        let mut open_pw_owned: Option<String> = None;
         let (src_owned, dst_owned, title_owned, body_owned) = if trimmed.starts_with('{') {
             let entries = Self::parse_rpc_json_object(trimmed)?;
             if let Some(b64) = Self::optional_json_str(&entries, "sourceBase64")? {
@@ -183,6 +187,7 @@ impl EasyOfficeIpcRouter {
                 ));
             }
             accept_loss = accepts_loss(&entries)?;
+            open_pw_owned = open_password(&entries)?.map(ToString::to_string);
             for_save = matches!(
                 StrictJsonValue::get_field(&entries, "forSave"),
                 Some(StrictJsonValue::Bool(true))
@@ -281,8 +286,10 @@ impl EasyOfficeIpcRouter {
         // `sourceBytes` is the size of the document in its source format. When that is the target
         // format (an ordinary save) the encode that makes the output already is that size, so the
         // document is not encoded a second time.
-        let (source_len, dst_bytes) = if let Some(content) = &structured {
-            if !accept_loss && password_lost(content, dst_fmt) {
+        let open_pw = open_pw_owned.as_deref();
+        let (source_len, mut dst_bytes) = if let Some(content) = &structured {
+            if !accept_loss && password_lost_with_open_password(content, dst_fmt, open_pw.is_some())
+            {
                 return Ok(REFUSED_PASSWORD_LOSS.to_string());
             }
             if shell_hwp && matches!(size_fmt, DocumentFormat::Hwpx | DocumentFormat::Hwtx) {
@@ -301,6 +308,9 @@ impl EasyOfficeIpcRouter {
                 (source_len, dst_bytes)
             }
         } else {
+            if !accept_loss && open_pw.is_some() && !format_supports_open_password(dst_fmt) {
+                return Ok(REFUSED_PASSWORD_LOSS.to_string());
+            }
             let model = Self::legacy_body_model(body, title);
             let cached = [
                 DocumentFormat::Xlsx,
@@ -338,6 +348,18 @@ impl EasyOfficeIpcRouter {
                 (source_len, dst_bytes)
             }
         };
+        let mut encrypted_pw: Option<&str> = None;
+        if let Some(pw) = open_pw {
+            if format_supports_open_password(dst_fmt) {
+                dst_bytes = easyoffice_formats::encrypt_ooxml_agile(&dst_bytes, pw)?;
+                encrypted_pw = Some(pw);
+            } else {
+                warnings.push(format!(
+                    "대상 형식(.{})은 열기 암호를 지원하지 않아 암호 없이 저장했습니다.",
+                    dst_fmt.extension()
+                ));
+            }
+        }
         if for_save {
             Self::conversion_response_for_save(SaveResponseInput {
                 src_fmt,
@@ -348,15 +370,17 @@ impl EasyOfficeIpcRouter {
                 has_shell_hwp: writers.hwp.is_some(),
                 structured: structured.as_ref(),
                 title,
+                encrypted_pw,
             })
         } else {
-            Self::conversion_response(
+            Self::conversion_response_with_password(
                 src_fmt,
                 dst_fmt,
                 source_len,
                 &dst_bytes,
                 &warnings,
                 writers.hwp.is_some(),
+                encrypted_pw,
             )
         }
     }
@@ -374,16 +398,24 @@ impl EasyOfficeIpcRouter {
         acc.into_model(title)
     }
 
-    pub(crate) fn conversion_response(
+    pub(crate) fn conversion_response_with_password(
         src_fmt: DocumentFormat,
         dst_fmt: DocumentFormat,
         source_len: usize,
         dst_bytes: &[u8],
         warnings: &[String],
         has_shell_hwp: bool,
+        encrypted_pw: Option<&str>,
     ) -> Result<String, EasyOfficeError> {
+        let decrypted;
+        let verify_bytes = if let Some(pw) = encrypted_pw {
+            decrypted = easyoffice_formats::decrypt_ooxml(dst_bytes, pw)?;
+            decrypted.as_slice()
+        } else {
+            dst_bytes
+        };
         let (detected_dst, decoded) =
-            UniversalFormatConverter::decode(dst_bytes, Some(dst_fmt.extension()))?;
+            UniversalFormatConverter::decode(verify_bytes, Some(dst_fmt.extension()))?;
         Ok(Self::format_conversion_json(ConversionSummary {
             src_fmt,
             dst_fmt,
@@ -401,8 +433,13 @@ impl EasyOfficeIpcRouter {
     fn conversion_response_for_save(
         input: SaveResponseInput<'_>,
     ) -> Result<String, EasyOfficeError> {
-        let detected_dst = FormatDetector::detect(input.dst_bytes, Some(input.dst_fmt.extension()))
-            .unwrap_or(input.dst_fmt);
+        let detected_dst = if let Some(pw) = input.encrypted_pw {
+            let plain = easyoffice_formats::decrypt_ooxml(input.dst_bytes, pw)?;
+            FormatDetector::detect(&plain, Some(input.dst_fmt.extension())).unwrap_or(input.dst_fmt)
+        } else {
+            FormatDetector::detect(input.dst_bytes, Some(input.dst_fmt.extension()))
+                .unwrap_or(input.dst_fmt)
+        };
         let (paragraph_count, table_count) = match input.structured {
             Some(StructuredContent::Document(doc, _)) => {
                 let mut p = 0;
@@ -495,6 +532,7 @@ struct SaveResponseInput<'a> {
     has_shell_hwp: bool,
     structured: Option<&'a StructuredContent>,
     title: &'a str,
+    encrypted_pw: Option<&'a str>,
 }
 
 struct ConversionSummary<'a> {

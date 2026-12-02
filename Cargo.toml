@@ -31,6 +31,11 @@ flate2 = "1"
 zip = { version = "8", default-features = false }
 sha1 = "0.11"
 sha2 = "0.11"
+aes = "0.9"
+cbc = "0.2"
+getrandom = "0.4"
+hmac = "0.13"
+subtle = "2.6"
 # XML tokenizer behind `xml_stream.rs` (PD-269, step 3): the version the desktop shell and rhwp resolve.
 quick-xml = { version = "0.42", default-features = false }
 roxmltree = { version = "0.21", default-features = false, features = ["std"] }

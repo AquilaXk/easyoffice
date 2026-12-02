@@ -786,47 +786,39 @@
       if (invalid) return fail(invalid + (name ? " (" + name + ")" : ""));
       const convBox = document.getElementById("conv-result-box");
       const convText = convBox ? convBox.textContent : "";
-      let res;
+      let res, usedOpenPassword = "";
       try {
         const rawB64 = typeof options?.sourceBase64 === "string" ? options.sourceBase64 : "";
-        const sourceBase64 = rawB64 && Math.abs(Math.floor((rawB64.length * 3) / 4) - data.length) <= 4
-          ? rawB64
-          : host.__EASYOFFICE_SHEET_UTILS__.bytesToBase64(data, btoaFn);
-        res = await invokeIpc("convert_document_format", JSON.stringify({
-          action: "decode", fileName: name, sourceBase64, ...GRID_LIMITS,
-        }));
+        const sourceBase64 = rawB64 && Math.abs(Math.floor((rawB64.length * 3) / 4) - data.length) <= 4 ? rawB64 : host.__EASYOFFICE_SHEET_UTILS__.bytesToBase64(data, btoaFn);
+        const baseReq = { action: "decode", fileName: name, sourceBase64, ...GRID_LIMITS };
+        const pwdApi = host.__EASYOFFICE_OFFICE_PASSWORD__;
+        const dec = pwdApi?.decodeWithPassword ? await pwdApi.decodeWithPassword(document, invokeIpc, baseReq, options) : { res: await invokeIpc("convert_document_format", JSON.stringify(baseReq)), usedPassword: "" };
+        res = dec.res;
+        usedOpenPassword = dec.usedPassword || "";
       } catch (err) {
         if (convBox) convBox.textContent = convText;
         return fail(name + " — " + (err?.message || String(err)));
       }
-      if (res?.status !== "OK" || !MODULE_LABELS[res.module]) {
-        return fail(name + " — 응답을 처리하지 못했습니다. 다시 시도해 주세요.");
-      }
+      if (res?.status === "CANCELLED") { setFeedback("파일 열기를 취소했습니다 (" + name + ")"); return { ok: false, cancelled: true }; }
+      if (res?.status !== "OK" || !MODULE_LABELS[res.module]) return fail(name + " — 응답을 처리하지 못했습니다. 다시 시도해 주세요.");
       setFeedback("파일 여는 중: " + name);
       const outcome = await enqueueOp(async () => {
         await commitPendingSheetCell(true);
         const pre = captureWorkspaceSnapshot(false);
-        if (isModuleEdited(pre, res.module)) {
-          if ((await confirmFn("replace-unsaved-module")) !== true) return { cancelled: true };
-        }
+        if (isModuleEdited(pre, res.module) && (await confirmFn("replace-unsaved-module")) !== true) return { cancelled: true };
         const next = structuredClone(pre);
         await applyDecoded(next, res, name);
         pushRawUndoSnapshot(pre);
         await restoreWorkspaceSnapshot(next, null);
-        if (res.module === "SHEET") {
-          clearSheetEvalResult();
-          deps.restoreSheetView?.();
-        } else {
-          host.__EASYOFFICE_SHEET_TAB_STRIP__?.clearGroup?.();
-        }
+        if (res.module === "SHEET") { clearSheetEvalResult(); deps.restoreSheetView?.(); }
+        else host.__EASYOFFICE_SHEET_TAB_STRIP__?.clearGroup?.();
         baselines[res.module] = fingerprint(captureWorkspaceSnapshot(false), res.module);
         return { ok: true };
       }).catch((err) => ({ error: err?.message || String(err) }));
-      if (outcome.cancelled) {
-        setFeedback("파일 열기를 취소했습니다 (" + name + ")");
-        return { ok: false, cancelled: true };
-      }
+      if (outcome.cancelled) { setFeedback("파일 열기를 취소했습니다 (" + name + ")"); return { ok: false, cancelled: true }; }
       if (outcome.error) return fail(name + " — " + outcome.error);
+      if (usedOpenPassword && res.encrypted) host.__EASYOFFICE_OFFICE_PASSWORD__?.setForModule?.(res.module, usedOpenPassword);
+      else host.__EASYOFFICE_OFFICE_PASSWORD__?.clearForModule?.(res.module);
       await deps.onOpenedClean?.();
       // A PDF is also handed to the shell, so that the studio edits its objects (PD-170).
       const pdfNote = res.module === "PDF" && deps.pdfEdit ? await deps.pdfEdit.open(name, data, options) : "";

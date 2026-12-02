@@ -303,7 +303,9 @@
 
     async function convertForSave(srcExt, dstExt, title, content) {
       try {
+        const openPwd = host.__EASYOFFICE_OFFICE_PASSWORD__?.getForModule?.(getActiveModule?.());
         const payload = { sourceFormat: srcExt, targetFormat: dstExt, title, ...content };
+        if (openPwd && !payload.openPassword) payload.openPassword = openPwd;
         if (!content?.sourceBase64) payload.forSave = true;
         const res = await convertAskingPasswordLoss(payload);
         if (res?.cancelled) return { res: null, b64: "", failure: "", cancelled: true };

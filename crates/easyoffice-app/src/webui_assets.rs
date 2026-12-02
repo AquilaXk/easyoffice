@@ -183,6 +183,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "native-menu-doc.js",
     "native-menu-hwp.js",
     "number-stepper.js",
+    "office-password.js",
     "office-print.js",
     "office-props.js",
     "pages-commands.js",

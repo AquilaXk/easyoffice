@@ -1303,9 +1303,13 @@ name = "easyoffice-formats"
 version = "0.2.3"
 dependencies = [
  "adler2",
+ "aes",
  "base64 0.23.1",
+ "cbc",
  "crc32fast",
  "encoding_rs",
+ "getrandom 0.4.3",
+ "hmac",
  "miniz_oxide 0.9.1",
  "pdf-writer",
  "quick-xml",
@@ -1313,6 +1317,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.11.1",
+ "subtle",
  "zip 8.6.0",
 ]
 

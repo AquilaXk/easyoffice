@@ -10,6 +10,7 @@ use easyoffice_formats::{Credential, DocumentFormat, EasyOfficeError, StrictJson
 pub(crate) const REFUSED_PASSWORD_LOSS: &str = "{\"refused\":\"passwordLoss\"}";
 
 const ACCEPT_KEY: &str = "acceptPasswordLoss";
+const OPEN_PASSWORD_KEY: &str = "openPassword";
 
 /// Whether the request agrees to a password being dropped.
 pub(crate) fn accepts_loss(entries: &[(String, StrictJsonValue)]) -> Result<bool, EasyOfficeError> {
@@ -18,6 +19,48 @@ pub(crate) fn accepts_loss(entries: &[(String, StrictJsonValue)]) -> Result<bool
             .as_bool()
             .ok_or_else(|| invalid(format!("'{ACCEPT_KEY}'는 true/false여야 합니다.")))
     })
+}
+
+/// Optional OOXML open password (`[MS-OFFCRYPTO]`). Empty string is treated as absent; leading/trailing
+/// whitespace is preserved verbatim because it may be part of a password.
+pub(crate) fn open_password(
+    entries: &[(String, StrictJsonValue)],
+) -> Result<Option<&str>, EasyOfficeError> {
+    let Some(value) = field(entries, OPEN_PASSWORD_KEY) else {
+        return Ok(None);
+    };
+    let pw = value
+        .as_str()
+        .ok_or_else(|| invalid(format!("'{OPEN_PASSWORD_KEY}'는 문자열이어야 합니다.")))?;
+    if pw.is_empty() {
+        return Ok(None);
+    }
+    if pw.len() > easyoffice_formats::ooxml_crypto::MAX_PASSWORD_BYTES {
+        return Err(EasyOfficeError::InvalidArgument(format!(
+            "암호 길이가 허용 상한({}바이트)을 초과했습니다.",
+            easyoffice_formats::ooxml_crypto::MAX_PASSWORD_BYTES
+        )));
+    }
+    Ok(Some(pw))
+}
+
+/// Whether `format` supports OOXML `[MS-OFFCRYPTO]` open-password encryption.
+#[inline]
+pub(crate) fn format_supports_open_password(format: DocumentFormat) -> bool {
+    matches!(
+        format,
+        DocumentFormat::Docx | DocumentFormat::Xlsx | DocumentFormat::Pptx | DocumentFormat::Ppsx
+    )
+}
+
+/// Whether writing `content` as `format` drops either a sheet/workbook protection password or an
+/// active document open password.
+pub(crate) fn password_lost_with_open_password(
+    content: &StructuredContent,
+    format: DocumentFormat,
+    has_open_password: bool,
+) -> bool {
+    (has_open_password && !format_supports_open_password(format)) || password_lost(content, format)
 }
 
 /// Whether writing `content` as `format` drops a password: a credential of a sheet, of an allowed range or

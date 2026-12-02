@@ -166,6 +166,7 @@ const PROD_APP_SCRIPTS = [
   "../crates/easyoffice-app/ui/slide-table.js",
   "../crates/easyoffice-app/ui/slide-show-anim.js",
   "../crates/easyoffice-app/ui/office-props.js",
+  "../crates/easyoffice-app/ui/office-password.js",
   "../crates/easyoffice-app/ui/doc-compare.js",
   "../crates/easyoffice-app/ui/workspace-tools.js",
   "../crates/easyoffice-app/ui/workspace-panels.js",
