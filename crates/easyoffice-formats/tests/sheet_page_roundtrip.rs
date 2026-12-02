@@ -306,15 +306,6 @@ fn read_ods(bytes: &[u8]) -> Vec<SheetPage> {
         .collect()
 }
 
-/// What an ODS keeps of a page: all of it but the manual page breaks, which the ODF model here leaves to the row styles.
-fn ods_kept(page: &SheetPage) -> SheetPage {
-    SheetPage {
-        row_breaks: Vec::new(),
-        col_breaks: Vec::new(),
-        ..page.clone()
-    }
-}
-
 #[test]
 fn an_ods_keeps_the_layout_the_print_ranges_and_gives_each_sheet_its_own() {
     let a = full_page();
@@ -339,7 +330,7 @@ fn an_ods_keeps_the_layout_the_print_ranges_and_gives_each_sheet_its_own() {
         &["Sheet1", "내 시트", "세 번째"],
         vec![a.clone(), b.clone(), c.clone()],
     );
-    assert_eq!(read_ods(&bytes), vec![ods_kept(&a), b, c]);
+    assert_eq!(read_ods(&bytes), vec![a.clone(), b, c]);
     let content = part(&bytes, "content.xml");
     assert!(
         content.contains("table:print-ranges=\"Sheet1.A1:Sheet1.D10 Sheet1.F15:Sheet1.F15\""),
@@ -351,7 +342,7 @@ fn an_ods_keeps_the_layout_the_print_ranges_and_gives_each_sheet_its_own() {
         &["Sheet1"],
         read_ods(&pack_ods(&["Sheet1"], vec![a.clone()])),
     );
-    assert_eq!(read_ods(&again), vec![ods_kept(&a)]);
+    assert_eq!(read_ods(&again), vec![a]);
 }
 
 #[test]
