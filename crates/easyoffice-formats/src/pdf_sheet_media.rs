@@ -154,7 +154,7 @@ fn sheet_origin(
 /// current page (`TwoCell`, `OneCell`, `Absolute`, or pixel-only anchor).
 #[expect(
     clippy::too_many_arguments,
-    reason = "PDF sheet media draws with explicit bounds and stream"
+    reason = "PDF sheet overlay resolver takes anchor and page bounds explicitly"
 )]
 pub(crate) fn resolve_overlay_rect(
     anchor: &ChartAnchor,

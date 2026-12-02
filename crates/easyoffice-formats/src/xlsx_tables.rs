@@ -278,7 +278,7 @@ fn table_targets(
 /// Reads the tables of the worksheet part `part_path` into `tables`; returns how many it turned away.
 #[expect(
     clippy::too_many_arguments,
-    reason = "XLSX table XML writer takes table parts explicitly"
+    reason = "XLSX table XML reader takes sheet and table parts explicitly"
 )]
 pub(crate) fn read_sheet_tables(
     sheet_idx: usize,
