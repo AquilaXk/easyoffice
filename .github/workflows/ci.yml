@@ -555,10 +555,30 @@ jobs:
         uses: ./.github/actions/setup-rust
 
       - name: Cache Rust dependencies and build artifacts
+        id: win-rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: rust-${{ steps.rust.outputs.version }}
           save-if: ${{ github.event_name != 'pull_request' }}
+
+      # rust-cache skips saving when any later step fails; keep a failure-only fallback cache so
+      # a failed run does not force another 50+ min cold build on the next push.
+      - name: Restore Windows Rust fallback cache on miss
+        id: win-rust-fallback
+        if: steps.win-rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/release/deps
+            target/release/build
+          key: win-rust-fallback-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            win-rust-fallback-${{ steps.rust.outputs.version }}-
 
       # hwp-studio (PD-081, PD-083): the editor bundle is generated from the committed WASM package, the
       # pinned sparse rhwp checkout and the npm lockfile; the WASM is never compiled here. The desktop shell
@@ -720,3 +740,17 @@ jobs:
           path: target/release/bundle/nsis/EasyOffice_*_x64-setup.exe
           retention-days: 7
           if-no-files-found: error
+
+      - name: Save Windows Rust fallback cache on failure
+        if: failure() && github.event_name != 'pull_request' && steps.win-rust-fallback.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/release/deps
+            target/release/build
+          key: win-rust-fallback-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
