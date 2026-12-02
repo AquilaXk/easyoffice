@@ -197,6 +197,7 @@ pub(super) struct DocxWalker {
     text_box_total: usize,
     math_total: usize,
     pending_column_break: bool,
+    pub(super) form_state: crate::rich_form_controls::DocxFormReaderState,
     /// `w:pgMar` and `w:pgSz` of the open section, and the page setup of the first section that gives margins.
     section_margins: Option<RichPageMargins>,
     section_paper: Option<RichPaper>,
@@ -384,37 +385,13 @@ impl DocxWalker {
             "w:fldSimple" => {
                 self.field_code = attr(attrs, "w:instr").and_then(|i| safe_field_code(&i));
             }
-            "w:fldChar" => match attr(attrs, "w:fldCharType").as_deref() {
-                Some("begin") => self.field_instruction = Some(String::new()),
-                Some("separate") if self.frame_mode => {
-                    let field = self
-                        .field_instruction
-                        .take()
-                        .and_then(|i| field_of_instruction(&i));
-                    if let Some(field) = field {
-                        self.result_field = Some(field);
-                        self.push_field_run(field)?;
-                    }
-                }
-                Some("separate") => {
-                    self.field_code = self
-                        .field_instruction
-                        .take()
-                        .and_then(|i| safe_field_code(&i));
-                }
-                Some("end") => {
-                    self.field_instruction = None;
-                    self.result_field = None;
-                    self.field_code = None;
-                }
-                _ => {}
-            },
+            "w:fldChar" => self.on_fld_char(attr(attrs, "w:fldCharType").as_deref())?,
             _ => {}
         }
         Ok(())
     }
 
-    fn push_field_run(&mut self, field: RichField) -> Result<(), EasyOfficeError> {
+    pub(super) fn push_field_run(&mut self, field: RichField) -> Result<(), EasyOfficeError> {
         if let Some(top) = self.paras.last_mut() {
             self.text_budget.charge_run(0, "DOCX 페이지 필드")?;
             top.runs.push(RichRun {
@@ -514,6 +491,11 @@ impl DocxWalker {
     fn on_text(&mut self, text: &str) -> Result<(), EasyOfficeError> {
         if self.checkbox_sdt_content_depth > 0 {
             self.text_budget.charge(text.len(), "DOCX 확인란 기호")?;
+            return Ok(());
+        }
+        if self.form_state.in_result && self.in_t {
+            self.text_budget.charge(text.len(), "DOCX 양식 컨트롤")?;
+            self.form_state.push_result_text(text);
             return Ok(());
         }
         let in_delete = self
@@ -827,6 +809,7 @@ impl DocxWalker {
 fn run_keeps_paragraph(r: &RichRun) -> bool {
     r.field.is_some()
         || r.math.is_some()
+        || r.form_control.is_some()
         || r.note_ref.is_some()
         || r.comment_id.is_some()
         || r.revision.is_some()
@@ -862,6 +845,10 @@ fn walk_part(
             {
                 let math = reader.collect_subtree(event)?;
                 walker.on_math(&math)?;
+            }
+            XmlEvent::Start { name, .. } if name == "w:ffData" && !walker.frame_mode => {
+                let evs = reader.collect_subtree(event)?;
+                walker.on_form_data(&evs);
             }
             XmlEvent::Start { name, ref attrs } => {
                 if walker.on_start(name, attrs)? {

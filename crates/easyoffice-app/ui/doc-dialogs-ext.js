@@ -4,7 +4,8 @@
   const MAIL_MERGE_TOKEN_RE = /\{\{([^}]+)\}\}/g;
   const MAIL_MERGE_TOKEN_TEST_RE = /\{\{([^}]+)\}\}/;
   const DEFAULT_MERGE_FIELDS = ["성명", "기관명", "일자"];
-  const SHAPE_KINDS = new Set(["roundRect", "rect", "callout", "ellipse"]);
+  const SHAPE_KINDS = new Set(["roundRect", "rect", "callout", "ellipse", "triangle", "diamond", "rightArrow"]);
+  const CHART_LEGENDS = new Set(["right", "bottom", "top", "none"]);
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   function collectMergeTokens(docEditor) {
@@ -87,6 +88,11 @@
 
     const $ = (id) => document.getElementById(id);
     let pendingMailMergeRun = null;
+    let mergeRecords = [];
+    let mergeRecordIdx = 0;
+    let mergePreviewOn = false;
+    let editingShapeFig = null;
+    let editingChartFig = null;
     let bound = false;
 
     function addMergeFieldRow(name, val) {
@@ -110,20 +116,79 @@
       return { keyInput, valInput };
     }
 
+    function syncMergeRecordUi() {
+      const nav = $("doc-mailmerge-nav");
+      const indicator = $("doc-mailmerge-rec-label");
+      const batchBtn = $("btn-doc-mailmerge-all");
+      const hasData = mergeRecords.length > 0;
+      if (nav) nav.hidden = !hasData;
+      if (batchBtn) batchBtn.hidden = mergeRecords.length < 2;
+      if (indicator && hasData) indicator.textContent = (mergeRecordIdx + 1) + " / " + mergeRecords.length;
+      if (hasData) {
+        const rec = mergeRecords[mergeRecordIdx] || {};
+        const list = $("doc-mailmerge-rows");
+        if (list) {
+          list.replaceChildren();
+          const editorTokens = collectMergeTokens($("doc-editor"));
+          const keys = [...new Set([...editorTokens, ...Object.keys(rec)])];
+          for (const k of keys) addMergeFieldRow(k, rec[k] ?? "");
+        }
+      }
+      syncMergePreview();
+    }
+
+    function syncMergePreview() {
+      const box = $("doc-mailmerge-preview");
+      const btn = $("btn-doc-mailmerge-preview");
+      if (btn) btn.setAttribute("aria-pressed", mergePreviewOn ? "true" : "false");
+      if (!box) return;
+      if (!mergePreviewOn) {
+        box.hidden = true;
+        box.textContent = "";
+        return;
+      }
+      const map = readMergeMapFromDialog();
+      const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
+      const editorText = String($("doc-editor")?.textContent || "");
+      box.hidden = false;
+      box.textContent = mmData?.formatRecordPreview ? mmData.formatRecordPreview(editorText, map, replaceTokensInText) : replaceTokensInText(editorText, map);
+    }
+
+    function loadMergeDataText(rawText, fileName) {
+      const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
+      const res = mmData?.parseDataSourceText?.(rawText, fileName);
+      const st = $("doc-mailmerge-status");
+      if (!res || res.error) {
+        if (st) st.textContent = res?.error || "데이터 원본을 읽지 못했습니다.";
+        return false;
+      }
+      mergeRecords = res.records;
+      mergeRecordIdx = 0;
+      syncMergeRecordUi();
+      if (st) st.textContent = "레코드 " + mergeRecords.length + "건 불러옴";
+      return true;
+    }
+
     function openMailMergeDialog(onSubmit) {
       bind();
       pendingMailMergeRun = onSubmit;
+      mergePreviewOn = false;
       const editor = $("doc-editor");
       const list = $("doc-mailmerge-rows");
       if (!list) return;
       list.replaceChildren();
       const tokens = collectMergeTokens(editor);
-      const keys = tokens.length > 0 ? tokens : DEFAULT_MERGE_FIELDS;
-      const rows = keys.map((k) => addMergeFieldRow(k, ""));
+      if (mergeRecords.length > 0) {
+        syncMergeRecordUi();
+      } else {
+        const keys = tokens.length > 0 ? tokens : DEFAULT_MERGE_FIELDS;
+        keys.map((k) => addMergeFieldRow(k, ""));
+        syncMergeRecordUi();
+      }
       const st = $("doc-mailmerge-status");
-      if (st) st.textContent = tokens.length > 0 ? "문서 필드 " + tokens.length + "개" : "";
+      if (st) st.textContent = mergeRecords.length > 0 ? "레코드 " + mergeRecords.length + "건 연결됨" : tokens.length > 0 ? "문서 필드 " + tokens.length + "개" : "";
       openToolDialog("doc-mailmerge-dialog");
-      rows[0]?.valInput?.focus?.();
+      list.querySelector(".doc-mm-val")?.focus?.();
     }
 
     function readMergeMapFromDialog() {
@@ -151,6 +216,40 @@
       run?.(values);
     }
 
+    function applyMailMergeAllRecords() {
+      const editor = $("doc-editor");
+      const st = $("doc-mailmerge-status");
+      if (!editor || mergeRecords.length === 0) {
+        if (st) st.textContent = "연결된 데이터 원본이 없습니다.";
+        return;
+      }
+      const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
+      const cap = mmData?.MAX_BATCH_MERGE_RECORDS || 100;
+      const slice = mergeRecords.slice(0, cap);
+      const preserved = [];
+      const templateNodes = [];
+      for (const child of Array.from(editor.children || [])) {
+        if (isExcludedMergeNode(child)) preserved.push(child);
+        else templateNodes.push(child);
+      }
+      if (templateNodes.length === 0) return;
+      pendingMailMergeRun = null;
+      closeDialog?.("doc-mailmerge-dialog");
+      withDocStyleUndo(() => {
+        const out = [];
+        slice.forEach((rec, idx) => {
+          const clones = templateNodes.map((n) => n.cloneNode(true));
+          if (idx > 0 && clones[0]?.dataset) clones[0].dataset.eoBreak = "page";
+          clones.forEach((c) => mergeTokensInDom(c, rec));
+          out.push(...clones);
+        });
+        editor.replaceChildren(...out, ...preserved);
+        computeSmartStats();
+        renderModuleOutline(getActiveModule());
+      });
+      setFeedback?.("전체 레코드 병합 완료 (" + slice.length + "건)");
+    }
+
     function insertMergeTokenField() {
       const firstKey = String($("doc-mailmerge-rows")?.querySelector(".doc-mm-key")?.value || "").trim() || "필드";
       const token = "{{" + firstKey + "}}";
@@ -167,7 +266,7 @@
       setFeedback?.("병합 필드 삽입: " + token);
     }
 
-    function buildShapeSvg(kind, wMm, hMm, fillHex, strokeHex) {
+    function buildShapeSvg(kind, wMm, hMm, fillHex, strokeHex, strokeW) {
       const svg = document.createElementNS(SVG_NS, "svg");
       svg.setAttribute("viewBox", "0 0 240 100");
       svg.setAttribute("aria-hidden", "true");
@@ -184,6 +283,15 @@
       } else if (kind === "callout") {
         shapeEl = document.createElementNS(SVG_NS, "path");
         shapeEl.setAttribute("d", "M 8 6 H 232 V 76 H 96 L 68 96 V 76 H 8 Z");
+      } else if (kind === "triangle") {
+        shapeEl = document.createElementNS(SVG_NS, "polygon");
+        shapeEl.setAttribute("points", "120,6 234,94 6,94");
+      } else if (kind === "diamond") {
+        shapeEl = document.createElementNS(SVG_NS, "polygon");
+        shapeEl.setAttribute("points", "120,6 234,50 120,94 6,50");
+      } else if (kind === "rightArrow") {
+        shapeEl = document.createElementNS(SVG_NS, "polygon");
+        shapeEl.setAttribute("points", "6,28 152,28 152,6 234,50 152,94 152,72 6,72");
       } else {
         shapeEl = document.createElementNS(SVG_NS, "rect");
         shapeEl.setAttribute("x", "6");
@@ -194,7 +302,7 @@
       }
       shapeEl.setAttribute("fill", fillHex);
       shapeEl.setAttribute("stroke", strokeHex);
-      shapeEl.setAttribute("stroke-width", "3");
+      shapeEl.setAttribute("stroke-width", String(Math.max(0, Math.min(12, Number(strokeW) || 2))));
       svg.appendChild(shapeEl);
       return svg;
     }
@@ -222,8 +330,38 @@
       chip?.style?.setProperty?.("--dialog-swatch", input?.value || "");
     }
 
-    function openShapeDialog() {
+    function renderDocShapeInto(fig, spec) {
+      fig.className = "eo-doc-shape";
+      fig.dataset.eoShape = spec.kind;
+      fig.dataset.eoShapeFill = spec.fillHex;
+      fig.dataset.eoShapeStroke = spec.strokeHex;
+      fig.dataset.eoShapeStrokeW = String(spec.strokeW);
+      fig.dataset.eoShapeTextColor = spec.textColor;
+      fig.dataset.eoShapeW = String(spec.wMm);
+      fig.dataset.eoShapeH = String(spec.hMm);
+      const svg = buildShapeSvg(spec.kind, spec.wMm, spec.hMm, spec.fillHex, spec.strokeHex, spec.strokeW);
+      const cap = document.createElement("p");
+      cap.className = "eo-doc-shape-text";
+      cap.setAttribute("contenteditable", "true");
+      cap.style.color = spec.textColor;
+      cap.textContent = spec.text;
+      fig.replaceChildren(svg, cap);
+    }
+
+    function openShapeDialog(existingFig) {
       bind();
+      editingShapeFig = existingFig?.classList?.contains?.("eo-doc-shape") ? existingFig : null;
+      const ds = editingShapeFig?.dataset || {};
+      if ($("doc-shape-type")) $("doc-shape-type").value = SHAPE_KINDS.has(ds.eoShape) ? ds.eoShape : "roundRect";
+      if ($("doc-shape-text")) $("doc-shape-text").value = editingShapeFig ? (editingShapeFig.querySelector(".eo-doc-shape-text")?.textContent || "") : "도형";
+      if ($("doc-shape-fill")) $("doc-shape-fill").value = ds.eoShapeFill || "#dbeafe";
+      if ($("doc-shape-stroke")) $("doc-shape-stroke").value = ds.eoShapeStroke || "#2563eb";
+      if ($("doc-shape-stroke-w")) $("doc-shape-stroke-w").value = ds.eoShapeStrokeW || "2";
+      if ($("doc-shape-text-color")) $("doc-shape-text-color").value = ds.eoShapeTextColor || "#1f2937";
+      if ($("doc-shape-w")) $("doc-shape-w").value = ds.eoShapeW || "64";
+      if ($("doc-shape-h")) $("doc-shape-h").value = ds.eoShapeH || "28";
+      const delBtn = $("btn-doc-shape-delete");
+      if (delBtn) delBtn.hidden = !editingShapeFig;
       syncShapeSwatch("doc-shape-fill");
       syncShapeSwatch("doc-shape-stroke");
       const st = $("doc-shape-status");
@@ -236,28 +374,31 @@
       const editor = $("doc-editor");
       if (!editor) return;
       const kindRaw = $("doc-shape-type")?.value || "roundRect";
-      const kind = SHAPE_KINDS.has(kindRaw) ? kindRaw : "roundRect";
-      const text = String($("doc-shape-text")?.value || "").trim() || "도형";
-      const fillHex = $("doc-shape-fill")?.value || "#dbeafe";
-      const strokeHex = $("doc-shape-stroke")?.value || "#2563eb";
-      const wMm = Number($("doc-shape-w")?.value) || 64;
-      const hMm = Number($("doc-shape-h")?.value) || 28;
+      const spec = {
+        kind: SHAPE_KINDS.has(kindRaw) ? kindRaw : "roundRect",
+        text: String($("doc-shape-text")?.value || "").trim() || "도형",
+        fillHex: $("doc-shape-fill")?.value || "#dbeafe",
+        strokeHex: $("doc-shape-stroke")?.value || "#2563eb",
+        strokeW: Number($("doc-shape-stroke-w")?.value) || 2,
+        textColor: $("doc-shape-text-color")?.value || "#1f2937",
+        wMm: Number($("doc-shape-w")?.value) || 64,
+        hMm: Number($("doc-shape-h")?.value) || 28,
+      };
+      const target = editingShapeFig;
+      editingShapeFig = null;
       closeDialog?.("doc-shape-dialog");
       withDocStyleUndo(() => {
-        const fig = document.createElement("figure");
-        fig.className = "eo-doc-shape";
-        fig.dataset.eoShape = kind;
-        fig.appendChild(buildShapeSvg(kind, wMm, hMm, fillHex, strokeHex));
-        const cap = document.createElement("p");
-        cap.className = "eo-doc-shape-text";
-        cap.setAttribute("contenteditable", "true");
-        cap.textContent = text;
-        fig.appendChild(cap);
-        insertBlockAfterCaret(editor, fig);
+        if (target && target.parentNode) {
+          renderDocShapeInto(target, spec);
+        } else {
+          const fig = document.createElement("figure");
+          renderDocShapeInto(fig, spec);
+          insertBlockAfterCaret(editor, fig);
+        }
         computeSmartStats();
         renderModuleOutline(getActiveModule());
       });
-      setFeedback?.("도형 삽입 완료");
+      setFeedback?.(target ? "도형 서식 수정 완료" : "도형 삽입 완료");
     }
 
     function parseChartInputs() {
@@ -275,13 +416,88 @@
         const values = line.slice(idx + 1).split(",").map((v) => Number(v.trim())).filter(Number.isFinite);
         if (name && values.length > 0) series.push({ name, values });
       }
-      return { categories, series };
+      return { categories, series, rawCats: String(rawCats).trim(), rawSeries: String(rawSeries).trim() };
     }
 
-    function openChartDialog() {
+    function renderDocChartInto(fig, spec) {
+      fig.className = "eo-doc-chart";
+      fig.dataset.eoChart = spec.chartType;
+      fig.dataset.eoChartTitle = spec.title;
+      fig.dataset.eoChartLegend = spec.legend;
+      fig.dataset.eoChartCats = spec.rawCats;
+      fig.dataset.eoChartSeries = spec.rawSeries;
+      const children = [];
+      const cap = document.createElement("figcaption");
+      const heading = document.createElement("p");
+      heading.className = "eo-doc-chart-title";
+      heading.textContent = spec.title;
+      cap.appendChild(heading);
+      children.push(cap);
+
+      const svgApi = host.__EASYOFFICE_SHEET_CHART_SVG__;
+      const utils = host.__EASYOFFICE_SHEET_UTILS__;
+      if (svgApi?.renderChartSvg && utils?.colIndexToLetters) {
+        const map = {};
+        map.A1 = { value: "항목", t: "s" };
+        spec.categories.forEach((cat, r) => { map["A" + (r + 2)] = { value: cat, t: "s" }; });
+        spec.series.forEach((ser, sIdx) => {
+          const col = utils.colIndexToLetters(sIdx + 1);
+          map[col + "1"] = { value: ser.name, t: "s" };
+          spec.categories.forEach((_, r) => {
+            const num = Number.isFinite(ser.values[r]) ? ser.values[r] : 0;
+            map[col + (r + 2)] = { value: String(num) };
+          });
+        });
+        const svg = svgApi.renderChartSvg({
+          document, sheetName: "DocChart", sheetDataStore: { DocChart: map },
+          chart: { chartType: spec.chartType, title: spec.title, legend: spec.legend, dataRange: "A1:" + utils.colIndexToLetters(spec.series.length) + (spec.categories.length + 1) },
+          width: 460, height: 240,
+        });
+        if (svg) children.push(svg);
+      }
+
+      const table = document.createElement("table");
+      table.className = "doc-inline-table eo-doc-chart-data";
+      const tbody = document.createElement("tbody");
+      const hdr = document.createElement("tr");
+      const th0 = document.createElement("td");
+      th0.textContent = "항목";
+      hdr.appendChild(th0);
+      for (const s of spec.series) {
+        const td = document.createElement("td");
+        td.textContent = s.name;
+        hdr.appendChild(td);
+      }
+      tbody.appendChild(hdr);
+      spec.categories.forEach((cat, rIdx) => {
+        const tr = document.createElement("tr");
+        const c0 = document.createElement("td");
+        c0.textContent = cat;
+        tr.appendChild(c0);
+        for (const s of spec.series) {
+          const td = document.createElement("td");
+          td.textContent = String(Number.isFinite(s.values[rIdx]) ? s.values[rIdx] : 0);
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      children.push(table);
+      fig.replaceChildren(...children);
+    }
+
+    function openChartDialog(existingFig) {
       bind();
+      editingChartFig = existingFig?.classList?.contains?.("eo-doc-chart") ? existingFig : null;
+      const ds = editingChartFig?.dataset || {};
+      if ($("doc-chart-type")) $("doc-chart-type").value = ds.eoChart || "column";
+      if ($("doc-chart-legend")) $("doc-chart-legend").value = CHART_LEGENDS.has(ds.eoChartLegend) ? ds.eoChartLegend : "right";
+      if ($("doc-chart-title-input")) $("doc-chart-title-input").value = ds.eoChartTitle || (editingChartFig ? editingChartFig.querySelector(".eo-doc-chart-title")?.textContent || "차트" : "분기별 실적");
+      if ($("doc-chart-categories")) $("doc-chart-categories").value = ds.eoChartCats || "1분기, 2분기, 3분기";
       const seriesEl = $("doc-chart-series");
-      if (seriesEl && !seriesEl.value) seriesEl.value = seriesEl.textContent || "실적: 40, 65, 90";
+      if (seriesEl) seriesEl.value = ds.eoChartSeries || seriesEl.value || seriesEl.textContent || "실적: 40, 65, 90";
+      const delBtn = $("btn-doc-chart-delete");
+      if (delBtn) delBtn.hidden = !editingChartFig;
       const st = $("doc-chart-status");
       if (st) st.textContent = "";
       openToolDialog("doc-chart-dialog");
@@ -292,79 +508,31 @@
       const editor = $("doc-editor");
       if (!editor) return;
       const chartType = $("doc-chart-type")?.value || "column";
+      const legendRaw = $("doc-chart-legend")?.value || "right";
+      const legend = CHART_LEGENDS.has(legendRaw) ? legendRaw : "right";
       const title = String($("doc-chart-title-input")?.value || "").trim() || "차트";
-      const { categories, series } = parseChartInputs();
+      const { categories, series, rawCats, rawSeries } = parseChartInputs();
       const st = $("doc-chart-status");
       if (categories.length === 0 || series.length === 0) {
         if (st) st.textContent = "항목과 계열 값이 비어 있습니다.";
         return;
       }
+      const target = editingChartFig;
+      editingChartFig = null;
       closeDialog?.("doc-chart-dialog");
       withDocStyleUndo(() => {
-        const fig = document.createElement("figure");
-        fig.className = "eo-doc-chart";
-        fig.dataset.eoChart = chartType;
-        const cap = document.createElement("figcaption");
-        const heading = document.createElement("p");
-        heading.className = "eo-doc-chart-title";
-        heading.textContent = title;
-        cap.appendChild(heading);
-        fig.appendChild(cap);
-
-        const svgApi = host.__EASYOFFICE_SHEET_CHART_SVG__;
-        const utils = host.__EASYOFFICE_SHEET_UTILS__;
-        if (svgApi?.renderChartSvg && utils?.colIndexToLetters) {
-          const map = {};
-          map.A1 = { value: "항목", t: "s" };
-          categories.forEach((cat, r) => { map["A" + (r + 2)] = { value: cat, t: "s" }; });
-          series.forEach((ser, sIdx) => {
-            const col = utils.colIndexToLetters(sIdx + 1);
-            map[col + "1"] = { value: ser.name, t: "s" };
-            categories.forEach((_, r) => {
-              const num = Number.isFinite(ser.values[r]) ? ser.values[r] : 0;
-              map[col + (r + 2)] = { value: String(num) };
-            });
-          });
-          const svg = svgApi.renderChartSvg({
-            document, sheetName: "DocChart", sheetDataStore: { DocChart: map },
-            chart: { chartType, title, legend: "right", dataRange: "A1:" + utils.colIndexToLetters(series.length) + (categories.length + 1) },
-            width: 460, height: 240,
-          });
-          if (svg) fig.appendChild(svg);
+        const spec = { chartType, legend, title, categories, series, rawCats, rawSeries };
+        if (target && target.parentNode) {
+          renderDocChartInto(target, spec);
+        } else {
+          const fig = document.createElement("figure");
+          renderDocChartInto(fig, spec);
+          insertBlockAfterCaret(editor, fig);
         }
-
-        const table = document.createElement("table");
-        table.className = "doc-inline-table eo-doc-chart-data";
-        const tbody = document.createElement("tbody");
-        const hdr = document.createElement("tr");
-        const th0 = document.createElement("td");
-        th0.textContent = "항목";
-        hdr.appendChild(th0);
-        for (const s of series) {
-          const td = document.createElement("td");
-          td.textContent = s.name;
-          hdr.appendChild(td);
-        }
-        tbody.appendChild(hdr);
-        categories.forEach((cat, rIdx) => {
-          const tr = document.createElement("tr");
-          const c0 = document.createElement("td");
-          c0.textContent = cat;
-          tr.appendChild(c0);
-          for (const s of series) {
-            const td = document.createElement("td");
-            td.textContent = String(Number.isFinite(s.values[rIdx]) ? s.values[rIdx] : 0);
-            tr.appendChild(td);
-          }
-          tbody.appendChild(tr);
-        });
-        table.appendChild(tbody);
-        fig.appendChild(table);
-        insertBlockAfterCaret(editor, fig);
         computeSmartStats();
         renderModuleOutline(getActiveModule());
       });
-      setFeedback?.("차트 삽입 완료");
+      setFeedback?.(target ? "차트 편집 완료" : "차트 삽입 완료");
     }
 
     function syncFnPreview() {
@@ -418,8 +586,62 @@
       });
       $("btn-doc-mailmerge-token")?.addEventListener("click", insertMergeTokenField);
       $("btn-doc-mailmerge-apply")?.addEventListener("click", applyMailMergeDialog);
+      $("btn-doc-mailmerge-all")?.addEventListener("click", applyMailMergeAllRecords);
+      $("btn-doc-mailmerge-source")?.addEventListener("click", () => $("doc-mailmerge-file-input")?.click?.());
+      $("doc-mailmerge-file-input")?.addEventListener("change", async (ev) => {
+        const file = ev.target?.files?.[0];
+        if (!file) return;
+        ev.target.value = "";
+        loadMergeDataText(await file.text(), file.name);
+      });
+      $("btn-doc-mailmerge-prev")?.addEventListener("click", () => {
+        if (mergeRecords.length === 0) return;
+        mergeRecordIdx = (mergeRecordIdx - 1 + mergeRecords.length) % mergeRecords.length;
+        syncMergeRecordUi();
+      });
+      $("btn-doc-mailmerge-next")?.addEventListener("click", () => {
+        if (mergeRecords.length === 0) return;
+        mergeRecordIdx = (mergeRecordIdx + 1) % mergeRecords.length;
+        syncMergeRecordUi();
+      });
+      $("btn-doc-mailmerge-preview")?.addEventListener("click", () => {
+        mergePreviewOn = !mergePreviewOn;
+        syncMergePreview();
+      });
+      $("doc-mailmerge-rows")?.addEventListener("input", () => { if (mergePreviewOn) syncMergePreview(); });
       $("btn-doc-shape-ok")?.addEventListener("click", applyShapeDialog);
+      $("btn-doc-shape-delete")?.addEventListener("click", () => {
+        const target = editingShapeFig;
+        editingShapeFig = null;
+        closeDialog?.("doc-shape-dialog");
+        if (target && target.parentNode) {
+          withDocStyleUndo(() => { target.remove(); computeSmartStats(); renderModuleOutline(getActiveModule()); });
+          setFeedback?.("도형 삭제 완료");
+        }
+      });
       $("btn-doc-chart-ok")?.addEventListener("click", applyChartDialog);
+      $("btn-doc-chart-delete")?.addEventListener("click", () => {
+        const target = editingChartFig;
+        editingChartFig = null;
+        closeDialog?.("doc-chart-dialog");
+        if (target && target.parentNode) {
+          withDocStyleUndo(() => { target.remove(); computeSmartStats(); renderModuleOutline(getActiveModule()); });
+          setFeedback?.("차트 삭제 완료");
+        }
+      });
+      $("doc-editor")?.addEventListener("dblclick", (ev) => {
+        const shapeFig = ev.target?.closest?.("figure.eo-doc-shape");
+        if (shapeFig && !ev.target?.closest?.(".eo-doc-shape-text")) {
+          ev.preventDefault();
+          openShapeDialog(shapeFig);
+          return;
+        }
+        const chartFig = ev.target?.closest?.("figure.eo-doc-chart");
+        if (chartFig) {
+          ev.preventDefault();
+          openChartDialog(chartFig);
+        }
+      });
       $("doc-fn-name")?.addEventListener("change", syncFnPreview);
       $("doc-fn-dir")?.addEventListener("change", syncFnPreview);
       $("btn-doc-fn-ok")?.addEventListener("click", applyFnWizardDialog);
@@ -458,12 +680,14 @@
       }
       $("doc-mailmerge-dialog")?.querySelectorAll?.("[data-dialog-close]").forEach((b) => b.addEventListener("click", cancelMm));
       $("doc-mailmerge-dialog")?.addEventListener("close", () => { pendingMailMergeRun = null; });
+      host.__EASYOFFICE_DOC_FORM_CONTROLS__?.bindEditorInteractions?.(document, { document, runs: getDocRuns() });
     }
 
     bind();
 
     return {
       openMailMergeDialog,
+      loadMergeDataText,
       mergeTokensInDom,
       openShapeDialog,
       openChartDialog,

@@ -10,10 +10,10 @@
 
 | 모듈 | 기준 기능 | 있음 | 일부 | 없음 | 제외 | 완성도 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 문서 | 67 | 62 | 4 | 1 | 4 | 95.5% |
+| 문서 | 67 | 67 | 0 | 0 | 4 | 100.0% |
 | 시트 | 58 | 58 | 0 | 0 | 6 | 100.0% |
 | 슬라이드 | 47 | 37 | 10 | 0 | 3 | 89.4% |
-| 전체 | 172 | 157 | 14 | 1 | 13 | 95.3% |
+| 전체 | 172 | 162 | 10 | 0 | 13 | 97.1% |
 
 ## 문서
 
@@ -23,7 +23,7 @@
 | 파일 | 내보내기(PDF·ODT·RTF·TXT·MD) | 4 | 있음 | ui/export-dialog.js | |
 | 파일 | 인쇄·인쇄 미리 보기 | 4 | 있음 | ui/doc-page-print.js | |
 | 파일 | 문서 속성(제목·작성자·키워드) | 4 | 있음 | ui/doc-word-layout.js | 제목·주제·작성자·키워드·설명. DOCX `docProps/core.xml` 왕복(PD-395) |
-| 파일 | 서식 파일(템플릿)로 새로 만들기 | 3 | 없음 | — | 새 문서는 빈 문서만 |
+| 파일 | 서식 파일(템플릿)로 새로 만들기 | 3 | 있음 | ui/doc-templates.js | 파일 ▸ 서식 파일로 새로 만들기…로 클린룸 한국어 서식 5종(빈 문서·업무 보고서·회의록·이력서·기안문)과 `.dotx`(`wordprocessingml.template.main+xml`) 열기·저장 지원(PD-426) |
 | 파일 | 열기 암호 | 3 | 있음 | ui/office-password.js | 파일 ▸ 암호로 암호화…. DOCX `[MS-OFFCRYPTO]` Agile(AES-128/192/256 CBC + SHA-1/256/384/512 + HMAC)·Standard(AES ECB + SHA-1) 복호화 및 AES-256 Agile 암호화 저장(PD-424) |
 | 파일 | 버전 기록 | 3 | 제외(클라우드·저장소 이력, PD-416) | — | 로컬 오프라인 편집기 범위 밖 |
 | 파일 | 문서 비교 | 3 | 있음 | ui/doc-compare.js | 도구 > 문서 비교…로 비교할 파일을 열어 엔진 LCS 문단 비교와 추가·삭제·동일 요약·필터를 표시한다. 512개 문단 초과 시 상위 512개만 비교했다는 경고를 노출한다(PD-418) |
@@ -65,8 +65,8 @@
 | 삽입 | 그림 삽입·크기 | 4 | 있음 | ui/doc-image.js | |
 | 삽입 | 그림 자르기·회전 | 3 | 있음 | ui/doc-word-image.js | 서식 메뉴 그림 서식. 회전·자르기 핸들, DOCX `a:srcRect`·`a:xfrm rot`(PD-395) |
 | 삽입 | 그림 텍스트 배치(줄 바꿈 방식) | 3 | 있음 | ui/doc-word-image.js | 줄 안·정사각형·위/아래·텍스트 뒤·앞. DOCX `wp:anchor`(PD-395) |
-| 삽입 | 도형 | 3 | 일부 | ui/doc-dialogs-ext.js | 삽입만, 도형 서식·글 넣기 없음 |
-| 삽입 | 차트 | 3 | 일부 | ui/doc-dialogs-ext.js | 삽입만, 삽입 뒤 편집 없음 |
+| 삽입 | 도형 | 3 | 있음 | ui/doc-dialogs-ext.js | 7종 도형 삽입, 더블 클릭으로 채우기·선 색·선 두께·글자 색·크기·텍스트 서식 편집·삭제 및 실행 취소, DOCX 저장 시 텍스트 상자(`RichTextBox`) 매핑 보존(PD-426) |
+| 삽입 | 차트 | 3 | 있음 | ui/doc-dialogs-ext.js | 4종 차트·범례 삽입과 더블 클릭 재편집(종류·제목·항목·계열·범례)·삭제·실행 취소(PD-426) |
 | 삽입 | 텍스트 상자 | 3 | 있음 | ui/doc-text-box-format.js | 삽입 > 텍스트 상자, 안에 글 쓰기, 줄 바꿈 4종(PD-401). 서식 > 도형 서식…: 채우기·윤곽선(없음·실선·파선·점선, 색, 너비)·텍스트 방향, 모서리 손잡이로 크기 끌기. DOCX `w:pict`·`v:shape`(`fillcolor`·`strokecolor`·`strokeweight`·`dashstyle`·`layout-flow`) 쓰기, `wps:spPr`·`a:ln`·`bodyPr vert` 읽기(PD-405) |
 | 삽입 | 수식 | 3 | 있음 | ui/doc-math-edit.js | DOCX `m:oMath` 읽기·MathML 표시(PD-401). 삽입 > 수식: 수식 입력 필드 대화상자(LaTeX 입력), 수식을 두 번 눌러 편집. 필드의 MathML을 OMML로(`doc-math-convert.js`). 표 칸·텍스트 상자 안에는 넣지 못함(PD-405) |
 | 삽입 | 기호 | 3 | 있음 | ui/doc-symbol-dialog.js | |
@@ -77,12 +77,12 @@
 | 삽입 | 캡션 | 3 | 있음 | ui/doc-word-fields.js | 그림·표·수식 레이블, 위·아래. DOCX 캡션 스타일과 `SEQ` 필드, ODT `text:sequence`, HWPX `FORMULA` 왕복(PD-395, PD-421) |
 | 삽입 | 각주·미주 | 3 | 있음 | ui/doc-notes-ui.js | |
 | 삽입 | 목차(자동 목차·업데이트) | 4 | 있음 | ui/doc-toc.js | |
-| 삽입 | 양식 컨트롤(확인란·목록 상자) | 3 | 일부 | ui/doc-dialogs-ext.js | 체크리스트만 |
+| 삽입 | 양식 컨트롤(확인란·목록 상자) | 3 | 있음 | ui/doc-form-controls.js | 삽입 ▸ 양식 컨트롤…(확인란·드롭다운 목록·텍스트 입력), 클릭 토글/순환·더블 클릭 편집·실행 취소 및 DOCX `w:fldChar`/`w:ffData`(`w:checkBox`·`w:ddList`·`w:textInput`) 왕복(PD-426) |
 | 검토 | 변경 내용 추적·수락·거부 | 3 | 있음 | ui/doc-notes-ui.js | |
 | 검토 | 메모 | 4 | 있음 | ui/doc-notes.js | |
 | 검토 | 단어 수 | 4 | 있음 | ui/doc-word-count.js | |
 | 검토 | 맞춤법 검사 | 3 | 제외(QA 결정, PD-396) | — | 허용 라이선스 한국어 사전이 없음 |
-| 검토 | 편지 병합 | 3 | 일부 | ui/doc-dialogs-ext.js | 필드 치환만, 데이터 원본 연결·미리 보기 없음 |
+| 검토 | 편지 병합 | 3 | 있음 | ui/doc-dialogs-ext.js | 필드 토큰 삽입·단일 치환, CSV/TSV/JSON 데이터 원본 연결(최대 500건×64열), 레코드 탐색(◀/▶), 결과 미리 보기, 전체 레코드 쪽 나누기 일괄 병합(최대 100건, PD-426) |
 | 보기 | 확대·축소·한 페이지·페이지 너비 | 4 | 있음 | ui/zoom-range.js | |
 | 보기 | 눈금자 | 3 | 있음 | ui/index.html | |
 | 보기 | 서식 기호(단락 표시) | 3 | 있음 | ui/index.html | |

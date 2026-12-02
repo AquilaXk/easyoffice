@@ -190,6 +190,7 @@ pub(crate) struct Budget {
     /// Text boxes and equations so far, and whether a text box is open (PD-401).
     text_boxes: usize,
     maths: usize,
+    pub(super) form_controls: usize,
     in_text_box: bool,
 }
 
@@ -432,6 +433,7 @@ pub(crate) fn parse_runs(
                 comment_id,
                 revision,
                 math: convert_structured_blocks::parse_run_math(run, budget)?,
+                form_control: convert_structured_blocks::parse_run_form_control(run, budget)?,
             });
         }
     }

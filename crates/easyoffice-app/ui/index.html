@@ -39,6 +39,7 @@
                   <button type="button" class="md-item" role="menuitem" data-window-new="CONV" tabindex="-1"><span class="md-label">포맷 변환기</span></button>
                 </div>
               </div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-template-new" role="menuitem" tabindex="-1"><span class="md-label">서식 파일로 새로 만들기…</span></div>
               <div class="md-item" data-file-open="true" role="menuitem" tabindex="-1"><span class="md-label">열기…</span><span class="md-shortcut">Ctrl+O</span></div>
               <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">최근 문서</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
@@ -243,6 +244,7 @@
               </div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="mod-symbol" role="menuitem" tabindex="-1"><span class="md-label">문자표</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-textbox" role="menuitem" tabindex="-1"><span class="md-label">텍스트 상자</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-form-control" role="menuitem" tabindex="-1"><span class="md-label">양식 컨트롤…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-equation" role="menuitem" tabindex="-1"><span class="md-label">수식</span></div>
               <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">드롭 캡</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
@@ -3940,7 +3942,18 @@
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="doc-mailmerge-title">편지 병합</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-body">
+          <div class="dialog-row">
+            <button id="btn-doc-mailmerge-source" type="button" class="dialog-btn">데이터 원본…</button>
+            <input id="doc-mailmerge-file-input" type="file" accept=".csv,.tsv,.json" hidden />
+            <div id="doc-mailmerge-nav" class="doc-mm-nav" hidden>
+              <button id="btn-doc-mailmerge-prev" type="button" class="dialog-btn" aria-label="이전 레코드">◀</button>
+              <span id="doc-mailmerge-rec-label" class="dialog-unit">1 / 1</span>
+              <button id="btn-doc-mailmerge-next" type="button" class="dialog-btn" aria-label="다음 레코드">▶</button>
+            </div>
+            <button id="btn-doc-mailmerge-preview" type="button" class="dialog-btn" aria-pressed="false">결과 미리 보기</button>
+          </div>
           <div id="doc-mailmerge-rows" class="dialog-stack"></div>
+          <div id="doc-mailmerge-preview" class="doc-mm-preview" hidden></div>
           <div class="dialog-row">
             <button id="btn-doc-mailmerge-add" type="button" class="dialog-btn">필드 추가</button>
             <button id="btn-doc-mailmerge-token" type="button" class="dialog-btn">필드 토큰 넣기</button>
@@ -3948,6 +3961,7 @@
           <p id="doc-mailmerge-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
+          <button id="btn-doc-mailmerge-all" type="button" class="dialog-btn" hidden>전체 병합</button>
           <button id="btn-doc-mailmerge-apply" type="button" class="dialog-btn dialog-btn-primary">병합</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
@@ -3965,10 +3979,17 @@
               <option value="rect">직사각형</option>
               <option value="callout">설명선</option>
               <option value="ellipse">타원</option>
+              <option value="triangle">삼각형</option>
+              <option value="diamond">마름모</option>
+              <option value="rightArrow">오른쪽 화살표</option>
             </select>
           </div>
           <div class="dialog-row"><label class="dialog-label" for="doc-shape-text">텍스트</label><input id="doc-shape-text" type="text" class="dialog-text-input" maxlength="512" autocomplete="off" value="도형" /></div>
           <div class="dialog-row"><span class="dialog-label">채우기 색</span><div id="doc-shape-fill-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="채우기 색" aria-label="채우기 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="doc-shape-fill" type="color" value="#dbeafe" aria-label="채우기 색" /><div id="doc-shape-fill-palette" class="sb-hl-palette" hidden></div></div><span class="dialog-label">선 색</span><div id="doc-shape-stroke-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="선 색" aria-label="선 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="doc-shape-stroke" type="color" value="#2563eb" aria-label="선 색" /><div id="doc-shape-stroke-palette" class="sb-hl-palette" hidden></div></div></div>
+          <div class="dialog-row">
+            <label class="dialog-label" for="doc-shape-stroke-w">선 두께</label><input id="doc-shape-stroke-w" type="number" min="0" max="12" step="0.5" value="2" class="dialog-input" /><span class="dialog-unit">pt</span>
+            <label class="dialog-label" for="doc-shape-text-color">글자 색</label><input id="doc-shape-text-color" type="color" value="#1f2937" class="dialog-color-input" />
+          </div>
           <div class="dialog-row">
             <label class="dialog-label" for="doc-shape-w">너비</label><input id="doc-shape-w" type="number" min="24" max="180" step="1" value="64" class="dialog-input" /><span class="dialog-unit">mm</span>
             <label class="dialog-label" for="doc-shape-h">높이</label><input id="doc-shape-h" type="number" min="12" max="120" step="1" value="28" class="dialog-input" /><span class="dialog-unit">mm</span>
@@ -3976,6 +3997,7 @@
           <p id="doc-shape-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
+          <button id="btn-doc-shape-delete" type="button" class="dialog-btn" hidden>삭제</button>
           <button id="btn-doc-shape-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
@@ -3994,6 +4016,13 @@
               <option value="line">꺾은선형</option>
               <option value="pie">원형</option>
             </select>
+            <label class="dialog-label" for="doc-chart-legend">범례</label>
+            <select id="doc-chart-legend" class="sb-combo dialog-select">
+              <option value="right" selected>오른쪽</option>
+              <option value="bottom">아래쪽</option>
+              <option value="top">위쪽</option>
+              <option value="none">없음</option>
+            </select>
           </div>
           <div class="dialog-row"><label class="dialog-label" for="doc-chart-title-input">제목</label><input id="doc-chart-title-input" type="text" class="dialog-text-input" maxlength="160" autocomplete="off" value="분기별 실적" /></div>
           <div class="dialog-row"><label class="dialog-label" for="doc-chart-categories">항목</label><input id="doc-chart-categories" type="text" class="dialog-text-input" autocomplete="off" value="1분기, 2분기, 3분기" /></div>
@@ -4001,7 +4030,43 @@
           <p id="doc-chart-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
+          <button id="btn-doc-chart-delete" type="button" class="dialog-btn" hidden>삭제</button>
           <button id="btn-doc-chart-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-template-dialog" class="tool-dialog" aria-labelledby="doc-template-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-template-title">서식 파일로 새로 만들기</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div id="doc-template-list" class="doc-template-grid" role="group" aria-label="서식 파일 목록"></div>
+          <input id="doc-template-file-input" type="file" accept=".dotx,.docx" hidden />
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-template-dotx" type="button" class="dialog-btn">.dotx 파일 열기…</button>
+          <button id="btn-doc-template-ok" type="button" class="dialog-btn dialog-btn-primary">만들기</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-form-dialog" class="tool-dialog" aria-labelledby="doc-form-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-form-title">양식 컨트롤</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="doc-form-kind">종류</label><select id="doc-form-kind" class="dialog-select"><option value="checkbox">확인란</option><option value="dropdown">드롭다운 목록</option><option value="text">텍스트 입력</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-form-name">이름</label><input id="doc-form-name" type="text" class="dialog-text-input" maxlength="64" autocomplete="off" /></div>
+          <div id="doc-form-label-row" class="dialog-row"><label class="dialog-label" for="doc-form-label">라벨</label><input id="doc-form-label" type="text" class="dialog-text-input" maxlength="256" autocomplete="off" value="동의함" /></div>
+          <div id="doc-form-checked-row" class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="doc-form-checked" type="checkbox" /> 선택됨</label></div>
+          <div id="doc-form-options-row" class="dialog-row" hidden><label class="dialog-label" for="doc-form-options">목록 항목</label><input id="doc-form-options" type="text" class="dialog-text-input" maxlength="1024" autocomplete="off" value="승인, 보류, 반려" /></div>
+          <div id="doc-form-default-row" class="dialog-row" hidden><label class="dialog-label" for="doc-form-default">기본값</label><input id="doc-form-default" type="text" class="dialog-text-input" maxlength="256" autocomplete="off" value="성명 입력" /></div>
+          <div class="dialog-status-row"><span id="doc-form-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-form-delete" type="button" class="dialog-btn" hidden>삭제</button>
+          <button id="btn-doc-form-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -4743,6 +4808,9 @@
     <script src="./doc-styles.js"></script>
     <script src="./doc-view-pages.js"></script>
     <script src="./pages-commands.js"></script>
+    <script src="./doc-templates.js"></script>
+    <script src="./doc-form-controls.js"></script>
+    <script src="./doc-mailmerge-data.js"></script>
     <script src="./doc-dialogs-ext.js"></script>
     <script src="./workspace-tools.js"></script>
     <script src="./workspace-panels.js"></script>

@@ -629,6 +629,39 @@
       cur.runs.push(run);
     }
 
+    function walkFormControl(node, ctx) {
+      const run = host.__EASYOFFICE_DOC_FORM_CONTROLS__?.formControlRun(node);
+      if (!run) return;
+      if (!cur) cur = { ctx, runs: [] };
+      cur.runs.push(run);
+    }
+
+    function walkDocShape(node) {
+      flush();
+      const ds = node.dataset || {};
+      const wMm = Math.max(24, Math.min(180, Number(ds.eoShapeW) || 64));
+      const hMm = Math.max(12, Math.min(120, Number(ds.eoShapeH) || 28));
+      const text = String(node.querySelector?.(".eo-doc-shape-text")?.textContent || "").trim() || "도형";
+      const hex6 = (raw) => {
+        const s = String(raw || "").trim().replace(/^#/, "").toUpperCase();
+        return /^[0-9A-F]{6}$/.test(s) ? s : "";
+      };
+      const fill = hex6(ds.eoShapeFill);
+      const outlineColor = hex6(ds.eoShapeStroke);
+      const swPt = Math.max(0.25, Math.min(12, Number(ds.eoShapeStrokeW) || 1.5));
+      const tb = {
+        widthEmu: Math.round(wMm * 36000),
+        heightEmu: Math.round(hMm * 36000),
+        wrap: "topBottom",
+        border: true,
+        outlineEighths: Math.max(2, Math.min(96, Math.round(swPt * 8))),
+        paragraphs: [{ type: "paragraph", runs: [{ text }] }],
+      };
+      if (fill) tb.fill = fill;
+      if (outlineColor) tb.outlineColor = outlineColor;
+      blocks.push({ type: "paragraph", runs: [{ text: "" }], textBoxes: [tb] });
+    }
+
     function walkTextNode(node, ctx, fmt) {
       const prev = cur?.runs[cur.runs.length - 1]?.text || "";
       let text = String(node.nodeValue || "").replaceAll(/\s+/g, " ");
@@ -739,6 +772,8 @@
       if (FIELD_KEYS[node.dataset?.eoField]) return walkField(node, ctx, fmt);
       if (tag === "SPAN" && (node.dataset?.eoBookmarkStart !== undefined || node.dataset?.eoBookmarkEnd !== undefined)) return walkBookmarkMarker(node, ctx);
       if (tag === "SPAN" && node.dataset?.eoOmml !== undefined) return walkMath(node, ctx);
+      if (tag === "SPAN" && node.dataset?.eoForm !== undefined) return walkFormControl(node, ctx);
+      if (tag === "FIGURE" && node.dataset?.eoShape !== undefined) return walkDocShape(node);
       if (tag === "SUP" && (node.dataset?.eoNoteKind === "footnote" || node.dataset?.eoNoteKind === "endnote")) {
         return walkNoteRef(node, ctx, fmt);
       }
@@ -910,7 +945,7 @@
   }
 
   const KNOWN_DOC_EXTENSIONS = [
-    "docx?", "hwpx?", "hwtx?", "hwt", "xlsx?", "ods", "csv", "tsv", "pptx?", "ppsx", "odp", "odt", "pdf", "rtf", "md", "markdown", "txt", "pages", "eobase", "eoboard",
+    "docx?", "dotx", "hwpx?", "hwtx?", "hwt", "xlsx?", "ods", "csv", "tsv", "pptx?", "ppsx", "odp", "odt", "pdf", "rtf", "md", "markdown", "txt", "pages", "eobase", "eoboard",
   ];
   const KNOWN_DOC_EXT_RE = new RegExp(String.raw`\.(?:${KNOWN_DOC_EXTENSIONS.join("|")})$`, "i");
 

@@ -6,11 +6,13 @@
   const ACTIONS = Object.freeze({
     "file:doc-properties": "studio-cmd:doc-properties",
     "file:doc-encrypt": "studio-cmd:doc-encrypt",
+    "file:doc-template-new": "studio-cmd:doc-template-new",
     "tool:doc-compare": "studio-cmd:doc-compare",
     "edit:doc-paste-text": "studio-cmd:paste-text-only",
     "view:doc-multipage": "studio-cmd:view-multipage",
     "view:doc-fullscreen": "studio-cmd:view-fullscreen",
     "insert:doc-textbox": "studio-cmd:insert-textbox",
+    "insert:doc-form-control": "studio-cmd:insert-form-control",
     "insert:doc-equation": "studio-cmd:insert-equation",
     "insert:doc-dropcap-none": "studio-cmd:insert-dropcap-none",
     "insert:doc-dropcap-drop": "studio-cmd:insert-dropcap-drop",

@@ -179,6 +179,8 @@ const DOC_DIALOGS = [
   ["텍스트 상자 도형 서식", "slide-fmt-dialog", [selectDocText, DOC_MENU("insert-textbox"), DOC_MENU("format-textbox")]],
   ["문서 비교", "doc-compare-dialog", [DOC_MENU("doc-compare")]],
   ["하이픈 넣기", "doc-hyphenation-dialog", [DOC_MENU("layout-hyphen-options")]],
+  ["서식 파일로 새로 만들기", "doc-template-dialog", [DOC_MENU("doc-template-new")]],
+  ["양식 컨트롤", "doc-form-dialog", [selectDocText, DOC_MENU("insert-form-control")]],
 ];
 
 /** Violations the step may still have (`KNOWN_DIALOG_VIOLATIONS`), minus what the browser's fonts decide: a clipped box is listed but its absence is not an error. */

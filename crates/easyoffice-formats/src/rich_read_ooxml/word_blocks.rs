@@ -848,6 +848,57 @@ pub(super) fn custom_styles(styles: &HashMap<String, DocxStyle>) -> Vec<RichStyl
     out
 }
 
+impl DocxWalker {
+    pub(super) fn on_form_data(&mut self, events: &[XmlEvent<'_>]) {
+        self.form_state.on_ff_data(events);
+    }
+
+    pub(super) fn on_fld_char(&mut self, kind: Option<&str>) -> Result<(), EasyOfficeError> {
+        match kind {
+            Some("begin") => self.field_instruction = Some(String::new()),
+            Some("separate") if self.form_state.has_pending() => {
+                self.field_instruction = None;
+                self.form_state.in_result = true;
+            }
+            Some("separate") if self.frame_mode => {
+                let field = self
+                    .field_instruction
+                    .take()
+                    .and_then(|i| crate::rich_page_frame::field_of_instruction(&i));
+                if let Some(field) = field {
+                    self.result_field = Some(field);
+                    self.push_field_run(field)?;
+                }
+            }
+            Some("separate") => {
+                self.field_code = self
+                    .field_instruction
+                    .take()
+                    .and_then(|i| crate::rich_word_features::safe_field_code(&i));
+            }
+            Some("end") => {
+                self.field_instruction = None;
+                self.result_field = None;
+                self.field_code = None;
+                if let Some(ctrl) = self.form_state.finish() {
+                    let display = ctrl.display_text();
+                    self.text_budget
+                        .charge_run(display.len(), "DOCX 양식 컨트롤")?;
+                    if let Some(top) = self.paras.last_mut() {
+                        top.runs.push(RichRun {
+                            text: display,
+                            form_control: Some(Box::new(ctrl)),
+                            ..RichRun::default()
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 /// Gives a paragraph the look of its style where the paragraph and its runs name none of their own (a file written by another
 /// program keeps the look in the style).
 pub(super) fn apply_style_def(p: &mut RichParagraph, def: &RichStyleDef) {

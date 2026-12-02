@@ -20,6 +20,7 @@ use easyoffice_formats::rich_word_blocks::{
 };
 use easyoffice_formats::{
     EasyOfficeError, RichAlignment, RichDocument, RichImageWrap, RichParagraph, RichRun,
+    StrictJsonValue,
 };
 
 use super::{
@@ -44,6 +45,77 @@ pub(crate) fn parse_run_math(
     checked_omml(raw)
         .map(|(omml, _)| Some(omml))
         .ok_or_else(|| invalid("구조화 저장: 'math'는 크기·깊이 한도 안의 OMML 수식이어야 합니다."))
+}
+
+/// Parses `"formControl"` of a run (`checkbox` | `dropdown` | `text`) fail-closed (`PD-426`).
+pub(crate) fn parse_run_form_control(
+    run: &JsonObject,
+    budget: &mut Budget,
+) -> Result<Option<Box<easyoffice_formats::RichFormControl>>, EasyOfficeError> {
+    let Some(val) = field(run, "formControl") else {
+        return Ok(None);
+    };
+    let obj = val
+        .as_object()
+        .ok_or_else(|| invalid("구조화 저장: 'formControl'은 객체여야 합니다."))?;
+    budget.form_controls += 1;
+    if budget.form_controls > easyoffice_formats::MAX_FORM_CONTROLS_PER_DOC {
+        return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+            "구조화 저장: 양식 컨트롤 수 한도({})를 초과했습니다.",
+            easyoffice_formats::MAX_FORM_CONTROLS_PER_DOC
+        )));
+    }
+    let kind = opt_str(obj, "kind")?
+        .ok_or_else(|| invalid("구조화 저장: formControl.kind가 필요합니다."))?;
+    let name = opt_str(obj, "name")?.unwrap_or("").to_string();
+    let ctrl = match kind {
+        "checkbox" => easyoffice_formats::RichFormControl::CheckBox {
+            name,
+            checked: opt_bool(obj, "checked")?,
+            label: opt_str(obj, "label")?.unwrap_or("").to_string(),
+        },
+        "dropdown" => {
+            let items = field(obj, "options")
+                .and_then(StrictJsonValue::as_array)
+                .ok_or_else(|| invalid("구조화 저장: dropdown options 배열이 필요합니다."))?;
+            if items.is_empty() || items.len() > easyoffice_formats::MAX_FORM_DROPDOWN_OPTIONS {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(
+                    "구조화 저장: 드롭다운 항목 수가 허용 범위를 벗어났습니다.".to_string(),
+                ));
+            }
+            let mut options = Vec::with_capacity(items.len());
+            for item in items {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| invalid("구조화 저장: dropdown 항목은 문자열이어야 합니다."))?;
+                options.push(s.to_string());
+            }
+            let selected = field(obj, "selected")
+                .and_then(StrictJsonValue::as_u64)
+                .unwrap_or(0) as usize;
+            easyoffice_formats::RichFormControl::DropDown {
+                name,
+                options,
+                selected: selected.min(items.len().saturating_sub(1)),
+            }
+        }
+        "text" => easyoffice_formats::RichFormControl::TextInput {
+            name,
+            value: opt_str(obj, "value")?.unwrap_or("").to_string(),
+            default_text: opt_str(obj, "defaultText")?.unwrap_or("").to_string(),
+        },
+        other => {
+            return Err(invalid(format!(
+                "구조화 저장: 지원하지 않는 양식 컨트롤 종류 '{other}'"
+            )));
+        }
+    };
+    let checked = ctrl.checked().ok_or_else(|| {
+        EasyOfficeError::ResourceBudgetExceeded(
+            "구조화 저장: 양식 컨트롤 속성이 허용 한도를 초과했습니다.".to_string(),
+        )
+    })?;
+    Ok(Some(Box::new(checked)))
 }
 
 fn enum_of<T>(
@@ -306,6 +378,50 @@ pub(crate) fn write_run_math(out: &mut String, run: &RichRun) {
     if let Some(math) = &run.math {
         out.push_str(",\"math\":");
         push_json_str(out, math);
+    }
+    if let Some(fc) = &run.form_control {
+        out.push_str(",\"formControl\":{");
+        match fc.as_ref() {
+            easyoffice_formats::RichFormControl::CheckBox {
+                name,
+                checked,
+                label,
+            } => {
+                out.push_str("\"kind\":\"checkbox\",\"name\":");
+                push_json_str(out, name);
+                let _ = write!(out, ",\"checked\":{checked},\"label\":");
+                push_json_str(out, label);
+            }
+            easyoffice_formats::RichFormControl::DropDown {
+                name,
+                options,
+                selected,
+            } => {
+                out.push_str("\"kind\":\"dropdown\",\"name\":");
+                push_json_str(out, name);
+                let _ = write!(out, ",\"selected\":{selected},\"options\":[");
+                for (i, opt) in options.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    push_json_str(out, opt);
+                }
+                out.push(']');
+            }
+            easyoffice_formats::RichFormControl::TextInput {
+                name,
+                value,
+                default_text,
+            } => {
+                out.push_str("\"kind\":\"text\",\"name\":");
+                push_json_str(out, name);
+                out.push_str(",\"value\":");
+                push_json_str(out, value);
+                out.push_str(",\"defaultText\":");
+                push_json_str(out, default_text);
+            }
+        }
+        out.push('}');
     }
 }
 

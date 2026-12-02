@@ -48,7 +48,7 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
     "clip-copy": [...EDIT_MODULES, "BASE", "BOARD"], "clip-cut": [...DOC_SHEET_MODULES, "SLIDE", "BASE", "BOARD"], "clip-paste": [...DOC_SHEET_MODULES, "SLIDE", "BASE", "BOARD"],
     "mod-symbol": EDIT_MODULES, "doc-properties": ["DOC", "SHEET", "SLIDE"], "doc-encrypt": ["DOC", "SHEET", "SLIDE"],
     "home-strike": DOC_MODULES, "home-superscript": DOC_MODULES, "home-subscript": DOC_MODULES, "font-dialog": ["DOC"],
-    "insert-image": DOC_MODULES, "mod-endnote": DOC_MODULES, "review-accept-all": ["DOC"], "review-reject-all": ["DOC"], "doc-compare": ["DOC"],
+    "insert-image": DOC_MODULES, "mod-endnote": DOC_MODULES, "review-accept-all": ["DOC"], "review-reject-all": ["DOC"], "doc-compare": ["DOC"], "doc-template-new": ["DOC"], "insert-form-control": ["DOC"],
     "table-border-bg": DOC_MODULES, "table-cell-props": DOC_MODULES, "table-col-equal": DOC_MODULES, "table-split": DOC_MODULES,
     // Every ribbon command exists for the five editing modules, so its menu item is enabled in all
     // of them (PD-098: the menu bar reaches every command the ribbon has).

@@ -266,6 +266,7 @@ pub(crate) fn push_docx_paragraph_runs(out: &mut String, p: &RichParagraph, link
             || r.bookmark_start.is_some()
             || r.bookmark_end.is_some()
             || r.math.is_some()
+            || r.form_control.is_some()
     }) {
         let want_comment = run.comment_id;
         let want_rev = run.revision.as_ref();
@@ -357,6 +358,8 @@ pub(crate) fn push_docx_paragraph_runs(out: &mut String, p: &RichParagraph, link
         } else if let Some(math) = &run.math {
             // The equation as the file wrote it (checked when it was read or saved), in place of the run.
             out.push_str(math);
+        } else if let Some(fc) = &run.form_control {
+            crate::rich_form_controls::push_docx_form_control(out, fc);
         } else if !run.text.is_empty() {
             let properties = docx_run_properties(run);
             out.push_str("<w:r>");

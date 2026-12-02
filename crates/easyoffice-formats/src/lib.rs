@@ -88,6 +88,7 @@ mod rich_char_spacing;
 mod rich_defaults;
 pub mod rich_document;
 mod rich_font_face;
+pub mod rich_form_controls;
 mod rich_image;
 mod rich_image_layout;
 mod rich_image_probe;
@@ -198,6 +199,10 @@ pub use rich_document::{
     MAX_PARA_SPACING_TWIPS, MAX_TOC_LEVEL, MAX_TOC_PAGE, TOC_BOOKMARK_PREFIX,
 };
 pub use rich_font_face::{font_face, MAX_FONT_FACE_BYTES};
+pub use rich_form_controls::{
+    docx_bytes_to_dotx, pack_dotx_rich, RichFormControl, MAX_FORM_CONTROLS_PER_DOC,
+    MAX_FORM_DROPDOWN_OPTIONS, MAX_FORM_FIELD_BYTES,
+};
 pub use rich_image::{
     check_document_images, ImageBudget, RichImage, IMAGE_PLACEHOLDER_TEXT, MAX_ALT_TEXT_BYTES,
     MAX_IMAGES_PER_DOCUMENT, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_TOTAL_IMAGE_BYTES,

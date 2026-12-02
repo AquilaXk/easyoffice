@@ -13,6 +13,11 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     // 파일 / 도구
     sc!("file:doc-properties", "문서 속성…", "doc-properties"),
     sc!("file:doc-encrypt", "암호로 암호화…", "doc-encrypt"),
+    sc!(
+        "file:doc-template-new",
+        "서식 파일로 새로 만들기…",
+        "doc-template-new"
+    ),
     sc!("tool:doc-compare", "문서 비교…", "doc-compare"),
     // 편집
     sc!("edit:doc-paste-text", "텍스트만 유지", "paste-text-only"),
@@ -21,6 +26,11 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     sc!("view:doc-fullscreen", "전체 화면", "view-fullscreen"),
     // 삽입
     sc!("insert:doc-textbox", "텍스트 상자", "insert-textbox"),
+    sc!(
+        "insert:doc-form-control",
+        "양식 컨트롤…",
+        "insert-form-control"
+    ),
     sc!("insert:doc-equation", "수식", "insert-equation"),
     sc!("insert:doc-dropcap-none", "없음", "insert-dropcap-none"),
     sc!(

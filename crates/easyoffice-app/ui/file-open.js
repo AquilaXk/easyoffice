@@ -18,7 +18,7 @@
   const GRID_LIMITS = { maxRows: 1048576, maxCols: 16384 }; // the sheet editor addresses the full XLSX grid (A..XFD)
   const MODULE_LABELS = { DOC: "문서", HWP: "한글 문서", SHEET: "스프레드시트", SLIDE: "프레젠테이션", BASE: "데이터베이스", BOARD: "보드", PDF: "PDF 스튜디오" };
   const SUPPORTED_EXTENSIONS = [
-    "docx", "doc", "odt", "rtf", "md", "markdown", "txt",
+    "docx", "dotx", "doc", "odt", "rtf", "md", "markdown", "txt",
     "hwp", "hwpx", "hwt", "hwtx",
     "xlsx", "xls", "ods", "csv", "tsv",
     "pptx", "ppt", "ppsx", "odp",
@@ -971,7 +971,7 @@
   }
 
   const EXT_TO_FORMAT = Object.freeze({
-    docx: "docx", doc: "docx", odt: "odt", rtf: "rtf", md: "md", markdown: "md", txt: "txt",
+    docx: "docx", dotx: "docx", doc: "docx", odt: "odt", rtf: "rtf", md: "md", markdown: "md", txt: "txt",
     hwpx: "hwpx", hwp: "hwp", hwt: "hwp", hwtx: "hwpx",
     xlsx: "xlsx", xls: "xls", ods: "ods", csv: "csv", tsv: "tsv",
     pptx: "pptx", ppsx: "ppsx", ppt: "pptx", odp: "odp", pdf: "pdf",

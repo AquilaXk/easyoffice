@@ -33,7 +33,8 @@
   // to `base` together, as before (revision and comment wrappers span runs).
   function runSpecs(runs, noteSeq, base) {
     const isMath = (run) => typeof run?.math === "string" && run.math.startsWith("<m:oMath");
-    const special = (run) => isFieldCode(run?.fieldCode) || isBookmarkName(run?.bookmarkStart) || isBookmarkName(run?.bookmarkEnd) || isMath(run);
+    const isForm = (run) => Boolean(run?.formControl && typeof run.formControl === "object");
+    const special = (run) => isFieldCode(run?.fieldCode) || isBookmarkName(run?.bookmarkStart) || isBookmarkName(run?.bookmarkEnd) || isMath(run) || isForm(run);
     if (!Array.isArray(runs) || !runs.some(special)) return base(runs, noteSeq);
     const out = [];
     let plain = [];
@@ -50,6 +51,10 @@
       if (isMath(run)) {
         out.push(host.__EASYOFFICE_DOC_WORD_BLOCKS__.mathSpec(run));
         continue;
+      }
+      if (isForm(run)) {
+        const fcSpec = host.__EASYOFFICE_DOC_FORM_CONTROLS__?.formControlSpec(run);
+        if (fcSpec) { out.push(fcSpec); continue; }
       }
       if (isBookmarkName(run.bookmarkStart)) out.push(markerSpec("start", run.bookmarkStart));
       const pieces = base([{ ...run, fieldCode: undefined, bookmarkStart: undefined, bookmarkEnd: undefined }], noteSeq);

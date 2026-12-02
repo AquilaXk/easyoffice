@@ -192,6 +192,8 @@ pub struct RichRun {
     /// An equation: the checked OMML (`<m:oMath>` or `<m:oMathPara>`) that DOCX keeps as it was written; `text` is its
     /// linear text for the formats that have no equations (PD-401).
     pub math: Option<String>,
+    /// Legacy WordprocessingML form control (`w:ffData`: checkbox, dropdown, text input; PD-426).
+    pub form_control: Option<Box<crate::RichFormControl>>,
 }
 
 /// A value the page fills in at each page it is drawn on.

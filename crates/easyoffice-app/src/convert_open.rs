@@ -618,6 +618,9 @@ fn decode_response_with_deck(
     out.push_str("],");
     match &decoded.content {
         DecodedContent::Document(doc) => {
+            if file_name.to_ascii_lowercase().ends_with(".dotx") {
+                out.push_str("\"isTemplate\":true,");
+            }
             write_page_setup(&mut out, &doc.page_frame);
             if doc.page_frame.first_page_different {
                 out.push_str("\"firstPageDifferent\":true,");

@@ -297,8 +297,13 @@ impl EasyOfficeIpcRouter {
                 let dst_bytes = write_hwp(&hwpx, writers.hwp, writers.thumbnail)?;
                 (hwpx.len(), dst_bytes)
             } else {
-                let dst_bytes =
+                let mut dst_bytes =
                     encode_target(content, dst_fmt, src_fmt, title, writers, &mut warnings)?;
+                if dst_ext.eq_ignore_ascii_case("dotx")
+                    && matches!(content, StructuredContent::Document(..))
+                {
+                    dst_bytes = easyoffice_formats::docx_bytes_to_dotx(&dst_bytes)?;
+                }
                 let source_len = if for_save || size_fmt == dst_fmt {
                     dst_bytes.len()
                 } else {
