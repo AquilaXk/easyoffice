@@ -56,7 +56,10 @@ impl StyleGen {
 
     /// Graphic style: fill, line (color and width) and the dash and shadow of the element's effects.
     /// `mirror` also writes its flips as `style:mirror` (pictures; shapes mirror their geometry).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "ODP graphic style writer threads fill, line, effects, mirror flag, bounds, and media registries"
+    )]
     fn add_graphic(
         &mut self,
         fill: Option<&str>,

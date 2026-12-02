@@ -645,7 +645,10 @@ fn build_shape_path_ops(kind: SheetShapeKind, x: f64, y: f64, w: f64, h: f64) ->
 }
 
 /// Renders worksheet floating shapes and text boxes onto the PDF page canvas (`PD-425`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF floating shape renderer takes canvas, styling, grid geometry, page axes, and scale explicitly"
+)]
 pub(crate) fn draw_sheet_floating_shapes(
     canvas: &mut Canvas,
     styling: &SheetStyling,

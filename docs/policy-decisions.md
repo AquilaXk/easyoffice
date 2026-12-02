@@ -7408,7 +7408,7 @@
 - **Verified by** `cargo test -p easyoffice-formats --test ooxml_crypto_pd424 --test encrypted_containers_pd321`, `cargo test -p easyoffice-app --test ooxml_open_password_ipc_pd424 --lib webui_assets`, `cargo test -p easyoffice-desktop native_menu`, `node scripts/verify-licenses.mjs`, `node scripts/check-repo-hygiene.mjs`, `node --test scripts/test-webui-ooxml-password-pd424.mjs scripts/test-webui-native-menu.mjs scripts/test-webui-sheet-native-menu.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-no-explanations.mjs`.
 - **Revisit when** ODF 1.3(`META-INF/manifest.xml`) 또는 PDF 암호화 저장·복호화를 도입할 때.
 
-## PD-425 — 시트 도형·텍스트 상자(`ECMA-376 §20.5.2.29 <xdr:sp>`) 모델·XLSX 왕복·PDF·화면 구현 (2026-12-02)
+## PD-426 — 시트 도형·텍스트 상자(`ECMA-376 §20.5.2.29 <xdr:sp>`) 모델·XLSX 왕복·PDF·화면 구현 (2026-12-02)
 
 - **Decision (P2.3 로드맵)** `docs/office-parity.md`의 시트 `도형·텍스트 상자` 없음을 `있음`으로 완성해 시트 기준 기능 완성도를 100.0%(58/58, 전체 95.3%)에 맞춘다.
   1. **엔진 모델·XLSX·PDF (`sheet_shapes.rs`, `xlsx_drawings.rs`, `pdf_sheet_media.rs`)**: `SheetFloatingShape`와 `SheetShapeKind` 8종(`rect`·`roundRect`·`ellipse`·`triangle`·`diamond`·`rightArrow`·`callout`·`textBox`), 채우기/투명(`a:noFill`), 선 색·두께(centipt), 텍스트·글꼴 크기·굵게·기울임꼴, 2셀 앵커를 `SheetStyling::shapes`에 둔다. `xlsx_drawings.rs`가 차트·그림과 함께 단일 `xl/drawings/drawing*.xml` 안에서 `<xdr:sp>`(`cNvSpPr txBox="1"`, `a:prstGeom`, `a:solidFill`/`a:noFill`, `a:ln`, `xdr:txBody`)를 읽고 쓴다. PDF 출력은 도형 벡터 경로와 텍스트를 페이지 위에 그린다. 상한은 시트당 64개·통합 문서 256개·텍스트 8,192바이트·선 두께 100pt·글꼴 6..=144pt로 Fail-Closed 강제한다. ODS·CSV·TSV 저장은 `convert_structured_loss.rs`로 미저장 경고를 낸다.
@@ -7418,7 +7418,7 @@
 - **Verified by** `cargo test -p easyoffice-formats --test sheet_shapes_pd425`, `cargo test -p easyoffice-app --test sheet_shapes_ipc_pd425`, `cargo test -p easyoffice-desktop native_menu`, `node --test scripts/test-webui-sheet-shapes-pd425.mjs scripts/test-webui-sheet-native-menu.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** 시트 도형 그룹화·회전·그라데이션 채우기나 ODS `<draw:custom-shape>` 왕복을 도입할 때.
 
-## PD-426 — 문서 창 잔여 5건 완성(`.dotx` 서식 파일·도형 서식 편집·차트 재편집·양식 컨트롤 `w:ffData`·편지 병합 데이터 원본) (2026-12-02)
+## PD-427 — 문서 창 잔여 5건 완성(`.dotx` 서식 파일·도형 서식 편집·차트 재편집·양식 컨트롤 `w:ffData`·편지 병합 데이터 원본) (2026-12-02)
 
 - **Decision (P2.4 로드맵)** `docs/office-parity.md`의 문서 잔여 없음 1건·일부 4건을 모두 `있음`으로 완성해 문서 기준 기능 완성도를 100.0%(67/67, 전체 97.1%)에 맞춘다.
   1. **`.dotx` 서식 파일 및 클린룸 서식 목록 (`rich_form_controls.rs`, `convert_ipc.rs`, `convert_open.rs`, `doc-templates.js`)**: `pack_dotx_rich`/`docx_bytes_to_dotx`가 `[Content_Types].xml`에 `wordprocessingml.template.main+xml`을 기록하고, `.dotx` 열기 응답은 `isTemplate: true`를 반환한다. `파일 ▸ 서식 파일로 새로 만들기…`(macOS `file:doc-template-new`)는 외부 에셋 없는 클린룸 한국어 서식 5종(빈 문서·업무 보고서·회의록·이력서·기안문)과 `.dotx` 열기 버튼을 제공한다.
@@ -7428,7 +7428,7 @@
 - **Verified by** `cargo test -p easyoffice-formats --test doc_templates_forms_pd426`, `cargo test -p easyoffice-app --test doc_templates_forms_ipc_pd426 --lib webui_assets`, `cargo test -p easyoffice-desktop native_menu`, `node --test scripts/test-webui-doc-parity-pd426.mjs scripts/test-webui-native-menu.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** DOC 차트를 OOXML 네이티브 `word/charts/chart*.xml`로 직접 기록하거나 편지 병합에 `.xlsx` 시트 원본을 직접 연결할 때.
 
-## PD-427 — 슬라이드 잔여 10건·ODP 확장·테마 글꼴/마스터 기본 서식 완성 (2026-12-02)
+## PD-428 — 슬라이드 잔여 10건·ODP 확장·테마 글꼴/마스터 기본 서식 완성 (2026-12-02)
 
 - **Decision (P2.2 + P3.1 로드맵)** `docs/office-parity.md`의 슬라이드 잔여 `일부` 10건과 ODP 확장·테마 글꼴(`TODO.md` 7~10·103번)을 모두 완성해 문서 100.0%(67/67)·시트 100.0%(58/58)·슬라이드 100.0%(47/47)·전체 100.0%(172/172)에 도달한다.
   1. **마스터 개체·기본 서식·테마 글꼴 (`rich_slide_ext/parity.rs`, `pptx_deck_settings.rs`, `pptx_master_ext.rs`, `pdf_slide.rs`, `slide-parity-ui.js`, `slide-colors.js`)**: `DeckSettings`에 `font_scheme`(`ThemeFontScheme`, `theme1.xml` `a:fontScheme`), `master_defaults`(`MasterTextDefaults`, `slideMaster1.xml` `p:txStyles`), `master_elements`(최대 32개, `slideMaster1.xml` 배경 개체)를 추가했다. 모든 슬라이드와 PDF 페이지 아래층에 마스터 개체를 그리고 색 구성표 대화상자에서 테마 글꼴 6종을 함께 고른다.
@@ -7438,7 +7438,7 @@
 - **Verified by** `cargo test -p easyoffice-formats --test slide_parity_pd427 --test slide_ext_pd394 --test slide_media_pd404 --test slide_text_fx_pd408`, `cargo test -p easyoffice-app --test slide_parity_ipc_pd427 --lib webui_assets`, `node --test scripts/test-webui-slide-parity-pd427.mjs scripts/test-webui-slide-*.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** 온라인 비디오 임베드, 오디오 녹음, 개요 인쇄, 유인물 머리글·바닥글 또는 10 MiB 이상 대용량 미디어 스트리밍을 도입할 때.
 
-## PD-428 — 시트 2차 확장(ODS 수동 쪽 나누기·PDF 스파크라인·상태바 집계·네이티브 체크·이동 옵션·색 정렬·아이콘 필터·통합 연결·셀 스타일 2차) (2026-12-02)
+## PD-429 — 시트 2차 확장(ODS 수동 쪽 나누기·PDF 스파크라인·상태바 집계·네이티브 체크·이동 옵션·색 정렬·아이콘 필터·통합 연결·셀 스타일 2차) (2026-12-02)
 
 - **Decision (P2.3 확장)** `TODO.md`에 남아 있던 시트 확장 항목을 엔진·데스크톱 셸·화면에 일괄 구현한다.
   1. **ODS 수동 쪽 나누기 & PDF 벡터 스파크라인 (`ods_styles.rs`, `ods_default_style.rs`, `ods_page.rs`, `odf_hwpx_codecs.rs`, `pdf_sheet_sparkline.rs`, `pdf_sheet_media.rs`)**: ODS `style:table-row-properties`·`style:table-column-properties`에 `fo:break-before="page"`를 쓰고 읽으며 상한(`MAX_PAGE_BREAKS = 1,026`)으로 Fail-Closed 제한한다. PDF 시트 출력은 `Line`·`Column`·`WinLoss` 스파크라인(축·색·최소/최대·빈 셀·RTL·선 굵기)을 셀 좌표 위에 벡터 경로로 직접 그린다.
@@ -7448,19 +7448,19 @@
 - **Verified by** `cargo test -p easyoffice-formats --test sheet_extensions_pd428`, `cargo test -p easyoffice-desktop native_menu`, `cargo test -p easyoffice-app --lib webui_assets`, `node --test scripts/test-webui-sheet-extensions-pd428.mjs scripts/test-webui-sheet-*.mjs scripts/test-webui-no-explanations.mjs scripts/test-webui-menu-kinds.mjs scripts/test-webui-native-menu.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** ODS 스파크라인 확장 요소(`<calcext:sparkline-groups>`) 또는 ODS 명명 셀 스타일 왕복을 도입할 때.
 
-## PD-429 — 문서 창 2차 확장(`w14` 텍스트 효과 대화상자·`scaleX` 글자 배율·기호 글꼴/하위 집합·그림 임의 오프셋/표 칸 그림·비대칭/구역별 단) (2026-12-02)
+## PD-430 — 문서 창 2차 확장(`w14` 텍스트 효과 대화상자·`scaleX` 글자 배율·기호 글꼴/하위 집합·그림 임의 오프셋/표 칸 그림·비대칭/구역별 단) (2026-12-02)
 
 - **Decision (P2.4 확장)** `TODO.md`에 남아 있던 문서 창 확장 항목을 엔진·IPC·화면에 일괄 구현한다.
   1. **`w14` 텍스트 효과 서식 (`rich_char_fx.rs`, `rich_char_adv.rs`, `rich_run_writers.rs`, `rich_read_ooxml/styles.rs`, `convert_structured.rs`, `doc-runs.js`, `doc-text-fx.js`, `doc-font-dialog.js`)**: `TextFx`에 단색 채우기(`w14:textFill`), 윤곽선 색·두께(`w14:textOutline`, 1..=400 quarter-pt Fail-Closed), 그림자(`w14:shadow`), 네온(`w14:glow`), 반사(`w14:reflection`)를 추가해 DOCX와 구조화 JSON을 왕복한다. 글꼴 대화상자의 `텍스트 효과(E)…` 단추를 활성화해 `#doc-textfx-dialog`로 편집하고 미리 보기와 편집기 본문에 반영한다.
   2. **서체 변형 비의존 글자 배율 (`doc-runs.js`)**: 배율(`scalePercent != 100`)을 `font-stretch` 대신 `display: inline-block; transform: scaleX(…); transform-origin: left center`로 그려 폭 변형이 없는 한글·영문 서체에서도 배율이 그대로 드러나게 한다.
   3. **기호 대화상자 글꼴·하위 집합 (`doc-symbol-dialog.js`, `index.html`)**: `#symbol-picker-dialog`에 글꼴 선택(`#symbol-font-select`)과 하위 집합 선택(`#symbol-subset-select`, 그리스 문자·괘선 포함 9종)을 추가해 선택 글꼴로 미리 보고 삽입한다.
   4. **그림 임의 위치·표 칸 안 그림 (`rich_image_layout.rs`, `rich_image_writers.rs`, `rich_read_images.rs`, `convert_structured_table.rs`, `doc-word-model.js`, `doc-word-image.js`, `save-payload.js`)**: `RichImageLayout`에 `pos_x_emu`·`pos_y_emu`(±20,000,000 EMU Fail-Closed)를 추가해 DOCX `wp:positionH/V > wp:posOffset`를 왕복하고, `readCellImagesIn`이 `imageFlags(img)`를 포함해 표 칸 안 그림의 배치·자르기·회전·위치를 그대로 저장한다.
-  5. **비대칭 단 너비 표시·구역별 단 (`doc-word-columns.js`, `content.css`, `index.html`)**: `#doc-columns-dialog`에 1열·2열 너비(mm)와 `적용 대상`(`문서 전체`/`이 구역`)을 추가하고, 왼쪽/오른쪽 비대칭 2단은 CSS Grid 비율(`--eo-col-w1`, `--eo-col-w2`)로 화면에 직접 그린다.
+  5. **비대칭 단 너비 표시·구역별 단 (`doc-word-columns.js`, `content.css`, `index.html`)**: `#doc-columns-dialog`에 1열·2열 너비(mm)와 `적용 대상`(`문서 전체`/`이 구역`)을 추가하고, 왼쪽/오른쪽 비대칭 2단은 CSS Grid 비율(`--col-w1`, `--col-w2`)로 화면에 직접 그린다.
 - **재사용 판단 (구현 원칙 3단계)** (1) 신규 외부 크레이트를 추가하지 않았다. (2) 기존 `TextFx`, `CharAdvanced`, `RichImageLayout`, `docx_run_properties`, `doc-runs.js`, `doc-word-model.js`, `sheet-dialog-kit.js`를 확장했다. (3) 이식한 외부 코드는 없다.
 - **Verified by** `cargo test -p easyoffice-formats --test doc_extensions_pd429 --test doc_parity_pd395 --test char_fx_pd376`, `cargo test -p easyoffice-app --lib char_open_type_tests --lib webui_assets`, `node --test scripts/test-webui-doc-extensions-pd429.mjs scripts/test-webui-doc-font-*.mjs scripts/test-webui-doc-word-*.mjs scripts/test-webui-session-context.mjs scripts/test-design-guard.mjs scripts/test-webui-no-explanations.mjs`, `node scripts/check-repo-hygiene.mjs`.
 - **Revisit when** 수식 입력 필드용 KaTeX woff2 글꼴 번들링 및 `--serve` 이진 서빙을 도입할 때.
 
-## PD-430 — Pages 포맷·문서 사이드바 확장 UI 연결 및 `.pages` 한영 글꼴 분할 저장 (2026-12-02)
+## PD-431 — Pages 포맷·문서 사이드바 확장 UI 연결 및 `.pages` 한영 글꼴 분할 저장 (2026-12-02)
 - **Status** Implemented (`feat/p2-p3-office-parity`).
 - **Context** 문서 엔진이 이미 지원하는 합자·기준선 이동·첫 글자 확대·윤곽선·그림자·오른쪽 들여쓰기·다단·탭 정지·페이지 설정이 Pages 사이드바에 연결되지 않았고, `.pages` 저장은 한글·영어 글꼴 쌍의 동아시아 글꼴을 떨어뜨린 채 경고에 세고 있었다.
 - **Decision**
@@ -7471,7 +7471,7 @@
 - **Verified by** `crates/easyoffice-formats/tests/pages_extensions_pd430.rs`, `crates/easyoffice-formats/tests/font_east_asia_pd376.rs`, `scripts/test-webui-pages-sidebar-pd430.mjs`, `scripts/test-webui-pages-official-pd399.mjs`, `scripts/test-webui-family-look-pd361.mjs`, `scripts/test-design-guard.mjs`, `scripts/test-webui-theme.mjs`.
 - **Revisit when** 실제 `.pages` 문서로 `baseline_shift`·`kerning`·`tracking`·단락/줄 간격 단위를 실측해 나머지 `.pages` 손실 경고를 줄일 때.
 
-## PD-431 — 한글 편집기 공식 단축키(`Ctrl+N,P`·`Alt+Shift+Enter`), 보안 메뉴(`문서 암호 해제`·`배포용 문서 편집`), 웹 메뉴 대화상자 추가 (2026-12-02)
+## PD-432 — 한글 편집기 공식 단축키(`Ctrl+N,P`·`Alt+Shift+Enter`), 보안 메뉴(`문서 암호 해제`·`배포용 문서 편집`), 웹 메뉴 대화상자 추가 (2026-12-02)
 - **Status** Implemented (`feat/p2-p3-office-parity`).
 - **Context** 한글 창에서 `쪽 번호 매기기`(`Ctrl+N,P`)·`구역 나누기`(`Alt+Shift+Enter`) 공식 단축키, `보안` 메뉴의 `문서 암호 해제`·`배포용 문서 편집`, 임베드 밖 웹 폴백 메뉴의 `글자 모양…`·`문단 모양…`·`표 나누기`가 빠져 있었다.
 - **Decision**
@@ -7482,7 +7482,7 @@
 - **Verified by** `node scripts/build-hwp-studio.mjs`, `scripts/test-hwp-extensions-pd431.mjs`, `scripts/test-hwp-studio.mjs`, `scripts/test-webui-native-menu.mjs`, `scripts/test-webui-menu-kinds.mjs`, `cargo test -p easyoffice-desktop native_menu`.
 - **Revisit when** `rhwp` 업스트림에 문서 요약 API(`파일 ▸ 문서 정보`)가 추가되거나 투명 글자 층 글꼴 처리 정책이 확정될 때.
 
-## PD-432 — 코파일럿 포인터 실제 조작을 내장 한글 편집기와 시트 서식·차트·정렬로 확장 (2026-12-02)
+## PD-433 — 코파일럿 포인터 실제 조작을 내장 한글 편집기와 시트 서식·차트·정렬로 확장 (2026-12-02)
 - **Status** Implemented (`feat/p2-p3-office-parity`).
 - **Context** `PD-392`에서 시트 실제 조작은 셀 쓰기·굵게·행/열 1줄 삽입만 지원했고, 내장 한글 편집기(`hwp-studio` iframe)는 `planners.HWP`가 `null`이라 연출 경로로만 떨어졌다.
 - **Decision**

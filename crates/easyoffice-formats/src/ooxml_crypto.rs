@@ -761,7 +761,10 @@ pub fn encrypt_ooxml_agile(zip_bytes: &[u8], password: &str) -> Result<Vec<u8>, 
     res
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Agile encryption helper accepts pre-generated cryptographic salt, key, verifier, and HMAC buffers explicitly"
+)]
 fn encrypt_ooxml_agile_inner(
     zip_bytes: &[u8],
     password: &str,

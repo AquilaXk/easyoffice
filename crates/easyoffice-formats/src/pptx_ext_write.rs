@@ -431,7 +431,10 @@ fn behaviors(out: &mut String, ids: &mut Ids, a: &SlideAnim, spid: usize) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "animation paragraph writer threads XML buffer, id counter, target shape, clip parts, and slide rels"
+)]
 fn effect_par(
     out: &mut String,
     ids: &mut Ids,
@@ -491,7 +494,6 @@ fn click_groups<'a>(steps: &[Step<'a>]) -> Vec<Vec<Vec<Step<'a>>>> {
 }
 
 /// The groups of one click: each group starts when the one before it ends, its effects start together.
-#[allow(clippy::too_many_arguments)]
 fn click_body(
     out: &mut String,
     n: &mut Ids,
@@ -527,7 +529,10 @@ fn click_body(
 }
 
 /// The sequence of a trigger (`interactiveSeq`): a click on the shape `trigger` plays its effects, once per click.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "interactive trigger writer threads XML buffer, id counter, trigger shape, clip parts, and slide rels"
+)]
 fn trigger_seq(
     out: &mut String,
     n: &mut Ids,
@@ -560,7 +565,10 @@ fn trigger_seq(
 
 /// `p:timing` of a slide. `ids` maps element and group ids to shape ids; `text_shapes` holds the shape
 /// ids that go into `p:bldLst` (shapes and text boxes).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "slide timing writer threads XML buffer, shape id maps, media clips, clip parts, and slide rels"
+)]
 pub(crate) fn push_timing(
     out: &mut String,
     anims: &[SlideAnim],

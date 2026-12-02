@@ -159,7 +159,10 @@ pub fn refresh_logged(app: &AppHandle) {
 
 /// A window reports its menu kind, its theme and the items its module cannot use.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri IPC command parameters mirror the frontend menu state payload fields"
+)]
 pub fn report_menu_state(
     _caller: ShellCaller,
     app: AppHandle,

@@ -143,7 +143,10 @@ pub(crate) fn body_pr_3d_xml(fx: Option<&ElementFx>) -> String {
 }
 
 /// Writes rich paragraphs (`ElementFx::paragraphs`) with per-paragraph levels/formatting and per-run styling.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "rich paragraph XML writer threads output buffer, default run and paragraph styles, media parts, and rels"
+)]
 pub(crate) fn write_rich_paragraphs(
     out: &mut String,
     paragraphs: &[SlideRichParagraph],
@@ -566,7 +569,10 @@ pub(crate) fn scan_wordart_parity(
 }
 
 /// Scans per-paragraph & per-run rich formatting from `<p:txBody>`; returns empty when uniform.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "rich paragraph XML scanner threads events, theme palette, and inherited run and paragraph defaults"
+)]
 pub(crate) fn scan_rich_paragraphs(
     events: &[XmlEvent<'_>],
     palette: &PptxThemePalette,

@@ -306,7 +306,10 @@ pub(crate) fn read_master_defaults(master_xml: &str) -> Option<MasterTextDefault
 }
 
 /// Parses non-placeholder shapes, text boxes, and images from `slideMaster1.xml`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "slide master reader threads XML, rels, ZIP map, scale factors, theme palette, image cache, and budget"
+)]
 pub(crate) fn read_master_elements(
     master_xml: &str,
     master_rels: &HashMap<String, String>,
@@ -393,7 +396,10 @@ pub(crate) fn read_master_elements(
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "slide master picture parser threads XML events, scale factors, rels, ZIP map, image cache, and budget"
+)]
 fn parse_master_pic(
     events: &[XmlEvent<'_>],
     seq: usize,

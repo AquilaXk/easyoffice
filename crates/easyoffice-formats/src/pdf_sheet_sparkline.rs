@@ -247,7 +247,10 @@ fn draw_sparkline_cell(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PDF sparkline renderer takes canvas, sheet cell index, styling, and page axis coordinates explicitly"
+)]
 pub(crate) fn draw_sheet_sparklines(
     canvas: &mut Canvas,
     sheet_name: &str,
