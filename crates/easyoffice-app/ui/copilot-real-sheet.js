@@ -15,9 +15,26 @@
   const MAX_CELLS = 40;
   const MAX_FORMAT_CELLS = 24;
   const COORD = /^[A-Z]{1,3}[1-9][0-9]{0,6}$/;
-  const FORMAT_KEYS = new Set(["op", "type", "kind", "sheet", "range", "bold"]);
+  const SAFE_HEX = /^#?([0-9a-f]{6})$/i;
+  const FORMAT_KEYS = new Set(["op", "type", "kind", "sheet", "range", "bold", "italic", "underline", "fill", "color", "numFmt"]);
+  const CHART_TYPES = new Set(["column", "bar", "line", "pie", "scatter", "doughnut", "radar", "bubble", "stock", "combo"]);
   const BOLD = /^(600|700|bold)$/;
   const opKind = (op) => String(op?.op || op?.type || op?.kind || "").trim();
+
+  function normalizeHex(raw) {
+    const m = SAFE_HEX.exec(String(raw ?? "").trim());
+    return m ? `#${m[1].toLowerCase()}` : null;
+  }
+
+  function numFmtButtonFor(raw) {
+    const fmt = String(raw ?? "").trim();
+    if (!fmt || /^general$/i.test(fmt)) return "general";
+    if (fmt.includes("%")) return "percent";
+    if (fmt.includes("₩") || fmt.includes("$")) return "currency";
+    if (/^#,##0(?:\.0+)?$/.test(fmt)) return "number";
+    if (/yyyy/i.test(fmt)) return "date";
+    return null;
+  }
 
   function createSheetPlanner({ document, getActiveSheetName, getSheetController }) {
     const cellEl = (coord) => () => document.querySelector(`#pane-sheet td[data-cell="${coord}"]`);
@@ -39,9 +56,49 @@
     }
 
     function formatSupport(op) {
-      if (!sameSheet(op) || op.bold !== true || !Object.keys(op).every((key) => FORMAT_KEYS.has(key))) return 0;
+      if (!sameSheet(op) || !Object.keys(op).every((key) => FORMAT_KEYS.has(key))) return 0;
       const range = nameApi()?.parseAddress(String(op.range || "").trim().toUpperCase());
-      return range && (range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1) <= MAX_FORMAT_CELLS ? 1 : 0;
+      if (!range || (range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1) > MAX_FORMAT_CELLS) return 0;
+      let actions = 0;
+      if (op.bold !== undefined) {
+        if (op.bold !== true) return 0;
+        actions += 1;
+      }
+      if (op.italic !== undefined) {
+        if (op.italic !== true) return 0;
+        actions += 1;
+      }
+      if (op.underline !== undefined) {
+        if (op.underline !== true) return 0;
+        actions += 1;
+      }
+      if (op.fill !== undefined) {
+        if (!normalizeHex(op.fill)) return 0;
+        actions += 1;
+      }
+      if (op.color !== undefined) {
+        if (!normalizeHex(op.color)) return 0;
+        actions += 1;
+      }
+      if (op.numFmt !== undefined) {
+        if (!numFmtButtonFor(op.numFmt)) return 0;
+        actions += 1;
+      }
+      return actions > 0 ? actions : 0;
+    }
+
+    function chartSupport(op) {
+      if (!sameSheet(op)) return 0;
+      const raw = String(op.dataRange ?? op.range ?? "").trim().toUpperCase().replace(/^[^!]+!/, "");
+      const range = nameApi()?.parseAddress(raw);
+      const chartType = String(op.chartType || op.chartKind || "column").trim().toLowerCase();
+      return range && CHART_TYPES.has(chartType) ? 2 : 0;
+    }
+
+    function sortSupport(op) {
+      if (!sameSheet(op) || String(op.action || "").trim() !== "sort") return 0;
+      const range = nameApi()?.parseAddress(String(op.range || "").trim().toUpperCase().replace(/^[^!]+!/, ""));
+      return range && range.r2 > range.r1 ? 2 : 0;
     }
 
     function structureSupport(op) {
@@ -56,6 +113,8 @@
       const kind = opKind(op);
       if (kind === "sheet.write") return writeSupport(op);
       if (kind === "sheet.format") return formatSupport(op);
+      if (kind === "sheet.chart") return chartSupport(op);
+      if (kind === "sheet.sort_filter") return sortSupport(op);
       return kind === "sheet.structure" ? structureSupport(op) : 0;
     }
 
@@ -84,53 +143,146 @@
       return { steps, locations: [{ module: "SHEET", label: range, sheet: getActiveSheetName(), range }] };
     }
 
-    function planBold(op) {
+    function selectRangeSteps(range) {
       const { refOf } = refs();
-      const range = nameApi().parseAddress(String(op.range).trim().toUpperCase());
       const first = refOf(range.r1, range.c1);
       const last = refOf(range.r2, range.c2);
-      const coords = [];
-      for (let r = range.r1; r <= range.r2; r += 1) for (let c = range.c1; c <= range.c2; c += 1) coords.push(refOf(r, c));
-      // 이미 굵은 칸이 있으면 단추가 굵게를 풀어 버린다: 내부 경로가 맞다.
-      const snap = store();
-      if (coords.some((coord) => BOLD.test(String(snap[coord]?.style?.fontWeight ?? "")))) return null;
       const picked = () => {
         const sel = getSheetController().getSelectionRange?.();
         return Boolean(sel) && sel.r1 === range.r1 && sel.c1 === range.c1 && sel.r2 === range.r2 && sel.c2 === range.c2;
       };
-      const steps = [];
-      if (first === last) steps.push({ act: "click", label: `${first} 선택`, find: cellEl(first), expect: picked });
-      else {
-        steps.push({
-          act: "drag",
-          label: `${first}:${last} 선택`,
-          find: cellEl(first),
-          to: () => {
-            const r = cellEl(last)()?.getBoundingClientRect();
-            return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 0, y: 0 };
+      if (first === last) return { first, last, steps: [{ act: "click", label: `${first} 선택`, find: cellEl(first), expect: picked }] };
+      return {
+        first,
+        last,
+        steps: [
+          {
+            act: "drag",
+            label: `${first}:${last} 선택`,
+            find: cellEl(first),
+            to: () => {
+              const r = cellEl(last)()?.getBoundingClientRect();
+              return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 0, y: 0 };
+            },
+            expect: picked,
           },
-          expect: picked,
+        ],
+      };
+    }
+
+    function planFormat(op) {
+      const { refOf } = refs();
+      const range = nameApi().parseAddress(String(op.range).trim().toUpperCase());
+      const coords = [];
+      for (let r = range.r1; r <= range.r2; r += 1) for (let c = range.c1; c <= range.c2; c += 1) coords.push(refOf(r, c));
+      const snap = store();
+      if (op.bold === true && coords.some((coord) => BOLD.test(String(snap[coord]?.style?.fontWeight ?? "")))) return null;
+      if (op.italic === true && coords.some((coord) => String(snap[coord]?.style?.fontStyle ?? "") === "italic")) return null;
+      if (op.underline === true && coords.some((coord) => String(snap[coord]?.style?.textDecoration ?? "").includes("underline"))) return null;
+
+      const { first, last, steps } = selectRangeSteps(range);
+      const formatMenu = () => document.querySelector('[data-menu="format"] > .menu-title');
+      const sheetFormatItem = (cmd) => () =>
+        Array.from(document.querySelectorAll(`[data-menu="format"] [data-studio-menu-cmd="${cmd}"]`)).find((el) => (el.dataset.kinds || "").split(" ").includes("SHEET"));
+
+      if (op.bold === true) {
+        const item = sheetFormatItem("home-bold");
+        steps.push(
+          { act: "click", label: "서식 메뉴", find: formatMenu, expect: () => (item()?.getBoundingClientRect().height || 0) > 0 },
+          { act: "click", label: "굵게", find: item, expect: () => { const now = store(); return coords.every((c) => BOLD.test(String(now[c]?.style?.fontWeight ?? ""))); } },
+        );
+      }
+      if (op.italic === true) {
+        const item = sheetFormatItem("home-italic");
+        steps.push(
+          { act: "click", label: "서식 메뉴", find: formatMenu, expect: () => (item()?.getBoundingClientRect().height || 0) > 0 },
+          { act: "click", label: "기울임꼴", find: item, expect: () => { const now = store(); return coords.every((c) => String(now[c]?.style?.fontStyle ?? "") === "italic"); } },
+        );
+      }
+      if (op.underline === true) {
+        const item = sheetFormatItem("home-underline");
+        steps.push(
+          { act: "click", label: "서식 메뉴", find: formatMenu, expect: () => (item()?.getBoundingClientRect().height || 0) > 0 },
+          { act: "click", label: "밑줄", find: item, expect: () => { const now = store(); return coords.every((c) => String(now[c]?.style?.textDecoration ?? "").includes("underline")); } },
+        );
+      }
+      const fillHex = op.fill !== undefined ? normalizeHex(op.fill) : null;
+      if (fillHex) {
+        steps.push(
+          { act: "setValue", label: "채우기 색 선택", find: () => document.getElementById("sheet-fill-input"), value: fillHex },
+          { act: "click", label: "채우기 색 적용", find: () => document.getElementById("btn-sheet-fill"), expect: () => { const now = store(); return coords.every((c) => Boolean(now[c]?.style?.backgroundColor)); } },
+        );
+      }
+      const colorHex = op.color !== undefined ? normalizeHex(op.color) : null;
+      if (colorHex) {
+        steps.push(
+          { act: "setValue", label: "글꼴 색 선택", find: () => document.getElementById("sheet-font-color-input"), value: colorHex },
+          { act: "click", label: "글꼴 색 적용", find: () => document.getElementById("btn-sheet-font-color"), expect: () => { const now = store(); return coords.every((c) => Boolean(now[c]?.style?.color)); } },
+        );
+      }
+      const fmtBtn = op.numFmt !== undefined ? numFmtButtonFor(op.numFmt) : null;
+      if (fmtBtn) {
+        const tbBtn = () => document.querySelector(`#icon-toolbar button[data-sheet-numfmt="${fmtBtn}"]`) || document.querySelector(`[data-menu="format"] [data-sheet-numfmt="${fmtBtn}"]`);
+        steps.push({
+          act: "click",
+          label: `표시 형식 (${fmtBtn})`,
+          find: tbBtn,
+          expect: () => {
+            const now = store();
+            return fmtBtn === "general" ? true : coords.every((c) => Boolean(now[c]?.style?.numFmt));
+          },
         });
       }
-      // 시트에서는 도구줄의 굵게 단추가 숨겨져 있다: 서식 메뉴를 열고 시트용 굵게 항목을 누른다(메뉴 위치가 아니라 명령 이름과 대상 모듈로 찾는다).
-      const menuItem = () => Array.from(document.querySelectorAll('[data-menu="format"] [data-studio-menu-cmd="home-bold"]')).find((el) => (el.dataset.kinds || "").split(" ").includes("SHEET"));
-      steps.push({
-        act: "click",
-        label: "서식 메뉴",
-        find: () => document.querySelector('[data-menu="format"] > .menu-title'),
-        expect: () => (menuItem()?.getBoundingClientRect().height || 0) > 0,
-      });
-      steps.push({
-        act: "click",
-        label: "굵게",
-        find: menuItem,
-        expect: () => {
-          const now = store();
-          return coords.every((coord) => BOLD.test(String(now[coord]?.style?.fontWeight ?? "")));
-        },
-      });
       const label = first === last ? first : `${first}:${last}`;
       return { steps, locations: [{ module: "SHEET", label, sheet: getActiveSheetName(), range: label }] };
+    }
+
+    function planChart(op) {
+      const raw = String(op.dataRange ?? op.range ?? "").trim().toUpperCase().replace(/^[^!]+!/, "");
+      const range = nameApi().parseAddress(raw);
+      const chartType = String(op.chartType || op.chartKind || "column").trim().toLowerCase();
+      const { first, last, steps } = selectRangeSteps(range);
+      const rangeLabel = first === last ? first : `${first}:${last}`;
+      const sheetName = getActiveSheetName();
+      const beforeCount = host.__EASYOFFICE_SHEET_LAYOUT__?.chartsOf?.(sheetName)?.length || 0;
+      const chartMenuItem = () => document.querySelector('[data-menu="insert-object"] [data-studio-menu-cmd="sheet-mod-chart"]');
+      steps.push(
+        { act: "click", label: "삽입 메뉴", find: () => document.querySelector('[data-menu="insert-object"] > .menu-title'), expect: () => (chartMenuItem()?.getBoundingClientRect().height || 0) > 0 },
+        { act: "click", label: "차트", find: chartMenuItem, expect: () => document.getElementById("sheet-chart-dialog")?.open === true },
+        { act: "setValue", label: "차트 종류", find: () => document.getElementById("sheet-chart-type"), value: chartType },
+        { act: "setValue", label: "데이터 범위", find: () => document.getElementById("sheet-chart-range"), value: rangeLabel },
+      );
+      if (op.title) {
+        steps.push({ act: "setValue", label: "차트 제목", find: () => document.getElementById("sheet-chart-heading"), value: String(op.title) });
+      }
+      steps.push({
+        act: "click",
+        label: "차트 확인",
+        find: () => document.getElementById("btn-sheet-chart-ok"),
+        expect: () => document.getElementById("sheet-chart-dialog")?.open === false && (host.__EASYOFFICE_SHEET_LAYOUT__?.chartsOf?.(sheetName)?.length || 0) > beforeCount,
+      });
+      return { steps, locations: [{ module: "SHEET", label: `차트 (${rangeLabel})`, sheet: sheetName, range: rangeLabel }] };
+    }
+
+    function planSort(op) {
+      const raw = String(op.range || "").trim().toUpperCase().replace(/^[^!]+!/, "");
+      const range = nameApi().parseAddress(raw);
+      const { first, last, steps } = selectRangeSteps(range);
+      const rangeLabel = first === last ? first : `${first}:${last}`;
+      const colOffset = Math.max(0, Math.min(range.c2 - range.c1, Number(op.colOffset) || 0));
+      const targetCol = range.c1 + colOffset;
+      const order = op.ascending === false ? "desc" : "asc";
+      const hasHeader = op.hasHeader !== false;
+      const sortItem = () => document.querySelector('[data-menu="data"] [data-studio-menu-cmd="data-sort"]');
+      steps.push(
+        { act: "click", label: "데이터 메뉴", find: () => document.querySelector('[data-menu="data"] > .menu-title'), expect: () => (sortItem()?.getBoundingClientRect().height || 0) > 0 },
+        { act: "click", label: "사용자 지정 정렬", find: sortItem, expect: () => document.getElementById("sheet-sort-dialog")?.open === true },
+        { act: "setValue", label: "머리글 행", find: () => document.getElementById("sheet-sort-header"), checked: hasHeader },
+        { act: "setValue", label: "정렬 기준 열", find: () => document.getElementById("sheet-sort-col-0"), value: String(targetCol) },
+        { act: "setValue", label: "정렬 순서", find: () => document.getElementById("sheet-sort-order-0"), value: order },
+        { act: "click", label: "정렬 확인", find: () => document.getElementById("btn-sheet-sort-apply"), expect: () => document.getElementById("sheet-sort-dialog")?.open === false },
+      );
+      return { steps, locations: [{ module: "SHEET", label: rangeLabel, sheet: getActiveSheetName(), range: rangeLabel }] };
     }
 
     // 머리글 오른쪽 단추 메뉴로 한 줄(칸)을 넣는다. 기대: 넣은 자리 아래(오른쪽)의 값 있는 셀이 한 칸씩 밀렸다.
@@ -167,7 +319,9 @@
     function plan(op) {
       const kind = opKind(op);
       if (kind === "sheet.write") return planWrite(op);
-      if (kind === "sheet.format") return planBold(op);
+      if (kind === "sheet.format") return planFormat(op);
+      if (kind === "sheet.chart") return planChart(op);
+      if (kind === "sheet.sort_filter") return planSort(op);
       return kind === "sheet.structure" ? planInsert(op) : null;
     }
 

@@ -244,6 +244,54 @@
         } else if (step.act === "key") {
           actuator.press(step.key, step.mods);
           await hold(GAP_MS);
+        } else if (step.act === "setValue") {
+          const el = need(step);
+          const rect = el.getBoundingClientRect?.();
+          if (rect && rect.width > 0 && rect.height > 0) {
+            await cursor.moveTo(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            guard();
+            cursor.setSelection([box(rect)]);
+          }
+          if (typeof step.checked === "boolean") {
+            el.checked = step.checked;
+          } else if (step.value !== undefined) {
+            el.value = String(step.value);
+            host.__EASYOFFICE_CUSTOM_SELECT__?.syncCustomSelect?.(el);
+          }
+          el.dispatchEvent?.(new (win.Event || Event)("input", { bubbles: true }));
+          el.dispatchEvent?.(new (win.Event || Event)("change", { bubbles: true }));
+          await hold(GAP_MS);
+        } else if (step.act === "hwp") {
+          const frame = step.getFrame?.();
+          const frameRect = frame?.getBoundingClientRect?.();
+          if (!frameRect || frameRect.width <= 0 || frameRect.height <= 0) {
+            throw new StepFailed("한글 편집기 프레임을 찾을 수 없습니다");
+          }
+          let asked = null;
+          try {
+            asked = (await step.getRect?.()) || null;
+          } catch {
+            asked = null;
+          }
+          guard();
+          const targetRect = asked && asked.width > 0 && asked.height > 0
+            ? { left: asked.left, top: asked.top, width: asked.width, height: asked.height, right: asked.left + asked.width, bottom: asked.top + asked.height }
+            : null;
+          const inside = targetRect && targetRect.right > frameRect.left && targetRect.left < frameRect.right && targetRect.bottom > frameRect.top && targetRect.top < frameRect.bottom;
+          if (inside) {
+            cursor.setSelection([targetRect]);
+            await cursor.moveTo(targetRect.left + 4, targetRect.top + targetRect.height / 2);
+          } else {
+            await cursor.moveTo(frameRect.left + frameRect.width / 2, frameRect.top + frameRect.height / 2);
+          }
+          guard();
+          cursor.press(true);
+          await hold(PRESS_MS);
+          cursor.press(false);
+          const applied = await step.run?.();
+          guard();
+          if (!applied || applied.applied !== true) throw new StepFailed("한글 편집기 명령 적용 실패: " + (step.label || ""));
+          await hold(GAP_MS);
         } else if (step.act === "wait") {
           await hold(step.ms);
         }

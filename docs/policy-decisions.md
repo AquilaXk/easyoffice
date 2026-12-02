@@ -7481,3 +7481,14 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 외부 크레이트 해당 없음, (2) 기존 `rhwp-studio` 커맨드 레지스트리·`save-password.ts`·`doc-font-dialog.js`·`doc-line-spacing.js`·`doc-table.js`를 그대로 재사용, (3) chord 인식기와 `convert-editable` 커맨드, 표 분할 헬퍼만 최소 추가했다.
 - **Verified by** `node scripts/build-hwp-studio.mjs`, `scripts/test-hwp-extensions-pd431.mjs`, `scripts/test-hwp-studio.mjs`, `scripts/test-webui-native-menu.mjs`, `scripts/test-webui-menu-kinds.mjs`, `cargo test -p easyoffice-desktop native_menu`.
 - **Revisit when** `rhwp` 업스트림에 문서 요약 API(`파일 ▸ 문서 정보`)가 추가되거나 투명 글자 층 글꼴 처리 정책이 확정될 때.
+
+## PD-432 — 코파일럿 포인터 실제 조작을 내장 한글 편집기와 시트 서식·차트·정렬로 확장 (2026-12-02)
+- **Status** Implemented (`feat/p2-p3-office-parity`).
+- **Context** `PD-392`에서 시트 실제 조작은 셀 쓰기·굵게·행/열 1줄 삽입만 지원했고, 내장 한글 편집기(`hwp-studio` iframe)는 `planners.HWP`가 `null`이라 연출 경로로만 떨어졌다.
+- **Decision**
+  1. **실행기 확장 (`copilot-real.js`)**: `<select>`·`<input type="color">`·`<input type="checkbox">`를 실제 포인터 이동·선택 강조·`input`/`change` 이벤트로 조작하는 `setValue` 단계와, 내장 한글 iframe의 대상 문단 좌표를 조회해 포인터를 이동·클릭한 뒤 임베드 브리지 명령을 실행·검증하는 `hwp` 단계를 추가했다.
+  2. **시트 실제 조작 확장 (`copilot-real-sheet.js`)**: `sheet.format`을 기울임꼴·밑줄(서식 메뉴), 채우기 색(`#sheet-fill-input` + `#btn-sheet-fill`), 글꼴 색(`#sheet-font-color-input` + `#btn-sheet-font-color`), 표준 표시 형식(`general`/`number`/`currency`/`percent`/`date`)으로 넓혔고, `sheet.chart`는 `#sheet-chart-dialog`를, `sheet.sort_filter`(`action === "sort"`)는 `#sheet-sort-dialog`를 포인터가 직접 열어 입력·확인하고 기대 상태를 검증한다. 범위 밖 색상·미지원 서식·초과 셀 수는 기존처럼 Fail-Closed로 내부 경로에 넘긴다.
+  3. **내장 한글 실제 조작 계획기 (`copilot-real-turn.js`, `copilot-actions.js`)**: `createEmbedHwpPlanner`를 추가해 `doc.replace_span`·`doc.replace_paragraphs`·`doc.append`·`doc.insert_below`(최대 12단계 상한)를 대상 문단 `paragraphRect`로 포인터를 옮긴 뒤 `applyHwpOperations`로 실행하게 연결했다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 외부 라이브러리 불필요, (2) 기존 `copilot-real.js` 실행기·`copilot-actuator.js`·`sheet-chart-dialog`·`sheet-sort-dialog`·`hwpApi.paragraphRect`를 그대로 재사용, (3) `setValue`/`hwp` 단계와 시트·한글 계획 함수만 추가했다.
+- **Verified by** `scripts/test-webui-copilot-pointer-pd432.mjs`, `scripts/test-webui-copilot-pointer-pd387.mjs`, `scripts/test-webui-copilot-overhaul.mjs`, `scripts/test-webui-copilot-pd253.mjs`, `scripts/test-webui-copilot-pd304.mjs`.
+- **Revisit when** 조건부 서식·피벗 테이블·필터 대화상자까지 실제 조작을 넓힐 때.

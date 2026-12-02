@@ -95,6 +95,52 @@
     SLIDE: ["__EASYOFFICE_COPILOT_REAL_SLIDE__", "createSlidePlanner"],
   };
 
+  const HWP_REAL_KINDS = new Set(["doc.replace_span", "doc.replace_paragraphs", "doc.append", "doc.insert_below"]);
+  const MAX_HWP_REAL_STEPS = 12;
+
+  /** 내장 한글 편집기(iframe) 실제 조작 계획기 (PD-432): 문단 좌표를 조회해 포인터를 옮기고 embed 브리지로 실행한다. */
+  function createEmbedHwpPlanner({ hwpApi, applyHwpOperations }) {
+    const opKind = (op) => String(op?.op || op?.type || op?.kind || "").trim();
+    const firstIndexOf = (op, kind) => {
+      if (kind === "doc.replace_span") return Number.isInteger(Number(op?.index)) ? Number(op.index) : 0;
+      if (kind === "doc.append") return "end";
+      if (kind === "doc.insert_below" && Array.isArray(op.inserts) && op.inserts.length > 0) return Number(op.inserts[0]?.after) || 0;
+      if (kind === "doc.replace_paragraphs") {
+        if (Array.isArray(op.replacements) && op.replacements.length > 0) return Number(op.replacements[0]?.index) || 0;
+        return Number.isInteger(op.startIndex) ? op.startIndex : 0;
+      }
+      return 0;
+    };
+    return {
+      supports(op) {
+        if (!hwpApi || typeof applyHwpOperations !== "function") return 0;
+        const kind = opKind(op);
+        if (!HWP_REAL_KINDS.has(kind)) return 0;
+        const count = Array.isArray(op.replacements) ? op.replacements.length : Array.isArray(op.inserts) ? op.inserts.length : 1;
+        return count > 0 && count <= MAX_HWP_REAL_STEPS ? count : 0;
+      },
+      plan(op) {
+        const kind = opKind(op);
+        if (!HWP_REAL_KINDS.has(kind)) return null;
+        const index = firstIndexOf(op, kind);
+        const label = index === "end" ? "한글 문서 끝" : `문단 ${Number(index) + 1}`;
+        return {
+          steps: [
+            {
+              act: "hwp",
+              label,
+              index,
+              getFrame: () => hwpApi.frame?.() ?? null,
+              getRect: () => hwpApi.paragraphRect?.(index) ?? null,
+              run: () => applyHwpOperations([op]),
+            },
+          ],
+          locations: [{ module: "HWP", label, paragraphIndex: index === "end" ? 0 : Number(index) }],
+        };
+      },
+    };
+  }
+
   /** `copilot-actions.js`가 쓰는 한 덩어리: 구간 가르기(`segment`)와 한 턴 적용(`apply`). */
   function createRealPerformance(deps) {
     const { document, performer, createCursor, createTypist = host.__EASYOFFICE_COPILOT_TYPING__?.createTypist, isEmbedHwp } = deps;
@@ -102,8 +148,9 @@
     for (const [mod, [key, factory]] of Object.entries(PLAN_PARTS)) {
       if (host[key]) planners[mod] = host[key][factory](deps);
     }
-    // 내장 한글 편집기에는 문서 편집 영역이 없다: 옛 편집기 한글만 문서 계획을 쓴다.
-    Object.defineProperty(planners, "HWP", { enumerable: true, get: () => (isEmbedHwp() ? null : planners.DOC) });
+    const embedHwpPlanner = deps.hwpApi && deps.applyHwpOperations ? createEmbedHwpPlanner(deps) : null;
+    // 내장 한글 편집기에는 전용 브리지 계획기를, 옛 편집기 한글에는 문서 계획기를 쓴다(PD-432).
+    Object.defineProperty(planners, "HWP", { enumerable: true, get: () => (isEmbedHwp() ? embedHwpPlanner : planners.DOC) });
     const real = host.__EASYOFFICE_COPILOT_REAL__.createRealRunner({
       document,
       win: host,
@@ -137,5 +184,5 @@
     return { segment: real.segment, apply: turn.apply };
   }
 
-  host.__EASYOFFICE_COPILOT_REAL_TURN__ = Object.freeze({ createRealTurn, createRealPerformance });
+  host.__EASYOFFICE_COPILOT_REAL_TURN__ = Object.freeze({ createRealTurn, createRealPerformance, createEmbedHwpPlanner });
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

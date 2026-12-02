@@ -116,6 +116,8 @@
       blockText: preview.blockText,
       buildDocBlockElement,
       isEmbedHwp: () => Boolean(extOps.getEmbedHwpHost()),
+      hwpApi: { frame: extOps.getHwpFrame, paragraphRect: extOps.hwpParagraphRect },
+      applyHwpOperations: (ops) => extOps.applyHwpOperations(ops),
       boardApi: { existing: extOps.boardExistingFrames, frames: extOps.boardNewFrames },
       createCursor: () => cursorApi.createCopilotCursor({ document, win: host }),
       applyOperations: (...args) => applyOperations(...args),
