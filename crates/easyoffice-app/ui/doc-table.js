@@ -277,11 +277,71 @@
       docNotes?.syncAll?.();
     }
 
+    function splitTableAtCaret() {
+      const sel = selectionAt();
+      if (!sel) {
+        setFeedback?.(MSG_OUTSIDE);
+        return { changed: false };
+      }
+      const { table, from } = sel;
+      const tbody = table.querySelector("tbody") || table;
+      const rows = Array.from(tbody.children || []).filter((tr) => (tr.tagName || "").toUpperCase() === "TR");
+      const activeRow = from.closest?.("tr") || from.parentNode;
+      const rowIdx = rows.indexOf(activeRow);
+      if (rowIdx <= 0 || rowIdx >= rows.length) {
+        setFeedback?.("표의 두 번째 줄 이상에서 나눌 수 있습니다");
+        return { changed: false };
+      }
+      const res = withUndo(() => {
+        const lower = document.createElement("table");
+        lower.className = table.className || TABLE_CLASS;
+        const lowerBody = document.createElement("tbody");
+        for (const row of rows.slice(rowIdx)) lowerBody.appendChild(row);
+        lower.appendChild(lowerBody);
+        const sep = emptyBlock(document, "p");
+        const parent = table.parentNode;
+        const afterNode = table.nextSibling ?? null;
+        parent.insertBefore(sep, afterNode);
+        parent.insertBefore(lower, afterNode);
+        const target = lower.querySelector("td, th");
+        if (target) placeCaret(target);
+        return { changed: true, table: lower, target };
+      });
+      if (res?.changed) setFeedback?.("표 나누기 완료");
+      return res;
+    }
+
+    function runHwpWebCmd(cmd) {
+      const runs = host.__EASYOFFICE_DOC_RUNS_UI__;
+      if (cmd === "hwp-char-shape") {
+        const title = document.getElementById("doc-font-dialog-title");
+        if (title) title.textContent = "글자 모양";
+        host.__EASYOFFICE_DOC_FONT_DIALOG__?.open?.(runs, document);
+        return true;
+      }
+      if (cmd === "hwp-para-shape") {
+        const title = document.getElementById("doc-paragraph-dialog-title");
+        if (title) title.textContent = "문단 모양";
+        if (runs) host.__EASYOFFICE_DOC_LINE_SPACING__?.openParagraphDialog?.(document, runs);
+        return true;
+      }
+      if (cmd === "hwp-table-split") {
+        splitTableAtCaret();
+        return true;
+      }
+      return false;
+    }
+
     function bind() {
       editor()?.addEventListener("keydown", onKeydown);
       document.addEventListener?.("selectionchange", syncMenu);
       for (const menu of document.querySelectorAll('.menu-item[data-menu="table"], .menu-item[data-menu="table-pages"]')) {
         for (const type of ["mouseenter", "focusin", "click"]) menu.addEventListener(type, syncMenu);
+      }
+      for (const item of document.querySelectorAll(".md-item[data-hwp-web-cmd]")) {
+        item.addEventListener("click", () => {
+          runHwpWebCmd(item.dataset.hwpWebCmd);
+        });
       }
       docImage?.bind();
       docNotes?.bind();
@@ -289,7 +349,7 @@
       syncMenu();
     }
 
-    return { bind, run, recalculate, autoSum, sortTableAt, handles, syncMenu, selectionAt };
+    return { bind, run, runHwpWebCmd, splitTableAtCaret, recalculate, autoSum, sortTableAt, handles, syncMenu, selectionAt };
   }
 
   host.__EASYOFFICE_DOC_TABLE__ = { DEFAULT_ROWS, DEFAULT_COLUMNS, insertTable, buildTable };

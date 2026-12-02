@@ -516,7 +516,7 @@
       btnText('#icon-toolbar [data-studio-cmd="insert-table"]', "표", hwp ? "표 만들기" : "표 삽입");
       btnText('#icon-toolbar [data-studio-cmd="insert-image"]', isPages ? "이미지" : "그림", isPages ? "이미지" : "그림");
       btnText('#icon-toolbar [data-studio-cmd="insert-link"]', isPages ? "링크" : "하이퍼\n링크", isPages ? "링크" : "하이퍼링크");
-      syncPagesDialogTerms(isPages);
+      syncPagesDialogTerms(isPages, hwp);
       const alignSuffix = hwp || isPages ? "정렬" : "맞춤";
       const justifyWord = hwp ? "양쪽 정렬" : isPages ? "좌우 정렬" : "양쪽 맞춤";
       for (const [id, text] of [
@@ -541,9 +541,10 @@
 
     // The names the dialogs of the commands this window shares with the word processor take here (PD-399): the reference
     // app's 북마크, 워터마크, 주석 and 프린트.
-    function syncPagesDialogTerms(isPages) {
+    function syncPagesDialogTerms(isPages, hwp = false) {
       const terms = [
-        ["#doc-font-dialog-title", "서체 윈도우", "글꼴"],
+        ["#doc-font-dialog-title", "서체 윈도우", hwp ? "글자 모양" : "글꼴"],
+        ["#doc-paragraph-dialog-title", "단락", hwp ? "문단 모양" : "단락"],
         ["#doc-bookmark-title", "북마크", "책갈피"],
         ['label[for="doc-bm-name"]', "북마크 이름(B)", "책갈피 이름(B)"],
         ["#doc-wm-title", "워터마크", "인쇄된 워터마크"],

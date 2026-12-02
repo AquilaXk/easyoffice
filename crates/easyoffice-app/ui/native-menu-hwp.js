@@ -53,6 +53,8 @@
     "table:decimal-add": "table:decimal-add", "table:decimal-remove": "table:decimal-remove",
     "tool:options": "tool:options", "tool:review-history": "edit:document-history",
     "file:set-password": "file:set-password",
+    "file:clear-password": "file:clear-password",
+    "file:convert-editable": "file:convert-editable",
   });
 
   // The ids that exist only for the editor (no other window has them): their page action is `hwp-editor`.
@@ -71,7 +73,8 @@
     "page:page-number", "page:section-break",
     "table:insert-row-col", "table:delete-row-col", "table:border-one", "table:row-equal", "table:transpose-copy",
     "table:transpose-paste", "table:block-formula", "table:block-avg", "table:block-product", "table:thousand-sep",
-    "table:decimal-add", "table:decimal-remove", "tool:options", "tool:review-history", "file:set-password",
+    "table:decimal-add", "table:decimal-remove", "tool:options", "tool:review-history",
+    "file:set-password", "file:clear-password", "file:convert-editable",
   ]);
 
   host.__EASYOFFICE_NATIVE_MENU_HWP__ = Object.freeze({

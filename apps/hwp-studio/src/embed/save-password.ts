@@ -12,6 +12,7 @@ import type { CommandDef } from '@/command/types';
 import type { WasmBridge } from '@/core/wasm-bridge';
 
 export const SET_DOCUMENT_PASSWORD_COMMAND_ID = 'file:set-password';
+export const CLEAR_DOCUMENT_PASSWORD_COMMAND_ID = 'file:clear-password';
 
 const NOT_SET_MESSAGE = '문서 암호가 설정되어 있지 않습니다.';
 // The engine's own message may repeat what it was given, so the real one is never passed on.
@@ -33,6 +34,7 @@ type DocumentBridge = Pick<WasmBridge, 'documentGeneration'>;
 
 export interface SavePassword {
   readonly command: CommandDef;
+  readonly clearCommand: CommandDef;
   isSet(wasm: DocumentBridge): boolean;
   clear(): void;
   exportBytes(wasm: WasmBridge, format: ProtectedFormat): Uint8Array;
@@ -56,6 +58,8 @@ export interface SavePassword {
 export function createSavePassword(
   ask: (fileName: string) => Promise<string | null>,
   onSet: () => void = () => {},
+  onClear: () => void = () => {},
+  hasOpenedProtection: () => boolean = () => false,
 ): SavePassword {
   let held: { password: string; generation: number } | null = null;
 
@@ -84,8 +88,24 @@ export function createSavePassword(
     },
   };
 
+  const clearCommand: CommandDef = {
+    id: CLEAR_DOCUMENT_PASSWORD_COMMAND_ID,
+    label: '문서 암호 해제',
+    canExecute: (ctx) => ctx.hasDocument && (held !== null || hasOpenedProtection()),
+    execute(services) {
+      const wasProtected = passwordOf(services.wasm) !== null || services.wasm.requiresPasswordForSave;
+      held = null;
+      services.wasm.requiresPasswordForSave = false;
+      if (wasProtected) {
+        services.documentState.markDirty('document-password');
+        onClear();
+      }
+    },
+  };
+
   return {
     command,
+    clearCommand,
     isSet: (wasm) => passwordOf(wasm) !== null,
     clear() {
       held = null;

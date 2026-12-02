@@ -99,6 +99,8 @@ pub const HWP_ITEMS: &[MenuItemSpec] = &[
     editor("table:decimal-add", "자릿점 넣기"),
     editor("table:decimal-remove", "자릿점 빼기"),
     editor("file:set-password", "문서 암호 설정…"),
+    editor("file:clear-password", "문서 암호 해제"),
+    editor("file:convert-editable", "배포용 문서 편집"),
     editor("tool:options", "환경 설정"),
     editor("tool:review-history", "문서 이력 관리"),
 ];

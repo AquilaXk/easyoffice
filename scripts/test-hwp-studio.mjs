@@ -759,7 +759,10 @@ test("official keys: 문자표 is Ctrl+F10, 줄/칸 추가하기 is Alt+Insert, 
   assert.deepEqual(keyOf("view:other"), [{ key: "f10", alt: true }], "another command's key is not touched");
   assert.deepEqual(
     Object.fromEntries([...commands].map(([id, def]) => [id, def.shortcutLabel])),
-    { "insert:symbols": "Ctrl+F10", "insert:hyperlink": "Ctrl+K,H", "insert:field": "Ctrl+K,E", "table:insert-row-col": "Alt+Insert" },
+    {
+      "insert:symbols": "Ctrl+F10", "insert:hyperlink": "Ctrl+K,H", "insert:field": "Ctrl+K,E", "table:insert-row-col": "Alt+Insert",
+      "page:page-number": "Ctrl+N,P", "page:section-break": "Alt+Shift+Enter",
+    },
   );
   // A command the build does not register is skipped, not invented.
   applyOfficialShortcuts([], { get: () => undefined, register: () => assert.fail("no registration") });

@@ -85,11 +85,25 @@ fn the_hangul_bar_follows_the_official_menu_order_and_names() {
     assert_eq!(header_footer.title, "머리말/꼬리말");
     assert_eq!(
         hwp_ids("보안"),
-        ["file:set-password", "tool:scrub-pii", "tool:review-verify"]
+        [
+            "file:set-password",
+            "file:clear-password",
+            "file:convert-editable",
+            "tool:scrub-pii",
+            "tool:review-verify"
+        ]
     );
     assert_eq!(
         label_for(MenuKind::Hwp, spec("file:set-password")),
         "문서 암호 설정…"
+    );
+    assert_eq!(
+        label_for(MenuKind::Hwp, spec("file:clear-password")),
+        "문서 암호 해제"
+    );
+    assert_eq!(
+        label_for(MenuKind::Hwp, spec("file:convert-editable")),
+        "배포용 문서 편집"
     );
     let review = hwp_ids("검토");
     assert!(review.contains(&"tool:review-track") && review.contains(&"tool:review-history"));

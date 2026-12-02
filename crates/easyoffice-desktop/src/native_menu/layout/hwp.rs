@@ -219,6 +219,9 @@ const SECURITY_HWP: MenuSpec = menu(
     "보안",
     &[
         "file:set-password",
+        "file:clear-password",
+        S,
+        "file:convert-editable",
         S,
         "tool:scrub-pii",
         "tool:review-verify",

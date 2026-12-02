@@ -2,6 +2,7 @@
 // focus (navigation keys, zoom keys, undo/redo fallback, Alt+N and Ctrl/Cmd+O without a document).
 import { defaultShortcuts, matchShortcut } from '@/command/shortcut-map';
 import { handleDocumentSelectAllShortcut, isTextEditingTarget } from '@/command/document-shortcut-guard';
+import { createOfficialChordMatcher } from '../command/official-shortcuts.ts';
 import { physicalLatinKey } from './shell-shortcuts.ts';
 import type { CommandDispatcher } from '@/command/dispatcher';
 import type { InputHandler } from '@/engine/input-handler';
@@ -27,6 +28,7 @@ export interface GlobalShortcutDeps {
  * 예: 문서 미로드 상태에서도 Alt+N(새 문서), Ctrl+O(열기) 등.
  */
 export function setupGlobalShortcuts({ dispatcher, getInputHandler, getCanvasView }: GlobalShortcutDeps): void {
+  const officialChord = createOfficialChordMatcher();
   /** 문서 이동 키(PgUp/PgDn·Home/End)를 처리했으면 true. */
   function handleDocumentNavigationShortcut(e: KeyboardEvent): boolean {
     if (!DOCUMENT_NAVIGATION_KEYS.has(e.key) || e.altKey) return false;
@@ -83,6 +85,17 @@ export function setupGlobalShortcuts({ dispatcher, getInputHandler, getCanvasVie
   function onGlobalKeydown(e: KeyboardEvent): void {
     // 네이티브 입력 및 contentEditable 내부의 키는 해당 요소가 소유한다.
     if (isTextEditingTarget(e.target)) return;
+
+    const chord = officialChord.feed(e);
+    if (chord && chord !== 'arm') {
+      e.preventDefault();
+      dispatcher.dispatch(chord);
+      return;
+    }
+    if (chord === 'arm' && !e.altKey && (e.key === 'n' || e.key === 'N' || e.code === 'KeyN')) {
+      e.preventDefault();
+      return;
+    }
 
     // PgUp/PgDn·Home/End 는 문서를 보며 움직이는 키다. 툴바 버튼·서식 콤보를 한 번
     // 누르면 포커스가 편집기 textarea 를 떠나 InputHandler 가 키를 받지 못하고, 스크롤

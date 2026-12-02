@@ -7470,3 +7470,14 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 허용 라이선스 외부 크레이트 해당 없음, (2) 기존 `pages_write`·`doc-runs`·`doc-open-type`·`doc-text-fx`·`doc-drop-cap`·`doc-word-columns`·`doc-word-tabs`·`doc-page-setup` 엔진 모듈을 그대로 재사용, (3) 스크립트 경계 분할 함수와 사이드바 바인딩만 최소 작성했다.
 - **Verified by** `crates/easyoffice-formats/tests/pages_extensions_pd430.rs`, `crates/easyoffice-formats/tests/font_east_asia_pd376.rs`, `scripts/test-webui-pages-sidebar-pd430.mjs`, `scripts/test-webui-pages-official-pd399.mjs`, `scripts/test-webui-family-look-pd361.mjs`, `scripts/test-design-guard.mjs`, `scripts/test-webui-theme.mjs`.
 - **Revisit when** 실제 `.pages` 문서로 `baseline_shift`·`kerning`·`tracking`·단락/줄 간격 단위를 실측해 나머지 `.pages` 손실 경고를 줄일 때.
+
+## PD-431 — 한글 편집기 공식 단축키(`Ctrl+N,P`·`Alt+Shift+Enter`), 보안 메뉴(`문서 암호 해제`·`배포용 문서 편집`), 웹 메뉴 대화상자 추가 (2026-12-02)
+- **Status** Implemented (`feat/p2-p3-office-parity`).
+- **Context** 한글 창에서 `쪽 번호 매기기`(`Ctrl+N,P`)·`구역 나누기`(`Alt+Shift+Enter`) 공식 단축키, `보안` 메뉴의 `문서 암호 해제`·`배포용 문서 편집`, 임베드 밖 웹 폴백 메뉴의 `글자 모양…`·`문단 모양…`·`표 나누기`가 빠져 있었다.
+- **Decision**
+  1. **공식 단축키 (`apps/hwp-studio/src/command/official-shortcuts.ts`, `global-shortcuts.ts`, `apps/hwp-studio/index.html`)**: `Alt+Shift+Enter`를 `page:section-break`로 `defaultShortcuts`에 등록하고, 상태 기반 2키 chord 인식기 `createOfficialChordMatcher`로 `Ctrl+N,P`(및 브라우저 예약 키 회피용 `Ctrl+M,P`, 한글 두벌식 물리 키 코드 `KeyN`/`KeyM`→`KeyP`, 1500 ms 만료)를 `page:page-number`에 연결했다. 메뉴 표시 라벨(`Ctrl+N,P`·`Alt+Shift+Enter`)도 동기화했다.
+  2. **보안 메뉴 2종 (`save-password.ts`, `convert-editable.ts`, `main.ts`, `items_hwp.rs`, `layout/hwp.rs`, `native-menu-hwp.js`)**: `createSavePassword` 안에 `file:clear-password`(`문서 암호 해제`) 명령을 추가해 클로저 암호를 노출·전송하지 않고 해제하며 `requiresPasswordForSave`도 함께 내린다. `file:convert-editable`(`배포용 문서 편집`)는 엔진의 `convertToEditable()`을 호출하고 편집 모드를 `normal`로 되돌린다. 두 명령을 임베드 메뉴와 macOS 네이티브 `보안` 메뉴에 함께 배치했다.
+  3. **한글 웹 폴백 메뉴 (`index.html`, `doc-table.js`, `pages-ui.js`)**: `data-hwp-web-cmd` 속성으로 `글자 모양…`(`#doc-font-dialog`, 제목 `글자 모양`), `문단 모양…`(`#doc-paragraph-dialog`, 제목 `문단 모양`), `표 나누기`(`splitTableAtCaret`, 2번째 줄 이상에서 실행 취소 가능한 표 분할)를 연결하면서 macOS 네이티브 메뉴의 `"hwp-editor"` 계약을 유지했다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 외부 크레이트 해당 없음, (2) 기존 `rhwp-studio` 커맨드 레지스트리·`save-password.ts`·`doc-font-dialog.js`·`doc-line-spacing.js`·`doc-table.js`를 그대로 재사용, (3) chord 인식기와 `convert-editable` 커맨드, 표 분할 헬퍼만 최소 추가했다.
+- **Verified by** `node scripts/build-hwp-studio.mjs`, `scripts/test-hwp-extensions-pd431.mjs`, `scripts/test-hwp-studio.mjs`, `scripts/test-webui-native-menu.mjs`, `scripts/test-webui-menu-kinds.mjs`, `cargo test -p easyoffice-desktop native_menu`.
+- **Revisit when** `rhwp` 업스트림에 문서 요약 API(`파일 ▸ 문서 정보`)가 추가되거나 투명 글자 층 글꼴 처리 정책이 확정될 때.

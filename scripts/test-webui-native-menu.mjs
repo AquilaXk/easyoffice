@@ -265,6 +265,7 @@ function pageMenuItemActions() {
     else if (attr("data-window-new")) found.push(`window-new:${attr("data-window-new").toLowerCase()}`);
     else if (attr("data-export-format")) found.push(`export:${attr("data-export-format")}`);
     else if (attr("data-theme-mode-choice")) found.push(`theme:${attr("data-theme-mode-choice")}`);
+    else if (attr("data-hwp-web-cmd")) found.push("hwp-editor");
     else if (tag.includes("data-update-check-toggle")) found.push("update-check");
     else {
       const own = Object.keys(OWN_ACTIONS).find((name) => tag.includes(name));

@@ -80,6 +80,7 @@ import { createShellFontBridge } from './embed/host-fonts.ts';
 import { initToolbarLabels, onToolbarLabelsToggle, setToolbarLabels, toolbarLabelsCommand } from './ui/toolbar-labels.ts';
 import { cellSelectionEnterCommand } from './command/cell-selection.ts';
 import { createSavePassword } from './embed/save-password.ts';
+import { convertEditableCommand } from './command/convert-editable.ts';
 import { pageNumberCommand } from './command/page-number.ts';
 import { sectionBreakCommand } from './command/section-break.ts';
 import { showHwpSavePasswordDialog } from '@/ui/hwp-password-dialog';
@@ -286,9 +287,11 @@ registry.registerAll(formatCommands);
 registry.registerAll(insertCommands);
 registry.registerAll(tableCommands);
 registry.register(cellSelectionEnterCommand);
-// 보안 ▸ 문서 암호 설정: the password stays in this closure; a replaced document drops it (PD-396).
-const savePassword = createSavePassword(showHwpSavePasswordDialog, () => eventBus.emit('document-password-set'));
+// 보안 ▸ 문서 암호 설정·해제·배포용 문서 편집: the password stays in this closure; a replaced document drops it (PD-396, PD-431).
+const savePassword = createSavePassword(showHwpSavePasswordDialog, () => { eventBus.emit('document-password-set'); eventBus.emit('command-state-changed'); }, () => eventBus.emit('command-state-changed'), () => wasm.requiresPasswordForSave);
 registry.register(savePassword.command);
+registry.register(savePassword.clearCommand);
+registry.register(convertEditableCommand);
 registry.registerAll(pageCommands);
 registry.register(pageNumberCommand);
 registry.register(sectionBreakCommand);

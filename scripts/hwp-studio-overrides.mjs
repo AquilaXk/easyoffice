@@ -52,6 +52,7 @@ const OVERLAY_NON_OVERRIDE = new Set([
   "src/command/page-number.ts",
   "src/command/page-number-model.ts",
   "src/command/section-break.ts",
+  "src/command/convert-editable.ts",
   "src/styles/page-number.css",
   // EasyOffice-only module (the reference editor's save-password dialog and WASM export): 보안 ▸ 문서 암호 설정 (PD-396).
   "src/embed/save-password.ts",
