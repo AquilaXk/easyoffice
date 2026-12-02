@@ -828,6 +828,13 @@ pub async fn open_document_window(
     Ok(OpenOutcome::OPENED)
 }
 
+/// Extensions shown in the native file-open dialog (must match `WindowKind::for_extension`).
+pub(crate) const OPEN_DIALOG_EXTENSIONS: &[&str] = &[
+    "docx", "dotx", "doc", "odt", "rtf", "md", "markdown", "txt", "pages", "hwp", "hwpx", "hwt",
+    "hwtx", "xlsx", "xls", "ods", "csv", "tsv", "pptx", "ppt", "ppsx", "odp", "eobase", "eoboard",
+    "pdf",
+];
+
 /// Shows the native open dialog, reads the chosen file in Rust and opens it in a new window. The
 /// page learns only whether a window was opened, focused, or the dialog was cancelled.
 #[tauri::command]
@@ -841,14 +848,7 @@ pub async fn open_file_in_new_window(
         .file()
         .set_parent(&window)
         .set_title("문서 열기")
-        .add_filter(
-            "문서",
-            &[
-                "docx", "doc", "odt", "rtf", "md", "markdown", "txt", "pages", "hwp", "hwpx",
-                "hwt", "hwtx", "xlsx", "xls", "ods", "csv", "tsv", "pptx", "ppt", "ppsx", "odp",
-                "eobase", "eoboard", "pdf",
-            ],
-        )
+        .add_filter("문서", OPEN_DIALOG_EXTENSIONS)
         .pick_file(move |picked| {
             let _ = tx.send(picked);
         });

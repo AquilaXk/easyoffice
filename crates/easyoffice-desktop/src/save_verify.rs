@@ -11,7 +11,9 @@
 //!   as hint; text formats must be UTF-8 without NUL);
 //! * ZIP formats (OOXML, ODF, HWPX): the full central directory and local header walk with CRC,
 //!   size, ratio and path checks of `ZipArchiveCodec::verify` (one entry in memory at a time),
-//!   plus the format's main part;
+//!   plus the format's main part; password-encrypted OOXML (`[MS-OFFCRYPTO]` OLE2 CFBF containers)
+//!   is verified structurally via `verify_encrypted_ooxml_container` (OLE2 CFBF unpack, root
+//!   `EncryptionInfo`/`EncryptedPackage` streams, XML safety, required `<dataIntegrity>`, bounds);
 //! * OLE2 formats (HWP, DOC, XLS, PPT): the full container walk of `Ole2ContainerCodec::unpack`;
 //!   HWP also needs a `FileHeader` stream that starts with the HWP signature;
 //! * PDF: the header, a `startxref` and the `%%EOF` marker within the last kilobyte.
@@ -27,9 +29,9 @@
 
 use easyoffice_formats::native_package::{read_package, PackageKind};
 use easyoffice_formats::{
-    ContainerFamily, DecodedContent, DocumentFormat, EasyOfficeError, FormatDetector,
-    Ole2ContainerCodec, Ole2SecurityGuard, UniversalFormatConverter, ZipArchiveCodec,
-    ZipSecurityPolicy,
+    verify_encrypted_ooxml_container, ContainerFamily, DecodedContent, DocumentFormat,
+    EasyOfficeError, FormatDetector, Ole2ContainerCodec, Ole2SecurityGuard,
+    UniversalFormatConverter, ZipArchiveCodec, ZipSecurityPolicy,
 };
 
 /// What the user is told when the bytes are refused: no internal terms, and the file is untouched.
@@ -63,6 +65,11 @@ pub fn verify_document_bytes(extension: &str, bytes: &[u8]) -> Result<(), EasyOf
     }
     let format = DocumentFormat::from_extension(extension)
         .ok_or_else(|| EasyOfficeError::UnsupportedExtension(extension.to_string()))?;
+    if format.container_family() == ContainerFamily::ZipOoxml
+        && bytes.starts_with(&FormatDetector::OLE2_MAGIC)
+    {
+        return verify_encrypted_ooxml_container(bytes);
+    }
     FormatDetector::detect(bytes, Some(extension))?;
     match format.container_family() {
         ContainerFamily::ZipOoxml | ContainerFamily::ZipOdf | ContainerFamily::ZipHwpx => {
@@ -699,5 +706,161 @@ mod tests {
         assert!(verify_document_bytes("csv", b"a,b\r\n1,2\r\n").is_ok());
         assert!(verify_document_bytes("txt", &[0xFF, 0xFE, 0x41]).is_err());
         assert!(verify_document_bytes("md", b"# title\0hidden").is_err());
+    }
+
+    #[test]
+    fn password_encrypted_ooxml_containers_pass_save_verification() {
+        use easyoffice_formats::{
+            encrypt_ooxml_agile, pack_dotx_rich, RichBlock, RichDocument, RichParagraph, RichRun,
+        };
+        let dotx_plain = pack_dotx_rich(&RichDocument {
+            title: "서식".to_string(),
+            blocks: vec![RichBlock::Paragraph(RichParagraph {
+                runs: vec![RichRun::plain("서식 본문")],
+                ..Default::default()
+            })],
+            ..Default::default()
+        })
+        .unwrap();
+        let cases = [
+            ("docx", encoded(DocumentFormat::Docx)),
+            ("DOCX", encoded(DocumentFormat::Docx)),
+            ("dotx", dotx_plain),
+            ("xlsx", encoded(DocumentFormat::Xlsx)),
+            ("pptx", encoded(DocumentFormat::Pptx)),
+            ("ppsx", encoded(DocumentFormat::Ppsx)),
+        ];
+        for (ext, plain) in cases {
+            let encrypted = encrypt_ooxml_agile(&plain, "SaveVerify#2026").unwrap();
+            verify_document_bytes(ext, &encrypted).unwrap_or_else(|err| {
+                panic!("encrypted .{ext} must pass save verification: {err}")
+            });
+        }
+    }
+
+    #[test]
+    fn malformed_or_mislabelled_encrypted_ooxml_containers_fail_closed() {
+        use easyoffice_formats::encrypt_ooxml_agile;
+        let plain = encoded(DocumentFormat::Docx);
+        let encrypted = encrypt_ooxml_agile(&plain, "SaveVerify#2026").unwrap();
+
+        // 1. Valid encrypted OOXML under non-OOXML extensions is refused.
+        for wrong_ext in [
+            "odt", "ods", "odp", "hwpx", "hwp", "doc", "pdf", "pages", "txt",
+        ] {
+            assert!(
+                verify_document_bytes(wrong_ext, &encrypted).is_err(),
+                "encrypted OOXML under .{wrong_ext} must be refused"
+            );
+        }
+
+        // 2. Legacy OLE2 .doc mislabelled as .docx is refused.
+        let legacy_doc =
+            Ole2ContainerCodec::pack(&[("WordDocument".to_string(), vec![0_u8; 32])]).unwrap();
+        assert!(verify_document_bytes("docx", &legacy_doc).is_err());
+
+        // 3. Truncated encrypted OLE2 container is refused.
+        for cut in [encrypted.len() - 32, encrypted.len() / 2, 64, 8] {
+            assert!(
+                verify_document_bytes("docx", &encrypted[..cut]).is_err(),
+                "truncated encrypted docx ({cut}) must be refused"
+            );
+        }
+
+        // 4. Missing EncryptionInfo or missing EncryptedPackage or nested storage is refused.
+        let streams = Ole2ContainerCodec::unpack(&encrypted).unwrap();
+        let info = streams
+            .iter()
+            .find(|s| s.name == "EncryptionInfo")
+            .unwrap()
+            .data
+            .clone();
+        let pkg = streams
+            .iter()
+            .find(|s| s.name == "EncryptedPackage")
+            .unwrap()
+            .data
+            .clone();
+
+        let only_info =
+            Ole2ContainerCodec::pack(&[("EncryptionInfo".to_string(), info.clone())]).unwrap();
+        assert!(verify_document_bytes("docx", &only_info).is_err());
+
+        let only_pkg =
+            Ole2ContainerCodec::pack(&[("EncryptedPackage".to_string(), pkg.clone())]).unwrap();
+        assert!(verify_document_bytes("docx", &only_pkg).is_err());
+
+        let nested = Ole2ContainerCodec::pack(&[
+            ("Sub/EncryptionInfo".to_string(), info.clone()),
+            ("Sub/EncryptedPackage".to_string(), pkg.clone()),
+        ])
+        .unwrap();
+        assert!(verify_document_bytes("docx", &nested).is_err());
+
+        // 5. XXE DTD inside EncryptionInfo XML is refused.
+        let xml = String::from_utf8(info[8..].to_vec()).unwrap();
+        let mut xxe_info = info[..8].to_vec();
+        xxe_info.extend_from_slice(
+            b"<!DOCTYPE encryption [<!ENTITY x SYSTEM \"file:///etc/passwd\">]>",
+        );
+        xxe_info.extend_from_slice(xml.as_bytes());
+        let xxe = Ole2ContainerCodec::pack(&[
+            ("EncryptionInfo".to_string(), xxe_info),
+            ("EncryptedPackage".to_string(), pkg.clone()),
+        ])
+        .unwrap();
+        assert!(verify_document_bytes("docx", &xxe).is_err());
+
+        // 6. Omitted <dataIntegrity> or excessive spinCount is refused.
+        let start = xml.find("<dataIntegrity ").unwrap();
+        let end = start + xml[start..].find("/>").unwrap() + 2;
+        let mut no_di_info = info[..8].to_vec();
+        no_di_info.extend_from_slice(format!("{}{}", &xml[..start], &xml[end..]).as_bytes());
+        let no_di = Ole2ContainerCodec::pack(&[
+            ("EncryptionInfo".to_string(), no_di_info),
+            ("EncryptedPackage".to_string(), pkg.clone()),
+        ])
+        .unwrap();
+        assert!(verify_document_bytes("docx", &no_di).is_err());
+
+        let mut high_spin_info = info[..8].to_vec();
+        high_spin_info.extend_from_slice(
+            xml.replace("spinCount=\"100000\"", "spinCount=\"2000000\"")
+                .as_bytes(),
+        );
+        let high_spin = Ole2ContainerCodec::pack(&[
+            ("EncryptionInfo".to_string(), high_spin_info),
+            ("EncryptedPackage".to_string(), pkg.clone()),
+        ])
+        .unwrap();
+        assert!(verify_document_bytes("docx", &high_spin).is_err());
+
+        // 7. Oversized EncryptionInfo (> 64 KiB) is refused.
+        let mut huge_info = info.clone();
+        huge_info.resize(70 * 1024, b' ');
+        let huge_enc_info = Ole2ContainerCodec::pack(&[
+            ("EncryptionInfo".to_string(), huge_info),
+            ("EncryptedPackage".to_string(), pkg.clone()),
+        ])
+        .unwrap();
+        assert!(verify_document_bytes("docx", &huge_enc_info).is_err());
+
+        // 8. Truncated / unaligned / declared-too-large EncryptedPackage is refused.
+        let mut bad_pkg_len = pkg.clone();
+        bad_pkg_len[..8].copy_from_slice(&999_999_999_u64.to_le_bytes());
+        let bad_len = Ole2ContainerCodec::pack(&[
+            ("EncryptionInfo".to_string(), info.clone()),
+            ("EncryptedPackage".to_string(), bad_pkg_len),
+        ])
+        .unwrap();
+        assert!(verify_document_bytes("docx", &bad_len).is_err());
+
+        let unaligned_pkg = pkg[..pkg.len() - 3].to_vec();
+        let unaligned = Ole2ContainerCodec::pack(&[
+            ("EncryptionInfo".to_string(), info),
+            ("EncryptedPackage".to_string(), unaligned_pkg),
+        ])
+        .unwrap();
+        assert!(verify_document_bytes("docx", &unaligned).is_err());
     }
 }

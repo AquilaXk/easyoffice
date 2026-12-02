@@ -7,8 +7,8 @@ use cbc::cipher::{Block, BlockCipherDecrypt, KeyInit};
 use sha1::{Digest as _, Sha1};
 use subtle::ConstantTimeEq;
 
-use super::{password_utf16le, ZeroizingBuf};
-use crate::{EasyOfficeError, FormatDetector};
+use super::{password_utf16le, validate_encrypted_package_header, ZeroizingBuf};
+use crate::EasyOfficeError;
 
 const STANDARD_SPIN_COUNT: u32 = 50_000;
 const FLAG_CRYPTO_API: u32 = 0x0000_0004;
@@ -157,12 +157,18 @@ pub(crate) fn derive_standard_key(
     ZeroizingBuf(x3.0[..key_bytes].to_vec())
 }
 
-/// Decrypts an ECMA-376 Standard Encryption container (`EncryptionInfo` v2.2/v3.2/v4.2).
-pub(crate) fn decrypt_standard(
+pub(crate) struct StandardHeaderParams {
+    pub(crate) key_bits: usize,
+    pub(crate) salt: [u8; 16],
+    pub(crate) encrypted_verifier: [u8; 16],
+    pub(crate) encrypted_verifier_hash: [u8; 32],
+}
+
+/// Validates and parses an ECMA-376 Standard `EncryptionInfo` header and verifier (`[MS-OFFCRYPTO]`
+/// §§2.3.4.5–2.3.4.6), rejecting external/RC4/non-SHA1/corrupted headers Fail-Closed.
+pub(crate) fn parse_standard_header(
     enc_info: &[u8],
-    enc_pkg: &[u8],
-    password: &str,
-) -> Result<Vec<u8>, EasyOfficeError> {
+) -> Result<StandardHeaderParams, EasyOfficeError> {
     let top_flags = read_u32_le(enc_info, 4)?;
     if (top_flags & FLAG_EXTERNAL) != 0 {
         return Err(EasyOfficeError::SecurityViolation(
@@ -224,16 +230,36 @@ pub(crate) fn decrypt_standard(
     }
     let mut salt = [0u8; 16];
     salt.copy_from_slice(&verifier[4..20]);
-    let mut decrypted_verifier = ZeroizingBuf(verifier[20..36].to_vec());
+    let mut encrypted_verifier = [0u8; 16];
+    encrypted_verifier.copy_from_slice(&verifier[20..36]);
     let hash_size = read_u32_le(verifier, 36)? as usize;
     if hash_size != SHA1_HASH_SIZE {
         return Err(EasyOfficeError::CorruptedContainer(format!(
             "Standard verifierHashSize({hash_size})가 20이 아닙니다."
         )));
     }
-    let mut decrypted_hash = ZeroizingBuf(verifier[40..72].to_vec());
+    let mut encrypted_verifier_hash = [0u8; 32];
+    encrypted_verifier_hash.copy_from_slice(&verifier[40..72]);
 
-    let key = derive_standard_key(&salt, password, key_bits / 8);
+    Ok(StandardHeaderParams {
+        key_bits,
+        salt,
+        encrypted_verifier,
+        encrypted_verifier_hash,
+    })
+}
+
+/// Decrypts an ECMA-376 Standard Encryption container (`EncryptionInfo` v2.2/v3.2/v4.2).
+pub(crate) fn decrypt_standard(
+    enc_info: &[u8],
+    enc_pkg: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, EasyOfficeError> {
+    let params = parse_standard_header(enc_info)?;
+    let mut decrypted_verifier = ZeroizingBuf(params.encrypted_verifier.to_vec());
+    let mut decrypted_hash = ZeroizingBuf(params.encrypted_verifier_hash.to_vec());
+
+    let key = derive_standard_key(&params.salt, password, params.key_bits / 8);
     aes_ecb_decrypt_in_place(&key.0, &mut decrypted_verifier.0)?;
     aes_ecb_decrypt_in_place(&key.0, &mut decrypted_hash.0)?;
 
@@ -246,33 +272,11 @@ pub(crate) fn decrypt_standard(
         return Err(EasyOfficeError::WrongPassword);
     }
 
-    if enc_pkg.len() < 8 {
-        return Err(EasyOfficeError::CorruptedContainer(
-            "EncryptedPackage 크기가 8바이트 미만입니다.".to_string(),
-        ));
-    }
-    let declared_u64 = u64::from_le_bytes(enc_pkg[..8].try_into().expect("8-byte size"));
-    let plain_len =
-        usize::try_from(declared_u64).map_err(|_| EasyOfficeError::PayloadTooLarge {
-            actual: usize::MAX,
-            max: FormatDetector::MAX_PAYLOAD_BYTES,
-        })?;
-    if plain_len > FormatDetector::MAX_PAYLOAD_BYTES {
-        return Err(EasyOfficeError::PayloadTooLarge {
-            actual: plain_len,
-            max: FormatDetector::MAX_PAYLOAD_BYTES,
-        });
-    }
-    let ciphertext = &enc_pkg[8..];
-    if plain_len > ciphertext.len() || !ciphertext.len().is_multiple_of(AES_BLOCK_SIZE) {
-        return Err(EasyOfficeError::CorruptedContainer(
-            "Standard EncryptedPackage 크기와 패딩이 일치하지 않습니다.".to_string(),
-        ));
-    }
+    let (plain_len, ciphertext) = validate_encrypted_package_header(enc_pkg, AES_BLOCK_SIZE)?;
     let mut plain = ciphertext.to_vec();
     aes_ecb_decrypt_in_place(&key.0, &mut plain)?;
     plain.truncate(plain_len);
-    if !plain.starts_with(&FormatDetector::ZIP_MAGIC) {
+    if !plain.starts_with(&crate::FormatDetector::ZIP_MAGIC) {
         return Err(EasyOfficeError::CorruptedContainer(
             "복호화된 OOXML 컨테이너에 ZIP 시그니처가 없습니다.".to_string(),
         ));

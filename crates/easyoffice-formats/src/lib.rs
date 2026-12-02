@@ -44,7 +44,7 @@ mod odt_rich_writer;
 pub mod office_codecs;
 pub mod ole2_codec;
 pub mod ooxml_crypto;
-pub use ooxml_crypto::{decrypt_ooxml, encrypt_ooxml_agile};
+pub use ooxml_crypto::{decrypt_ooxml, encrypt_ooxml_agile, verify_encrypted_ooxml_container};
 mod ooxml_presentation;
 #[cfg(test)]
 mod ooxml_presentation_tests;

@@ -113,6 +113,14 @@ pub fn embed_thumbnail(
         DocumentFormat::Hwpx | DocumentFormat::Hwtx => {
             embed_zip(format, document, png, &hangul_zip_policy())
         }
+        DocumentFormat::Docx
+        | DocumentFormat::Xlsx
+        | DocumentFormat::Pptx
+        | DocumentFormat::Ppsx
+            if crate::encrypted_container::is_ole2_offcrypto_encrypted(document) =>
+        {
+            Err(protected_error())
+        }
         _ => embed_zip(format, document, png, &ZipSecurityPolicy::default()),
     }
 }
@@ -160,17 +168,23 @@ fn upsert<T>(items: &mut Vec<T>, name: &str, item: T, name_of: impl Fn(&T) -> &s
     }
 }
 
-/// Whether `document` is a password-protected Hangul container (PD-396): an HWP 5.0 container whose
-/// `FileHeader` says encrypted, DRM or public-key encrypted, or an HWPX package whose manifest holds
-/// `encryption-data`. Such a file is never given a preview picture: the picture is plain text for
-/// anyone (an HWP `PrvImage` stream sits outside the encrypted streams), and rewriting an HWPX
-/// package packs its entries again, which no longer matches the sizes and digests the manifest
-/// records, so the file would not open after the save. Other formats, and bytes that cannot be read
-/// as a container, are not password-protected here (the embedding itself refuses unreadable ones).
+/// Whether `document` is a password-protected Hangul container (PD-396) or `[MS-OFFCRYPTO]`
+/// encrypted OOXML container: an HWP 5.0 container whose `FileHeader` says encrypted, DRM or
+/// public-key encrypted, an HWPX package whose manifest holds `encryption-data`, or an OOXML
+/// format (`DOCX`, `XLSX`, `PPTX`, `PPSX`) wrapped in an OLE2 `[MS-OFFCRYPTO]` container. Such a
+/// file is never given a preview picture: the picture is plain text for anyone (an HWP `PrvImage`
+/// stream sits outside the encrypted streams), rewriting an HWPX package breaks manifest digests,
+/// and encrypted OOXML is an OLE2 container rather than a ZIP archive. Other formats, and bytes
+/// that cannot be read as a container, are not password-protected here (the embedding itself
+/// refuses unreadable ones).
 pub fn is_password_protected(format: DocumentFormat, document: &[u8]) -> bool {
     match format {
         DocumentFormat::Hwp | DocumentFormat::Hwt => hwp_is_protected(document),
         DocumentFormat::Hwpx | DocumentFormat::Hwtx => hwpx_is_protected(document),
+        DocumentFormat::Docx
+        | DocumentFormat::Xlsx
+        | DocumentFormat::Pptx
+        | DocumentFormat::Ppsx => crate::encrypted_container::is_ole2_offcrypto_encrypted(document),
         _ => false,
     }
 }

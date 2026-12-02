@@ -592,7 +592,18 @@
         const file = ev.target?.files?.[0];
         if (!file) return;
         ev.target.value = "";
-        loadMergeDataText(await file.text(), file.name);
+        const maxBytes = host.__EASYOFFICE_DOC_MAILMERGE_DATA__?.MAX_SOURCE_BYTES || (2 * 1024 * 1024);
+        if (typeof file.size === "number" && (!Number.isFinite(file.size) || file.size > maxBytes)) {
+          const st = $("doc-mailmerge-status");
+          if (st) st.textContent = "데이터 원본 크기가 2 MiB 한도를 초과했습니다.";
+          return;
+        }
+        try {
+          loadMergeDataText(await file.text(), file.name);
+        } catch {
+          const st = $("doc-mailmerge-status");
+          if (st) st.textContent = "데이터 원본을 읽지 못했습니다.";
+        }
       });
       $("btn-doc-mailmerge-prev")?.addEventListener("click", () => {
         if (mergeRecords.length === 0) return;

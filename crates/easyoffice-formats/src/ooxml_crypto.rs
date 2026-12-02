@@ -8,6 +8,7 @@
 //! - Rejects DTD/XXE via [`XmlSanitizer::validate_safe_xml`], compares password verifiers and HMACs
 //!   in constant time via `subtle::ConstantTimeEq`, and zeroes sensitive key buffers on drop.
 
+mod agile_xml;
 mod standard;
 
 use aes::{Aes128, Aes192, Aes256};
@@ -21,16 +22,17 @@ use sha1::{Digest as _, Sha1};
 use sha2::{Sha256, Sha384, Sha512};
 use subtle::ConstantTimeEq;
 
-use crate::xml_stream::{unescape_cow, XmlEvent, XmlReader};
-use crate::{EasyOfficeError, FormatDetector, Ole2ContainerCodec, XmlSanitizer};
+use crate::{EasyOfficeError, FormatDetector, Ole2ContainerCodec};
+use agile_xml::parse_agile_info_xml;
 
 pub const MAX_PASSWORD_BYTES: usize = 1_024;
+pub const MIN_SPIN_COUNT: u32 = 1;
 pub const MAX_SPIN_COUNT: u32 = 1_000_000;
 const AGILE_DEFAULT_SPIN_COUNT: u32 = 100_000;
 const MAX_ENCRYPTION_INFO_BYTES: usize = 64 * 1024;
-const MAX_ENCRYPTION_XML_EVENTS: usize = 2_048;
-const MAX_SALT_BYTES: usize = 64;
-const AES_BLOCK_SIZE: usize = 16;
+pub(crate) const MAX_ENCRYPTION_XML_EVENTS: usize = 2_048;
+pub(crate) const MAX_SALT_BYTES: usize = 64;
+pub(crate) const AES_BLOCK_SIZE: usize = 16;
 const SEGMENT_SIZE: usize = 4_096;
 
 const VERSION_AGILE_MAJOR: u16 = 4;
@@ -43,7 +45,8 @@ const BLK_ENCRYPTED_KEY_VALUE: [u8; 8] = [0x14, 0x6E, 0x0B, 0xE7, 0xAB, 0xAC, 0x
 const BLK_HMAC_KEY: [u8; 8] = [0x5F, 0xB2, 0xAD, 0x01, 0x0C, 0xB9, 0xE1, 0xF6];
 const BLK_HMAC_VALUE: [u8; 8] = [0xA0, 0x67, 0x7F, 0x02, 0xB2, 0x2C, 0x84, 0x33];
 
-const PASSWORD_URI: &str = "http://schemas.microsoft.com/office/2006/keyEncryptor/password";
+pub(crate) const PASSWORD_URI: &str =
+    "http://schemas.microsoft.com/office/2006/keyEncryptor/password";
 
 pub(crate) struct ZeroizingBuf(pub(crate) Vec<u8>);
 
@@ -59,7 +62,7 @@ impl Drop for ZeroizingBuf {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AgileHash {
+pub(crate) enum AgileHash {
     Sha1,
     Sha256,
     Sha384,
@@ -67,7 +70,7 @@ enum AgileHash {
 }
 
 impl AgileHash {
-    fn from_name(raw: &str) -> Result<Self, EasyOfficeError> {
+    pub(crate) fn from_name(raw: &str) -> Result<Self, EasyOfficeError> {
         if raw.eq_ignore_ascii_case("SHA1") || raw.eq_ignore_ascii_case("SHA-1") {
             Ok(Self::Sha1)
         } else if raw.eq_ignore_ascii_case("SHA256") || raw.eq_ignore_ascii_case("SHA-256") {
@@ -83,7 +86,7 @@ impl AgileHash {
         }
     }
 
-    fn digest_len(self) -> usize {
+    pub(crate) fn digest_len(self) -> usize {
         match self {
             Self::Sha1 => 20,
             Self::Sha256 => 32,
@@ -302,238 +305,37 @@ fn aes_cbc_encrypt(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, E
     Ok(buf)
 }
 
-struct AgileKeyData {
-    salt: Vec<u8>,
+pub(crate) fn validate_encrypted_package_header(
+    enc_pkg: &[u8],
     block_size: usize,
-    key_bits: usize,
-    hash_size: usize,
-    hash: AgileHash,
-}
-
-struct AgileDataIntegrity {
-    encrypted_hmac_key: Vec<u8>,
-    encrypted_hmac_value: Vec<u8>,
-}
-
-struct AgilePasswordKey {
-    spin_count: u32,
-    salt_size: usize,
-    salt: Vec<u8>,
-    block_size: usize,
-    key_bits: usize,
-    hash_size: usize,
-    hash: AgileHash,
-    encrypted_verifier_hash_input: Vec<u8>,
-    encrypted_verifier_hash_value: Vec<u8>,
-    encrypted_key_value: Vec<u8>,
-}
-
-struct AgileDescriptor {
-    key_data: AgileKeyData,
-    data_integrity: Option<AgileDataIntegrity>,
-    password_key: AgilePasswordKey,
-}
-
-fn decode_b64_attr(raw: &str, label: &str) -> Result<Vec<u8>, EasyOfficeError> {
-    let compact: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    base64::engine::general_purpose::STANDARD
-        .decode(compact.as_bytes())
-        .map_err(|_| EasyOfficeError::CorruptedContainer(format!("Agile {label} Base64 오류")))
-}
-
-fn parse_u32_attr(val: Option<&str>, label: &str) -> Result<u32, EasyOfficeError> {
-    val.and_then(|s| s.trim().parse::<u32>().ok())
-        .ok_or_else(|| {
-            EasyOfficeError::CorruptedContainer(format!("Agile {label} 속성 누락 또는 오류"))
-        })
-}
-
-fn validate_aes_cbc(
-    cipher: &str,
-    chaining: &str,
-    block_size: usize,
-    key_bits: usize,
-) -> Result<(), EasyOfficeError> {
-    if !cipher.eq_ignore_ascii_case("AES") {
-        return Err(EasyOfficeError::SecurityViolation(format!(
-            "지원하지 않는 Agile 암호 알고리즘입니다: {cipher}"
-        )));
+) -> Result<(usize, &[u8]), EasyOfficeError> {
+    if enc_pkg.len() < 8 {
+        return Err(EasyOfficeError::CorruptedContainer(
+            "EncryptedPackage 크기가 8바이트 미만입니다.".to_string(),
+        ));
     }
-    if !chaining.eq_ignore_ascii_case("ChainingModeCBC") {
-        return Err(EasyOfficeError::SecurityViolation(format!(
-            "지원하지 않는 Agile 체이닝 모드입니다: {chaining}"
-        )));
+    let declared_u64 = u64::from_le_bytes(enc_pkg[..8].try_into().expect("8-byte size"));
+    let plain_len =
+        usize::try_from(declared_u64).map_err(|_| EasyOfficeError::PayloadTooLarge {
+            actual: usize::MAX,
+            max: FormatDetector::MAX_PAYLOAD_BYTES,
+        })?;
+    if plain_len > FormatDetector::MAX_PAYLOAD_BYTES {
+        return Err(EasyOfficeError::PayloadTooLarge {
+            actual: plain_len,
+            max: FormatDetector::MAX_PAYLOAD_BYTES,
+        });
     }
-    if block_size != AES_BLOCK_SIZE || !matches!(key_bits, 128 | 192 | 256) {
-        return Err(EasyOfficeError::SecurityViolation(format!(
-            "지원하지 않는 Agile AES 파라미터(blockSize={block_size}, keyBits={key_bits})입니다."
-        )));
+    let ciphertext = &enc_pkg[8..];
+    if plain_len < FormatDetector::ZIP_MAGIC.len()
+        || plain_len > ciphertext.len()
+        || !ciphertext.len().is_multiple_of(block_size)
+    {
+        return Err(EasyOfficeError::CorruptedContainer(
+            "EncryptedPackage 크기와 블록 정렬이 일치하지 않습니다.".to_string(),
+        ));
     }
-    Ok(())
-}
-
-fn parse_agile_xml(xml: &str) -> Result<AgileDescriptor, EasyOfficeError> {
-    XmlSanitizer::validate_safe_xml(xml)?;
-    let mut reader = XmlReader::with_budget(xml, MAX_ENCRYPTION_XML_EVENTS);
-    let mut key_data: Option<AgileKeyData> = None;
-    let mut data_integrity: Option<AgileDataIntegrity> = None;
-    let mut password_key: Option<AgilePasswordKey> = None;
-    let mut in_password_encryptor = false;
-
-    while let Some(ev) = reader.next_event()? {
-        match ev {
-            XmlEvent::Start { name, attrs } => {
-                let local = name.rsplit(':').next().unwrap_or(name);
-                let attr_map = |wanted: &str| -> Option<String> {
-                    attrs
-                        .iter_raw()
-                        .find(|(k, _)| k.rsplit(':').next() == Some(wanted))
-                        .map(|(_, v)| unescape_cow(v).into_owned())
-                };
-                match local {
-                    "keyData" => {
-                        let salt_size =
-                            parse_u32_attr(attr_map("saltSize").as_deref(), "keyData.saltSize")?
-                                as usize;
-                        let block_size =
-                            parse_u32_attr(attr_map("blockSize").as_deref(), "keyData.blockSize")?
-                                as usize;
-                        let key_bits =
-                            parse_u32_attr(attr_map("keyBits").as_deref(), "keyData.keyBits")?
-                                as usize;
-                        let hash_size =
-                            parse_u32_attr(attr_map("hashSize").as_deref(), "keyData.hashSize")?
-                                as usize;
-                        let cipher = attr_map("cipherAlgorithm").unwrap_or_default();
-                        let chaining = attr_map("cipherChaining").unwrap_or_default();
-                        let hash_name = attr_map("hashAlgorithm").unwrap_or_default();
-                        let salt_b64 = attr_map("saltValue").unwrap_or_default();
-                        validate_aes_cbc(&cipher, &chaining, block_size, key_bits)?;
-                        let hash = AgileHash::from_name(&hash_name)?;
-                        if hash_size != hash.digest_len() {
-                            return Err(EasyOfficeError::CorruptedContainer(
-                                "Agile keyData.hashSize가 해시 알고리즘과 일치하지 않습니다."
-                                    .to_string(),
-                            ));
-                        }
-                        let salt = decode_b64_attr(&salt_b64, "keyData.saltValue")?;
-                        if salt.is_empty() || salt.len() > MAX_SALT_BYTES || salt.len() != salt_size
-                        {
-                            return Err(EasyOfficeError::CorruptedContainer(
-                                "Agile keyData.saltValue 크기가 올바르지 않습니다.".to_string(),
-                            ));
-                        }
-                        key_data = Some(AgileKeyData {
-                            salt,
-                            block_size,
-                            key_bits,
-                            hash_size,
-                            hash,
-                        });
-                    }
-                    "dataIntegrity" => {
-                        let key_b64 = attr_map("encryptedHmacKey").unwrap_or_default();
-                        let val_b64 = attr_map("encryptedHmacValue").unwrap_or_default();
-                        if key_b64.is_empty() || val_b64.is_empty() {
-                            return Err(EasyOfficeError::CorruptedContainer(
-                                "Agile dataIntegrity 속성이 누락되었거나 비어 있습니다."
-                                    .to_string(),
-                            ));
-                        }
-                        data_integrity = Some(AgileDataIntegrity {
-                            encrypted_hmac_key: decode_b64_attr(&key_b64, "encryptedHmacKey")?,
-                            encrypted_hmac_value: decode_b64_attr(&val_b64, "encryptedHmacValue")?,
-                        });
-                    }
-                    "keyEncryptor" => {
-                        in_password_encryptor = attr_map("uri").as_deref() == Some(PASSWORD_URI);
-                    }
-                    "encryptedKey" if in_password_encryptor && password_key.is_none() => {
-                        let spin_count =
-                            parse_u32_attr(attr_map("spinCount").as_deref(), "spinCount")?;
-                        if spin_count > MAX_SPIN_COUNT {
-                            return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
-                                "Agile spinCount({spin_count})가 보안 상한({MAX_SPIN_COUNT})을 초과했습니다."
-                            )));
-                        }
-                        let salt_size =
-                            parse_u32_attr(attr_map("saltSize").as_deref(), "saltSize")? as usize;
-                        let block_size =
-                            parse_u32_attr(attr_map("blockSize").as_deref(), "blockSize")? as usize;
-                        let key_bits =
-                            parse_u32_attr(attr_map("keyBits").as_deref(), "keyBits")? as usize;
-                        let hash_size =
-                            parse_u32_attr(attr_map("hashSize").as_deref(), "hashSize")? as usize;
-                        let cipher = attr_map("cipherAlgorithm").unwrap_or_default();
-                        let chaining = attr_map("cipherChaining").unwrap_or_default();
-                        let hash_name = attr_map("hashAlgorithm").unwrap_or_default();
-                        validate_aes_cbc(&cipher, &chaining, block_size, key_bits)?;
-                        let hash = AgileHash::from_name(&hash_name)?;
-                        if hash_size != hash.digest_len() {
-                            return Err(EasyOfficeError::CorruptedContainer(
-                                "Agile encryptedKey.hashSize가 해시 알고리즘과 일치하지 않습니다."
-                                    .to_string(),
-                            ));
-                        }
-                        let salt = decode_b64_attr(
-                            &attr_map("saltValue").unwrap_or_default(),
-                            "saltValue",
-                        )?;
-                        if salt.is_empty() || salt.len() > MAX_SALT_BYTES || salt.len() != salt_size
-                        {
-                            return Err(EasyOfficeError::CorruptedContainer(
-                                "Agile encryptedKey.saltValue 크기가 올바르지 않습니다."
-                                    .to_string(),
-                            ));
-                        }
-                        let evhi = decode_b64_attr(
-                            &attr_map("encryptedVerifierHashInput").unwrap_or_default(),
-                            "encryptedVerifierHashInput",
-                        )?;
-                        let evhv = decode_b64_attr(
-                            &attr_map("encryptedVerifierHashValue").unwrap_or_default(),
-                            "encryptedVerifierHashValue",
-                        )?;
-                        let ekv = decode_b64_attr(
-                            &attr_map("encryptedKeyValue").unwrap_or_default(),
-                            "encryptedKeyValue",
-                        )?;
-                        password_key = Some(AgilePasswordKey {
-                            spin_count,
-                            salt_size,
-                            salt,
-                            block_size,
-                            key_bits,
-                            hash_size,
-                            hash,
-                            encrypted_verifier_hash_input: evhi,
-                            encrypted_verifier_hash_value: evhv,
-                            encrypted_key_value: ekv,
-                        });
-                    }
-                    _ => {}
-                }
-            }
-            XmlEvent::End(name) => {
-                if name.rsplit(':').next() == Some("keyEncryptor") {
-                    in_password_encryptor = false;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    Ok(AgileDescriptor {
-        key_data: key_data.ok_or_else(|| {
-            EasyOfficeError::CorruptedContainer("Agile keyData 요소가 누락되었습니다.".to_string())
-        })?,
-        data_integrity,
-        password_key: password_key.ok_or_else(|| {
-            EasyOfficeError::SecurityViolation(
-                "암호 기반 Agile keyEncryptor가 없는 문서는 열 수 없습니다.".to_string(),
-            )
-        })?,
-    })
+    Ok((plain_len, ciphertext))
 }
 
 fn decrypt_agile(
@@ -541,19 +343,7 @@ fn decrypt_agile(
     enc_pkg: &[u8],
     password: &str,
 ) -> Result<Vec<u8>, EasyOfficeError> {
-    let xml_bytes = enc_info.get(8..).ok_or_else(|| {
-        EasyOfficeError::CorruptedContainer("Agile EncryptionInfo XML이 비어 있습니다.".to_string())
-    })?;
-    let trimmed = match xml_bytes.iter().rposition(|&b| b != 0) {
-        Some(last) => &xml_bytes[..=last],
-        None => &[],
-    };
-    let xml = std::str::from_utf8(trimmed).map_err(|_| {
-        EasyOfficeError::InvalidUtf8(
-            "Agile EncryptionInfo XML이 유효한 UTF-8이 아닙니다.".to_string(),
-        )
-    })?;
-    let desc = parse_agile_xml(xml)?;
+    let desc = parse_agile_info_xml(enc_info)?;
     let pk = &desc.password_key;
     let kd = &desc.key_data;
 
@@ -597,55 +387,32 @@ fn decrypt_agile(
     }
     let secret_key = ZeroizingBuf(raw_secret.0[..secret_len].to_vec());
 
-    if let Some(di) = &desc.data_integrity {
-        let iv_hk = agile_iv(kd.hash, &kd.salt, Some(&BLK_HMAC_KEY), kd.block_size);
-        let iv_hv = agile_iv(kd.hash, &kd.salt, Some(&BLK_HMAC_VALUE), kd.block_size);
-        let dec_hk = ZeroizingBuf(aes_cbc_decrypt(
-            &secret_key.0,
-            &iv_hk,
-            &di.encrypted_hmac_key,
-        )?);
-        let dec_hv = ZeroizingBuf(aes_cbc_decrypt(
-            &secret_key.0,
-            &iv_hv,
-            &di.encrypted_hmac_value,
-        )?);
-        if dec_hk.0.len() < kd.hash_size || dec_hv.0.len() < kd.hash_size {
-            return Err(EasyOfficeError::CorruptedContainer(
-                "Agile 무결성 HMAC 크기가 부족합니다.".to_string(),
-            ));
-        }
-        let computed = kd.hash.hmac(&dec_hk.0[..kd.hash_size], enc_pkg)?;
-        if !bool::from(computed.as_slice().ct_eq(&dec_hv.0[..kd.hash_size])) {
-            return Err(EasyOfficeError::SecurityViolation(
-                "암호화된 OOXML 패키지 무결성 검증(HMAC)에 실패했습니다.".to_string(),
-            ));
-        }
+    let di = &desc.data_integrity;
+    let iv_hk = agile_iv(kd.hash, &kd.salt, Some(&BLK_HMAC_KEY), kd.block_size);
+    let iv_hv = agile_iv(kd.hash, &kd.salt, Some(&BLK_HMAC_VALUE), kd.block_size);
+    let dec_hk = ZeroizingBuf(aes_cbc_decrypt(
+        &secret_key.0,
+        &iv_hk,
+        &di.encrypted_hmac_key,
+    )?);
+    let dec_hv = ZeroizingBuf(aes_cbc_decrypt(
+        &secret_key.0,
+        &iv_hv,
+        &di.encrypted_hmac_value,
+    )?);
+    if dec_hk.0.len() < kd.hash_size || dec_hv.0.len() < kd.hash_size {
+        return Err(EasyOfficeError::CorruptedContainer(
+            "Agile 무결성 HMAC 크기가 부족합니다.".to_string(),
+        ));
+    }
+    let computed = kd.hash.hmac(&dec_hk.0[..kd.hash_size], enc_pkg)?;
+    if !bool::from(computed.as_slice().ct_eq(&dec_hv.0[..kd.hash_size])) {
+        return Err(EasyOfficeError::SecurityViolation(
+            "암호화된 OOXML 패키지 무결성 검증(HMAC)에 실패했습니다.".to_string(),
+        ));
     }
 
-    if enc_pkg.len() < 8 {
-        return Err(EasyOfficeError::CorruptedContainer(
-            "EncryptedPackage 크기가 8바이트 미만입니다.".to_string(),
-        ));
-    }
-    let declared_u64 = u64::from_le_bytes(enc_pkg[..8].try_into().expect("8-byte size"));
-    let plain_len =
-        usize::try_from(declared_u64).map_err(|_| EasyOfficeError::PayloadTooLarge {
-            actual: usize::MAX,
-            max: FormatDetector::MAX_PAYLOAD_BYTES,
-        })?;
-    if plain_len > FormatDetector::MAX_PAYLOAD_BYTES {
-        return Err(EasyOfficeError::PayloadTooLarge {
-            actual: plain_len,
-            max: FormatDetector::MAX_PAYLOAD_BYTES,
-        });
-    }
-    let ciphertext = &enc_pkg[8..];
-    if plain_len > ciphertext.len() || !ciphertext.len().is_multiple_of(kd.block_size) {
-        return Err(EasyOfficeError::CorruptedContainer(
-            "Agile EncryptedPackage 크기와 블록 정렬이 일치하지 않습니다.".to_string(),
-        ));
-    }
+    let (plain_len, ciphertext) = validate_encrypted_package_header(enc_pkg, kd.block_size)?;
 
     let mut plain = Vec::with_capacity(ciphertext.len());
     for (seg_idx, chunk) in ciphertext.chunks(SEGMENT_SIZE).enumerate() {
@@ -670,8 +437,14 @@ fn decrypt_agile(
     Ok(plain)
 }
 
-/// Decrypts an `[MS-OFFCRYPTO]` OLE2-wrapped OOXML file (Agile or Standard encryption) into raw ZIP bytes.
-pub fn decrypt_ooxml(ole2_bytes: &[u8], password: &str) -> Result<Vec<u8>, EasyOfficeError> {
+struct OffcryptoStreams {
+    enc_info: Vec<u8>,
+    enc_pkg: Vec<u8>,
+    ver_major: u16,
+    ver_minor: u16,
+}
+
+fn unpack_offcrypto_streams(ole2_bytes: &[u8]) -> Result<OffcryptoStreams, EasyOfficeError> {
     if ole2_bytes.is_empty() {
         return Err(EasyOfficeError::EmptyPayload);
     }
@@ -681,26 +454,22 @@ pub fn decrypt_ooxml(ole2_bytes: &[u8], password: &str) -> Result<Vec<u8>, EasyO
             max: FormatDetector::MAX_PAYLOAD_BYTES,
         });
     }
-    validate_password_len(password)?;
     let streams = Ole2ContainerCodec::unpack(ole2_bytes)?;
-    let enc_info = streams
-        .iter()
-        .find(|s| s.name.eq_ignore_ascii_case("EncryptionInfo"))
-        .map(|s| s.data.as_slice())
-        .ok_or_else(|| {
-            EasyOfficeError::CorruptedContainer(
-                "OLE2 EncryptionInfo 스트림이 없습니다.".to_string(),
-            )
-        })?;
-    let enc_pkg = streams
-        .iter()
-        .find(|s| s.name.eq_ignore_ascii_case("EncryptedPackage"))
-        .map(|s| s.data.as_slice())
-        .ok_or_else(|| {
-            EasyOfficeError::CorruptedContainer(
-                "OLE2 EncryptedPackage 스트림이 없습니다.".to_string(),
-            )
-        })?;
+    let mut enc_info: Option<Vec<u8>> = None;
+    let mut enc_pkg: Option<Vec<u8>> = None;
+    for stream in streams {
+        if enc_info.is_none() && stream.name.eq_ignore_ascii_case("EncryptionInfo") {
+            enc_info = Some(stream.data);
+        } else if enc_pkg.is_none() && stream.name.eq_ignore_ascii_case("EncryptedPackage") {
+            enc_pkg = Some(stream.data);
+        }
+    }
+    let enc_info = enc_info.ok_or_else(|| {
+        EasyOfficeError::CorruptedContainer("OLE2 EncryptionInfo 스트림이 없습니다.".to_string())
+    })?;
+    let enc_pkg = enc_pkg.ok_or_else(|| {
+        EasyOfficeError::CorruptedContainer("OLE2 EncryptedPackage 스트림이 없습니다.".to_string())
+    })?;
 
     if enc_info.len() < 8 {
         return Err(EasyOfficeError::CorruptedContainer(
@@ -719,14 +488,53 @@ pub fn decrypt_ooxml(ole2_bytes: &[u8], password: &str) -> Result<Vec<u8>, EasyO
             max: FormatDetector::MAX_PAYLOAD_BYTES,
         });
     }
-
     let ver_major = u16::from_le_bytes([enc_info[0], enc_info[1]]);
     let ver_minor = u16::from_le_bytes([enc_info[2], enc_info[3]]);
-    match (ver_major, ver_minor) {
-        (VERSION_AGILE_MAJOR, VERSION_AGILE_MINOR) => decrypt_agile(enc_info, enc_pkg, password),
-        (2..=4, 2) => standard::decrypt_standard(enc_info, enc_pkg, password),
+    Ok(OffcryptoStreams {
+        enc_info,
+        enc_pkg,
+        ver_major,
+        ver_minor,
+    })
+}
+
+/// Structurally verifies an `[MS-OFFCRYPTO]` OLE2-wrapped encrypted OOXML container without
+/// requiring the document password (for Fail-Closed save verification): validates OLE2 CFBF
+/// structure, root `EncryptionInfo` and `EncryptedPackage` presence/bounds, Agile XML safety and
+/// required `<dataIntegrity>`/algorithm/spinCount bounds (or Standard AES header bounds), and
+/// `EncryptedPackage` declared length and block alignment.
+pub fn verify_encrypted_ooxml_container(ole2_bytes: &[u8]) -> Result<(), EasyOfficeError> {
+    let streams = unpack_offcrypto_streams(ole2_bytes)?;
+    match (streams.ver_major, streams.ver_minor) {
+        (VERSION_AGILE_MAJOR, VERSION_AGILE_MINOR) => {
+            let desc = parse_agile_info_xml(&streams.enc_info)?;
+            validate_encrypted_package_header(&streams.enc_pkg, desc.key_data.block_size)?;
+            Ok(())
+        }
+        (2..=4, 2) => {
+            standard::parse_standard_header(&streams.enc_info)?;
+            validate_encrypted_package_header(&streams.enc_pkg, AES_BLOCK_SIZE)?;
+            Ok(())
+        }
         _ => Err(EasyOfficeError::SecurityViolation(format!(
-            "지원하지 않는 [MS-OFFCRYPTO] 버전({ver_major}.{ver_minor})입니다."
+            "지원하지 않는 [MS-OFFCRYPTO] 버전({}.{})입니다.",
+            streams.ver_major, streams.ver_minor
+        ))),
+    }
+}
+
+/// Decrypts an `[MS-OFFCRYPTO]` OLE2-wrapped OOXML file (Agile or Standard encryption) into raw ZIP bytes.
+pub fn decrypt_ooxml(ole2_bytes: &[u8], password: &str) -> Result<Vec<u8>, EasyOfficeError> {
+    validate_password_len(password)?;
+    let streams = unpack_offcrypto_streams(ole2_bytes)?;
+    match (streams.ver_major, streams.ver_minor) {
+        (VERSION_AGILE_MAJOR, VERSION_AGILE_MINOR) => {
+            decrypt_agile(&streams.enc_info, &streams.enc_pkg, password)
+        }
+        (2..=4, 2) => standard::decrypt_standard(&streams.enc_info, &streams.enc_pkg, password),
+        _ => Err(EasyOfficeError::SecurityViolation(format!(
+            "지원하지 않는 [MS-OFFCRYPTO] 버전({}.{})입니다.",
+            streams.ver_major, streams.ver_minor
         ))),
     }
 }
@@ -798,6 +606,11 @@ fn encrypt_ooxml_agile_inner(
         return Err(EasyOfficeError::InvalidArgument(
             "암호는 비어 있을 수 없습니다.".to_string(),
         ));
+    }
+    if !(MIN_SPIN_COUNT..=MAX_SPIN_COUNT).contains(&spin_count) {
+        return Err(EasyOfficeError::InvalidArgument(format!(
+            "spinCount({spin_count})는 {MIN_SPIN_COUNT}..={MAX_SPIN_COUNT} 범위여야 합니다."
+        )));
     }
     validate_password_len(password)?;
 

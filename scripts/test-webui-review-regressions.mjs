@@ -482,3 +482,85 @@ test("Review #18: Windows CI fallback cache save checks win-rust-cache miss as w
   assert.match(saveBlock, /steps\.win-rust-cache\.outputs\.cache-hit\s*!=\s*'true'/);
   assert.match(saveBlock, /steps\.win-rust-fallback\.outputs\.cache-hit\s*!=\s*'true'/);
 });
+
+test("Audit #3a: slide applyMasterDefaults records undo snapshot for standalone changes and does not double-push on layout-only changes", async () => {
+  const h = await createWorkspaceHarness({ search: "?module=SLIDE&win=w-audit-3a" });
+  await flushAsyncTurns(10);
+
+  const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
+  const slide0 = () => canvas.currentSlide();
+  assert.equal(slide0().masterDefaults, undefined, "initial slide has no masterDefaults");
+  const initialLayout = slide0().layout;
+
+  // Standalone masterDefaults change (layout unchanged) must push undo snapshot and revert cleanly
+  canvas.dialogs.openLayoutDialog();
+  byId(h, "slide-master-title-sz").value = "36";
+  byId(h, "slide-master-title-color").value = "#2563eb";
+  h.userClick(byId(h, "btn-slide-layout-ok"));
+  await flushAsyncTurns(6);
+  assert.equal(slide0().masterDefaults?.titleSizePt, 36);
+  assert.equal(slide0().masterDefaults?.titleColor, "2563EB");
+
+  const undoItem = h.document.querySelector('[data-studio-menu-cmd="studio-undo"]');
+  assert.ok(undoItem);
+  h.userClick(undoItem);
+  await flushAsyncTurns(8);
+  assert.equal(slide0().masterDefaults, undefined, "single undo must restore previous masterDefaults");
+  assert.equal(slide0().layout, initialLayout);
+
+  // Layout-only change in the same dialog must NOT pollute masterDefaults or require two undos
+  canvas.dialogs.openLayoutDialog();
+  byId(h, "slide-layout-dialog-select").value = "twoColumn";
+  h.userClick(byId(h, "btn-slide-layout-ok"));
+  await flushAsyncTurns(6);
+  assert.equal(slide0().layout, "twoColumn");
+  assert.equal(slide0().masterDefaults, undefined, "layout-only change must not inject default masterDefaults");
+  h.userClick(undoItem);
+  await flushAsyncTurns(8);
+  assert.equal(slide0().layout, initialLayout, "single undo must revert layout-only change");
+});
+
+test("Audit #3b: mail-merge file loader checks file.size against 2 MiB cap before calling file.text()", async () => {
+  const h = await createWorkspaceHarness({ search: "?module=DOC&win=w-audit-3b" });
+  await flushAsyncTurns(8);
+
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("insert:mailmerge"), true);
+  await flushAsyncTurns(5);
+
+  const fileInput = byId(h, "doc-mailmerge-file-input");
+  const maxBytes = h.host.__EASYOFFICE_DOC_MAILMERGE_DATA__.MAX_SOURCE_BYTES;
+  let readCalled = false;
+  Object.defineProperty(fileInput, "files", {
+    configurable: true,
+    value: [{
+      name: "huge.csv",
+      size: maxBytes + 1,
+      text: async () => {
+        readCalled = true;
+        return "성명\n김철수\n";
+      },
+    }],
+  });
+  fileInput.dispatchEvent({ type: "change", target: fileInput });
+  await flushAsyncTurns(10);
+  assert.equal(readCalled, false, "file.text() must NOT be called when file.size exceeds 2 MiB");
+  assert.match(byId(h, "doc-mailmerge-status").textContent, /2 MiB/);
+
+  // Boundary: exact 2 MiB file.size is allowed to be read
+  let boundaryReadCalled = false;
+  Object.defineProperty(fileInput, "files", {
+    configurable: true,
+    value: [{
+      name: "ok.csv",
+      size: maxBytes,
+      text: async () => {
+        boundaryReadCalled = true;
+        return "성명,부서\n김철수,기획팀\n";
+      },
+    }],
+  });
+  fileInput.dispatchEvent({ type: "change", target: fileInput });
+  await flushAsyncTurns(10);
+  assert.equal(boundaryReadCalled, true, "file.size === 2 MiB must be allowed");
+  assert.match(byId(h, "doc-mailmerge-status").textContent, /레코드 1건 불러옴/);
+});

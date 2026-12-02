@@ -286,8 +286,9 @@ impl SaveRequest {
         })
     }
 
-    /// A password-protected Hangul file (PD-396) keeps its bytes as they are: a preview picture would be plain
-    /// text next to the encrypted content (HWP) or break the package's recorded sizes (HWPX).
+    /// A password-protected Hangul or encrypted OOXML file keeps its bytes as they are: a preview
+    /// picture would expose plain-text pages outside the encrypted payload (HWP), break manifest
+    /// digests (HWPX), or fail against the `[MS-OFFCRYPTO]` OLE2 wrapper (OOXML).
     fn is_password_protected(&self) -> bool {
         easyoffice_formats::DocumentFormat::from_extension(&self.extension)
             .is_some_and(|format| easyoffice_formats::is_password_protected(format, &self.bytes))

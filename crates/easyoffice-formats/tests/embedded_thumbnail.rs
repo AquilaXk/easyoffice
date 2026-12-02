@@ -2,10 +2,11 @@
 //! format's own place, nothing else in the document changes, and bad input is refused.
 
 use easyoffice_formats::{
-    embed_thumbnail, read_thumbnail, supports_thumbnail, DocumentFormat, EasyOfficeError,
-    Ole2ContainerCodec, RichBlock, RichDocument, RichImage, RichParagraph, RichRun,
-    UniversalDocumentModel, UniversalFormatConverter, ZipArchiveCodec, ZipSecurityPolicy,
-    MAX_EMBED_DOCUMENT_BYTES, MAX_THUMBNAIL_PNG_BYTES, MAX_THUMBNAIL_SIDE_PX,
+    embed_thumbnail, encrypt_ooxml_agile, is_password_protected, read_thumbnail,
+    supports_thumbnail, DocumentFormat, EasyOfficeError, Ole2ContainerCodec, RichBlock,
+    RichDocument, RichImage, RichParagraph, RichRun, UniversalDocumentModel,
+    UniversalFormatConverter, ZipArchiveCodec, ZipSecurityPolicy, MAX_EMBED_DOCUMENT_BYTES,
+    MAX_THUMBNAIL_PNG_BYTES, MAX_THUMBNAIL_SIDE_PX,
 };
 
 #[allow(
@@ -549,4 +550,41 @@ fn hostile_docx_relationship_targets_and_hwpx_compression_bomb_fail_closed() {
         embed_thumbnail(DocumentFormat::Hwpx, &bomb_hwpx, &png),
         Err(EasyOfficeError::DecompressionBombDetected { .. })
     ));
+}
+
+#[test]
+fn password_encrypted_ooxml_is_detected_and_refuses_thumbnail_embedding() {
+    let png = thumbnail();
+    let full = UniversalDocumentModel {
+        title: "암호".to_string(),
+        paragraphs: vec!["기밀".to_string()],
+        sheet_cells: vec![(0, 0, "값".to_string())],
+        slides: vec![("제목".to_string(), vec!["내용".to_string()], String::new())],
+        ..Default::default()
+    };
+    for format in [
+        DocumentFormat::Docx,
+        DocumentFormat::Xlsx,
+        DocumentFormat::Pptx,
+        DocumentFormat::Ppsx,
+    ] {
+        let plain = UniversalFormatConverter::encode(&full, format).unwrap();
+        assert!(!is_password_protected(format, &plain), "{format:?} plain");
+        let encrypted = encrypt_ooxml_agile(&plain, "Secret#2026").unwrap();
+        assert!(
+            is_password_protected(format, &encrypted),
+            "{format:?} encrypted OOXML must be detected as password-protected"
+        );
+        assert!(
+            matches!(
+                embed_thumbnail(format, &encrypted, &png),
+                Err(EasyOfficeError::InvalidArgument(_))
+            ),
+            "{format:?} encrypted OOXML must refuse thumbnail embedding as protected"
+        );
+    }
+    // Non-OOXML format or plain/corrupt bytes are not treated as encrypted OOXML.
+    let enc_docx = encrypt_ooxml_agile(&docx(), "Secret#2026").unwrap();
+    assert!(!is_password_protected(DocumentFormat::Odt, &enc_docx));
+    assert!(!is_password_protected(DocumentFormat::Docx, b"not-a-file"));
 }

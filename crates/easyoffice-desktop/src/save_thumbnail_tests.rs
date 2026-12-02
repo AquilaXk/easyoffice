@@ -619,3 +619,71 @@ fn verify_document_bytes_ok(extension: &str, bytes: &[u8]) {
     crate::save_verify::verify_document_bytes(extension, bytes)
         .unwrap_or_else(|err| panic!("a password .{extension} must pass the save check: {err}"));
 }
+
+#[test]
+fn password_ooxml_saves_roundtrip_unmocked_through_ipc_save_request_thumbnail_skip_and_disk() {
+    use easyoffice_app::EasyOfficeIpcRouter;
+    use easyoffice_formats::decrypt_ooxml;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pw = "DesktopSave#2026";
+    let cases = [
+        (
+            "secret.docx",
+            format!(
+                r#"{{"sourceFormat":"docx","targetFormat":"docx","forSave":true,"title":"기밀","openPassword":"{pw}","blocks":[{{"type":"paragraph","runs":[{{"text":"암호 본문"}}]}}]}}"#
+            ),
+        ),
+        (
+            "template.dotx",
+            format!(
+                r#"{{"sourceFormat":"docx","targetFormat":"dotx","forSave":true,"title":"서식","openPassword":"{pw}","blocks":[{{"type":"paragraph","runs":[{{"text":"서식 본문"}}]}}]}}"#
+            ),
+        ),
+        (
+            "budget.xlsx",
+            format!(
+                r#"{{"sourceFormat":"xlsx","targetFormat":"xlsx","forSave":true,"title":"예산","openPassword":"{pw}","sheets":[{{"name":"Sheet1","cells":[{{"ref":"A1","raw":"100"}}]}}]}}"#
+            ),
+        ),
+        (
+            "deck.pptx",
+            format!(
+                r#"{{"sourceFormat":"pptx","targetFormat":"pptx","forSave":true,"title":"발표","openPassword":"{pw}","slides":[{{"title":"기밀 발표","bullets":["항목"],"notes":""}}]}}"#
+            ),
+        ),
+    ];
+
+    for (file_name, payload) in cases {
+        let resp = EasyOfficeIpcRouter::dispatch("convert_document_format", &payload)
+            .unwrap_or_else(|err| panic!("IPC save for {file_name} failed: {err}"));
+        let marker = "\"convertedBase64\":\"";
+        let start = resp.find(marker).expect("convertedBase64") + marker.len();
+        let b64 = &resp[start..start + resp[start..].find('"').unwrap()];
+        let expected_bytes = EasyOfficeIpcRouter::decode_base64(b64).unwrap();
+
+        let req = SaveRequest::parse_owned(file_name, b64.to_string())
+            .unwrap_or_else(|err| panic!("SaveRequest refused encrypted {file_name}: {err}"))
+            .with_drawn_thumbnail(&[]);
+        assert_eq!(
+            req.bytes(),
+            expected_bytes.as_slice(),
+            "{file_name} with_drawn_thumbnail must keep encrypted bytes untouched"
+        );
+        let with_svg = SaveRequest::from_bytes(file_name, expected_bytes.clone())
+            .unwrap()
+            .with_thumbnail(A4_SVG, &[]);
+        assert_eq!(
+            with_svg.bytes(),
+            expected_bytes.as_slice(),
+            "{file_name} with_thumbnail must keep encrypted bytes untouched"
+        );
+
+        let path = dir.path().join(file_name);
+        write_document_bytes(&path, req.bytes()).unwrap();
+        let on_disk = std::fs::read(&path).unwrap();
+        let decrypted_zip = decrypt_ooxml(&on_disk, pw)
+            .unwrap_or_else(|err| panic!("decrypt_ooxml failed for saved {file_name}: {err}"));
+        assert!(decrypted_zip.starts_with(b"PK\x03\x04"), "{file_name}");
+    }
+}

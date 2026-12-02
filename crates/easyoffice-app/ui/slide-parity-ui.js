@@ -372,12 +372,33 @@
       noteActivity();
     }
 
+    let openedMasterFields = null;
+
+    function readMasterDialogFields() {
+      return {
+        titleSizePt: Number(kit.val("slide-master-title-sz")),
+        titleColor: hex6(kit.val("slide-master-title-color"), ""),
+        bodySizePt: Number(kit.val("slide-master-body-sz")),
+        bodyColor: hex6(kit.val("slide-master-body-color"), ""),
+      };
+    }
+
+    function sameMasterFields(a, b) {
+      if (!a && !b) return true;
+      if (!a || !b) return false;
+      return a.titleSizePt === b.titleSizePt
+        && (a.titleColor || "") === (b.titleColor || "")
+        && a.bodySizePt === b.bodySizePt
+        && (a.bodyColor || "") === (b.bodyColor || "");
+    }
+
     function syncMasterDialogFields() {
       const md = deck[0]?.masterDefaults || { titleSizePt: 44, titleColor: "", bodySizePt: 28, bodyColor: "" };
       kit.setVal("slide-master-title-sz", String(md.titleSizePt ?? 44));
       kit.setVal("slide-master-title-color", "#" + hex6(md.titleColor, "111827").toLowerCase());
       kit.setVal("slide-master-body-sz", String(md.bodySizePt ?? 28));
       kit.setVal("slide-master-body-color", "#" + hex6(md.bodyColor, "1F2937").toLowerCase());
+      openedMasterFields = readMasterDialogFields();
       renderMasterList();
     }
 
@@ -398,12 +419,13 @@
     }
 
     function applyMasterDefaults() {
-      const md = normalizeMasterDefaults({
-        titleSizePt: Number(kit.val("slide-master-title-sz")),
-        titleColor: kit.val("slide-master-title-color"),
-        bodySizePt: Number(kit.val("slide-master-body-sz")),
-        bodyColor: kit.val("slide-master-body-color"),
-      });
+      const fields = readMasterDialogFields();
+      const prevOpened = openedMasterFields;
+      openedMasterFields = null;
+      if (prevOpened && sameMasterFields(prevOpened, fields)) return;
+      const md = normalizeMasterDefaults(fields);
+      if (!deck.some((s) => !sameMasterFields(s.masterDefaults || null, md))) return;
+      pushUndoSnapshot(false);
       for (const s of deck) {
         if (md) s.masterDefaults = structuredClone(md);
         else delete s.masterDefaults;

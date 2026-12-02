@@ -947,3 +947,14 @@ fn save_route_pipeline_keeps_original_in_place_after_export_and_blocks_lossy_in_
     assert_eq!(fs::read(&single_pages).unwrap(), pages_bytes);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn open_dialog_filter_includes_dotx_and_matches_window_kind() {
+    assert!(OPEN_DIALOG_EXTENSIONS.contains(&"dotx"));
+    for ext in OPEN_DIALOG_EXTENSIONS {
+        assert!(
+            WindowKind::for_extension(ext).is_some(),
+            "open dialog extension .{ext} must map to a WindowKind"
+        );
+    }
+}

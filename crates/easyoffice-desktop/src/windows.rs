@@ -90,9 +90,8 @@ impl WindowKind {
             *dst = b.to_ascii_lowercase();
         }
         match &buf[..raw.len()] {
-            b"docx" | b"doc" | b"odt" | b"rtf" | b"md" | b"markdown" | b"txt" | b"pages" => {
-                Some(Self::Doc)
-            }
+            b"docx" | b"dotx" | b"doc" | b"odt" | b"rtf" | b"md" | b"markdown" | b"txt"
+            | b"pages" => Some(Self::Doc),
             b"hwp" | b"hwpx" | b"hwt" | b"hwtx" => Some(Self::Hwp),
             b"xlsx" | b"xls" | b"ods" | b"csv" | b"tsv" => Some(Self::Sheet),
             b"pptx" | b"ppt" | b"ppsx" | b"odp" => Some(Self::Slide),
@@ -530,6 +529,7 @@ mod tests {
         }
         assert_eq!(WindowKind::parse("evil"), None);
         assert_eq!(WindowKind::for_extension("DOCX"), Some(WindowKind::Doc));
+        assert_eq!(WindowKind::for_extension("dotx"), Some(WindowKind::Doc));
         assert_eq!(WindowKind::for_extension("pages"), Some(WindowKind::Doc));
         assert_eq!(WindowKind::for_extension("hwpx"), Some(WindowKind::Hwp));
         assert_eq!(WindowKind::for_extension("csv"), Some(WindowKind::Sheet));
