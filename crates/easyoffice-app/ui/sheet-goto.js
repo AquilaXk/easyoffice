@@ -168,12 +168,32 @@
       const extent = getExtent();
       const at = (row, col) => map[refsApi.refOf(row, col)];
       const spill = host.__EASYOFFICE_SHEET_SPILL__;
+      const rulesApi = host.__EASYOFFICE_SHEET_RULES__;
       const parse = (ref) => refsApi.parseRef(ref);
+      const parseRuleBoxes = (kind) => {
+        if (!rulesApi) return [];
+        const list = kind === "condFmt" ? rulesApi.get(sheet)?.cf || [] : rulesApi.get(sheet)?.dv || [];
+        const out = [];
+        for (const rule of list) {
+          const raw = rule?.ranges;
+          const boxes = typeof raw === "string" ? rulesApi.parseRanges?.(raw) || [] : Array.isArray(raw) ? raw : [];
+          for (const b of boxes) {
+            if (Array.isArray(b) && b.length >= 4) out.push({ r1: b[0] + 1, c1: b[1] + 1, r2: b[2] + 1, c2: b[3] + 1 });
+            else if (b && Number.isInteger(b.row0)) out.push({ r1: b.row0 + 1, c1: b.col0 + 1, r2: b.row1 + 1, c2: b.col1 + 1 });
+          }
+        }
+        return out;
+      };
       return {
+        sheetName: sheet,
         maxRows: grid.MAX_ROWS,
         maxCols: grid.MAX_COLS,
         usedRows: extent.dataRows,
         usedCols: extent.dataCols,
+        entryAt: at,
+        objectCount: () => (layoutApi.chartsOf?.(sheet)?.length || 0) + (layoutApi.imagesOf?.(sheet)?.length || 0) + (layoutApi.shapesOf?.(sheet)?.length || 0),
+        ruleBoxes: parseRuleBoxes,
+        allLevels: kit.checked?.("sheet-special-all-levels") === true,
         forEachEntry(visit) {
           for (const ref of Object.keys(map)) {
             const p = parse(ref);
@@ -219,6 +239,17 @@
       if (found.error) {
         kit.note("sheet-special-status", MESSAGES[found.error] || MESSAGES.scope);
         return false;
+      }
+      if (kind === "objects") {
+        if (!(found.objects > 0)) {
+          kit.note("sheet-special-status", "개체를 찾을 수 없습니다");
+          return false;
+        }
+        const firstObj = document.querySelector("#pane-sheet .sheet-chart-card, #pane-sheet .sheet-image-card, #pane-sheet .sheet-shape-card");
+        firstObj?.focus?.();
+        const fb = document.getElementById("status-command-feedback");
+        if (fb) fb.textContent = "개체 " + found.objects + "개 선택";
+        return true;
       }
       if (found.ranges.length === 0) {
         kit.note("sheet-special-status", MESSAGES.noCells);

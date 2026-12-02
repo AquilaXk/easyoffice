@@ -367,6 +367,11 @@ pub(crate) fn extend_used_bounds(
         let c = (packed & 0xFFFF_FFFF) as u32;
         used = expand_bounds(used, (r, c, r, c), max_cells);
     }
+    for group in &styling.sparklines.groups {
+        for sp in &group.sparklines {
+            used = expand_bounds(used, (sp.row, sp.col, sp.row, sp.col), max_cells);
+        }
+    }
     used
 }
 
@@ -400,6 +405,11 @@ pub(crate) fn render_sheet_overlays(
         ys
     };
     draw_sheet_notes_indicators(canvas, styling, page_cols, page_rows, col_xs, row_ys, scale);
+    if !styling.sparklines.groups.is_empty() {
+        crate::pdf_sheet_sparkline::draw_sheet_sparklines(
+            canvas, sheet_name, cell_index, styling, page_cols, page_rows, col_xs, row_ys, scale,
+        );
+    }
     if styling.charts.is_empty() && styling.images.is_empty() && styling.shapes.is_empty() {
         return Vec::new();
     }

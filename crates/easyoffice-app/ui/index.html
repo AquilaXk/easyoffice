@@ -183,6 +183,7 @@
               <div class="md-sep" data-kinds="SHEET"></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-formula-bar" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">수식 입력줄</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-headings" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">머리글</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="view-page-break-preview" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">페이지 나누기 미리 보기</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">틀 고정</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="틀 고정">
@@ -1400,6 +1401,8 @@
               <span class="sb-size-unit sheet-table-bar-tab">스파크라인</span>
               <div class="tb-group" role="group" aria-label="스파크라인">
                 <button type="button" class="tb-btn" data-spark-act="edit">데이터 편집</button>
+                <button type="button" class="tb-btn" data-spark-act="edit-single">단일 데이터 편집</button>
+                <button type="button" class="tb-btn" data-spark-act="axis-opts">축·표시 옵션…</button>
               </div>
               <div class="tb-group" role="group" aria-label="종류">
                 <button type="button" class="tb-btn" data-spark-kind="line" aria-pressed="false">꺾은선형</button>
@@ -3043,9 +3046,9 @@
         <div class="dialog-body">
           <div class="dialog-row"><label class="dialog-label" for="sheet-shape-kind">도형 종류</label><select id="sheet-shape-kind" class="dialog-select"><option value="rect">직사각형</option><option value="roundRect">둥근 직사각형</option><option value="ellipse">타원</option><option value="triangle">삼각형</option><option value="diamond">마름모</option><option value="rightArrow">오른쪽 화살표</option><option value="callout">말풍선</option><option value="textBox">텍스트 상자</option></select></div>
           <div class="dialog-row"><label class="dialog-label" for="sheet-shape-text">텍스트</label><input id="sheet-shape-text" type="text" class="dialog-text-input" maxlength="2048" autocomplete="off" /></div>
-          <div class="dialog-row"><label class="dialog-label" for="sheet-shape-fill">채우기 색</label><input id="sheet-shape-fill" type="color" class="dialog-color-input" value="#d9e1f2" /><label class="dialog-checkbox"><input id="sheet-shape-fill-none" type="checkbox" /> 채우기 없음</label></div>
-          <div class="dialog-row"><label class="dialog-label" for="sheet-shape-stroke">선 색</label><input id="sheet-shape-stroke" type="color" class="dialog-color-input" value="#4472c4" /><label class="dialog-checkbox"><input id="sheet-shape-stroke-none" type="checkbox" /> 선 없음</label><label class="dialog-label" for="sheet-shape-stroke-width">두께 (pt)</label><input id="sheet-shape-stroke-width" type="number" min="0" max="100" step="0.25" value="1.25" class="dialog-input" /></div>
-          <div class="dialog-row"><label class="dialog-label" for="sheet-shape-text-color">글자 색</label><input id="sheet-shape-text-color" type="color" class="dialog-color-input" value="#1f2937" /><label class="dialog-label" for="sheet-shape-font-size">크기 (pt)</label><input id="sheet-shape-font-size" type="number" min="6" max="144" step="1" value="11" class="dialog-input" /><label class="dialog-checkbox"><input id="sheet-shape-bold" type="checkbox" /> 굵게</label><label class="dialog-checkbox"><input id="sheet-shape-italic" type="checkbox" /> 기울임꼴</label></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-shape-fill">채우기 색</label><input id="sheet-shape-fill" type="color" class="dialog-input" value="#d9e1f2" /><label class="dialog-checkbox"><input id="sheet-shape-fill-none" type="checkbox" /> 채우기 없음</label></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-shape-stroke">선 색</label><input id="sheet-shape-stroke" type="color" class="dialog-input" value="#4472c4" /><label class="dialog-checkbox"><input id="sheet-shape-stroke-none" type="checkbox" /> 선 없음</label><label class="dialog-label" for="sheet-shape-stroke-width">두께 (pt)</label><input id="sheet-shape-stroke-width" type="number" min="0" max="100" step="0.25" value="1.25" class="dialog-input" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-shape-text-color">글자 색</label><input id="sheet-shape-text-color" type="color" class="dialog-input" value="#1f2937" /><label class="dialog-label" for="sheet-shape-font-size">크기 (pt)</label><input id="sheet-shape-font-size" type="number" min="6" max="144" step="1" value="11" class="dialog-input" /><label class="dialog-checkbox"><input id="sheet-shape-bold" type="checkbox" /> 굵게</label><label class="dialog-checkbox"><input id="sheet-shape-italic" type="checkbox" /> 기울임꼴</label></div>
           <div class="dialog-row"><label class="dialog-label" for="sheet-shape-width">너비 (px)</label><input id="sheet-shape-width" type="number" min="24" max="4096" step="1" value="180" class="dialog-input" /><label class="dialog-label" for="sheet-shape-height">높이 (px)</label><input id="sheet-shape-height" type="number" min="24" max="4096" step="1" value="96" class="dialog-input" /></div>
           <div class="dialog-status-row"><span id="sheet-shape-status" class="dialog-status" role="status" aria-live="polite"></span></div>
         </div>
@@ -3230,6 +3233,7 @@
             <ul id="sheet-subtotal-columns" class="dialog-list sheet-check-list" aria-labelledby="sheet-subtotal-columns-label"></ul>
           </div>
           <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-subtotal-replace" type="checkbox" checked /> 새로운 값으로 대치</label></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-subtotal-page-breaks" type="checkbox" /> 그룹 사이에서 페이지 나누기</label></div>
           <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-subtotal-below" type="checkbox" checked /> 데이터 아래에 요약 표시</label></div>
           <p id="sheet-subtotal-status" class="dialog-pdf-note" role="status"></p>
         </div>
@@ -3255,6 +3259,7 @@
             <span class="dialog-label">사용할 레이블</span>
             <label class="dialog-checkbox"><input id="sheet-consolidate-top" type="checkbox" /> 첫 행</label>
             <label class="dialog-checkbox"><input id="sheet-consolidate-left" type="checkbox" /> 왼쪽 열</label>
+            <label class="dialog-checkbox"><input id="sheet-consolidate-link" type="checkbox" /> 원본 데이터에 연결</label>
           </div>
           <p id="sheet-consolidate-status" class="dialog-pdf-note" role="status"></p>
         </div>
@@ -3295,6 +3300,52 @@
         </div>
         <div class="dialog-footer">
           <button id="btn-sheet-spark-markers-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-spark-opts-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-spark-opts-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-spark-opts-title">스파크라인 축·표시 옵션</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row">
+            <label class="dialog-label" for="sheet-spark-min-mode">세로 축 최솟값</label>
+            <select id="sheet-spark-min-mode" class="sb-combo dialog-select">
+              <option value="auto">각 스파크라인에 자동</option>
+              <option value="group">모든 스파크라인에 동일</option>
+              <option value="custom">사용자 지정 값</option>
+            </select>
+            <input id="sheet-spark-min-val" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" aria-label="세로 축 최솟값" disabled />
+          </div>
+          <div class="dialog-row">
+            <label class="dialog-label" for="sheet-spark-max-mode">세로 축 최댓값</label>
+            <select id="sheet-spark-max-mode" class="sb-combo dialog-select">
+              <option value="auto">각 스파크라인에 자동</option>
+              <option value="group">모든 스파크라인에 동일</option>
+              <option value="custom">사용자 지정 값</option>
+            </select>
+            <input id="sheet-spark-max-val" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" aria-label="세로 축 최댓값" disabled />
+          </div>
+          <div class="dialog-row">
+            <label class="dialog-label" for="sheet-spark-empty-mode">빈 셀 표시 방법</label>
+            <select id="sheet-spark-empty-mode" class="sb-combo dialog-select">
+              <option value="gap">간격</option>
+              <option value="zero">0</option>
+              <option value="span">데이터 요소와 선으로 연결</option>
+            </select>
+          </div>
+          <div class="dialog-row">
+            <label class="dialog-label" for="sheet-spark-date-range">날짜 축 범위</label>
+            <input id="sheet-spark-date-range" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-spark-show-hidden" type="checkbox" /> 숨겨진 행과 열의 데이터 표시</label></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-spark-show-xaxis" type="checkbox" /> 축 표시</label></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-spark-rtl" type="checkbox" /> 오른쪽에서 왼쪽으로 데이터 그리기</label></div>
+          <div class="dialog-status-row"><span id="sheet-spark-opts-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-spark-opts-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -3431,11 +3482,29 @@
               <label class="dialog-checkbox"><input id="sheet-special-formula-logical" type="checkbox" checked /> 논리값</label>
               <label class="dialog-checkbox"><input id="sheet-special-formula-error" type="checkbox" checked /> 오류</label>
             </div>
-            <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="blanks" /> 빈 셀</label>
-            <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="region" /> 현재 영역</label>
-            <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="array" /> 현재 배열</label>
-            <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="last" /> 마지막 셀</label>
-            <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="visible" /> 화면에 보이는 셀만</label>
+            <div class="dialog-row">
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="blanks" /> 빈 셀</label>
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="region" /> 현재 영역</label>
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="array" /> 현재 배열</label>
+            </div>
+            <div class="dialog-row">
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="objects" /> 개체</label>
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="rowDiff" /> 행 내용 차이</label>
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="colDiff" /> 열 내용 차이</label>
+            </div>
+            <div class="dialog-row">
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="precedents" /> 참조되는 셀</label>
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="dependents" /> 참조하는 셀</label>
+              <label class="dialog-checkbox"><input id="sheet-special-all-levels" type="checkbox" /> 모든 수준</label>
+            </div>
+            <div class="dialog-row">
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="last" /> 마지막 셀</label>
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="visible" /> 화면에 보이는 셀만</label>
+            </div>
+            <div class="dialog-row">
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="condFmt" /> 조건부 서식</label>
+              <label class="dialog-checkbox"><input type="radio" name="sheet-special-kind" value="validation" /> 데이터 유효성</label>
+            </div>
           </div>
           <p id="sheet-special-status" class="dialog-pdf-note" role="status"></p>
         </div>
@@ -3949,9 +4018,9 @@
             <button id="btn-doc-mailmerge-source" type="button" class="dialog-btn">데이터 원본…</button>
             <input id="doc-mailmerge-file-input" type="file" accept=".csv,.tsv,.json" hidden />
             <div id="doc-mailmerge-nav" class="doc-mm-nav" hidden>
-              <button id="btn-doc-mailmerge-prev" type="button" class="dialog-btn" aria-label="이전 레코드">◀</button>
+              <button id="btn-doc-mailmerge-prev" type="button" class="dialog-btn" aria-label="이전 레코드">이전</button>
               <span id="doc-mailmerge-rec-label" class="dialog-unit">1 / 1</span>
-              <button id="btn-doc-mailmerge-next" type="button" class="dialog-btn" aria-label="다음 레코드">▶</button>
+              <button id="btn-doc-mailmerge-next" type="button" class="dialog-btn" aria-label="다음 레코드">다음</button>
             </div>
             <button id="btn-doc-mailmerge-preview" type="button" class="dialog-btn" aria-pressed="false">결과 미리 보기</button>
           </div>
@@ -3991,7 +4060,7 @@
           <div class="dialog-row"><span class="dialog-label">채우기 색</span><div id="doc-shape-fill-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="채우기 색" aria-label="채우기 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="doc-shape-fill" type="color" value="#dbeafe" aria-label="채우기 색" /><div id="doc-shape-fill-palette" class="sb-hl-palette" hidden></div></div><span class="dialog-label">선 색</span><div id="doc-shape-stroke-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="선 색" aria-label="선 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="doc-shape-stroke" type="color" value="#2563eb" aria-label="선 색" /><div id="doc-shape-stroke-palette" class="sb-hl-palette" hidden></div></div></div>
           <div class="dialog-row">
             <label class="dialog-label" for="doc-shape-stroke-w">선 두께</label><input id="doc-shape-stroke-w" type="number" min="0" max="12" step="0.5" value="2" class="dialog-input" /><span class="dialog-unit">pt</span>
-            <label class="dialog-label" for="doc-shape-text-color">글자 색</label><input id="doc-shape-text-color" type="color" value="#1f2937" class="dialog-color-input" />
+            <label class="dialog-label" for="doc-shape-text-color">글자 색</label><input id="doc-shape-text-color" type="color" value="#1f2937" class="dialog-input" />
           </div>
           <div class="dialog-row">
             <label class="dialog-label" for="doc-shape-w">너비</label><input id="doc-shape-w" type="number" min="24" max="180" step="1" value="64" class="dialog-input" /><span class="dialog-unit">mm</span>
@@ -4044,7 +4113,7 @@
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="doc-template-title">서식 파일로 새로 만들기</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-body">
-          <div id="doc-template-list" class="doc-template-grid" role="group" aria-label="서식 파일 목록"></div>
+          <div id="doc-template-list" class="dialog-stack" role="group" aria-label="서식 파일 목록"></div>
           <input id="doc-template-file-input" type="file" accept=".dotx,.docx" hidden />
         </div>
         <div class="dialog-footer">
@@ -4650,6 +4719,7 @@
           <div class="md-item" data-sheet-ctx="filter-by-value" role="menuitem" tabindex="-1"><span class="md-label">선택한 셀의 값으로 필터링</span></div>
           <div class="md-item" data-sheet-ctx="filter-by-fill" role="menuitem" tabindex="-1"><span class="md-label">선택한 셀의 색으로 필터링</span></div>
           <div class="md-item" data-sheet-ctx="filter-by-font" role="menuitem" tabindex="-1"><span class="md-label">선택한 셀의 글꼴 색으로 필터링</span></div>
+          <div class="md-item" data-sheet-ctx="filter-by-icon" role="menuitem" tabindex="-1"><span class="md-label">선택한 셀의 서식 아이콘으로 필터링</span></div>
         </div>
       </div>
       <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
@@ -4657,6 +4727,8 @@
         <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="정렬">
           <div class="md-item" data-sheet-ctx="sort-asc" role="menuitem" tabindex="-1"><span id="sheet-ctx-sort-asc" class="md-label">텍스트 오름차순 정렬</span></div>
           <div class="md-item" data-sheet-ctx="sort-desc" role="menuitem" tabindex="-1"><span id="sheet-ctx-sort-desc" class="md-label">텍스트 내림차순 정렬</span></div>
+          <div class="md-item" data-sheet-ctx="sort-fill-top" role="menuitem" tabindex="-1"><span class="md-label">선택한 셀 색을 맨 위에 놓기</span></div>
+          <div class="md-item" data-sheet-ctx="sort-font-top" role="menuitem" tabindex="-1"><span class="md-label">선택한 글꼴 색을 맨 위에 놓기</span></div>
           <div class="md-sep"></div>
           <div class="md-item" data-sheet-ctx="sort-custom" role="menuitem" tabindex="-1"><span class="md-label">사용자 지정 정렬…</span></div>
         </div>
@@ -4669,6 +4741,7 @@
     </div>
     <div id="sheet-pick-menu" class="context-menu" role="listbox" aria-label="드롭다운 목록" hidden></div>
     <div id="sheet-totals-menu" class="context-menu" role="menu" aria-label="요약 행 함수" hidden></div>
+    <div id="sheet-agg-menu" class="context-menu" role="menu" aria-label="상태 표시줄 집계" hidden></div>
     <div id="sheet-tab-menu" class="context-menu" role="menu" aria-label="시트 탭 메뉴" hidden>
       <div class="md-item" data-tab-act="insert" role="menuitem" tabindex="-1"><span class="md-label">시트 삽입</span></div>
       <div class="md-item" data-tab-act="delete" role="menuitem" tabindex="-1"><span class="md-label">삭제</span></div>

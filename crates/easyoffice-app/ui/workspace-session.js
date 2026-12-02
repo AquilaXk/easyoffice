@@ -169,7 +169,7 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
   // `workbookProtect`: the protection of the workbook (no part of a snapshot); a workbook without one adds nothing.
   function contentFingerprint(snap, workbookProtect) {
     const parts = [
-      snap.docTabs, snap.sheetRowCounts, snap.sheetColumnWidths, snap.sheetRules, snap.sheetLayout, snap.workbookTheme, snap.customTableStyles, snap.definedNames,
+      snap.docTabs, snap.sheetRowCounts, snap.sheetColumnWidths, snap.sheetRules, snap.sheetLayout, snap.workbookTheme, snap.customTableStyles, snap.cellStyles, snap.definedNames,
       snap.sheetFrozen, snap.sheetOrder, snap.calcOptions, snap.workbookProps, snap.slides, fingerprintPdfStudio(snap.pdfStudio), snap.pdfRotationDeg,
       snap.baseState, snap.boardState?.nodes, snap.boardState?.connectors,
     ];
@@ -246,7 +246,7 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
   // Fingerprint of one module's document only (file open asks before replacing edited content).
   function moduleFingerprint(snap, mod) {
     if (mod === "SHEET") {
-      const rest = [snap.sheetRowCounts, snap.sheetColumnWidths, snap.sheetRules, snap.sheetLayout, snap.workbookTheme, snap.customTableStyles, snap.definedNames, snap.sheetFrozen, snap.sheetOrder, snap.calcOptions, snap.workbookProps];
+      const rest = [snap.sheetRowCounts, snap.sheetColumnWidths, snap.sheetRules, snap.sheetLayout, snap.workbookTheme, snap.customTableStyles, snap.cellStyles, snap.definedNames, snap.sheetFrozen, snap.sheetOrder, snap.calcOptions, snap.workbookProps];
       return hashFingerprint(JSON.stringify(canonicalizeContent(rest, ""))) + "-" + sheetStoreDigest(snap.sheets);
     }
     const parts = {

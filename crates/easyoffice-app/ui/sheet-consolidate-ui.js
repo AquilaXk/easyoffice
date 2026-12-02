@@ -122,20 +122,35 @@
           if (formula) formulas.set(refsApi.refOf(origin.row + i, origin.col + j), formula);
         })
       );
-      note("sheet-consolidate-status", "계산 중…");
-      const answers = formulas.size > 0 ? await evaluate(map, sheet, formulas) : new Map();
-      if (!answers) return note("sheet-consolidate-status", MESSAGES.engine);
+      const linkSource = kit.checked("sheet-consolidate-link");
       const edits = [];
-      planned.cells.forEach((line, i) =>
-        line.forEach((cell, j) => {
-          if (!cell) return;
-          const ref = refsApi.refOf(origin.row + i, origin.col + j);
-          const value = cell.label !== undefined ? cell.label : formulas.has(ref) ? answers.get(ref) : "";
-          if (value === undefined || value === null) return;
-          edits.push({ ref, value: String(value), formula: "" });
-        })
-      );
-      if (edits.length < formulas.size) return note("sheet-consolidate-status", MESSAGES.engine);
+      if (linkSource) {
+        planned.cells.forEach((line, i) =>
+          line.forEach((cell, j) => {
+            if (!cell) return;
+            const ref = refsApi.refOf(origin.row + i, origin.col + j);
+            if (cell.label !== undefined) {
+              edits.push({ ref, value: String(cell.label), formula: "" });
+            } else if (formulas.has(ref)) {
+              edits.push({ ref, value: "", formula: formulas.get(ref) });
+            }
+          })
+        );
+      } else {
+        note("sheet-consolidate-status", "계산 중…");
+        const answers = formulas.size > 0 ? await evaluate(map, sheet, formulas) : new Map();
+        if (!answers) return note("sheet-consolidate-status", MESSAGES.engine);
+        planned.cells.forEach((line, i) =>
+          line.forEach((cell, j) => {
+            if (!cell) return;
+            const ref = refsApi.refOf(origin.row + i, origin.col + j);
+            const value = cell.label !== undefined ? cell.label : formulas.has(ref) ? answers.get(ref) : "";
+            if (value === undefined || value === null) return;
+            edits.push({ ref, value: String(value), formula: "" });
+          })
+        );
+        if (edits.length < formulas.size) return note("sheet-consolidate-status", MESSAGES.engine);
+      }
       kit.closeDialog("sheet-consolidate-dialog");
       const done = await applyCellEdits(edits, "통합");
       say(done ? "통합: " + planned.rows + "행 x " + planned.cols + "열" : MESSAGES.protectedCell);

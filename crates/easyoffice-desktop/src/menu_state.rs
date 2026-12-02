@@ -27,6 +27,8 @@ pub struct WindowMenu {
     theme: &'static str,
     disabled_mask: ItemMask,
     toolbar_labels: bool,
+    sheet_formula_bar: bool,
+    sheet_headings: bool,
 }
 
 impl Default for WindowMenu {
@@ -36,6 +38,8 @@ impl Default for WindowMenu {
             theme: "system",
             disabled_mask: ItemMask::default(),
             toolbar_labels: true,
+            sheet_formula_bar: true,
+            sheet_headings: true,
         }
     }
 }
@@ -69,7 +73,19 @@ impl WindowMenu {
             theme,
             disabled_mask,
             toolbar_labels: toolbar_labels.unwrap_or(true),
+            sheet_formula_bar: true,
+            sheet_headings: true,
         })
+    }
+
+    pub fn with_sheet_view(mut self, formula_bar: Option<bool>, headings: Option<bool>) -> Self {
+        if let Some(v) = formula_bar {
+            self.sheet_formula_bar = v;
+        }
+        if let Some(v) = headings {
+            self.sheet_headings = v;
+        }
+        self
     }
 }
 
@@ -126,6 +142,8 @@ pub fn refresh(app: &AppHandle) -> Result<(), String> {
             disabled_mask: state.disabled_mask,
             update_check,
             toolbar_labels: state.toolbar_labels,
+            sheet_formula_bar: state.sheet_formula_bar,
+            sheet_headings: state.sheet_headings,
         },
     )
     .map_err(|err| format!("메뉴를 갱신하지 못했습니다: {err}"))
@@ -141,6 +159,7 @@ pub fn refresh_logged(app: &AppHandle) {
 
 /// A window reports its menu kind, its theme and the items its module cannot use.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn report_menu_state(
     _caller: ShellCaller,
     app: AppHandle,
@@ -149,12 +168,15 @@ pub fn report_menu_state(
     theme: String,
     disabled: Vec<String>,
     toolbar_labels: Option<bool>,
+    sheet_formula_bar: Option<bool>,
+    sheet_headings: Option<bool>,
 ) -> Result<(), crate::IpcError> {
     if !is_window_label(window.label()) {
         return Ok(());
     }
-    let state =
-        WindowMenu::parse(&kind, &theme, disabled, toolbar_labels).map_err(crate::IpcError::new)?;
+    let state = WindowMenu::parse(&kind, &theme, disabled, toolbar_labels)
+        .map(|m| m.with_sheet_view(sheet_formula_bar, sheet_headings))
+        .map_err(crate::IpcError::new)?;
     app.state::<MenuStates>()
         .states()
         .insert(window.label().to_string(), state);

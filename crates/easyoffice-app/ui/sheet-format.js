@@ -418,7 +418,7 @@
         const box = multiApi ? multiApi.boundingBox(ranges) : ranges[0];
         const change = sheetHistory.begin({
           range: { r1: Math.max(1, box.r1 - 1), c1: Math.max(1, box.c1 - 1), r2: box.r2 + 1, c2: box.c2 + 1 },
-          parts: ["sheetLayout"],
+          parts: ["sheetLayout", "cellStyles"],
         });
         const curSheet = getActiveSheetName();
         const map = snapshotDomSheetCells();

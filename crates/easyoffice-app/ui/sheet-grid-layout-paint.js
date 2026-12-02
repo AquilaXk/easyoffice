@@ -12,16 +12,52 @@
     else if (th.dataset.hiddenRun) delete th.dataset.hiddenRun;
   }
 
+  // Automatic page break positions (1-based row/col starting each new page) within `maxRow`/`maxCol` for Page Break Preview (PD-428).
+  function computeAutoBreaks(page, maxRow, maxCol, colWidth, rowHeight) {
+    const core = host.__EASYOFFICE_SHEET_PAGE_CORE__;
+    const print = host.__EASYOFFICE_SHEET_PAGE_PRINT__;
+    if (!core?.paperMm || !print?.cut) return { rows: new Set(), cols: new Set() };
+    const paper = core.paperMm(page);
+    const mmPerMil = 0.0254;
+    const pxPerMm = 96 / 25.4;
+    const m = page?.margins;
+    const ml = m ? m.left * mmPerMil : 10;
+    const mr = m ? m.right * mmPerMil : 10;
+    const mt = m ? m.top * mmPerMil : 10;
+    const mb = m ? m.bottom * mmPerMil : 10;
+    const boxW = Math.max(40, (paper.width - ml - mr) * pxPerMm);
+    const boxH = Math.max(40, (paper.height - mt - mb) * pxPerMm);
+    const rLimit = Math.min(maxRow, 5000);
+    const cLimit = Math.min(maxCol, 256);
+    const rowSizes = new Float64Array(rLimit);
+    for (let r = 1; r <= rLimit; r += 1) rowSizes[r - 1] = rowHeight ? rowHeight(r) : 22;
+    const colSizes = new Float64Array(cLimit);
+    for (let c = 1; c <= cLimit; c += 1) colSizes[c - 1] = colWidth ? colWidth(c) : 72;
+    const totalW = colSizes.reduce((a, b) => a + b, 0);
+    const totalH = rowSizes.reduce((a, b) => a + b, 0);
+    const scale = print.scaleOf ? print.scaleOf(page, totalW, totalH, boxW, boxH) : 1;
+    const manualR = print.breaksIn(page?.rowBreaks, 1, rLimit);
+    const manualC = print.breaksIn(page?.colBreaks, 1, cLimit);
+    const rCut = print.cut(rowSizes, boxH / scale, null, manualR);
+    const cCut = print.cut(colSizes, boxW / scale, null, manualC);
+    const rows = new Set();
+    const cols = new Set();
+    for (let i = 1; i < rCut.groups.length; i += 1) rows.add(rCut.groups[i].first + 1);
+    for (let i = 1; i < cCut.groups.length; i += 1) cols.add(cCut.groups[i].first + 1);
+    return { rows, cols };
+  }
+
   // The arguments are what the grid knows of its window: the cell and header maps, `seedDomMaps`, the column and row offsets and the layout
   // of the active sheet. Returns the function that brings the classes up to date.
-  function createLayoutPaint({ layoutApi, layoutOf, getSheetName, tdByPacked, colHeadByCol, rowHeadByRow, seedDomMaps, colLeft, rowTop }) {
+  function createLayoutPaint({ document, layoutApi, layoutOf, getSheetName, tdByPacked, colHeadByCol, rowHeadByRow, seedDomMaps, colLeft, rowTop, colWidth, rowHeight }) {
     let layoutApplied = false;
 
     // Hidden rows and columns get `sheet-hidden`; a merged range paints from its anchor cell
     // (`merge-anchor` with its size in `--mw`/`--mh`) over the cells it covers (`merge-cover`).
     return function applyLayoutClasses() {
       const layout = layoutOf();
-      const empty = !layout || layoutApi.isEmpty(layout);
+      const preview = document?.getElementById?.("pane-sheet")?.dataset?.pageBreakPreview === "on";
+      const empty = !preview && (!layout || layoutApi.isEmpty(layout));
       if (empty && !layoutApplied) return;
       layoutApplied = !empty;
       const name = getSheetName();
@@ -45,11 +81,30 @@
         th.classList.toggle("filter-row", skipped && r > filter.range.r1 && r <= filter.range.r2);
       }
       seedDomMaps();
+      const page = layout?.page || null;
+      const manualRowBreaks = page?.rowBreaks?.length > 0 ? new Set(page.rowBreaks) : null;
+      const manualColBreaks = page?.colBreaks?.length > 0 ? new Set(page.colBreaks) : null;
+      let autoBreaks = null;
+      if (preview) {
+        let maxR = 1;
+        let maxC = 1;
+        for (const td of tdByPacked.values()) {
+          if (td._row > maxR) maxR = td._row;
+          if (td._col > maxC) maxC = td._col;
+        }
+        autoBreaks = computeAutoBreaks(page, maxR + 1, maxC + 1, colWidth, rowHeight);
+      }
       const hasMerges = Boolean(!empty && layout?.merges && layout.merges.length > 0);
       for (const td of tdByPacked.values()) {
         const r = td._row;
         const c = td._col;
         td.classList.toggle("sheet-hidden", hiddenColSet ? hiddenColSet.has(c) : false);
+        const isManualR = Boolean(manualRowBreaks?.has(r));
+        const isManualC = Boolean(manualColBreaks?.has(c));
+        td.classList.toggle("pb-row", isManualR);
+        td.classList.toggle("pb-col", isManualC);
+        td.classList.toggle("pb-auto-row", Boolean(autoBreaks && !isManualR && autoBreaks.rows.has(r)));
+        td.classList.toggle("pb-auto-col", Boolean(autoBreaks && !isManualC && autoBreaks.cols.has(c)));
         // The header cells of the sheet's filter and of the tables with filter buttons carry the button (PD-226, PD-232); a button on
         // each header cell of a table that has them (the reference of the table filter, `THIRD_PARTY_NOTICES.md`).
         // The panel opens by the same answer (`filterOwnerAt`).

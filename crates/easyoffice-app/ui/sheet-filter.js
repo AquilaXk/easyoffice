@@ -244,6 +244,28 @@
     return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - epoch) / 86400000);
   }
 
+  // Icon-set filter helper (PD-428): returns contiguous hidden row runs `[first, last]` for rows inside `range`
+  // (after header row `r1`) whose icon-set appearance at `(row, col)` does not match `{ set, index }` (or `null` for no icon).
+  function filterByIconSet(range, col, iconAt, wanted) {
+    const hidden = [];
+    if (!range || range.r2 <= range.r1) return hidden;
+    const match = (icon) => {
+      if (!wanted) return !icon;
+      return Boolean(icon && icon.set === wanted.set && icon.index === wanted.index);
+    };
+    let runStart = 0;
+    for (let r = range.r1 + 1; r <= range.r2; r += 1) {
+      if (!match(iconAt(r, col))) {
+        if (runStart === 0) runStart = r;
+      } else if (runStart > 0) {
+        hidden.push([runStart, r - 1]);
+        runStart = 0;
+      }
+    }
+    if (runStart > 0) hidden.push([runStart, range.r2]);
+    return hidden;
+  }
+
   host.__EASYOFFICE_SHEET_FILTER_CORE__ = {
     MAX_FILTER_ROWS,
     MAX_FILTER_VALUES,
@@ -262,6 +284,7 @@
     formsFromCriteria,
     regionFrom,
     rangeOfAxisSelection,
+    filterByIconSet,
   };
 
   // ---- the commands ---------------------------------------------------------------------------------

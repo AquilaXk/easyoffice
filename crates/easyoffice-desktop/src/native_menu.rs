@@ -156,6 +156,10 @@ pub const CHECK_IDS: [&str; 5] = [
     TOOLBAR_LABELS_ID,
     UPDATE_CHECK_ID,
 ];
+/// Sheet view check items synced from the focused sheet window (`PD-428`).
+pub const SHEET_CHECK_IDS: [&str; 2] = [SHEET_FORMULA_BAR_ID, SHEET_HEADINGS_ID];
+const SHEET_FORMULA_BAR_ID: &str = "sheet:view-formula-bar";
+const SHEET_HEADINGS_ID: &str = "sheet:view-headings";
 const TOOLBAR_LABELS_ID: &str = "view:toolbar-labels";
 const UPDATE_CHECK_ID: &str = "help:update-check";
 const THEME_ITEMS: [(&str, &str); 3] = [
@@ -173,7 +177,7 @@ pub fn theme_item_id(mode: &str) -> Option<&'static str> {
 }
 
 fn is_check_item(id: &str) -> bool {
-    CHECK_IDS.contains(&id)
+    CHECK_IDS.contains(&id) || SHEET_CHECK_IDS.contains(&id)
 }
 
 /// Longest accepted id (a defensive bound for the generated script).
@@ -324,6 +328,10 @@ pub struct MenuView<'a> {
     pub update_check: Option<bool>,
     /// Whether `#icon-toolbar` / DOM toolbars show `.tb-label` text under buttons (`PD-105`, `PD-354`).
     pub toolbar_labels: bool,
+    /// Whether the sheet formula bar is shown (`PD-428`).
+    pub sheet_formula_bar: bool,
+    /// Whether the active sheet row/column headings are shown (`PD-428`).
+    pub sheet_headings: bool,
 }
 
 /// `(checked, enabled)` of a check item, `None` for an id that is not one.
@@ -335,8 +343,16 @@ fn check_state(id: &str, view: &MenuView) -> Option<(bool, bool)> {
         let enabled = item_index(id).is_none_or(|index| !view.disabled_mask.contains(index));
         return Some((view.toolbar_labels, enabled));
     }
+    if id == SHEET_FORMULA_BAR_ID {
+        let enabled = item_index(id).is_none_or(|index| !view.disabled_mask.contains(index));
+        return Some((view.sheet_formula_bar, enabled));
+    }
+    if id == SHEET_HEADINGS_ID {
+        let enabled = item_index(id).is_none_or(|index| !view.disabled_mask.contains(index));
+        return Some((view.sheet_headings, enabled));
+    }
     let theme = theme_item_id(view.theme);
-    is_check_item(id).then(|| {
+    CHECK_IDS.contains(&id).then(|| {
         let enabled = item_index(id).is_none_or(|index| !view.disabled_mask.contains(index));
         (theme == Some(id), enabled)
     })

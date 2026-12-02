@@ -451,7 +451,11 @@ pub(crate) fn read_pages(
             .and_then(|m| masters.get(m))
             .and_then(|l| layouts.get(l));
         if let Some(layout) = layout {
+            let row_breaks = std::mem::take(&mut styling.page.row_breaks);
+            let col_breaks = std::mem::take(&mut styling.page.col_breaks);
             styling.page = layout.clone();
+            styling.page.row_breaks = row_breaks;
+            styling.page.col_breaks = col_breaks;
         }
         styling.page.title_rows = header_run(
             inner,

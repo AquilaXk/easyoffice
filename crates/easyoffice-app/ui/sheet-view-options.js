@@ -27,6 +27,8 @@
     const headingsHidden = new Set();
     // 수식 > 수식 표시 (Ctrl+`, PD-400) belongs to a sheet like the headings; the cells draw it (`sheet-grid-text.js`).
     const formulasShown = new Set();
+    // 보기 > 페이지 나누기 미리 보기 (PD-428): per-sheet view toggle showing manual + automatic page break lines.
+    const breakPreviewShown = new Set();
     const gridText = host.__EASYOFFICE_SHEET_GRID_TEXT__;
 
     function say(text) {
@@ -38,20 +40,36 @@
       for (const el of document.querySelectorAll('.md-item[data-sheet-act="' + act + '"]')) el.setAttribute("aria-checked", on ? "true" : "false");
     }
 
-    // Puts the window as the two settings say; runs when the window opens and after another sheet is shown.
+    // Puts the window as the settings say; runs when the window opens and after another sheet is shown.
     function refresh() {
       const bar = document.getElementById("sheet-formula-bar");
       if (bar) bar.hidden = !formulaBarShown;
-      const headings = !headingsHidden.has(getActiveSheetName());
+      const sheet = getActiveSheetName();
+      const headings = !headingsHidden.has(sheet);
       grid.setHeadersShown(headings);
       setChecked("view-formula-bar", formulaBarShown);
       setChecked("view-headings", headings);
-      const formulas = formulasShown.has(getActiveSheetName());
+      const formulas = formulasShown.has(sheet);
       setChecked("view-formulas", formulas);
+      const breakPreview = breakPreviewShown.has(sheet);
+      setChecked("view-page-break-preview", breakPreview);
+      const pane = document.getElementById("pane-sheet");
+      if (pane) pane.dataset.pageBreakPreview = breakPreview ? "on" : "";
       if (gridText && gridText.showsFormulas() !== formulas) {
         gridText.setShowFormulas(formulas);
         grid.repaintFormulas();
       }
+      grid.layoutChanged?.();
+      host.__EASYOFFICE_PUSH_MENU_STATE__?.();
+    }
+
+    function togglePageBreakPreview() {
+      const name = getActiveSheetName();
+      if (breakPreviewShown.has(name)) breakPreviewShown.delete(name);
+      else breakPreviewShown.add(name);
+      refresh();
+      say(breakPreviewShown.has(name) ? "페이지 나누기 미리 보기" : "기본 보기");
+      return Promise.resolve(true);
     }
 
     function toggleFormulas() {
@@ -80,7 +98,15 @@
       return Promise.resolve(true);
     }
 
-    return { actions: { "view-formula-bar": toggleFormulaBar, "view-headings": toggleHeadings, "view-formulas": toggleFormulas }, refresh };
+    return {
+      actions: {
+        "view-formula-bar": toggleFormulaBar,
+        "view-headings": toggleHeadings,
+        "view-formulas": toggleFormulas,
+        "view-page-break-preview": togglePageBreakPreview,
+      },
+      refresh,
+    };
   }
 
   host.__EASYOFFICE_CREATE_SHEET_VIEW_OPTIONS__ = createSheetViewOptions;

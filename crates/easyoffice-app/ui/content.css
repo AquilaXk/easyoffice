@@ -1098,7 +1098,7 @@
 .doc-compare-removed { background: var(--ui-danger-soft); color: var(--ui-danger); text-decoration: line-through; }
 .doc-compare-unchanged { color: var(--ui-text-secondary); }
 /* DOC template gallery, inline form controls, and mail-merge preview (PD-426). */
-.doc-template-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3, 6px); }
+#doc-template-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3, 6px); }
 .doc-template-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 1px solid var(--ui-border); border-radius: var(--radius-sm); background: var(--ui-surface); color: var(--ui-text); cursor: pointer; text-align: left; }
 .doc-template-card:hover { border-color: var(--ui-border-strong); background: var(--ui-hover); }
 .doc-template-card.selected { border-color: var(--accent-primary); background: var(--ui-accent-bg); }

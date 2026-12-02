@@ -86,7 +86,10 @@ test("이동 옵션 selects the cells of a kind, says when there are none, and t
   await flushAsyncTurns(6);
   const special = byId(h.document, "sheet-special-dialog");
   assert.equal(special.open, true);
-  assert.deepEqual([...special.querySelectorAll('input[name="sheet-special-kind"]')].map((r) => r.value), ["notes", "constants", "formulas", "blanks", "region", "array", "last", "visible"]);
+  assert.deepEqual(
+    [...special.querySelectorAll('input[name="sheet-special-kind"]')].map((r) => r.value),
+    ["notes", "constants", "formulas", "blanks", "region", "array", "objects", "rowDiff", "colDiff", "precedents", "dependents", "last", "visible", "condFmt", "validation"],
+  );
   const kind = (value) => special.querySelector(`input[name="sheet-special-kind"][value="${value}"]`);
   kind("notes").checked = true;
   kind("constants").checked = false;

@@ -12,9 +12,50 @@
   // The blank search walks every cell of the scope, and every kind collects the cells it finds: past this many cells the
   // search is refused. The shown-cell search crosses row runs with column runs and walks rows and columns only.
   const MAX_SCAN_CELLS = 1000000;
+  const MAX_GRAPH_DEPTH = 32;
 
-  const KINDS = Object.freeze(["notes", "constants", "formulas", "blanks", "region", "array", "last", "visible"]);
+  const KINDS = Object.freeze([
+    "notes", "constants", "formulas", "blanks", "region", "array", "last", "visible",
+    "objects", "rowDiff", "colDiff", "precedents", "dependents", "condFmt", "validation",
+  ]);
   const VALUE_TYPES = Object.freeze(["number", "text", "logical", "error"]);
+  const LOCAL_CELL_REF = /(?:((?:'(?:[^']|'')+'|[A-Za-z_][\w.]*))!)?\$?([A-Za-z]{1,3})\$?(\d{1,7})(?::\$?([A-Za-z]{1,3})\$?(\d{1,7}))?(?![\w(])/g;
+
+  function colToIndex(letters) {
+    let n = 0;
+    const up = String(letters || "").toUpperCase();
+    for (let i = 0; i < up.length; i += 1) n = n * 26 + (up.charCodeAt(i) - 64);
+    return n;
+  }
+
+  function sameSheetPrefix(prefix, sheetName) {
+    if (!prefix) return true;
+    if (!sheetName) return false;
+    const clean = prefix.startsWith("'") ? prefix.slice(1, -1).replaceAll("''", "'") : prefix;
+    return clean.toLowerCase() === String(sheetName).toLowerCase();
+  }
+
+  // Extract local-sheet cell references from a formula text as `{ r1, c1, r2, c2 }` boxes.
+  function formulaLocalBoxes(formula, sheetName, maxRows, maxCols) {
+    const out = [];
+    if (!formula || typeof formula !== "string" || !formula.startsWith("=")) return out;
+    for (const m of formula.matchAll(LOCAL_CELL_REF)) {
+      if (!sameSheetPrefix(m[1], sheetName)) continue;
+      const c1 = colToIndex(m[2]);
+      const r1 = Number(m[3]);
+      const c2 = m[4] ? colToIndex(m[4]) : c1;
+      const r2 = m[5] ? Number(m[5]) : r1;
+      if (r1 < 1 || c1 < 1 || r2 < 1 || c2 < 1 || r1 > maxRows || r2 > maxRows || c1 > maxCols || c2 > maxCols) continue;
+      out.push({ r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) });
+    }
+    return out;
+  }
+
+  function cellComparable(entry) {
+    if (!entry) return "";
+    if (entry.formula) return "F:" + String(entry.formula).trim().toUpperCase();
+    return "V:" + String(entry.value ?? "");
+  }
 
   const isFilled = (entry) => Boolean(entry) && (Boolean(entry.formula) || (entry.value !== undefined && entry.value !== null && entry.value !== ""));
 
@@ -174,6 +215,128 @@
             if (seen.has(key) || view.isFilled(row, col)) continue;
             seen.add(key);
             cells.push(key);
+          }
+        }
+      }
+      return rectsResult(cells);
+    }
+
+    if (kind === "objects") {
+      const count = typeof view.objectCount === "function" ? view.objectCount() : 0;
+      return { ranges: [], objects: count };
+    }
+    if (kind === "rowDiff" || kind === "colDiff") {
+      const bounds = area.map((r) => ({ r1: r.r1, c1: r.c1, r2: Math.min(r.r2, used.r2), c2: Math.min(r.c2, used.c2) }));
+      const scanned = bounds.reduce((sum, r) => sum + Math.max(0, r.r2 - r.r1 + 1) * Math.max(0, r.c2 - r.c1 + 1), 0);
+      if (scanned > MAX_SCAN_CELLS) return { error: "scope" };
+      const getAt = (r, c) => (typeof view.entryAt === "function" ? view.entryAt(r, c) : null);
+      const seen = new Set();
+      for (const r of bounds) {
+        for (let row = r.r1; row <= r.r2; row += 1) {
+          for (let col = r.c1; col <= r.c2; col += 1) {
+            const key = keyOf(row, col);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const refRow = kind === "rowDiff" ? row : active.row;
+            const refCol = kind === "rowDiff" ? active.col : col;
+            if (row === refRow && col === refCol) continue;
+            if (cellComparable(getAt(row, col)) !== cellComparable(getAt(refRow, refCol))) cells.push(key);
+          }
+        }
+      }
+      return rectsResult(cells);
+    }
+    if (kind === "precedents" || kind === "dependents") {
+      const seeds = scope && scope.length > 0 ? scope : [{ r1: active.row, c1: active.col, r2: active.row, c2: active.col }];
+      const seedKeys = new Set();
+      let seedCount = 0;
+      for (const r of seeds) {
+        seedCount += (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+        if (seedCount > MAX_SCAN_CELLS) return { error: "scope" };
+        for (let row = r.r1; row <= r.r2; row += 1) {
+          for (let col = r.c1; col <= r.c2; col += 1) seedKeys.add(keyOf(row, col));
+        }
+      }
+      const formulaBoxes = new Map();
+      view.forEachEntry((row, col, entry) => {
+        if (!entry?.formula) return;
+        const boxes = formulaLocalBoxes(entry.formula, view.sheetName, view.maxRows, view.maxCols);
+        if (boxes.length > 0) formulaBoxes.set(keyOf(row, col), boxes);
+      });
+      const found = new Set();
+      let frontier = new Set(seedKeys);
+      const maxSteps = view.allLevels ? MAX_GRAPH_DEPTH : 1;
+      for (let step = 0; step < maxSteps && frontier.size > 0; step += 1) {
+        const next = new Set();
+        if (kind === "precedents") {
+          for (const k of frontier) {
+            const boxes = formulaBoxes.get(k);
+            if (!boxes) continue;
+            for (const b of boxes) {
+              const areaSize = (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1);
+              if (found.size + areaSize > MAX_SCAN_CELLS) return { error: "scope" };
+              for (let row = b.r1; row <= b.r2; row += 1) {
+                for (let col = b.c1; col <= b.c2; col += 1) {
+                  const target = keyOf(row, col);
+                  if (!seedKeys.has(target) && !found.has(target)) {
+                    found.add(target);
+                    next.add(target);
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          for (const [k, boxes] of formulaBoxes) {
+            if (found.has(k) || seedKeys.has(k)) continue;
+            let hit = false;
+            for (const fk of frontier) {
+              const fr = rowOfKey(fk);
+              const fc = fk - fr * STRIDE;
+              if (boxes.some((b) => inRect(b, fr, fc))) { hit = true; break; }
+            }
+            if (hit) {
+              found.add(k);
+              if (found.size > MAX_SCAN_CELLS) return { error: "scope" };
+              next.add(k);
+            }
+          }
+        }
+        frontier = next;
+      }
+      return rectsResult([...found]);
+    }
+    if (kind === "condFmt" || kind === "validation") {
+      const ruleBoxes = typeof view.ruleBoxes === "function" ? view.ruleBoxes(kind) : [];
+      const searched = scope && scope.length > 0 ? scope : null;
+      const seen = new Set();
+      for (const b of ruleBoxes) {
+        const r1 = Math.max(1, b.r1);
+        const c1 = Math.max(1, b.c1);
+        const r2 = Math.min(view.maxRows, b.r2);
+        const c2 = Math.min(view.maxCols, b.c2);
+        if (r2 < r1 || c2 < c1) continue;
+        if ((r2 - r1 + 1) * (c2 - c1 + 1) > MAX_SCAN_CELLS) {
+          // Large full-column rule: clip to used range or scope so selection stays bounded.
+          const cr2 = Math.min(r2, Math.max(used.r2, r1));
+          const cc2 = Math.min(c2, Math.max(used.c2, c1));
+          if ((cr2 - r1 + 1) * (cc2 - c1 + 1) > MAX_SCAN_CELLS) return { error: "scope" };
+          for (let row = r1; row <= cr2; row += 1) {
+            for (let col = c1; col <= cc2; col += 1) {
+              if (searched && !inAny(searched, row, col)) continue;
+              const key = keyOf(row, col);
+              if (!seen.has(key)) { seen.add(key); cells.push(key); }
+              if (cells.length > MAX_SCAN_CELLS) return { error: "scope" };
+            }
+          }
+          continue;
+        }
+        for (let row = r1; row <= r2; row += 1) {
+          for (let col = c1; col <= c2; col += 1) {
+            if (searched && !inAny(searched, row, col)) continue;
+            const key = keyOf(row, col);
+            if (!seen.has(key)) { seen.add(key); cells.push(key); }
+            if (cells.length > MAX_SCAN_CELLS) return { error: "scope" };
           }
         }
       }

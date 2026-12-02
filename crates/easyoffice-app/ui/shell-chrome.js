@@ -579,23 +579,20 @@
       return next;
     }
 
-    // Without a new module context the last one is reused (a theme change); nothing is sent before the
-    // first one, and an unchanged state is not sent twice.
+    // Reuses the last module context when omitted and skips unchanged states.
     function pushMenuState(commandModule) {
       const bridge = deps.desktopBridge || host.__EASYOFFICE_DESKTOP_BRIDGE__;
       if (commandModule !== undefined) menuContext = { commandModule };
       if (!menuContext || !bridge?.isAvailable() || !deps.hasNativeMenu()) return;
       const active = menuContext.commandModule;
       const toolbarLabels = document.documentElement?.dataset?.toolbarLabels !== "hidden";
-      const state = { theme: themeApi().getMode(), disabled: disabledMenuIds(active), kind: host.__EASYOFFICE_MENU_KINDS__.menuKindOf(active, document), toolbarLabels };
+      const sheetFormulaBar = document.querySelector('.md-item[data-sheet-act="view-formula-bar"]')?.getAttribute("aria-checked") !== "false";
+      const sheetHeadings = document.querySelector('.md-item[data-sheet-act="view-headings"]')?.getAttribute("aria-checked") !== "false";
+      const state = { theme: themeApi().getMode(), disabled: disabledMenuIds(active), kind: host.__EASYOFFICE_MENU_KINDS__.menuKindOf(active, document), toolbarLabels, sheetFormulaBar, sheetHeadings };
       const key = JSON.stringify(state);
       if (key === lastMenuState) return;
       lastMenuState = key;
-      // A report that did not arrive is sent again the next time.
-      report(bridge.windowCommand("reportMenuState", state).catch((err) => {
-        lastMenuState = "";
-        throw err;
-      }));
+      report(bridge.windowCommand("reportMenuState", state).catch((err) => { lastMenuState = ""; throw err; }));
     }
 
     // ---- toasts (shell notices while the shell status bar is hidden) -------------------------
@@ -986,6 +983,7 @@
         enableDialogKeys(dlg);
       }
       mirrorFeedbackToToast();
+      host.__EASYOFFICE_PUSH_MENU_STATE__ = () => pushMenuState();
       hwpHost.onCommand(runShellCommand);
     }
 

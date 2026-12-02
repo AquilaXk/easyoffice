@@ -11,6 +11,7 @@
     sheetLayout: () => host.__EASYOFFICE_SHEET_LAYOUT__.getAll(),
     workbookTheme: () => host.__EASYOFFICE_SHEET_TABLE_STYLE__?.getTheme() ?? null,
     customTableStyles: () => host.__EASYOFFICE_SHEET_TABLE_STYLE__?.getCustomStyles() ?? {},
+    cellStyles: () => host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__?.payloadField()?.cellStyles ?? [],
     definedNames: () => host.__EASYOFFICE_SHEET_NAMES__.getAll(),
     sheetOrder: (ctx) => host.__EASYOFFICE_SHEET_TAB_STRIP__.reconcile(Object.keys(ctx.sheetDataStore)),
     calcOptions: () => host.__EASYOFFICE_SHEET_CALC_OPTIONS__?.get() ?? null,

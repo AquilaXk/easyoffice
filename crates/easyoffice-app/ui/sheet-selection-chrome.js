@@ -12,15 +12,53 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  const AGG_KEY = "easyoffice.sheet.aggMetrics";
+  const AGG_METRICS = Object.freeze([
+    { id: "avg", label: "평균" },
+    { id: "count", label: "개수" },
+    { id: "numCount", label: "숫자 개수" },
+    { id: "min", label: "최소값" },
+    { id: "max", label: "최대값" },
+    { id: "sum", label: "합계" },
+  ]);
+  const ALL_AGG_IDS = Object.freeze(AGG_METRICS.map((m) => m.id));
+
+  function readAggMetrics() {
+    try {
+      const raw = host.localStorage?.getItem(AGG_KEY);
+      if (!raw) return new Set(ALL_AGG_IDS);
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return new Set(ALL_AGG_IDS);
+      return new Set(parsed.filter((id) => ALL_AGG_IDS.includes(id)));
+    } catch {
+      return new Set(ALL_AGG_IDS);
+    }
+  }
+
+  function writeAggMetrics(enabled) {
+    try {
+      const list = ALL_AGG_IDS.filter((id) => enabled.has(id));
+      host.localStorage?.setItem(AGG_KEY, JSON.stringify(list));
+    } catch {
+      // Storage unavailable: choice stays for the current window only.
+    }
+  }
+
   // The status bar of the spreadsheet program: 평균, 개수 (cells that are not empty), 숫자 개수, 최소값, 최대값, 합계, in
   // that order; the number ones only when the selection holds a number, and nothing for an empty selection.
-  function formatAggregate({ nums, filled }) {
+  function formatAggregate({ nums, filled }, enabled = null) {
+    const on = enabled instanceof Set ? enabled : new Set(ALL_AGG_IDS);
     const parts = [];
     const fmt = (n) => Number(n.toPrecision(12)).toLocaleString();
     if (nums.length > 0) {
       const { count, sum, min, max, avg } = host.__EASYOFFICE_SHEET_UTILS__.aggregateNumbers(nums);
-      parts.push("평균: " + (Math.round(avg * 10) / 10).toLocaleString(), "개수: " + filled, "숫자 개수: " + count, "최소값: " + fmt(min), "최대값: " + fmt(max), "합계: " + fmt(sum));
-    } else if (filled > 0) {
+      if (on.has("avg")) parts.push("평균: " + (Math.round(avg * 10) / 10).toLocaleString());
+      if (on.has("count")) parts.push("개수: " + filled);
+      if (on.has("numCount")) parts.push("숫자 개수: " + count);
+      if (on.has("min")) parts.push("최소값: " + fmt(min));
+      if (on.has("max")) parts.push("최대값: " + fmt(max));
+      if (on.has("sum")) parts.push("합계: " + fmt(sum));
+    } else if (filled > 0 && on.has("count")) {
       parts.push("개수: " + filled);
     }
     return parts.join("  ");
@@ -29,9 +67,81 @@
   // `sel` is the selection of the input module (`ar`, `ac` the anchor, `cr`, `cc` the other corner), read as it changes.
   function createSelectionChrome({ document, api, grid, sel, protectApi, point, fill, getRange, getRanges, getExtraRanges, stateOf, tdAt }) {
     const multiApi = host.__EASYOFFICE_SHEET_MULTI_RANGE__;
+    const aggEnabled = readAggMetrics();
+    let aggMenuBound = false;
     // ---- aggregate -------------------------------------------------------------------------
 
     const collectNumbers = (ranges, liveTd) => multiApi.collectNumbersMulti(ranges, liveTd, api, grid, numericOf);
+
+    function closeAggMenu() {
+      const menu = document.getElementById("sheet-agg-menu");
+      if (menu && !menu.hidden) menu.hidden = true;
+    }
+
+    function renderAggMenu(menu) {
+      menu.replaceChildren(
+        ...AGG_METRICS.map((m) => {
+          const item = document.createElement("div");
+          item.className = "md-item";
+          item.dataset.aggMetric = m.id;
+          item.setAttribute("role", "menuitemcheckbox");
+          item.setAttribute("aria-checked", aggEnabled.has(m.id) ? "true" : "false");
+          item.tabIndex = -1;
+          const icon = document.createElement("span");
+          icon.className = "md-icon";
+          const label = document.createElement("span");
+          label.className = "md-label";
+          label.textContent = m.label;
+          item.appendChild(icon);
+          item.appendChild(label);
+          return item;
+        }),
+      );
+    }
+
+    function bindAggMenu() {
+      if (aggMenuBound) return;
+      const aggEl = document.getElementById("status-sheet-agg");
+      const menu = document.getElementById("sheet-agg-menu");
+      if (!aggEl || !menu) return;
+      aggMenuBound = true;
+      aggEl.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault?.();
+        host.__EASYOFFICE_CLOSE_MENUS__?.(document);
+        renderAggMenu(menu);
+        menu.hidden = false;
+        const vw = host.innerWidth || document.documentElement?.clientWidth || 800;
+        const vh = host.innerHeight || document.documentElement?.clientHeight || 600;
+        const w = menu.offsetWidth || 160;
+        const h = menu.offsetHeight || 160;
+        const x = Number.isFinite(ev.clientX) ? ev.clientX : 12;
+        const y = Number.isFinite(ev.clientY) ? ev.clientY - h : vh - h - 28;
+        menu.style.left = Math.max(2, Math.min(x, vw - w - 2)) + "px";
+        menu.style.top = Math.max(2, Math.min(y, vh - h - 2)) + "px";
+      });
+      menu.addEventListener("click", (ev) => {
+        const item = ev.target?.closest?.(".md-item[data-agg-metric]");
+        if (!item) return;
+        ev.stopPropagation?.();
+        const id = item.dataset.aggMetric;
+        if (!ALL_AGG_IDS.includes(id)) return;
+        if (aggEnabled.has(id)) aggEnabled.delete(id);
+        else aggEnabled.add(id);
+        writeAggMetrics(aggEnabled);
+        item.setAttribute("aria-checked", aggEnabled.has(id) ? "true" : "false");
+        refreshChrome();
+      });
+      document.addEventListener("mousedown", (ev) => {
+        if (!menu.hidden && !menu.contains(ev.target) && ev.target !== aggEl) closeAggMenu();
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && !menu.hidden) {
+          ev.preventDefault?.();
+          closeAggMenu();
+        }
+      });
+      host.__EASYOFFICE_ON_MENUS_CLOSED__?.(document, closeAggMenu);
+    }
 
     // ---- selection painting ----------------------------------------------------------------
     // The border of the area of the array the active cell belongs to, with the token of the selection stroke (PD-217).
@@ -129,13 +239,14 @@
       }
       const aggEl = document.getElementById("status-sheet-agg");
       if (aggEl) {
+        bindAggMenu();
         const editingTd = activeTd && stateOf(activeTd)?.userEdited ? activeTd : null;
         // A `GETPIVOTDATA` into a pivot table the engine left out for its size answers `#REF!`: the status says why (PD-303).
         const ranges = typeof getRanges === "function" ? getRanges() : [getRange()];
         const rg = ranges[0];
         const single = ranges.length === 1 && rg.r1 === rg.r2 && rg.c1 === rg.c2;
         const note = single && !editingTd ? host.__EASYOFFICE_SHEET_SPILL__?.pivotOmittedNote(api.getSheetName(), api.getEntry(ref)) : "";
-        aggEl.textContent = note || formatAggregate(collectNumbers(ranges, editingTd));
+        aggEl.textContent = note || formatAggregate(collectNumbers(ranges, editingTd), aggEnabled);
       }
       const out = document.getElementById("sheet-eval-result");
       if (out) out.setAttribute("title", out.textContent || "");
@@ -146,5 +257,6 @@
     return { paintSelection, refreshChrome };
   }
 
+  host.__EASYOFFICE_SHEET_AGG_CONFIG__ = Object.freeze({ AGG_METRICS, readAggMetrics, writeAggMetrics, formatAggregate });
   host.__EASYOFFICE_CREATE_SHEET_SELECTION_CHROME__ = createSelectionChrome;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

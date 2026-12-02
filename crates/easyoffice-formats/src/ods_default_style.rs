@@ -524,13 +524,27 @@ pub(crate) fn table_columns_xml(styling: &SheetStyling, table: &OdsStyleTable) -
     if let Some(end) = header_end {
         cuts.extend([0, end]);
     }
+    for &col in &styling.page.col_breaks {
+        if (1..=OdfCodec::MAX_COLS).contains(&col) {
+            cuts.extend([col, col + 1]);
+        }
+    }
     let mut groups = GroupWriter::new(
         "table:table-column-group",
         &outline.cols,
         &outline.collapsed_cols,
         &outline.open_cols,
     );
-    let mut stretches: Vec<(u32, u32, Option<u32>, u8, bool, bool)> = Vec::new();
+    struct ColStretch {
+        from: u32,
+        to: u32,
+        px: Option<u32>,
+        level: u8,
+        unlocked: bool,
+        collapsed: bool,
+        page_break: bool,
+    }
+    let mut stretches: Vec<ColStretch> = Vec::new();
     let cuts: Vec<u32> = cuts.into_iter().collect();
     for pair in cuts.windows(2) {
         let (from, to) = (pair[0], pair[1]);
@@ -538,29 +552,55 @@ pub(crate) fn table_columns_xml(styling: &SheetStyling, table: &OdsStyleTable) -
         let unlocked =
             crate::sheet_styling::xlsx_layout::run_contains(&styling.unlocked_cols, from)
                 && table.unlocked_name().is_some();
-        if px.is_none() && level == 0 && !unlocked && header_end.is_none_or(|end| from >= end) {
+        let page_break = styling.page.col_breaks.binary_search(&from).is_ok();
+        if px.is_none()
+            && level == 0
+            && !unlocked
+            && !page_break
+            && header_end.is_none_or(|end| from >= end)
+        {
             continue;
         }
         let collapsed =
             crate::sheet_styling::xlsx_layout::run_contains(&outline.collapsed_cols, from);
         match stretches.last_mut() {
             Some(last)
-                if last.1 == from
-                    && last.2 == px
-                    && last.3 == level
-                    && last.4 == unlocked
-                    && last.5 == collapsed
+                if !page_break
+                    && !last.page_break
+                    && last.to == from
+                    && last.px == px
+                    && last.level == level
+                    && last.unlocked == unlocked
+                    && last.collapsed == collapsed
                     && header_end != Some(from) =>
             {
-                last.1 = to
+                last.to = to
             }
-            _ => stretches.push((from, to, px, level, unlocked, collapsed)),
+            _ => stretches.push(ColStretch {
+                from,
+                to,
+                px,
+                level,
+                unlocked,
+                collapsed,
+                page_break,
+            }),
         }
     }
     let mut xml = String::new();
     let mut next = 0u32;
     let unlocked_name = table.unlocked_name();
-    for (from, to, px, _, unlocked, collapsed) in stretches {
+    let default_px = styling.default_col_width.map(|_| styling.default_col_px());
+    for ColStretch {
+        from,
+        to,
+        px,
+        unlocked,
+        collapsed,
+        page_break,
+        ..
+    } in stretches
+    {
         if from > next {
             groups.close_all(&mut xml);
             xml.push_str(&repeated_column(
@@ -574,9 +614,7 @@ pub(crate) fn table_columns_xml(styling: &SheetStyling, table: &OdsStyleTable) -
             xml.push_str("<table:table-header-columns>");
         }
         groups.move_to(&mut xml, from);
-        let style_name = px
-            .and_then(|px| table.column_style_name(px))
-            .or_else(|| default_style.clone());
+        let style_name = table.column_style_name_with_break(px.or(default_px), page_break);
         xml.push_str(&repeated_column(
             style_name.as_deref(),
             unlocked_name.as_deref().filter(|_| unlocked),

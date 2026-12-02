@@ -39,7 +39,7 @@
   // and `firstRow`, `firstCol` the sheet position of the list. Answers `{ rows, groups, rowCount }` or `{ error }`; `rows` are the rows of
   // the new list, `groups` the outline runs `[first, last]` (sheet rows) from the outer group to the inner ones.
   function plan(rows, options) {
-    const { firstRow, firstCol, groupCol, calcCols, fn, below = true, replace = true, colName } = options;
+    const { firstRow, firstCol, groupCol, calcCols, fn, below = true, replace = true, pageBreaks = false, colName } = options;
     if (!fn) return { error: "function" };
     if (rows.length < 2) return { error: "rows" };
     const width = rows[0].length;
@@ -65,6 +65,7 @@
 
     const out = [header];
     const groups = [];
+    const breaks = [];
     const subtotalCells = (label, first, last) => {
       const cells = Array.from({ length: width }, () => null);
       cells[groupCol] = { value: label, formula: "", style: { bold: true } };
@@ -79,7 +80,9 @@
     // The grand total sits below the list, or right under the header when the summaries sit above their groups.
     const grandAt = below ? null : out.push(null) - 1;
     const grandFirst = firstRow + out.length;
-    for (const run of runs) {
+    for (let ri = 0; ri < runs.length; ri += 1) {
+      const run = runs[ri];
+      if (pageBreaks && ri > 0) breaks.push(rowAt());
       if (below) {
         const first = rowAt();
         out.push(...run.cells);
@@ -100,7 +103,7 @@
     else out[grandAt] = subtotalCells(GRAND_TOTAL, grandFirst, grandLast);
     // A group holds the rows its summary sums up and not the summary row itself, which sits below it (or above when `below` is off):
     // the outer group holds every group and its subtotal, and the grand total is its summary.
-    return { rows: out, rowCount: out.length, groups: [[grandFirst, grandLast], ...groups.map((g) => [g.first, g.last])], below };
+    return { rows: out, rowCount: out.length, groups: [[grandFirst, grandLast], ...groups.map((g) => [g.first, g.last])], below, pageBreaks: breaks };
   }
 
   // 모두 제거: the list without its subtotal rows, `{ rows }`, or `{ error: "none" }` when it has none.

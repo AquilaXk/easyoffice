@@ -104,8 +104,8 @@
 
     // ---- applying a plan -----------------------------------------------------------------------------------
 
-    // Puts `rows` over the list's rows, and the groups `groups` (`[first, last]` sheet rows, outer first) over its outline.
-    function writeList(sheet, region, rows, groups, summaryAbove) {
+    // Puts `rows` over the list's rows, the groups over its outline, and optional group page breaks into page setup.
+    function writeList(sheet, region, rows, groups, summaryAbove, pageBreaks = []) {
       const map = sheetDataStore[sheet] || (sheetDataStore[sheet] = {});
       // The rows of the new list only: after a deletion the old rows below its end hold what moved up under it.
       const lastRow = region.r1 + rows.length - 1;
@@ -134,13 +134,22 @@
         }
       }
       layoutApi.setOutline(sheet, outline);
+      const page = layoutApi.pageOf(sheet) || {};
+      const keptBreaks = (page.rowBreaks || []).filter((r) => r < region.r1 || r > lastRow);
+      const mergedBreaks = [...new Set([...keptBreaks, ...(Array.isArray(pageBreaks) ? pageBreaks.filter((r) => r >= 2) : [])])].sort((a, b) => a - b);
+      if (mergedBreaks.length > 0 || page.rowBreaks?.length > 0) {
+        const nextPage = { ...page };
+        if (mergedBreaks.length > 0) nextPage.rowBreaks = mergedBreaks;
+        else delete nextPage.rowBreaks;
+        layoutApi.setPage(sheet, nextPage);
+      }
     }
 
     // Rows are inserted or deleted after the list so the rows below it move as in the program; the list is rewritten in the same step.
-    async function apply(region, rows, groups, summaryAbove) {
+    async function apply(region, rows, groups, summaryAbove, pageBreaks = []) {
       const sheet = getActiveSheetName();
       const delta = rows.length - (region.r2 - region.r1 + 1);
-      const write = (name) => writeList(name, region, rows, groups, summaryAbove);
+      const write = (name) => writeList(name, region, rows, groups, summaryAbove, pageBreaks);
       if (delta > 0) return editAxis("row", "insert", region.r2 + 1, delta, write);
       if (delta < 0) return editAxis("row", "delete", region.r1 + rows.length, -delta, write);
       // The same number of rows: a plain edit of the cells; the outline follows it as a step of its own.
@@ -194,6 +203,7 @@
         list.appendChild(item);
       });
       kit.setChecked("sheet-subtotal-replace", true);
+      kit.setChecked("sheet-subtotal-page-breaks", false);
       kit.setChecked("sheet-subtotal-below", true);
       note("sheet-subtotal-status", "");
     }
@@ -208,6 +218,7 @@
         fn: subtotal.functionOf($("sheet-subtotal-fn").value),
         below: kit.checked("sheet-subtotal-below"),
         replace: kit.checked("sheet-subtotal-replace"),
+        pageBreaks: kit.checked("sheet-subtotal-page-breaks"),
         colName: refsApi.colName,
       };
     }
@@ -265,7 +276,7 @@
         kit.openDialog("sheet-subtotal-dialog");
       });
       if (!planned) return false;
-      return apply(region, planned.rows, planned.groups, !planned.below);
+      return apply(region, planned.rows, planned.groups, !planned.below, planned.pageBreaks || []);
     }
 
     return { actions: { subtotal: open } };

@@ -95,7 +95,27 @@
     return moved;
   }
 
-  host.__EASYOFFICE_SHEET_SORT_CORE__ = { MAX_KEYS, FAILURES, numberOf, unitOf, unitRows, keyValue, detectHeader, countMoved };
+  // Stable partition by cell fill or font color (PD-428): rows whose anchor cell in `col` matches `targetColor`
+  // move to the top while preserving relative order among matching and non-matching rows.
+  function sortByColor(map, range, col, mode, targetColor, refOf, h = 1) {
+    const step = Number.isInteger(h) && h >= 1 ? h : 1;
+    const norm = String(targetColor ?? "").replace(/^#/, "").trim().toLowerCase();
+    const prop = mode === "font" ? "fontColor" : "fill";
+    const rows = [];
+    for (let r = range.r1; r + step - 1 <= range.r2; r += step) rows.push(r);
+    if (rows.length < 2) return { rows, order: rows.map((_, i) => i), moved: 0 };
+    const top = [];
+    const rest = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const rgb = String(map[refOf(rows[i], col)]?.style?.[prop] ?? "").replace(/^#/, "").trim().toLowerCase();
+      if (rgb === norm) top.push(i);
+      else rest.push(i);
+    }
+    const order = [...top, ...rest];
+    return { rows, order, moved: countMoved(order) };
+  }
+
+  host.__EASYOFFICE_SHEET_SORT_CORE__ = { MAX_KEYS, FAILURES, numberOf, unitOf, unitRows, keyValue, detectHeader, countMoved, sortByColor };
 
   function createSheetSort(deps) {
     const { gridUtils, call, layoutApi, cloneStyle } = deps;

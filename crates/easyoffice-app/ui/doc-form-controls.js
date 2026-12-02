@@ -25,7 +25,7 @@
     if (ctrl.kind === "dropdown") {
       const opts = Array.isArray(ctrl.options) ? ctrl.options : [];
       const idx = Math.max(0, Math.min(opts.length - 1, Number(ctrl.selected) || 0));
-      return (opts[idx] || "선택") + " ▾";
+      return opts[idx] || "선택";
     }
     return ctrl.value || ctrl.defaultText || "입력";
   }

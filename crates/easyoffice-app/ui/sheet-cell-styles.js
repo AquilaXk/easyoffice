@@ -99,8 +99,24 @@
   const PART_BOXES = ["number", "alignment", "font", "border", "fill", "protection"];
 
   function createSheetCellStyles(deps) {
-    const { document, kit, say, format, gridUtils, getActiveSheetName, sheetDataStore, getSelection } = deps;
+    const {
+      document,
+      kit,
+      say,
+      format,
+      gridUtils,
+      getActiveSheetName,
+      sheetDataStore,
+      getSelection,
+      enqueueWorkspaceHistoryOp,
+      drainInFlightSheetWork,
+      sheetHistory,
+      snapshotDomSheetCells,
+      refreshWindowFromModel,
+      saveActiveSheetCellsToWorkbook,
+    } = deps;
     const styles = host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__;
+    const styleCodec = host.__EASYOFFICE_SHEET_STYLE_CODEC__;
     const $ = (id) => document.getElementById(id);
     let bound = false;
     let chosen = null;
@@ -203,6 +219,24 @@
       return PART_BOXES.reduce((bits, part) => (kit.checked("sheet-newcellstyle-part-" + part) ? bits | styles.PARTS[part] : bits), 0);
     }
 
+    // Patches matching cells on every non-active sheet in `sheetDataStore` (PD-428 cross-sheet propagation).
+    function patchOtherSheets(matchName, mutate) {
+      if (!styleCodec?.patchCell || !sheetDataStore) return 0;
+      const cur = getActiveSheetName();
+      let count = 0;
+      for (const sheet of Object.keys(sheetDataStore)) {
+        if (sheet === cur) continue;
+        const map = sheetDataStore[sheet];
+        if (!map) continue;
+        for (const ref of Object.keys(map)) {
+          if (map[ref]?.style?.cellStyle !== matchName) continue;
+          styleCodec.patchCell(map, ref, mutate);
+          count += 1;
+        }
+      }
+      return count;
+    }
+
     // 확인 of the 스타일 dialog: the style is defined (or changed) and applied to the selection; a name that is taken refuses it.
     async function applyEditor() {
       const name = kit.val("sheet-newcellstyle-name");
@@ -214,15 +248,48 @@
       }
       const parts = readParts();
       const style = limitToParts(draft.style, parts);
-      const made = styles.define({ name, builtin: draft.editing && !renaming ? draft.builtin : undefined, parts, style: styles.toWire(style) });
-      if (!made.ok) return kit.note("sheet-newcellstyle-status", made.error);
       const old = draft.editing;
-      if (old && renaming) styles.remove(old);
+      const entrySpec = { name, builtin: old && !renaming ? draft.builtin : undefined, parts, style: styles.toWire(style) };
       kit.closeDialog("sheet-newcellstyle-dialog");
       kit.closeDialog("sheet-cellstyle-dialog");
       draft = null;
-      // A changed style is written again over the cells of this sheet that are made from it; a new one over the selection.
-      return apply(name, old ? { restyle: old } : {});
+      if (old && sheetHistory && enqueueWorkspaceHistoryOp) {
+        return enqueueWorkspaceHistoryOp(async () => {
+          await drainInFlightSheetWork?.();
+          const step = sheetHistory.begin({ sheets: "all", parts: ["sheetLayout", "cellStyles"] });
+          const made = styles.define(entrySpec);
+          if (!made.ok) {
+            sheetHistory.retract?.(step);
+            return false;
+          }
+          if (renaming) styles.remove(old);
+          const keys = styles.keysOf(styles.get(name));
+          const target = (st) => {
+            for (const [k, v] of Object.entries(keys)) st[k] = v;
+            st.cellStyle = name;
+          };
+          const curSheet = getActiveSheetName();
+          const map = snapshotDomSheetCells ? snapshotDomSheetCells() : sheetDataStore[curSheet] || {};
+          sheetDataStore[curSheet] = map;
+          let count = 0;
+          for (const ref of Object.keys(map)) {
+            if (map[ref]?.style?.cellStyle !== old) continue;
+            styleCodec.patchCell(map, ref, target);
+            count += 1;
+          }
+          count += patchOtherSheets(old, target);
+          sheetHistory.commit(step);
+          refreshWindowFromModel?.();
+          saveActiveSheetCellsToWorkbook?.();
+          say("셀 스타일 수정: " + name + " (" + count + "칸)");
+          return true;
+        });
+      }
+      if (styles.names().length >= styles.MAX_STYLES && !styles.get(name)) {
+        return kit.note("sheet-newcellstyle-status", "셀 스타일은 " + styles.MAX_STYLES + "개까지 만들 수 있습니다.");
+      }
+      // A new style defines its entry inside `format.editStyles` so undo removes it cleanly too.
+      return apply(name, { defineEntry: entrySpec });
     }
 
     function bind() {
@@ -243,32 +310,87 @@
       });
       $("btn-sheet-cellstyle-delete").addEventListener("click", () => void remove(chosen));
       $("btn-sheet-newcellstyle-ok").addEventListener("click", () => void applyEditor());
-      // 서식…: the 셀 서식 dialog formats the selected cell; the style takes that cell's format when the dialog closes.
+      // 서식…: opens 셀 서식 without permanently mutating the active cell; restores the cell's prior style once closed.
       $("btn-sheet-newcellstyle-format").addEventListener("click", () => {
         const dialog = $("sheet-numfmt-dialog");
-        dialog?.addEventListener("close", () => { if (draft) draft.style = activeCellStyle(); }, { once: true });
+        const sheet = getActiveSheetName();
+        const sel = getSelection();
+        const ref = gridUtils.refOf(sel.ar, sel.ac);
+        const origStyle = sheetDataStore?.[sheet]?.[ref]?.style ? { ...sheetDataStore[sheet][ref].style } : null;
+        dialog?.addEventListener("close", () => {
+          if (!draft) return;
+          draft.style = activeCellStyle();
+          if (styleCodec?.patchCell && sheetDataStore?.[sheet]) {
+            styleCodec.patchCell(sheetDataStore[sheet], ref, (st) => {
+              for (const k of Object.keys(st)) delete st[k];
+              if (origStyle) Object.assign(st, origStyle);
+            });
+            refreshWindowFromModel?.();
+          }
+        }, { once: true });
         document.querySelector('[data-sheet-numfmt="dialog"]')?.click();
       });
       return true;
     }
 
-    // 삭제: the style leaves the list and the cells of this sheet keep their format without the name; the standard styles stay.
+    // 삭제: removes the style from the workbook list and clears its name across ALL sheets in one undoable step.
     async function remove(name) {
       if (!name || !styles.get(name)) return kit.note("sheet-cellstyle-status", name ? "삭제할 수 있는 스타일은 사용자 지정 스타일입니다" : "삭제할 스타일을 고르세요");
-      styles.remove(name);
-      await format.editStyles("셀 스타일 삭제", (ctx) => {
-        let cells = 0;
-        for (const ref of Object.keys(ctx.map)) {
-          if (ctx.map[ref]?.style?.cellStyle !== name) continue;
-          ctx.patch(ref, (st) => { st.cellStyle = ""; });
-          cells += 1;
-        }
-        return cells;
-      });
+      if (sheetHistory && enqueueWorkspaceHistoryOp && styleCodec?.patchCell) {
+        await enqueueWorkspaceHistoryOp(async () => {
+          await drainInFlightSheetWork?.();
+          const step = sheetHistory.begin({ sheets: "all", parts: ["sheetLayout", "cellStyles"] });
+          styles.remove(name);
+          const curSheet = getActiveSheetName();
+          const map = snapshotDomSheetCells ? snapshotDomSheetCells() : sheetDataStore[curSheet] || {};
+          sheetDataStore[curSheet] = map;
+          const clearName = (st) => { st.cellStyle = ""; };
+          for (const ref of Object.keys(map)) {
+            if (map[ref]?.style?.cellStyle === name) styleCodec.patchCell(map, ref, clearName);
+          }
+          patchOtherSheets(name, clearName);
+          sheetHistory.commit(step);
+          refreshWindowFromModel?.();
+          saveActiveSheetCellsToWorkbook?.();
+        });
+      } else {
+        styles.remove(name);
+        await format.editStyles("셀 스타일 삭제", (ctx) => {
+          let cells = 0;
+          for (const ref of Object.keys(ctx.map)) {
+            if (ctx.map[ref]?.style?.cellStyle !== name) continue;
+            ctx.patch(ref, (st) => { st.cellStyle = ""; });
+            cells += 1;
+          }
+          return cells;
+        });
+      }
       render();
       choose(null);
       say("셀 스타일 삭제: " + name);
       return true;
+    }
+
+    // 스타일 병합: merges external named cell styles into this workbook in one undoable step.
+    async function mergeStyles(entries, options = {}) {
+      if (!Array.isArray(entries) || entries.length === 0) return 0;
+      if (sheetHistory && enqueueWorkspaceHistoryOp) {
+        return enqueueWorkspaceHistoryOp(async () => {
+          await drainInFlightSheetWork?.();
+          const step = sheetHistory.begin({ parts: ["cellStyles"] });
+          const added = styles.mergeEntries(entries, options);
+          if (added > 0) sheetHistory.commit(step);
+          else sheetHistory.retract?.(step);
+          if (added > 0) {
+            render();
+            say("셀 스타일 병합: " + added + "개");
+          }
+          return added;
+        });
+      }
+      const added = styles.mergeEntries(entries, options);
+      if (added > 0) render();
+      return added;
     }
 
     // The keys a style writes over a cell and the entry the workbook keeps for it: a custom style's are its groups, a gallery style's
@@ -285,18 +407,21 @@
 
     // One undo step over the selection: the parts of the style replace those of each cell; 표준 takes the format off.
     async function apply(name, options = {}) {
-      const todo = name ? plan(name) : null;
+      const todo = options.defineEntry
+        ? { keys: styles.keysOf(options.defineEntry), define: options.defineEntry }
+        : name ? plan(name) : null;
       if (!todo) {
         kit.note("sheet-cellstyle-status", "적용할 스타일을 고르세요");
         return false;
       }
-      if (todo.define && !styles.define(todo.define).ok) {
+      if (todo.define && !styles.get(todo.define.name) && styles.names().length >= styles.MAX_STYLES) {
         kit.note("sheet-cellstyle-status", "셀 스타일을 더 늘릴 수 없습니다");
         return false;
       }
       const { keys } = todo;
       kit.closeDialog("sheet-cellstyle-dialog");
       const done = await format.editStyles("셀 스타일", (ctx) => {
+        if (todo.define && !styles.define(todo.define).ok) return "셀 스타일을 더 늘릴 수 없습니다";
         let cells = 0;
         const target = (st) => {
           if (keys === null) {
@@ -327,7 +452,7 @@
       return Boolean(done);
     }
 
-    return { open, apply, openEditor, applyEditor, remove, actions: { "cell-styles": () => Promise.resolve(open()) } };
+    return { open, apply, openEditor, applyEditor, remove, mergeStyles, actions: { "cell-styles": () => Promise.resolve(open()) } };
   }
 
   host.__EASYOFFICE_SHEET_CELL_STYLES__ = Object.freeze({ GROUPS, BY_NAME, keysOf, mix });

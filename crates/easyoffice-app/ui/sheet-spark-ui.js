@@ -108,6 +108,17 @@
       return openDialog({ edit: { sheet, group: picks[0].group } }, textOfBox(data[0].sheet, union(data)), textOfBox(sheet, union(place)).replace(/^.*!/, ""), "스파크라인 데이터 편집");
     }
 
+    function openEditSingle() {
+      const sheet = getActiveSheetName();
+      const picks = store.selected(layoutApi.sparklinesOf(sheet), rangesOf());
+      if (picks.length === 0 || picks[0].items.length === 0 || blocked()) return false;
+      const gi = picks[0].group;
+      const ii = picks[0].items[0];
+      const item = layoutApi.sparklinesOf(sheet).groups[gi]?.items[ii];
+      if (!item) return false;
+      return openDialog({ editSingle: { sheet, group: gi, item: ii } }, String(item[0] ?? ""), String(item[1] ?? ""), "단일 스파크라인 데이터 편집");
+    }
+
     function readRange(text, home) {
       return consolidate.parseReference(text, { home, sheets: Object.keys(sheetDataStore), names, maxRows: grid.MAX_ROWS, maxCols: grid.MAX_COLS });
     }
@@ -122,8 +133,17 @@
       const planned = store.plan(data, place);
       if (planned.error) return note("sheet-spark-status", MESSAGES[planned.error]);
       const current = task;
+      if (current?.editSingle && planned.items.length !== 1) return note("sheet-spark-status", MESSAGES.shape);
       let refused = false;
       const done = await commit((sp) => {
+        if (current?.editSingle) {
+          const { group: gi, item: ii } = current.editSingle;
+          const orig = sp?.groups[gi];
+          if (!orig || !orig.items[ii]) return null;
+          const nextPair = [store.dataText(planned.items[0].data.sheet, planned.items[0].data), refsApi.refOf(planned.items[0].cell.row, planned.items[0].cell.col)];
+          const items = orig.items.map((it, idx) => (idx === ii ? nextPair : it));
+          return store.withGroup(sp, gi, { items });
+        }
         let base = sp;
         let like = null;
         if (current?.edit) {
@@ -214,18 +234,97 @@
       return onGroups((g) => ({ colors: picked.reduce((colors, [key, hex]) => store.setColor({ colors }, key, hex).colors, g.colors) }))();
     }
 
+    // ---- 축·표시 옵션 (세로 축 최솟값·최댓값, 빈 셀·숨겨진 셀, 축 표시, RTL, 날짜 축) --------------------
+
+    function syncAxisCustomFields() {
+      const minField = $("sheet-spark-min-val");
+      const maxField = $("sheet-spark-max-val");
+      if (minField) minField.disabled = kit.val("sheet-spark-min-mode") !== "custom";
+      if (maxField) maxField.disabled = kit.val("sheet-spark-max-mode") !== "custom";
+    }
+
+    function openAxisOpts() {
+      const { sp, picks } = selectedGroups();
+      if (picks.length === 0 || blocked()) return false;
+      const g = sp.groups[picks[0].group];
+      const modeOf = (bound) => (Array.isArray(bound) && bound[0] === "group" ? "group" : Array.isArray(bound) && bound[0] === "custom" ? "custom" : "auto");
+      kit.setSelect("sheet-spark-min-mode", modeOf(g.min));
+      kit.setVal("sheet-spark-min-val", Array.isArray(g.min) && g.min[0] === "custom" ? String(g.min[1]) : "");
+      kit.setSelect("sheet-spark-max-mode", modeOf(g.max));
+      kit.setVal("sheet-spark-max-val", Array.isArray(g.max) && g.max[0] === "custom" ? String(g.max[1]) : "");
+      kit.setSelect("sheet-spark-empty-mode", ["gap", "zero", "span"].includes(g.empty) ? g.empty : "zero");
+      kit.setChecked("sheet-spark-show-hidden", g.hidden === true);
+      kit.setChecked("sheet-spark-show-xaxis", g.xAxis === true);
+      kit.setChecked("sheet-spark-rtl", g.rtl === true);
+      kit.setVal("sheet-spark-date-range", typeof g.dateAxis === "string" ? g.dateAxis : "");
+      syncAxisCustomFields();
+      note("sheet-spark-opts-status", "");
+      kit.openDialog("sheet-spark-opts-dialog");
+      return true;
+    }
+
+    function applyAxisOpts() {
+      const parseBound = (modeId, valId) => {
+        const mode = kit.val(modeId);
+        if (mode === "group") return { ok: true, value: ["group"] };
+        if (mode === "custom") {
+          const n = Number(kit.val(valId).trim());
+          if (!Number.isFinite(n)) return { ok: false };
+          return { ok: true, value: ["custom", n] };
+        }
+        return { ok: true, value: undefined };
+      };
+      const minB = parseBound("sheet-spark-min-mode", "sheet-spark-min-val");
+      const maxB = parseBound("sheet-spark-max-mode", "sheet-spark-max-val");
+      if (!minB.ok || !maxB.ok) return note("sheet-spark-opts-status", "축 사용자 지정 값은 숫자여야 합니다");
+      if (minB.value?.[0] === "custom" && maxB.value?.[0] === "custom" && minB.value[1] >= maxB.value[1]) {
+        return note("sheet-spark-opts-status", "최솟값은 최댓값보다 작아야 합니다");
+      }
+      const dateRaw = kit.val("sheet-spark-date-range").trim();
+      if (dateRaw) {
+        const parsed = readRange(dateRaw, getActiveSheetName());
+        if (parsed.error) return note("sheet-spark-opts-status", MESSAGES.ref);
+      }
+      const empty = kit.val("sheet-spark-empty-mode") || "zero";
+      const hidden = kit.checked("sheet-spark-show-hidden");
+      const xAxis = kit.checked("sheet-spark-show-xaxis");
+      const rtl = kit.checked("sheet-spark-rtl");
+      kit.closeDialog("sheet-spark-opts-dialog");
+      return onGroups(() => ({
+        min: minB.value,
+        max: maxB.value,
+        empty,
+        hidden: hidden || undefined,
+        xAxis: xAxis || undefined,
+        rtl: rtl || undefined,
+        dateAxis: dateRaw || undefined,
+      }))();
+    }
+
     // ---- wiring --------------------------------------------------------------------------------------------
 
     function bind() {
       $("btn-sheet-spark-ok")?.addEventListener("click", () => void ok());
       $("btn-sheet-spark-markers-ok")?.addEventListener("click", () => void applyMarkerColors());
+      $("btn-sheet-spark-opts-ok")?.addEventListener("click", () => void applyAxisOpts());
+      $("sheet-spark-min-mode")?.addEventListener("change", syncAxisCustomFields);
+      $("sheet-spark-max-mode")?.addEventListener("change", syncAxisCustomFields);
       kit.bindColors(MARKER_ROWS.map(([key]) => "sheet-spark-mc-" + key));
       const el = bar();
       el?.addEventListener("click", (event) => {
         const target = event.target?.closest?.("[data-spark-kind],[data-spark-act]");
         if (!target) return;
         if (target.dataset.sparkKind) return void setKind(target.dataset.sparkKind);
-        const run = { edit: openEdit, "marker-colors": openMarkerColors, group, ungroup, clear: () => clear(false), "clear-group": () => clear(true) }[target.dataset.sparkAct];
+        const run = {
+          edit: openEdit,
+          "edit-single": openEditSingle,
+          "axis-opts": openAxisOpts,
+          "marker-colors": openMarkerColors,
+          group,
+          ungroup,
+          clear: () => clear(false),
+          "clear-group": () => clear(true),
+        }[target.dataset.sparkAct];
         if (run) void run();
       });
       el?.addEventListener("change", (event) => {

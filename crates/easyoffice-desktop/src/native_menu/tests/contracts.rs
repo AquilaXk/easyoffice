@@ -725,6 +725,8 @@ fn exactly_the_current_theme_is_checked_and_switches_follow_view_state() {
         disabled_mask: ItemMask::default(),
         update_check,
         toolbar_labels,
+        sheet_formula_bar: true,
+        sheet_headings: false,
     };
     for mode in ["system", "light", "dark"] {
         let checked: Vec<&str> = CHECK_IDS
@@ -756,4 +758,12 @@ fn exactly_the_current_theme_is_checked_and_switches_follow_view_state() {
         "an app that does not check offers no switch"
     );
     assert_eq!(check_state("file:save", &view("dark", true, None)), None);
+    assert_eq!(
+        check_state("sheet:view-formula-bar", &view("dark", true, None)),
+        Some((true, true))
+    );
+    assert_eq!(
+        check_state("sheet:view-headings", &view("dark", true, None)),
+        Some((false, true))
+    );
 }

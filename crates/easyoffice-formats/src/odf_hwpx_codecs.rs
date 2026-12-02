@@ -517,6 +517,12 @@ impl OdfCodec {
             for row in st.filter_hidden_runs().flat_map(|&(a, b)| a..=b) {
                 grid.entry(row).or_default();
             }
+            // Manual page-break rows carry `fo:break-before="page"` (PD-428).
+            for &row in &st.page.row_breaks {
+                if (1..=OdfCodec::MAX_ROWS).contains(&row) {
+                    grid.entry(row).or_default();
+                }
+            }
         }
         let tab_style = styling
             .and_then(|st| tab_styles.name(st))
@@ -594,13 +600,16 @@ impl OdfCodec {
             } else {
                 ""
             };
-            let height_style = styling
-                .and_then(|st| st.row_heights.get(&row))
-                .and_then(|&height| style_table.row_style_name(height))
-                .map_or_else(
-                    || default_style.clone(),
-                    |name| format!(" table:style-name=\"{name}\""),
-                );
+            let row_break =
+                styling.is_some_and(|st| st.page.row_breaks.binary_search(&row).is_ok());
+            let row_height = styling
+                .and_then(|st| st.row_heights.get(&row).copied())
+                .or_else(|| styling.and_then(SheetStyling::user_default_row_height));
+            let height_style = style_table
+                .row_style_name_with_break(row_height, row_break)
+                .map_or(String::new(), |name| {
+                    format!(" table:style-name=\"{name}\"")
+                });
             content.push_str(&format!("<table:table-row{visibility}{height_style}>"));
             let mut expected_col: u32 = 0;
             for (col, raw) in row_cells {

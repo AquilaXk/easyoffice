@@ -265,12 +265,26 @@
       $("btn-sheet-cell-shift-ok")?.addEventListener("click", submitShiftDialog);
     }
 
-    // 필터 > 선택한 셀의 값, 색, 글꼴 색으로 필터링: the filter turns on for the region around the cell when it is off, and the
-    // column of the active cell keeps the rows that look like it.
+    // 필터 > 선택한 셀의 값, 색, 글꼴 색, 서식 아이콘으로 필터링: the filter turns on for the region around the cell when it is off,
+    // and the column of the active cell keeps the rows that look like it.
     async function filterBy(kind) {
       commitIfEditing();
       const sel = getSelection();
-      const entry = snapshotDomSheetCells()[grid.refOf(sel.ar, sel.ac)];
+      const sheet = getActiveSheetName();
+      const map = snapshotDomSheetCells();
+      const ref = grid.refOf(sel.ar, sel.ac);
+      const entry = map[ref];
+      if (kind === "icon") {
+        const rulesApi = host.__EASYOFFICE_SHEET_RULES__;
+        const filterCore = host.__EASYOFFICE_SHEET_FILTER_CORE__;
+        if (!rulesApi || !filterCore?.filterByIconSet) return false;
+        const wanted = rulesApi.fxAt(sheet, ref)?.icon ?? null;
+        if (!filter.current() && !(await filter.run("filter-toggle"))) return false;
+        const cur = filter.current();
+        if (!cur?.range) return false;
+        const hidden = filterCore.filterByIconSet(cur.range, sel.ac, (r, c) => rulesApi.fxAt(sheet, grid.refOf(r, c))?.icon ?? null, wanted);
+        return filter.showOnly(cur.range, hidden);
+      }
       const text = String(entry?.value ?? "");
       const rgb = String(entry?.style?.[kind === "font" ? "fontColor" : "fill"] ?? "").replace(/^#/, "").toLowerCase();
       const criteria =
@@ -279,6 +293,52 @@
           : { color: { ...(kind === "font" ? { font: true } : {}), ...(rgb ? { rgb } : {}) } };
       if (!filter.current() && !(await filter.run("filter-toggle"))) return false;
       return filter.setCriteria(sel.ac, criteria);
+    }
+
+    // 정렬 > 선택한 셀 색 / 글꼴 색을 맨 위에 놓기 (PD-428): stable partition putting matching cells first.
+    async function sortByCellColor(mode) {
+      commitIfEditing();
+      const sel = getSelection();
+      const sheet = getActiveSheetName();
+      const map = snapshotDomSheetCells();
+      const sortCore = host.__EASYOFFICE_SHEET_SORT_CORE__;
+      const filterCore = host.__EASYOFFICE_SHEET_FILTER_CORE__;
+      if (!sortCore?.sortByColor || !filterCore?.regionFrom) return false;
+      const rg = getRange();
+      const extent = { rows: grid.MAX_ROWS, cols: grid.MAX_COLS };
+      const single = rg.r1 === rg.r2 && rg.c1 === rg.c2;
+      const full = single ? filterCore.regionFrom(map, sel.ar, sel.ac, grid.refOf, extent) : rg;
+      const hasHeader = sortCore.detectHeader(map, full, grid.refOf, sortCore.numberOf);
+      const dataRange = { ...full, r1: full.r1 + (hasHeader ? 1 : 0) };
+      if (dataRange.r2 <= dataRange.r1) return false;
+      const entry = map[grid.refOf(sel.ar, sel.ac)];
+      const rgb = String(entry?.style?.[mode === "font" ? "fontColor" : "fill"] ?? "").replace(/^#/, "").toLowerCase();
+      const res = sortCore.sortByColor(map, dataRange, sel.ac, mode, rgb, grid.refOf, 1);
+      if (res.moved === 0) {
+        say("이미 정렬되어 있음");
+        return true;
+      }
+      const edits = [];
+      for (let i = 0; i < res.rows.length; i += 1) {
+        if (res.order[i] === i) continue;
+        const srcRow = res.rows[res.order[i]];
+        const dstRow = res.rows[i];
+        for (let c = dataRange.c1; c <= dataRange.c2; c += 1) {
+          const src = map[grid.refOf(srcRow, c)];
+          edits.push({
+            ref: grid.refOf(dstRow, c),
+            value: src?.formula ? "" : String(src?.value ?? ""),
+            formula: src?.formula ?? "",
+            style: src?.style ?? null,
+            link: src?.link ?? null,
+            ...(src?.t && !src?.formula ? { t: src.t } : {}),
+          });
+        }
+      }
+      const label = mode === "font" ? "글꼴 색 기준 정렬" : "셀 색 기준 정렬";
+      const ok = await applyCellEdits(edits, label);
+      if (ok) say(label + ": " + res.moved + "행 이동");
+      return ok;
     }
 
     // A column of numbers sorts "smallest to largest"; any other, as text.
@@ -299,8 +359,11 @@
       "filter-by-value": () => void filterBy("value"),
       "filter-by-fill": () => void filterBy("fill"),
       "filter-by-font": () => void filterBy("font"),
+      "filter-by-icon": () => void filterBy("icon"),
       "sort-asc": () => void quickSort(true),
       "sort-desc": () => void quickSort(false),
+      "sort-fill-top": () => void sortByCellColor("fill"),
+      "sort-font-top": () => void sortByCellColor("font"),
       "sort-custom": () => void runStructureAct("sort-dialog"),
       "pick-list": () => void pickList.open(),
       "clip-cut": () => void runClipboardCommand("clip-cut"),

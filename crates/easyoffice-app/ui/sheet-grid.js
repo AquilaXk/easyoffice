@@ -595,7 +595,7 @@
     }
 
     const applyLayoutClasses = host.__EASYOFFICE_CREATE_SHEET_GRID_LAYOUT_PAINT__({
-      layoutApi, layoutOf, getSheetName, tdByPacked, colHeadByCol, rowHeadByRow, seedDomMaps, colLeft, rowTop,
+      document, layoutApi, layoutOf, getSheetName, tdByPacked, colHeadByCol, rowHeadByRow, seedDomMaps, colLeft, rowTop, colWidth, rowHeight: (r) => rowTop(r + 1) - rowTop(r),
     });
 
     // Shows or hides the column letters and row numbers and redraws with the geometry that follows.

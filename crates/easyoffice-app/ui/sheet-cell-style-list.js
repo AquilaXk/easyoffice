@@ -123,7 +123,21 @@
 
   const partsOfKeys = (keys) => Object.entries(PART_KEYS).reduce((bits, [part, group]) => (group.some((k) => k in keys) ? bits | PARTS[part] : bits), 0);
 
+  function mergeEntries(entries, { overwrite = false } = {}) {
+    const clean = sanitize(entries);
+    let added = 0;
+    for (const entry of clean) {
+      const k = keyOf(entry.name);
+      const exists = byKey.has(k);
+      if (exists && !overwrite) continue;
+      if (!exists && list.length >= MAX_STYLES) break;
+      const res = define(entry);
+      if (res.ok) added += 1;
+    }
+    return added;
+  }
+
   host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__ = Object.freeze({
-    PARTS, ALL_PARTS, PART_KEYS, MAX_STYLES, cleanName, hydrate, payloadField, get, names, refOf, nameAt, toWire, fromWire, define, remove, keysOf, partsOfKeys,
+    PARTS, ALL_PARTS, PART_KEYS, MAX_STYLES, cleanName, hydrate, payloadField, get, names, refOf, nameAt, toWire, fromWire, define, remove, keysOf, partsOfKeys, mergeEntries,
   });
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

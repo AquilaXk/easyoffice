@@ -1,7 +1,7 @@
 //! OpenDocument spreadsheet cell and column styles (PD-089): automatic styles written into
 //! `content.xml` and read back (`style:text-properties`, `style:column-width`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::cell_type::{pack_cell_pos, CellValueKind};
 use crate::pages_proto::FastU64Map;
@@ -46,6 +46,11 @@ pub(crate) struct OdsStyleTable {
     /// Distinct row heights of the workbook, in first-use order: `ro<N>` names entry `N - 1` (PD-278).
     row_heights: Vec<RowHeight>,
     row_height_index: HashMap<RowHeight, usize>,
+    /// Manual page-break styles (`fo:break-before="page"`, `PD-428`).
+    has_row_breaks: bool,
+    has_col_breaks: bool,
+    row_break_heights: Vec<usize>,
+    col_break_widths: Vec<usize>,
     /// Custom number format codes of the whole workbook (PD-193); `eonf<id>` data styles.
     num_fmts: NumFmtTable,
     /// Non-default font family names of the whole workbook (PD-244).
@@ -63,6 +68,10 @@ impl OdsStyleTable {
             width_index: HashMap::new(),
             row_heights: Vec::new(),
             row_height_index: HashMap::new(),
+            has_row_breaks: false,
+            has_col_breaks: false,
+            row_break_heights: Vec::new(),
+            col_break_widths: Vec::new(),
             num_fmts: NumFmtTable::default(),
             font_names: FontTable::default(),
             data_ids: Vec::new(),
@@ -112,6 +121,35 @@ impl OdsStyleTable {
                     table.row_heights.len()
                 });
             }
+            if !styling.page.row_breaks.is_empty() {
+                table.has_row_breaks = true;
+                for &r in &styling.page.row_breaks {
+                    let h = styling
+                        .row_heights
+                        .get(&r)
+                        .copied()
+                        .or_else(|| styling.user_default_row_height());
+                    if let Some(&idx) = h.and_then(|ht| table.row_height_index.get(&ht)) {
+                        if !table.row_break_heights.contains(&idx) {
+                            table.row_break_heights.push(idx);
+                        }
+                    }
+                }
+            }
+            if !styling.page.col_breaks.is_empty() {
+                table.has_col_breaks = true;
+                for &c in &styling.page.col_breaks {
+                    let px =
+                        styling.columns.get(&c).copied().or_else(|| {
+                            styling.default_col_width.map(|_| styling.default_col_px())
+                        });
+                    if let Some(&idx) = px.and_then(|w| table.width_index.get(&w)) {
+                        if !table.col_break_widths.contains(&idx) {
+                            table.col_break_widths.push(idx);
+                        }
+                    }
+                }
+            }
         }
         table
     }
@@ -119,6 +157,21 @@ impl OdsStyleTable {
     /// The name of the row style of a row with this height.
     pub(crate) fn row_style_name(&self, height: RowHeight) -> Option<String> {
         self.row_height_index.get(&height).map(|i| format!("ro{i}"))
+    }
+
+    /// Row style name combining optional explicit height with optional manual page break (`PD-428`).
+    pub(crate) fn row_style_name_with_break(
+        &self,
+        height: Option<RowHeight>,
+        page_break: bool,
+    ) -> Option<String> {
+        if !page_break {
+            return height.and_then(|h| self.row_style_name(h));
+        }
+        match height.and_then(|h| self.row_height_index.get(&h)) {
+            Some(i) => Some(format!("roBrk{i}")),
+            None => Some("roBrk".to_string()),
+        }
     }
 
     pub(crate) fn cell_style_name(
@@ -152,9 +205,29 @@ impl OdsStyleTable {
         self.width_index.get(&px).map(|i| format!("co{i}"))
     }
 
+    /// Column style name combining optional width with optional manual page break (`PD-428`).
+    pub(crate) fn column_style_name_with_break(
+        &self,
+        px: Option<u32>,
+        page_break: bool,
+    ) -> Option<String> {
+        if !page_break {
+            return px.and_then(|w| self.column_style_name(w));
+        }
+        match px.and_then(|w| self.width_index.get(&w)) {
+            Some(i) => Some(format!("coBrk{i}")),
+            None => Some("coBrk".to_string()),
+        }
+    }
+
     /// `<office:automatic-styles>` element (empty string when there is nothing to declare).
     pub(crate) fn automatic_styles_xml(&self) -> String {
-        if self.cells.is_empty() && self.widths.is_empty() && self.row_heights.is_empty() {
+        if self.cells.is_empty()
+            && self.widths.is_empty()
+            && self.row_heights.is_empty()
+            && !self.has_row_breaks
+            && !self.has_col_breaks
+        {
             return String::new();
         }
         let mut xml = String::from("<office:automatic-styles>");
@@ -164,8 +237,34 @@ impl OdsStyleTable {
             }
         }
         append_column_width_styles_xml(&self.widths, &mut xml);
+        if self.has_col_breaks {
+            xml.push_str("<style:style style:name=\"coBrk\" style:family=\"table-column\"><style:table-column-properties fo:break-before=\"page\"/></style:style>");
+            for &idx in &self.col_break_widths {
+                if let Some(&px) = self.widths.get(idx - 1) {
+                    let pt = format!("{:.2}", f64::from(px) * 0.75);
+                    xml.push_str(&format!("<style:style style:name=\"coBrk{idx}\" style:family=\"table-column\"><style:table-column-properties fo:break-before=\"page\" style:column-width=\"{pt}pt\"/></style:style>"));
+                }
+            }
+        }
         for (i, &height) in self.row_heights.iter().enumerate() {
             xml.push_str(&ods_row_style_xml(i + 1, height));
+        }
+        if self.has_row_breaks {
+            xml.push_str("<style:style style:name=\"roBrk\" style:family=\"table-row\"><style:table-row-properties fo:break-before=\"page\"/></style:style>");
+            for &idx in &self.row_break_heights {
+                if let Some(&height) = self.row_heights.get(idx - 1) {
+                    let base = ods_row_style_xml(idx, height)
+                        .replace(
+                            &format!("style:name=\"ro{idx}\""),
+                            &format!("style:name=\"roBrk{idx}\""),
+                        )
+                        .replace(
+                            "<style:table-row-properties ",
+                            "<style:table-row-properties fo:break-before=\"page\" ",
+                        );
+                    xml.push_str(&base);
+                }
+            }
         }
         for (i, &k) in self.cells.iter().enumerate() {
             let mut props = String::new();
@@ -319,9 +418,10 @@ fn parse_cell_look(body: &str, style: &mut CellStyle) {
 pub(crate) struct AutomaticStyles {
     pub(crate) cells: HashMap<String, CellStyle>,
     pub(crate) columns: HashMap<String, u32>,
-    /// Row heights by row style name, with whether a user set them (PD-278). A height that follows the content is kept
-    /// for the band that ends a table, which is the default row height of the sheet (PD-286).
+    /// Row heights by row style name, with whether a user set them (PD-278).
     pub(crate) rows: HashMap<String, RowHeight>,
+    pub(crate) row_breaks: HashSet<String>,
+    pub(crate) col_breaks: HashSet<String>,
     /// Tab colours and hidden states of the table styles (PD-208, PD-209).
     pub(crate) table_props: HashMap<String, TableProps>,
     /// Custom number format codes the cell styles refer to, and how many codes were replaced
@@ -337,6 +437,8 @@ pub(crate) fn parse_automatic_styles(content_xml: &str) -> AutomaticStyles {
         cells: HashMap::new(),
         columns: HashMap::new(),
         rows: HashMap::new(),
+        row_breaks: HashSet::new(),
+        col_breaks: HashSet::new(),
         table_props: HashMap::new(),
         num_fmts: Arc::default(),
         num_fmts_rejected: 0,
@@ -376,10 +478,16 @@ pub(crate) fn parse_automatic_styles(content_xml: &str) -> AutomaticStyles {
             }
             styles.cells.insert(name, style);
         } else if family == "table-column" {
+            if body.contains("fo:break-before=\"page\"") {
+                styles.col_breaks.insert(name.clone());
+            }
             if let Some(px) = parse_column_width_px(body) {
                 styles.columns.insert(name, px);
             }
         } else if family == "table-row" {
+            if body.contains("fo:break-before=\"page\"") {
+                styles.row_breaks.insert(name.clone());
+            }
             let height = extract_tags_or_self_closing_with_attrs_limit(
                 body,
                 "style:table-row-properties",
@@ -439,10 +547,11 @@ pub(crate) struct StyleSink<'s> {
     next_height: Option<RowHeight>,
     /// The height of the band of rows that ends the table being read: its default row height (PD-286).
     default_height: Option<RowHeight>,
-    /// Per-table `eo:default-row-height` attribute when different from the workbook default (PD-345).
     eo_default_height: Option<RowHeight>,
-    /// Workbook `<style:default-style style:family="table-row">` height from `styles.xml` / header (PD-345).
     wb_default_row_height: Option<RowHeight>,
+    next_row_break: bool,
+    row_breaks: Vec<u32>,
+    col_breaks: Vec<u32>,
 }
 
 impl<'s> StyleSink<'s> {
@@ -487,6 +596,9 @@ impl<'s> StyleSink<'s> {
             default_height: None,
             eo_default_height: None,
             wb_default_row_height,
+            next_row_break: false,
+            row_breaks: Vec::new(),
+            col_breaks: Vec::new(),
         }
     }
 
@@ -650,6 +762,9 @@ impl OdsSink for StyleSink<'_> {
         self.height_runs = Vec::new();
         self.default_height = None;
         self.eo_default_height = parse_table_row_height(attrs);
+        self.next_row_break = false;
+        self.row_breaks.clear();
+        self.col_breaks.clear();
     }
 
     fn row_filtered(&mut self, filtered: bool) {
@@ -658,6 +773,7 @@ impl OdsSink for StyleSink<'_> {
 
     fn row_style(&mut self, style: Option<&str>) {
         self.next_height = style.and_then(|name| self.styles.rows.get(name).copied());
+        self.next_row_break = style.is_some_and(|name| self.styles.row_breaks.contains(name));
     }
 
     fn group(&mut self, columns: bool, display: bool, open: bool) {
@@ -687,9 +803,16 @@ impl OdsSink for StyleSink<'_> {
                 .min(OdfCodec::MAX_COLS);
             crate::sheet_styling::xlsx_layout::add_run(&mut self.unlocked_cols, self.column, last);
         }
-        let px = attrs
-            .get("table:style-name")
-            .and_then(|n| self.styles.columns.get(&*n).copied());
+        let style_name = attrs.get("table:style-name");
+        if style_name
+            .as_deref()
+            .is_some_and(|n| self.styles.col_breaks.contains(n))
+            && self.column >= 1
+            && self.col_breaks.len() < crate::sheet_page::MAX_PAGE_BREAKS
+        {
+            self.col_breaks.push(self.column);
+        }
+        let px = style_name.and_then(|n| self.styles.columns.get(&*n).copied());
         if let Some(px) = px {
             let end = u64::from(self.column) + u64::from(repeat);
             if end <= u64::from(OdfCodec::MAX_COLS) + 1 {
@@ -700,6 +823,12 @@ impl OdsSink for StyleSink<'_> {
     }
 
     fn row(&mut self, repeat: u32, cells: &[OdsCell<'_>]) -> Result<(), EasyOfficeError> {
+        if std::mem::take(&mut self.next_row_break)
+            && self.row >= 1
+            && self.row_breaks.len() < crate::sheet_page::MAX_PAGE_BREAKS
+        {
+            self.row_breaks.push(self.row);
+        }
         self.record_group(0, self.row, self.row.saturating_add(repeat - 1));
         self.record_row_height(repeat);
         let mut col = 0u32;
@@ -800,6 +929,12 @@ impl OdsSink for StyleSink<'_> {
         };
         let links = std::mem::take(&mut self.links);
         (styling.links, styling.links_rejected) = (links.links, links.rejected);
+        styling.page.row_breaks = std::mem::take(&mut self.row_breaks);
+        styling.page.col_breaks = std::mem::take(&mut self.col_breaks);
+        styling.page.row_breaks.sort_unstable();
+        styling.page.row_breaks.dedup();
+        styling.page.col_breaks.sort_unstable();
+        styling.page.col_breaks.dedup();
         styling.normalize_locks();
         self.tables.push((std::mem::take(&mut self.name), styling));
     }

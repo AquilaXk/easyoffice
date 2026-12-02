@@ -65,6 +65,7 @@ mod pdf_laid;
 mod pdf_sheet_icons;
 mod pdf_sheet_media;
 mod pdf_sheet_rules;
+mod pdf_sheet_sparkline;
 pub mod pdf_slide;
 mod pdf_stream_parser;
 mod pdf_text_wrap;
