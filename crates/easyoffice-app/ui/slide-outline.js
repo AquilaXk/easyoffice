@@ -70,7 +70,12 @@
       for (const [i, slide] of deck.entries()) {
         if (rows.length >= MAX_ROWS) break;
         rows.push(makeRow(0, slide.title || "", i, i));
-        if (slide.lower) for (const line of String(slide.lower).split("\n")) if (rows.length < MAX_ROWS) rows.push(makeRow(1, line, i, i));
+        if (slide.lower) {
+          const lvls = Array.isArray(slide.bulletLevels) ? slide.bulletLevels : [];
+          String(slide.lower).split("\n").forEach((line, bi) => {
+            if (rows.length < MAX_ROWS) rows.push(makeRow(1 + Math.max(0, Math.min(4, Number(lvls[bi]) || 0)), line, i, i));
+          });
+        }
       }
       list.replaceChildren(...rows);
       if (focusAt >= 0) rows[focusAt]?.focus();
@@ -91,9 +96,13 @@
       for (const row of rowsOf()) {
         // No cut here: a row cannot hold more than `MAX_ROW_CHARS` (`onBeforeInput`) and a deck with more is read-only.
         const text = String(row.textContent ?? "").replace(/\r?\n/g, " ");
-        const first = row.dataset.level === "0";
-        if (first || entries.length === 0) entries.push({ src: first ? row.dataset.src : NEW, row: first ? row : null, title: first ? text : "", lines: first ? [] : [text] });
-        else entries.at(-1).lines.push(text);
+        const lvl = Math.max(0, Math.min(5, Number(row.dataset.level) || 0));
+        const first = lvl === 0;
+        if (first || entries.length === 0) entries.push({ src: first ? row.dataset.src : NEW, row: first ? row : null, title: first ? text : "", lines: first ? [] : [text], levels: first ? [] : [Math.max(0, lvl - 1)] });
+        else {
+          entries.at(-1).lines.push(text);
+          entries.at(-1).levels.push(Math.max(0, lvl - 1));
+        }
       }
       return entries;
     }
@@ -109,6 +118,8 @@
         const slide = e.src === NEW ? newSlide() : origin[Number(e.src)];
         slide.title = e.title;
         slide.lower = e.lines.join("\n");
+        if (e.levels.some((l) => l > 0)) slide.bulletLevels = [...e.levels];
+        else delete slide.bulletLevels;
         return slide;
       });
       deck.splice(0, deck.length, ...slides);
@@ -166,7 +177,7 @@
     function onKey(ev) {
       const row = ev.target?.closest?.(".slide-outline-row");
       if (!row || ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
-      const rows = rowsOf(), at = rows.indexOf(row), level = row.dataset.level === "0" ? 0 : 1;
+      const rows = rowsOf(), at = rows.indexOf(row), level = Math.max(0, Math.min(5, Number(row.dataset.level) || 0));
       let handled = true;
       // A read-only list is walked and left, never changed.
       if (readOnly && !["ArrowUp", "ArrowDown", "Escape"].includes(ev.key)) {
@@ -178,7 +189,7 @@
         const added = makeRow(level, "", NEW, 0);
         restructure(() => row.after(added), added);
       } else if (ev.key === "Tab") {
-        const to = ev.shiftKey ? 0 : 1;
+        const to = ev.shiftKey ? Math.max(0, level - 1) : Math.min(5, level + 1);
         if (level === to) handled = true;
         else if (!ev.shiftKey && at === 0) say("첫 슬라이드의 제목은 내릴 수 없습니다");
         else restructure(() => { row.dataset.level = String(to); if (to === 0) row.dataset.src = NEW; }, row);

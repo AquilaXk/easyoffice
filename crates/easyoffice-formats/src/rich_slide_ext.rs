@@ -15,7 +15,15 @@ use crate::rich_slide_media::MediaClip;
 pub use crate::rich_slide_table::TableSpan;
 use crate::{EasyOfficeError, RichImage};
 
+mod parity;
 mod text_fx;
+pub use parity::{
+    validate_extrusion, validate_master_elements, validate_rich_paragraphs, MasterTextDefaults,
+    MediaPlaybackOpts, SlideAnimSound, SlideElementFill, SlideRichParagraph, SlideTextRun,
+    ThemeFontScheme, ANIM_SOUND_PRESETS, DEFAULT_MASTER_BODY_PT, DEFAULT_MASTER_TITLE_PT,
+    MAX_MASTER_ELEMENTS, MAX_MEDIA_TRIM_MS, MAX_SLIDE_OUTLINE_LEVEL, MAX_SLIDE_RICH_PARAS,
+    MAX_SLIDE_RUNS_PER_PARA, MAX_TEXT_EXTRUSION_PT,
+};
 pub use text_fx::{
     canonical_motion_path, odp_unsaved_extras_warnings, SlideMath, TextEffects, TextGlow,
     TextReflection, TextWarp, MAX_DECK_EQUATIONS, MAX_GLOW_PT, MAX_PATH_CHARS, MAX_PATH_COMMANDS,
@@ -226,6 +234,12 @@ pub struct ElementFx {
     pub math: Option<SlideMath>,
     /// WordArt: the warp, fill, outline and effects of the text, PD-408.
     pub text_fx: Option<TextEffects>,
+    /// Gradient or picture fill for a shape or text box (`a:gradFill`/`a:blipFill`), PD-427.
+    pub fill_ext: Option<SlideElementFill>,
+    /// Per-paragraph / per-run rich formatting and outline levels (`0..=4`), PD-428.
+    pub paragraphs: Vec<SlideRichParagraph>,
+    /// Media playback & trim options (`p:cMediaNode`/`p14:trim`), PD-428.
+    pub media_opts: Option<MediaPlaybackOpts>,
 }
 
 /// Furthest a padded `a:srcRect` side may reach out of the picture, in thousandths of a percent.
@@ -279,6 +293,12 @@ impl ElementFx {
             && self.media.is_none()
             && self.math.is_none()
             && self.text_fx.as_ref().is_none_or(TextEffects::is_empty)
+            && self.fill_ext.is_none()
+            && self.paragraphs.is_empty()
+            && self
+                .media_opts
+                .as_ref()
+                .is_none_or(MediaPlaybackOpts::is_default)
     }
 
     fn validate(&self) -> Result<(), EasyOfficeError> {
@@ -326,6 +346,15 @@ impl ElementFx {
         }
         if let Some(t) = &self.text_fx {
             t.validate()?;
+        }
+        if let Some(f) = &self.fill_ext {
+            f.validate()?;
+        }
+        if !self.paragraphs.is_empty() {
+            validate_rich_paragraphs(&self.paragraphs)?;
+        }
+        if let Some(m) = &self.media_opts {
+            m.validate()?;
         }
         self.para.map_or(Ok(()), |p| p.validate())
     }
@@ -390,6 +419,8 @@ pub struct SlideAnim {
     /// The element or group whose click starts this effect (a trigger, `interactiveSeq`) instead of the slide's click
     /// sequence, PD-408.
     pub trigger: Option<String>,
+    /// Sound effect played on animation start (`p:stSnd`/`p:snd`), PD-428.
+    pub sound: Option<SlideAnimSound>,
 }
 
 /// Per-slide extensions of [`crate::RichSlide`].
@@ -408,6 +439,8 @@ pub struct SlideExt {
     pub advance_after_ms: Option<u32>,
     /// True when a click does not move the show on (`advClick="0"`).
     pub no_click_advance: bool,
+    /// Outline indentation levels (`0..=4`) parallel to `RichSlide::bullets`, PD-428.
+    pub bullet_levels: Vec<u8>,
 }
 
 /// Slide transition effect.
@@ -485,6 +518,12 @@ pub struct DeckSettings {
     pub media_dropped: u32,
     /// Presentation core properties (`docProps/core.xml` for PPTX, `meta.xml` for ODP, PD-417).
     pub properties: crate::CoreProperties,
+    /// Theme font scheme (`a:fontScheme`: major/minor Latin & East Asian fonts), PD-427.
+    pub font_scheme: Option<ThemeFontScheme>,
+    /// Slide master text defaults (`p:txStyles` title/body font size and color), PD-427.
+    pub master_defaults: Option<MasterTextDefaults>,
+    /// Non-placeholder objects drawn on `slideMaster1.xml` behind every slide, PD-427.
+    pub master_elements: Vec<SlideElement>,
 }
 
 /// Number of colors in a DrawingML color scheme: dk1, lt1, dk2, lt2, accent1 to accent6, hlink, folHlink.
@@ -565,7 +604,20 @@ impl SlideExt {
         let fallbacks = self
             .fx
             .iter()
-            .filter_map(|f| f.math.as_ref()?.fallback.as_ref())
+            .flat_map(|f| {
+                [
+                    f.math.as_ref().and_then(|m| m.fallback.as_ref()),
+                    match f.fill_ext.as_ref() {
+                        Some(SlideElementFill::Picture(img)) => Some(img),
+                        _ => None,
+                    },
+                    match f.text_fx.as_ref().and_then(|t| t.fill.as_ref()) {
+                        Some(SlideElementFill::Picture(img)) => Some(img),
+                        _ => None,
+                    },
+                ]
+            })
+            .flatten()
             .filter(|img| seen.insert(img.bytes().as_ptr() as usize))
             .map(|img| img.bytes().len());
         background + fallbacks.sum::<usize>()
@@ -639,6 +691,18 @@ impl SlideExt {
                     "애니메이션 이동 경로나 트리거 대상이 올바르지 않습니다.".to_string(),
                 ));
             }
+            if let Some(snd) = &a.sound {
+                snd.validate()?;
+            }
+        }
+        if self
+            .bullet_levels
+            .iter()
+            .any(|&lvl| lvl > MAX_SLIDE_OUTLINE_LEVEL)
+        {
+            return Err(EasyOfficeError::InvalidArgument(format!(
+                "슬라이드 본문 들여쓰기 수준은 0~{MAX_SLIDE_OUTLINE_LEVEL}이어야 합니다."
+            )));
         }
         self.validate_look()
     }

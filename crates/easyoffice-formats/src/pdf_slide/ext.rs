@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::{parse_rgb, render_element, PdfCanvas, TextRun};
 use crate::pptx_master::footer_placeholder_specs;
 use crate::rich_slide::{RichSlide, SlideBox, SlideElement, SlideTextAlign, EMU_PER_PT};
-use crate::rich_slide_ext::{SlideBackground, SlideDate};
+use crate::rich_slide_ext::{SlideBackground, SlideDate, SlideElementFill};
 
 const FOOTER_PT: f64 = 12.0;
 const FOOTER_RGB: u32 = 0x8B8B8B;
@@ -105,6 +105,37 @@ pub(super) fn draw_element(cv: &mut PdfCanvas, slide: &RichSlide, el: &SlideElem
     let (e, f) = (cx - a * cx - c * cy, cy - b * cx - d * cy);
     cv.ops
         .push(format!("q {a:.5} {b:.5} {c:.5} {d:.5} {e:.3} {f:.3} cm"));
+    if let Some(fill_ext) = &fx.fill_ext {
+        match fill_ext {
+            SlideElementFill::Gradient { from, to, .. } if r.w >= 1.0 && r.h >= 1.0 => {
+                let (a_rgb, b_rgb) = (
+                    parse_rgb(Some(from)).unwrap_or(0xFFFFFF),
+                    parse_rgb(Some(to)).unwrap_or(0xCCCCCC),
+                );
+                let step = r.h / 16.0;
+                for i in 0..16 {
+                    let t = i as f64 / 15.0;
+                    cv.fill_rect(
+                        r.x,
+                        r.y + i as f64 * step,
+                        r.w,
+                        step + 0.3,
+                        blend(a_rgb, b_rgb, t),
+                    );
+                }
+            }
+            SlideElementFill::Picture(img) if r.w >= 1.0 && r.h >= 1.0 => {
+                let fill_pic = SlideElement::Image {
+                    id: String::new(),
+                    rect: r,
+                    image: img.clone(),
+                    alt: String::new(),
+                };
+                render_element(cv, &fill_pic, None);
+            }
+            _ => {}
+        }
+    }
     render_element(cv, el, Some(fx));
     if let (Some(o), true) = (&fx.outline, !matches!(el, SlideElement::Shape { .. })) {
         if let Some(rgb) = parse_rgb(Some(&o.color)) {

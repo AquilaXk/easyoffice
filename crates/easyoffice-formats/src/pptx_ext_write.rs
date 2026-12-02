@@ -11,16 +11,16 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::pptx_master::footer_placeholder_specs;
-use crate::pptx_media::timing_node;
+use crate::pptx_parity_ext::{media_timing_with_opts, write_anim_sound};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{pt_to_emu, SlideTextAlign};
 use crate::rich_slide_ext::{
-    hex6, AnimClass, AnimDir, AnimEffect, AnimStart, ElementFx, SlideAnim, SlideBackground,
-    SlideBullet, SlideDash, SlideDate, SlideExt, SlideParaFmt, SlideShadow,
+    hex6, AnimClass, AnimDir, AnimEffect, AnimStart, ElementFx, MediaPlaybackOpts, SlideAnim,
+    SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideParaFmt, SlideShadow,
 };
 
 mod text_fx;
-use crate::rich_slide_media::MediaKind;
+use crate::rich_slide_media::{ClipParts, MediaKind};
 use crate::XmlSanitizer;
 pub(crate) use text_fx::{alternate_open, body_pr, math_run, run_effects, run_outline};
 
@@ -431,7 +431,17 @@ fn behaviors(out: &mut String, ids: &mut Ids, a: &SlideAnim, spid: usize) {
     }
 }
 
-fn effect_par(out: &mut String, ids: &mut Ids, a: &SlideAnim, spid: usize, text_shape: bool) {
+#[allow(clippy::too_many_arguments)]
+fn effect_par(
+    out: &mut String,
+    ids: &mut Ids,
+    a: &SlideAnim,
+    spid: usize,
+    text_shape: bool,
+    clip_parts: &mut ClipParts,
+    rels: &mut Vec<(String, &'static str, String)>,
+    next_rel: &mut usize,
+) {
     let (preset, subtype) = preset_of(a);
     let class = match a.class {
         AnimClass::Entrance => "entr",
@@ -452,7 +462,11 @@ fn effect_par(out: &mut String, ids: &mut Ids, a: &SlideAnim, spid: usize, text_
         a.delay_ms
     );
     behaviors(out, ids, a, spid);
-    out.push_str("</p:childTnLst></p:cTn></p:par>");
+    out.push_str("</p:childTnLst>");
+    if let Some(sound) = &a.sound {
+        write_anim_sound(out, sound, clip_parts, rels, next_rel);
+    }
+    out.push_str("</p:cTn></p:par>");
 }
 
 type Step<'a> = (&'a SlideAnim, usize);
@@ -477,17 +491,30 @@ fn click_groups<'a>(steps: &[Step<'a>]) -> Vec<Vec<Vec<Step<'a>>>> {
 }
 
 /// The groups of one click: each group starts when the one before it ends, its effects start together.
+#[allow(clippy::too_many_arguments)]
 fn click_body(
     out: &mut String,
     n: &mut Ids,
     click: &[Vec<Step<'_>>],
     text_shapes: &HashSet<usize>,
+    clip_parts: &mut ClipParts,
+    rels: &mut Vec<(String, &'static str, String)>,
+    next_rel: &mut usize,
 ) {
     let mut start_ms = 0u32;
     for group in click {
         let _ = write!(out, "<p:par><p:cTn id=\"{}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"{start_ms}\"/></p:stCondLst><p:childTnLst>", n.next());
         for &(a, spid) in group {
-            effect_par(out, n, a, spid, text_shapes.contains(&spid));
+            effect_par(
+                out,
+                n,
+                a,
+                spid,
+                text_shapes.contains(&spid),
+                clip_parts,
+                rels,
+                next_rel,
+            );
         }
         out.push_str("</p:childTnLst></p:cTn></p:par>");
         let longest = group
@@ -500,12 +527,16 @@ fn click_body(
 }
 
 /// The sequence of a trigger (`interactiveSeq`): a click on the shape `trigger` plays its effects, once per click.
+#[allow(clippy::too_many_arguments)]
 fn trigger_seq(
     out: &mut String,
     n: &mut Ids,
     trigger: usize,
     steps: &[Step<'_>],
     text_shapes: &HashSet<usize>,
+    clip_parts: &mut ClipParts,
+    rels: &mut Vec<(String, &'static str, String)>,
+    next_rel: &mut usize,
 ) {
     let _ = write!(
         out,
@@ -518,7 +549,7 @@ fn trigger_seq(
             "<p:par><p:cTn id=\"{}\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>",
             n.next()
         );
-        click_body(out, n, &click, text_shapes);
+        click_body(out, n, &click, text_shapes, clip_parts, rels, next_rel);
         out.push_str("</p:childTnLst></p:cTn></p:par>");
     }
     let _ = write!(
@@ -529,12 +560,16 @@ fn trigger_seq(
 
 /// `p:timing` of a slide. `ids` maps element and group ids to shape ids; `text_shapes` holds the shape
 /// ids that go into `p:bldLst` (shapes and text boxes).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn push_timing(
     out: &mut String,
     anims: &[SlideAnim],
     ids: &HashMap<String, usize>,
     text_shapes: &HashSet<usize>,
-    clips: &[(usize, MediaKind)],
+    clips: &[(usize, MediaKind, Option<MediaPlaybackOpts>)],
+    clip_parts: &mut ClipParts,
+    rels: &mut Vec<(String, &'static str, String)>,
+    next_rel: &mut usize,
 ) {
     // The effects of the slide's own click sequence, and those a click on a shape starts, grouped by that shape (PD-408). An
     // effect whose trigger or target did not become a shape is not written.
@@ -569,15 +604,24 @@ pub(crate) fn push_timing(
             out.push_str("<p:cond evt=\"onBegin\" delay=\"0\"><p:tn val=\"2\"/></p:cond>");
         }
         out.push_str("</p:stCondLst><p:childTnLst>");
-        click_body(out, &mut n, click, text_shapes);
+        click_body(out, &mut n, click, text_shapes, clip_parts, rels, next_rel);
         out.push_str("</p:childTnLst></p:cTn></p:par>");
     }
     out.push_str("</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt=\"onPrev\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>");
     for (trigger, list) in &triggered {
-        trigger_seq(out, &mut n, *trigger, list, text_shapes);
+        trigger_seq(
+            out,
+            &mut n,
+            *trigger,
+            list,
+            text_shapes,
+            clip_parts,
+            rels,
+            next_rel,
+        );
     }
-    for &(spid, kind) in clips {
-        timing_node(out, n.next() as usize, spid, kind);
+    for (spid, kind, opts) in clips {
+        media_timing_with_opts(out, n.next() as usize, *spid, *kind, opts.as_ref());
     }
     out.push_str("</p:childTnLst></p:cTn></p:par></p:tnLst>");
     let mut bld: Vec<usize> = steps

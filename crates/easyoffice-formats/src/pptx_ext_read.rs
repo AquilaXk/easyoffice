@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::pptx_parity_ext::parse_anim_sound;
 use crate::pptx_rich_read::{loc, resolve_rel_entry, SlideCtx};
 use crate::pptx_theme_color::{ColorSpecBuilder, PptxClrMap, PptxThemePalette};
 use crate::rich_image::RichImage;
@@ -11,10 +12,11 @@ use crate::rich_image_layout::RichImageCrop;
 use crate::rich_slide::{emu_to_pt, SlideElement, MAX_SLIDE_STROKE_PT};
 use crate::rich_slide_ext::{
     canonical_motion_path, clean_face, is_valid_src_pad, AnimClass, AnimDir, AnimEffect, AnimStart,
-    ElementFx, SlideAnim, SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt,
-    SlideFooter, SlideGroup, SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow,
-    DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT,
-    MAX_SHADOW_PT, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MIN_LINE_SPACING_PCT,
+    ElementFx, MediaPlaybackOpts, SlideAnim, SlideAnimSound, SlideBackground, SlideBullet,
+    SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup, SlideNumberStyle, SlideOutline,
+    SlideParaFmt, SlideShadow, DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING,
+    MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT, MAX_SHADOW_PT, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS,
+    MIN_LINE_SPACING_PCT,
 };
 use crate::xml_stream::{attr, XmlEvent};
 use crate::EasyOfficeError;
@@ -49,6 +51,8 @@ pub(crate) struct RawAnim {
     pub path: Option<String>,
     /// Shape id of the trigger (`interactiveSeq`) the effect sits in.
     pub trigger_spid: Option<String>,
+    /// Optional animation sound (`p:stSnd`/`p:snd`).
+    pub sound: Option<SlideAnimSound>,
 }
 
 /// Slide-extension state gathered while the shape tree is walked.
@@ -61,6 +65,8 @@ pub(crate) struct ExtAccum {
     pub footer: SlideFooter,
     pub background: Option<SlideBackground>,
     pub anims: Vec<RawAnim>,
+    pub bullet_levels: Vec<u8>,
+    pub media_opts: HashMap<String, MediaPlaybackOpts>,
 }
 
 /// What [`scan_fx`] found on one shape: its drawing id and its effects.
@@ -436,6 +442,7 @@ fn dir_of(subtype: u32) -> AnimDir {
 pub(crate) fn parse_timing(
     events: &[XmlEvent<'_>],
     out: &mut Vec<RawAnim>,
+    ctx: &mut SlideCtx<'_>,
 ) -> Result<(), EasyOfficeError> {
     let mut stack: Vec<&str> = Vec::new();
     let mut cur: Option<(usize, RawAnim, bool)> = None;
@@ -484,6 +491,7 @@ pub(crate) fn parse_timing(
                                     .as_ref()
                                     .map(|(_, spid)| spid.clone())
                                     .filter(|spid| !spid.is_empty()),
+                                sound: None,
                             };
                             cur = Some((stack.len(), raw, false));
                         }
@@ -498,6 +506,12 @@ pub(crate) fn parse_timing(
                 } else if ln == "animMotion" && cur.is_some() {
                     if let Some((_, a, _)) = cur.as_mut() {
                         a.path = attr(attrs, "path").and_then(|p| canonical_motion_path(&p));
+                    }
+                } else if ln == "snd" && stack.last() == Some(&"stSnd") {
+                    if let Some((_, a, _)) = cur.as_mut() {
+                        let name_attr = attr(attrs, "name");
+                        let rid = attr(attrs, "r:embed").or_else(|| attr(attrs, "embed"));
+                        a.sound = parse_anim_sound(name_attr.as_deref(), rid.as_deref(), ctx);
                     }
                 } else if let Some((depth, a, delayed)) = cur.as_mut() {
                     if ln == "cond"
@@ -699,6 +713,11 @@ pub(crate) fn finish_ext(
         background: acc.background.take(),
         footer: acc.footer,
         groups,
+        bullet_levels: if acc.bullet_levels.iter().any(|&l| l > 0) {
+            acc.bullet_levels
+        } else {
+            Vec::new()
+        },
         ..SlideExt::default()
     };
     acc.fx.sort_by_key(|(i, _)| *i);
@@ -706,6 +725,19 @@ pub(crate) fn finish_ext(
         fx.id = els[i].id().to_string();
         if !fx.is_default() {
             ext.fx.push(fx);
+        }
+    }
+    for (spid, opts) in acc.media_opts {
+        if let Some(&Member::El(idx)) = acc.spids.get(&spid) {
+            let fx = ext.fx_mut(els[idx].id());
+            if let Some(existing) = fx.media_opts.as_mut() {
+                existing.auto_play |= opts.auto_play;
+                existing.loop_playback |= opts.loop_playback;
+                existing.volume_pct = opts.volume_pct;
+                existing.hide_during_show |= opts.hide_during_show;
+            } else {
+                fx.media_opts = Some(opts);
+            }
         }
     }
     for raw in acc.anims {
@@ -738,6 +770,7 @@ pub(crate) fn finish_ext(
             direction: raw.direction,
             path: raw.path,
             trigger,
+            sound: raw.sound,
         });
     }
     Ok(ext)

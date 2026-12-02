@@ -150,6 +150,10 @@ impl OdpExtStyles {
             .unwrap_or_default()
     }
 
+    pub(crate) fn gradient(&self, name: &str) -> Option<(String, String, u16)> {
+        self.gradients.get(name).cloned()
+    }
+
     /// Reads named fills and the extension-relevant properties of every style in `events`.
     pub(crate) fn collect(&mut self, events: &[XmlEvent<'_>]) {
         let (mut name, mut family, mut list_name) = (String::new(), String::new(), String::new());
@@ -490,6 +494,7 @@ pub(crate) fn parse_timeline(
                             delay_ms: delay,
                             path: None,
                             trigger_spid: None,
+                            sound: None,
                         };
                         cur = Some((depth, raw));
                     }

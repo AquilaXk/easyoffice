@@ -59,7 +59,9 @@
 
     function describe(a, i) {
       const trigger = a.trigger ? `, 트리거: ${targetLabel(a.trigger)}` : "";
-      return `${i + 1}. ${targetLabel(a.target)} (${CLASS_LABELS[a.class]}: ${EFFECT_LABELS[effectKey(a)]}, ${START_LABELS[a.start]}${trigger})`;
+      const sndLabel = a.sound ? (host.__EASYOFFICE_SLIDE_PARITY__?.SOUND_LABELS?.[a.sound] || a.sound) : "";
+      const snd = sndLabel ? `, 소리: ${sndLabel}` : "";
+      return `${i + 1}. ${targetLabel(a.target)} (${CLASS_LABELS[a.class]}: ${EFFECT_LABELS[effectKey(a)]}, ${START_LABELS[a.start]}${trigger}${snd})`;
     }
 
     // 트리거 (PD-408): the effect starts with the slide's own clicks, or when the click of one of the slide's objects.
@@ -88,7 +90,7 @@
         return li;
       }));
       const a = working[current];
-      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger", "btn-slide-anim-up", "btn-slide-anim-down", "btn-slide-anim-remove"]) {
+      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger", "slide-anim-sound", "btn-slide-anim-up", "btn-slide-anim-down", "btn-slide-anim-remove"]) {
         const el = $(id);
         if (el) el.disabled = !a;
       }
@@ -100,6 +102,7 @@
       kit.setSelect("slide-anim-direction", a.direction);
       kit.setVal("slide-anim-duration", String(a.durationMs / 1000));
       kit.setVal("slide-anim-delay", String(a.delayMs / 1000));
+      kit.setSelect("slide-anim-sound", a.sound || "");
       filling = false;
       const direction = $("slide-anim-direction");
       if (direction) direction.disabled = !DIRECTED.has(a.effect);
@@ -128,6 +131,9 @@
       else delete a.path;
       if (kit.val("slide-anim-trigger")) a.trigger = kit.val("slide-anim-trigger");
       else delete a.trigger;
+      const snd = kit.val("slide-anim-sound");
+      if (snd) a.sound = snd;
+      else delete a.sound;
       const li = $("slide-anim-list")?.children[current];
       if (li) li.textContent = describe(a, current);
       const direction = $("slide-anim-direction");
@@ -179,7 +185,7 @@
         current = Number(li.dataset.index);
         renderList();
       });
-      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger"]) $(id)?.addEventListener("change", readControls);
+      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger", "slide-anim-sound"]) $(id)?.addEventListener("change", readControls);
       $("btn-slide-anim-up")?.addEventListener("click", () => move(-1));
       $("btn-slide-anim-down")?.addEventListener("click", () => move(1));
       $("btn-slide-anim-remove")?.addEventListener("click", remove);

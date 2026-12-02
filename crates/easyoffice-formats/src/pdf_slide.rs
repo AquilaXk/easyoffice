@@ -954,6 +954,9 @@ pub fn encode_slide_pdf(deck: &RichSlideDeck, title: &str) -> Result<Vec<u8>, Ea
     for (page_idx, &(slide_idx, slide)) in slides_ref.iter().enumerate() {
         let mut cv = PdfCanvas::new(pw, ph);
         ext::draw_background(&mut cv, slide);
+        for mel in &deck.settings.master_elements {
+            render_element(&mut cv, mel, None);
+        }
         draw_placeholders(&mut cv, slide);
         for el in &slide.elements {
             ext::draw_element(&mut cv, slide, el);

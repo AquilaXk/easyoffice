@@ -342,6 +342,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "slide-overview.js",
     "slide-page.js",
     "slide-painter.js",
+    "slide-parity-ui.js",
     "slide-rehearse.js",
     "slide-show-anim.js",
     "slide-show-setup.js",

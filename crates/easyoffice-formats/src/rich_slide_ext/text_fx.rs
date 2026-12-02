@@ -8,7 +8,7 @@
 //! 20.1.10.76 `ST_TextShapeType` values (`presetTextWarpDefinitions.xml`), the path grammar is ECMA-376 Part 1 19.5.80
 //! `p:animMotion` (`M`, `L`, `C`, `Z`, `E`, in fractions of the slide size).
 
-use super::{check_range, SlideOutline, SlideShadow};
+use super::{check_range, validate_extrusion, SlideElementFill, SlideOutline, SlideShadow};
 use crate::rich_document::normalize_hex_color;
 use crate::{EasyOfficeError, RichImage};
 
@@ -95,6 +95,10 @@ pub struct TextEffects {
     pub shadow: Option<SlideShadow>,
     pub reflection: Option<TextReflection>,
     pub glow: Option<TextGlow>,
+    /// Gradient or picture fill on the text glyph (`a:rPr` `a:gradFill`/`a:blipFill`), PD-427.
+    pub fill: Option<SlideElementFill>,
+    /// 3D extrusion depth in points (`a:sp3d extrusionH`), PD-427.
+    pub extrusion_pt: Option<f64>,
 }
 
 impl TextWarp {
@@ -168,6 +172,10 @@ impl TextEffects {
                 return Err(bad("네온"));
             }
         }
+        if let Some(fill) = &self.fill {
+            fill.validate()?;
+        }
+        validate_extrusion(self.extrusion_pt)?;
         Ok(())
     }
 }

@@ -75,8 +75,25 @@
         kit.note("slide-size-status", "너비와 높이는 " + fmt(lo) + " cm에서 " + fmt(hi) + " cm 사이여야 합니다");
         return;
       }
+      const oldStage = size.stageSizeOf(ops.deckAspect(), ops.deckOrientation());
+      const nextOrient = h > w ? "portrait" : "landscape";
+      const newStage = size.stageSizeOf(wire, nextOrient);
+      const fitMode = kit.checked("slide-size-fit-ensure") ? "ensure" : "maximize";
       kit.closeDialog(DIALOG);
-      ops.setDeckSize(wire, h > w ? "portrait" : "landscape");
+      if (fitMode === "ensure" && (oldStage.w !== newStage.w || oldStage.h !== newStage.h)) {
+        const scale = Math.min(newStage.w / oldStage.w, newStage.h / oldStage.h);
+        const dx = (newStage.w - oldStage.w * scale) / 2;
+        const dy = (newStage.h - oldStage.h * scale) / 2;
+        for (const s of deps.slideDeckState || []) {
+          for (const el of s.elements || []) {
+            el.x = Math.round((el.x * scale + dx) * 100) / 100;
+            el.y = Math.round((el.y * scale + dy) * 100) / 100;
+            el.w = Math.max(24, Math.round(el.w * scale * 100) / 100);
+            el.h = Math.max(20, Math.round(el.h * scale * 100) / 100);
+          }
+        }
+      }
+      ops.setDeckSize(wire, nextOrient);
     }
 
     function run(act) {

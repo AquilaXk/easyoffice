@@ -158,6 +158,7 @@ const PROD_APP_SCRIPTS = [
   "../crates/easyoffice-app/ui/slide-crop.js",
   "../crates/easyoffice-app/ui/slide-guides.js",
   "../crates/easyoffice-app/ui/slide-media.js",
+  "../crates/easyoffice-app/ui/slide-parity-ui.js",
   "../crates/easyoffice-app/ui/slide-textwarp-data.js",
   "../crates/easyoffice-app/ui/slide-textwarp.js",
   "../crates/easyoffice-app/ui/slide-wordart.js",

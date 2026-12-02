@@ -19,25 +19,28 @@ fn effects_of(fx: Option<&ElementFx>) -> Option<&TextEffects> {
     fx.and_then(|f| f.text_fx.as_ref())
 }
 
-/// `a:bodyPr` with `attrs` (already written as ` name="value"` pairs) and the warp of the text when it has one.
+/// `a:bodyPr` with `attrs` (already written as ` name="value"` pairs), warp, and 3D extrusion when present.
 pub(crate) fn body_pr(attrs: &str, fx: Option<&ElementFx>) -> String {
-    let Some(w) = effects_of(fx).and_then(|t| t.warp.as_ref()) else {
+    let warp = effects_of(fx).and_then(|t| t.warp.as_ref());
+    let sp3d = crate::pptx_parity_ext::body_pr_3d_xml(fx);
+    if warp.is_none() && sp3d.is_empty() {
         let mut s = String::with_capacity(11 + attrs.len());
         s.push_str("<a:bodyPr");
         s.push_str(attrs);
         s.push_str("/>");
         return s;
-    };
-    let mut s = String::with_capacity(64 + attrs.len() + w.adj.len() * 32);
-    let _ = write!(
-        s,
-        "<a:bodyPr{attrs}><a:prstTxWarp prst=\"{}\"><a:avLst>",
-        w.preset
-    );
-    for (name, v) in &w.adj {
-        let _ = write!(s, "<a:gd name=\"{name}\" fmla=\"val {v}\"/>");
     }
-    s.push_str("</a:avLst></a:prstTxWarp></a:bodyPr>");
+    let mut s = String::with_capacity(64 + attrs.len() + sp3d.len());
+    let _ = write!(s, "<a:bodyPr{attrs}>");
+    if let Some(w) = warp {
+        let _ = write!(s, "<a:prstTxWarp prst=\"{}\"><a:avLst>", w.preset);
+        for (name, v) in &w.adj {
+            let _ = write!(s, "<a:gd name=\"{name}\" fmla=\"val {v}\"/>");
+        }
+        s.push_str("</a:avLst></a:prstTxWarp>");
+    }
+    s.push_str(&sp3d);
+    s.push_str("</a:bodyPr>");
     s
 }
 

@@ -60,6 +60,16 @@
 
     // ---- 도형 서식 -------------------------------------------------------------------------------
 
+    let pendingFillPicture = null;
+
+    function syncFillRows() {
+      const mode = kit.val("slide-fmt-fill-mode");
+      const gradRow = document.getElementById("slide-fmt-grad-row");
+      const picRow = document.getElementById("slide-fmt-pic-row");
+      if (gradRow) gradRow.hidden = mode !== "gradient";
+      if (picRow) picRow.hidden = mode !== "picture";
+    }
+
     function openFormatShape() {
       const els = selected();
       const el = canvas.getSelectedElement();
@@ -69,8 +79,14 @@
       const line = isShape ? { color: el.stroke, width: el.strokeWidthPt } : { color: el.outline?.color, width: el.outline?.widthPt };
       const hasLine = isShape ? Boolean(el.stroke) && el.strokeWidthPt > 0 : Boolean(el.outline);
       kit.note("slide-fmt-status", "");
-      kit.setSelect("slide-fmt-fill-mode", el.fill ? "solid" : "none");
+      pendingFillPicture = el.fillExt?.kind === "picture" ? { ...el.fillExt } : null;
+      const fillMode = el.fillExt?.kind === "gradient" ? "gradient" : el.fillExt?.kind === "picture" ? "picture" : (el.fill ? "solid" : "none");
+      kit.setSelect("slide-fmt-fill-mode", fillMode);
       kit.setVal("slide-fmt-fill", hex(el.fill, "2563EB"));
+      kit.setVal("slide-fmt-grad-from", hex(el.fillExt?.from, "2563EB"));
+      kit.setVal("slide-fmt-grad-to", hex(el.fillExt?.to, "7C3AED"));
+      kit.setVal("slide-fmt-grad-angle", String(el.fillExt?.angleDeg ?? 45));
+      syncFillRows();
       kit.setSelect("slide-fmt-line-mode", hasLine ? el.dash || "solid" : "none");
       kit.setVal("slide-fmt-line", hex(line.color, "1D4ED8"));
       kit.setVal("slide-fmt-line-w", String(line.width ?? (isShape ? 2 : 0.75)));
@@ -94,7 +110,19 @@
     function shapePatch(el) {
       const hex = (id, d) => codec.normalizeHex6(kit.val(id), d);
       const patch = {};
-      if (TEXT_KINDS.has(el.kind)) patch.fill = kit.val("slide-fmt-fill-mode") === "none" ? "" : hex("slide-fmt-fill", "2563EB");
+      if (TEXT_KINDS.has(el.kind)) {
+        const fmode = kit.val("slide-fmt-fill-mode");
+        if (fmode === "gradient") {
+          patch.fill = "";
+          patch.fillExt = { kind: "gradient", from: hex("slide-fmt-grad-from", "2563EB"), to: hex("slide-fmt-grad-to", "7C3AED"), angleDeg: ((Math.round(num("slide-fmt-grad-angle", 45)) % 360) + 360) % 360 };
+        } else if (fmode === "picture" && pendingFillPicture) {
+          patch.fill = "";
+          patch.fillExt = { ...pendingFillPicture };
+        } else {
+          patch.fillExt = undefined;
+          patch.fill = fmode === "none" ? "" : hex("slide-fmt-fill", "2563EB");
+        }
+      }
       const mode = kit.val("slide-fmt-line-mode");
       const width = Math.min(24, Math.max(0, num("slide-fmt-line-w", 0.75)));
       patch.dash = mode === "dash" || mode === "dot" ? mode : "solid";
@@ -140,6 +168,16 @@
       kit.setVal("slide-para-line", String((para.lineSpacingPct || 100) / 100));
       kit.setVal("slide-para-before", String(para.spaceBeforePt || 0));
       kit.setVal("slide-para-after", String(para.spaceAfterPt || 0));
+      const pIdx = Number.isInteger(el._eoParaIdx) ? el._eoParaIdx : -1;
+      const pLvl = pIdx >= 0 && el.paragraphs?.[pIdx] ? el.paragraphs[pIdx].level || 0 : (el.paragraphs?.[0]?.level || 0);
+      kit.setVal("slide-para-level", String(pLvl));
+      kit.setSelect("slide-para-target", pIdx >= 0 ? String(pIdx) : "all");
+      const tSel = document.getElementById("slide-para-target");
+      if (tSel) {
+        const lines = String(el.text ?? "").split("\n");
+        kit.fillOptions("slide-para-target", [["all", "개체 전체"], ...lines.map((_, i) => [String(i), (i + 1) + "번 문단"])]);
+        kit.setSelect("slide-para-target", pIdx >= 0 && pIdx < lines.length ? String(pIdx) : "all");
+      }
       kit.openDialog("slide-para-dialog");
       document.getElementById("btn-slide-para-ok")?.focus?.();
     }
@@ -149,8 +187,10 @@
       const number = kit.val("slide-para-number"), char = kit.val("slide-para-bullet");
       const lines = Math.min(5, Math.max(0.5, num("slide-para-line", 1)));
       const bullet = number ? { kind: "number", style: number } : char ? { kind: "char", char } : undefined;
+      const level = Math.min(4, Math.max(0, Math.round(num("slide-para-level", 0))));
       return {
         align: align === "justify" ? "left" : align,
+        level,
         para: {
           justify: align === "justify", bullet, lineSpacingPct: Math.round(lines * 100),
           spaceBeforePt: Math.max(0, num("slide-para-before", 0)), spaceAfterPt: Math.max(0, num("slide-para-after", 0)),
@@ -163,8 +203,18 @@
       kit.closeDialog("slide-para-dialog");
       if (els.length === 0) return;
       const patch = paragraphPatch();
+      const targetVal = kit.val("slide-para-target");
+      const targetIdx = targetVal !== "" && targetVal !== "all" ? Number(targetVal) : -1;
+      const parity = host.__EASYOFFICE_SLIDE_PARITY__;
       pushUndoSnapshot(false);
-      for (const el of els) canvas.updateElement(el.id, patch, { recordUndo: false });
+      for (const el of els) {
+        if ((targetIdx >= 0 || patch.level > 0 || Array.isArray(el.paragraphs)) && parity?.applyParaPatchToElement) {
+          const rich = parity.applyParaPatchToElement(el, targetIdx, patch);
+          canvas.updateElement(el.id, targetIdx >= 0 ? rich : { align: patch.align, para: patch.para, ...rich }, { recordUndo: false });
+        } else {
+          canvas.updateElement(el.id, { align: patch.align, para: patch.para }, { recordUndo: false });
+        }
+      }
     }
 
     // ---- menu entry ------------------------------------------------------------------------------
@@ -189,7 +239,23 @@
     }
 
     function bind() {
-      kit.bindColors(["slide-fmt-fill", "slide-fmt-line", "slide-fmt-shadow-color"]);
+      kit.bindColors(["slide-fmt-fill", "slide-fmt-grad-from", "slide-fmt-grad-to", "slide-fmt-line", "slide-fmt-shadow-color"]);
+      document.getElementById("slide-fmt-fill-mode")?.addEventListener("change", syncFillRows);
+      document.getElementById("btn-slide-fmt-fill-pic")?.addEventListener("click", () => {
+        document.getElementById("slide-fmt-fill-pic")?.click();
+      });
+      document.getElementById("slide-fmt-fill-pic")?.addEventListener("change", async (ev) => {
+        const file = ev.target?.files?.[0];
+        if (!file) return;
+        const utils = host.__EASYOFFICE_SHEET_UTILS__;
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const header = codec.parseImageHeader?.(bytes);
+        if (!header || !utils?.registerDocImage) return kit.note("slide-fmt-status", "PNG 또는 JPEG 그림만 선택할 수 있습니다.");
+        pendingFillPicture = { kind: "picture", imageId: utils.registerDocImage(utils.bytesToBase64(bytes), header.format), mime: header.format === "jpg" ? "image/jpeg" : "image/png" };
+        const nameEl = document.getElementById("slide-fmt-fill-pic-name");
+        if (nameEl) nameEl.textContent = file.name;
+        kit.note("slide-fmt-status", "채우기 그림 선택됨: " + file.name);
+      });
       document.getElementById("btn-slide-fmt-ok")?.addEventListener("click", applyFormatShape);
       document.getElementById("btn-slide-para-ok")?.addEventListener("click", applyParagraph);
       for (const id of ["slide-fmt-dialog", "slide-para-dialog"]) {

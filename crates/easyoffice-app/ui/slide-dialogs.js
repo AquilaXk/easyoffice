@@ -382,6 +382,7 @@
         if (el.kind === "shape") openShapeDialog(el);
         else if (el.kind === "table") openTableDialog(el);
         else if (el.kind === "chart") openChartDialog(el);
+        else if (el.kind === "image" && el.mediaId) host.__EASYOFFICE_SLIDE_RUN_ACT__?.("media-opts");
         else if (el.kind === "image") openImageDialog(el);
         else if (el.kind === "textbox" && el.math) host.__EASYOFFICE_SLIDE_MATH__?.change?.(el);
       });

@@ -12,8 +12,8 @@
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 문서 | 67 | 67 | 0 | 0 | 4 | 100.0% |
 | 시트 | 58 | 58 | 0 | 0 | 6 | 100.0% |
-| 슬라이드 | 47 | 37 | 10 | 0 | 3 | 89.4% |
-| 전체 | 172 | 162 | 10 | 0 | 13 | 97.1% |
+| 슬라이드 | 47 | 47 | 0 | 0 | 3 | 100.0% |
+| 전체 | 172 | 172 | 0 | 0 | 13 | 100.0% |
 
 ## 문서
 
@@ -176,41 +176,41 @@
 | 슬라이드 | 새 슬라이드·복제·삭제 | 3 | 있음 | ui/slide-studio.js | |
 | 슬라이드 | 슬라이드 순서 이동 | 3 | 있음 | ui/slide-studio.js | |
 | 슬라이드 | 슬라이드 레이아웃 바꾸기 | 3 | 있음 | ui/slide-dialogs.js, ui/slide-studio.js | 슬라이드 ▸ 레이아웃 하위 메뉴(제목 슬라이드·제목 및 내용·구역 머리글·콘텐츠 2개·빈 화면)와 썸네일 우클릭 `레이아웃…`으로 슬라이드별 레이아웃을 1단계 실행 취소와 함께 전환한다(PD-422) |
-| 슬라이드 | 슬라이드 마스터 | 3 | 일부 | ui/slide-dialogs.js | 레이아웃 선택만, 마스터 개체 편집 없음 |
-| 슬라이드 | 슬라이드 크기(화면 비율) | 3 | 있음 | ui/slide-size.js | 슬라이드 ▸ 슬라이드 크기(표준 4:3·와이드스크린 16:9·사용자 지정), 너비·높이(cm)·방향. PPTX `p:sldSz`·ODP 쪽 크기 왕복, 1~56인치(PD-402) |
+| 슬라이드 | 슬라이드 마스터 | 3 | 있음 | ui/slide-parity-ui.js, ui/slide-dialogs.js | 마스터 기본 제목·본문 크기/색(`p:txStyles`)과 마스터 텍스트·도형 개체 추가·삭제·배경 층 렌더 및 PPTX `slideMaster1.xml`·ODP `settings.xml`·PDF 왕복(PD-427) |
+| 슬라이드 | 슬라이드 크기(화면 비율) | 3 | 있음 | ui/slide-size.js | 슬라이드 ▸ 슬라이드 크기(표준 4:3·와이드스크린 16:9·사용자 지정), 너비·높이(cm)·방향·개체 맞춤(`최대화`·`맞춤 확인`). PPTX `p:sldSz`·ODP 쪽 크기 왕복, 1~56인치(PD-402, PD-427) |
 | 슬라이드 | 배경 서식 | 3 | 있음 | ui/slide-page.js | 단색·그라데이션(2색 선형)·그림, 모두 적용(PD-394) |
-| 슬라이드 | 테마·색 구성표 | 3 | 일부 | ui/slide-colors.js | 색 구성표 7종 선택과 테마 `a:clrScheme` 왕복(PPTX). 테마 글꼴·효과 선택은 없음(PD-398) |
+| 슬라이드 | 테마·색 구성표 | 3 | 있음 | ui/slide-colors.js | 색 구성표 7종(`a:clrScheme`)과 테마 글꼴 6종(`a:fontScheme` major/minor Latin·EA) 선택 및 PPTX `theme1.xml`·ODP `settings.xml` 왕복(PD-398, PD-427) |
 | 슬라이드 | 슬라이드 숨기기 | 3 | 있음 | ui/slide-page.js | 발표·인쇄·PDF 내보내기에서 건너뜀(PD-394) |
 | 슬라이드 | 슬라이드 번호·날짜·바닥글 | 3 | 있음 | ui/slide-page.js | 머리글 및 바닥글 대화상자, 마스터에서 위치를 바꾸는 기능은 없음(PD-394) |
 | 삽입 | 텍스트 상자 | 3 | 있음 | ui/slide-dialogs.js | |
 | 삽입 | 도형 | 3 | 있음 | ui/slide-dialogs.js | |
 | 삽입 | 그림 | 3 | 있음 | ui/slide-dialogs.js | |
-| 삽입 | 표 | 3 | 있음 | ui/slide-table.js | 삽입, 행·열 삽입과 삭제(PD-398), 셀 병합·분할(`gridSpan`·`rowSpan`·`hMerge`·`vMerge` 왕복, PD-402). 병합 없는 칸 나누기는 없음 |
-| 삽입 | 차트 | 3 | 일부 | ui/slide-dialogs.js | 삽입만, 삽입 뒤 편집 없음 |
+| 삽입 | 표 | 3 | 있음 | ui/slide-table.js | 삽입, 행·열 삽입과 삭제(PD-398), 셀 병합·병합 해제 및 병합 없는 셀 분할(`gridSpan`·`rowSpan`·`hMerge`·`vMerge` 왕복, PD-402, PD-427) |
+| 삽입 | 차트 | 3 | 있음 | ui/slide-dialogs.js, ui/slide-context-menu.js | 10종 차트 삽입 및 더블 클릭·우클릭 `개체 편집…`·`서식 ▸ 개체 편집…`으로 삽입 뒤 데이터·종류·범례 재편집 및 삭제(PD-427) |
 | 삽입 | 하이퍼링크 | 3 | 있음 | ui/slide-studio.js | |
 | 삽입 | 기호 | 3 | 있음 | ui/doc-symbol-dialog.js | |
-| 삽입 | 오디오·비디오 | 3 | 일부 | ui/slide-media.js | 삽입 ▸ 비디오·오디오(내 PC), 포스터 그림, `<video>`·`<audio>` 재생과 발표 보기 클릭 재생, PPTX(`a:videoFile`·`p14:media`)·ODP(`draw:plugin`) 왕복. 온라인 비디오·오디오 녹음·재생 옵션·트리밍은 없음(PD-404) |
-| 삽입 | 글꼴 효과 글자(워드아트) | 3 | 일부 | ui/slide-wordart.js | 삽입 ▸ WordArt(스타일 15종), 서식 ▸ 텍스트 효과(변환 40종·윤곽선·그림자·반사·네온), PPTX `a:prstTxWarp`·`a:rPr` 효과 왕복. 변환은 줄마다 곡선 위에 글자를 놓는 근사이고(글자 윤곽 변형이 아님) 그라데이션·그림 채우기·3차원은 없음(PD-408) |
+| 삽입 | 오디오·비디오 | 3 | 있음 | ui/slide-media.js, ui/slide-parity-ui.js | 삽입 ▸ 비디오·오디오(내 PC), 포스터 그림, 재생 옵션 대화상자(자동 실행·반복·볼륨·쇼 동안 숨기기·트리밍 시작/종료 초), PPTX(`p:cMediaNode`·`p14:trim`)·ODP(`draw:plugin`) 왕복(PD-404, PD-427) |
+| 삽입 | 글꼴 효과 글자(워드아트) | 3 | 있음 | ui/slide-wordart.js | 삽입 ▸ WordArt(스타일 15종), 서식 ▸ 텍스트 효과(변환 40종·윤곽선·그림자·반사·네온·그라데이션/그림 채우기·3차원 깊이 `a:sp3d`), PPTX 왕복(PD-408, PD-427) |
 | 삽입 | 수식 | 3 | 있음 | ui/slide-math.js | 삽입 ▸ 수식(문서 창과 같은 입력 필드 대화상자), MathML로 그림, PPTX `a14:m`(`mc:AlternateContent`)과 대체 그림 왕복. ODP·HWPX 수식은 없음(PD-408) |
 | 개체 | 순서(맨 앞·뒤) | 3 | 있음 | ui/slide-canvas.js | |
 | 개체 | 맞춤·가로/세로 간격 같게 | 3 | 있음 | ui/slide-canvas.js | |
 | 개체 | 스마트 가이드(스냅) | 3 | 있음 | ui/slide-canvas.js | |
 | 개체 | 그룹·그룹 해제 | 3 | 있음 | ui/slide-group.js | 중첩 그룹, Ctrl+G·Ctrl+Shift+G(PD-394) |
 | 개체 | 회전·좌우/상하 대칭 | 3 | 있음 | ui/slide-group.js | 회전 핸들(Shift 15° 단위), 90° 회전, 대칭. 표·차트는 제외(PD-394) |
-| 개체 | 채우기·윤곽선·그림자 서식 | 3 | 일부 | ui/slide-format.js | 단색 채우기만(그라데이션·그림 채우기 없음), 표·차트는 제외(PD-394) |
-| 개체 | 그림 자르기·효과 | 3 | 있음 | ui/slide-crop.js | 서식 ▸ 자르기(가장자리 핸들), PPTX `a:srcRect` 왕복. 그림자·테두리는 서식 대화상자(PD-394). ODP 자르기는 쓰지 않음(PD-402) |
-| 개체 | 눈금자·눈금선·안내선 | 3 | 있음 | ui/slide-guides.js | 보기 ▸ 눈금자·눈금선·안내선. 안내선은 끌어 옮기고 스마트 가이드가 맞추며 PPTX `p:guideLst` 왕복(PD-402) |
-| 개체 | 글자 서식(굵게·기울임·밑줄·글꼴·크기·색) | 3 | 일부 | ui/slide-font.js | 서식 ▸ 글꼴 대화상자로 글꼴(한글·영어)·스타일·크기·색·밑줄(PD-398). 개체 전체에 적용하고 글자별로는 못 나눔 |
-| 개체 | 문단 서식(정렬·글머리·줄 간격) | 3 | 일부 | ui/slide-format.js | 개체 전체에 한 번에 적용하고 문단별로는 못 나눔. 들여쓰기 수준 없음(PD-394) |
+| 개체 | 채우기·윤곽선·그림자 서식 | 3 | 있음 | ui/slide-format.js, ui/slide-parity-ui.js | 단색·그라데이션(2색 선형·각도)·그림 채우기(`a:gradFill`/`a:blipFill`), 윤곽선·그림자, PPTX·ODP·PDF 왕복(PD-394, PD-427) |
+| 개체 | 그림 자르기·효과 | 3 | 있음 | ui/slide-crop.js | 서식 ▸ 자르기(가장자리 핸들), PPTX `a:srcRect`·ODP `fo:clip` 왕복. 그림자·테두리는 서식 대화상자(PD-394, PD-402, PD-427) |
+| 개체 | 눈금자·눈금선·안내선 | 3 | 있음 | ui/slide-guides.js | 보기 ▸ 눈금자·눈금선·안내선. 안내선은 끌어 옮기고 스마트 가이드가 맞추며 PPTX `p:guideLst`·ODP `settings.xml` 왕복(PD-402, PD-427) |
+| 개체 | 글자 서식(굵게·기울임·밑줄·글꼴·크기·색) | 3 | 있음 | ui/slide-font.js, ui/slide-parity-ui.js | 서식 ▸ 글꼴 대화상자로 글꼴(한글·영어)·스타일·크기·색·밑줄을 선택 구간 글자 런 단위 또는 개체 전체에 적용하고 PPTX `a:rPr`·ODP 글꼴 왕복(PD-398, PD-427) |
+| 개체 | 문단 서식(정렬·글머리·줄 간격) | 3 | 있음 | ui/slide-format.js, ui/slide-parity-ui.js | 적용 대상(개체 전체·개별 문단)과 개요 수준(0~4)을 포함해 정렬·글머리·번호·줄 간격·앞뒤 간격을 문단별로 설정하고 PPTX `a:pPr lvl` 왕복(PD-394, PD-427) |
 | 효과 | 슬라이드 전환 | 3 | 있음 | ui/slide-show-setup.js | 9종(없음·페이드·밀기·닦아내기·분할·덮기·벗기기·확대/축소·무작위 선)과 방향, 다음 시간 후·클릭 넘김. 3차원·확장 전환은 없음(PD-398) |
-| 효과 | 개체 애니메이션 | 3 | 일부 | ui/slide-anim.js | 나타내기 5종·강조 2종·끝내기 5종, 시작 3가지, 재생 시간·지연, 발표 보기 재생. 이동 경로(선 4종·도형 3종·그려서 만드는 사용자 지정 경로)와 트리거(`다음을 클릭할 때 효과 시작`, PPTX `interactiveSeq`)(PD-408). 소리 없음(PD-394) |
+| 효과 | 개체 애니메이션 | 3 | 있음 | ui/slide-anim.js, ui/slide-show-anim.js | 나타내기 5종·강조 2종·끝내기 5종, 시작 3가지, 재생 시간·지연, 이동 경로·트리거, 효과음 7종(`p:stSnd`/`p:snd` WAV 내장 및 발표 보기 재생)(PD-394, PD-408, PD-427) |
 | 쇼 | 처음부터·현재 슬라이드부터 | 3 | 있음 | ui/slide-studio.js | |
 | 쇼 | 발표자 보기·메모 | 3 | 있음 | ui/slide-studio.js | |
-| 쇼 | 쇼 설정(반복·자동 진행·타이밍 연습) | 3 | 있음 | ui/slide-show-setup.js | 반복, 수동·설정된 시간 사용, 슬라이드별 자동 넘김(PD-398). 슬라이드 쇼 ▸ 예행 연습: 녹화 줄(다음·일시 중지·슬라이드 시간·반복·총 시간), 끝에서 `새 슬라이드 시간을 저장하시겠습니까?`, 예이면 `p:transition advTm` 저장(`ui/slide-rehearse.js`, PD-408) |
+| 쇼 | 쇼 설정(반복·자동 진행·타이밍 연습) | 3 | 있음 | ui/slide-show-setup.js | 반복, 수동·설정된 시간 사용, 슬라이드별 자동 넘김(PPTX·ODP `presentation:endless`/`force-manual` 왕복, PD-398, PD-427). 슬라이드 쇼 ▸ 예행 연습: 녹화 줄·`p:transition advTm` 저장(`ui/slide-rehearse.js`, PD-408) |
 | 쇼 | 레이저 포인터 | 3 | 있음 | ui/app.js | |
 | 검토 | 메모 | 3 | 있음 | ui/slide-studio.js | |
 | 검토 | 맞춤법 검사 | 3 | 제외(QA 결정, PD-396) | — | 허용 라이선스 한국어 사전이 없음 |
 | 보기 | 확대·축소·창에 맞춤 | 3 | 있음 | ui/zoom-range.js | |
-| 보기 | 슬라이드 정렬 보기·개요 보기 | 3 | 일부 | ui/slide-overview.js | 보기 ▸ 슬라이드 정렬(격자 썸네일, 끌어서 순서 바꾸기)(PD-398). 보기 ▸ 개요 보기: 제목과 본문을 들여쓰기 목록으로 편집(Enter·Tab·Shift+Tab·Backspace), `ui/slide-outline.js`. 슬라이드 모델에 본문 들여쓰기 수준이 없어 두 수준만(PD-408) |
+| 보기 | 슬라이드 정렬 보기·개요 보기 | 3 | 있음 | ui/slide-overview.js, ui/slide-outline.js | 보기 ▸ 슬라이드 정렬(격자 썸네일, 끌어서 순서 바꾸기)(PD-398). 보기 ▸ 개요 보기: 제목과 본문 5단계 들여쓰기 수준(0~4, Tab/Shift+Tab, `bulletLevels` PPTX `a:pPr lvl` 왕복)(PD-408, PD-427) |
 | 제외 | 매크로 실행·기록 | 3 | 제외(매크로·VBA 미지원) | — | PD-393 |
 | 제외 | 실시간 공동 편집·메모 답글 | 3 | 제외(클라우드 공동 편집·계정) | — | PD-393 |

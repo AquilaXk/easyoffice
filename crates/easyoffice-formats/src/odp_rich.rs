@@ -9,12 +9,15 @@ use crate::odp_ext_write::{
     shadow_attrs, OdpFills, FOOTER_TEXT, LOEXT_NS,
 };
 use crate::odp_media::plugin_xml;
+use crate::odp_parity_ext::{odp_crop_attr, presentation_settings_xml};
 pub use crate::odp_rich_read::unpack_odp_rich;
 use crate::odp_transition::transition_attrs;
 use crate::pptx_master::{odp_layout_boxes_pt, slide_placeholder_visibility};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{RichSlideDeck, SlideBox, SlideElement, SlideMasterLayout, SlideTextAlign};
-use crate::rich_slide_ext::{hex6, ElementFx, SlideBullet, SlideExt, SlideNode, SlideParaFmt};
+use crate::rich_slide_ext::{
+    hex6, ElementFx, SlideBullet, SlideElementFill, SlideExt, SlideNode, SlideParaFmt,
+};
 use crate::rich_slide_media::ClipParts;
 use crate::rich_slide_table::{cover_map, CellCover};
 use crate::{EasyOfficeError, XmlSanitizer};
@@ -53,27 +56,52 @@ impl StyleGen {
 
     /// Graphic style: fill, line (color and width) and the dash and shadow of the element's effects.
     /// `mirror` also writes its flips as `style:mirror` (pictures; shapes mirror their geometry).
+    #[allow(clippy::too_many_arguments)]
     fn add_graphic(
         &mut self,
         fill: Option<&str>,
         line: Option<(Option<&str>, f64)>,
         fx: Option<&ElementFx>,
         mirror: bool,
+        rect: Option<SlideBox>,
+        fills: &mut OdpFills,
+        media: &mut MediaParts,
     ) -> String {
         let id = self.next_id("gr");
         let _ = write!(
             self.auto_xml,
             "<style:style style:name=\"{id}\" style:family=\"graphic\"><style:graphic-properties"
         );
-        match fill {
-            Some(h) => {
-                let h = hex6(h);
+        match fx.and_then(|f| f.fill_ext.as_ref()) {
+            Some(SlideElementFill::Gradient {
+                from,
+                to,
+                angle_deg,
+            }) => {
+                let name = fills.gradient(from, to, *angle_deg);
                 let _ = write!(
                     self.auto_xml,
-                    " draw:fill=\"solid\" draw:fill-color=\"#{h}\""
+                    " draw:fill=\"gradient\" draw:fill-gradient-name=\"{name}\""
                 );
             }
-            None => self.auto_xml.push_str(" draw:fill=\"none\""),
+            Some(SlideElementFill::Picture(img)) => {
+                let path = media.add("Pictures", img).path;
+                let name = fills.image(&path);
+                let _ = write!(
+                    self.auto_xml,
+                    " draw:fill=\"bitmap\" draw:fill-image-name=\"{name}\" style:repeat=\"stretch\""
+                );
+            }
+            None => match fill {
+                Some(h) => {
+                    let h = hex6(h);
+                    let _ = write!(
+                        self.auto_xml,
+                        " draw:fill=\"solid\" draw:fill-color=\"#{h}\""
+                    );
+                }
+                None => self.auto_xml.push_str(" draw:fill=\"none\""),
+            },
         }
         match line {
             Some((Some(h), w)) => {
@@ -103,6 +131,10 @@ impl StyleGen {
             };
             let _ = write!(self.auto_xml, " style:mirror=\"{value}\"");
         }
+        if let Some(r) = rect {
+            self.auto_xml
+                .push_str(&odp_crop_attr(fx.and_then(|f| f.crop), r));
+        }
         self.auto_xml.push_str("/></style:style>");
         id
     }
@@ -121,6 +153,7 @@ impl StyleGen {
         biu: (bool, bool, bool),
         color: Option<&str>,
         para: Option<&SlideParaFmt>,
+        fx: Option<&ElementFx>,
     ) -> (String, String) {
         let pid = self.next_id("P");
         let attrs = para_attrs(align, para);
@@ -133,9 +166,14 @@ impl StyleGen {
         let clr = color
             .map(|h| format!(" fo:color=\"#{h}\""))
             .unwrap_or_default();
+        let latin = XmlSanitizer::escape(fx.and_then(|f| f.font.as_deref()).unwrap_or("맑은 고딕"));
+        let east = XmlSanitizer::escape(
+            fx.and_then(|f| f.east_font.as_deref())
+                .unwrap_or("맑은 고딕"),
+        );
         let _ = write!(
             self.auto_xml,
-            "<style:style style:name=\"{tid}\" style:family=\"text\"><style:text-properties style:font-name=\"맑은 고딕\" style:font-name-asian=\"맑은 고딕\" fo:font-size=\"{font_pt:.2}pt\" style:font-size-asian=\"{font_pt:.2}pt\" fo:font-weight=\"{fw}\" style:font-weight-asian=\"{fw}\" fo:font-style=\"{fs}\" style:font-style-asian=\"{fs}\" style:text-underline-style=\"{ul}\"{clr}/></style:style>"
+            "<style:style style:name=\"{tid}\" style:family=\"text\"><style:text-properties style:font-name=\"{latin}\" fo:font-family=\"{latin}\" style:font-name-asian=\"{east}\" style:font-family-asian=\"{east}\" fo:font-size=\"{font_pt:.2}pt\" style:font-size-asian=\"{font_pt:.2}pt\" fo:font-weight=\"{fw}\" style:font-weight-asian=\"{fw}\" fo:font-style=\"{fs}\" style:font-style-asian=\"{fs}\" style:text-underline-style=\"{ul}\"{clr}/></style:style>"
         );
         (pid, tid)
     }
@@ -169,6 +207,7 @@ struct PageEmit<'a> {
     sg: &'a mut StyleGen,
     media: &'a mut MediaParts,
     clips: &'a mut ClipParts,
+    fills: &'a mut OdpFills,
     charts: &'a mut Vec<(usize, String)>,
     ext: &'a SlideExt,
     /// ODF ids of the elements and groups an animation points at.
@@ -188,9 +227,10 @@ impl PageEmit<'_> {
         text: &str,
         look: (SlideTextAlign, f64, (bool, bool, bool), Option<&str>),
         para: Option<&SlideParaFmt>,
+        fx: Option<&ElementFx>,
     ) {
         let (align, pt, biu, color) = look;
-        let (pid, tid) = self.sg.add_para_text(align, pt, biu, color, para);
+        let (pid, tid) = self.sg.add_para_text(align, pt, biu, color, para, fx);
         let list = para.and_then(|p| self.sg.add_list(p.bullet));
         push_styled_paras(&mut self.body, text, (&pid, &tid), list.as_deref());
     }
@@ -216,7 +256,15 @@ impl PageEmit<'_> {
                 let line = fx
                     .and_then(|f| f.outline.as_ref())
                     .map(|o| (Some(o.color.as_str()), o.width_pt));
-                let gid = self.sg.add_graphic(fill.as_deref(), line, fx, false);
+                let gid = self.sg.add_graphic(
+                    fill.as_deref(),
+                    line,
+                    fx,
+                    false,
+                    None,
+                    self.fills,
+                    self.media,
+                );
                 let role_attr = role
                     .map(|r| format!(" presentation:class=\"{}\"", r.as_str()))
                     .unwrap_or_default();
@@ -234,6 +282,7 @@ impl PageEmit<'_> {
                         color.as_deref(),
                     ),
                     para,
+                    fx,
                 );
                 self.body.push_str("</draw:text-box></draw:frame>");
             }
@@ -253,7 +302,15 @@ impl PageEmit<'_> {
                 align,
             } => {
                 let line = Some((stroke.as_deref(), *stroke_width_pt));
-                let gid = self.sg.add_graphic(fill.as_deref(), line, fx, false);
+                let gid = self.sg.add_graphic(
+                    fill.as_deref(),
+                    line,
+                    fx,
+                    false,
+                    None,
+                    self.fills,
+                    self.media,
+                );
                 let mirror = fx.map_or(String::new(), |f| {
                     format!(
                         " draw:mirror-horizontal=\"{}\" draw:mirror-vertical=\"{}\"",
@@ -274,6 +331,7 @@ impl PageEmit<'_> {
                         color.as_deref(),
                     ),
                     para,
+                    fx,
                 );
                 self.body.push_str("</draw:custom-shape>");
             }
@@ -293,11 +351,23 @@ impl PageEmit<'_> {
                     .and_then(|f| f.outline.as_ref())
                     .map(|o| (Some(o.color.as_str()), o.width_pt));
                 let style = if fx.is_some_and(|f| {
-                    f.outline.is_some() || f.shadow.is_some() || f.flip_h || f.flip_v
+                    f.outline.is_some()
+                        || f.shadow.is_some()
+                        || f.flip_h
+                        || f.flip_v
+                        || f.crop.is_some()
                 }) {
                     format!(
                         " draw:style-name=\"{}\"",
-                        self.sg.add_graphic(None, line, fx, true)
+                        self.sg.add_graphic(
+                            None,
+                            line,
+                            fx,
+                            true,
+                            Some(*rect),
+                            self.fills,
+                            self.media
+                        )
                     )
                 } else {
                     String::new()
@@ -319,7 +389,15 @@ impl PageEmit<'_> {
                 header_row,
                 fill,
             } => {
-                let gid = self.sg.add_graphic(fill.as_deref(), None, None, false);
+                let gid = self.sg.add_graphic(
+                    fill.as_deref(),
+                    None,
+                    None,
+                    false,
+                    None,
+                    self.fills,
+                    self.media,
+                );
                 let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
                 let _ = write!(
                     self.body,
@@ -402,12 +480,14 @@ impl PageEmit<'_> {
     }
 
     fn footer(&mut self, emu: (u64, u64)) {
-        let graphic = self.sg.add_graphic(None, None, None, false);
+        let graphic = self
+            .sg
+            .add_graphic(None, None, None, false, None, self.fills, self.media);
         for f in footer_frames(self.ext, emu, &graphic) {
             let (pt, color) = FOOTER_TEXT;
             let (pid, tid) =
                 self.sg
-                    .add_para_text(f.align, pt, (false, false, false), Some(color), None);
+                    .add_para_text(f.align, pt, (false, false, false), Some(color), None, None);
             let _ = write!(
                 self.body,
                 "<draw:frame draw:layer=\"layout\" draw:style-name=\"{}\" presentation:class=\"{}\" presentation:user-transformed=\"true\" {}><draw:text-box><text:p text:style-name=\"{pid}\"><text:span text:style-name=\"{tid}\">{}</text:span></text:p></draw:text-box></draw:frame>",
@@ -487,6 +567,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
             sg: &mut sg,
             media: &mut media,
             clips: &mut clips,
+            fills: &mut fills,
             charts: &mut charts,
             ext: &slide.ext,
             ids: &ids,
@@ -506,6 +587,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
         }
         body.push_str("</draw:page>");
     }
+    body.push_str(&presentation_settings_xml(&deck.settings));
 
     let content_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content {ODP_CONTENT_NS} xmlns:loext=\"{LOEXT_NS}\" office:version=\"1.2\"><office:font-face-decls><style:font-face style:name=\"맑은 고딕\" svg:font-family=\"&apos;맑은 고딕&apos;\" style:font-family-generic=\"swiss\"/></office:font-face-decls><office:automatic-styles>{}</office:automatic-styles><office:body><office:presentation>{body}</office:presentation></office:body></office:document-content>",

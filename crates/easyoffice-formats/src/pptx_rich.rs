@@ -16,7 +16,11 @@ use crate::pptx_master::{
     slide_placeholder_specs, slide_placeholder_visibility, two_column_placeholder_specs,
     PlaceholderSpec,
 };
-use crate::pptx_media::{nvpr_xml, relate_clip, PLAY_ON_CLICK};
+use crate::pptx_media::{relate_clip, PLAY_ON_CLICK};
+use crate::pptx_parity_ext::{
+    media_nvpr_with_opts, run_fill_xml, write_body_placeholder_levels, write_element_fill,
+    write_rich_paragraphs,
+};
 pub use crate::pptx_rich_read::unpack_pptx_rich;
 use crate::pptx_transition::transition_xml;
 use crate::rich_image_writers::MediaParts;
@@ -25,7 +29,8 @@ use crate::rich_slide::{
     SlideTextAlign,
 };
 use crate::rich_slide_ext::{
-    hex6, is_valid_src_pad, ElementFx, SlideDash, SlideExt, SlideMath, SlideNode, SlideParaFmt,
+    hex6, is_valid_src_pad, ElementFx, MediaPlaybackOpts, SlideDash, SlideExt, SlideMath,
+    SlideNode, SlideParaFmt,
 };
 use crate::rich_slide_media::{ClipParts, MediaKind};
 use crate::rich_slide_table::{cover_map, CellCover};
@@ -45,18 +50,8 @@ fn write_xfrm(out: &mut String, tag: &str, r: SlideBox, fx: Option<&ElementFx>) 
     );
 }
 
-fn write_solid_or_none(out: &mut String, fill: Option<&str>) {
-    match fill {
-        Some(h) => {
-            let h = hex6(h);
-            let _ = write!(out, "<a:solidFill><a:srgbClr val=\"{h}\"/></a:solidFill>");
-        }
-        None => out.push_str("<a:noFill/>"),
-    }
-}
-
 struct RunStyle<'a> {
-    color: Option<&'a str>,
+    fill_xml: String,
     latin: Option<&'a str>,
     east: Option<&'a str>,
     outline: String,
@@ -64,9 +59,15 @@ struct RunStyle<'a> {
 }
 
 impl<'a> RunStyle<'a> {
-    fn from_fx(color: Option<&'a str>, fx: Option<&'a ElementFx>) -> Self {
+    fn from_fx(
+        color: Option<&'a str>,
+        fx: Option<&'a ElementFx>,
+        media: &mut MediaParts,
+        rels: &mut Vec<(String, &'static str, String)>,
+        next_rel: &mut usize,
+    ) -> Self {
         Self {
-            color,
+            fill_xml: run_fill_xml(color, fx, media, rels, next_rel),
             latin: fx.and_then(|f| f.font.as_deref()),
             east: fx.and_then(|f| f.east_font.as_deref()),
             outline: run_outline(fx),
@@ -90,15 +91,7 @@ fn write_paragraphs(
     let ppr = ppr_xml(align, para);
     let latin = XmlSanitizer::escape(style.latin.unwrap_or("+mn-lt"));
     let east = XmlSanitizer::escape(style.east.unwrap_or("+mn-ea"));
-    let clr = style
-        .color
-        .map(|h| {
-            format!(
-                "<a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill>",
-                hex6(h)
-            )
-        })
-        .unwrap_or_default();
+    let clr = &style.fill_xml;
     let (outline, effects) = (&style.outline, &style.effects);
     for line in text.split('\n') {
         let _ = write!(
@@ -141,7 +134,7 @@ struct SlideShapeEmitter<'a> {
     ext: &'a SlideExt,
     media: &'a mut MediaParts,
     clips: &'a mut ClipParts,
-    clip_spids: Vec<(usize, MediaKind)>,
+    clip_spids: Vec<(usize, MediaKind, Option<MediaPlaybackOpts>)>,
     charts: &'a mut Vec<(usize, String)>,
     rels: &'a mut Vec<(String, &'static str, String)>,
     next_rel: usize,
@@ -227,7 +220,7 @@ impl SlideShapeEmitter<'_> {
                     pt,
                     (false, false, false),
                     SlideTextAlign::Left,
-                    RunStyle::from_fx(None, None),
+                    RunStyle::from_fx(None, None, self.media, self.rels, &mut self.next_rel),
                     None,
                 );
                 self.xml.push_str("</p:txBody></p:sp>");
@@ -265,7 +258,14 @@ impl SlideShapeEmitter<'_> {
                 self.open_shape(sid, id, &extra, " txBox=\"1\"", *rect);
                 self.xml
                     .push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>");
-                write_solid_or_none(&mut self.xml, fill.as_deref());
+                write_element_fill(
+                    &mut self.xml,
+                    fill.as_deref(),
+                    fx,
+                    self.media,
+                    self.rels,
+                    &mut self.next_rel,
+                );
                 match fx.and_then(|f| f.outline.as_ref()) {
                     Some(o) => {
                         push_ln(&mut self.xml, Some(o.width_pt), Some(&o.color), dash_of(fx))
@@ -276,15 +276,41 @@ impl SlideShapeEmitter<'_> {
                 self.xml.push_str("</p:spPr><p:txBody>");
                 self.xml.push_str(&body_pr(" wrap=\"square\"", fx));
                 self.xml.push_str("<a:lstStyle/>");
-                write_paragraphs(
-                    &mut self.xml,
-                    text,
-                    *font_size_pt,
-                    (*bold, *italic, *underline),
-                    *align,
-                    RunStyle::from_fx(color.as_deref(), fx),
-                    para,
-                );
+                if let Some(paras) = fx
+                    .filter(|f| !f.paragraphs.is_empty())
+                    .map(|f| &f.paragraphs)
+                {
+                    write_rich_paragraphs(
+                        &mut self.xml,
+                        paras,
+                        *font_size_pt,
+                        (*bold, *italic, *underline),
+                        *align,
+                        color.as_deref(),
+                        fx,
+                        para,
+                        self.media,
+                        self.rels,
+                        &mut self.next_rel,
+                    );
+                } else {
+                    let style = RunStyle::from_fx(
+                        color.as_deref(),
+                        fx,
+                        self.media,
+                        self.rels,
+                        &mut self.next_rel,
+                    );
+                    write_paragraphs(
+                        &mut self.xml,
+                        text,
+                        *font_size_pt,
+                        (*bold, *italic, *underline),
+                        *align,
+                        style,
+                        para,
+                    );
+                }
                 self.xml.push_str("</p:txBody></p:sp>");
             }
             SlideElement::Shape {
@@ -309,7 +335,14 @@ impl SlideShapeEmitter<'_> {
                     "<a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>",
                     shape_type.ooxml_prst()
                 );
-                write_solid_or_none(&mut self.xml, fill.as_deref());
+                write_element_fill(
+                    &mut self.xml,
+                    fill.as_deref(),
+                    fx,
+                    self.media,
+                    self.rels,
+                    &mut self.next_rel,
+                );
                 push_ln(
                     &mut self.xml,
                     Some(*stroke_width_pt),
@@ -320,15 +353,41 @@ impl SlideShapeEmitter<'_> {
                 self.xml.push_str("</p:spPr><p:txBody>");
                 self.xml.push_str(&body_pr(" anchor=\"ctr\"", fx));
                 self.xml.push_str("<a:lstStyle/>");
-                write_paragraphs(
-                    &mut self.xml,
-                    text,
-                    *font_size_pt,
-                    (*bold, *italic, *underline),
-                    *align,
-                    RunStyle::from_fx(color.as_deref(), fx),
-                    para,
-                );
+                if let Some(paras) = fx
+                    .filter(|f| !f.paragraphs.is_empty())
+                    .map(|f| &f.paragraphs)
+                {
+                    write_rich_paragraphs(
+                        &mut self.xml,
+                        paras,
+                        *font_size_pt,
+                        (*bold, *italic, *underline),
+                        *align,
+                        color.as_deref(),
+                        fx,
+                        para,
+                        self.media,
+                        self.rels,
+                        &mut self.next_rel,
+                    );
+                } else {
+                    let style = RunStyle::from_fx(
+                        color.as_deref(),
+                        fx,
+                        self.media,
+                        self.rels,
+                        &mut self.next_rel,
+                    );
+                    write_paragraphs(
+                        &mut self.xml,
+                        text,
+                        *font_size_pt,
+                        (*bold, *italic, *underline),
+                        *align,
+                        style,
+                        para,
+                    );
+                }
                 self.xml.push_str("</p:txBody></p:sp>");
             }
             SlideElement::Image {
@@ -356,8 +415,12 @@ impl SlideShapeEmitter<'_> {
                 let (click, nvpr) = match fx.and_then(|f| f.media.as_ref()) {
                     Some(clip) => {
                         let refs = relate_clip(self.clips, clip, self.rels, &mut self.next_rel);
-                        self.clip_spids.push((sid, clip.kind()));
-                        (PLAY_ON_CLICK, nvpr_xml(clip.kind(), &refs))
+                        let opts = fx.and_then(|f| f.media_opts.clone());
+                        self.clip_spids.push((sid, clip.kind(), opts.clone()));
+                        (
+                            PLAY_ON_CLICK,
+                            media_nvpr_with_opts(clip.kind(), &refs, opts.as_ref()),
+                        )
                     }
                     None => ("", "<p:nvPr/>".to_string()),
                 };
@@ -604,13 +667,37 @@ pub fn pack_pptx_rich(
                 let mid = slide.bullets.len().div_ceil(2);
                 let left: Vec<&str> = slide.bullets[..mid].iter().map(String::as_str).collect();
                 let right: Vec<&str> = slide.bullets[mid..].iter().map(String::as_str).collect();
-                write_placeholder(&mut s_xml, sid, &left_spec, &left);
-                sid += 1;
-                write_placeholder(&mut s_xml, sid, &right_spec, &right);
-                sid += 1;
+                if slide.ext.bullet_levels.is_empty() {
+                    write_placeholder(&mut s_xml, sid, &left_spec, &left);
+                    sid += 1;
+                    write_placeholder(&mut s_xml, sid, &right_spec, &right);
+                    sid += 1;
+                } else {
+                    let left_lvls =
+                        &slide.ext.bullet_levels[..mid.min(slide.ext.bullet_levels.len())];
+                    let right_lvls = if mid < slide.ext.bullet_levels.len() {
+                        &slide.ext.bullet_levels[mid..]
+                    } else {
+                        &[]
+                    };
+                    write_body_placeholder_levels(&mut s_xml, sid, &left_spec, &left, left_lvls);
+                    sid += 1;
+                    write_body_placeholder_levels(&mut s_xml, sid, &right_spec, &right, right_lvls);
+                    sid += 1;
+                }
             } else {
                 let lines: Vec<&str> = slide.bullets.iter().map(String::as_str).collect();
-                write_placeholder(&mut s_xml, sid, &b_spec, &lines);
+                if slide.ext.bullet_levels.is_empty() {
+                    write_placeholder(&mut s_xml, sid, &b_spec, &lines);
+                } else {
+                    write_body_placeholder_levels(
+                        &mut s_xml,
+                        sid,
+                        &b_spec,
+                        &lines,
+                        &slide.ext.bullet_levels,
+                    );
+                }
                 sid += 1;
             }
         }
@@ -630,7 +717,7 @@ pub fn pack_pptx_rich(
         emitter.emit_tree(&slide.elements);
         let used = push_footer(&mut emitter.xml, &slide.ext, emitter.sid, emu_w, emu_h);
         emitter.sid += used;
-        let (mut s_xml, ids, text_shapes, next_rel, clip_spids) = (
+        let (mut s_xml, ids, text_shapes, mut next_rel, clip_spids) = (
             emitter.xml,
             emitter.ids,
             emitter.text_shapes,
@@ -650,6 +737,9 @@ pub fn pack_pptx_rich(
             &ids,
             &text_shapes,
             &clip_spids,
+            &mut clips,
+            &mut s_rels,
+            &mut next_rel,
         );
         s_xml.push_str("</p:sld>");
         slide_entries.push((format!("ppt/slides/slide{n}.xml"), s_xml.into_bytes()));

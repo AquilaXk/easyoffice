@@ -116,6 +116,8 @@
       };
       if (path) out.path = path;
       if (typeof a.trigger === "string" && a.trigger !== "") out.trigger = a.trigger;
+      const snd = host.__EASYOFFICE_SLIDE_PARITY__?.normalizeSound?.(a.sound);
+      if (snd) out.sound = snd;
       return [out];
     });
   }
@@ -194,6 +196,8 @@
     const wait = raw?.advanceAfterMs === null || raw?.advanceAfterMs === undefined || raw.advanceAfterMs === "" ? NaN : Number(raw.advanceAfterMs);
     if (Number.isFinite(wait) && wait >= 0) out.advanceAfterMs = Math.min(MAX_ADVANCE_MS, Math.round(wait));
     if (raw?.noClickAdvance === true) out.noClickAdvance = true;
+    const lvls = host.__EASYOFFICE_SLIDE_PARITY__?.normalizeBulletLevels?.(raw?.bulletLevels);
+    if (lvls) out.bulletLevels = lvls;
     return out;
   }
 
@@ -321,9 +325,10 @@
     return layer;
   }
 
-  // Background and footer fields of a slide on a stage box or a show frame.
+  // Background, master layer, and footer fields of a slide on a stage box or a show frame.
   function paintStage(document, node, slide, index, stage) {
     node.style.background = backgroundCss(slide?.background);
+    host.__EASYOFFICE_SLIDE_PARITY__?.paintMasterLayer?.(document, node, slide, stage);
     node.querySelector(":scope > .slide-footer-layer")?.remove();
     if (slide?.footer) node.appendChild(footerLayer(document, slide, index, stage));
   }
@@ -352,6 +357,14 @@
     if (typeof res?.viewProps === "string" && res.viewProps.length <= 65536) out.viewProps = res.viewProps;
     const props = host.__EASYOFFICE_OFFICE_PROPS__?.normalize(res?.properties);
     if (props) out.properties = props;
+    const parity = host.__EASYOFFICE_SLIDE_PARITY__;
+    const fs = parity?.normalizeFontScheme?.(res?.fontScheme);
+    if (fs) out.fontScheme = fs;
+    const md = parity?.normalizeMasterDefaults?.(res?.masterDefaults);
+    if (md) out.masterDefaults = md;
+    if (Array.isArray(res?.masterElements) && res.masterElements.length > 0) {
+      out.masterElements = res.masterElements.slice(0, 32).map((e) => structuredClone(e));
+    }
     return out;
   }
 

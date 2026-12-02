@@ -108,6 +108,38 @@
     return hit ? list.filter((m) => m !== hit) : null;
   }
 
+  // Split an unmerged cell `(at.row, at.col)` into two horizontal cells by inserting a grid column
+  // and merging the new column into adjacent cells on all other rows (`ECMA-376` `a:tblGrid`).
+  function splitUnmerged(rows, merges, at) {
+    if (!at || !Number.isInteger(at.row) || !Number.isInteger(at.col)) return null;
+    const rCount = rows.length;
+    const cCount = rows[0]?.length ?? 0;
+    if (at.row < 0 || at.row >= rCount || at.col < 0 || at.col >= cCount || cCount >= MAX_COLS) return null;
+    const valid = normalizeMerges(merges, rCount, cCount);
+    if (valid.some((m) => at.row >= m.row && at.row < m.row + m.rowSpan && at.col >= m.col && at.col < m.col + m.colSpan)) {
+      return null;
+    }
+    const nextRows = rows.map((r) => {
+      const copy = [...r];
+      copy.splice(at.col + 1, 0, "");
+      return copy;
+    });
+    const shifted = valid.map((m) => {
+      if (m.col > at.col) return { ...m, col: m.col + 1 };
+      if (m.col <= at.col && m.col + m.colSpan > at.col) return { ...m, colSpan: m.colSpan + 1 };
+      return { ...m };
+    });
+    const nextCols = cCount + 1;
+    const covered = coverMap(shifted, rCount, nextCols);
+    for (let r = 0; r < rCount; r += 1) {
+      if (r === at.row) continue;
+      if (!covered[r][at.col] && !covered[r][at.col + 1]) {
+        shifted.push({ row: r, col: at.col, rowSpan: 1, colSpan: 2 });
+      }
+    }
+    return { rows: nextRows, merges: normalizeMerges(shifted, rCount, nextCols) };
+  }
+
   // Adjust merge coordinates when a row or column is inserted (`delta = 1`) or removed (`delta = -1`).
   function shiftMerges(merges, axis, index, delta) {
     const [start, span] = axis === "row" ? ["row", "rowSpan"] : ["col", "colSpan"];
@@ -119,5 +151,5 @@
     });
   }
 
-  host.__EASYOFFICE_SLIDE_TABLE_SPAN__ = Object.freeze({ MAX_ROWS, MAX_COLS, normalizeMerges, coverMap, growRange, mergeRange, splitAt, shiftMerges });
+  host.__EASYOFFICE_SLIDE_TABLE_SPAN__ = Object.freeze({ MAX_ROWS, MAX_COLS, normalizeMerges, coverMap, growRange, mergeRange, splitAt, splitUnmerged, shiftMerges });
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

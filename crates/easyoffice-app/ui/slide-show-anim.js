@@ -153,6 +153,7 @@
         for (const a of group) {
           const span = a.delayMs + a.durationMs;
           if (span > maxSpan) maxSpan = span;
+          if (a.sound) host.__EASYOFFICE_SLIDE_PARITY__?.playAnimSound?.(a.sound);
           for (const card of cardsOf(a.target)) {
             if (a.class === "entrance") card.style.visibility = "visible";
             if (typeof card.animate !== "function") {

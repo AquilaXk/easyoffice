@@ -240,6 +240,13 @@ const SLIDE_DIALOGS = [
   ["표", "slide-table-dialog", [slideDialog("openTableDialog")]],
   ["차트", "slide-chart-dialog", [slideDialog("openChartDialog")]],
   ["그림", "slide-image-dialog", [slideDialog("openImageDialog", { kind: "image", x: 100, y: 100, w: 240, h: 160, data: PNG_1X1, mime: "image/png" })]],
+  ["미디어 재생 옵션", "slide-media-opts-dialog", [(page) => page.evaluate((png) => {
+    const wav = new Uint8Array(44);
+    wav.set([82, 73, 70, 70, 36, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32, 16, 0, 0, 0, 1, 0, 1, 0, 68, 172, 0, 0, 136, 88, 1, 0, 2, 0, 16, 0, 100, 97, 116, 97, 0, 0, 0, 0]);
+    const mediaId = window.__EASYOFFICE_SLIDE_MEDIA__.register(wav, "wav");
+    window.__EASYOFFICE_SLIDE_CANVAS__.addElement({ kind: "image", x: 100, y: 100, w: 120, h: 120, data: png, mime: "image/png", mediaId });
+    window.__EASYOFFICE_SLIDE_RUN_ACT__("media-opts");
+  }, PNG_1X1)]],
   ["문서 속성", "doc-properties-dialog", [click('[data-studio-menu-cmd="doc-properties"]')]],
 ];
 

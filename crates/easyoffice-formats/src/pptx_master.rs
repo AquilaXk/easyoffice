@@ -254,7 +254,13 @@ fn layout_placeholder_sp(
     xml
 }
 
-pub(crate) fn build_slide_master_xml(emu_w: u64, emu_h: u64, layout_id_entries: &str) -> String {
+pub(crate) fn build_slide_master_xml(
+    emu_w: u64,
+    emu_h: u64,
+    layout_id_entries: &str,
+    extra_shapes: &str,
+    defaults: Option<&crate::rich_slide_ext::MasterTextDefaults>,
+) -> String {
     let (title_emu, body_emu) =
         pptx_placeholder_boxes(SlideMasterLayout::TitleAndContent, emu_w, emu_h);
     let master_title = layout_placeholder_sp(
@@ -275,33 +281,24 @@ pub(crate) fn build_slide_master_xml(emu_w: u64, emu_h: u64, layout_id_entries: 
         None,
         "t",
     );
+    let tx_styles = crate::pptx_master_ext::master_tx_styles_xml(defaults);
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
             "<p:sldMaster {ns}><p:cSld>",
             "<p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg>",
-            "<p:spTree>{hdr}{mt}{mb}</p:spTree></p:cSld>",
+            "<p:spTree>{hdr}{mt}{mb}{ex}</p:spTree></p:cSld>",
             "{clr}<p:sldLayoutIdLst>{lids}</p:sldLayoutIdLst>",
-            "<p:txStyles>",
-            "<p:titleStyle><a:lvl1pPr algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\">",
-            "<a:defRPr lang=\"ko-KR\" altLang=\"en-US\" sz=\"4400\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill>",
-            "<a:latin typeface=\"+mj-lt\"/><a:ea typeface=\"+mj-ea\"/><a:cs typeface=\"+mj-cs\"/></a:defRPr></a:lvl1pPr></p:titleStyle>",
-            "<p:bodyStyle><a:lvl1pPr marL=\"342900\" indent=\"-342900\" algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\">",
-            "<a:buFont typeface=\"맑은 고딕\" pitchFamily=\"34\" charset=\"-127\"/><a:buChar char=\"•\"/>",
-            "<a:defRPr lang=\"ko-KR\" altLang=\"en-US\" sz=\"2800\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill>",
-            "<a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/></a:defRPr></a:lvl1pPr></p:bodyStyle>",
-            "<p:otherStyle><a:defPPr><a:defRPr lang=\"ko-KR\"/></a:defPPr>",
-            "<a:lvl1pPr marL=\"0\" algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\">",
-            "<a:defRPr lang=\"ko-KR\" altLang=\"en-US\" sz=\"1800\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill>",
-            "<a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/></a:defRPr></a:lvl1pPr></p:otherStyle>",
-            "</p:txStyles></p:sldMaster>"
+            "{tx}</p:sldMaster>"
         ),
         ns = PML_NS,
         hdr = PML_SP_TREE_HEADER,
         mt = master_title,
         mb = master_body,
+        ex = extra_shapes,
         clr = PML_CLR_MAP,
         lids = layout_id_entries,
+        tx = tx_styles,
     )
 }
 

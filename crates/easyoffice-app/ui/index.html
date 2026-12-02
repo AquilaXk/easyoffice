@@ -293,6 +293,7 @@
                   <div class="md-sep"></div>
                   <button type="button" class="md-item" data-slide-act="table-merge" role="menuitem" tabindex="-1"><span class="md-label">셀 병합</span></button>
                   <button type="button" class="md-item" data-slide-act="table-split" role="menuitem" tabindex="-1"><span class="md-label">셀 분할</span></button>
+                  <button type="button" class="md-item" data-slide-act="table-split-cell" role="menuitem" tabindex="-1"><span class="md-label">셀 나누기</span></button>
                 </div>
               </div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="insert-picture" role="menuitem" tabindex="-1"><span class="md-label">그림</span></div>
@@ -487,6 +488,8 @@
               <div class="md-item" data-kinds="SLIDE" data-slide-act="format-shape" role="menuitem" tabindex="-1"><span class="md-label">도형 서식…</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="format-para" role="menuitem" tabindex="-1"><span class="md-label">단락…</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="text-effects" role="menuitem" tabindex="-1"><span class="md-label">텍스트 효과…</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="edit-object" role="menuitem" tabindex="-1"><span class="md-label">개체 편집…</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="media-opts" role="menuitem" tabindex="-1"><span class="md-label">미디어 재생 옵션…</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">표시 형식</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="표시 형식">
@@ -4120,6 +4123,17 @@
               <option value="blank">빈 화면</option>
             </select>
           </div>
+          <div class="dialog-section">
+            <div class="dialog-section-title">마스터 기본 텍스트</div>
+            <div class="dialog-row"><label class="dialog-label" for="slide-master-title-sz">제목 크기</label><input id="slide-master-title-sz" type="number" min="6" max="144" step="1" value="44" class="dialog-input" /><span class="dialog-unit">pt</span><span class="dialog-label">제목 색</span><div id="slide-master-title-color-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="제목 색" aria-label="제목 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-master-title-color" type="color" value="#111827" aria-label="제목 색" /><div id="slide-master-title-color-palette" class="sb-hl-palette" hidden></div></div></div>
+            <div class="dialog-row"><label class="dialog-label" for="slide-master-body-sz">본문 크기</label><input id="slide-master-body-sz" type="number" min="6" max="144" step="1" value="28" class="dialog-input" /><span class="dialog-unit">pt</span><span class="dialog-label">본문 색</span><div id="slide-master-body-color-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="본문 색" aria-label="본문 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-master-body-color" type="color" value="#1f2937" aria-label="본문 색" /><div id="slide-master-body-color-palette" class="sb-hl-palette" hidden></div></div></div>
+          </div>
+          <div class="dialog-section">
+            <div class="dialog-section-title">마스터 개체</div>
+            <div class="dialog-row"><label class="dialog-label" for="slide-master-el-text">텍스트</label><input id="slide-master-el-text" type="text" class="dialog-text-input" maxlength="256" autocomplete="off" /></div>
+            <div class="dialog-row"><button id="btn-slide-master-add-text" type="button" class="dialog-btn">텍스트 추가</button><button id="btn-slide-master-add-shape" type="button" class="dialog-btn">도형 추가</button><button id="btn-slide-master-del" type="button" class="dialog-btn" disabled>삭제</button></div>
+            <ul id="slide-master-el-list" class="dialog-list" role="listbox" aria-label="마스터 개체 목록"></ul>
+          </div>
           <p id="slide-layout-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -4293,6 +4307,11 @@
             <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="slide-wa-glow" type="checkbox" /> 네온</label><span class="dialog-label">색</span><div id="slide-wa-glow-color-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="네온 색" aria-label="네온 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-wa-glow-color" type="color" value="#ffc000" aria-label="네온 색" /><div id="slide-wa-glow-color-palette" class="sb-hl-palette" hidden></div></div></div>
             <div class="dialog-row"><label class="dialog-label" for="slide-wa-glow-radius">크기</label><input id="slide-wa-glow-radius" type="number" min="0" max="150" step="0.5" value="8" class="dialog-input" /><span class="dialog-unit">pt</span><label class="dialog-label" for="slide-wa-glow-alpha">투명도</label><input id="slide-wa-glow-alpha" type="number" min="0" max="100" step="1" value="60" class="dialog-input" /><span class="dialog-unit">%</span></div>
           </div>
+          <div class="dialog-section">
+            <div class="dialog-section-title">텍스트 채우기 · 3차원</div>
+            <div class="dialog-row"><label class="dialog-label" for="slide-wa-fill-mode">채우기</label><select id="slide-wa-fill-mode" class="sb-combo dialog-select"><option value="solid" selected>단색</option><option value="gradient">그라데이션</option></select><label class="dialog-label" for="slide-wa-extrusion">깊이</label><input id="slide-wa-extrusion" type="number" min="0" max="144" step="1" value="0" class="dialog-input" /><span class="dialog-unit">pt</span></div>
+            <div class="dialog-row"><span class="dialog-label">시작 색</span><div id="slide-wa-grad-from-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="시작 색" aria-label="시작 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-wa-grad-from" type="color" value="#2563eb" aria-label="시작 색" /><div id="slide-wa-grad-from-palette" class="sb-hl-palette" hidden></div></div><span class="dialog-label">끝 색</span><div id="slide-wa-grad-to-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="끝 색" aria-label="끝 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-wa-grad-to" type="color" value="#7c3aed" aria-label="끝 색" /><div id="slide-wa-grad-to-palette" class="sb-hl-palette" hidden></div></div><label class="dialog-label" for="slide-wa-grad-angle">각도</label><input id="slide-wa-grad-angle" type="number" min="0" max="359" step="1" value="90" class="dialog-input" /><span class="dialog-unit">°</span></div>
+          </div>
           <p id="slide-wa-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -4308,7 +4327,9 @@
         <div class="dialog-body">
           <div class="dialog-section" id="slide-fmt-fill-section">
             <div class="dialog-section-title">채우기</div>
-            <div class="dialog-row"><label class="dialog-label" for="slide-fmt-fill-mode">채우기</label><select id="slide-fmt-fill-mode" class="sb-combo dialog-select"><option value="none">채우기 없음</option><option value="solid" selected>단색 채우기</option></select><span class="dialog-label">색</span><div id="slide-fmt-fill-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="채우기 색" aria-label="채우기 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-fmt-fill" type="color" value="#2563eb" aria-label="채우기 색" /><div id="slide-fmt-fill-palette" class="sb-hl-palette" hidden></div></div></div>
+            <div class="dialog-row"><label class="dialog-label" for="slide-fmt-fill-mode">채우기</label><select id="slide-fmt-fill-mode" class="sb-combo dialog-select"><option value="none">채우기 없음</option><option value="solid" selected>단색 채우기</option><option value="gradient">그라데이션 채우기</option><option value="picture">그림 채우기</option></select><span class="dialog-label">색</span><div id="slide-fmt-fill-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="채우기 색" aria-label="채우기 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-fmt-fill" type="color" value="#2563eb" aria-label="채우기 색" /><div id="slide-fmt-fill-palette" class="sb-hl-palette" hidden></div></div></div>
+            <div class="dialog-row" id="slide-fmt-grad-row" hidden><span class="dialog-label">시작 색</span><div id="slide-fmt-grad-from-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="시작 색" aria-label="시작 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-fmt-grad-from" type="color" value="#2563eb" aria-label="시작 색" /><div id="slide-fmt-grad-from-palette" class="sb-hl-palette" hidden></div></div><span class="dialog-label">끝 색</span><div id="slide-fmt-grad-to-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="끝 색" aria-label="끝 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="slide-fmt-grad-to" type="color" value="#7c3aed" aria-label="끝 색" /><div id="slide-fmt-grad-to-palette" class="sb-hl-palette" hidden></div></div><label class="dialog-label" for="slide-fmt-grad-angle">각도</label><input id="slide-fmt-grad-angle" type="number" min="0" max="359" step="1" value="45" class="dialog-input" /><span class="dialog-unit">°</span></div>
+            <div class="dialog-row" id="slide-fmt-pic-row" hidden><span class="dialog-label">그림</span><button id="btn-slide-fmt-fill-pic" type="button" class="dialog-btn">파일</button><span id="slide-fmt-fill-pic-name" class="dialog-unit"></span></div>
           </div>
           <div class="dialog-section" id="slide-fmt-line-section">
             <div class="dialog-section-title">선</div>
@@ -4337,11 +4358,13 @@
         </div>
       </div>
     </dialog>
+    <input id="slide-fmt-fill-pic" type="file" hidden accept=".png,.jpg,.jpeg,image/png,image/jpeg" aria-label="도형 채우기 그림" />
 
     <dialog id="slide-para-dialog" class="tool-dialog" aria-labelledby="slide-para-dialog-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="slide-para-dialog-title">단락</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="slide-para-target">적용 대상</label><select id="slide-para-target" class="sb-combo dialog-select"><option value="all" selected>개체 전체</option></select><label class="dialog-label" for="slide-para-level">개요 수준</label><input id="slide-para-level" type="number" min="0" max="4" step="1" value="0" class="dialog-input" /></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-para-align">정렬</label><select id="slide-para-align" class="sb-combo dialog-select"><option value="left">왼쪽 맞춤</option><option value="center">가운데 맞춤</option><option value="right">오른쪽 맞춤</option><option value="justify">양쪽 맞춤</option></select></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-para-bullet">글머리 기호</label><select id="slide-para-bullet" class="sb-combo dialog-select"><option value="">없음</option><option value="•">• 둥근 글머리 기호</option><option value="–">– 대시 글머리 기호</option><option value="■">■ 네모 글머리 기호</option><option value="○">○ 속이 빈 원형 글머리 기호</option><option value="✓">✓ 확인 표시 글머리 기호</option></select></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-para-number">번호 매기기</label><select id="slide-para-number" class="sb-combo dialog-select"><option value="">없음</option><option value="arabicPeriod">1. 2. 3.</option><option value="arabicParenR">1) 2) 3)</option><option value="alphaUcPeriod">A. B. C.</option><option value="alphaLcPeriod">a. b. c.</option><option value="romanUcPeriod">I. II. III.</option></select></div>
@@ -4443,6 +4466,7 @@
         <div class="dialog-body">
           <div class="dialog-row"><label class="dialog-label" for="slide-colors-scheme">색</label><select id="slide-colors-scheme" class="sb-combo dialog-select"></select></div>
           <div id="slide-colors-preview" class="dialog-row" role="img" aria-label="색 구성표 미리 보기"></div>
+          <div class="dialog-row"><label class="dialog-label" for="slide-colors-fonts">글꼴</label><select id="slide-colors-fonts" class="sb-combo dialog-select"></select></div>
           <p id="slide-colors-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -4463,6 +4487,10 @@
             <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-size-landscape" type="radio" name="slide-size-orientation" value="landscape" checked /><span>가로(<span class="dialog-key">L</span>)</span></label></div>
             <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-size-portrait" type="radio" name="slide-size-orientation" value="portrait" /><span>세로(<span class="dialog-key">P</span>)</span></label></div>
           </fieldset>
+          <fieldset class="dialog-group">
+            <legend>개체 맞춤</legend>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-size-fit-maximize" type="radio" name="slide-size-fit" value="maximize" checked /><span>최대화</span></label><label class="dialog-checkbox"><input id="slide-size-fit-ensure" type="radio" name="slide-size-fit" value="ensure" /><span>맞춤 확인</span></label></div>
+          </fieldset>
           <p id="slide-size-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -4481,11 +4509,28 @@
           <div class="dialog-row"><label class="dialog-label" for="slide-anim-trigger">트리거</label><select id="slide-anim-trigger" class="sb-combo dialog-select"></select></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-anim-start">시작</label><select id="slide-anim-start" class="sb-combo dialog-select"><option value="onClick">클릭할 때</option><option value="withPrevious">이전 효과와 함께</option><option value="afterPrevious">이전 효과 다음에</option></select></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-anim-direction">방향</label><select id="slide-anim-direction" class="sb-combo dialog-select"><option value="left">왼쪽에서</option><option value="right">오른쪽에서</option><option value="top">위에서</option><option value="bottom">아래에서</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="slide-anim-sound">소리</label><select id="slide-anim-sound" class="sb-combo dialog-select"><option value="">소리 없음</option><option value="chime">차임</option><option value="applause">박수</option><option value="click">클릭</option><option value="laser">레이저</option><option value="whoosh">바람</option><option value="drumroll">드럼롤</option><option value="camera">카메라</option></select></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-anim-duration">재생 시간</label><input id="slide-anim-duration" type="number" min="0" max="60" step="0.25" value="0.5" class="dialog-input" /><span class="dialog-unit">초</span><label class="dialog-label" for="slide-anim-delay">지연</label><input id="slide-anim-delay" type="number" min="0" max="60" step="0.25" value="0" class="dialog-input" /><span class="dialog-unit">초</span></div>
           <p id="slide-anim-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
           <button id="btn-slide-anim-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="slide-media-opts-dialog" class="tool-dialog" aria-labelledby="slide-media-opts-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="slide-media-opts-title">미디어 재생 옵션</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-media-autoplay" type="checkbox" /><span>자동 실행</span></label><label class="dialog-checkbox"><input id="slide-media-loop" type="checkbox" /><span>반복 재생</span></label><label class="dialog-checkbox"><input id="slide-media-hide" type="checkbox" /><span>쇼 동안 숨기기</span></label></div>
+          <div class="dialog-row"><label class="dialog-label" for="slide-media-vol">볼륨</label><input id="slide-media-vol" type="number" min="0" max="100" step="5" value="80" class="dialog-input" /><span class="dialog-unit">%</span></div>
+          <div class="dialog-row"><label class="dialog-label" for="slide-media-trim-st">시작 시간</label><input id="slide-media-trim-st" type="number" min="0" max="86400" step="0.1" value="0" class="dialog-input" /><span class="dialog-unit">초</span><label class="dialog-label" for="slide-media-trim-end">종료 시간</label><input id="slide-media-trim-end" type="number" min="0" max="86400" step="0.1" value="" class="dialog-input" /><span class="dialog-unit">초</span></div>
+          <div class="dialog-status-row"><span id="slide-media-opts-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-slide-media-opts-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -4653,6 +4698,8 @@
         <button type="button" role="menuitem" data-slide-action="layout">레이아웃…</button>
       </div>
       <div id="slide-ctx-canvas-group" hidden>
+        <div class="md-item" data-slide-canvas-act="edit-object" role="menuitem" tabindex="-1"><span class="md-label">개체 편집…</span></div>
+        <div class="md-sep"></div>
         <div class="md-item" data-slide-canvas-act="cut" role="menuitem" tabindex="-1"><span class="md-label">잘라내기</span></div>
         <div class="md-item" data-slide-canvas-act="copy" role="menuitem" tabindex="-1"><span class="md-label">복사</span></div>
         <div class="md-item" data-slide-canvas-act="paste" role="menuitem" tabindex="-1"><span class="md-label">붙여넣기</span></div>
@@ -4771,6 +4818,7 @@
     <script src="./slide-crop.js"></script>
     <script src="./slide-guides.js"></script>
     <script src="./slide-media.js"></script>
+    <script src="./slide-parity-ui.js"></script>
     <script src="./slide-textwarp-data.js"></script>
     <script src="./slide-textwarp.js"></script>
     <script src="./slide-wordart.js"></script>

@@ -95,6 +95,10 @@
     if (raw.glow && typeof raw.glow === "object") {
       out.glow = { color: hex6(raw.glow.color, "000000"), radiusPt: round2(clamp(finite(raw.glow.radiusPt, 8), 0, MAX_GLOW_PT)), alphaPct: Math.round(clamp(finite(raw.glow.alphaPct, 60), 0, 100)) };
     }
+    const fill = host.__EASYOFFICE_SLIDE_PARITY__?.normalizeFillExt?.(raw.fill);
+    if (fill) out.fill = fill;
+    const extPt = finite(raw.extrusionPt, 0);
+    if (extPt > 0) out.extrusionPt = round2(clamp(extPt, 0, 144));
     return Object.keys(out).length > 0 ? out : null;
   }
 
@@ -129,7 +133,20 @@
     if (css.reflect) card.style.webkitBoxReflect = css.reflect;
     if (!warp) {
       if (css.stroke) node.style.webkitTextStroke = css.stroke;
-      if (css.shadow) node.style.textShadow = css.shadow;
+      const shadows = css.shadow ? [css.shadow] : [];
+      if (art.extrusionPt > 0) {
+        const layers = Math.min(8, Math.max(2, Math.round(art.extrusionPt / 2)));
+        for (let k = 1; k <= layers; k += 1) shadows.push(`${k}px ${k}px 0 rgba(15, 23, 42, 0.35)`);
+      }
+      if (shadows.length > 0) node.style.textShadow = shadows.join(", ");
+      if (art.fill) {
+        const bg = host.__EASYOFFICE_SLIDE_PARITY__?.fillExtCss?.(art.fill);
+        if (bg) {
+          node.style.background = bg;
+          node.style.webkitBackgroundClip = "text";
+          node.style.webkitTextFillColor = "transparent";
+        }
+      }
       return;
     }
     const layer = document.createElement("div");
@@ -218,7 +235,7 @@
 
     function fillWarpList() {
       const select = $("slide-wa-warp");
-      if (!select || select.options.length > 0) return;
+      if (!select || (select.options?.length ?? select.children?.length ?? 0) > 0) return;
       for (const [value, label] of Object.entries(WARP_LABELS)) {
         const option = document.createElement("option");
         option.value = value;
@@ -251,12 +268,21 @@
       kit.setVal("slide-wa-glow-color", "#" + hex6(art.glow?.color, "FFC000").toLowerCase());
       kit.setVal("slide-wa-glow-radius", String(art.glow?.radiusPt ?? 8));
       kit.setVal("slide-wa-glow-alpha", String(art.glow?.alphaPct ?? 60));
+      kit.setSelect("slide-wa-fill-mode", art.fill?.kind || "solid");
+      kit.setVal("slide-wa-grad-from", "#" + hex6(art.fill?.from, "2563EB").toLowerCase());
+      kit.setVal("slide-wa-grad-to", "#" + hex6(art.fill?.to, "7C3AED").toLowerCase());
+      kit.setVal("slide-wa-grad-angle", String(art.fill?.angleDeg ?? 90));
+      kit.setVal("slide-wa-extrusion", String(art.extrusionPt ?? 0));
       kit.openDialog(DIALOG);
       $("btn-slide-wa-ok")?.focus?.();
     }
 
     function patchOf() {
       const preset = kit.val("slide-wa-warp");
+      const fillMode = kit.val("slide-wa-fill-mode");
+      const fill = fillMode === "gradient"
+        ? { kind: "gradient", from: hex("slide-wa-grad-from", "2563EB"), to: hex("slide-wa-grad-to", "7C3AED"), angleDeg: num("slide-wa-grad-angle", 90) }
+        : undefined;
       const raw = {
         warp: preset && preset !== PLAIN ? { preset, adj: {} } : undefined,
         outline: kit.checked("slide-wa-outline") ? { color: hex("slide-wa-outline-color", "000000"), widthPt: num("slide-wa-outline-w", 0.75) } : undefined,
@@ -266,6 +292,8 @@
         } : undefined,
         reflection: kit.checked("slide-wa-reflect") ? { alphaPct: num("slide-wa-reflect-alpha", 50), sizePct: num("slide-wa-reflect-size", 55), distPt: num("slide-wa-reflect-dist", 0) } : undefined,
         glow: kit.checked("slide-wa-glow") ? { color: hex("slide-wa-glow-color", "FFC000"), radiusPt: num("slide-wa-glow-radius", 8), alphaPct: num("slide-wa-glow-alpha", 60) } : undefined,
+        fill,
+        extrusionPt: num("slide-wa-extrusion", 0),
       };
       return normalize(raw) ?? undefined;
     }
@@ -290,7 +318,7 @@
     }
 
     function bind() {
-      kit.bindColors(["slide-wa-outline-color", "slide-wa-shadow-color", "slide-wa-glow-color"]);
+      kit.bindColors(["slide-wa-outline-color", "slide-wa-shadow-color", "slide-wa-glow-color", "slide-wa-grad-from", "slide-wa-grad-to"]);
       $("btn-slide-wa-ok")?.addEventListener("click", apply);
       $("slide-wa-grid")?.addEventListener("click", (ev) => {
         const button = ev.target?.closest?.(".slide-wa-style");

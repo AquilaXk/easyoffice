@@ -8,10 +8,11 @@
   // (64 rows, 32 columns) and a command that would pass them says so and changes nothing. The word processor's `buildTable`
   // (`doc-table.js`) builds DOM tables of the document editor, which a slide table is not; the row and column arithmetic here is
   // the whole feature.
-  const { MAX_ROWS, MAX_COLS, shiftMerges, mergeRange, splitAt } = host.__EASYOFFICE_SLIDE_TABLE_SPAN__;
+  const { MAX_ROWS, MAX_COLS, shiftMerges, mergeRange, splitAt, splitUnmerged } = host.__EASYOFFICE_SLIDE_TABLE_SPAN__;
   const MSG_NO_TABLE = "표를 먼저 선택하세요";
   const MSG_NO_RANGE = "병합할 셀을 선택하세요(Shift+클릭으로 범위 선택)";
   const MSG_NO_MERGE = "병합된 셀을 선택하세요";
+  const MSG_NO_SPLIT = "분할할 셀을 먼저 선택하세요";
 
   // The element's rows and merges after the command; `null` when the command does not apply (past a limit, or the last row or column).
   function edit(rows, at, command, merges = []) {
@@ -108,9 +109,27 @@
       say("셀을 분할했습니다");
     }
 
+    function splitUnmergedCell(el) {
+      const at = active?.id === el.id ? active : null;
+      if (!at) return say(MSG_NO_SPLIT);
+      const merges = splitAt(el.merges || [], el.rows.length, el.rows[0]?.length ?? 0, at);
+      if (merges) {
+        pushUndoSnapshot(false);
+        canvas.updateElement(el.id, { merges }, { recordUndo: false });
+        corner = null;
+        return say("셀을 분할했습니다");
+      }
+      const next = splitUnmerged(el.rows, el.merges || [], at);
+      if (!next) return say("표가 가득 찼습니다 (열 " + MAX_COLS + "개까지)");
+      pushUndoSnapshot(false);
+      canvas.updateElement(el.id, next, { recordUndo: false });
+      corner = null;
+      say("셀을 나누었습니다");
+    }
+
     function run(act) {
       const isEdit = Object.hasOwn(COMMANDS, act);
-      if (!isEdit && act !== "table-merge" && act !== "table-split") return false;
+      if (!isEdit && act !== "table-merge" && act !== "table-split" && act !== "table-split-cell") return false;
       const el = selectedTable();
       if (!el) {
         say(MSG_NO_TABLE);
@@ -118,6 +137,7 @@
       }
       if (act === "table-merge") mergeCells(el);
       else if (act === "table-split") splitCell(el);
+      else if (act === "table-split-cell") splitUnmergedCell(el);
       else {
         const [command, done] = COMMANDS[act];
         const cell = active?.id === el.id ? active : { row: el.rows.length - 1, col: (el.rows[0]?.length ?? 1) - 1 };

@@ -11,9 +11,7 @@ use crate::ooxml_shared_parts::{
     CORE_PROPERTIES_REL_TYPE, PML_CLR_MAP, PML_SP_TREE_HEADER,
 };
 use crate::pptx_deck_settings::{pres_props_xml, theme_xml, PRES_PROPS_CT, PRES_PROPS_PATH};
-use crate::pptx_master::{
-    build_slide_layout_xml, build_slide_master_xml, presentation_default_text_style_xml,
-};
+use crate::pptx_master::{build_slide_layout_xml, presentation_default_text_style_xml};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{
     RichSlideDeck, SlideAspect, SlideChartSeries, SlideMasterLayout, SlideOrientation,
@@ -223,12 +221,14 @@ pub(crate) fn finish_pptx_package(
     deck: &RichSlideDeck,
     slideshow: bool,
     slide_entries: Vec<(String, Vec<u8>)>,
-    media: MediaParts,
+    mut media: MediaParts,
     clips: ClipParts,
     charts: Vec<(usize, String)>,
 ) -> Result<Vec<u8>, EasyOfficeError> {
     let (emu_w, emu_h) = deck.stage_dimensions_emu();
     let has_notes = deck.slides.iter().any(|s| !s.notes.is_empty());
+    let (master_xml, master_rels) =
+        crate::pptx_master_ext::build_master_part(emu_w, emu_h, &deck.settings, &mut media);
     let main_ct = if slideshow {
         SLIDESHOW_MAIN_CT
     } else {
@@ -328,24 +328,6 @@ pub(crate) fn finish_pptx_package(
             "notesMasters/notesMaster1.xml".into(),
         ));
     }
-
-    let mut layout_id_entries = String::new();
-    let mut master_rels: Vec<(String, &'static str, String)> = Vec::new();
-    for layout in SlideMasterLayout::ALL {
-        let k = layout.layout_index();
-        let _ = write!(
-            layout_id_entries,
-            "<p:sldLayoutId id=\"{}\" r:id=\"rId{k}\"/>",
-            2_147_483_648u64 + k as u64
-        );
-        master_rels.push((
-            format!("rId{k}"),
-            "slideLayout",
-            format!("../slideLayouts/slideLayout{k}.xml"),
-        ));
-    }
-    let master_xml = build_slide_master_xml(emu_w, emu_h, &layout_id_entries);
-    master_rels.push(("rId6".into(), "theme", "../theme/theme1.xml".into()));
 
     let mut entries: Vec<(String, Vec<u8>)> = vec![
         ("[Content_Types].xml".into(), ct.into_bytes()),

@@ -17,6 +17,7 @@ use easyoffice_formats::{
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, Budget, JsonObject};
 use crate::slide_image_table::{image_by_ref, ImageRefs, ImageTable};
+use crate::slide_parity_json as parity;
 
 fn num(obj: &JsonObject, key: &str) -> Result<Option<f64>, EasyOfficeError> {
     let Some(v) = field(obj, key) else {
@@ -136,7 +137,11 @@ fn percent(o: &JsonObject, key: &str, default: f64) -> Result<u8, EasyOfficeErro
 
 /// `wordArt` of a text box or shape (PD-408): the warp preset with its adjust values, the outline, shadow, reflection and glow
 /// of the text. A preset the editor does not offer, an adjust value past its bound or a number out of range refuses the save.
-fn parse_text_fx(v: &StrictJsonValue) -> Result<TextEffects, EasyOfficeError> {
+fn parse_text_fx(
+    v: &StrictJsonValue,
+    images: &ImageRefs,
+    total_img_bytes: &mut usize,
+) -> Result<TextEffects, EasyOfficeError> {
     let o = as_object(v, "wordArt")?;
     let warp = field(o, "warp")
         .map(|w| {
@@ -197,6 +202,10 @@ fn parse_text_fx(v: &StrictJsonValue) -> Result<TextEffects, EasyOfficeError> {
                 })
             })
             .transpose()?,
+        fill: field(o, "fill")
+            .map(|fv| parity::parse_fill_ext(fv, images, total_img_bytes))
+            .transpose()?,
+        extrusion_pt: parity::parse_extrusion(o)?,
     };
     fx.validate()?;
     Ok(fx)
@@ -207,15 +216,27 @@ pub(crate) fn parse_element_fx(
     obj: &JsonObject,
     id: &str,
     images: &ImageRefs,
+    total_img_bytes: &mut usize,
 ) -> Result<Option<ElementFx>, EasyOfficeError> {
     let mut fx = ElementFx::new(id);
     fx.math = field(obj, "math")
         .map(|v| parse_math(v, images))
         .transpose()?;
     fx.text_fx = field(obj, "wordArt")
-        .map(parse_text_fx)
+        .map(|v| parse_text_fx(v, images, total_img_bytes))
         .transpose()?
         .filter(|t| !t.is_empty());
+    fx.fill_ext = field(obj, "fillExt")
+        .map(|v| parity::parse_fill_ext(v, images, total_img_bytes))
+        .transpose()?;
+    fx.paragraphs = field(obj, "paragraphs")
+        .map(parity::parse_rich_paragraphs)
+        .transpose()?
+        .unwrap_or_default();
+    fx.media_opts = field(obj, "mediaOpts")
+        .map(parity::parse_media_opts)
+        .transpose()?
+        .filter(|m| !m.is_default());
     fx.rotation_deg = num(obj, "rot")?.unwrap_or(0.0).rem_euclid(360.0);
     fx.flip_h = flag(obj, "flipH")?;
     fx.flip_v = flag(obj, "flipV")?;
@@ -491,6 +512,7 @@ fn parse_anims(
                 trigger: opt_str(o, "trigger")?
                     .filter(|s| !s.is_empty())
                     .map(str::to_string),
+                sound: parity::parse_anim_sound_json(o)?,
             })
         })
         .collect()
@@ -537,6 +559,7 @@ pub(crate) fn parse_slide_ext(
             }
         },
         no_click_advance: flag(obj, "noClickAdvance")?,
+        bullet_levels: parity::parse_bullet_levels(obj)?,
     })
 }
 
@@ -609,6 +632,9 @@ pub(crate) fn parse_deck_settings(obj: &JsonObject) -> Result<DeckSettings, Easy
             .transpose()?,
         media_dropped: 0,
         properties: crate::convert_structured::convert_structured_word::parse_properties(obj)?,
+        font_scheme: parity::parse_font_scheme(obj)?,
+        master_defaults: parity::parse_master_defaults(obj)?,
+        master_elements: Vec::new(),
     })
 }
 
@@ -662,67 +688,17 @@ pub(crate) fn write_deck_settings(
         }
         out.push_str("]}");
     }
+    if let Some(fs) = &settings.font_scheme {
+        parity::write_font_scheme(out, fs, push_str);
+    }
+    if let Some(md) = &settings.master_defaults {
+        parity::write_master_defaults(out, md, push_str);
+    }
 }
 
 fn push_f64(out: &mut String, v: f64) {
     let r = (v * 1000.0).round() / 1000.0;
     let _ = write!(out, "{}", if r == 0.0 { 0.0 } else { r });
-}
-
-fn write_text_fx(out: &mut String, t: &TextEffects, push_str: fn(&mut String, &str)) {
-    out.push_str(",\"wordArt\":{");
-    let mut first = true;
-    let mut sep = |out: &mut String| {
-        out.push_str(if first { "" } else { "," });
-        first = false;
-    };
-    if let Some(w) = &t.warp {
-        sep(out);
-        out.push_str("\"warp\":{\"preset\":");
-        push_str(out, &w.preset);
-        out.push_str(",\"adj\":{");
-        for (i, (name, v)) in w.adj.iter().enumerate() {
-            let _ = write!(out, "{}\"{name}\":{v}", if i > 0 { "," } else { "" });
-        }
-        out.push_str("}}");
-    }
-    if let Some(o) = &t.outline {
-        sep(out);
-        let _ = write!(out, "\"outline\":{{\"color\":\"{}\",\"widthPt\":", o.color);
-        push_f64(out, o.width_pt);
-        out.push('}');
-    }
-    if let Some(s) = &t.shadow {
-        sep(out);
-        let _ = write!(
-            out,
-            "\"shadow\":{{\"color\":\"{}\",\"alphaPct\":{},\"blurPt\":",
-            s.color, s.alpha_pct
-        );
-        push_f64(out, s.blur_pt);
-        out.push_str(",\"distPt\":");
-        push_f64(out, s.dist_pt);
-        out.push_str(",\"angleDeg\":");
-        push_f64(out, s.angle_deg);
-        out.push('}');
-    }
-    if let Some(r) = &t.reflection {
-        sep(out);
-        let _ = write!(
-            out,
-            "\"reflection\":{{\"alphaPct\":{},\"sizePct\":{},\"distPt\":",
-            r.alpha_pct, r.size_pct
-        );
-        push_f64(out, r.dist_pt);
-        out.push('}');
-    }
-    if let Some(g) = &t.glow {
-        sep(out);
-        let _ = write!(out, "\"glow\":{{\"color\":\"{}\",\"radiusPt\":", g.color);
-        push_f64(out, g.radius_pt);
-        let _ = write!(out, ",\"alphaPct\":{}}}", g.alpha_pct);
-    }
-    out.push('}');
 }
 
 /// Fields appended to an element object: nothing for an element without effects.
@@ -743,7 +719,14 @@ pub(crate) fn write_element_fx(
         out.push('}');
     }
     if let Some(t) = fx.text_fx.as_ref().filter(|t| !t.is_empty()) {
-        write_text_fx(out, t, push_str);
+        parity::write_text_fx(out, t, table, push_str);
+    }
+    if let Some(f) = &fx.fill_ext {
+        parity::write_fill_ext(out, "fillExt", f, table, push_str);
+    }
+    parity::write_rich_paragraphs(out, &fx.paragraphs, push_str);
+    if let Some(m) = &fx.media_opts {
+        parity::write_media_opts(out, m);
     }
     if fx.rotation_deg != 0.0 {
         out.push_str(",\"rot\":");
@@ -942,7 +925,18 @@ pub(crate) fn write_slide_ext(
                 out.push_str(",\"trigger\":");
                 push_str(out, trigger);
             }
+            if let Some(sound) = &a.sound {
+                out.push_str(",\"sound\":");
+                push_str(out, &sound.name);
+            }
             out.push('}');
+        }
+        out.push(']');
+    }
+    if !ext.bullet_levels.is_empty() {
+        out.push_str(",\"bulletLevels\":[");
+        for (i, &lvl) in ext.bullet_levels.iter().enumerate() {
+            let _ = write!(out, "{}{lvl}", if i > 0 { "," } else { "" });
         }
         out.push(']');
     }

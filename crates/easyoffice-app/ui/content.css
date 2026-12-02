@@ -408,7 +408,19 @@
 .slide-outline-row[data-level="0"]::before { content: attr(data-no); position: absolute; left: var(--space-3); width: 2em; text-align: right; font-weight: 400; color: var(--ui-text-secondary); }
 .slide-outline-row[data-level="1"] { margin-left: 3em; padding-left: 1.4em; }
 .slide-outline-row[data-level="1"]::before { content: "\2022"; position: absolute; left: 0.4em; color: var(--ui-text-secondary); }
+.slide-outline-row[data-level="2"] { margin-left: 4.5em; padding-left: 1.4em; }
+.slide-outline-row[data-level="2"]::before { content: "\2013"; position: absolute; left: 0.4em; color: var(--ui-text-secondary); }
+.slide-outline-row[data-level="3"] { margin-left: 6em; padding-left: 1.4em; }
+.slide-outline-row[data-level="3"]::before { content: "\25AA"; position: absolute; left: 0.4em; color: var(--ui-text-secondary); }
+.slide-outline-row[data-level="4"] { margin-left: 7.5em; padding-left: 1.4em; }
+.slide-outline-row[data-level="4"]::before { content: "\25E6"; position: absolute; left: 0.4em; color: var(--ui-text-secondary); }
+.slide-outline-row[data-level="5"] { margin-left: 9em; padding-left: 1.4em; }
+.slide-outline-row[data-level="5"]::before { content: "\2023"; position: absolute; left: 0.4em; color: var(--ui-text-secondary); }
 .slide-outline-row:focus { background: var(--ui-hover); }
+.slide-master-layer { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.slide-el.is-media-hidden-show { visibility: hidden; pointer-events: none; }
+#slide-wa-dialog .dialog-body, #slide-layout-dialog .dialog-body { max-height: calc(100vh - 220px); overflow-y: auto; }
+#slide-master-el-list:empty::before { content: "개체 없음"; }
 /* WordArt, equations and motion paths on the slide (PD-408) */
 .slide-el.is-warped { --slide-warp-text-color: inherit; }
 .slide-el.is-warped .slide-el-textbox, .slide-el.is-warped .slide-el-shape-text { color: transparent !important; -webkit-text-stroke: 0; text-shadow: none; }

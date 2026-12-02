@@ -112,6 +112,7 @@ fn anim(target: &str, class: AnimClass, effect: AnimEffect) -> SlideAnim {
         direction: AnimDir::default(),
         path: None,
         trigger: None,
+        sound: None,
     }
 }
 
@@ -140,6 +141,7 @@ fn wordart_warp_outline_and_effects_round_trip() {
             radius_pt: 10.0,
             alpha_pct: 60,
         }),
+        ..TextEffects::default()
     };
     let deck = deck_of(
         vec![text_box("w1", "워드아트")],

@@ -655,9 +655,22 @@ impl RichSlideDeck {
         }
         check_text_len(&self.title, "프레젠테이션 제목")?;
         crate::rich_slide_guides::check_guides(&self.settings.guides)?;
+        if let Some(fs) = &self.settings.font_scheme {
+            fs.validate()?;
+        }
+        if let Some(md) = &self.settings.master_defaults {
+            md.validate()?;
+        }
+        crate::rich_slide_ext::validate_master_elements(&self.settings.master_elements)?;
         let (mut total_elements, mut total_equations) = (0usize, 0usize);
         let (mut total_image_bytes, mut seen_bg) = (0usize, HashSet::new());
         let (mut total_media_bytes, mut seen_media) = (0usize, HashSet::new());
+        for el in &self.settings.master_elements {
+            el.validate()?;
+            if let SlideElement::Image { image, .. } = el {
+                total_image_bytes = total_image_bytes.saturating_add(image.bytes().len());
+            }
+        }
         for slide in &self.slides {
             check_text_len(&slide.title, "슬라이드 제목")?;
             check_text_len(&slide.notes, "슬라이드 발표자 노트")?;

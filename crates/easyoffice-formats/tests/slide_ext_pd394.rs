@@ -106,6 +106,7 @@ fn anim(target: &str, class: AnimClass, effect: AnimEffect, start: AnimStart) ->
         },
         path: None,
         trigger: None,
+        sound: None,
     }
 }
 

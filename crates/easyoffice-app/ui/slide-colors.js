@@ -69,6 +69,13 @@
       select.__schemes = list;
       const at = SCHEMES.findIndex((s) => sameColors(s.colors, now.colors));
       kit.setSelect("slide-colors-scheme", String(at < 0 ? SCHEMES.length : at));
+      const fontPresets = host.__EASYOFFICE_SLIDE_PARITY__?.FONT_PRESETS || [];
+      const curFont = deck[0]?.fontScheme;
+      if ($("slide-colors-fonts") && fontPresets.length > 0) {
+        kit.fillOptions("slide-colors-fonts", fontPresets.map((f, i) => [String(i), f.name + " (" + f.majorEa + " / " + f.minorEa + ")"]));
+        const fIdx = curFont ? fontPresets.findIndex((f) => f.majorEa === curFont.majorEa && f.minorEa === curFont.minorEa) : 0;
+        kit.setSelect("slide-colors-fonts", String(fIdx >= 0 ? fIdx : 0));
+      }
       kit.note("slide-colors-status", "");
       preview(list[at < 0 ? SCHEMES.length : at]);
       kit.openDialog(DIALOG);
@@ -80,14 +87,21 @@
     function apply() {
       const next = chosen();
       const old = current();
+      const fontPresets = host.__EASYOFFICE_SLIDE_PARITY__?.FONT_PRESETS || [];
+      const chosenFont = fontPresets[Number(kit.val("slide-colors-fonts"))] || fontPresets[0];
+      const nextFont = host.__EASYOFFICE_SLIDE_PARITY__?.normalizeFontScheme?.(chosenFont) || undefined;
+      const oldFont = deck[0]?.fontScheme;
+      const fontChanged = JSON.stringify(nextFont || null) !== JSON.stringify(oldFont || null);
       kit.closeDialog(DIALOG);
-      if (sameColors(next.colors, old.colors)) return;
+      if (sameColors(next.colors, old.colors) && !fontChanged) return;
       pushUndoSnapshot(false);
       const map = slotMap(old.colors, next.colors);
       const stored = sameColors(next.colors, DEFAULT_SCHEME.colors) ? undefined : { name: next.name === "사용자 지정" ? old.name || "" : next.name, colors: [...next.colors] };
       for (const s of deck) {
-        recolorSlide(s, map);
+        if (!sameColors(next.colors, old.colors)) recolorSlide(s, map);
         s.colorScheme = stored;
+        if (nextFont) s.fontScheme = structuredClone(nextFont);
+        else delete s.fontScheme;
       }
       getPanels().renderSlideDeck(getActiveSlideIndex());
       noteActivity();

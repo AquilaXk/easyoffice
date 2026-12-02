@@ -237,6 +237,7 @@ fn slide(index: usize, pictures: &[RichImage]) -> RichSlide {
             direction: AnimDir::Bottom,
             path: None,
             trigger: None,
+            sound: None,
         })
         .collect();
     RichSlide {

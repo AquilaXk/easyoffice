@@ -90,12 +90,21 @@
     // The clip a picture plays (PD-404): its id in the media registry of `slide-media.js`.
     const clip = kind === "image" ? host.__EASYOFFICE_SLIDE_MEDIA__?.clipOf(raw.mediaId) : null;
     if (clip) { out.mediaId = clip.id; out.mediaKind = clip.kind; }
+    const parity = host.__EASYOFFICE_SLIDE_PARITY__;
+    if (kind === "image") {
+      const mopts = parity?.normalizeMediaOpts?.(raw.mediaOpts);
+      if (mopts) out.mediaOpts = mopts;
+    }
     // WordArt of a text (PD-408) and the equation of a text box.
     const art = kind !== "image" ? host.__EASYOFFICE_SLIDE_WORDART__?.normalize(raw.wordArt) : null;
     if (art) out.wordArt = art;
     const math = kind === "textbox" ? host.__EASYOFFICE_SLIDE_MATH__?.normalize(raw.math) : null;
     if (math) out.math = math;
     if (kind !== "image") {
+      const fillExt = parity?.normalizeFillExt?.(raw.fillExt);
+      if (fillExt) out.fillExt = fillExt;
+      const paras = parity?.normalizeParagraphs?.(raw.paragraphs);
+      if (paras) out.paragraphs = paras;
       const para = normalizePara(raw.para);
       if (para) out.para = para;
       // Typefaces of the text (PD-398): the Latin face and the East Asian one, as `a:latin` and `a:ea`.
@@ -115,7 +124,7 @@
     return cps.length > 0 ? cps.slice(0, MAX_FACE_CHARS).join("") : "";
   }
 
-  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "wordArt", "math"];
+  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value
@@ -190,6 +199,7 @@
   function paintText(document, node, el) {
     // An equation is drawn as MathML (PD-408); one that cannot be drawn shows its linear text.
     if (el.math && host.__EASYOFFICE_SLIDE_MATH__?.paint(document, node, el)) return;
+    if (Array.isArray(el.paragraphs) && el.paragraphs.length > 0 && host.__EASYOFFICE_SLIDE_PARITY__?.paintRichParagraphs?.(document, node, el, markerFor)) return;
     const para = el.para;
     const text = String(el.text ?? "");
     node.style.lineHeight = "";
@@ -243,6 +253,15 @@
     card.style.transform = el.rot ? `rotate(${el.rot}deg)` : "";
     card.style.fontFamily = [el.font, el.eastFont].filter(Boolean).map((f) => `"${f}"`).join(", ");
     card.style.filter = el.shadow ? dropShadow(el.shadow, stage) : "";
+    if (el.fillExt) {
+      const bg = host.__EASYOFFICE_SLIDE_PARITY__?.fillExtCss?.(el.fillExt);
+      if (bg) {
+        const target = card.querySelector(".slide-el-textbox") || card;
+        target.style.background = bg;
+        const shapeSvg = card.querySelector(".slide-el-shape-svg path, .slide-el-shape-svg rect, .slide-el-shape-svg ellipse, .slide-el-shape-svg polygon");
+        if (shapeSvg) shapeSvg.setAttribute("fill", "transparent");
+      }
+    }
     const mirror = [el.flipH ? "scaleX(-1)" : "", el.flipV ? "scaleY(-1)" : ""].filter(Boolean).join(" ");
     const body = card.querySelector(".slide-el-shape-svg, .slide-el-image");
     if (body && mirror) body.style.transform = mirror;

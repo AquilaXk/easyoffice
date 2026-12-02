@@ -359,6 +359,10 @@ pub(crate) fn finish_odp_package(
         ("styles.xml".into(), "text/xml"),
         ("meta.xml".into(), "text/xml"),
     ];
+    let settings_xml = crate::odp_parity_ext::build_odp_settings_xml(&deck.settings);
+    if settings_xml.is_some() {
+        manifest_items.push(("settings.xml".into(), "text/xml"));
+    }
     manifest_items.extend(media.listing());
     manifest_items.extend(clips.listing());
     for (c_num, _) in &charts {
@@ -380,6 +384,9 @@ pub(crate) fn finish_odp_package(
         ("styles.xml".into(), styles.into_bytes()),
         ("meta.xml".into(), meta.into_bytes()),
     ];
+    if let Some(s_xml) = settings_xml {
+        entries.push(("settings.xml".into(), s_xml.into_bytes()));
+    }
     entries.extend(media.into_entries());
     entries.extend(clips.into_entries());
     for (c_num, c_xml) in charts {

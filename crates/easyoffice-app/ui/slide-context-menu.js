@@ -154,6 +154,7 @@
       const canvas = getCanvas?.();
       const clip = getClipboard?.();
       if (!canvas) return false;
+      if (act === "edit-object") return Boolean(host.__EASYOFFICE_SLIDE_RUN_ACT__?.("edit-object"));
       if (act === "cut") return Boolean(clip?.cutSelected?.());
       if (act === "copy") return Boolean(clip?.copySelected?.());
       if (act === "paste") return Boolean(clip?.pasteClipboard?.());

@@ -11,6 +11,9 @@ use crate::odp_ext_read::{
     OdpExtStyles,
 };
 use crate::odp_media::read_plugin;
+use crate::odp_parity_ext::{
+    odp_own_face, parse_odp_crop, read_odp_settings_xml, read_presentation_settings,
+};
 use crate::odp_transition::OdpTransition;
 use crate::pptx_ext_read::{finish_ext, ExtAccum, Member, PendingGroup};
 use crate::rich_document::normalize_hex_color;
@@ -36,8 +39,10 @@ use crate::xml_stream::local_name as loc;
 #[derive(Clone, Default)]
 struct OdfGraphicStyle {
     fill: Option<String>,
+    fill_gradient: Option<String>,
     stroke: Option<String>,
     stroke_width_pt: Option<f64>,
+    clip: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -47,6 +52,8 @@ struct OdfTextStyle {
     italic: bool,
     underline: bool,
     color: Option<String>,
+    font: Option<String>,
+    east_font: Option<String>,
 }
 
 fn parse_odp_rect(
@@ -129,7 +136,10 @@ fn collect_odp_styles(sub: &[XmlEvent<'_>], maps: &mut OdpStyleMaps) {
                 }
                 "graphic-properties" if family == "graphic" => {
                     let fill_mode = attr(attrs, "draw:fill").unwrap_or_default();
-                    if fill_mode != "none" {
+                    if fill_mode == "gradient" {
+                        gs.fill_gradient =
+                            attr(attrs, "draw:fill-gradient-name").map(|s| s.into_owned());
+                    } else if fill_mode != "none" {
                         gs.fill =
                             attr(attrs, "draw:fill-color").and_then(|v| normalize_hex_color(&v));
                     }
@@ -141,6 +151,7 @@ fn collect_odp_styles(sub: &[XmlEvent<'_>], maps: &mut OdpStyleMaps) {
                     gs.stroke_width_pt = attr(attrs, "svg:stroke-width")
                         .and_then(|s| parse_length_pt(&s))
                         .map(|w| w.clamp(0.0, MAX_SLIDE_STROKE_PT));
+                    gs.clip = attr(attrs, "fo:clip").map(|s| s.into_owned());
                 }
                 "paragraph-properties" if family == "paragraph" => {
                     if let Some(a) =
@@ -160,6 +171,12 @@ fn collect_odp_styles(sub: &[XmlEvent<'_>], maps: &mut OdpStyleMaps) {
                     ts.underline |=
                         attr(attrs, "style:text-underline-style").is_some_and(|v| v != "none");
                     ts.color = attr(attrs, "fo:color").and_then(|v| normalize_hex_color(&v));
+                    ts.font = attr(attrs, "fo:font-family")
+                        .or_else(|| attr(attrs, "style:font-name"))
+                        .and_then(|v| odp_own_face(&v));
+                    ts.east_font = attr(attrs, "style:font-family-asian")
+                        .or_else(|| attr(attrs, "style:font-name-asian"))
+                        .and_then(|v| odp_own_face(&v));
                 }
                 _ => {}
             },
@@ -615,6 +632,23 @@ fn element_fx(
         shadow: g.shadow.clone(),
         ..ElementFx::default()
     };
+    let gs = style.as_deref().and_then(|n| ctx.styles.graphics.get(n));
+    let grad = gs
+        .and_then(|s| s.fill_gradient.as_deref())
+        .and_then(|n| ctx.styles.x.gradient(n))
+        .map(
+            |(from, to, angle_deg)| crate::rich_slide_ext::SlideElementFill::Gradient {
+                from,
+                to,
+                angle_deg,
+            },
+        );
+    let first_ts = sub.iter().find_map(|e| match e {
+        XmlEvent::Start { name, attrs } if loc(name) == "span" => {
+            attr(attrs, "text:style-name").and_then(|n| ctx.styles.texts.get(n.as_ref()))
+        }
+        _ => None,
+    });
     match el {
         SlideElement::Shape { .. } => {
             let mirrored = |key: &str| {
@@ -624,14 +658,27 @@ fn element_fx(
             fx.flip_h = mirrored("draw:mirror-horizontal");
             fx.flip_v = mirrored("draw:mirror-vertical");
             fx.para = scan_para(sub, &ctx.styles.x);
+            fx.fill_ext = grad;
+            if let Some(ts) = first_ts {
+                fx.font = ts.font.clone();
+                fx.east_font = ts.east_font.clone();
+            }
         }
         SlideElement::TextBox { .. } => {
             fx.outline = line;
             fx.para = scan_para(sub, &ctx.styles.x);
+            fx.fill_ext = grad;
+            if let Some(ts) = first_ts {
+                fx.font = ts.font.clone();
+                fx.east_font = ts.east_font.clone();
+            }
         }
-        SlideElement::Image { .. } => {
+        SlideElement::Image { rect, .. } => {
             (fx.flip_h, fx.flip_v) = g.flip;
             fx.outline = line;
+            fx.crop = gs
+                .and_then(|s| s.clip.as_deref())
+                .and_then(|c| parse_odp_crop(c, *rect));
         }
         SlideElement::Table { rows, .. } => {
             let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -917,6 +964,13 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
             }
         }
     }
+    let mut settings = crate::DeckSettings {
+        media_dropped: clips.dropped,
+        properties: crate::ooxml_shared_parts::read_odf_meta_properties(meta_xml.as_deref(), true),
+        ..Default::default()
+    };
+    read_presentation_settings(&content_xml, &mut settings);
+    read_odp_settings_xml(&entries, &mut settings);
     let deck = RichSlideDeck {
         title,
         is_slideshow: false,
@@ -924,14 +978,7 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
         orientation,
         slides,
         elements_rejected: 0,
-        settings: crate::DeckSettings {
-            media_dropped: clips.dropped,
-            properties: crate::ooxml_shared_parts::read_odf_meta_properties(
-                meta_xml.as_deref(),
-                true,
-            ),
-            ..Default::default()
-        },
+        settings,
     };
     deck.validate()?;
     Ok(deck)

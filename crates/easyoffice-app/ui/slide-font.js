@@ -54,6 +54,25 @@
       return canvas.getElements().filter((e) => ids.includes(e.id) && TEXT_KINDS.has(e.kind));
     }
 
+    function captureSelectionRange(el) {
+      if (Array.isArray(el._eoRunSelection) && el._eoRunSelection.length === 2 && el._eoRunSelection[1] > el._eoRunSelection[0]) {
+        return el._eoRunSelection;
+      }
+      try {
+        const sel = host.getSelection?.();
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+        const card = document.querySelector(`.slide-el[data-element-id="${el.id}"]`);
+        const box = card?.querySelector(".slide-el-textbox, .slide-el-shape-text");
+        if (!box || !box.contains?.(sel.anchorNode)) return null;
+        const text = String(el.text ?? "");
+        const picked = String(sel.toString() || "");
+        const at = picked ? text.indexOf(picked) : -1;
+        return at >= 0 && picked.length < text.length ? [at, at + picked.length] : null;
+      } catch {
+        return null;
+      }
+    }
+
     function openDialog() {
       const els = selectedTexts();
       const fb = document.getElementById("status-command-feedback");
@@ -61,14 +80,24 @@
         if (fb) fb.textContent = "텍스트 상자나 도형을 먼저 선택하세요";
         return;
       }
+      const range = els.length === 1 ? captureSelectionRange(els[0]) : null;
       const runs = {
         getState: () => stateOf(els, codec),
         applyPatch: (patch) => {
           pushUndoSnapshot(false);
+          const parity = host.__EASYOFFICE_SLIDE_PARITY__;
           els.forEach((el) => {
             const own = elementPatch(patch);
             // "자동" is the default color of the kind.
             if (own.color === "") own.color = DEFAULT_COLOR[el.kind];
+            if (range && parity?.applyRunPatchToElement) {
+              const rich = parity.applyRunPatchToElement(el, own, range[0], range[1]);
+              if (rich) {
+                delete el._eoRunSelection;
+                canvas.updateElement(el.id, rich, { recordUndo: false });
+                return;
+              }
+            }
             canvas.updateElement(el.id, own, { recordUndo: false });
           });
           return { changed: true };

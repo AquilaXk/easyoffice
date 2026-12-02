@@ -3,8 +3,6 @@
 //! part via `a:videoFile`/`a:audioFile` + `p14:media`, with a `p:video`/`p:audio` `p:cMediaNode` timing entry.
 //! External links (`r:link` targets outside the package) are never resolved.
 
-use std::fmt::Write;
-
 use crate::pptx_rich_read::{loc, SlideCtx};
 use crate::rich_slide_media::{ClipParts, MediaClip, MediaKind};
 use crate::xml_stream::{attr, XmlEvent};
@@ -13,12 +11,6 @@ use crate::xml_stream::{attr, XmlEvent};
 const MEDIA_REL: &str = concat!(
     "http://schemas.micro",
     "soft.com/office/2007/relationships/media"
-);
-const P14_MEDIA_EXT_URI: &str = "{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}";
-const P14_NS: &str = concat!(
-    "http://schemas.micro",
-    "soft.com/office/power",
-    "point/2010/main"
 );
 
 /// Relationship ids a clip's picture names.
@@ -49,30 +41,6 @@ pub(crate) fn relate_clip(
 
 /// `<a:hlinkClick>` that makes the picture play on a click.
 pub(crate) const PLAY_ON_CLICK: &str = "<a:hlinkClick r:id=\"\" action=\"ppaction://media\"/>";
-
-/// The media part of `p:nvPr`: the file element and the Office 2010 extension that embeds the same part.
-pub(crate) fn nvpr_xml(kind: MediaKind, refs: &ClipRefs) -> String {
-    let tag = match kind {
-        MediaKind::Video => "a:videoFile",
-        MediaKind::Audio => "a:audioFile",
-    };
-    format!(
-        "<p:nvPr><{tag} r:link=\"{}\"/><p:extLst><p:ext uri=\"{P14_MEDIA_EXT_URI}\"><p14:media xmlns:p14=\"{P14_NS}\" r:embed=\"{}\"/></p:ext></p:extLst></p:nvPr>",
-        refs.link, refs.embed
-    )
-}
-
-/// The `p:video`/`p:audio` timing node of one shape: a player starts it on a click and stops it when the slide ends.
-pub(crate) fn timing_node(out: &mut String, cond_id: usize, spid: usize, kind: MediaKind) {
-    let tag = match kind {
-        MediaKind::Video => "p:video",
-        MediaKind::Audio => "p:audio",
-    };
-    let _ = write!(
-        out,
-        "<{tag}><p:cMediaNode vol=\"80000\" showWhenStopped=\"0\"><p:cTn id=\"{cond_id}\" fill=\"hold\" display=\"0\"><p:stCondLst><p:cond delay=\"indefinite\"/></p:stCondLst><p:endCondLst><p:cond evt=\"onStopAudio\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid=\"{spid}\"/></p:tgtEl></p:cMediaNode></{tag}>"
-    );
-}
 
 /// The clip named in the `p:nvPr` of a picture's events. A clip the reader does not keep (a link outside the file, a format or size
 /// not allowed, a part that is missing or not that format, or the deck total reached) is counted in `ClipReads::dropped` and

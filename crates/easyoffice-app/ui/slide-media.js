@@ -96,6 +96,27 @@
     player.setAttribute("preload", "metadata");
     player.setAttribute("src", url);
     player.setAttribute("aria-label", (el.alt || KIND_NAMES[clip.kind]) + " 재생");
+    const opts = el.mediaOpts;
+    if (opts) {
+      if (opts.loop) player.loop = true;
+      if (Number.isFinite(opts.volumePct)) {
+        player.volume = Math.max(0, Math.min(1, opts.volumePct / 100));
+        player.muted = opts.volumePct === 0;
+      }
+      if (!options.interactive && opts.autoPlay) player.autoplay = true;
+      if (!options.interactive && opts.hideDuringShow) card.classList.add("is-media-hidden-show");
+      const stSec = (opts.trimStartMs || 0) / 1000;
+      const endSec = opts.trimEndMs !== undefined ? opts.trimEndMs / 1000 : null;
+      if (stSec > 0 || endSec !== null) {
+        player.addEventListener("loadedmetadata", () => { if (stSec > 0) player.currentTime = stSec; });
+        player.addEventListener("timeupdate", () => {
+          if (endSec !== null && player.currentTime >= endSec) {
+            if (opts.loop) player.currentTime = stSec;
+            else player.pause?.();
+          }
+        });
+      }
+    }
     const poster = card.querySelector(".slide-el-image");
     if (clip.kind === "video") {
       if (poster) player.setAttribute("poster", poster.getAttribute("src") || "");

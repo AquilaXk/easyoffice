@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 
 use crate::ooxml_shared_parts::drawingml_theme_xml;
 use crate::pptx_theme_color::{rgb_to_hex, PptxThemePalette, ThemeSlot};
-use crate::rich_slide_ext::{ColorScheme, DeckSettings, COLOR_SCHEME_SLOTS};
-use crate::rtf_xml_helpers::extract_attr;
+use crate::rich_slide_ext::{ColorScheme, DeckSettings, ThemeFontScheme, COLOR_SCHEME_SLOTS};
+use crate::rtf_xml_helpers::{extract_attr, extract_tag_bodies};
 use crate::{EasyOfficeError, XmlSanitizer};
 
 /// Slot order of a scheme, as the theme part lists them.
@@ -52,31 +52,49 @@ pub(crate) fn pres_props_xml(settings: &DeckSettings) -> String {
     )
 }
 
-/// The theme part: the writer's own theme with the deck's color scheme in place of the default one.
+/// The theme part: the writer's own theme with the deck's color scheme and font scheme in place of defaults.
 pub(crate) fn theme_xml(name: &str, settings: &DeckSettings) -> String {
-    let xml = drawingml_theme_xml(name);
-    let Some(scheme) = &settings.color_scheme else {
-        return xml;
-    };
-    let (Some(start), Some(end)) = (xml.find("<a:clrScheme"), xml.find("</a:clrScheme>")) else {
-        return xml;
-    };
-    let mut out = String::with_capacity(xml.len() + 256);
-    out.push_str(&xml[..start]);
-    let _ = write!(
-        out,
-        "<a:clrScheme name=\"{}\">",
-        XmlSanitizer::escape(&scheme.name)
-    );
-    for ((tag, _), hex) in SLOT_TAGS.iter().zip(&scheme.colors) {
-        let _ = write!(out, "<a:{tag}><a:srgbClr val=\"{hex}\"/></a:{tag}>");
+    let mut xml = drawingml_theme_xml(name);
+    if let Some(scheme) = &settings.color_scheme {
+        if let (Some(start), Some(end)) = (xml.find("<a:clrScheme"), xml.find("</a:clrScheme>")) {
+            let mut out = String::with_capacity(xml.len() + 256);
+            out.push_str(&xml[..start]);
+            let _ = write!(
+                out,
+                "<a:clrScheme name=\"{}\">",
+                XmlSanitizer::escape(&scheme.name)
+            );
+            for ((tag, _), hex) in SLOT_TAGS.iter().zip(&scheme.colors) {
+                let _ = write!(out, "<a:{tag}><a:srgbClr val=\"{hex}\"/></a:{tag}>");
+            }
+            out.push_str(&xml[end..]);
+            xml = out;
+        }
     }
-    out.push_str(&xml[end..]);
-    out
+    if let Some(fonts) = &settings.font_scheme {
+        if let (Some(start), Some(end)) = (xml.find("<a:fontScheme"), xml.find("</a:fontScheme>")) {
+            let mut out = String::with_capacity(xml.len() + 256);
+            out.push_str(&xml[..start]);
+            let (fn_name, mj_lt, mj_ea, mn_lt, mn_ea) = (
+                XmlSanitizer::escape(&fonts.name),
+                XmlSanitizer::escape(&fonts.major_latin),
+                XmlSanitizer::escape(&fonts.major_ea),
+                XmlSanitizer::escape(&fonts.minor_latin),
+                XmlSanitizer::escape(&fonts.minor_ea),
+            );
+            let _ = write!(
+                out,
+                "<a:fontScheme name=\"{fn_name}\"><a:majorFont><a:latin typeface=\"{mj_lt}\"/><a:ea typeface=\"{mj_ea}\"/><a:cs typeface=\"\"/><a:font script=\"Hang\" typeface=\"{mj_ea}\"/></a:majorFont><a:minorFont><a:latin typeface=\"{mn_lt}\"/><a:ea typeface=\"{mn_ea}\"/><a:cs typeface=\"\"/><a:font script=\"Hang\" typeface=\"{mn_ea}\"/></a:minorFont>"
+            );
+            out.push_str(&xml[end..]);
+            xml = out;
+        }
+    }
+    xml
 }
 
-/// The deck settings of a package: the repeat flag of `ppt/presProps.xml` and the theme's color scheme when it differs
-/// from the one the writer emits by default.
+/// The deck settings of a package: the repeat flag of `ppt/presProps.xml`, the theme's color scheme,
+/// and the theme's font scheme (`a:fontScheme`) when they differ from defaults.
 pub(crate) fn read_deck_settings(
     pres_props: Option<&str>,
     theme: Option<&str>,
@@ -92,12 +110,45 @@ pub(crate) fn read_deck_settings(
         Some(xml) => scheme_of(xml)?,
         None => None,
     };
+    let font_scheme = theme.and_then(font_scheme_of);
     Ok(DeckSettings {
         show_loop,
         manual_advance,
         color_scheme,
+        font_scheme,
         ..DeckSettings::default()
     })
+}
+
+fn font_face_in(block: &str, tag: &str) -> Option<String> {
+    extract_attr(block, tag, "typeface")
+        .map(XmlSanitizer::unescape)
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn font_scheme_of(theme_xml: &str) -> Option<ThemeFontScheme> {
+    let body = extract_tag_bodies(theme_xml, "a:fontScheme")
+        .into_iter()
+        .next()?;
+    let major = extract_tag_bodies(body, "a:majorFont").into_iter().next()?;
+    let minor = extract_tag_bodies(body, "a:minorFont").into_iter().next()?;
+    let mj_lt = font_face_in(major, "<a:latin")?;
+    let mj_ea = font_face_in(major, "<a:ea")
+        .or_else(|| font_face_in(major, "<a:font script=\"Hang\""))
+        .unwrap_or_else(|| mj_lt.clone());
+    let mn_lt = font_face_in(minor, "<a:latin")?;
+    let mn_ea = font_face_in(minor, "<a:ea")
+        .or_else(|| font_face_in(minor, "<a:font script=\"Hang\""))
+        .unwrap_or_else(|| mn_lt.clone());
+    let name = extract_attr(theme_xml, "<a:fontScheme", "name")
+        .map(XmlSanitizer::unescape)
+        .unwrap_or_default();
+    let parsed = ThemeFontScheme::checked(&name, &mj_lt, &mj_ea, &mn_lt, &mn_ea)?;
+    let is_default = parsed.major_latin == "맑은 고딕"
+        && parsed.major_ea == "맑은 고딕"
+        && parsed.minor_latin == "맑은 고딕"
+        && parsed.minor_ea == "맑은 고딕";
+    (!is_default).then_some(parsed)
 }
 
 fn scheme_of(theme_xml: &str) -> Result<Option<ColorScheme>, EasyOfficeError> {

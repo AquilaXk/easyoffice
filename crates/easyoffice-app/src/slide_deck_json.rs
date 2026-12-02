@@ -361,8 +361,12 @@ pub(crate) fn parse_slide_deck(
                     }
                     SlideElement::Chart { .. } => {}
                     _ => {
-                        let mut fx =
-                            parse_element_fx(as_object(e_item, "elements")?, el.id(), &images)?;
+                        let mut fx = parse_element_fx(
+                            as_object(e_item, "elements")?,
+                            el.id(),
+                            &images,
+                            &mut total_img_bytes,
+                        )?;
                         if let Some(f) = fx.as_mut() {
                             // Only a picture is cropped, only a text box holds an equation and only text has WordArt.
                             if !matches!(el, SlideElement::Image { .. }) {
@@ -401,6 +405,25 @@ pub(crate) fn parse_slide_deck(
         });
     }
 
+    let mut settings = crate::slide_ext_json::parse_deck_settings(entries)?;
+    if let Some(mv) = field(entries, "masterElements") {
+        let m_arr = as_array(mv, "masterElements")?;
+        if m_arr.len() > easyoffice_formats::MAX_MASTER_ELEMENTS {
+            return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                "슬라이드 마스터 개체 수가 상한({})을 초과했습니다.",
+                easyoffice_formats::MAX_MASTER_ELEMENTS
+            )));
+        }
+        for (mi, item) in m_arr.iter().enumerate() {
+            settings.master_elements.push(parse_element(
+                item,
+                mi,
+                budget,
+                &mut total_img_bytes,
+                &images,
+            )?);
+        }
+    }
     let deck = RichSlideDeck {
         title,
         is_slideshow: false,
@@ -408,7 +431,7 @@ pub(crate) fn parse_slide_deck(
         orientation,
         slides,
         elements_rejected: 0,
-        settings: crate::slide_ext_json::parse_deck_settings(entries)?,
+        settings,
     };
     deck.validate()?;
     Ok(deck)
@@ -640,6 +663,16 @@ pub(crate) fn write_slide_deck_decode_fields(
         deck.orientation.as_str()
     );
     crate::slide_ext_json::write_deck_settings(out, &deck.settings, push_str);
+    if !deck.settings.master_elements.is_empty() {
+        out.push_str(",\"masterElements\":[");
+        for (mi, mel) in deck.settings.master_elements.iter().enumerate() {
+            if mi > 0 {
+                out.push(',');
+            }
+            write_element_json(out, mel, None, (&table, &media), push_str);
+        }
+        out.push(']');
+    }
     out.push_str(",\"slides\":[");
     for (idx, s) in deck.slides.iter().enumerate() {
         if idx > 0 {

@@ -9,7 +9,7 @@ use std::fmt::Write;
 
 use easyoffice_formats::{
     base64_codec, EasyOfficeError, RichImage, RichSlideDeck, SlideBackground, SlideElement,
-    MAX_ELEMENTS_PER_DECK, MAX_SLIDES_PER_DECK, MAX_SLIDE_TOTAL_IMAGE_BYTES,
+    SlideElementFill, MAX_ELEMENTS_PER_DECK, MAX_SLIDES_PER_DECK, MAX_SLIDE_TOTAL_IMAGE_BYTES,
 };
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, Budget, JsonObject};
@@ -30,6 +30,11 @@ impl<'a> ImageTable<'a> {
             ids: HashMap::new(),
             list: Vec::new(),
         };
+        for el in &deck.settings.master_elements {
+            if let SlideElement::Image { image, .. } = el {
+                table.add(image);
+            }
+        }
         for slide in &deck.slides {
             if let Some(SlideBackground::Picture(img)) = &slide.ext.background {
                 table.add(img);
@@ -39,14 +44,18 @@ impl<'a> ImageTable<'a> {
                     table.add(image);
                 }
             }
-            // The pictures equations fall back to (PD-408).
-            for img in slide
-                .ext
-                .fx
-                .iter()
-                .filter_map(|f| f.math.as_ref()?.fallback.as_ref())
-            {
-                table.add(img);
+            for f in &slide.ext.fx {
+                if let Some(img) = f.math.as_ref().and_then(|m| m.fallback.as_ref()) {
+                    table.add(img);
+                }
+                if let Some(SlideElementFill::Picture(img)) = &f.fill_ext {
+                    table.add(img);
+                }
+                if let Some(SlideElementFill::Picture(img)) =
+                    f.text_fx.as_ref().and_then(|t| t.fill.as_ref())
+                {
+                    table.add(img);
+                }
             }
         }
         table

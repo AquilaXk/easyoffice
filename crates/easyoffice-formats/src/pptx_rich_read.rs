@@ -14,6 +14,10 @@ use crate::pptx_ext_read::{
     ExtAccum, Member, PendingGroup,
 };
 use crate::pptx_media::read_pic_media;
+use crate::pptx_parity_ext::{
+    read_pic_trim, read_placeholder_levels, read_timing_media_opts, scan_rich_paragraphs,
+    scan_sp_fill_ext, scan_wordart_parity,
+};
 use crate::pptx_shape_read::{parse_cxn_sp, parse_sp, ParsedSp};
 use crate::pptx_theme_cache::PptxThemeCache;
 use crate::pptx_theme_color::{ColorSpecBuilder, PptxClrMap, PptxThemePalette};
@@ -465,10 +469,13 @@ fn dispatch_shape_subtree(
                 is_title,
                 paragraphs,
             } => {
-                let ne = paragraphs.into_iter().filter(|s| !s.is_empty());
+                let ne: Vec<String> = paragraphs.into_iter().filter(|s| !s.is_empty()).collect();
                 if is_title {
                     acc.t_parts.extend(ne);
                 } else {
+                    let mut lvls = read_placeholder_levels(sub);
+                    lvls.resize(ne.len(), 0);
+                    acc.x.bullet_levels.extend(lvls);
                     acc.bullets.extend(ne);
                 }
                 None
@@ -503,6 +510,42 @@ fn dispatch_shape_subtree(
         let mut fx = scan.fx;
         if matches!(kind, FxKind::Overlay | FxKind::Shape) {
             fx.text_fx = scan_text_fx(fx_events, ctx.palette, ctx.clr_map);
+            fx.fill_ext = scan_sp_fill_ext(fx_events, ctx, &mut acc.total_img_b)?;
+            scan_wordart_parity(fx_events, ctx, &mut acc.total_img_b, &mut fx.text_fx)?;
+            match &acc.els[idx] {
+                SlideElement::TextBox {
+                    font_size_pt,
+                    bold,
+                    italic,
+                    underline,
+                    align,
+                    color,
+                    ..
+                }
+                | SlideElement::Shape {
+                    font_size_pt,
+                    bold,
+                    italic,
+                    underline,
+                    align,
+                    color,
+                    ..
+                } => {
+                    fx.paragraphs = scan_rich_paragraphs(
+                        fx_events,
+                        ctx.palette,
+                        ctx.clr_map,
+                        *font_size_pt,
+                        (*bold, *italic, *underline),
+                        *align,
+                        color.as_deref(),
+                        fx.font.as_deref(),
+                        fx.east_font.as_deref(),
+                        fx.para.as_ref(),
+                    );
+                }
+                _ => {}
+            }
         }
         fx.math = equation;
         match kind {
@@ -525,6 +568,13 @@ fn dispatch_shape_subtree(
                 fx.outline = scan.line;
                 fx.para = None;
                 fx.media = clip;
+                if let Some((st, end)) = read_pic_trim(fx_events) {
+                    fx.media_opts = Some(crate::rich_slide_ext::MediaPlaybackOpts {
+                        trim_start_ms: st,
+                        trim_end_ms: end,
+                        ..crate::rich_slide_ext::MediaPlaybackOpts::default()
+                    });
+                }
             }
         }
         if !fx.is_default() {
@@ -785,7 +835,8 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
                         if is_bg {
                             acc.x.background = parse_bg(&sub, &mut ctx)?;
                         } else {
-                            parse_timing(&sub, &mut acc.x.anims)?;
+                            parse_timing(&sub, &mut acc.x.anims, &mut ctx)?;
+                            acc.x.media_opts.extend(read_timing_media_opts(&sub));
                         }
                         continue;
                     }
@@ -866,6 +917,27 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         text_of("ppt/presProps.xml"),
         text_of("ppt/theme/theme1.xml"),
     )?;
+    if let Some(master_xml) = text_of("ppt/slideMasters/slideMaster1.xml") {
+        budget.charge(master_xml.len(), "PPTX 슬라이드 마스터 XML")?;
+        settings.master_defaults = crate::pptx_master_ext::read_master_defaults(master_xml);
+        let master_rels = text_of("ppt/slideMasters/_rels/slideMaster1.xml.rels")
+            .map(|r| read_ppt_rels(r, "ppt/slideMasters"))
+            .transpose()?
+            .unwrap_or_default();
+        let (_, palette, clr_map) = theme_cache.resolve_for_slide(None, master_xml, &mut budget)?;
+        settings.master_elements = crate::pptx_master_ext::read_master_elements(
+            master_xml,
+            &master_rels,
+            &entry_map,
+            sx,
+            sy,
+            &palette,
+            &clr_map,
+            &mut total_img_b,
+            &mut media_cache,
+            &mut budget,
+        )?;
+    }
     if let Some(view) = text_of("ppt/viewProps.xml") {
         budget.charge(view.len(), "PPTX 보기 속성")?;
         // A part that is not a well-formed view part gives no guides and is not kept (the deck gets a fresh one).
