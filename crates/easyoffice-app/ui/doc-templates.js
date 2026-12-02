@@ -193,10 +193,21 @@
       if (!file) return;
       ev.target.value = "";
       kit.closeDialog("doc-template-dialog");
+      const maxBytes = host.__EASYOFFICE_FILE_OPEN_UTILS__?.MAX_FILE_BYTES || (10 * 1024 * 1024);
+      if (typeof file.size === "number" && (!Number.isFinite(file.size) || file.size < 0 || file.size > maxBytes)) {
+        const fb = doc.getElementById("status-command-feedback");
+        if (fb) fb.textContent = "서식 파일 크기가 10 MiB 한도를 초과했습니다.";
+        return;
+      }
       const api = host.__EASYOFFICE_WORKSPACE_API__;
       if (api?.openDocumentFromBytes) {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        await api.openDocumentFromBytes(file.name, bytes);
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          await api.openDocumentFromBytes(file.name, bytes);
+        } catch {
+          const fb = doc.getElementById("status-command-feedback");
+          if (fb) fb.textContent = "서식 파일을 읽지 못했습니다.";
+        }
       }
     });
     doc.getElementById("doc-template-dialog")?.querySelectorAll("[data-dialog-close]")?.forEach((b) =>

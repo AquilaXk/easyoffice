@@ -480,6 +480,14 @@ pub fn read_thumbnail(
             )?;
             entries.into_iter().next().map(|e| e.data)
         }
+        DocumentFormat::Docx
+        | DocumentFormat::Xlsx
+        | DocumentFormat::Pptx
+        | DocumentFormat::Ppsx
+            if crate::encrypted_container::is_ole2_offcrypto_encrypted(document) =>
+        {
+            None
+        }
         _ => {
             let entries = ZipArchiveCodec::unpack_selected(
                 document,

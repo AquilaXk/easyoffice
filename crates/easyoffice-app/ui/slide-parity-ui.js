@@ -374,12 +374,21 @@
 
     let openedMasterFields = null;
 
+    function parseSizeField(id, fallback) {
+      const raw = String(kit.val(id) ?? "").trim();
+      if (!raw) return fallback;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : fallback;
+    }
+
     function readMasterDialogFields() {
+      const fallbackTitle = openedMasterFields?.titleSizePt ?? 44;
+      const fallbackBody = openedMasterFields?.bodySizePt ?? 28;
       return {
-        titleSizePt: Number(kit.val("slide-master-title-sz")),
-        titleColor: hex6(kit.val("slide-master-title-color"), ""),
-        bodySizePt: Number(kit.val("slide-master-body-sz")),
-        bodyColor: hex6(kit.val("slide-master-body-color"), ""),
+        titleSizePt: parseSizeField("slide-master-title-sz", fallbackTitle),
+        titleColor: hex6(kit.val("slide-master-title-color"), openedMasterFields?.titleColor ?? ""),
+        bodySizePt: parseSizeField("slide-master-body-sz", fallbackBody),
+        bodyColor: hex6(kit.val("slide-master-body-color"), openedMasterFields?.bodyColor ?? ""),
       };
     }
 
@@ -398,6 +407,7 @@
       kit.setVal("slide-master-title-color", "#" + hex6(md.titleColor, "111827").toLowerCase());
       kit.setVal("slide-master-body-sz", String(md.bodySizePt ?? 28));
       kit.setVal("slide-master-body-color", "#" + hex6(md.bodyColor, "1F2937").toLowerCase());
+      openedMasterFields = null;
       openedMasterFields = readMasterDialogFields();
       renderMasterList();
     }
@@ -418,20 +428,21 @@
       noteActivity();
     }
 
-    function applyMasterDefaults() {
+    function applyMasterDefaults(options = {}) {
       const fields = readMasterDialogFields();
       const prevOpened = openedMasterFields;
       openedMasterFields = null;
-      if (prevOpened && sameMasterFields(prevOpened, fields)) return;
+      if (prevOpened && sameMasterFields(prevOpened, fields)) return false;
       const md = normalizeMasterDefaults(fields);
-      if (!deck.some((s) => !sameMasterFields(s.masterDefaults || null, md))) return;
-      pushUndoSnapshot(false);
+      if (!deck.some((s) => !sameMasterFields(s.masterDefaults || null, md))) return false;
+      if (options.recordUndo !== false) pushUndoSnapshot(false);
       for (const s of deck) {
         if (md) s.masterDefaults = structuredClone(md);
         else delete s.masterDefaults;
       }
       getPanels().renderSlideDeck(getActiveSlideIndex());
       noteActivity();
+      return true;
     }
 
     function openMediaOpts(targetEl) {
@@ -504,15 +515,10 @@
         selectedMasterIdx = Number(li.dataset.index);
         renderMasterList();
       });
-      $("btn-slide-layout-ok")?.addEventListener("click", applyMasterDefaults);
+      canvas.syncMasterDialogFields = syncMasterDialogFields;
+      canvas.applyMasterDefaults = applyMasterDefaults;
       $("btn-slide-media-opts-ok")?.addEventListener("click", applyMediaOpts);
       $("slide-media-opts-dialog")?.querySelectorAll?.("[data-dialog-close]").forEach((b) => b.addEventListener("click", () => kit.closeDialog("slide-media-opts-dialog")));
-      const layoutDlg = $("slide-layout-dialog");
-      if (layoutDlg && typeof layoutDlg.showModal === "function" && !layoutDlg._eoMasterSync) {
-        const orig = layoutDlg.showModal.bind(layoutDlg);
-        layoutDlg.showModal = (...args) => { syncMasterDialogFields(); return orig(...args); };
-        layoutDlg._eoMasterSync = true;
-      }
     }
 
     return { bind, run, syncMasterDialogFields, openMediaOpts, editSelectedObject, closeAll: () => kit.closeDialog("slide-media-opts-dialog") };

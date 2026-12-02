@@ -371,3 +371,266 @@ fn verify_encrypted_ooxml_container_rejects_bad_versions_zero_plain_len_and_trun
         Err(EasyOfficeError::CorruptedContainer(_))
     ));
 }
+
+fn repack_agile_xml(enc: &[u8], transform: impl FnOnce(&str) -> String) -> Vec<u8> {
+    let streams = Ole2ContainerCodec::unpack(enc).unwrap();
+    let info = streams.iter().find(|s| s.name == "EncryptionInfo").unwrap();
+    let pkg = streams
+        .iter()
+        .find(|s| s.name == "EncryptedPackage")
+        .unwrap();
+    let xml = String::from_utf8(info.data[8..].to_vec()).unwrap();
+    let mut new_info = info.data[..8].to_vec();
+    new_info.extend_from_slice(transform(&xml).as_bytes());
+    Ole2ContainerCodec::pack(&[
+        ("EncryptionInfo".to_string(), new_info),
+        ("EncryptedPackage".to_string(), pkg.data.clone()),
+    ])
+    .unwrap()
+}
+
+#[test]
+fn agile_rejects_attribute_prefix_spoofing_duplicates_nested_encryptor_bad_reserved_and_bad_root() {
+    let zip = sample_zip();
+    let enc = encrypt_ooxml_agile_inner(
+        &zip, "pw", 10, &[1; 16], &[2; 16], &[3; 32], &[4; 16], &[5; 64],
+    )
+    .unwrap();
+
+    // 1. Certificate keyEncryptor BEFORE or AFTER password keyEncryptor must still succeed.
+    let cert_tag = concat!(
+        "<keyEncryptor uri=\"http://schemas.microsoft.com/office/2006/keyEncryptor/certificate\">",
+        "<c:encryptedKey encryptedKeyValue=\"AAAA\" certVerifier=\"BBBB\"/>",
+        "</keyEncryptor>"
+    );
+    let cert_before = repack_agile_xml(&enc, |xml| {
+        xml.replacen("<keyEncryptor ", &format!("{cert_tag}<keyEncryptor "), 1)
+    });
+    verify_encrypted_ooxml_container(&cert_before).expect("cert before password encryptor");
+    assert_eq!(decrypt_ooxml(&cert_before, "pw").unwrap(), zip);
+
+    let cert_after = repack_agile_xml(&enc, |xml| {
+        xml.replacen(
+            "</keyEncryptors>",
+            &format!("{cert_tag}</keyEncryptors>"),
+            1,
+        )
+    });
+    verify_encrypted_ooxml_container(&cert_after).expect("cert after password encryptor");
+    assert_eq!(decrypt_ooxml(&cert_after, "pw").unwrap(), zip);
+
+    // 2. Attribute prefix spoofing (`xmlns:spinCount="10" spinCount="9999999"`) must NOT bypass bounds.
+    let spoofed_spin = repack_agile_xml(&enc, |xml| {
+        xml.replace(
+            "spinCount=\"10\"",
+            "xmlns:spinCount=\"10\" spinCount=\"9999999\"",
+        )
+    });
+    assert!(
+        verify_encrypted_ooxml_container(&spoofed_spin).is_err(),
+        "xmlns:spinCount must not shadow real spinCount"
+    );
+    assert!(decrypt_ooxml(&spoofed_spin, "pw").is_err());
+
+    // 3. Duplicate attribute (`spinCount="10" spinCount="9999999"`) must fail closed.
+    let dup_attr = repack_agile_xml(&enc, |xml| {
+        xml.replace("spinCount=\"10\"", "spinCount=\"10\" spinCount=\"9999999\"")
+    });
+    assert!(
+        matches!(
+            verify_encrypted_ooxml_container(&dup_attr),
+            Err(EasyOfficeError::CorruptedContainer(_))
+        ),
+        "duplicate XML attribute on encryptedKey must fail closed"
+    );
+
+    // 4. `xmlns:uri` prefix spoofing on `<keyEncryptor>` must not activate password encryptor.
+    let spoofed_uri = repack_agile_xml(&enc, |xml| {
+        xml.replace(
+            &format!("uri=\"{PASSWORD_URI}\""),
+            &format!("xmlns:uri=\"{PASSWORD_URI}\" uri=\"http://example.invalid/other\""),
+        )
+    });
+    assert!(
+        matches!(
+            verify_encrypted_ooxml_container(&spoofed_uri),
+            Err(EasyOfficeError::SecurityViolation(_))
+        ),
+        "xmlns:uri must not spoof keyEncryptor uri"
+    );
+
+    // 5. Duplicate password `<keyEncryptor>` must fail closed instead of silently ignoring the second.
+    let ke_start = String::from_utf8(
+        Ole2ContainerCodec::unpack(&enc)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.name == "EncryptionInfo")
+            .unwrap()
+            .data[8..]
+            .to_vec(),
+    )
+    .unwrap();
+    let ks = ke_start.find("<keyEncryptor ").unwrap();
+    let ke = ke_start.find("</keyEncryptor>").unwrap() + "</keyEncryptor>".len();
+    let one_ke = &ke_start[ks..ke];
+    let dup_pw = repack_agile_xml(&enc, |xml| {
+        xml.replacen("</keyEncryptors>", &format!("{one_ke}</keyEncryptors>"), 1)
+    });
+    assert!(
+        matches!(
+            verify_encrypted_ooxml_container(&dup_pw),
+            Err(EasyOfficeError::CorruptedContainer(_))
+        ),
+        "duplicate password keyEncryptor must fail closed"
+    );
+
+    // 6. Nested `<keyEncryptor>` must fail closed.
+    let nested_ke = repack_agile_xml(&enc, |xml| {
+        xml.replacen(
+            "<p:encryptedKey ",
+            "<keyEncryptor uri=\"http://example.invalid/nested\"/><p:encryptedKey ",
+            1,
+        )
+    });
+    assert!(
+        matches!(
+            verify_encrypted_ooxml_container(&nested_ke),
+            Err(EasyOfficeError::CorruptedContainer(_))
+        ),
+        "nested keyEncryptor must fail closed"
+    );
+
+    // 7. Corrupted Agile Reserved flags (bytes 4..8 != 0x0000_0040) must fail closed.
+    let mut bad_flags_streams = Ole2ContainerCodec::unpack(&enc).unwrap();
+    let info_s = bad_flags_streams
+        .iter_mut()
+        .find(|s| s.name == "EncryptionInfo")
+        .unwrap();
+    info_s.data[4..8].copy_from_slice(&0u32.to_le_bytes());
+    let bad_flags = Ole2ContainerCodec::pack(
+        &bad_flags_streams
+            .into_iter()
+            .map(|s| (s.name, s.data))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            verify_encrypted_ooxml_container(&bad_flags),
+            Err(EasyOfficeError::CorruptedContainer(_))
+        ),
+        "Agile Reserved != 0x00000040 must fail closed"
+    );
+
+    // 8. Non-`<encryption>` root element must fail closed.
+    let bad_root = repack_agile_xml(&enc, |xml| {
+        xml.replace("<encryption ", "<evilRoot ")
+            .replace("</encryption>", "</evilRoot>")
+    });
+    assert!(
+        matches!(
+            verify_encrypted_ooxml_container(&bad_root),
+            Err(EasyOfficeError::CorruptedContainer(_))
+        ),
+        "non-<encryption> root element must fail closed"
+    );
+}
+
+#[test]
+fn standard_header_flags_mismatch_overflow_and_excessive_package_padding_fail_closed() {
+    let zip = sample_zip();
+    let enc = encrypt_ooxml_agile_inner(
+        &zip, "pw", 10, &[1; 16], &[2; 16], &[3; 32], &[4; 16], &[5; 64],
+    )
+    .unwrap();
+    let streams = Ole2ContainerCodec::unpack(&enc).unwrap();
+    let agile_info = streams
+        .iter()
+        .find(|s| s.name == "EncryptionInfo")
+        .unwrap()
+        .data
+        .clone();
+    let agile_pkg = streams
+        .iter()
+        .find(|s| s.name == "EncryptedPackage")
+        .unwrap()
+        .data
+        .clone();
+
+    // 1. Excessive trailing ciphertext beyond one 4096-byte segment must fail closed.
+    let mut bloated_pkg = agile_pkg.clone();
+    bloated_pkg[..8].copy_from_slice(&16u64.to_le_bytes());
+    let bloated_ole2 = Ole2ContainerCodec::pack(&[
+        ("EncryptionInfo".to_string(), agile_info),
+        ("EncryptedPackage".to_string(), bloated_pkg),
+    ])
+    .unwrap();
+    assert!(
+        matches!(
+            verify_encrypted_ooxml_container(&bloated_ole2),
+            Err(EasyOfficeError::CorruptedContainer(_))
+        ),
+        "EncryptedPackage with > SEGMENT_SIZE trailing ciphertext must fail closed"
+    );
+
+    // 2. Standard EncryptionHeader.Flags mismatch (`fExternal` or missing `fAES`) must fail closed.
+    for bad_hdr_flags in [0x0000_0010u32, 0x0000_0004u32, 0x0000_0034u32] {
+        let mut header = Vec::new();
+        header.extend_from_slice(&bad_hdr_flags.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0x660Eu32.to_le_bytes());
+        header.extend_from_slice(&0x8004u32.to_le_bytes());
+        header.extend_from_slice(&128u32.to_le_bytes());
+        header.extend_from_slice(&0x18u32.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0u16.to_le_bytes());
+
+        let mut enc_info = Vec::new();
+        enc_info.extend_from_slice(&3u16.to_le_bytes());
+        enc_info.extend_from_slice(&2u16.to_le_bytes());
+        enc_info.extend_from_slice(&0x24u32.to_le_bytes()); // top flags claim AES
+        enc_info.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        enc_info.extend_from_slice(&header);
+        enc_info.extend_from_slice(&16u32.to_le_bytes());
+        enc_info.extend_from_slice(&[0u8; 16]);
+        enc_info.extend_from_slice(&[0u8; 16]);
+        enc_info.extend_from_slice(&20u32.to_le_bytes());
+        enc_info.extend_from_slice(&[0u8; 32]);
+
+        let ole2 = Ole2ContainerCodec::pack(&[
+            ("EncryptionInfo".to_string(), enc_info),
+            ("EncryptedPackage".to_string(), agile_pkg.clone()),
+        ])
+        .unwrap();
+        assert!(
+            matches!(
+                verify_encrypted_ooxml_container(&ole2),
+                Err(EasyOfficeError::SecurityViolation(_))
+            ),
+            "Standard EncryptionHeader.Flags=0x{bad_hdr_flags:08X} must fail closed"
+        );
+    }
+
+    // 3. Standard headerSize near u32::MAX must fail closed without overflow/panic.
+    for huge_header_size in [u32::MAX, u32::MAX - 11] {
+        let mut enc_info = Vec::new();
+        enc_info.extend_from_slice(&3u16.to_le_bytes());
+        enc_info.extend_from_slice(&2u16.to_le_bytes());
+        enc_info.extend_from_slice(&0x24u32.to_le_bytes());
+        enc_info.extend_from_slice(&huge_header_size.to_le_bytes());
+        enc_info.extend_from_slice(&[0u8; 128]);
+        let ole2 = Ole2ContainerCodec::pack(&[
+            ("EncryptionInfo".to_string(), enc_info),
+            ("EncryptedPackage".to_string(), agile_pkg.clone()),
+        ])
+        .unwrap();
+        assert!(
+            matches!(
+                verify_encrypted_ooxml_container(&ole2),
+                Err(EasyOfficeError::CorruptedContainer(_))
+            ),
+            "Standard headerSize={huge_header_size} must fail closed"
+        );
+    }
+}

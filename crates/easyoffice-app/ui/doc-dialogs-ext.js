@@ -593,7 +593,7 @@
         if (!file) return;
         ev.target.value = "";
         const maxBytes = host.__EASYOFFICE_DOC_MAILMERGE_DATA__?.MAX_SOURCE_BYTES || (2 * 1024 * 1024);
-        if (typeof file.size === "number" && (!Number.isFinite(file.size) || file.size > maxBytes)) {
+        if (typeof file.size === "number" && (!Number.isFinite(file.size) || file.size < 0 || file.size > maxBytes)) {
           const st = $("doc-mailmerge-status");
           if (st) st.textContent = "데이터 원본 크기가 2 MiB 한도를 초과했습니다.";
           return;

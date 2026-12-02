@@ -46,10 +46,34 @@
     return rows;
   }
 
+  function utf8BytesExceed(text, limit) {
+    if (text.length > limit) return true;
+    if (text.length * 3 <= limit) return false;
+    let bytes = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c < 0x80) bytes += 1;
+      else if (c < 0x800) bytes += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i += 1;
+        } else {
+          bytes += 3;
+        }
+      } else {
+        bytes += 3;
+      }
+      if (bytes > limit) return true;
+    }
+    return false;
+  }
+
   function parseDataSourceText(rawText, fileName) {
     const text = String(rawText ?? "").replace(/^\uFEFF/, "");
     if (!text.trim()) return { error: "데이터 원본이 비어 있습니다." };
-    if (text.length > MAX_SOURCE_BYTES) return { error: "데이터 원본 크기가 2 MiB 한도를 초과했습니다." };
+    if (utf8BytesExceed(text, MAX_SOURCE_BYTES)) return { error: "데이터 원본 크기가 2 MiB 한도를 초과했습니다." };
     const lower = String(fileName || "").toLowerCase();
     if (lower.endsWith(".json") || text.trim().startsWith("[")) {
       try {

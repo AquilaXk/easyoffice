@@ -518,6 +518,29 @@ test("Audit #3a: slide applyMasterDefaults records undo snapshot for standalone 
   h.userClick(undoItem);
   await flushAsyncTurns(8);
   assert.equal(slide0().layout, initialLayout, "single undo must revert layout-only change");
+
+  // Simultaneous layout + masterDefaults change in one dialog confirmation must revert BOTH in a single undo
+  canvas.dialogs.openLayoutDialog();
+  byId(h, "slide-layout-dialog-select").value = "twoColumn";
+  byId(h, "slide-master-title-sz").value = "32";
+  byId(h, "slide-master-body-color").value = "#dc2626";
+  h.userClick(byId(h, "btn-slide-layout-ok"));
+  await flushAsyncTurns(6);
+  assert.equal(slide0().layout, "twoColumn");
+  assert.equal(slide0().masterDefaults?.titleSizePt, 32);
+  assert.equal(slide0().masterDefaults?.bodyColor, "DC2626");
+  h.userClick(undoItem);
+  await flushAsyncTurns(8);
+  assert.equal(slide0().layout, initialLayout, "single undo must revert layout alongside masterDefaults");
+  assert.equal(slide0().masterDefaults, undefined, "single undo must revert masterDefaults alongside layout");
+
+  // Blank or non-numeric font size input must not clamp "" -> 6pt or push a spurious undo snapshot
+  canvas.dialogs.openLayoutDialog();
+  byId(h, "slide-master-title-sz").value = "";
+  byId(h, "slide-master-body-sz").value = "abc";
+  h.userClick(byId(h, "btn-slide-layout-ok"));
+  await flushAsyncTurns(6);
+  assert.equal(slide0().masterDefaults, undefined, "blank/NaN master font sizes must not shrink to 6pt or pollute masterDefaults");
 });
 
 test("Audit #3b: mail-merge file loader checks file.size against 2 MiB cap before calling file.text()", async () => {
@@ -528,7 +551,8 @@ test("Audit #3b: mail-merge file loader checks file.size against 2 MiB cap befor
   await flushAsyncTurns(5);
 
   const fileInput = byId(h, "doc-mailmerge-file-input");
-  const maxBytes = h.host.__EASYOFFICE_DOC_MAILMERGE_DATA__.MAX_SOURCE_BYTES;
+  const mmData = h.host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
+  const maxBytes = mmData.MAX_SOURCE_BYTES;
   let readCalled = false;
   Object.defineProperty(fileInput, "files", {
     configurable: true,
@@ -545,6 +569,28 @@ test("Audit #3b: mail-merge file loader checks file.size against 2 MiB cap befor
   await flushAsyncTurns(10);
   assert.equal(readCalled, false, "file.text() must NOT be called when file.size exceeds 2 MiB");
   assert.match(byId(h, "doc-mailmerge-status").textContent, /2 MiB/);
+
+  // Negative file.size must also fail closed before file.text()
+  let negReadCalled = false;
+  Object.defineProperty(fileInput, "files", {
+    configurable: true,
+    value: [{
+      name: "neg.csv",
+      size: -1,
+      text: async () => {
+        negReadCalled = true;
+        return "성명\n김철수\n";
+      },
+    }],
+  });
+  fileInput.dispatchEvent({ type: "change", target: fileInput });
+  await flushAsyncTurns(10);
+  assert.equal(negReadCalled, false, "file.text() must NOT be called for negative file.size");
+
+  // UTF-8 byte cap: 800,000 Korean characters is < 2M UTF-16 code units but 2.4 MiB UTF-8 (> 2 MiB)
+  const multibyteOver = "성명\n" + "가".repeat(800_000);
+  const multibyteRes = mmData.parseDataSourceText(multibyteOver, "korean.csv");
+  assert.match(multibyteRes?.error || "", /2 MiB/, "parseDataSourceText must enforce 2 MiB on UTF-8 byte length, not UTF-16 length");
 
   // Boundary: exact 2 MiB file.size is allowed to be read
   let boundaryReadCalled = false;
@@ -563,4 +609,24 @@ test("Audit #3b: mail-merge file loader checks file.size against 2 MiB cap befor
   await flushAsyncTurns(10);
   assert.equal(boundaryReadCalled, true, "file.size === 2 MiB must be allowed");
   assert.match(byId(h, "doc-mailmerge-status").textContent, /레코드 1건 불러옴/);
+
+  // .dotx template file loader must also reject > 10 MiB file.size before calling file.arrayBuffer()
+  assert.equal(h.host.__EASYOFFICE_DOC_TEMPLATES__.openDialog({ document: h.document }), true);
+  const tplInput = byId(h, "doc-template-file-input");
+  let tplReadCalled = false;
+  Object.defineProperty(tplInput, "files", {
+    configurable: true,
+    value: [{
+      name: "huge.dotx",
+      size: (10 * 1024 * 1024) + 1,
+      arrayBuffer: async () => {
+        tplReadCalled = true;
+        return new ArrayBuffer(8);
+      },
+    }],
+  });
+  tplInput.dispatchEvent({ type: "change", target: tplInput });
+  await flushAsyncTurns(10);
+  assert.equal(tplReadCalled, false, "template file.arrayBuffer() must NOT be called when file.size exceeds 10 MiB");
+  assert.match(byId(h, "status-command-feedback").textContent, /10 MiB/);
 });

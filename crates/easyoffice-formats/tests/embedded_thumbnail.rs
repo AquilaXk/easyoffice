@@ -582,6 +582,11 @@ fn password_encrypted_ooxml_is_detected_and_refuses_thumbnail_embedding() {
             ),
             "{format:?} encrypted OOXML must refuse thumbnail embedding as protected"
         );
+        assert_eq!(
+            read_thumbnail(format, &encrypted),
+            Ok(None),
+            "{format:?} encrypted OOXML has no readable preview thumbnail"
+        );
     }
     // Non-OOXML format or plain/corrupt bytes are not treated as encrypted OOXML.
     let enc_docx = encrypt_ooxml_agile(&docx(), "Secret#2026").unwrap();

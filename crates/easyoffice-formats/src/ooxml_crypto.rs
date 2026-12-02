@@ -37,7 +37,7 @@ const SEGMENT_SIZE: usize = 4_096;
 
 const VERSION_AGILE_MAJOR: u16 = 4;
 const VERSION_AGILE_MINOR: u16 = 4;
-const FLAGS_AGILE: u32 = 0x0000_0040;
+pub(crate) const FLAGS_AGILE: u32 = 0x0000_0040;
 
 const BLK_VERIFIER_HASH_INPUT: [u8; 8] = [0xFE, 0xA7, 0xD2, 0x76, 0x3B, 0x4B, 0x9E, 0x79];
 const BLK_VERIFIER_HASH_VALUE: [u8; 8] = [0xD7, 0xAA, 0x0F, 0x6D, 0x30, 0x61, 0x34, 0x4E];
@@ -330,6 +330,7 @@ pub(crate) fn validate_encrypted_package_header(
     if plain_len < FormatDetector::ZIP_MAGIC.len()
         || plain_len > ciphertext.len()
         || !ciphertext.len().is_multiple_of(block_size)
+        || ciphertext.len() - plain_len > SEGMENT_SIZE
     {
         return Err(EasyOfficeError::CorruptedContainer(
             "EncryptedPackage 크기와 블록 정렬이 일치하지 않습니다.".to_string(),

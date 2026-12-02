@@ -685,5 +685,23 @@ fn password_ooxml_saves_roundtrip_unmocked_through_ipc_save_request_thumbnail_sk
         let decrypted_zip = decrypt_ooxml(&on_disk, pw)
             .unwrap_or_else(|err| panic!("decrypt_ooxml failed for saved {file_name}: {err}"));
         assert!(decrypted_zip.starts_with(b"PK\x03\x04"), "{file_name}");
+
+        // Direct thumbnail embedding steps also refuse encrypted OOXML fail-closed.
+        assert!(
+            with_first_page(req.extension(), &expected_bytes, A4_SVG, &fonts()).is_err(),
+            "{file_name} with_first_page must refuse encrypted OOXML"
+        );
+        assert!(
+            with_drawn_first_page(req.extension(), &expected_bytes, &fonts()).is_err(),
+            "{file_name} with_drawn_first_page must refuse encrypted OOXML"
+        );
     }
+
+    // Tampered / malformed encrypted OOXML must be refused by SaveRequest with REFUSED_MESSAGE.
+    let valid_enc = easyoffice_formats::encrypt_ooxml_agile(&docx(), pw).unwrap();
+    let truncated = valid_enc[..valid_enc.len() / 2].to_vec();
+    assert_eq!(
+        SaveRequest::from_bytes("damaged.docx", truncated).unwrap_err(),
+        crate::save_verify::REFUSED_MESSAGE
+    );
 }

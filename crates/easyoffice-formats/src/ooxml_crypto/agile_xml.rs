@@ -3,10 +3,10 @@
 use base64::Engine as _;
 
 use super::{
-    AgileHash, AES_BLOCK_SIZE, MAX_ENCRYPTION_XML_EVENTS, MAX_SALT_BYTES, MAX_SPIN_COUNT,
-    MIN_SPIN_COUNT, PASSWORD_URI,
+    AgileHash, AES_BLOCK_SIZE, FLAGS_AGILE, MAX_ENCRYPTION_XML_EVENTS, MAX_SALT_BYTES,
+    MAX_SPIN_COUNT, MIN_SPIN_COUNT, PASSWORD_URI,
 };
-use crate::xml_stream::{unescape_cow, XmlEvent, XmlReader};
+use crate::xml_stream::{local_name, unescape_cow, Attrs, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, XmlSanitizer};
 
 pub(crate) struct AgileKeyData {
@@ -79,26 +79,51 @@ fn validate_aes_cbc(
     Ok(())
 }
 
+fn reject_duplicate_attrs(attrs: &Attrs<'_>) -> Result<(), EasyOfficeError> {
+    let mut seen: Vec<&str> = Vec::new();
+    for (k, _) in attrs.iter_raw() {
+        if seen.contains(&k) {
+            return Err(EasyOfficeError::CorruptedContainer(format!(
+                "중복된 Agile XML 속성({k})이 포함되어 있습니다."
+            )));
+        }
+        seen.push(k);
+    }
+    Ok(())
+}
+
 pub(crate) fn parse_agile_xml(xml: &str) -> Result<AgileDescriptor, EasyOfficeError> {
     XmlSanitizer::validate_safe_xml(xml)?;
     let mut reader = XmlReader::with_budget(xml, MAX_ENCRYPTION_XML_EVENTS);
+    let mut seen_root = false;
     let mut key_data: Option<AgileKeyData> = None;
     let mut data_integrity: Option<AgileDataIntegrity> = None;
     let mut password_key: Option<AgilePasswordKey> = None;
+    let mut in_key_encryptor = false;
     let mut in_password_encryptor = false;
 
     while let Some(ev) = reader.next_event()? {
         match ev {
             XmlEvent::Start { name, attrs } => {
-                let local = name.rsplit(':').next().unwrap_or(name);
+                let local = local_name(name);
+                if !seen_root {
+                    if local != "encryption" {
+                        return Err(EasyOfficeError::CorruptedContainer(
+                            "Agile EncryptionInfo 루트 요소가 encryption이 아닙니다.".to_string(),
+                        ));
+                    }
+                    seen_root = true;
+                    continue;
+                }
                 let attr_map = |wanted: &str| -> Option<String> {
                     attrs
                         .iter_raw()
-                        .find(|(k, _)| k.rsplit(':').next() == Some(wanted))
+                        .find(|(k, _)| *k == wanted)
                         .map(|(_, v)| unescape_cow(v).into_owned())
                 };
                 match local {
                     "keyData" => {
+                        reject_duplicate_attrs(&attrs)?;
                         if key_data.is_some() {
                             return Err(EasyOfficeError::CorruptedContainer(
                                 "중복된 Agile keyData 요소가 포함되어 있습니다.".to_string(),
@@ -144,6 +169,7 @@ pub(crate) fn parse_agile_xml(xml: &str) -> Result<AgileDescriptor, EasyOfficeEr
                         });
                     }
                     "dataIntegrity" => {
+                        reject_duplicate_attrs(&attrs)?;
                         if data_integrity.is_some() {
                             return Err(EasyOfficeError::CorruptedContainer(
                                 "중복된 Agile dataIntegrity 요소가 포함되어 있습니다.".to_string(),
@@ -163,9 +189,23 @@ pub(crate) fn parse_agile_xml(xml: &str) -> Result<AgileDescriptor, EasyOfficeEr
                         });
                     }
                     "keyEncryptor" => {
+                        reject_duplicate_attrs(&attrs)?;
+                        if in_key_encryptor {
+                            return Err(EasyOfficeError::CorruptedContainer(
+                                "중첩된 Agile keyEncryptor 요소가 포함되어 있습니다.".to_string(),
+                            ));
+                        }
+                        in_key_encryptor = true;
                         in_password_encryptor = attr_map("uri").as_deref() == Some(PASSWORD_URI);
                     }
-                    "encryptedKey" if in_password_encryptor && password_key.is_none() => {
+                    "encryptedKey" if in_password_encryptor => {
+                        reject_duplicate_attrs(&attrs)?;
+                        if password_key.is_some() {
+                            return Err(EasyOfficeError::CorruptedContainer(
+                                "중복된 Agile 암호 encryptedKey 요소가 포함되어 있습니다."
+                                    .to_string(),
+                            ));
+                        }
                         let spin_count =
                             parse_u32_attr(attr_map("spinCount").as_deref(), "spinCount")?;
                         if spin_count < MIN_SPIN_COUNT {
@@ -237,7 +277,8 @@ pub(crate) fn parse_agile_xml(xml: &str) -> Result<AgileDescriptor, EasyOfficeEr
                 }
             }
             XmlEvent::End(name) => {
-                if name.rsplit(':').next() == Some("keyEncryptor") {
+                if local_name(name) == "keyEncryptor" {
+                    in_key_encryptor = false;
                     in_password_encryptor = false;
                 }
             }
@@ -301,13 +342,27 @@ pub(crate) fn parse_agile_xml(xml: &str) -> Result<AgileDescriptor, EasyOfficeEr
 }
 
 pub(crate) fn parse_agile_info_xml(enc_info: &[u8]) -> Result<AgileDescriptor, EasyOfficeError> {
-    let xml_bytes = enc_info.get(8..).ok_or_else(|| {
-        EasyOfficeError::CorruptedContainer("Agile EncryptionInfo XML이 비어 있습니다.".to_string())
-    })?;
+    if enc_info.len() < 8 {
+        return Err(EasyOfficeError::CorruptedContainer(
+            "Agile EncryptionInfo 헤더가 8바이트 미만입니다.".to_string(),
+        ));
+    }
+    let reserved = u32::from_le_bytes([enc_info[4], enc_info[5], enc_info[6], enc_info[7]]);
+    if reserved != FLAGS_AGILE {
+        return Err(EasyOfficeError::CorruptedContainer(format!(
+            "Agile EncryptionInfo Reserved 값(0x{reserved:08X})이 규격(0x{FLAGS_AGILE:08X})과 일치하지 않습니다."
+        )));
+    }
+    let xml_bytes = &enc_info[8..];
     let trimmed = match xml_bytes.iter().rposition(|&b| b != 0) {
         Some(last) => &xml_bytes[..=last],
         None => &[],
     };
+    if trimmed.contains(&0) {
+        return Err(EasyOfficeError::CorruptedContainer(
+            "Agile EncryptionInfo XML 내부에 NUL 바이트가 포함되어 있습니다.".to_string(),
+        ));
+    }
     let xml = std::str::from_utf8(trimmed).map_err(|_| {
         EasyOfficeError::InvalidUtf8(
             "Agile EncryptionInfo XML이 유효한 UTF-8이 아닙니다.".to_string(),

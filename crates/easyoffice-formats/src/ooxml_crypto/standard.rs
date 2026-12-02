@@ -22,11 +22,14 @@ const AES_BLOCK_SIZE: usize = 16;
 const SHA1_HASH_SIZE: usize = 20;
 
 fn read_u32_le(bytes: &[u8], off: usize) -> Result<u32, EasyOfficeError> {
-    let slice = bytes.get(off..off + 4).ok_or_else(|| {
-        EasyOfficeError::CorruptedContainer(
-            "Standard EncryptionInfo 헤더 길이가 부족합니다.".to_string(),
-        )
-    })?;
+    let slice = off
+        .checked_add(4)
+        .and_then(|end| bytes.get(off..end))
+        .ok_or_else(|| {
+            EasyOfficeError::CorruptedContainer(
+                "Standard EncryptionInfo 헤더 길이가 부족합니다.".to_string(),
+            )
+        })?;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
@@ -188,6 +191,18 @@ pub(crate) fn parse_standard_header(
     if header_size < 32 || verifier_start > enc_info.len() {
         return Err(EasyOfficeError::CorruptedContainer(
             "Standard EncryptionHeader 범위가 손상되었습니다.".to_string(),
+        ));
+    }
+
+    let header_flags = read_u32_le(enc_info, header_start)?;
+    if (header_flags & FLAG_EXTERNAL) != 0 {
+        return Err(EasyOfficeError::SecurityViolation(
+            "외부 확장 암호화 OOXML 문서는 지원하지 않습니다.".to_string(),
+        ));
+    }
+    if (header_flags & FLAG_CRYPTO_API) == 0 || (header_flags & FLAG_AES) == 0 {
+        return Err(EasyOfficeError::SecurityViolation(
+            "AES 외의 구식 RC4 OOXML 암호화는 보안 정책상 지원하지 않습니다.".to_string(),
         ));
     }
 

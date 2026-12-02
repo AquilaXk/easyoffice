@@ -126,6 +126,7 @@
       const slide = deck[getActiveSlideIndex()] || deck[0];
       kit.note("slide-layout-status", "");
       kit.setSelect("slide-layout-dialog-select", codec.normalizeLayout(slide?.layout));
+      canvas.syncMasterDialogFields?.();
       kit.openDialog("slide-layout-dialog");
       $("btn-slide-layout-ok")?.focus?.();
     }
@@ -140,8 +141,9 @@
     function applyLayoutDialog() {
       const chosen = codec.normalizeLayout(kit.val("slide-layout-dialog-select"));
       kit.closeDialog("slide-layout-dialog");
-      canvas.setSlideLayout(chosen, { recordUndo: true });
+      const layoutChanged = canvas.setSlideLayout(chosen, { recordUndo: true });
       syncLayoutMenu(chosen);
+      canvas.applyMasterDefaults?.({ recordUndo: !layoutChanged });
     }
 
     // ---- 2. Shape dialog ---------------------------------------------------------------------

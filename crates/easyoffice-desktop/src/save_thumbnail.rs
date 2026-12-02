@@ -176,6 +176,9 @@ pub fn with_first_page(
     if document.len() > MAX_EMBED_DOCUMENT_BYTES {
         return Err("문서가 커서 미리보기 그림을 넣지 않습니다.".to_string());
     }
+    if easyoffice_formats::is_password_protected(format, document) {
+        return Err("암호 문서에는 미리보기 그림을 넣지 않습니다.".to_string());
+    }
     let png = render_png(svg, fonts)?;
     let embedded = embed_thumbnail(format, document, &png).map_err(|err| err.to_string())?;
     verify_document_bytes(extension, &embedded).map_err(|err| err.to_string())?;
@@ -194,6 +197,9 @@ pub fn with_drawn_first_page(
         .ok_or_else(|| format!(".{extension}에는 미리보기 그림 자리가 없습니다."))?;
     if document.len() > MAX_EMBED_DOCUMENT_BYTES {
         return Err("문서가 커서 미리보기 그림을 넣지 않습니다.".to_string());
+    }
+    if easyoffice_formats::is_password_protected(format, document) {
+        return Err("암호 문서에는 미리보기 그림을 넣지 않습니다.".to_string());
     }
     let png = draw_document_png(format, extension, document, fonts)?;
     let embedded = embed_thumbnail(format, document, &png).map_err(|err| err.to_string())?;
