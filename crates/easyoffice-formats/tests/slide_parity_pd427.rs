@@ -1,9 +1,10 @@
 use easyoffice_formats::{
     encode_slide_pdf, AnimClass, AnimDir, AnimEffect, AnimStart, ColorScheme, DeckSettings,
-    ElementFx, MasterTextDefaults, MediaClip, MediaFormat, MediaPlaybackOpts, OdfCodec, OoxmlCodec,
-    RichImage, RichImageCrop, RichSlide, RichSlideDeck, SlideAnim, SlideAnimSound, SlideBox,
-    SlideElement, SlideElementFill, SlideExt, SlideGuide, SlideMasterLayout, SlideRichParagraph,
-    SlideShapeType, SlideTextAlign, SlideTextRun, TextEffects, ThemeFontScheme,
+    EasyOfficeError, ElementFx, MasterTextDefaults, MediaClip, MediaFormat, MediaPlaybackOpts,
+    OdfCodec, OoxmlCodec, RichImage, RichImageCrop, RichSlide, RichSlideDeck, SlideAnim,
+    SlideAnimSound, SlideBox, SlideElement, SlideElementFill, SlideExt, SlideGuide,
+    SlideMasterLayout, SlideRichParagraph, SlideShapeType, SlideTextAlign, SlideTextRun,
+    TextEffects, ThemeFontScheme, ZipArchiveCodec, ZipArchiveEntry, ZipSecurityPolicy,
     MAX_MASTER_ELEMENTS,
 };
 
@@ -514,4 +515,34 @@ fn hostile_slide_parity_inputs_fail_closed() {
     }
     .validate()
     .is_err());
+
+    // Hostile XXE DTD inside ODP settings.xml must fail closed rather than silently returning Ok.
+    let clean_odp = OdfCodec::pack_odp_rich(&RichSlideDeck::default()).expect("pack odp");
+    let mut entries =
+        ZipArchiveCodec::unpack(&clean_odp, &ZipSecurityPolicy::default()).expect("unpack odp");
+    entries.retain(|e| e.path != "settings.xml");
+    entries.push(ZipArchiveEntry {
+        path: "settings.xml".into(),
+        data: br#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE settings [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><office:document-settings/>"#
+            .to_vec(),
+        crc32: 0,
+    });
+    let pairs: Vec<(String, Vec<u8>)> = entries.into_iter().map(|e| (e.path, e.data)).collect();
+    let hostile_odp = ZipArchiveCodec::pack(&pairs).expect("pack hostile odp");
+    assert_eq!(
+        OdfCodec::unpack_odp_rich(&hostile_odp),
+        Err(EasyOfficeError::XxeOrExternalEntityDetected)
+    );
+
+    // Invalid UTF-8 in ODP settings.xml must also fail closed rather than silently skipping.
+    let mut bad_utf8_pairs: Vec<(String, Vec<u8>)> = pairs
+        .into_iter()
+        .filter(|(p, _)| p != "settings.xml")
+        .collect();
+    bad_utf8_pairs.push(("settings.xml".into(), vec![0xFF, 0xFE, 0xFD]));
+    let bad_utf8_odp = ZipArchiveCodec::pack(&bad_utf8_pairs).expect("pack bad utf8 odp");
+    assert!(matches!(
+        OdfCodec::unpack_odp_rich(&bad_utf8_odp),
+        Err(EasyOfficeError::InvalidUtf8(_))
+    ));
 }

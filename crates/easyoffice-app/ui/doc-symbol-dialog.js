@@ -279,9 +279,27 @@
     function insertIntoDoc(ch, ctx) {
       const editor = $("doc-editor");
       const target = ctx.block || resolveActiveDocBlock(editor);
+      const docRunsMod = host.__EASYOFFICE_DOC_RUNS__;
+      const chosenFont = activeFontId && activeFontId !== "normal" ? activeFontId : "";
       withDocStyleUndo(() => {
         if (ctx.range && editor?.contains?.(ctx.range.startContainer)) restoreSelectionRange(ctx.range);
-        if (!insertTextAtSelection(ch)) {
+        let inserted = false;
+        if (chosenFont && docRunsMod && editor) {
+          const patch = { font: chosenFont };
+          if (ctx.range && editor.contains(ctx.range.startContainer) && typeof docRunsMod.insertFormattedText === "function") {
+            if (!ctx.range.collapsed && typeof ctx.range.deleteContents === "function") ctx.range.deleteContents();
+            const res = docRunsMod.insertFormattedText(editor, ctx.range.startContainer, ctx.range.startOffset, ch, patch);
+            if (res?.caret) {
+              restoreSelectionRange({ startContainer: res.caret.node, startOffset: res.caret.offset, endContainer: res.caret.node, endOffset: res.caret.offset });
+            }
+            inserted = true;
+          } else if (target && typeof docRunsMod.createRun === "function") {
+            const span = docRunsMod.createRun(document, patch, ch);
+            target.appendChild(span);
+            inserted = true;
+          }
+        }
+        if (!inserted && !insertTextAtSelection(ch)) {
           if (!spliceTextRangeFallback(ctx.range, ch) && target) {
             const kids = target.childNodes || [];
             const last = kids[kids.length - 1];

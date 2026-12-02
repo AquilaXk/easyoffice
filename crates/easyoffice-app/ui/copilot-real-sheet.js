@@ -233,16 +233,32 @@
       }
       const fmtBtn = op.numFmt !== undefined ? numFmtButtonFor(op.numFmt) : null;
       if (fmtBtn) {
-        const tbBtn = () => document.querySelector(`#icon-toolbar button[data-sheet-numfmt="${fmtBtn}"]`) || document.querySelector(`[data-menu="format"] [data-sheet-numfmt="${fmtBtn}"]`);
-        steps.push({
-          act: "click",
-          label: `표시 형식 (${fmtBtn})`,
-          find: tbBtn,
-          expect: () => {
-            const now = store();
-            return fmtBtn === "general" ? true : coords.every((c) => Boolean(now[c]?.style?.numFmt));
-          },
-        });
+        const toolbarSel = `#icon-toolbar button[data-sheet-numfmt="${fmtBtn}"]`;
+        const toolbarEl = document.querySelector(toolbarSel);
+        const expectNumFmt = () => {
+          const now = store();
+          return fmtBtn === "general" ? true : coords.every((c) => Boolean(now[c]?.style?.numFmt));
+        };
+        if (toolbarEl) {
+          steps.push({
+            act: "click",
+            label: `표시 형식 (${fmtBtn})`,
+            find: () => document.querySelector(toolbarSel),
+            expect: expectNumFmt,
+          });
+        } else {
+          const subTrigger = () =>
+            Array.from(document.querySelectorAll('[data-menu="format"] .md-sub[data-kinds="SHEET"]')).find((el) =>
+              Boolean(el.querySelector(`[data-sheet-numfmt="${fmtBtn}"]`)),
+            ) || null;
+          const menuItem = () => document.querySelector(`[data-menu="format"] [data-sheet-numfmt="${fmtBtn}"]`);
+          steps.push(
+            { act: "click", label: "서식 메뉴", mark: false, find: formatMenu, expect: () => (subTrigger()?.getBoundingClientRect().height || 0) > 0 },
+            { act: "click", label: "표시 형식 메뉴", mark: false, find: subTrigger, expect: () => document.activeElement === subTrigger() },
+            { act: "key", label: "표시 형식 열기", mark: false, key: "ArrowRight", expect: () => (menuItem()?.getBoundingClientRect().height || 0) > 0 },
+            { act: "click", label: `표시 형식 (${fmtBtn})`, mark: false, find: menuItem, expect: expectNumFmt },
+          );
+        }
       }
       const label = first === last ? first : `${first}:${last}`;
       return { steps, locations: [{ module: "SHEET", label, sheet: getActiveSheetName(), range: label }] };
@@ -294,12 +310,12 @@
       const hasHeader = op.hasHeader !== false;
       const sortItem = () => document.querySelector('[data-menu="data"] [data-sheet-act="sort-dialog"]');
       steps.push(
-        { act: "click", label: "데이터 메뉴", find: () => document.querySelector('[data-menu="data"] > .menu-title'), expect: () => (sortItem()?.getBoundingClientRect().height || 0) > 0 },
-        { act: "click", label: "사용자 지정 정렬", find: sortItem, expect: () => document.getElementById("sheet-sort-dialog")?.open === true },
-        { act: "setValue", label: "머리글 행", find: () => document.getElementById("sheet-sort-header"), checked: hasHeader },
-        { act: "setValue", label: "정렬 기준 열", find: () => document.getElementById("sheet-sort-col-0"), value: String(targetCol) },
-        { act: "setValue", label: "정렬 순서", find: () => document.getElementById("sheet-sort-order-0"), value: order },
-        { act: "click", label: "정렬 확인", find: () => document.getElementById("btn-sheet-sort-apply"), expect: () => document.getElementById("sheet-sort-dialog")?.open === false },
+        { act: "click", label: "데이터 메뉴", mark: false, find: () => document.querySelector('[data-menu="data"] > .menu-title'), expect: () => (sortItem()?.getBoundingClientRect().height || 0) > 0 },
+        { act: "click", label: "사용자 지정 정렬", mark: false, find: sortItem, expect: () => document.getElementById("sheet-sort-dialog")?.open === true },
+        { act: "setValue", label: "머리글 행", mark: false, find: () => document.getElementById("sheet-sort-header"), checked: hasHeader },
+        { act: "setValue", label: "정렬 기준 열", mark: false, find: () => document.getElementById("sheet-sort-col-0"), value: String(targetCol) },
+        { act: "setValue", label: "정렬 순서", mark: false, find: () => document.getElementById("sheet-sort-order-0"), value: order },
+        { act: "click", label: "정렬 확인", mark: false, find: () => document.getElementById("btn-sheet-sort-apply"), expect: () => document.getElementById("sheet-sort-dialog")?.open === false },
       );
       return { steps, locations: [{ module: "SHEET", label: rangeLabel, sheet: getActiveSheetName(), range: rangeLabel }] };
     }

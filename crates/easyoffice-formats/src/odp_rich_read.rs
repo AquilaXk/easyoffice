@@ -970,7 +970,7 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
         ..Default::default()
     };
     read_presentation_settings(&content_xml, &mut settings);
-    read_odp_settings_xml(&entries, &mut settings);
+    read_odp_settings_xml(&entries, &mut settings)?;
     let deck = RichSlideDeck {
         title,
         is_slideshow: false,

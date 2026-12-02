@@ -164,7 +164,7 @@
   function formatSpec(spec, run) {
     const runs = host.__EASYOFFICE_DOC_RUNS__;
     const fmt = runs ? runs.fromModelRun(run) : {};
-    if (fmt.size || fmt.spacing || fmt.scale || fmt.position || fmt.kerning || fmt.opentype || fmt.nogrid || fmt.textfx || fmt.ucolor || fmt.font || fmt.eastfont || fmt.face || fmt.color || fmt.highlight) {
+    if (fmt.size || fmt.spacing || fmt.scale || fmt.position || fmt.kerning || fmt.opentype || fmt.nogrid || fmt.textfx || fmt.ucolor || fmt.tfill || fmt.toutline || fmt.toutlinew || fmt.tglow || fmt.tshadow || fmt.treflect || fmt.font || fmt.eastfont || fmt.face || fmt.color || fmt.highlight) {
       spec = runs.buildRunSpec(fmt, [spec]);
     } else {
       [["strike", "s"], ["underline", "u"], ["italic", "em"], ["bold", "strong"]].forEach(([flag, tag]) => {
@@ -513,7 +513,7 @@
   // shows after opening and is written again by the next save; styled blank cells are kept too.
   // The position-bound parts of a sheet in an open answer: merges, hidden rows and columns, the filter
   // (PD-194, PD-198), the view (PD-208) and the tables (PD-224).
-  const LAYOUT_KEYS = ["merges", "hiddenRows", "hiddenCols", "rowHeights", "defaultRowHeight", "defaultColWidth", "defaultColPx", "filter", "freeze", "tabColor", "hidden", "veryHidden", "outline", "page", "protect", "unlockedRows", "unlockedCols", "tables", "charts", "pivots", "images", "notes"];
+  const LAYOUT_KEYS = ["merges", "hiddenRows", "hiddenCols", "rowHeights", "defaultRowHeight", "defaultColWidth", "defaultColPx", "filter", "freeze", "tabColor", "hidden", "veryHidden", "outline", "page", "protect", "unlockedRows", "unlockedCols", "tables", "charts", "pivots", "images", "shapes", "notes", "sparklines"];
 
   function buildSheetStore(sheets) {
     const codec = host.__EASYOFFICE_SHEET_STYLE_CODEC__;

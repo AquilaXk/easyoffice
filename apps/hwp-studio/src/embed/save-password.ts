@@ -60,8 +60,18 @@ export function createSavePassword(
   onSet: () => void = () => {},
   onClear: () => void = () => {},
   hasOpenedProtection: () => boolean = () => false,
+  getGeneration?: () => number,
 ): SavePassword {
   let held: { password: string; generation: number } | null = null;
+
+  const hasCurrentHeld = (): boolean => {
+    if (held === null) return false;
+    if (getGeneration && held.generation !== getGeneration()) {
+      held = null;
+      return false;
+    }
+    return true;
+  };
 
   const passwordOf = (wasm: DocumentBridge): string | null => {
     if (held !== null && held.generation !== wasm.documentGeneration) held = null;
@@ -91,7 +101,7 @@ export function createSavePassword(
   const clearCommand: CommandDef = {
     id: CLEAR_DOCUMENT_PASSWORD_COMMAND_ID,
     label: '문서 암호 해제',
-    canExecute: (ctx) => ctx.hasDocument && (held !== null || hasOpenedProtection()),
+    canExecute: (ctx) => ctx.hasDocument && (hasCurrentHeld() || hasOpenedProtection()),
     execute(services) {
       const wasProtected = passwordOf(services.wasm) !== null || services.wasm.requiresPasswordForSave;
       held = null;

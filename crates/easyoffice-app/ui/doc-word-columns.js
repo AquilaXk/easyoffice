@@ -69,12 +69,15 @@
       const active = range && host.__EASYOFFICE_DOC_RUNS__?.blocksInRange?.(root, range)?.[0];
       const blocks = sectionBlocksOf(root, active);
       if (blocks.length === 0) return false;
-      const look = `${gap},${sep ? 1 : 0},${count === 2 && narrow === "first" ? 1 : count === 2 && narrow === "last" ? 2 : 0}`;
+      const secNarrow = count === 2 && (narrow === "first" || narrow === "last") ? narrow : "none";
+      const colsAttr = `${count},${secNarrow === "none" ? 1 : 0},${gap}`;
+      const lookAttr = sep || secNarrow !== "none" ? `${sep ? 1 : 0},${secNarrow}` : "";
       env.runs.withUndo(() => {
         for (const el of blocks) {
           if (count > 1) {
-            el.dataset.eoCols = String(count);
-            el.dataset.eoColLook = look;
+            el.dataset.eoCols = colsAttr;
+            if (lookAttr) el.dataset.eoColLook = lookAttr;
+            else delete el.dataset.eoColLook;
           } else {
             delete el.dataset.eoCols;
             delete el.dataset.eoColLook;
@@ -104,6 +107,7 @@
       for (const el of root.querySelectorAll("[data-eo-cols], [data-eo-cols-look], [data-eo-col-look]")) {
         delete el.dataset.eoCols;
         delete el.dataset.eoColLook;
+        delete el.dataset.eoColsLook;
       }
       sync(root);
       return { changed: true };

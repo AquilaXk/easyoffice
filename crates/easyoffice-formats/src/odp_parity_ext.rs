@@ -20,7 +20,7 @@ use crate::rich_slide_ext::{
 use crate::rich_slide_guides::{SlideGuide, GUIDE_UNITS_PER_PT, MAX_GUIDE_POS, MAX_SLIDE_GUIDES};
 use crate::rtf_xml_helpers::extract_attr;
 use crate::xml_stream::{attr, XmlEvent, XmlReader};
-use crate::{XmlSanitizer, ZipArchiveEntry};
+use crate::{EasyOfficeError, XmlSanitizer, ZipArchiveEntry};
 
 const MAX_SETTINGS_EVENTS: usize = 16_384;
 
@@ -133,20 +133,20 @@ pub(crate) fn build_odp_settings_xml(settings: &DeckSettings) -> Option<String> 
 }
 
 /// Reads guides, color scheme, font scheme, and master defaults from ODP `settings.xml` (Fail-Closed).
-pub(crate) fn read_odp_settings_xml(entries: &[ZipArchiveEntry], settings: &mut DeckSettings) {
+pub(crate) fn read_odp_settings_xml(
+    entries: &[ZipArchiveEntry],
+    settings: &mut DeckSettings,
+) -> Result<(), EasyOfficeError> {
     let Some(entry) = entries.iter().find(|e| e.path == "settings.xml") else {
-        return;
+        return Ok(());
     };
-    let Ok(xml) = std::str::from_utf8(&entry.data) else {
-        return;
-    };
-    if XmlSanitizer::validate_safe_xml(xml).is_err() {
-        return;
-    }
+    let xml = std::str::from_utf8(&entry.data)
+        .map_err(|_| EasyOfficeError::InvalidUtf8("ODP settings.xml UTF-8 오류".to_string()))?;
+    XmlSanitizer::validate_safe_xml(xml)?;
     let mut reader = XmlReader::with_budget(xml, MAX_SETTINGS_EVENTS);
     let mut active: Option<String> = None;
     let mut buf = String::new();
-    while let Ok(Some(ev)) = reader.next_event() {
+    while let Some(ev) = reader.next_event()? {
         match ev {
             XmlEvent::Start { name, attrs } if name.rsplit(':').next() == Some("config-item") => {
                 active = attr(&attrs, "config:name")
@@ -167,6 +167,7 @@ pub(crate) fn read_odp_settings_xml(entries: &[ZipArchiveEntry], settings: &mut 
             _ => {}
         }
     }
+    Ok(())
 }
 
 fn apply_setting_item(key: &str, val: &str, settings: &mut DeckSettings) {

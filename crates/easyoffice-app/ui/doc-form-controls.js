@@ -7,7 +7,7 @@
   const KINDS = new Set(["checkbox", "dropdown", "text"]);
 
   const elSpec = (tag, attrs, data, children) => ({ t: "el", tag, attrs: attrs || {}, data: data || {}, style: {}, children: children || [] });
-  const textSpec = (text) => ({ t: "text", text: String(text ?? "") });
+  const textSpec = (text) => ({ t: "text", v: String(text ?? "") });
 
   function cleanOptions(raw) {
     return String(raw || "")

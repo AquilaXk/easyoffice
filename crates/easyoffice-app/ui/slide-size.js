@@ -80,18 +80,26 @@
       const newStage = size.stageSizeOf(wire, nextOrient);
       const fitMode = kit.checked("slide-size-fit-ensure") ? "ensure" : "maximize";
       kit.closeDialog(DIALOG);
+      if (wire === ops.deckAspect() && nextOrient === ops.deckOrientation()) return;
       if (fitMode === "ensure" && (oldStage.w !== newStage.w || oldStage.h !== newStage.h)) {
+        deps.pushUndoSnapshot?.(false);
         const scale = Math.min(newStage.w / oldStage.w, newStage.h / oldStage.h);
         const dx = (newStage.w - oldStage.w * scale) / 2;
         const dy = (newStage.h - oldStage.h * scale) / 2;
-        for (const s of deps.slideDeckState || []) {
-          for (const el of s.elements || []) {
+        const scaleList = (list) => {
+          for (const el of list || []) {
             el.x = Math.round((el.x * scale + dx) * 100) / 100;
             el.y = Math.round((el.y * scale + dy) * 100) / 100;
             el.w = Math.max(24, Math.round(el.w * scale * 100) / 100);
             el.h = Math.max(20, Math.round(el.h * scale * 100) / 100);
           }
+        };
+        for (const s of deps.slideDeckState || []) {
+          scaleList(s.elements);
+          scaleList(s.masterElements);
         }
+        ops.setDeckSize(wire, nextOrient, { recordUndo: false });
+        return;
       }
       ops.setDeckSize(wire, nextOrient);
     }

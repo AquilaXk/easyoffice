@@ -160,8 +160,8 @@
       const textLen = (t) => String(t.data ?? t.nodeValue ?? "").length;
       const texts = docRuns.collectTextNodes(editor, editor).filter((t) => {
         if (!range.collapsed) {
-          const cmpStart = docRuns.comparePoints(editor, { node: t, offset: textLen(t) }, { node: range.startContainer, offset: range.startOffset });
-          const cmpEnd = docRuns.comparePoints(editor, { node: t, offset: 0 }, { node: range.endContainer, offset: range.endOffset });
+          const cmpStart = docRuns.comparePoints(editor, t, textLen(t), range.startContainer, range.startOffset);
+          const cmpEnd = docRuns.comparePoints(editor, t, 0, range.endContainer, range.endOffset);
           return cmpStart > 0 && cmpEnd < 0;
         }
         return t === range.startContainer;
@@ -779,6 +779,7 @@
       });
       byId("pages-insp-imgfill-file")?.addEventListener("change", (ev) => {
         const file = ev.target.files?.[0];
+        ev.target.value = "";
         if (!file) return;
         if (file.size > MAX_IMG_FILL_BYTES || !/^image\/(png|jpeg|webp)$/i.test(file.type || "")) {
           const fb = byId("status-command-feedback");

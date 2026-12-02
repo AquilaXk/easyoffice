@@ -138,6 +138,7 @@
     };
     if (typeof env?.runs?.withUndo === "function") env.runs.withUndo(run);
     else run();
+    host.__EASYOFFICE_OFFICE_PASSWORD__?.clearForModule?.("DOC");
     const fb = doc.getElementById("status-command-feedback");
     if (fb) fb.textContent = "서식 파일 적용: " + tpl.name;
     return true;

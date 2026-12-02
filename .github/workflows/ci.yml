@@ -742,7 +742,7 @@ jobs:
           if-no-files-found: error
 
       - name: Save Windows Rust fallback cache on failure
-        if: failure() && github.event_name != 'pull_request' && steps.win-rust-fallback.outputs.cache-hit != 'true'
+        if: failure() && github.event_name != 'pull_request' && steps.win-rust-cache.outputs.cache-hit != 'true' && steps.win-rust-fallback.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: |

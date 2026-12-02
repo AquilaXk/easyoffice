@@ -175,7 +175,13 @@ fn draw_sparkline_cell(
             if seg.len() >= 2 {
                 canvas.stroke_polyline(&seg, group.colors.series, lw);
             }
-            if group.markers || group.high || group.low || group.first || group.last {
+            if group.markers
+                || group.high
+                || group.low
+                || group.first
+                || group.last
+                || group.negative
+            {
                 let dot = (1.6 * scale).clamp(1.0, 3.0);
                 for (i, v) in vals.iter().enumerate() {
                     let Some(val) = *v else { continue };
@@ -187,6 +193,8 @@ fn draw_sparkline_cell(
                         Some(group.colors.first)
                     } else if group.last && i + 1 == n {
                         Some(group.colors.last)
+                    } else if group.negative && val < 0.0 {
+                        Some(group.colors.negative)
                     } else if group.markers {
                         Some(group.colors.markers)
                     } else {

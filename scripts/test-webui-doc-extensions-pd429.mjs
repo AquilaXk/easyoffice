@@ -137,7 +137,10 @@ test("PD-429 floating image offsets, table-cell image layout save, and asymmetri
   document.getElementById("doc-col-apply-to").value = "section";
   document.getElementById("btn-doc-col-ok").click();
   await flushAsyncTurns(4);
-  assert.equal(p1.dataset.eoCols, "3");
+  assert.equal(p1.dataset.eoCols, "3,1,720");
   assert.equal(p2.dataset.eoCols, undefined);
+  const secBlocks = host.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(editor);
+  assert.deepEqual(secBlocks[0].columns, { count: 3, equal: true, gapTwips: 720 });
+  assert.equal(secBlocks[1].columns, undefined);
   assert.ok(M.MAX_POS_EMU === 20000000);
 });

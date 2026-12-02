@@ -23,8 +23,8 @@ use std::fmt::Write;
 use crate::convert_hwp::ShellWriters;
 use crate::convert_open_tables::{FontIndex, NumFmtIndex};
 use crate::convert_password::{
-    accepts_loss, format_supports_open_password, open_password, password_lost,
-    REFUSED_PASSWORD_LOSS,
+    accepts_loss, format_supports_open_password, open_password, password_lost_with_open_password,
+    save_password, REFUSED_PASSWORD_LOSS,
 };
 use crate::convert_structured::convert_structured_table::{write_image_fields, write_table_extras};
 use crate::convert_structured::{
@@ -923,7 +923,8 @@ impl EasyOfficeIpcRouter {
         let src_fmt = decoded.format;
         let mut warnings = decoded.warnings.clone();
         let content = into_structured(decoded.content, &styling, pdf_options, slide_deck);
-        if !allow_loss && password_lost(&content, dst_fmt) {
+        let out_pw = save_password(entries)?;
+        if !allow_loss && password_lost_with_open_password(&content, dst_fmt, out_pw.is_some()) {
             return Ok(REFUSED_PASSWORD_LOSS.to_string());
         }
         let mut dst_bytes = encode_source_target(
@@ -935,10 +936,6 @@ impl EasyOfficeIpcRouter {
             writers,
             &mut warnings,
         )?;
-        let out_pw = match Self::optional_json_str(entries, "savePassword")? {
-            Some(pw) if !pw.is_empty() => Some(pw),
-            _ => None,
-        };
         if let Some(pw) = out_pw {
             if format_supports_open_password(dst_fmt) {
                 dst_bytes = easyoffice_formats::encrypt_ooxml_agile(&dst_bytes, pw)?;

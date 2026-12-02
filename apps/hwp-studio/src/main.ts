@@ -288,7 +288,7 @@ registry.registerAll(insertCommands);
 registry.registerAll(tableCommands);
 registry.register(cellSelectionEnterCommand);
 // 보안 ▸ 문서 암호 설정·해제·배포용 문서 편집: the password stays in this closure; a replaced document drops it (PD-396, PD-431).
-const savePassword = createSavePassword(showHwpSavePasswordDialog, () => { eventBus.emit('document-password-set'); eventBus.emit('command-state-changed'); }, () => eventBus.emit('command-state-changed'), () => wasm.requiresPasswordForSave);
+const savePassword = createSavePassword(showHwpSavePasswordDialog, () => { eventBus.emit('document-password-set'); eventBus.emit('command-state-changed'); }, () => eventBus.emit('command-state-changed'), () => wasm.requiresPasswordForSave, () => wasm.documentGeneration);
 registry.register(savePassword.command);
 registry.register(savePassword.clearCommand);
 registry.register(convertEditableCommand);

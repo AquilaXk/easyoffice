@@ -268,7 +268,9 @@
         const mode = kit.val(modeId);
         if (mode === "group") return { ok: true, value: ["group"] };
         if (mode === "custom") {
-          const n = Number(kit.val(valId).trim());
+          const raw = kit.val(valId).trim();
+          if (raw === "") return { ok: false };
+          const n = Number(raw);
           if (!Number.isFinite(n)) return { ok: false };
           return { ok: true, value: ["custom", n] };
         }
@@ -281,9 +283,11 @@
         return note("sheet-spark-opts-status", "최솟값은 최댓값보다 작아야 합니다");
       }
       const dateRaw = kit.val("sheet-spark-date-range").trim();
+      let dateAxis;
       if (dateRaw) {
         const parsed = readRange(dateRaw, getActiveSheetName());
         if (parsed.error) return note("sheet-spark-opts-status", MESSAGES.ref);
+        dateAxis = store.dataText(parsed.sheet, parsed);
       }
       const empty = kit.val("sheet-spark-empty-mode") || "zero";
       const hidden = kit.checked("sheet-spark-show-hidden");
@@ -297,7 +301,7 @@
         hidden: hidden || undefined,
         xAxis: xAxis || undefined,
         rtl: rtl || undefined,
-        dateAxis: dateRaw || undefined,
+        dateAxis,
       }))();
     }
 

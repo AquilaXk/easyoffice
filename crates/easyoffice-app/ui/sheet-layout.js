@@ -439,6 +439,7 @@
     const prevImages = json && json.images === undefined ? prev?.images : undefined;
     const prevShapes = json && json.shapes === undefined ? prev?.shapes : undefined;
     const prevNotes = json && json.notes === undefined ? prev?.notes : undefined;
+    const prevSparklines = json && json.sparklines === undefined ? prev?.sparklines : undefined;
     // The engine's answer to a row or column edit does not carry the default row height: the sheet keeps its own.
     const prevDefault = json && json.defaultRowHeight === undefined ? prev?.defaultRowHeight : null;
     let hydrated = json;
@@ -461,6 +462,7 @@
     if (prevShapes?.length && layout.shapes.length === 0) layout.shapes = structuredClone(prevShapes);
     // A fresh layout has no note index (`noteMap` is null), so the kept notes need none either.
     if (prevNotes?.length && layout.notes.length === 0) layout.notes = structuredClone(prevNotes);
+    if (prevSparklines && !layout.sparklines) layout.sparklines = structuredClone(prevSparklines);
     if (isEmpty(layout)) delete bySheet[name];
     else bySheet[name] = layout;
     touch();

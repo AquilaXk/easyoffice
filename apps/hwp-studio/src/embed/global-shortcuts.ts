@@ -82,20 +82,33 @@ export function setupGlobalShortcuts({ dispatcher, getInputHandler, getCanvasVie
     }
   }
 
-  function onGlobalKeydown(e: KeyboardEvent): void {
-    // 네이티브 입력 및 contentEditable 내부의 키는 해당 요소가 소유한다.
-    if (isTextEditingTarget(e.target)) return;
+  /** 편집기 IME 입력 요소이거나 일반(비-텍스트 입력) 포커스이면 true; 대화상자 입력 필드는 제외한다. */
+  function isChordAllowedTarget(target: EventTarget | null): boolean {
+    if (!isTextEditingTarget(target)) return true;
+    const el = target as HTMLElement | null;
+    return el?.getAttribute?.('aria-label') === '문서 편집 입력';
+  }
 
+  // Capture 단계에서 Ctrl+N,P / Ctrl+M,P 코드를 처리해 편집기 textarea 활성 상태에서도 동작하게 한다.
+  // Ctrl+M 선행 키는 업스트림 chordMapM(표 나누기·붙이기·각주·수식)과 공존하도록 전파를 막지 않는다.
+  function onOfficialChordKeydown(e: KeyboardEvent): void {
+    if (document.querySelector('.modal-overlay') || !isChordAllowedTarget(e.target)) return;
     const chord = officialChord.feed(e);
     if (chord && chord !== 'arm') {
       e.preventDefault();
+      e.stopPropagation();
       dispatcher.dispatch(chord);
       return;
     }
     if (chord === 'arm' && !e.altKey && (e.key === 'n' || e.key === 'N' || e.code === 'KeyN')) {
       e.preventDefault();
-      return;
+      e.stopPropagation();
     }
+  }
+
+  function onGlobalKeydown(e: KeyboardEvent): void {
+    // 네이티브 입력 및 contentEditable 내부의 키는 해당 요소가 소유한다.
+    if (isTextEditingTarget(e.target)) return;
 
     // PgUp/PgDn·Home/End 는 문서를 보며 움직이는 키다. 툴바 버튼·서식 콤보를 한 번
     // 누르면 포커스가 편집기 textarea 를 떠나 InputHandler 가 키를 받지 못하고, 스크롤
@@ -123,4 +136,5 @@ export function setupGlobalShortcuts({ dispatcher, getInputHandler, getCanvasVie
   }
 
   document.addEventListener('keydown', onGlobalKeydown, false);
+  document.addEventListener('keydown', onOfficialChordKeydown, true);
 }

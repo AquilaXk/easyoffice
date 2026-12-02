@@ -77,8 +77,52 @@ fn agile_rejects_excessive_spin_count_and_xxe() {
 }
 
 #[test]
+fn agile_empty_data_integrity_attributes_fail_closed() {
+    let zip = sample_zip();
+    let enc = encrypt_ooxml_agile_inner(
+        &zip, "pw", 10, &[1; 16], &[2; 16], &[3; 32], &[4; 16], &[5; 64],
+    )
+    .unwrap();
+    let mut streams = Ole2ContainerCodec::unpack(&enc).unwrap();
+    let info = streams
+        .iter_mut()
+        .find(|s| s.name == "EncryptionInfo")
+        .unwrap();
+    let xml = String::from_utf8(info.data[8..].to_vec()).unwrap();
+    let start = xml.find("<dataIntegrity ").expect("dataIntegrity tag");
+    let end = start + xml[start..].find("/>").expect("closing tag") + 2;
+    let stripped = format!(
+        "{}<dataIntegrity encryptedHmacKey=\"\" encryptedHmacValue=\"\"/>{}",
+        &xml[..start],
+        &xml[end..]
+    );
+    let mut new_info = info.data[..8].to_vec();
+    new_info.extend_from_slice(stripped.as_bytes());
+    info.data = new_info;
+    let hostile = Ole2ContainerCodec::pack(
+        &streams
+            .into_iter()
+            .map(|s| (s.name, s.data))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            decrypt_ooxml(&hostile, "pw"),
+            Err(EasyOfficeError::CorruptedContainer(_))
+        ),
+        "present <dataIntegrity> with empty HMAC attributes must fail closed"
+    );
+}
+
+#[test]
 fn standard_aes128_and_aes256_decrypt_roundtrip() {
-    for (alg_id, bits) in [(0x660Eu32, 128u32), (0x6610u32, 256u32)] {
+    for (alg_id, bits) in [
+        (0x660Eu32, 128u32),
+        (0x6610u32, 256u32),
+        (0u32, 192u32),
+        (0u32, 256u32),
+    ] {
         let zip = sample_zip();
         let salt = [0x42u8; 16];
         let pw = "StdPass!42";

@@ -132,3 +132,62 @@ fn pdf_renders_line_column_and_winloss_sparklines() {
         pdf_without.len()
     );
 }
+
+#[test]
+fn pdf_line_sparkline_paints_negative_marker_color() {
+    let mut styling = SheetStyling::default();
+    let colors = SparklineColors {
+        series: 0x11_22_33,
+        negative: 0xFE_01_02,
+        ..SparklineColors::default()
+    };
+    styling.sparklines.groups.push(SparklineGroup {
+        kind: SparklineKind::Line,
+        line_weight: 0.75,
+        empty_cells: EmptyCells::Zero,
+        display_hidden: false,
+        markers: false,
+        high: false,
+        low: false,
+        first: false,
+        last: false,
+        negative: true,
+        display_x_axis: false,
+        right_to_left: false,
+        min: AxisBound::Individual,
+        max: AxisBound::Individual,
+        date_axis: None,
+        colors,
+        sparklines: vec![Sparkline {
+            data: "Sheet1!A1:D1".to_string(),
+            row: 1,
+            col: 4,
+        }],
+    });
+    let cells = vec![
+        (0, 0, "10".to_string()),
+        (0, 1, "-5".to_string()),
+        (0, 2, "25".to_string()),
+        (0, 3, "15".to_string()),
+    ];
+    let pdf_no_neg = {
+        let mut s = styling.clone();
+        s.sparklines.groups[0].negative = false;
+        encode_sheet_pdf(
+            "NegTest",
+            &[("Sheet1".to_string(), cells.clone())],
+            &[s],
+            &[],
+        )
+        .expect("pdf without negative markers")
+    };
+    let pdf_with_neg =
+        encode_sheet_pdf("NegTest", &[("Sheet1".to_string(), cells)], &[styling], &[])
+            .expect("pdf with negative markers");
+    assert!(
+        pdf_with_neg.len() > pdf_no_neg.len(),
+        "line sparkline with negative=true ({}) must emit negative marker beyond negative=false ({})",
+        pdf_with_neg.len(),
+        pdf_no_neg.len()
+    );
+}

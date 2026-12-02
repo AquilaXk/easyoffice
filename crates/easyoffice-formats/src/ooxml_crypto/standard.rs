@@ -124,35 +124,32 @@ pub(crate) fn derive_standard_key(
     key_bytes: usize,
 ) -> ZeroizingBuf {
     let pw = password_utf16le(password);
-    let mut h = [0u8; SHA1_HASH_SIZE];
+    let mut h = ZeroizingBuf(vec![0u8; SHA1_HASH_SIZE]);
     let mut hasher = Sha1::new();
     hasher.update(salt);
     hasher.update(&pw.0);
-    h.copy_from_slice(&hasher.finalize());
+    h.0.copy_from_slice(&hasher.finalize());
 
     for iter in 0..STANDARD_SPIN_COUNT {
         let mut iter_hasher = Sha1::new();
         iter_hasher.update(iter.to_le_bytes());
-        iter_hasher.update(h);
-        h.copy_from_slice(&iter_hasher.finalize());
+        iter_hasher.update(&h.0);
+        h.0.copy_from_slice(&iter_hasher.finalize());
     }
 
     let mut final_hasher = Sha1::new();
-    final_hasher.update(h);
+    final_hasher.update(&h.0);
     final_hasher.update(0u32.to_le_bytes());
-    let h_final = final_hasher.finalize();
+    let h_final = ZeroizingBuf(final_hasher.finalize().to_vec());
 
-    let mut buf1 = [0x36u8; 64];
-    let mut buf2 = [0x5Cu8; 64];
+    let mut buf1 = ZeroizingBuf(vec![0x36u8; 64]);
+    let mut buf2 = ZeroizingBuf(vec![0x5Cu8; 64]);
     for i in 0..SHA1_HASH_SIZE {
-        buf1[i] ^= h_final[i];
-        buf2[i] ^= h_final[i];
+        buf1.0[i] ^= h_final.0[i];
+        buf2.0[i] ^= h_final.0[i];
     }
-    let x1 = Sha1::digest(buf1);
-    let x2 = Sha1::digest(buf2);
-    buf1.fill(0);
-    buf2.fill(0);
-    h.fill(0);
+    let x1 = Sha1::digest(&buf1.0);
+    let x2 = Sha1::digest(&buf2.0);
 
     let mut x3 = ZeroizingBuf(Vec::with_capacity(40));
     x3.0.extend_from_slice(&x1);
@@ -199,8 +196,8 @@ pub(crate) fn decrypt_standard(
     }
     let key_bits = match (alg_id, key_size_bits) {
         (0 | ALG_AES_128, 0 | 128) => 128usize,
-        (ALG_AES_192, 0 | 192) => 192usize,
-        (ALG_AES_256, 0 | 256) => 256usize,
+        (0, 192) | (ALG_AES_192, 0 | 192) => 192usize,
+        (0, 256) | (ALG_AES_256, 0 | 256) => 256usize,
         _ => {
             return Err(EasyOfficeError::SecurityViolation(format!(
                 "지원하지 않는 Standard 암호화 알고리즘/키 크기(alg=0x{alg_id:08X}, bits={key_size_bits})입니다."
@@ -227,24 +224,24 @@ pub(crate) fn decrypt_standard(
     }
     let mut salt = [0u8; 16];
     salt.copy_from_slice(&verifier[4..20]);
-    let mut decrypted_verifier = verifier[20..36].to_vec();
+    let mut decrypted_verifier = ZeroizingBuf(verifier[20..36].to_vec());
     let hash_size = read_u32_le(verifier, 36)? as usize;
     if hash_size != SHA1_HASH_SIZE {
         return Err(EasyOfficeError::CorruptedContainer(format!(
             "Standard verifierHashSize({hash_size})가 20이 아닙니다."
         )));
     }
-    let mut decrypted_hash = verifier[40..72].to_vec();
+    let mut decrypted_hash = ZeroizingBuf(verifier[40..72].to_vec());
 
     let key = derive_standard_key(&salt, password, key_bits / 8);
-    aes_ecb_decrypt_in_place(&key.0, &mut decrypted_verifier)?;
-    aes_ecb_decrypt_in_place(&key.0, &mut decrypted_hash)?;
+    aes_ecb_decrypt_in_place(&key.0, &mut decrypted_verifier.0)?;
+    aes_ecb_decrypt_in_place(&key.0, &mut decrypted_hash.0)?;
 
-    let expected_hash = Sha1::digest(&decrypted_verifier);
+    let expected_hash = Sha1::digest(&decrypted_verifier.0);
     if !bool::from(
         expected_hash
             .as_slice()
-            .ct_eq(&decrypted_hash[..SHA1_HASH_SIZE]),
+            .ct_eq(&decrypted_hash.0[..SHA1_HASH_SIZE]),
     ) {
         return Err(EasyOfficeError::WrongPassword);
     }

@@ -32,11 +32,7 @@ use crate::{EasyOfficeError, RichImage, XmlSanitizer};
 
 const ANGLE_UNIT: f64 = 60_000.0;
 const P14_MEDIA_EXT_URI: &str = "{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}";
-const P14_NS: &str = concat!(
-    "http://schemas.micro",
-    "soft.com/office/power",
-    "point/2010/main"
-);
+const P14_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
 const AUDIO_REL: &str = "audio";
 
 fn write_fill_ext(

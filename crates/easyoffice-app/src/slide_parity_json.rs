@@ -546,6 +546,11 @@ pub(crate) fn parse_bullet_levels(obj: &JsonObject) -> Result<Vec<u8>, EasyOffic
         return Ok(Vec::new());
     };
     let arr = as_array(v, "bulletLevels")?;
+    if arr.len() > MAX_SLIDE_RICH_PARAS {
+        return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+            "슬라이드 개요 수준 수가 상한({MAX_SLIDE_RICH_PARAS})을 초과했습니다."
+        )));
+    }
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
         let StrictJsonValue::Number(raw) = item else {
@@ -559,4 +564,21 @@ pub(crate) fn parse_bullet_levels(obj: &JsonObject) -> Result<Vec<u8>, EasyOffic
         out.push(lvl);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_bullet_levels_rejects_arrays_beyond_budget() {
+        let items: Vec<StrictJsonValue> = (0..=MAX_SLIDE_RICH_PARAS)
+            .map(|_| StrictJsonValue::Number("0".to_string()))
+            .collect();
+        let obj = vec![("bulletLevels".to_string(), StrictJsonValue::Array(items))];
+        assert!(matches!(
+            parse_bullet_levels(&obj),
+            Err(EasyOfficeError::ResourceBudgetExceeded(_))
+        ));
+    }
 }

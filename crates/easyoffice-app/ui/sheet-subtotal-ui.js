@@ -135,7 +135,8 @@
       }
       layoutApi.setOutline(sheet, outline);
       const page = layoutApi.pageOf(sheet) || {};
-      const keptBreaks = (page.rowBreaks || []).filter((r) => r < region.r1 || r > lastRow);
+      const clearEnd = Math.max(region.r2, lastRow);
+      const keptBreaks = (page.rowBreaks || []).filter((r) => r < region.r1 || r > clearEnd);
       const mergedBreaks = [...new Set([...keptBreaks, ...(Array.isArray(pageBreaks) ? pageBreaks.filter((r) => r >= 2) : [])])].sort((a, b) => a - b);
       if (mergedBreaks.length > 0 || page.rowBreaks?.length > 0) {
         const nextPage = { ...page };

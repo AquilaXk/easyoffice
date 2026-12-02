@@ -434,15 +434,16 @@ fn parse_agile_xml(xml: &str) -> Result<AgileDescriptor, EasyOfficeError> {
                     "dataIntegrity" => {
                         let key_b64 = attr_map("encryptedHmacKey").unwrap_or_default();
                         let val_b64 = attr_map("encryptedHmacValue").unwrap_or_default();
-                        if !key_b64.is_empty() && !val_b64.is_empty() {
-                            data_integrity = Some(AgileDataIntegrity {
-                                encrypted_hmac_key: decode_b64_attr(&key_b64, "encryptedHmacKey")?,
-                                encrypted_hmac_value: decode_b64_attr(
-                                    &val_b64,
-                                    "encryptedHmacValue",
-                                )?,
-                            });
+                        if key_b64.is_empty() || val_b64.is_empty() {
+                            return Err(EasyOfficeError::CorruptedContainer(
+                                "Agile dataIntegrity 속성이 누락되었거나 비어 있습니다."
+                                    .to_string(),
+                            ));
                         }
+                        data_integrity = Some(AgileDataIntegrity {
+                            encrypted_hmac_key: decode_b64_attr(&key_b64, "encryptedHmacKey")?,
+                            encrypted_hmac_value: decode_b64_attr(&val_b64, "encryptedHmacValue")?,
+                        });
                     }
                     "keyEncryptor" => {
                         in_password_encryptor = attr_map("uri").as_deref() == Some(PASSWORD_URI);
@@ -735,30 +736,34 @@ pub fn decrypt_ooxml(ole2_bytes: &[u8], password: &str) -> Result<Vec<u8>, EasyO
 pub fn encrypt_ooxml_agile(zip_bytes: &[u8], password: &str) -> Result<Vec<u8>, EasyOfficeError> {
     let mut key_data_salt = [0u8; 16];
     let mut password_salt = [0u8; 16];
-    let mut secret_key = [0u8; 32];
-    let mut verifier_input = [0u8; 16];
-    let mut hmac_key = [0u8; 64];
+    let mut secret_key = ZeroizingBuf(vec![0u8; 32]);
+    let mut verifier_input = ZeroizingBuf(vec![0u8; 16]);
+    let mut hmac_key = ZeroizingBuf(vec![0u8; 64]);
     let rand_err = |_| EasyOfficeError::SecurityViolation("CSPRNG 난수 생성 실패".to_string());
     getrandom::fill(&mut key_data_salt).map_err(rand_err)?;
     getrandom::fill(&mut password_salt).map_err(rand_err)?;
-    getrandom::fill(&mut secret_key).map_err(rand_err)?;
-    getrandom::fill(&mut verifier_input).map_err(rand_err)?;
-    getrandom::fill(&mut hmac_key).map_err(rand_err)?;
+    getrandom::fill(&mut secret_key.0).map_err(rand_err)?;
+    getrandom::fill(&mut verifier_input.0).map_err(rand_err)?;
+    getrandom::fill(&mut hmac_key.0).map_err(rand_err)?;
 
-    let res = encrypt_ooxml_agile_inner(
+    let secret_arr: &[u8; 32] = secret_key.0.as_slice().try_into().expect("32-byte key");
+    let verifier_arr: &[u8; 16] = verifier_input
+        .0
+        .as_slice()
+        .try_into()
+        .expect("16-byte verifier");
+    let hmac_arr: &[u8; 64] = hmac_key.0.as_slice().try_into().expect("64-byte hmac key");
+
+    encrypt_ooxml_agile_inner(
         zip_bytes,
         password,
         AGILE_DEFAULT_SPIN_COUNT,
         &key_data_salt,
         &password_salt,
-        &secret_key,
-        &verifier_input,
-        &hmac_key,
-    );
-    secret_key.fill(0);
-    verifier_input.fill(0);
-    hmac_key.fill(0);
-    res
+        secret_arr,
+        verifier_arr,
+        hmac_arr,
+    )
 }
 
 #[expect(

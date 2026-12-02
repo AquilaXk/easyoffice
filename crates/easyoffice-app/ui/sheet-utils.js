@@ -619,11 +619,14 @@
     }
     const style = {};
     const styleProps = [
-      "fontWeight", "fontStyle", "textDecoration", "fontSize", "color", "backgroundColor",
-      "borderStyle", "borderTop", "borderRight", "borderBottom", "borderLeft",
-      "width", "height", "tableLayout", "columnCount",
-      "padding", "paddingLeft", "paddingRight", "textIndent", "marginTop", "marginBottom",
-      "fontFamily", "lineHeight", "textAlign", "verticalAlign", "outline", "transform",
+      "display", "fontWeight", "fontStyle", "textDecoration", "textDecorationStyle", "textDecorationColor", "textDecorationThickness",
+      "fontSize", "color", "backgroundColor", "backgroundImage", "opacity", "letterSpacing", "fontKerning",
+      "fontVariantCaps", "fontVariantLigatures", "fontVariantNumeric", "fontFeatureSettings", "textTransform",
+      "textEmphasisStyle", "textEmphasisPosition", "webkitTextFillColor", "webkitTextStroke", "textShadow",
+      "borderStyle", "borderColor", "borderWidth", "borderTop", "borderRight", "borderBottom", "borderLeft",
+      "width", "height", "tableLayout", "columnCount", "columnGap", "columnRule", "clipPath", "writingMode", "textOrientation",
+      "padding", "paddingLeft", "paddingRight", "textIndent", "marginTop", "marginBottom", "marginLeft", "marginRight",
+      "fontFamily", "lineHeight", "textAlign", "verticalAlign", "outline", "transform", "transformOrigin",
     ];
     if (node.style) {
       styleProps.forEach((prop) => {
