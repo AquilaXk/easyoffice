@@ -101,7 +101,7 @@ export const DRAWN_SIZES = new Map([
   [".sheet-slicer-btn .eo-icon", ["height"]],
   [".tool-dialog #sheet-font-sample", ["height", "min-height"]],
   ["#sheet-note-dialog .sheet-note-textarea", ["min-height"]],
-  [".slide-chart-series-input", ["min-height"]],
+  ["#doc-chart-series, #slide-chart-series", ["min-height"]],
   [".pages-insp-seg .eo-glyph-btn [data-icon], .pages-insp-seg .eo-glyph-btn svg", ["height"]],
   // toolbar.css (PD-384): toolbar icons, the colour-bar sprite, palette swatches and the notes field's rows.
   [".tb-sprite", ["height"]],
@@ -121,7 +121,7 @@ export const DRAWN_SIZES = new Map([
   [".md-icon", ["height"]],
   [".md-arrow .eo-icon", ["height"]],
   // board.css (PD-384): the chart series field's rows and the colour chip of the style bar.
-  [".board-chart-series-input", ["min-height"]],
+  ["#board-chart-series", ["min-height"]],
   [".board-style-group .dialog-swatch-chip", ["height"]],
   // content.css (PD-384): the comment field keeps its rows.
   ["#doc-comment-dialog .doc-comment-textarea", ["min-height"]],

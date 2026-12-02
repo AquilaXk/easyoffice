@@ -23,7 +23,7 @@ const TOKENS = ui("tokens.css");
 
 const SIZE_VIOLATION_COUNTS = {};
 const GLYPH_ARROW_COUNT = 0;
-const WIDGET_CLASS_COUNT = 24;
+const WIDGET_CLASS_COUNT = 16;
 
 const sameList = (actual, known, what) => {
   const added = actual.filter((item) => !known.includes(item));

@@ -318,7 +318,7 @@
   overflow-wrap: anywhere;
 }
 
-.board-chart-series-input {
+#board-chart-series {
   height: auto;
   min-height: 64px;
   padding: var(--space-3) var(--space-4);

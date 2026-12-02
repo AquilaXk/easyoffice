@@ -5,7 +5,7 @@ import { baseSteps } from "./base.mjs";
 import { copilotDocSteps, copilotSlideSteps } from "./copilot.mjs";
 import { copilotBasePointerSteps, copilotBoardPointerSteps, copilotSheetPointerSteps } from "./copilot-pointer.mjs";
 import { copilotRealBaseSteps, copilotRealBoardSteps, copilotRealDocSteps, copilotRealSheetSteps, copilotRealSlideSteps } from "./copilot-real.mjs";
-import { baseDialogSteps, docDialogSteps, pdfDialogSteps, sheetDialogSteps, slideDialogSteps } from "./dialogs.mjs";
+import { baseDialogSteps, boardDialogSteps, docDialogSteps, pdfDialogSteps, sheetDialogSteps, slideDialogSteps } from "./dialogs.mjs";
 import { docSteps } from "./doc.mjs";
 import { hwpInsertBelowSteps, hwpPointerSteps } from "./hwp.mjs";
 import { hwpMenuSteps } from "./hwp-menu.mjs";
@@ -32,7 +32,7 @@ try {
       { module: "HWP", steps: [...hwpMenuSteps, ...hwpInsertBelowSteps, ...hwpPointerSteps] },
       { module: "SLIDE", steps: [...slideParitySteps, ...copilotSlideSteps, ...copilotRealSlideSteps, ...slideDialogSteps] },
       { module: "BASE", steps: [...baseSteps, ...copilotBasePointerSteps, ...copilotRealBaseSteps, ...baseDialogSteps] },
-      { module: "BOARD", steps: [...copilotBoardPointerSteps, ...copilotRealBoardSteps] },
+      { module: "BOARD", steps: [...copilotBoardPointerSteps, ...copilotRealBoardSteps, ...boardDialogSteps] },
       { module: "PDF", steps: pdfDialogSteps },
     ],
   });

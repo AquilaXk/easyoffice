@@ -7,8 +7,8 @@ import { KNOWN_DIALOG_VIOLATIONS } from "./dialog-known.mjs";
 // element and the measured values. What a dialog already breaks is listed per step in dialog-known.mjs; that list only shrinks.
 //
 // A dialog that needs a selection or an object gets it in its opening steps (a pasted table, a pasted picture, a made table).
-// The slide, PDF and base windows have their own lists. The base import dialog (it opens after a file is chosen), the
-// slide and PDF dialogs that need a loaded file, and the pivot and chart sub-dialogs are not covered yet.
+// The slide, PDF, base and board windows have their own lists. Only dialogs that require a loaded external file or alert-only
+// modal state remain outside the static menu sweep.
 
 const click = (selector) => (page) => page.evaluate((target) => document.querySelector(target).click(), selector);
 const choose = (selector, value) => (page) => page.evaluate(([target, picked]) => {
@@ -56,6 +56,33 @@ async function openPicture(page) {
   });
 }
 
+/** Sets up A1=10, B1==A1*2 and solves Goal Seek (B1 -> 20 by changing A1) to open the result dialog. */
+async function openGoalSeekResult(page) {
+  await page.click('#pane-sheet td[data-cell="A1"]');
+  await page.keyboard.type("10");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("=A1*2");
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => {
+    document.querySelector('[data-sheet-act="goal-seek"]').click();
+    document.getElementById("sheet-goalseek-formula").value = "B1";
+    document.getElementById("sheet-goalseek-goal").value = "20";
+    document.getElementById("sheet-goalseek-changing").value = "A1";
+    document.getElementById("btn-sheet-goalseek-ok").click();
+  });
+}
+
+/** Defines a named range then opens the 이름 붙여넣기 dialog. */
+async function defineAndPasteName(page) {
+  await page.evaluate(() => {
+    document.querySelector('[data-sheet-act="name-define"]').click();
+    document.getElementById("sheet-name-edit-name").value = "매출";
+    document.getElementById("sheet-name-edit-refers").value = "=Sheet1!$A$1";
+    document.getElementById("btn-sheet-name-edit-apply").click();
+    document.querySelector('[data-sheet-act="name-paste"]').click();
+  });
+}
+
 const CELL_FORMAT = click('[data-sheet-numfmt="dialog"]');
 const PAGE_SETUP = click('[data-sheet-act="page-setup"]');
 
@@ -90,10 +117,18 @@ const SHEET_DIALOGS = [
   ["통합", "sheet-consolidate-dialog", [typeColumn, click('[data-sheet-act="consolidate"]')]],
   ["스파크라인 만들기", "sheet-spark-dialog", [typeColumn, click('[data-sheet-act="spark-line"]')]],
   ["스파크라인 표식 색", "sheet-spark-markers-dialog", [typeColumn, makeSparkline, click('[data-spark-act="marker-colors"]')]],
+  ["스파크라인 축·표시 옵션", "sheet-spark-opts-dialog", [typeColumn, makeSparkline, click('[data-spark-act="axis-opts"]')]],
   ["고급 필터", "sheet-advfilter-dialog", [typeColumn, click('[data-sheet-act="adv-filter"]')]],
   ["셀 스타일", "sheet-cellstyle-dialog", [click('[data-sheet-act="cell-styles"]')]],
   ["새 셀 스타일", "sheet-newcellstyle-dialog", [click('[data-sheet-act="cell-styles"]'), click("#btn-sheet-cellstyle-new")]],
   ["목표값 찾기", "sheet-goalseek-dialog", [typeColumn, click('[data-sheet-act="goal-seek"]')]],
+  ["목표값 찾기 상태", "sheet-goalseek-result-dialog", [openGoalSeekResult]],
+  ["범위 편집 허용", "sheet-ranges-dialog", [click('[data-sheet-act="range-allow"]')]],
+  ["새 범위 편집 허용", "sheet-range-edit-dialog", [click('[data-sheet-act="range-allow"]'), click("#btn-sheet-ranges-new")]],
+  ["셀 삽입", "sheet-cell-shift-dialog", [click('[data-sheet-ctx="cell-insert"]')]],
+  ["그룹", "sheet-group-dialog", [click('[data-sheet-act="group"]')]],
+  ["시트 숨기기 취소", "sheet-tab-unhide-dialog", [click('[data-sheet-act="tab-insert"]'), click('[data-sheet-act="tab-hide"]'), click('[data-sheet-act="tab-unhide"]')]],
+  ["이름 붙여넣기", "sheet-name-paste-dialog", [defineAndPasteName]],
   ["피벗 테이블", "sheet-pivot-dialog", [typeColumn, click('[data-studio-menu-cmd="sheet-mod-pivot"]')]],
   ["차트", "sheet-chart-dialog", [typeColumn, click('[data-studio-menu-cmd="insert-chart"]')]],
   ["하이퍼링크", "sheet-link-dialog", [click('[data-studio-menu-cmd="insert-link"]')]],
@@ -181,6 +216,14 @@ const DOC_DIALOGS = [
   ["하이픈 넣기", "doc-hyphenation-dialog", [DOC_MENU("layout-hyphen-options")]],
   ["서식 파일로 새로 만들기", "doc-template-dialog", [DOC_MENU("doc-template-new")]],
   ["양식 컨트롤", "doc-form-dialog", [selectDocText, DOC_MENU("insert-form-control")]],
+  ["텍스트 효과", "doc-textfx-dialog", [selectDocText, FONT_DIALOG, click("#btn-doc-font-effects")]],
+  ["글꼴 기본값 설정", "doc-font-default-dialog", [selectDocText, FONT_DIALOG, click("#btn-doc-font-default")]],
+  ["도형 삽입", "doc-shape-dialog", [DOC_MENU("insert-shape")]],
+  ["문서 검사", "doc-inspect-dialog", [click('[data-verify-act="doc-inspect"]')]],
+  ["문서 암호화", "office-password-dialog", [DOC_MENU("doc-encrypt")]],
+  ["문서 암호 열기", "office-open-password-dialog", [(page) => page.evaluate(() => { void window.__EASYOFFICE_OFFICE_PASSWORD__.promptOpenPassword(document); })]],
+  ["다른 형식으로 내보내기", "export-dialog", [click('[data-export-dialog="true"]')]],
+  ["함수 마법사", "doc-fn-dialog", [pasteTable, DOC_MENU("data-fn-browser")]],
 ];
 
 /** Violations the step may still have (`KNOWN_DIALOG_VIOLATIONS`), minus what the browser's fonts decide: a clipped box is listed but its absence is not an error. */
@@ -255,11 +298,21 @@ const PDF_DIALOGS = [
   ["페이지 분할·병합", "pdf-splitmerge-dialog", [(page) => page.evaluate(() => document.getElementById("pdf-splitmerge-dialog").showModal())]],
   ["문서 구조", "outline-dialog", [click('[data-studio-menu-cmd="view-outline"]')]],
   ["개인정보 지우기", "pii-dialog", [click('[data-studio-menu-cmd="scrub-pii"]')]],
+  ["문서 보안 검사", "security-dialog", [click('[data-studio-menu-cmd="review-verify"]')]],
+  ["제품 정보", "about-dialog", [click('[data-about-open="true"]')]],
 ];
 
 const BASE_DIALOGS = [
   ["필드 추가", "base-field-dialog", [press("#btn-base-add-field")]],
   ["필드 설정", "base-field-dialog", [press(".base-field-edit-btn")]],
+  ["표 데이터 가져오기", "base-import-dialog", [press("#btn-base-import")]],
+];
+
+const BOARD_DIALOGS = [
+  ["요소 분석", "board-analysis-dialog", [press("#btn-board-analyze")]],
+  ["차트 데이터 편집", "board-chart-dialog", [press("#btn-board-add-chart"), wait(".board-node--chart"), (page) => page.evaluate(() => {
+    document.querySelector(".board-node--chart").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  })]],
 ];
 
 export const sheetDialogSteps = SHEET_DIALOGS.map(layoutStep);
@@ -267,3 +320,4 @@ export const docDialogSteps = DOC_DIALOGS.map(layoutStep);
 export const slideDialogSteps = SLIDE_DIALOGS.map(layoutStep);
 export const pdfDialogSteps = PDF_DIALOGS.map(layoutStep);
 export const baseDialogSteps = BASE_DIALOGS.map(layoutStep);
+export const boardDialogSteps = BOARD_DIALOGS.map(layoutStep);

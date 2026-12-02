@@ -164,6 +164,17 @@
               const r = cellEl(last)()?.getBoundingClientRect();
               return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 0, y: 0 };
             },
+            selectionRect: (x, y) => {
+              const a = cellEl(first)()?.getBoundingClientRect();
+              if (!a) return null;
+              const hit = document.elementFromPoint?.(x, y)?.closest?.("td[data-cell]");
+              const b = hit?.getBoundingClientRect() || a;
+              const left = Math.min(a.left, b.left);
+              const top = Math.min(a.top, b.top);
+              const right = Math.max(a.right, b.right);
+              const bottom = Math.max(a.bottom, b.bottom);
+              return { left, top, right, bottom, width: right - left, height: bottom - top };
+            },
             expect: picked,
           },
         ],
@@ -245,22 +256,30 @@
       const rangeLabel = first === last ? first : `${first}:${last}`;
       const sheetName = getActiveSheetName();
       const beforeCount = host.__EASYOFFICE_SHEET_LAYOUT__?.chartsOf?.(sheetName)?.length || 0;
-      const chartMenuItem = () => document.querySelector('[data-menu="insert-object"] [data-studio-menu-cmd="sheet-mod-chart"]');
+      const chartMenuItem = () => document.querySelector('[data-menu="insert-object"] [data-studio-menu-cmd="insert-chart"]');
       steps.push(
-        { act: "click", label: "삽입 메뉴", find: () => document.querySelector('[data-menu="insert-object"] > .menu-title'), expect: () => (chartMenuItem()?.getBoundingClientRect().height || 0) > 0 },
-        { act: "click", label: "차트", find: chartMenuItem, expect: () => document.getElementById("sheet-chart-dialog")?.open === true },
-        { act: "setValue", label: "차트 종류", find: () => document.getElementById("sheet-chart-type"), value: chartType },
-        { act: "setValue", label: "데이터 범위", find: () => document.getElementById("sheet-chart-range"), value: rangeLabel },
+        { act: "click", label: "삽입 메뉴", mark: false, find: () => document.querySelector('[data-menu="insert-object"] > .menu-title'), expect: () => (chartMenuItem()?.getBoundingClientRect().height || 0) > 0 },
+        { act: "click", label: "차트", mark: false, find: chartMenuItem, expect: () => document.getElementById("sheet-chart-dialog")?.open === true },
+        { act: "setValue", label: "차트 종류", mark: false, find: () => document.getElementById("sheet-chart-type"), value: chartType },
+        { act: "setValue", label: "데이터 범위", mark: false, find: () => document.getElementById("sheet-chart-range"), value: rangeLabel },
       );
       if (op.title) {
-        steps.push({ act: "setValue", label: "차트 제목", find: () => document.getElementById("sheet-chart-heading"), value: String(op.title) });
+        steps.push({ act: "setValue", label: "차트 제목", mark: false, find: () => document.getElementById("sheet-chart-heading"), value: String(op.title) });
       }
-      steps.push({
-        act: "click",
-        label: "차트 확인",
-        find: () => document.getElementById("btn-sheet-chart-ok"),
-        expect: () => document.getElementById("sheet-chart-dialog")?.open === false && (host.__EASYOFFICE_SHEET_LAYOUT__?.chartsOf?.(sheetName)?.length || 0) > beforeCount,
-      });
+      steps.push(
+        {
+          act: "click",
+          label: "차트 확인",
+          mark: false,
+          find: () => document.getElementById("btn-sheet-chart-ok"),
+          expect: () => document.getElementById("sheet-chart-dialog")?.open === false && (host.__EASYOFFICE_SHEET_LAYOUT__?.chartsOf?.(sheetName)?.length || 0) > beforeCount,
+        },
+        {
+          act: "click",
+          label: "차트 배치",
+          find: () => document.querySelector("#sheet-chart-layer > :last-child"),
+        },
+      );
       return { steps, locations: [{ module: "SHEET", label: `차트 (${rangeLabel})`, sheet: sheetName, range: rangeLabel }] };
     }
 
@@ -273,7 +292,7 @@
       const targetCol = range.c1 + colOffset;
       const order = op.ascending === false ? "desc" : "asc";
       const hasHeader = op.hasHeader !== false;
-      const sortItem = () => document.querySelector('[data-menu="data"] [data-studio-menu-cmd="data-sort"]');
+      const sortItem = () => document.querySelector('[data-menu="data"] [data-sheet-act="sort-dialog"]');
       steps.push(
         { act: "click", label: "데이터 메뉴", find: () => document.querySelector('[data-menu="data"] > .menu-title'), expect: () => (sortItem()?.getBoundingClientRect().height || 0) > 0 },
         { act: "click", label: "사용자 지정 정렬", find: sortItem, expect: () => document.getElementById("sheet-sort-dialog")?.open === true },

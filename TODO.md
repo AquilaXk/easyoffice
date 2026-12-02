@@ -42,7 +42,7 @@
 - [ ] 서체 스타일 팝업(PD-368)을 Windows·Linux 실기기로 확인: 변형을 고른 글자가 그려지는지(안 그려지면 font-weight·font-stretch를 함께 쓴다), 한국어 스타일 이름, 변형을 고른 DOCX를 다른 워드프로세서로 열기
 
 ## 디자인 가드 (PD-375)
-- [ ] 레이아웃 단계가 아직 열지 않는 대화상자: BASE 가져오기(파일을 고른 뒤 열림), 파일이 필요한 슬라이드·PDF 대화상자, 시트 피벗·차트 하위 대화상자(PD-389), 시트 `목표값 찾기 상태`(답을 구한 뒤 열림, PD-400)
+- [ ] 레이아웃 단계가 아직 열지 않는 대화상자: 외부 파일을 불러온 뒤에만 열리는 일부 슬라이드·PDF·경고 전용 대화상자, `KNOWN_WIDGET_CLASSES` 남은 16종 키트 전환
 
 ## 배포
 - [ ] 릴리스 발행 잡의 쓰기 403: 수동 실행(`workflow_dispatch`)에서만 나서 릴리스를 태그 push로 시작해 우회 중이다. 원인은 미확정이고, 수동 실행이 필요해질 때 "Record the token's release access…" 경고와 `x-accepted-github-permissions`·`x-github-request-id`로 확정한다(PD-283 6항 (d))

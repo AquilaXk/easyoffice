@@ -829,7 +829,7 @@
         const typeSel = domEl(doc, "select", { id: "board-chart-type", className: "dialog-select" }, Object.entries(CHART_LABELS).map(([value, text]) => domEl(doc, "option", { value, text })));
         const titleIn = domEl(doc, "input", { id: "board-chart-title", type: "text", className: "dialog-text-input" });
         const catsIn = domEl(doc, "input", { id: "board-chart-categories", type: "text", className: "dialog-text-input" });
-        const serIn = domEl(doc, "textarea", { id: "board-chart-series", className: "dialog-text-input board-chart-series-input" });
+        const serIn = domEl(doc, "textarea", { id: "board-chart-series", className: "dialog-text-input" });
         for (const [labelText, field] of [["차트 종류", typeSel], ["제목", titleIn], ["항목", catsIn], ["계열", serIn]]) {
           body.appendChild(domEl(doc, "div", { className: "dialog-row" }, [domEl(doc, "label", { className: "dialog-label", for: field.id, text: labelText }), field]));
         }

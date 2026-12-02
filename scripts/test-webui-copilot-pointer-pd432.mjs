@@ -40,6 +40,11 @@ test("PD-432: sheet real planner supports extended formatting (italic, underline
   assert.ok(chartPlan.steps.some((s) => s.act === "setValue" && s.value === "line"));
   assert.ok(chartPlan.steps.some((s) => s.act === "setValue" && s.value === "추이"));
   assert.ok(chartPlan.steps.some((s) => s.act === "click" && s.label === "차트 확인"));
+  for (const step of chartPlan.steps) {
+    if (step.label !== "차트 배치" && typeof step.find === "function") {
+      assert.ok(step.find(), `chartPlan step '${step.label}' must resolve a real DOM element`);
+    }
+  }
 
   // Sort support
   assert.equal(planner.supports({ op: "sheet.sort_filter", action: "sort", range: "A1:C5", colOffset: 1, ascending: false }), 2);
@@ -49,6 +54,11 @@ test("PD-432: sheet real planner supports extended formatting (italic, underline
   assert.ok(sortPlan.steps.some((s) => s.act === "setValue" && s.value === "3"));
   assert.ok(sortPlan.steps.some((s) => s.act === "setValue" && s.value === "desc"));
   assert.ok(sortPlan.steps.some((s) => s.act === "click" && s.label === "정렬 확인"));
+  for (const step of sortPlan.steps) {
+    if (step.label !== "정렬 기준 열" && step.label !== "정렬 순서" && typeof step.find === "function") {
+      assert.ok(step.find(), `sortPlan step '${step.label}' must resolve a real DOM element`);
+    }
+  }
 });
 
 test("PD-432: embedded HWP real planner points at target paragraph and runs through bridge", async () => {

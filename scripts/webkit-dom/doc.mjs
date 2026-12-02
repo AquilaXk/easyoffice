@@ -142,15 +142,19 @@ export const docSteps = [
       const plain = el.parentElement.firstChild;
       const range = document.createRange();
       range.selectNodeContents(plain);
+      const plainRect = range.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
       return {
         data: [el.dataset.eoScale, el.dataset.eoPosition, el.dataset.eoKerning],
-        stretch: style.fontStretch,
+        transform: style.transform,
+        widthRatio: plainRect.width > 0 ? elRect.width / plainRect.width : 0,
         kerning: style.fontKerning,
-        raised: range.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
+        raised: plainRect.bottom - elRect.bottom,
       };
     });
     assert.deepEqual(run.data, ["150", "8", "24"]);
-    assert.equal(run.stretch, "150%");
+    assert.equal(run.transform, "matrix(1.5, 0, 0, 1, 0, 0)");
+    assert.ok(run.widthRatio > 1.35, `scaled run renders wider than plain neighbour: ratio=${run.widthRatio}`);
     assert.equal(run.kerning, "normal");
     assert.ok(run.raised > 4.5, `the run sits 4 pt (5.3 px) above its neighbour's baseline: ${run.raised}`);
     const runs = await page.evaluate(() => window.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(document.querySelector("#doc-editor")).flatMap((b) => b.runs || []));

@@ -140,7 +140,7 @@
           const y = from.y + (to.y - from.y) * k;
           cursor.place(x, y);
           actuator.moveTo(x, y);
-          onFrame?.();
+          onFrame?.(x, y);
         });
         guard();
         actuator.up();
@@ -238,7 +238,17 @@
           const el = need(step);
           const from = await pointAt(el, step.hint);
           const to = step.to(el, from);
-          await dragBetween(from, to);
+          const onFrame = typeof step.selectionRect === "function"
+            ? (x, y) => {
+              const r = step.selectionRect(x, y, el, from, to);
+              if (r) cursor.setSelection([r]);
+            }
+            : undefined;
+          await dragBetween(from, to, onFrame);
+          if (typeof step.selectionRect === "function") {
+            const finalRect = step.selectionRect(to.x, to.y, el, from, to);
+            if (finalRect) cursor.setSelection([finalRect]);
+          }
         } else if (step.act === "type") {
           await typeText(step);
         } else if (step.act === "key") {
@@ -250,7 +260,7 @@
           if (rect && rect.width > 0 && rect.height > 0) {
             await cursor.moveTo(rect.left + rect.width / 2, rect.top + rect.height / 2);
             guard();
-            cursor.setSelection([box(rect)]);
+            if (step.mark !== false) cursor.setSelection([box(rect)]);
           }
           if (typeof step.checked === "boolean") {
             el.checked = step.checked;

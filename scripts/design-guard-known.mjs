@@ -14,8 +14,7 @@ export const KNOWN_GLYPH_ARROWS = {};
 
 /** Control-like classes inside dialogs that predate the kit list (docs/design-system.md). A new one belongs in the kit list, with a PD, or is a kit class. */
 export const KNOWN_WIDGET_CLASSES = [
-  "board-analysis-grid", "cmd-input", "cmd-list", "cp-input", "cp-input-wrap", "cp-list", "doc-inspect-list",
-  "icon-radio-card", "icon-radio-icon", "icon-radio-input", "icon-radio-text", "margin-grid", "outline-list",
-  "sheet-check-list", "sheet-line-grid", "sheet-names-list", "sheet-tab-dialog", "sheet-tab-hidden-list",
-  "sheet-table-swatch", "sheet-tc-other-input", "slide-chart-series-input", "slide-dialog-delete-btn", "symbol-cat-tab", "symbol-picker-grid",
+  "board-analysis-grid", "cmd-input", "cp-input", "cp-input-wrap", "cp-list",
+  "icon-radio-card", "icon-radio-icon", "icon-radio-input", "icon-radio-text", "margin-grid",
+  "sheet-check-list", "sheet-line-grid", "sheet-names-list", "sheet-tab-dialog", "sheet-table-swatch", "symbol-cat-tab",
 ];
