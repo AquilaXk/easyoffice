@@ -265,6 +265,32 @@ export const slideParitySteps = [
     await page.selectOption("#pp-layout", "handout3");
     await page.waitForFunction(() => document.querySelectorAll("#print-preview-stage .print-preview-sheet").length === 3);
     assert.equal(await page.locator("#print-preview-stage .print-preview-sheet:first-child .eo-print-handout-lines").count(), 3);
+    await page.evaluate(() => {
+      window.__EASYOFFICE_SLIDE_HANDOUT__.setHandoutHeaderFooter({
+        date: { kind: "fixed", text: "2026-12-03" },
+        header: "분기 보고서",
+        footer: "대외비",
+        pageNumber: true,
+      });
+    });
+    await page.selectOption("#pp-layout", "outline");
+    await page.waitForSelector("#print-preview-stage .eo-print-outline-slide");
+    const outlineInfo = await page.evaluate(() => {
+      const sheet = document.querySelector("#print-preview-stage .print-preview-sheet");
+      return {
+        slides: document.querySelectorAll("#print-preview-stage .eo-print-outline-slide").length,
+        header: sheet.querySelector(".eo-print-handout-header")?.textContent || "",
+        date: sheet.querySelector(".eo-print-handout-date")?.textContent || "",
+        footer: sheet.querySelector(".eo-print-handout-footer")?.textContent || "",
+        page: sheet.querySelector(".eo-print-handout-page")?.textContent || "",
+      };
+    });
+    assert.equal(outlineInfo.slides, 7);
+    assert.equal(outlineInfo.header, "분기 보고서");
+    assert.equal(outlineInfo.date, "2026-12-03");
+    assert.equal(outlineInfo.footer, "대외비");
+    assert.equal(outlineInfo.page, "1");
+    await page.evaluate(() => window.__EASYOFFICE_SLIDE_HANDOUT__.setHandoutHeaderFooter(null));
   }],
 
   ["slide media keeps its blob URL on pane leave and bfcache pagehide, and revokes it in WebKit on pagehide and reload", async (page) => {

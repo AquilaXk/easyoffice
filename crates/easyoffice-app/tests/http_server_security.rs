@@ -436,8 +436,10 @@ fn test_only_the_equation_page_may_style_inline() {
     );
     // Bundled KaTeX WOFF2 equation fonts are served as binary with CORS for the opaque-origin frame,
     // while keeping MAIN_CSP (no unsafe-inline) and never exposing metadata or traversal paths.
-    let (font_head, font_body) =
-        split_response(&get(port, "/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2"));
+    let (font_head, font_body) = split_response(&get(
+        port,
+        "/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2",
+    ));
     assert!(font_head.starts_with("HTTP/1.1 200 OK\r\n"), "{font_head}");
     assert!(
         font_head.contains("Content-Type: font/woff2\r\n"),

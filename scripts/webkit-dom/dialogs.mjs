@@ -332,6 +332,7 @@ const SLIDE_DIALOGS = [
   ["단락", "slide-para-dialog", [slideAct("format-para", { withElement: true })]],
   ["배경 서식", "slide-bg-dialog", [slideAct("format-background")]],
   ["머리글 및 바닥글", "slide-footer-dialog", [slideAct("header-footer")]],
+  ["머리글 및 바닥글 메모 및 유인물", "slide-footer-dialog", [slideAct("header-footer"), click('[data-sf-tab="handout"]')]],
   ["애니메이션 창", "slide-anim-dialog", [slideAct("anim-pane", { withElement: true, before: ["anim:entrance:fade"] })]],
   ["쇼 설정", "slide-show-dialog", [slideAct("show-setup")]],
   // The question after a rehearsal opens only at the end of a show, so the step fills and opens it as the end does (`slide-rehearse.js`).

@@ -2,26 +2,33 @@
   "use strict";
 
   // 파일 > 인쇄 모양 of the slide editor (PD-408): what a print of the deck puts on a page. 전체 페이지 슬라이드 is the print that was
-  // there (one slide a page, `office-print.js`); 메모 페이지 puts a slide with its notes under it; 유인물 puts 1, 2, 3, 4, 6 or 9 slides
-  // on a page (the 3 slides of a page stand in one column with lines for notes beside them, the others in a grid read from left to
-  // right and down). The pages are built with the slides' own stages (`slidePage` of `office-print.js`), so a slide is printed
-  // the way it is shown, and go through the print preview and the print job the slides already use.
+  // there (one slide a page, `office-print.js`); 메모 페이지 puts a slide with its notes under it; 개요 prints the slide titles
+  // and indented bullet outline across A4 pages; 유인물 puts 1, 2, 3, 4, 6 or 9 slides on a page (the 3 slides of a page stand in
+  // one column with lines for notes beside them, the others in a grid read from left to right and down). 메모·유인물·개요 pages
+  // share the optional handout header/footer (날짜·머리글·바닥글·페이지 번호) configured in `#slide-footer-dialog`.
   // Reuse (구현 원칙 3단계): (1) a layout library adds nothing to a grid of a few rows and columns; (2) the stage of a slide, the page
-  // rules, the preview and the print job are the editor's; (3) the layouts and their cells are written here.
+  // rules, the preview and the print job are the editor's; (3) the layouts, outline pagination and header/footer chrome are written here.
   const PAGE_MM = Object.freeze({ width: 210, height: 297 });
   const MARGIN_MM = 12;
+  const CHROME_MM = 8;
   const GAP_MM = 5;
   const NOTES_SLIDE_MAX_MM = 160;
   const NOTES_SLIDE_SHARE = 0.42;
   const NOTE_LINES = 9;
+  const OUTLINE_CHARS_PER_LINE = 56;
+  const OUTLINE_MAX_UNITS = 34;
+  const MAX_HF_TEXT = 256;
   const GRIDS = Object.freeze({ 1: [1, 1], 2: [1, 2], 3: [1, 3], 4: [2, 2], 6: [2, 3], 9: [3, 3] });
   const LAYOUTS = Object.freeze([
     { id: "slides", label: "전체 페이지 슬라이드" },
     { id: "notes", label: "메모 페이지" },
+    { id: "outline", label: "개요" },
     ...Object.keys(GRIDS).map((n) => ({ id: "handout" + n, label: "유인물: 슬라이드 " + n + "개" })),
   ]);
   const IDS = new Set(LAYOUTS.map((l) => l.id));
+  const DEFAULT_HF = Object.freeze({ date: null, header: "", footer: "", pageNumber: false });
   let current = "slides";
+  let handoutHf = { ...DEFAULT_HF };
 
   const layout = () => current;
   function setLayout(id) {
@@ -29,6 +36,108 @@
     current = id;
     return true;
   }
+
+  function normalizeHandoutHf(raw) {
+    if (!raw || typeof raw !== "object") return { ...DEFAULT_HF };
+    let date = null;
+    if (raw.date && typeof raw.date === "object") {
+      const fixed = raw.date.kind === "fixed" ? String(raw.date.text ?? "").trim().slice(0, 128) : "";
+      date = raw.date.kind === "fixed" && fixed ? { kind: "fixed", text: fixed } : { kind: "auto" };
+    }
+    return {
+      date,
+      header: String(raw.header ?? "").trim().slice(0, MAX_HF_TEXT),
+      footer: String(raw.footer ?? "").trim().slice(0, MAX_HF_TEXT),
+      pageNumber: Boolean(raw.pageNumber),
+    };
+  }
+
+  const handoutHeaderFooter = () => ({ ...handoutHf, date: handoutHf.date ? { ...handoutHf.date } : null });
+  function setHandoutHeaderFooter(next) {
+    handoutHf = normalizeHandoutHf(next);
+    return handoutHeaderFooter();
+  }
+
+  function todayText(now = new Date()) {
+    const p = (n) => String(n).padStart(2, "0");
+    return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+  }
+
+  function resolveHfDate(hf, now) {
+    if (!hf?.date) return "";
+    return hf.date.kind === "fixed" ? hf.date.text : todayText(now);
+  }
+
+  function hasTopBar(hf) {
+    return Boolean(hf && (hf.header || hf.date));
+  }
+
+  function hasBottomBar(hf) {
+    return Boolean(hf && (hf.footer || hf.pageNumber));
+  }
+
+  function appendChrome(document, page, bodyEl, hf, pageIndex, now) {
+    const top = hasTopBar(hf);
+    const bottom = hasBottomBar(hf);
+    if (top) {
+      const bar = document.createElement("div");
+      bar.className = "eo-print-handout-bar eo-print-handout-bar--top";
+      const hSpan = document.createElement("span");
+      hSpan.className = "eo-print-handout-header";
+      hSpan.textContent = hf.header || "";
+      const dSpan = document.createElement("span");
+      dSpan.className = "eo-print-handout-date";
+      dSpan.textContent = resolveHfDate(hf, now);
+      bar.appendChild(hSpan);
+      bar.appendChild(dSpan);
+      page.appendChild(bar);
+    }
+    page.appendChild(bodyEl);
+    if (bottom) {
+      const bar = document.createElement("div");
+      bar.className = "eo-print-handout-bar eo-print-handout-bar--bottom";
+      const fSpan = document.createElement("span");
+      fSpan.className = "eo-print-handout-footer";
+      fSpan.textContent = hf.footer || "";
+      const pSpan = document.createElement("span");
+      pSpan.className = "eo-print-handout-page";
+      pSpan.textContent = hf.pageNumber ? String(pageIndex + 1) : "";
+      bar.appendChild(fSpan);
+      bar.appendChild(pSpan);
+      page.appendChild(bar);
+    }
+  }
+
+  function slideOutlineLines(slide) {
+    const rawTitle = String(slide?.title ?? "").trim();
+    const bodyLines = String(slide?.body ?? "").split(/\r?\n/);
+    const levels = Array.isArray(slide?.bulletLevels) ? slide.bulletLevels : [];
+    const bullets = [];
+    for (let i = 0; i < bodyLines.length; i += 1) {
+      const text = bodyLines[i].trim();
+      if (!text) continue;
+      const lvl = Math.max(0, Math.min(4, Number(levels[i]) || 0));
+      bullets.push({ text, level: lvl });
+    }
+    let title = rawTitle;
+    if (Array.isArray(slide?.elements)) {
+      for (const el of slide.elements) {
+        if (!el || (el.kind !== "textbox" && el.kind !== "shape")) continue;
+        const lines = String(el.text ?? "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        if (lines.length === 0) continue;
+        if (!title) {
+          title = lines[0];
+          for (let i = 1; i < lines.length; i += 1) bullets.push({ text: lines[i], level: 0 });
+        } else {
+          for (const line of lines) {
+            if (line !== title) bullets.push({ text: line, level: 0 });
+          }
+        }
+      }
+    }
+    return { title, bullets };
+  }
+
   const perPage = (id) => (/^handout(\d)$/.exec(id) ? Number(/^handout(\d)$/.exec(id)[1]) : 0);
 
   // The slides split into the pages of `per` (at least one slide to a page).
@@ -61,19 +170,20 @@
   // Handout pages: `per` slides in a grid (`cols` x `rows`); with 3 slides the grid has a column of lines for notes beside it.
   function handoutPages(ctx, per) {
     const { document, pageClass, paperClass, items, stageOf, ratio } = ctx;
+    const hf = ctx.handoutFooter ? normalizeHandoutHf(ctx.handoutFooter) : handoutHf;
+    const chromeH = (hasTopBar(hf) ? CHROME_MM : 0) + (hasBottomBar(hf) ? CHROME_MM : 0);
     const [cols, rows] = GRIDS[per];
-    const inner = { w: PAGE_MM.width - 2 * MARGIN_MM, h: PAGE_MM.height - 2 * MARGIN_MM };
+    const inner = { w: PAGE_MM.width - 2 * MARGIN_MM, h: PAGE_MM.height - 2 * MARGIN_MM - chromeH };
     const lines = per === 3;
     const slideCols = lines ? 1 : cols;
     const cell = { w: (inner.w * (lines ? 0.5 : 1) - GAP_MM * (slideCols - 1)) / slideCols, h: (inner.h - GAP_MM * (rows - 1)) / rows };
-    return chunk(items, per).map((group) => {
+    return chunk(items, per).map((group, pageIndex) => {
       const page = pageOf(document, pageClass, paperClass, "slides");
       const grid = document.createElement("div");
       grid.className = "eo-print-handout-grid";
       grid.style.gridTemplateColumns = `repeat(${lines ? 2 : cols}, 1fr)`;
       grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
       grid.style.gap = GAP_MM + "mm";
-      grid.style.padding = MARGIN_MM + "mm";
       group.forEach(([slide, index]) => {
         grid.appendChild(cellOf(document, stageOf(slide, index), fit(cell.w, cell.h, ratio)));
         if (lines) {
@@ -83,7 +193,7 @@
           grid.appendChild(ruled);
         }
       });
-      page.appendChild(grid);
+      appendChrome(document, page, grid, hf, pageIndex, ctx.now);
       return page;
     });
   }
@@ -91,24 +201,85 @@
   // 메모 페이지: the slide on top, its notes under it.
   function notesPages(ctx) {
     const { document, pageClass, paperClass, items, stageOf, ratio } = ctx;
-    const inner = { w: PAGE_MM.width - 2 * MARGIN_MM, h: PAGE_MM.height - 2 * MARGIN_MM };
-    return items.map(([slide, index]) => {
+    const hf = ctx.handoutFooter ? normalizeHandoutHf(ctx.handoutFooter) : handoutHf;
+    const chromeH = (hasTopBar(hf) ? CHROME_MM : 0) + (hasBottomBar(hf) ? CHROME_MM : 0);
+    const inner = { w: PAGE_MM.width - 2 * MARGIN_MM, h: PAGE_MM.height - 2 * MARGIN_MM - chromeH };
+    return items.map(([slide, index], pageIndex) => {
       const page = pageOf(document, pageClass, paperClass, "notes");
       const grid = document.createElement("div");
       grid.className = "eo-print-handout-grid eo-print-handout-grid--notes";
-      grid.style.padding = MARGIN_MM + "mm";
       grid.appendChild(cellOf(document, stageOf(slide, index), Math.min(NOTES_SLIDE_MAX_MM, fit(inner.w, inner.h * NOTES_SLIDE_SHARE, ratio))));
       const notes = document.createElement("div");
       notes.className = "eo-print-handout-notes";
       notes.textContent = String(slide.notes ?? "").trim();
       grid.appendChild(notes);
-      page.appendChild(grid);
+      appendChrome(document, page, grid, hf, pageIndex, ctx.now);
+      return page;
+    });
+  }
+
+  // 개요 인쇄: numbered slide titles and indented bullet lines, paginated onto A4 sheets.
+  function outlinePages(ctx) {
+    const { document, pageClass, paperClass, items } = ctx;
+    const hf = ctx.handoutFooter ? normalizeHandoutHf(ctx.handoutFooter) : handoutHf;
+    const maxUnits = OUTLINE_MAX_UNITS - (hasTopBar(hf) ? 2 : 0) - (hasBottomBar(hf) ? 2 : 0);
+    const entries = items.map(([slide, index]) => {
+      const { title, bullets } = slideOutlineLines(slide);
+      const units = 2 + bullets.reduce((sum, b) => sum + Math.max(1, Math.ceil(Array.from(b.text).length / OUTLINE_CHARS_PER_LINE)), 0);
+      return { index, title, bullets, units };
+    });
+    const groups = [];
+    let currentGroup = [];
+    let used = 0;
+    for (const entry of entries) {
+      if (currentGroup.length > 0 && used + entry.units > maxUnits) {
+        groups.push(currentGroup);
+        currentGroup = [];
+        used = 0;
+      }
+      currentGroup.push(entry);
+      used += entry.units;
+    }
+    if (currentGroup.length > 0) groups.push(currentGroup);
+    return groups.map((group, pageIndex) => {
+      const page = pageOf(document, pageClass, paperClass, "outline");
+      const body = document.createElement("div");
+      body.className = "eo-print-outline-body";
+      for (const entry of group) {
+        const section = document.createElement("section");
+        section.className = "eo-print-outline-slide";
+        const heading = document.createElement("h2");
+        heading.className = "eo-print-outline-title";
+        const num = document.createElement("span");
+        num.className = "eo-print-outline-num";
+        num.textContent = String(entry.index + 1);
+        const text = document.createElement("span");
+        text.textContent = entry.title || `슬라이드 ${entry.index + 1}`;
+        heading.appendChild(num);
+        heading.appendChild(text);
+        section.appendChild(heading);
+        if (entry.bullets.length > 0) {
+          const list = document.createElement("ul");
+          list.className = "eo-print-outline-list";
+          for (const b of entry.bullets) {
+            const li = document.createElement("li");
+            li.className = "eo-print-outline-item";
+            li.dataset.level = String(b.level);
+            li.textContent = b.text;
+            list.appendChild(li);
+          }
+          section.appendChild(list);
+        }
+        body.appendChild(section);
+      }
+      appendChrome(document, page, body, hf, pageIndex, ctx.now);
       return page;
     });
   }
 
   // The pages of the current layout for `items` (`[slide, index]` pairs of the slides to print); `stageOf(slide, index)` draws a slide.
   function buildPages(ctx) {
+    if (current === "outline") return outlinePages(ctx);
     const per = perPage(current);
     return per > 0 ? handoutPages(ctx, per) : notesPages(ctx);
   }
@@ -132,6 +303,9 @@
     return { bind() {}, run, closeAll() {} };
   }
 
-  host.__EASYOFFICE_SLIDE_HANDOUT__ = { LAYOUTS, GRIDS, layout, setLayout, buildPages, chunk, fit, PAGE_MM };
+  host.__EASYOFFICE_SLIDE_HANDOUT__ = {
+    LAYOUTS, GRIDS, layout, setLayout, handoutHeaderFooter, setHandoutHeaderFooter,
+    slideOutlineLines, buildPages, chunk, fit, PAGE_MM,
+  };
   host.__EASYOFFICE_CREATE_SLIDE_HANDOUT__ = createSlideHandout;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

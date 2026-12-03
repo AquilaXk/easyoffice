@@ -32,6 +32,25 @@ test("PD-432: sheet real planner supports extended formatting (italic, underline
   assert.ok(acts.some((a) => a.includes("글꼴 색 선택")), "font color step present");
   assert.ok(acts.some((a) => a.includes("표시 형식 (percent)")), "percent numFmt step present");
 
+  // Plain integer "0" uses the 표시 형식 ▸ 숫자 submenu preset ("0"), while comma formats (#,##0 / #,##0.00)
+  // drive #sheet-numfmt-dialog so the thousands separator and decimal precision match the requested code.
+  assert.equal(planner.supports({ op: "sheet.format", range: "B2:B3", numFmt: "0" }), 1);
+  const plainNumPlan = planner.plan({ op: "sheet.format", range: "B2:B3", numFmt: "0" });
+  assert.ok(plainNumPlan.steps.some((s) => s.act === "click" && s.label === "표시 형식 (number)"));
+
+  assert.equal(planner.supports({ op: "sheet.format", range: "B2:B3", numFmt: "#,##0" }), 1);
+  assert.equal(planner.supports({ op: "sheet.format", range: "B2:B3", numFmt: "#,##0.00" }), 1);
+  const commaPlan = planner.plan({ op: "sheet.format", range: "B2:B3", numFmt: "#,##0.00" });
+  assert.ok(commaPlan, "comma numFmt plan produced");
+  assert.ok(commaPlan.steps.some((s) => s.act === "click" && s.label === "셀 서식"));
+  assert.ok(commaPlan.steps.some((s) => s.act === "setValue" && s.value === "#,##0.00"));
+  assert.ok(commaPlan.steps.some((s) => s.act === "click" && s.label === "셀 서식 확인"));
+  for (const step of commaPlan.steps) {
+    if (typeof step.find === "function") {
+      assert.ok(step.find(), `commaPlan step '${step.label}' must resolve a real DOM element`);
+    }
+  }
+
   // Chart creation support
   assert.equal(planner.supports({ op: "sheet.chart", range: "A1:B4", chartType: "column", title: "매출" }), 2);
   assert.equal(planner.supports({ op: "sheet.chart", range: "A1:B4", chartType: "invalid-kind" }), 0);

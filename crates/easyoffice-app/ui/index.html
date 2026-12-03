@@ -93,6 +93,7 @@
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="인쇄 모양">
                   <button type="button" class="md-item" data-slide-act="print-layout:slides" role="menuitem" tabindex="-1"><span class="md-label">전체 페이지 슬라이드</span></button>
                   <button type="button" class="md-item" data-slide-act="print-layout:notes" role="menuitem" tabindex="-1"><span class="md-label">메모 페이지</span></button>
+                  <button type="button" class="md-item" data-slide-act="print-layout:outline" role="menuitem" tabindex="-1"><span class="md-label">개요</span></button>
                   <div class="md-sep"></div>
                   <button type="button" class="md-item" data-slide-act="print-layout:handout1" role="menuitem" tabindex="-1"><span class="md-label">유인물: 슬라이드 1개</span></button>
                   <button type="button" class="md-item" data-slide-act="print-layout:handout2" role="menuitem" tabindex="-1"><span class="md-label">유인물: 슬라이드 2개</span></button>
@@ -4648,7 +4649,11 @@
     <dialog id="slide-footer-dialog" class="tool-dialog" aria-labelledby="slide-footer-dialog-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="slide-footer-dialog-title">머리글 및 바닥글</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
-        <div class="dialog-body">
+        <div class="dialog-tabs" role="tablist" aria-label="머리글 및 바닥글">
+          <button type="button" class="dialog-tab active" role="tab" id="slide-footer-tab-slide" aria-selected="true" aria-controls="slide-footer-pane-slide" data-sf-tab="slide">슬라이드</button>
+          <button type="button" class="dialog-tab" role="tab" id="slide-footer-tab-handout" aria-selected="false" aria-controls="slide-footer-pane-handout" tabindex="-1" data-sf-tab="handout">메모 및 유인물</button>
+        </div>
+        <div class="dialog-body" id="slide-footer-pane-slide" role="tabpanel" aria-labelledby="slide-footer-tab-slide" data-sf-pane="slide">
           <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-footer-date" type="checkbox" /> 날짜 및 시간</label><select id="slide-footer-date-kind" class="sb-combo dialog-select" aria-label="날짜 종류"><option value="auto">자동 업데이트</option><option value="fixed">고정</option></select></div>
           <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><input id="slide-footer-date-text" type="text" class="dialog-text-input" maxlength="128" autocomplete="off" aria-label="고정 날짜" /></div>
           <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-footer-number" type="checkbox" /> 슬라이드 번호</label></div>
@@ -4656,6 +4661,15 @@
           <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><input id="slide-footer-text" type="text" class="dialog-text-input" maxlength="256" autocomplete="off" aria-label="바닥글" /></div>
           <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-footer-skip-title" type="checkbox" /> 제목 슬라이드에는 표시 안 함</label></div>
           <p id="slide-footer-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-body" id="slide-footer-pane-handout" role="tabpanel" aria-labelledby="slide-footer-tab-handout" data-sf-pane="handout" hidden>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-hf-date" type="checkbox" /> 날짜 및 시간</label><select id="slide-hf-date-kind" class="sb-combo dialog-select" aria-label="유인물 날짜 종류"><option value="auto">자동 업데이트</option><option value="fixed">고정</option></select></div>
+          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><input id="slide-hf-date-text" type="text" class="dialog-text-input" maxlength="128" autocomplete="off" aria-label="유인물 고정 날짜" /></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-hf-header-on" type="checkbox" /> 머리글</label></div>
+          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><input id="slide-hf-header" type="text" class="dialog-text-input" maxlength="256" autocomplete="off" aria-label="유인물 머리글" /></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-hf-number" type="checkbox" /> 페이지 번호</label></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-hf-footer-on" type="checkbox" /> 바닥글</label></div>
+          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><input id="slide-hf-footer" type="text" class="dialog-text-input" maxlength="256" autocomplete="off" aria-label="유인물 바닥글" /></div>
         </div>
         <div class="dialog-footer">
           <button id="btn-slide-footer-all" type="button" class="dialog-btn">모두 적용</button>

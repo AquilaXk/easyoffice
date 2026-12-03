@@ -26,13 +26,14 @@
     return m ? `#${m[1].toLowerCase()}` : null;
   }
 
-  function numFmtButtonFor(raw) {
+  function numFmtPlanFor(raw) {
     const fmt = String(raw ?? "").trim();
-    if (!fmt || /^general$/i.test(fmt)) return "general";
-    if (fmt.includes("%")) return "percent";
-    if (fmt.includes("₩") || fmt.includes("$")) return "currency";
-    if (/^#,##0(?:\.0+)?$/.test(fmt)) return "number";
-    if (/yyyy/i.test(fmt)) return "date";
+    if (!fmt || /^general$/i.test(fmt)) return { kind: "preset", btn: "general" };
+    if (fmt === "0") return { kind: "preset", btn: "number" };
+    if (/^#,##0(?:\.0+)?$/.test(fmt)) return { kind: "dialog", code: fmt };
+    if (fmt.includes("%")) return { kind: "preset", btn: "percent" };
+    if (fmt.includes("₩") || fmt.includes("$")) return { kind: "preset", btn: "currency" };
+    if (/yyyy/i.test(fmt)) return { kind: "preset", btn: "date" };
     return null;
   }
 
@@ -81,7 +82,7 @@
         actions += 1;
       }
       if (op.numFmt !== undefined) {
-        if (!numFmtButtonFor(op.numFmt)) return 0;
+        if (!numFmtPlanFor(op.numFmt)) return 0;
         actions += 1;
       }
       return actions > 0 ? actions : 0;
@@ -231,8 +232,27 @@
           { act: "click", label: "글꼴 색 적용", find: () => document.getElementById("btn-sheet-font-color"), expect: () => { const now = store(); return coords.every((c) => Boolean(now[c]?.style?.color)); } },
         );
       }
-      const fmtBtn = op.numFmt !== undefined ? numFmtButtonFor(op.numFmt) : null;
-      if (fmtBtn) {
+      const fmtSpec = op.numFmt !== undefined ? numFmtPlanFor(op.numFmt) : null;
+      if (fmtSpec?.kind === "dialog") {
+        const dialogItem = () => document.querySelector('[data-menu="format"] [data-sheet-numfmt="dialog"]');
+        steps.push(
+          { act: "click", label: "서식 메뉴", mark: false, find: formatMenu, expect: () => (dialogItem()?.getBoundingClientRect().height || 0) > 0 },
+          { act: "click", label: "셀 서식", mark: false, find: dialogItem, expect: () => document.getElementById("sheet-numfmt-dialog")?.open === true },
+          { act: "setValue", label: `표시 형식 (${fmtSpec.code})`, mark: false, find: () => document.getElementById("sheet-numfmt-code"), value: fmtSpec.code },
+          {
+            act: "click",
+            label: "셀 서식 확인",
+            mark: false,
+            find: () => document.getElementById("btn-sheet-numfmt-apply"),
+            expect: () => {
+              if (document.getElementById("sheet-numfmt-dialog")?.open !== false) return false;
+              const now = store();
+              return coords.every((c) => now[c]?.style?.numFmt === fmtSpec.code);
+            },
+          },
+        );
+      } else if (fmtSpec?.kind === "preset") {
+        const fmtBtn = fmtSpec.btn;
         const toolbarSel = `#icon-toolbar button[data-sheet-numfmt="${fmtBtn}"]`;
         const toolbarEl = document.querySelector(toolbarSel);
         const expectNumFmt = () => {

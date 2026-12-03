@@ -259,16 +259,16 @@ export const copilotRealSheetSteps = [
     await page.waitForFunction(() => !document.querySelector('#pane-sheet td[data-cell="A1"]')?.textContent, undefined, TICK);
   }],
 
-  ["SHEET: the pointer opens 서식 ▸ 표시 형식 submenu for non-toolbar numFmt (#,##0), applies it, and one undo restores it", async (page) => {
+  ["SHEET: the pointer opens 서식 ▸ 표시 형식 submenu for plain number numFmt (0), applies it, and one undo restores it", async (page) => {
     const nums = { op: "sheet.write", cells: [{ coord: "A1", raw: "항목" }, { coord: "B1", raw: "금액" }, { coord: "A2", raw: "가" }, { coord: "B2", raw: "1234.6" }, { coord: "A3", raw: "나" }, { coord: "B3", raw: "5678.2" }] };
-    const fmt = { op: "sheet.format", range: "B2:B3", numFmt: "#,##0" };
+    const fmt = { op: "sheet.format", range: "B2:B3", numFmt: "0" };
     await askCopilot(page, "표를 채워 주세요", [[nums], [fmt]]);
     await acceptChange(page);
     await finishPlay(page);
     await sheetSettled(["A1", "B1", "A2", "B2", "A3", "B3"])(page);
     await page.click(KEEP);
     await probe(page);
-    await askCopilot(page, "금액에 숫자 서식을 넣어 주세요");
+    await askCopilot(page, "금액에 정수 서식을 넣어 주세요");
     await acceptChange(page);
     await finishPlay(page);
     const log = await eventLog(page);
@@ -285,6 +285,35 @@ export const copilotRealSheetSteps = [
         document.querySelector('#pane-sheet td[data-cell="B3"]')?.["_nf"] || "",
       ]),
       ["0", "0"],
+    );
+    await undoLast(page);
+    await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="B2"]')?.textContent === "1234.6" && !document.querySelector('#pane-sheet td[data-cell="B2"]')?.["_nf"], undefined, TICK);
+  }],
+
+  ["SHEET: the pointer opens 셀 서식 dialog for comma numFmt (#,##0), preserves thousands separators, and one undo restores it", async (page) => {
+    const nums = { op: "sheet.write", cells: [{ coord: "A1", raw: "항목" }, { coord: "B1", raw: "금액" }, { coord: "A2", raw: "가" }, { coord: "B2", raw: "1234.6" }, { coord: "A3", raw: "나" }, { coord: "B3", raw: "5678.2" }] };
+    const fmt = { op: "sheet.format", range: "B2:B3", numFmt: "#,##0" };
+    await askCopilot(page, "표를 채워 주세요", [[nums], [fmt]]);
+    await acceptChange(page);
+    await finishPlay(page);
+    await sheetSettled(["A1", "B1", "A2", "B2", "A3", "B3"])(page);
+    await page.click(KEEP);
+    await probe(page);
+    await askCopilot(page, "금액에 천 단위 쉼표 서식을 넣어 주세요");
+    await acceptChange(page);
+    await finishPlay(page);
+    const log = await eventLog(page);
+    const outcome = await why(page);
+    assert.equal(outcome?.failure, null, "comma numFmt dialog pointer must succeed without fallback: " + JSON.stringify(outcome));
+    assert.ok(log.some((e) => e.type === "click" && e.numFmt === "dialog"), "셀 서식… menu item was clicked");
+    assert.ok(log.some((e) => e.type === "click" && e.id === "btn-sheet-numfmt-apply"), "셀 서식 확인 button was clicked");
+    await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="B2"]')?.textContent === "1,235" && document.querySelector('#pane-sheet td[data-cell="B3"]')?.textContent === "5,678", undefined, TICK);
+    assert.deepEqual(
+      await page.evaluate(() => [
+        document.querySelector('#pane-sheet td[data-cell="B2"]')?.["_nf"] || "",
+        document.querySelector('#pane-sheet td[data-cell="B3"]')?.["_nf"] || "",
+      ]),
+      ["#,##0", "#,##0"],
     );
     await undoLast(page);
     await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="B2"]')?.textContent === "1234.6" && !document.querySelector('#pane-sheet td[data-cell="B2"]')?.["_nf"], undefined, TICK);

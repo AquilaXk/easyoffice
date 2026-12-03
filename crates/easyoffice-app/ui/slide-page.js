@@ -103,6 +103,23 @@
 
     // ---- 머리글 및 바닥글 ------------------------------------------------------------------------
 
+    let footerTab = "slide";
+
+    function showFooterTab(tab) {
+      footerTab = tab === "handout" ? "handout" : "slide";
+      for (const btn of document.querySelectorAll("#slide-footer-dialog [data-sf-tab]")) {
+        const active = btn.dataset.sfTab === footerTab;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+        btn.tabIndex = active ? 0 : -1;
+      }
+      for (const pane of document.querySelectorAll("#slide-footer-dialog [data-sf-pane]")) {
+        pane.hidden = pane.dataset.sfPane !== footerTab;
+      }
+      const singleBtn = $("btn-slide-footer-ok");
+      if (singleBtn) singleBtn.hidden = footerTab === "handout";
+    }
+
     function openFooter() {
       const slide = deck[getActiveSlideIndex()];
       if (!slide) return;
@@ -115,6 +132,16 @@
       kit.setChecked("slide-footer-text-on", typeof f.text === "string");
       kit.setVal("slide-footer-text", f.text || "");
       kit.setChecked("slide-footer-skip-title", false);
+      const hf = host.__EASYOFFICE_SLIDE_HANDOUT__?.handoutHeaderFooter?.() || {};
+      kit.setChecked("slide-hf-date", Boolean(hf.date));
+      kit.setSelect("slide-hf-date-kind", hf.date?.kind || "auto");
+      kit.setVal("slide-hf-date-text", hf.date?.kind === "fixed" ? hf.date.text : "");
+      kit.setChecked("slide-hf-header-on", Boolean(hf.header));
+      kit.setVal("slide-hf-header", hf.header || "");
+      kit.setChecked("slide-hf-number", Boolean(hf.pageNumber));
+      kit.setChecked("slide-hf-footer-on", Boolean(hf.footer));
+      kit.setVal("slide-hf-footer", hf.footer || "");
+      showFooterTab("slide");
       kit.openDialog("slide-footer-dialog");
       $("btn-slide-footer-ok")?.focus?.();
     }
@@ -130,10 +157,30 @@
       return Object.keys(out).length > 0 ? out : null;
     }
 
+    function chosenHandoutHeaderFooter() {
+      let date = null;
+      if (kit.checked("slide-hf-date")) {
+        const fixed = kit.val("slide-hf-date-kind") === "fixed" && kit.val("slide-hf-date-text") !== "";
+        date = fixed ? { kind: "fixed", text: kit.val("slide-hf-date-text") } : { kind: "auto" };
+      }
+      return {
+        date,
+        header: kit.checked("slide-hf-header-on") ? kit.val("slide-hf-header") : "",
+        footer: kit.checked("slide-hf-footer-on") ? kit.val("slide-hf-footer") : "",
+        pageNumber: kit.checked("slide-hf-number"),
+      };
+    }
+
     function applyFooter(everySlide) {
+      kit.closeDialog("slide-footer-dialog");
+      if (footerTab === "handout") {
+        host.__EASYOFFICE_SLIDE_HANDOUT__?.setHandoutHeaderFooter?.(chosenHandoutHeaderFooter());
+        void host.__EASYOFFICE_PRINT_PREVIEW__?.refreshNow?.();
+        say("메모 및 유인물 머리글·바닥글을 적용했습니다");
+        return;
+      }
       const footer = chosenFooter();
       const skipTitle = kit.checked("slide-footer-skip-title");
-      kit.closeDialog("slide-footer-dialog");
       const targets = everySlide ? allIndexes() : [getActiveSlideIndex()];
       change(targets, (slide) => {
         slide.footer = skipTitle && slide.layout === "titleSlide" ? null : footer && structuredClone(footer);
@@ -173,6 +220,9 @@
         input.value = "";
         if (file) void pickPicture(file).catch(() => {});
       });
+      for (const tab of document.querySelectorAll("#slide-footer-dialog [data-sf-tab]")) {
+        tab.addEventListener("click", () => showFooterTab(tab.dataset.sfTab));
+      }
       $("btn-slide-footer-ok")?.addEventListener("click", () => applyFooter(false));
       $("btn-slide-footer-all")?.addEventListener("click", () => applyFooter(true));
       for (const id of DIALOGS) $(id)?.querySelectorAll?.("[data-dialog-close]").forEach((btn) => btn.addEventListener("click", () => kit.closeDialog(id)));
