@@ -649,7 +649,7 @@
         ["최다 연결 요소", rep.topHub ? `${rep.topHub.label} (${rep.topHub.degree}개 연결)` : "없음"],
         ["캔버스 범위", rep.totalNodes ? `${Math.round(rep.bounds.width)} × ${Math.round(rep.bounds.height)} pt` : "0 × 0 pt"],
       ];
-      const grid = domEl(doc, "dl", { className: "board-analysis-grid" });
+      const grid = domEl(doc, "dl", { className: "dialog-kv" });
       for (const [k, v] of rows) { grid.appendChild(domEl(doc, "dt", { text: k })); grid.appendChild(domEl(doc, "dd", { text: v })); }
       body.replaceChildren(grid);
     }

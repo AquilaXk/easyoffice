@@ -297,7 +297,7 @@
   width: min(460px, calc(100vw - 32px));
 }
 
-.board-analysis-grid {
+.dialog-kv {
   display: grid;
   grid-template-columns: 130px minmax(0, 1fr);
   gap: var(--space-3) var(--space-6);
@@ -306,12 +306,12 @@
   line-height: 1.45;
 }
 
-.board-analysis-grid dt {
+.dialog-kv dt {
   color: var(--ui-text-muted);
   font-weight: 700;
 }
 
-.board-analysis-grid dd {
+.dialog-kv dd {
   margin: 0;
   color: var(--ui-text);
   font-weight: 400;

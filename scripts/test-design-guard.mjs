@@ -23,7 +23,7 @@ const TOKENS = ui("tokens.css");
 
 const SIZE_VIOLATION_COUNTS = {};
 const GLYPH_ARROW_COUNT = 0;
-const WIDGET_CLASS_COUNT = 16;
+const WIDGET_CLASS_COUNT = 0;
 
 const sameList = (actual, known, what) => {
   const added = actual.filter((item) => !known.includes(item));
@@ -132,6 +132,15 @@ test("every token the kit table names is defined in tokens.css", () => {
   const named = new Set([...section.matchAll(/`(--[a-z0-9-]+)`/g)].map((m) => m[1]));
   assert.ok(named.size >= 10);
   for (const token of named) assert.ok(new RegExp(`${token}\\s*:`).test(TOKENS), `${token} is named by the kit table and missing from tokens.css`);
+});
+
+test("every <dialog id> in index.html is measured by scripts/webkit-dom/dialogs.mjs", () => {
+  const html = ui("index.html");
+  const dialogsScript = readText(fileURLToPath(new URL("./webkit-dom/dialogs.mjs", import.meta.url)));
+  const ids = [...html.matchAll(/<dialog\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(ids.length >= 100);
+  const missing = ids.filter((id) => !dialogsScript.includes(`"${id}"`));
+  assert.deepEqual(missing, [], "add every new <dialog> to scripts/webkit-dom/dialogs.mjs");
 });
 
 test("the control heights and font sizes of the layout guard are the tokens of tokens.css", () => {

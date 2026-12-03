@@ -254,8 +254,7 @@
 #sheet-protect-alert-dialog .dialog-body { padding: var(--space-8) var(--space-10); line-height: 1.6; }
 #sheet-protect-dialog .sheet-protect-heading { width: auto; min-width: 0; text-align: left; }
 #sheet-protect-dialog .dialog-text-input, #sheet-wb-protect-dialog .dialog-text-input, #sheet-password-dialog .dialog-text-input, #sheet-range-edit-dialog .dialog-text-input { flex: 1; min-width: 0; }
-#sheet-ranges-dialog .sheet-names-head, #sheet-ranges-dialog .sheet-names-list li { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
-#sheet-ranges-dialog .sheet-names-list:empty::before { content: "범위 없음"; }
+#sheet-ranges-list:empty::before { content: "범위 없음"; }
 #sheet-numfmt-dialog .dialog-text-input, #sheet-numfmt-dialog .custom-select.dialog-select, #sheet-paste-dialog .custom-select.dialog-select, #sheet-numfmt-dialog .sheet-numfmt-sample { flex: 1; min-width: 0; width: auto; }
 /* The sample line is a field-sized output on the surface color, so a negative color keeps 4.5:1 on it in both themes. */
 .sheet-numfmt-sample { box-sizing: border-box; height: var(--control-height-sm); padding: 0 var(--control-padding-x); border: var(--control-border-width) solid var(--color-border); border-radius: var(--control-radius); background: var(--color-surface); color: var(--color-text); font-size: var(--control-font-size); line-height: calc(var(--control-height-sm) - 2 * var(--control-border-width)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -280,7 +279,7 @@
 .tool-dialog .dialog-btn-group button:first-child { border-radius: var(--control-radius) 0 0 var(--control-radius); }
 .tool-dialog .dialog-btn-group button:last-child { border-radius: 0 var(--control-radius) var(--control-radius) 0; }
 .tool-dialog .dialog-btn-group button:hover { background: var(--color-accent-bg); }
-.sheet-line-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 4px; border: 1px solid var(--color-border); background: var(--color-surface); }
+.dialog-radio-group.sheet-line-choices { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--color-border); background: var(--color-surface); }
 .sheet-line-item { height: 18px; padding: 2px 4px; display: flex; align-items: center; border: 1px solid transparent; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
 .sheet-line-item:hover { border-color: var(--accent-hover); background: var(--color-accent-bg-light); }
 .sheet-line-item.active { border-color: var(--color-primary); background: var(--color-accent-bg); }
@@ -316,12 +315,13 @@
 #sheet-special-dialog .dialog-row { padding-inline-start: var(--space-6); }
 #sheet-name-edit-dialog .dialog-label { width: 64px; min-width: 64px; flex-shrink: 0; }
 /* The name list of the 이름 관리 dialog: the list cell of the rules dialog, three columns (PD-214). */
-.tool-dialog .sheet-names-head, .tool-dialog .sheet-names-list li { display: grid; grid-template-columns: minmax(0, 18fr) minmax(0, 18fr) minmax(0, 30fr) minmax(0, 14fr) minmax(0, 20fr); gap: var(--space-4); }
+.tool-dialog .sheet-names-head, #sheet-names-list li, #sheet-name-paste-list li, #sheet-ranges-list li { display: grid; grid-template-columns: minmax(0, 18fr) minmax(0, 18fr) minmax(0, 30fr) minmax(0, 14fr) minmax(0, 20fr); gap: var(--space-4); }
 .tool-dialog .sheet-names-head { padding: var(--list-row-padding-y) var(--list-row-padding-x); border: 1px solid var(--color-border); border-bottom: 0; background: var(--color-surface); color: var(--color-text-muted); font-size: var(--font-size-sm); }
-.tool-dialog .sheet-names-list { max-height: 200px; }
-.tool-dialog .sheet-names-list:empty::before { content: "이름 없음"; }
-.tool-dialog .sheet-names-list li > span { overflow: hidden; text-overflow: ellipsis; }
-#sheet-name-paste-dialog .sheet-names-head, #sheet-name-paste-dialog .sheet-names-list li { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, 1.5fr); }
+#sheet-names-list, #sheet-name-paste-list, #sheet-ranges-list { max-height: 200px; }
+#sheet-names-list:empty::before, #sheet-name-paste-list:empty::before { content: "이름 없음"; }
+#sheet-names-list li > span, #sheet-name-paste-list li > span, #sheet-ranges-list li > span { overflow: hidden; text-overflow: ellipsis; }
+#sheet-name-paste-dialog .sheet-names-head, #sheet-name-paste-list li { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, 1.5fr); }
+#sheet-ranges-dialog .sheet-names-head, #sheet-ranges-list li { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
 #sheet-name-use-menu { max-height: min(440px, calc(100vh - 24px)); overflow-y: auto; }
 /* The preview of a conditional formatting rule (sheet-cf-preview.js): a data bar, the colors of a scale, the icons of a set, or "123" in the look of the rule. Colors come from custom properties. */
 .cfp { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 72px; height: 20px; font-size: var(--font-size-sm); pointer-events: none; }
@@ -543,7 +543,7 @@
 #sheet-tab-menu .md-sub-panel .sb-hl-palette-row, #sheet-tab-menu .md-sub-panel .sb-hl-palette-actions { padding: var(--space-1) var(--space-8); margin-bottom: 0; }
 #sheet-tab-menu .md-sub-panel .sb-hl-palette-actions { margin-top: 2px; }
 .sheet-tab-edit[aria-invalid="true"] { border-color: var(--ui-danger-strong); box-shadow: 0 0 0 2px var(--ui-danger-soft); }
-.sheet-tab-dialog { width: min(360px, calc(100vw - 32px)); }
+#sheet-tab-delete-dialog, #sheet-tab-unhide-dialog, #sheet-tab-move-dialog, #sheet-group-dialog, #sheet-name-delete-dialog { width: min(360px, calc(100vw - 32px)); }
 #sheet-tab-delete-message { margin: 0; padding: var(--list-row-padding-y) var(--list-row-padding-x); line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 #sheet-tab-unhide-list, #sheet-tab-move-list { max-height: 180px; margin: 0; }
 #sheet-tab-unhide-list li:focus-visible, #sheet-tab-move-list li:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
@@ -555,7 +555,8 @@
 .page-setup-sections { display: flex; gap: 10px; }
 .page-setup-sections > .dialog-section { flex: 1; margin-bottom: 0; }
 /* The first label column is as wide as its longest label (the longer 제본용 여백 label of the word processor), so the 제본 row has the same label, field and unit columns as the rows above it. */
-.margin-grid { display: grid; grid-template-columns: minmax(40px, auto) 72px auto 40px 72px auto; gap: var(--dialog-row-gap) var(--space-3); align-items: center; }
+.tool-dialog .dialog-grid.dialog-margins { grid-template-columns: minmax(40px, auto) 72px auto 40px 72px auto; gap: var(--dialog-row-gap) var(--space-3); }
+.tool-dialog .dialog-grid.dialog-margins > .dialog-label { text-align: right; }
 /* Each product shows its own page setup items (`doc-page-setup.js` `syncDialogLabels`); `hidden` wins over the row and grid display rules. */
 #doc-page-setup-dialog [hidden] { display: none !important; }
 #doc-ps-gutter-label { white-space: nowrap; }
@@ -622,10 +623,10 @@
 .sheet-ts-theme-row { margin-bottom: 0; gap: 3px; flex-wrap: wrap; }
 .sheet-ts-preview { width: 132px; height: 84px; }
 #sheet-table-dedupe-dialog, #sheet-slicer-dialog { width: min(360px, calc(100vw - 32px)); }
-.sheet-check-list { max-height: 184px; overflow-y: auto; margin: 0; padding: 4px 6px; list-style: none; border: 1px solid var(--color-border-light); background: var(--color-surface); }
-.sheet-check-list li { padding: 3px 4px; }
-.sheet-check-list li:hover { background: var(--color-hover-bg); }
-.sheet-check-list .dialog-checkbox { width: 100%; display: flex; align-items: center; gap: var(--space-3); }
+#sheet-subtotal-columns, #sheet-dedupe-columns, #sheet-slicer-columns { max-height: 184px; overflow-y: auto; margin: 0; padding: var(--space-2) var(--space-3); list-style: none; border: 1px solid var(--color-border-light); background: var(--color-surface); }
+#sheet-subtotal-columns li, #sheet-dedupe-columns li, #sheet-slicer-columns li { padding: var(--list-row-padding-y) var(--space-2); }
+#sheet-subtotal-columns li:hover, #sheet-dedupe-columns li:hover, #sheet-slicer-columns li:hover { background: var(--color-hover-bg); }
+#sheet-subtotal-columns .dialog-checkbox, #sheet-dedupe-columns .dialog-checkbox, #sheet-slicer-columns .dialog-checkbox { width: 100%; display: flex; align-items: center; gap: var(--space-3); }
 .sheet-slicer-layer { grid-area: 2 / 2; position: relative; z-index: 6; pointer-events: none; overflow: hidden; }
 .sheet-slicer-layer[hidden] { display: none; }
 .sheet-slicer-card { position: absolute; pointer-events: auto; display: flex; flex-direction: column; box-sizing: border-box; border: 1px solid var(--color-primary-subtle); border-radius: 0; background: var(--color-surface); color: var(--color-text); overflow: hidden; user-select: none; outline: none; }
@@ -836,8 +837,6 @@
 #doc-shape-dialog, #doc-chart-dialog, #doc-fn-dialog { overflow: visible; }
 #doc-shape-dialog .dialog-label, #doc-chart-dialog .dialog-label, #doc-fn-dialog .dialog-label { width: 68px; min-width: 68px; flex-shrink: 0; }
 #doc-shape-dialog .dialog-text-input, #doc-chart-dialog .dialog-text-input { flex: 1; min-width: 0; }
-.symbol-cat-tab { padding: var(--space-2) var(--space-5); border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ui-text-secondary); font-size: var(--font-size-sm); cursor: pointer; }
-.symbol-cat-tab.active { color: var(--color-primary-dark); border-bottom-color: var(--color-primary); font-weight: 700; }
 #symbol-picker-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: var(--space-2); max-height: 190px; overflow-y: auto; padding: var(--space-2); border: 1px solid var(--ui-border-light); border-radius: var(--radius-sm); background: var(--ui-surface); }
 .symbol-cell { height: 30px; padding: 0; border: 1px solid var(--ui-border-subtle); border-radius: var(--radius-sm); background: var(--ui-bg-light); color: var(--ui-text); font-size: 15px; cursor: pointer; }
 .symbol-cell:hover { background: var(--ui-hover); }

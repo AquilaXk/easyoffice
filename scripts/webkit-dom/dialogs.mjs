@@ -7,8 +7,7 @@ import { KNOWN_DIALOG_VIOLATIONS } from "./dialog-known.mjs";
 // element and the measured values. What a dialog already breaks is listed per step in dialog-known.mjs; that list only shrinks.
 //
 // A dialog that needs a selection or an object gets it in its opening steps (a pasted table, a pasted picture, a made table).
-// The slide, PDF, base and board windows have their own lists. Only dialogs that require a loaded external file or alert-only
-// modal state remain outside the static menu sweep.
+// The slide, PDF, base and board windows have their own lists, covering every `<dialog>` element in index.html.
 
 const click = (selector) => (page) => page.evaluate((target) => document.querySelector(target).click(), selector);
 const choose = (selector, value) => (page) => page.evaluate(([target, picked]) => {
@@ -83,6 +82,64 @@ async function defineAndPasteName(page) {
   });
 }
 
+/** Defines a named range, opens 이름 관리자, selects it and opens the 삭제 확인 alert dialog. */
+async function openNameDelete(page) {
+  await page.evaluate(() => {
+    document.querySelector('[data-sheet-act="name-define"]').click();
+    document.getElementById("sheet-name-edit-name").value = "매출";
+    document.getElementById("sheet-name-edit-refers").value = "=Sheet1!$A$1";
+    document.getElementById("btn-sheet-name-edit-apply").click();
+    document.querySelector('[data-sheet-act="name-manage"]').click();
+  });
+  await page.waitForSelector("#sheet-names-list li");
+  await page.click("#sheet-names-list li");
+  await page.click("#btn-sheet-names-delete");
+}
+
+/** Adds a whole-number validation rule on A1 and enters an invalid value to open the alert dialog. */
+async function openDvAlert(page) {
+  await page.click('#pane-sheet td[data-cell="A1"]');
+  await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="data-validation"]').click());
+  await page.waitForSelector("#sheet-dv-dialog[open]");
+  await page.evaluate(() => {
+    document.getElementById("sheet-dv-range").value = "A1";
+    document.getElementById("sheet-dv-a").value = "10";
+    document.getElementById("sheet-dv-b").value = "20";
+    document.getElementById("btn-sheet-dv-apply").click();
+  });
+  await page.waitForSelector("#sheet-dv-dialog[open]", { state: "hidden" });
+  await page.click('#pane-sheet td[data-cell="A1"]');
+  await page.keyboard.type("1");
+  await page.keyboard.press("Enter");
+}
+
+/** Protects the sheet without a password and attempts a locked-cell edit to open the alert dialog. */
+async function openProtectAlert(page) {
+  await page.evaluate(() => {
+    document.querySelector('[data-sheet-act="sheet-protect"]').click();
+    document.getElementById("btn-sheet-protect-apply").click();
+  });
+  await page.waitForSelector("#sheet-protect-dialog[open]", { state: "hidden" });
+  await page.click('#pane-sheet td[data-cell="A1"]');
+  await page.keyboard.type("x");
+}
+
+/** Protects the sheet with a password and triggers unprotect to open the password prompt dialog. */
+async function openProtectPassword(page) {
+  await page.evaluate(() => document.querySelector('[data-sheet-act="sheet-protect"]').click());
+  await page.waitForSelector("#sheet-protect-dialog[open]");
+  await page.evaluate(() => {
+    const usePw = document.getElementById("sheet-protect-use-password");
+    usePw.checked = true;
+    usePw.dispatchEvent(new Event("change", { bubbles: true }));
+    document.getElementById("sheet-protect-password").value = "1234";
+    document.getElementById("sheet-protect-confirm").value = "1234";
+    document.getElementById("btn-sheet-protect-apply").click();
+  });
+  await page.waitForSelector("#sheet-protect-dialog[open]", { state: "hidden" });
+  await page.evaluate(() => document.querySelector('[data-sheet-act="sheet-protect"]').click());
+}
+
 const CELL_FORMAT = click('[data-sheet-numfmt="dialog"]');
 const PAGE_SETUP = click('[data-sheet-act="page-setup"]');
 
@@ -142,6 +199,12 @@ const SHEET_DIALOGS = [
   ["새 표 스타일", "sheet-table-style-dialog", [...MAKE_TABLE, press("#btn-table-style"), press("[data-table-style-new]")]],
   ["그림", "sheet-image-dialog", [openPicture]],
   ["도형 삽입", "sheet-shape-dialog", [click('[data-studio-menu-cmd="insert-shape"]')]],
+  ["빠른 조건부 서식", "sheet-cfq-dialog", [typeColumn, click('[data-sheet-cf="quick-greater"]')]],
+  ["데이터 유효성 오류 알림", "sheet-dv-alert-dialog", [openDvAlert]],
+  ["시트 삭제 확인", "sheet-tab-delete-dialog", [typeColumn, click('[data-sheet-act="tab-insert"]'), click('.sheet-tab-btn[data-sheet-tab="Sheet1"]'), click('[data-sheet-act="tab-delete"]')]],
+  ["이름 삭제 확인", "sheet-name-delete-dialog", [openNameDelete]],
+  ["시트 보호 알림", "sheet-protect-alert-dialog", [openProtectAlert]],
+  ["시트 보호 해제 암호", "sheet-password-dialog", [openProtectPassword]],
   ["문서 속성", "doc-properties-dialog", [click('[data-studio-menu-cmd="doc-properties"]')]],
   ["문서 암호화", "office-password-dialog", [click('[data-studio-menu-cmd="doc-encrypt"]')]],
 ];
@@ -224,6 +287,10 @@ const DOC_DIALOGS = [
   ["문서 암호 열기", "office-open-password-dialog", [(page) => page.evaluate(() => { void window.__EASYOFFICE_OFFICE_PASSWORD__.promptOpenPassword(document); })]],
   ["다른 형식으로 내보내기", "export-dialog", [click('[data-export-dialog="true"]')]],
   ["함수 마법사", "doc-fn-dialog", [pasteTable, DOC_MENU("data-fn-browser")]],
+  ["명령 팔레트", "cmd-palette-modal", [press("#btn-command-palette")]],
+  ["문장 진단 및 요약", "smart-dialog", [DOC_MENU("smart-diagnose")]],
+  ["문서 엔진 성능 진단", "bench-dialog", [DOC_MENU("bench-run")]],
+  ["코파일럿 모델 설정", "copilot-model-dialog", [press("#btn-copilot-toggle"), press("#btn-copilot-more"), press("#btn-copilot-settings")]],
 ];
 
 /** Violations the step may still have (`KNOWN_DIALOG_VIOLATIONS`), minus what the browser's fonts decide: a clipped box is listed but its absence is not an error. */

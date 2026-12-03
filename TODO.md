@@ -40,9 +40,6 @@
 - [ ] 글꼴 대화상자를 실제 한국어판과 대조: 접근 키 글자, 밑줄 스타일·강조점 목록의 낱말과 순서, 글꼴 스타일 `굵게 기울임꼴` 문구, 미리 보기 아래 글꼴 종류 줄(PD-376, QA 필요)
 - [ ] 서체 스타일 팝업(PD-368)을 Windows·Linux 실기기로 확인: 변형을 고른 글자가 그려지는지(안 그려지면 font-weight·font-stretch를 함께 쓴다), 한국어 스타일 이름, 변형을 고른 DOCX를 다른 워드프로세서로 열기
 
-## 디자인 가드 (PD-375)
-- [ ] 레이아웃 단계가 아직 열지 않는 대화상자: 외부 파일을 불러온 뒤에만 열리는 일부 슬라이드·PDF·경고 전용 대화상자, `KNOWN_WIDGET_CLASSES` 남은 16종 키트 전환
-
 ## 배포
 - [ ] 릴리스 발행 잡의 쓰기 403: 수동 실행(`workflow_dispatch`)에서만 나서 릴리스를 태그 push로 시작해 우회 중이다. 원인은 미확정이고, 수동 실행이 필요해질 때 "Record the token's release access…" 경고와 `x-accepted-github-permissions`·`x-github-request-id`로 확정한다(PD-283 6항 (d))
 - [ ] 첫 아키텍처별 릴리스 뒤 dmg 크기와 잡 시간을 재고, `macos-15-intel` 폐기에 대비한다(PD-297)

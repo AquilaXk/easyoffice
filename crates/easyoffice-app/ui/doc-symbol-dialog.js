@@ -185,7 +185,7 @@
       const els = categories().map((cat) => {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "symbol-cat-tab" + (cat.id === activeCatId ? " active" : "");
+        btn.className = "dialog-tab" + (cat.id === activeCatId ? " active" : "");
         btn.dataset.symCat = cat.id;
         btn.setAttribute("role", "tab");
         btn.setAttribute("aria-selected", cat.id === activeCatId ? "true" : "false");
