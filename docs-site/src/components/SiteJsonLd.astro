@@ -1,0 +1,76 @@
+---
+// Site-name markup for Google, emitted ONLY from a locale home page.
+//
+// Google's site-names rules (developers.google.com/search/docs/appearance/site-names):
+//   - put the WebSite entity on the home page only, never site-wide;
+//   - one WebSite object per page — duplicate/conflicting entities are ignored;
+//   - for multilingual sites, emit a separate WebSite per localized home page,
+//     each with a single `inLanguage` value and its own `url`/`@id`.
+// Emitting one shared entity across every page and locale is what made Google
+// fall back to the bare domain, so this component is home-page scoped by design.
+import { GITHUB_URL, RELEASES_URL } from '../data/site';
+
+const SITE_URL = 'https://aquilaxk.github.io/easyoffice';
+
+interface Props {
+	locale?: 'en';
+}
+const { locale } = Astro.props;
+
+const homeUrl = locale ? `${SITE_URL}/${locale}/` : `${SITE_URL}/`;
+const inLanguage = locale ? 'en' : 'ko';
+
+const descriptions = {
+	ko: '문서·시트·슬라이드·PDF·한글을 한 앱에서 여는 오프라인 올인원 오피스. macOS · Windows · Linux에서 실행하는 Rust 엔진 + Tauri v2 데스크톱 앱.',
+	en: 'An offline all-in-one office that opens documents, sheets, slides, PDF and Hangul files in one app. A Rust engine and a Tauri v2 desktop app for macOS, Windows and Linux.',
+} as const;
+
+type GraphNode = Record<string, unknown>;
+
+const graph: GraphNode[] = [
+	{
+		'@type': 'WebSite',
+		// Per-locale @id: the Korean root and the English home page describe
+		// distinct localized entities instead of redeclaring one shared object.
+		'@id': `${homeUrl}#website`,
+		url: homeUrl,
+		// `name` matches the visible site name (header wordmark + <title> prefix),
+		// which is what Google requires before it will adopt it over the domain.
+		name: 'EasyOffice',
+		description: descriptions[inLanguage],
+		inLanguage,
+	},
+];
+
+// The software entity is site-wide truth, so it stays anchored to the root
+// locale and is emitted exactly once, from the Korean home page.
+if (!locale) {
+	graph.push({
+		'@type': 'SoftwareApplication',
+		'@id': `${SITE_URL}/#software`,
+		name: 'EasyOffice',
+		description:
+			'Offline all-in-one office for macOS, Windows and Linux: documents, sheets, slides, PDF, Hangul (HWP and HWPX), BASE, BOARD, a copilot panel and conversion between 20 formats.',
+		featureList: [
+			'Document processing runs locally; the network is used only for copilot requests and a daily update check',
+			'Documents: DOCX, DOC, ODT, RTF, MD, TXT',
+			'Sheets: XLSX, XLS, ODS, CSV, TSV with 314 built-in functions, pivots, charts and conditional formatting',
+			'Slides: PPTX, PPT, PPSX, ODP with a presenter view',
+			'PDF: viewing, annotation, page editing and saving that keeps original objects',
+			'Hangul: HWP 5.0, HWPX KS X 6101, HWT, HWTX',
+			'BASE relational database and BOARD infinite canvas',
+			'Conversion between 20 formats, including batch conversion',
+		],
+		applicationCategory: 'BusinessApplication',
+		operatingSystem: 'macOS, Windows, Linux',
+		offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+		softwareHelp: { '@type': 'CreativeWork', url: `${SITE_URL}/` },
+		downloadUrl: `${RELEASES_URL}/latest`,
+		url: GITHUB_URL,
+	});
+}
+
+const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
+---
+
+<script type="application/ld+json" is:inline set:html={jsonLd} />

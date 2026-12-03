@@ -1,0 +1,336 @@
+---
+// Landing page shared by the localized home pages: plain hero, feature list,
+// performance summary, download sheet, sponsor links, docs map.
+// Styling lives in src/styles/landing.css under the `.lp` namespace.
+// No scroll-driven or pointer-driven motion.
+import { Image } from 'astro:assets';
+import homeScreen from '../assets/home.png';
+import SiteJsonLd from './SiteJsonLd.astro';
+import '../styles/landing.css';
+import { DOWNLOADS, GITHUB_URL, RELEASES_URL, SPONSOR_URL } from '../data/site';
+import { NAV, langOf } from '../data/nav';
+
+interface Props {
+	locale?: 'en';
+}
+const { locale } = Astro.props;
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const prefix = locale ? `${base}${locale}/` : base;
+const lang = langOf(locale);
+const t = (ko: string, en: string): string => (lang === 'en' ? en : ko);
+const docsHref = (slug: string) => `${prefix}${slug}/`;
+
+const icons: Record<string, string> = {
+	windows: 'M3.5 3.5h8v8h-8Zm9 0h8v8h-8Zm-9 9h8v8h-8Zm9 0h8v8h-8Z',
+	macos: 'M9 7.5A2.5 2.5 0 1 0 6.5 10H17.5A2.5 2.5 0 1 0 15 7.5V16.5A2.5 2.5 0 1 0 17.5 14H6.5A2.5 2.5 0 1 0 9 16.5Z',
+	linux: 'M4 5H20V19H4ZM7.5 9.5L10.5 12L7.5 14.5M12.5 14.5H16.5',
+	download: 'M4 15.5V19H20V15.5M12 4V14.5M8.5 11L12 14.5L15.5 11',
+};
+
+// Official GitHub Invertocat mark (MIT via `@astrojs/starlight`; see `THIRD_PARTY_NOTICES.md`).
+const GITHUB_MARK_PATH =
+	'M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z';
+const HEART_PATH = 'M12 20.5C5 15.5 3.5 11.5 3.5 8.75A4.25 4.25 0 0 1 12 7.1a4.25 4.25 0 0 1 8.5 1.65c0 2.75-1.5 6.75-8.5 11.75Z';
+
+const formatChips = ['DOCX', 'XLSX', 'PPTX', 'PDF', 'HWP', 'HWPX', 'ODT', 'ODS', 'ODP', 'CSV'];
+
+const features = [
+	{
+		title: t('오프라인 처리', 'Offline processing'),
+		body: t('문서 처리는 모두 로컬에서 실행합니다. 네트워크는 코파일럿 요청과 하루 1회 업데이트 확인에만 씁니다.', 'All document processing runs locally. The network is used only for copilot requests and one update check a day.'),
+		href: docsHref('project/privacy'),
+	},
+	{
+		title: t('문서', 'Document'),
+		body: t('DOCX, DOC, ODT, RTF, MD, TXT 편집과 .pages 읽기·실험적 쓰기', 'Edit DOCX, DOC, ODT, RTF, MD and TXT. Read .pages files and write them experimentally.'),
+		href: docsHref('features/document'),
+	},
+	{
+		title: t('시트', 'Sheet'),
+		body: t('내장 함수 314종, 피벗, 차트, 조건부 서식 (XLSX, XLS, ODS, CSV, TSV)', '314 built-in functions, pivots, charts and conditional formatting (XLSX, XLS, ODS, CSV, TSV).'),
+		href: docsHref('features/sheet'),
+	},
+	{
+		title: t('슬라이드', 'Slide'),
+		body: t('글상자·도형·그림·표·차트 개체 편집과 발표자 보기 (PPTX, PPT, PPSX, ODP)', 'Edit text boxes, shapes, pictures, tables and charts, with a presenter view (PPTX, PPT, PPSX, ODP).'),
+		href: docsHref('features/slide'),
+	},
+	{
+		title: 'PDF',
+		body: t('보기, 주석, 쪽 편집, 원본 객체 보존 저장', 'Viewing, annotation, page editing and saving that keeps the original objects.'),
+		href: docsHref('features/pdf'),
+	},
+	{
+		title: t('한글', 'Hangul'),
+		body: t('HWP (5.0 OLE2), HWPX (KS X 6101), HWT, HWTX 열기와 편집. 파싱과 렌더링은 rhwp 기반입니다.', 'Open and edit HWP (5.0 OLE2), HWPX (KS X 6101), HWT and HWTX. Parsing and rendering are based on rhwp.'),
+		href: docsHref('features/hwp'),
+	},
+	{
+		title: 'BASE',
+		body: t('표·관계·수식과 데이터시트·보드·일정 보기를 갖춘 관계형 데이터베이스 (.eobase)', 'A relational database with tables, relations and formulas, and datasheet, board and schedule views (.eobase).'),
+		href: docsHref('features/base-board'),
+	},
+	{
+		title: 'BOARD',
+		body: t('도형·글·그림·차트·연결선을 놓는 무한 캔버스 (.eoboard)', 'An infinite canvas for shapes, text, pictures, charts and connectors (.eoboard).'),
+		href: docsHref('features/base-board'),
+	},
+	{
+		title: t('코파일럿', 'Copilot'),
+		body: t('앱에 모델을 내장하지 않고, 등록한 AI 모델 서버에 연결하는 채팅 패널', 'A chat panel that connects to the AI model server you register. No model is built into the app.'),
+		href: docsHref('features/copilot'),
+	},
+	{
+		title: t('변환', 'Conversion'),
+		body: t('20종 포맷 사이의 변환과 일괄 변환', 'Conversion between 20 formats, and batch conversion.'),
+		href: docsHref('features/convert'),
+	},
+	{
+		title: t('데스크톱 통합', 'Desktop integration'),
+		body: t('Rust 엔진 위의 Tauri v2 셸이 파일 열기·저장·PDF 내보내기·인쇄·파일 연결을 맡습니다.', 'A Tauri v2 shell on top of the Rust engine handles opening, saving, PDF export, printing and file associations.'),
+		href: docsHref('getting-started/installation'),
+	},
+];
+
+// Apple M4 Pro release build figures, same rows as the top table of the README.
+const perf = [
+	{
+		num: '67 ms',
+		title: t('HWP → PDF 내보내기 (6쪽)', 'HWP to PDF export (6 pages)'),
+		note: t('biz_plan.hwp. 비교 구현 710 ms 대비 8.8~10.7배', 'biz_plan.hwp. 8.8 to 10.7 times faster than the comparison implementation at 710 ms.'),
+	},
+	{
+		num: '700 ms',
+		title: t('HWP → PDF 내보내기 (77쪽)', 'HWP to PDF export (77 pages)'),
+		note: t('kps-ai.hwp. 비교 구현 11,389 ms 대비 7.7~14배', 'kps-ai.hwp. 7.7 to 14 times faster than the comparison implementation at 11,389 ms.'),
+	},
+	{
+		num: '1,194 ms',
+		title: t('HWP → PDF 내보내기 (합성 300쪽)', 'HWP to PDF export (synthetic, 300 pages)'),
+		note: t('비교 구현 97,410 ms 대비 약 67~70배', 'About 67 to 70 times faster than the comparison implementation at 97,410 ms.'),
+	},
+	{
+		num: '108 µs',
+		title: t('하드웨어 CRC-32 (1 MiB)', 'Hardware CRC-32 (1 MiB)'),
+		note: t('기준 구현 2,180 µs 대비 19.95배', '19.95 times faster than the reference implementation at 2,180 µs.'),
+	},
+];
+
+// docs map for the closing sitemap band (also the mobile path to every section)
+const docsMap = NAV.map((group, i) => ({
+	label: group.label[lang],
+	links: [
+		...group.links.map((link) => ({ label: link.label[lang], href: docsHref(link.slug) })),
+		...(i === NAV.length - 1
+			? [
+					{ label: 'GitHub', href: GITHUB_URL },
+					{ label: t('후원하기', 'Sponsor'), href: SPONSOR_URL },
+				]
+			: []),
+	],
+}));
+
+const heroAlt = t('EasyOffice 홈 화면', 'The EasyOffice home screen');
+---
+
+{/* Site-name markup: Landing only renders on the locale home pages, so this is
+    the one place Google should see a WebSite entity. */}
+<SiteJsonLd locale={locale} />
+
+<div class="lp not-content">
+	<section class="lp-hero">
+		<div class="lp-hero-copy">
+			<h1 id="_top">{t('문서·시트·슬라이드·PDF·한글을 한 앱에서 여는 오프라인 올인원 오피스', 'An offline all-in-one office for documents, sheets, slides, PDF and Hangul')}</h1>
+			<p class="lp-sub">{t('macOS · Windows · Linux에서 실행하는 Rust 엔진 + Tauri v2 데스크톱 앱', 'A Rust engine plus a Tauri v2 desktop app for macOS, Windows and Linux')}</p>
+			<div class="lp-cta">
+				<a class="lp-btn-primary" id="lp-hero-download" href="#download"
+					data-label-macos={t('macOS용 다운로드', 'Download for macOS')}
+					data-label-windows={t('Windows용 다운로드', 'Download for Windows')}
+					data-label-linux={t('Linux용 다운로드', 'Download for Linux')}>
+					<span id="lp-hero-download-label">{t('다운로드', 'Download')}</span>
+					<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+				</a>
+				<a class="lp-btn-ghost" href={docsHref('getting-started/installation')}>{t('시작하기', 'Get Started')}</a>
+			</div>
+			<ul class="lp-chips" aria-label={t('지원 포맷', 'Supported formats')}>
+				{formatChips.map((chip) => <li>{chip}</li>)}
+				<li class="lp-chip-more"><a href={docsHref('reference/formats')}>{t('20종 포맷', '20 formats')}</a></li>
+			</ul>
+		</div>
+		<div class="lp-stage-in">
+			<Image src={homeScreen} width={1280} class="lp-home-shot" alt={heroAlt} />
+		</div>
+	</section>
+
+	<section class="lp-section lp-features" id="features">
+		<h2 class="lp-section-title">{t('주요 기능', 'Features')}</h2>
+		<ul class="lp-feature-grid">
+			{features.map((feature) => (
+				<li class="lp-feature">
+					<h3><a href={feature.href}>{feature.title}</a></h3>
+					<p>{feature.body}</p>
+				</li>
+			))}
+		</ul>
+	</section>
+
+	<section class="lp-section lp-perf" id="performance">
+		<h2 class="lp-section-title">{t('성능', 'Performance')}</h2>
+		<ul class="lp-feature-grid lp-perf-grid">
+			{perf.map((row) => (
+				<li class="lp-feature">
+					<p class="lp-perf-num">{row.num}</p>
+					<h3>{row.title}</h3>
+					<p class="lp-perf-note">{row.note}</p>
+				</li>
+			))}
+		</ul>
+		<p class="lp-perf-foot lp-dl-foot">
+			<span>{t('Apple M4 Pro release 빌드 실측 수치입니다.', 'Measured on an Apple M4 Pro with a release build.')}</span>
+			<a href={`${GITHUB_URL}/blob/main/docs/performance.md`}>{t('측정 방법과 전체 기록', 'Methods and full results')}</a>
+		</p>
+	</section>
+
+	<section class="lp-download" id="download">
+		<h2 class="lp-download-title">{t('EasyOffice 다운로드', 'Download EasyOffice')}</h2>
+		<p class="lp-download-sub">{t('무료 오픈소스입니다. 릴리스의 최신 파일로 바로 연결됩니다.', 'Free and open source. Every button points at the file of the latest release.')}</p>
+		<div class="lp-dl-grid">
+			<article class="lp-dl-card" data-platform="macos">
+				<svg class="lp-dl-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icons.macos} /></svg>
+				<h3>macOS</h3>
+				<p class="lp-dl-meta">{t('Apple Silicon(M1 이후)과 Intel · .dmg', 'Apple Silicon (M1 and later) and Intel · .dmg')}</p>
+				<p class="lp-dl-note">{t('아직 서명·공증하지 않았습니다. 앱이 손상되었다고 표시되면 격리 속성을 한 번 제거합니다.', 'Not signed or notarized yet. If macOS says the app is damaged, remove the quarantine attribute once:')}<code>xattr -dr com.apple.quarantine /Applications/EasyOffice.app</code></p>
+				<div class="lp-dl-actions">
+					<a class="lp-dl-btn" href={DOWNLOADS.macosArm64}><svg class="lp-dl-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icons.download} /></svg>Apple Silicon <span class="lp-dl-btn-fmt">.dmg</span></a>
+					<a class="lp-dl-alt" href={DOWNLOADS.macosX64}>{t('Intel Mac용 .dmg', 'Intel Mac .dmg')}</a>
+				</div>
+				<p class="lp-dl-reco">{t('내 시스템에 맞는 버전', 'Recommended for your system')}</p>
+			</article>
+			<article class="lp-dl-card" data-platform="windows">
+				<svg class="lp-dl-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={icons.windows} /></svg>
+				<h3>Windows</h3>
+				<p class="lp-dl-meta">{t('x64 · 설치 프로그램(.exe)', 'x64 · installer (.exe)')}</p>
+				<p class="lp-dl-note">{t('아직 코드 서명하지 않아 SmartScreen 경고가 뜰 수 있습니다.', 'Not code-signed yet, so SmartScreen may show a warning.')}</p>
+				<div class="lp-dl-actions">
+					<a class="lp-dl-btn" href={DOWNLOADS.windowsX64}><svg class="lp-dl-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icons.download} /></svg>Windows x64 <span class="lp-dl-btn-fmt">setup.exe</span></a>
+				</div>
+				<p class="lp-dl-reco">{t('내 시스템에 맞는 버전', 'Recommended for your system')}</p>
+			</article>
+			<article class="lp-dl-card" data-platform="linux">
+				<svg class="lp-dl-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icons.linux} /></svg>
+				<h3>Linux</h3>
+				<p class="lp-dl-meta">{t('x64 · Ubuntu / Debian용 .deb', 'x64 · .deb for Ubuntu and Debian')}</p>
+				<div class="lp-dl-actions">
+					<a class="lp-dl-btn" href={DOWNLOADS.linuxDeb}><svg class="lp-dl-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icons.download} /></svg>Linux x64 <span class="lp-dl-btn-fmt">.deb</span></a>
+					<a class="lp-dl-alt" href={DOWNLOADS.linuxRpm}>{t('Fedora / openSUSE용 .rpm', '.rpm for Fedora and openSUSE')}</a>
+					<a class="lp-dl-alt" href={DOWNLOADS.linuxAppImage}>{t('무설치 AppImage', 'AppImage, no install')}</a>
+					<a class="lp-dl-alt" href={DOWNLOADS.linuxArm64Deb}>{t('arm64용 .deb', 'arm64 .deb')}</a>
+				</div>
+				<p class="lp-dl-reco">{t('내 시스템에 맞는 버전', 'Recommended for your system')}</p>
+			</article>
+		</div>
+		<details class="lp-dl-more" hidden>
+			<summary>{t('다른 플랫폼 더보기', 'Other platforms')}</summary>
+			<div class="lp-dl-more-grid"></div>
+		</details>
+		<p class="lp-dl-foot">
+			<span class="lp-dl-links">
+				<a href={docsHref('getting-started/installation')}>{t('설치 가이드', 'Installation guide')}</a>
+				<a href={docsHref('getting-started/install-notes')}>{t('설치 유의사항', 'Install notes')}</a>
+				<a href={DOWNLOADS.checksums}>SHA256SUMS.txt</a>
+				<a href={RELEASES_URL}>{t('전체 릴리스', 'All releases')}</a>
+			</span>
+		</p>
+	</section>
+
+	<div class="lp-github-row">
+		<a class="lp-github-cta" href={GITHUB_URL}>
+			<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={GITHUB_MARK_PATH} /></svg>
+			<span>{t('GitHub에서 보기', 'View on GitHub')}</span>
+		</a>
+		<a class="lp-github-cta" href={SPONSOR_URL}>
+			<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={HEART_PATH} /></svg>
+			<span>{t('후원하기', 'Sponsor')}</span>
+		</a>
+	</div>
+
+	<!-- docs sitemap band: every section reachable from the landing -->
+	<section class="lp-next" id="docs-map" aria-label={t('문서 맵', 'Documentation map')}>
+		<h2>{t('문서 살펴보기', 'Explore the docs')}</h2>
+		<div class="lp-next-grid">
+			{docsMap.map((group) => (
+				<div class="lp-next-col">
+					<h3>{group.label}</h3>
+					<ul>
+						{group.links.map((link) => (
+							<li><a href={link.href}>{link.label}</a></li>
+						))}
+					</ul>
+				</div>
+			))}
+		</div>
+	</section>
+
+	<p class="lp-disclaimer">
+		{t('EasyOffice는 ', 'EasyOffice is based on ')}<a href="https://github.com/edwardkim/rhwp">rhwp</a>{t('(MIT)를 기반으로 합니다. HWP 엔진을 공개해 주신 개발자분께 감사드립니다. 이 프로젝트 자체 코드는 Apache-2.0 라이선스로 배포합니다. ', ' (MIT). Thank you to the developer who opened up the HWP engine. The code of this project itself is released under the Apache-2.0 license. ')}<a href={docsHref('project/license')}>{t('라이선스·출처', 'License and credits')}</a>
+	</p>
+</div>
+
+<script>
+	// Download surface: platform detection upgrades the hero CTA label and flags
+	// the matching card, and the other cards move into a disclosure. Every step
+	// is optional: without JavaScript all three cards stay in the grid with
+	// their static release links.
+	const uaPlatform = (navigator as Navigator & { userAgentData?: { platform?: string } })
+		.userAgentData?.platform || navigator.userAgent || '';
+	// Phones, tablets and ChromeOS cannot run the desktop builds; iOS user agents
+	// also say "like Mac OS X", so they are ruled out before the desktop tests.
+	// iPadOS in desktop mode reports a Mac user agent; a touch screen gives it away.
+	const handheld = /iphone|ipad|ipod|android|cros|mobile/i.test(`${uaPlatform} ${navigator.userAgent}`)
+		|| (/mac/i.test(uaPlatform) && navigator.maxTouchPoints > 1);
+	const platform = handheld
+		? ''
+		: /mac/i.test(uaPlatform)
+		? 'macos'
+		: /win/i.test(uaPlatform)
+			? 'windows'
+			: /linux|x11/i.test(uaPlatform)
+				? 'linux'
+				: '';
+	const recommend = (platform: string) => {
+		const heroLabel = document.getElementById('lp-hero-download-label');
+		const heroBtn = document.getElementById('lp-hero-download');
+		const label = heroBtn?.dataset[`label${platform[0].toUpperCase()}${platform.slice(1)}`];
+		if (heroLabel && label) heroLabel.textContent = label;
+		const card = document.querySelector<HTMLElement>(`.lp-dl-card[data-platform="${platform}"]`);
+		if (!card) return;
+		card.setAttribute('data-recommended', '');
+		// Show only this platform's card; the others move into the disclosure.
+		const more = document.querySelector<HTMLDetailsElement>('.lp-dl-more');
+		const moreGrid = more?.querySelector<HTMLElement>('.lp-dl-more-grid');
+		if (!more || !moreGrid) return;
+		document
+			.querySelectorAll<HTMLElement>('.lp-dl-grid .lp-dl-card:not([data-recommended])')
+			.forEach((other) => moreGrid.append(other));
+		more.hidden = false;
+	};
+	// The Linux builds named on the card are x86_64 first, so an ARM Linux desktop gets no recommendation.
+	// Chromium freezes the Linux user agent to "x86_64", so its architecture hint
+	// wins when present; other browsers report the real machine in the user agent.
+	const uaData = (navigator as Navigator & {
+		userAgentData?: { getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string }> };
+	}).userAgentData;
+	if (platform === 'linux') {
+		if (uaData?.getHighEntropyValues) {
+			uaData
+				.getHighEntropyValues(['architecture'])
+				.then((hints) => { if (hints.architecture === 'x86') recommend('linux'); })
+				.catch(() => {});
+		} else if (/x86_64|amd64|x64/i.test(navigator.userAgent)) {
+			recommend('linux');
+		}
+	} else if (platform) {
+		recommend(platform);
+	}
+</script>
