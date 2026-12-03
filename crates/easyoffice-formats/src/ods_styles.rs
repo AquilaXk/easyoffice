@@ -9,17 +9,21 @@ use crate::rtf_xml_helpers::{
     extract_attr_from_fragment, extract_balanced_elements, extract_tags_or_self_closing_with_attrs,
     extract_tags_or_self_closing_with_attrs_limit, extract_tags_with_attrs,
 };
+use crate::sheet_styling::ods_cell_styles::{
+    automatic_cell_style_xml, overlay_child_style, parse_cell_look, resolve_named_cell_style,
+    OdsNamedStyles,
+};
 use crate::sheet_styling::ods_default_style::{
-    append_column_width_styles_xml, length_to_pt, ods_color, parse_column_width_px,
-    parse_table_col_width, parse_table_row_height, parse_text_properties, quote_ods_font_family,
-    read_default_styles, settle_col_widths, ColWidthRun, OdsDefaultStyles,
+    append_column_width_styles_xml, length_to_pt, parse_column_width_px, parse_table_col_width,
+    parse_table_row_height, parse_text_properties, read_default_styles, settle_col_widths,
+    ColWidthRun, OdsDefaultStyles,
 };
 use crate::sheet_styling::ods_grid::{repeat_value, walk_ods, OdsCell, OdsSink};
 use crate::sheet_styling::ods_numfmt::{data_style_xml, read_data_styles};
 use crate::sheet_styling::ods_view::{table_props, TableProps};
+use crate::sheet_styling::sheet_cell_styles::NamedCellStyle;
 use crate::sheet_styling::sheet_links::ods_links::href_to_target;
 use crate::sheet_styling::sheet_links::{LinkAllowance, LinkCollector};
-use crate::sheet_styling::sheet_look::{ods_border_attrs, ods_borders_from};
 use crate::sheet_styling::sheet_row_height::{
     kept_default_row_height, ods_row_style_xml, read_ods_row_properties, settle_heights, HeightRun,
     RowHeight, MAX_ROW_BLOCK, MAX_ROW_HEIGHTS,
@@ -29,8 +33,8 @@ use crate::sheet_styling::sheet_view::{
     push_level, LevelRun, Outline, MAX_OUTLINE_LEVEL, MAX_OUTLINE_ROWS,
 };
 use crate::sheet_styling::{
-    format_centipt, resolve_code, resolve_font_name, CellStyle, DefaultColWidth, DefaultFont,
-    FontTable, HAlign, IdMemo, NumFmtTable, SheetStyling, StyleKey, VAlign, MAX_STYLED_CELLS,
+    resolve_code, resolve_font_name, CellStyle, DefaultColWidth, DefaultFont, FontTable, IdMemo,
+    NumFmtTable, SheetStyling, StyleKey, MAX_STYLED_CELLS,
 };
 use crate::xml_stream::{unescape_cow, Attrs};
 use crate::{CellBox, EasyOfficeError, OdfCodec, XmlSanitizer};
@@ -57,10 +61,16 @@ pub(crate) struct OdsStyleTable {
     font_names: FontTable,
     /// Workbook-wide number format ids in first-use order, each written as one data style.
     data_ids: Vec<u16>,
+    /// Workbook named cell styles declared in `styles.xml` (`eoCS<id>`).
+    named_styles: Vec<NamedCellStyle>,
 }
 
 impl OdsStyleTable {
     pub(crate) fn build(stylings: &[SheetStyling]) -> Self {
+        let named_styles = stylings
+            .first()
+            .map(|s| (*s.cell_styles).clone())
+            .unwrap_or_default();
         let mut table = Self {
             cells: Vec::new(),
             cell_index: HashMap::new(),
@@ -75,6 +85,7 @@ impl OdsStyleTable {
             num_fmts: NumFmtTable::default(),
             font_names: FontTable::default(),
             data_ids: Vec::new(),
+            named_styles,
         };
         for styling in stylings {
             let mut ids = IdMemo::new();
@@ -267,39 +278,12 @@ impl OdsStyleTable {
             }
         }
         for (i, &k) in self.cells.iter().enumerate() {
-            let mut props = String::new();
-            if k.bold() {
-                props.push_str(" fo:font-weight=\"bold\"");
-            }
-            if k.italic() {
-                props.push_str(" fo:font-style=\"italic\"");
-            }
-            if k.underline() {
-                props.push_str(" style:text-underline-style=\"solid\" style:text-underline-width=\"auto\" style:text-underline-color=\"font-color\"");
-            }
-            if k.strike() {
-                props.push_str(" style:text-line-through-style=\"solid\"");
-            }
-            if let Some(centi) = k.size_centipt() {
-                props.push_str(&format!(" fo:font-size=\"{}pt\"", format_centipt(centi)));
-            }
-            if let Some(rgb) = k.font_color() {
-                props.push_str(&format!(" fo:color=\"#{rgb:06x}\""));
-            }
-            if let Some(name) = resolve_font_name(k.font(), self.font_names.names()) {
-                props.push_str(&format!(
-                    " fo:font-family=\"{}\"",
-                    quote_ods_font_family(name)
-                ));
-            }
-            let data = match k.num_fmt() {
-                0 => String::new(),
-                id => format!(" style:data-style-name=\"eonf{id}\""),
-            };
-            xml.push_str(&format!(
-                "<style:style style:name=\"ce{}\" style:family=\"table-cell\"{data}>{}<style:text-properties{props}/></style:style>",
+            let font_name = resolve_font_name(k.font(), self.font_names.names());
+            xml.push_str(&automatic_cell_style_xml(
                 i + 1,
-                cell_look_xml(k)
+                k,
+                font_name,
+                &self.named_styles,
             ));
         }
         xml.push_str("</office:automatic-styles>");
@@ -313,105 +297,6 @@ fn unlocked_style() -> CellStyle {
         unlocked: true,
         ..CellStyle::default()
     }
-}
-
-/// `style:cell-protect` of a style: `none` for an unlocked cell, `protected` for one kept locked inside an
-/// unlocked column, and the formula-hidden token for a hidden formula (ODF 1.2 20.211); the default is
-/// `protected`, so a plain locked cell says nothing.
-fn cell_protect(k: StyleKey) -> Option<&'static str> {
-    match (k.unlocked(), k.force_locked(), k.formula_hidden()) {
-        (true, _, false) => Some("none"),
-        (true, _, true) => Some("formula-hidden"),
-        (false, true, false) => Some("protected"),
-        (false, _, true) => Some("protected formula-hidden"),
-        (false, false, false) => None,
-    }
-}
-
-/// The lock state a `style:cell-protect` value says (the attribute absent is `protected`).
-fn parse_cell_protect(value: &str, style: &mut CellStyle) {
-    let tokens: Vec<&str> = value.split_whitespace().collect();
-    let has = |t: &str| tokens.contains(&t);
-    let hidden_all = has("hidden-and-protected");
-    style.formula_hidden = has("formula-hidden") || hidden_all;
-    let locked = has("protected") || hidden_all;
-    style.unlocked = !locked;
-    style.force_locked = locked;
-}
-
-/// The cell and paragraph properties of a style's vertical alignment, wrapping, rotation, borders and
-/// horizontal alignment (PD-207, PD-356); empty when it has none.
-fn cell_look_xml(k: StyleKey) -> String {
-    let mut cell = String::new();
-    if let Some(protect) = cell_protect(k) {
-        cell.push_str(&format!(" style:cell-protect=\"{protect}\""));
-    }
-    if let Some(v) = k.v_align().ods() {
-        cell.push_str(&format!(" style:vertical-align=\"{v}\""));
-    }
-    if k.wrap() {
-        cell.push_str(" fo:wrap-option=\"wrap\"");
-    }
-    let rot = k.text_rotation();
-    if rot != 0 {
-        cell.push_str(&format!(" style:rotation-angle=\"{rot}\""));
-    }
-    if let Some(rgb) = k.fill() {
-        cell.push_str(&format!(" fo:background-color=\"#{rgb:06x}\""));
-    }
-    cell.push_str(&ods_border_attrs(k.borders()));
-    let mut xml = String::new();
-    if !cell.is_empty() {
-        xml.push_str(&format!("<style:table-cell-properties{cell}/>"));
-    }
-    if let Some(h) = k.h_align().ods() {
-        xml.push_str(&format!(
-            "<style:paragraph-properties fo:text-align=\"{h}\"/>"
-        ));
-    }
-    xml
-}
-
-fn parse_ods_rotation(raw: &str) -> i16 {
-    let Ok(mut deg) = raw.trim().parse::<i32>() else {
-        return 0;
-    };
-    if (270..=359).contains(&deg) {
-        deg -= 360;
-    }
-    if (-90..=90).contains(&deg) {
-        deg as i16
-    } else {
-        0
-    }
-}
-
-/// Alignment, wrapping, rotation, borders and fill out of the cell and paragraph properties of a style body.
-fn parse_cell_look(body: &str, style: &mut CellStyle) {
-    if let Some((attrs, _)) =
-        extract_tags_or_self_closing_with_attrs(body, "style:paragraph-properties")
-            .into_iter()
-            .next()
-    {
-        style.h_align = extract_attr_from_fragment(attrs, "fo:text-align")
-            .map_or(HAlign::General, HAlign::from_ods);
-    }
-    let Some((attrs, _)) =
-        extract_tags_or_self_closing_with_attrs(body, "style:table-cell-properties")
-            .into_iter()
-            .next()
-    else {
-        return;
-    };
-    let get = |name: &str| extract_attr_from_fragment(attrs, name);
-    if let Some(value) = get("style:cell-protect") {
-        parse_cell_protect(value, style);
-    }
-    style.v_align = get("style:vertical-align").map_or(VAlign::Bottom, VAlign::from_ods);
-    style.wrap = get("fo:wrap-option") == Some("wrap");
-    style.text_rotation = get("style:rotation-angle").map_or(0, parse_ods_rotation);
-    style.fill = get("fo:background-color").and_then(ods_color);
-    style.borders = ods_borders_from(get);
 }
 
 /// Cell styles and column widths declared by the automatic styles of `content.xml`.
@@ -432,7 +317,15 @@ pub(crate) struct AutomaticStyles {
     pub(crate) fonts_rejected: u32,
 }
 
+#[allow(dead_code, reason = "exercised by ods_grid unit tests")]
 pub(crate) fn parse_automatic_styles(content_xml: &str) -> AutomaticStyles {
+    parse_automatic_styles_with_named(content_xml, None)
+}
+
+pub(crate) fn parse_automatic_styles_with_named(
+    content_xml: &str,
+    named: Option<&OdsNamedStyles>,
+) -> AutomaticStyles {
     let mut styles = AutomaticStyles {
         cells: HashMap::new(),
         columns: HashMap::new(),
@@ -445,59 +338,93 @@ pub(crate) fn parse_automatic_styles(content_xml: &str) -> AutomaticStyles {
         fonts: Arc::default(),
         fonts_rejected: 0,
     };
-    let Some((_, auto)) = extract_tags_with_attrs(content_xml, "office:automatic-styles")
-        .into_iter()
-        .next()
-    else {
-        return styles;
-    };
-    styles.table_props = table_props(auto);
-    let data_codes = read_data_styles(auto);
     let mut num_fmts = NumFmtTable::default();
     let mut font_table = FontTable::default();
-    for (attrs, body) in extract_tags_with_attrs(auto, "style:style") {
-        let (Some(name), Some(family)) = (
-            extract_attr_from_fragment(attrs, "style:name"),
-            extract_attr_from_fragment(attrs, "style:family"),
-        ) else {
-            continue;
-        };
-        let name = XmlSanitizer::unescape(name);
-        if family == "table-cell" {
-            let mut style = extract_tags_or_self_closing_with_attrs(body, "style:text-properties")
+    let mut named_resolved: Vec<CellStyle> = Vec::new();
+    if let Some(named_styles) = named {
+        named_resolved.reserve(named_styles.styles.len());
+        for (idx, entry) in named_styles.styles.iter().enumerate() {
+            named_resolved.push(resolve_named_cell_style(
+                entry,
+                (idx + 1) as u16,
+                &mut num_fmts,
+                &mut font_table,
+            ));
+        }
+        for (xml_name, &idx) in &named_styles.by_xml_name {
+            if let Some(&resolved) = named_resolved.get(idx) {
+                styles.cells.insert(xml_name.clone(), resolved);
+            }
+        }
+    }
+    if let Some((_, auto)) = extract_tags_with_attrs(content_xml, "office:automatic-styles")
+        .into_iter()
+        .next()
+    {
+        styles.table_props = table_props(auto);
+        let data_codes = read_data_styles(auto);
+        for (attrs, body) in extract_tags_with_attrs(auto, "style:style") {
+            let (Some(name), Some(family)) = (
+                extract_attr_from_fragment(attrs, "style:name"),
+                extract_attr_from_fragment(attrs, "style:family"),
+            ) else {
+                continue;
+            };
+            let name = XmlSanitizer::unescape(name);
+            if family == "table-cell" {
+                let parent_style = named.and_then(|ns| {
+                    let parent = extract_attr_from_fragment(attrs, "style:parent-style-name")?;
+                    let idx = *ns.by_xml_name.get(&XmlSanitizer::unescape(parent))?;
+                    named_resolved.get(idx).copied()
+                });
+                let style = if let Some(parent) = parent_style {
+                    overlay_child_style(
+                        parent,
+                        attrs,
+                        body,
+                        &data_codes,
+                        &mut num_fmts,
+                        &mut font_table,
+                    )
+                } else {
+                    let mut st =
+                        extract_tags_or_self_closing_with_attrs(body, "style:text-properties")
+                            .into_iter()
+                            .next()
+                            .map_or_else(CellStyle::default, |(props, _)| {
+                                parse_text_properties(props, &mut font_table)
+                            });
+                    parse_cell_look(body, &mut st);
+                    let code = extract_attr_from_fragment(attrs, "style:data-style-name")
+                        .and_then(|data| data_codes.get(&*XmlSanitizer::unescape(data)));
+                    if let Some(code) = code {
+                        st.num_fmt = num_fmts.intern(code);
+                    }
+                    st
+                };
+                styles.cells.insert(name, style);
+            } else if family == "table-column" {
+                if body.contains("fo:break-before=\"page\"") {
+                    styles.col_breaks.insert(name.clone());
+                }
+                if let Some(px) = parse_column_width_px(body) {
+                    styles.columns.insert(name, px);
+                }
+            } else if family == "table-row" {
+                if body.contains("fo:break-before=\"page\"") {
+                    styles.row_breaks.insert(name.clone());
+                }
+                let height = extract_tags_or_self_closing_with_attrs_limit(
+                    body,
+                    "style:table-row-properties",
+                    1,
+                )
                 .into_iter()
                 .next()
-                .map_or_else(CellStyle::default, |(props, _)| {
-                    parse_text_properties(props, &mut font_table)
-                });
-            parse_cell_look(body, &mut style);
-            let code = extract_attr_from_fragment(attrs, "style:data-style-name")
-                .and_then(|data| data_codes.get(&*XmlSanitizer::unescape(data)));
-            if let Some(code) = code {
-                style.num_fmt = num_fmts.intern(code);
-            }
-            styles.cells.insert(name, style);
-        } else if family == "table-column" {
-            if body.contains("fo:break-before=\"page\"") {
-                styles.col_breaks.insert(name.clone());
-            }
-            if let Some(px) = parse_column_width_px(body) {
-                styles.columns.insert(name, px);
-            }
-        } else if family == "table-row" {
-            if body.contains("fo:break-before=\"page\"") {
-                styles.row_breaks.insert(name.clone());
-            }
-            let height = extract_tags_or_self_closing_with_attrs_limit(
-                body,
-                "style:table-row-properties",
-                1,
-            )
-            .into_iter()
-            .next()
-            .and_then(|(props, _)| read_ods_row_properties(props, length_to_pt));
-            if let Some(height) = height {
-                styles.rows.insert(name, height);
+                .and_then(|(props, _)| read_ods_row_properties(props, length_to_pt));
+                if let Some(height) = height {
+                    styles.rows.insert(name, height);
+                }
             }
         }
     }
@@ -972,11 +899,24 @@ pub(crate) fn parse_ods_styling(
 }
 
 /// Styling of every table of an ODS `content.xml`, settling column widths and row heights with workbook `defaults`.
+#[allow(
+    dead_code,
+    reason = "convenience wrapper over parse_ods_styling_with_named"
+)]
 pub(crate) fn parse_ods_styling_with_defaults(
     content_xml: &str,
     defaults: &OdsDefaultStyles,
 ) -> Result<Vec<(String, SheetStyling)>, EasyOfficeError> {
-    let styles = parse_automatic_styles(content_xml);
+    parse_ods_styling_with_named(content_xml, defaults, None)
+}
+
+/// Styling of every table of an ODS `content.xml`, resolving workbook `defaults` and named cell styles.
+pub(crate) fn parse_ods_styling_with_named(
+    content_xml: &str,
+    defaults: &OdsDefaultStyles,
+    named: Option<&OdsNamedStyles>,
+) -> Result<Vec<(String, SheetStyling)>, EasyOfficeError> {
+    let styles = parse_automatic_styles_with_named(content_xml, named);
     let mut sinks = (
         StyleSink::new_with_defaults(&styles, defaults.font.as_ref(), defaults.row_height),
         ValidationSink::default(),

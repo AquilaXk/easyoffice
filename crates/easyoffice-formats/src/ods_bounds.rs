@@ -28,11 +28,20 @@ impl OdfCodec {
                 "ODS 표 개수·열 개수·범위가 허용 범위를 초과했습니다.",
             ));
         }
+        crate::sheet_styling::sheet_cell_styles::check_style_refs(stylings)?;
         for styling in stylings {
             let bad_cell = styling
                 .cells
                 .keys()
                 .any(|&(r, c)| r > Self::MAX_ROWS || c > Self::MAX_COLS);
+            if !styling
+                .sparklines
+                .within_bounds(Self::MAX_ROWS + 1, Self::MAX_COLS + 1)
+            {
+                return Err(ods_budget_error(
+                    "ODS 스파크라인 개수·참조·위치가 허용 범위를 초과했습니다.",
+                ));
+            }
             if !crate::sheet_styling::sheet_table::ods_tables::filter_within_bounds(
                 styling,
                 (Self::MAX_ROWS, Self::MAX_COLS),

@@ -75,7 +75,7 @@ fn first_family_token(unescaped: &str) -> Option<String> {
 }
 
 /// First unescaped CSS font family name from an ODF `fo:font-family` or fallback font attribute.
-fn first_ods_font_family(props: &str, include_asian: bool) -> Option<String> {
+pub(crate) fn first_ods_font_family(props: &str, include_asian: bool) -> Option<String> {
     let raw = extract_attr_from_fragment(props, "fo:font-family")
         .or_else(|| extract_attr_from_fragment(props, "style:font-name"))
         .or_else(|| {

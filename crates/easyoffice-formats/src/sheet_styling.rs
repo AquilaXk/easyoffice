@@ -10,6 +10,8 @@ use std::sync::Arc;
 // XLSX and ODS style tables live beside this module's model; they are internal to the crate.
 #[path = "ods_bounds.rs"]
 pub(crate) mod ods_bounds;
+#[path = "ods_cell_styles.rs"]
+pub(crate) mod ods_cell_styles;
 #[path = "ods_date_system.rs"]
 pub(crate) mod ods_date_system;
 #[path = "ods_default_style.rs"]
@@ -26,6 +28,8 @@ pub(crate) mod ods_numfmt;
 pub(crate) mod ods_page;
 #[path = "ods_protect.rs"]
 pub(crate) mod ods_protect;
+#[path = "ods_sparklines.rs"]
+pub(crate) mod ods_sparklines;
 #[path = "ods_styles.rs"]
 pub(crate) mod ods_styles;
 #[path = "ods_view.rs"]

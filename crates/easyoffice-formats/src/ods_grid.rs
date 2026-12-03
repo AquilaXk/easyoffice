@@ -9,8 +9,9 @@ use std::borrow::Cow;
 use crate::cell_type::CellValueKind;
 use crate::decode_budget::DecodeBudget;
 use crate::odf_hwpx_codecs::{ods_budget_error, OdsMultiUnpacked};
+use crate::sheet_styling::ods_cell_styles::OdsNamedStyles;
 use crate::sheet_styling::ods_default_style::{read_default_styles, OdsDefaultStyles};
-use crate::sheet_styling::ods_styles::{parse_automatic_styles, with_rules, StyleSink};
+use crate::sheet_styling::ods_styles::{parse_automatic_styles_with_named, with_rules, StyleSink};
 use crate::sheet_styling::sheet_rules::ods_rules_read::ValidationSink;
 use crate::sheet_styling::SheetStyling;
 use crate::xml_stream::{unescape_cow, Attrs, XmlEvent, XmlReader};
@@ -617,11 +618,24 @@ pub(crate) fn read_ods_sheets_with_styling(
 }
 
 /// Reads worksheets and their resolved styles from a single walk of `content_xml`.
+#[allow(
+    dead_code,
+    reason = "convenience wrapper over read_ods_sheets_with_named"
+)]
 pub(crate) fn read_ods_sheets_with_defaults(
     content_xml: &str,
     defaults: &OdsDefaultStyles,
 ) -> Result<(OdsMultiUnpacked, Vec<(String, SheetStyling)>), EasyOfficeError> {
-    let styles = parse_automatic_styles(content_xml);
+    read_ods_sheets_with_named(content_xml, defaults, None)
+}
+
+/// Reads worksheets and their resolved styles (including named cell styles) from a single walk of `content_xml`.
+pub(crate) fn read_ods_sheets_with_named(
+    content_xml: &str,
+    defaults: &OdsDefaultStyles,
+    named: Option<&OdsNamedStyles>,
+) -> Result<(OdsMultiUnpacked, Vec<(String, SheetStyling)>), EasyOfficeError> {
+    let styles = parse_automatic_styles_with_named(content_xml, named);
     let mut sinks = (
         GridTextSink::new(true),
         (

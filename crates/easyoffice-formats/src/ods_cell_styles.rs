@@ -1,0 +1,509 @@
+//! OpenDocument spreadsheet named cell styles (`<office:styles>` `<style:style style:family="table-cell">`)
+//! and parent-style inheritance/override serialization for [`NamedCellStyle`].
+//!
+//! Reuse judgment (구현 원칙 3단계): (1) permissive ODF crates duplicate our streaming codec and do
+//! not preserve `NamedCellStyle` metadata (`builtin_id`, `parts`, parent-override semantics);
+//! (2) reuses `ods_default_style`, `ods_numfmt`, `sheet_look`, `sheet_cell_styles`, `rtf_xml_helpers`;
+//! (3) clean-room OASIS ODF 1.2/1.3 named style reader/writer with Fail-Closed bounds.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+
+use crate::rtf_xml_helpers::{
+    extract_attr_from_fragment, extract_tags_or_self_closing_with_attrs,
+    extract_tags_or_self_closing_with_attrs_limit, extract_tags_with_attrs,
+};
+use crate::sheet_styling::ods_default_style::{
+    first_ods_font_family, length_to_pt, ods_color, parse_text_properties, quote_ods_font_family,
+};
+use crate::sheet_styling::ods_numfmt::{data_style_xml, read_data_styles};
+use crate::sheet_styling::sheet_cell_styles::{
+    valid_cell_style_name, NamedCellStyle, ALL_PARTS, MAX_BUILTIN_ID, MAX_CELL_STYLES,
+};
+use crate::sheet_styling::sheet_look::{ods_border_attrs, ods_border_edge, ods_borders_from};
+use crate::sheet_styling::{
+    clean_font_name, code_within_bounds, format_centipt, CellStyle, FontTable, HAlign, NumFmtTable,
+    StyleKey, VAlign,
+};
+use crate::XmlSanitizer;
+
+/// Maximum `<style:style>` tags inspected inside `<office:styles>` (Fail-Closed DoS bound).
+const MAX_NAMED_STYLE_TAGS: usize = 4_096;
+
+/// Parsed workbook named cell styles from `styles.xml` `<office:styles>`.
+#[derive(Debug, Default)]
+pub(crate) struct OdsNamedStyles {
+    pub(crate) styles: Vec<NamedCellStyle>,
+    /// Maps unescaped `style:name` in `styles.xml` to 0-based index in `styles`.
+    pub(crate) by_xml_name: HashMap<String, usize>,
+}
+
+/// `style:cell-protect` attribute token for a cell style; `None` for the default locked state.
+pub(crate) fn cell_protect(k: StyleKey) -> Option<&'static str> {
+    match (k.unlocked(), k.force_locked(), k.formula_hidden()) {
+        (true, _, false) => Some("none"),
+        (true, _, true) => Some("formula-hidden"),
+        (false, true, false) => Some("protected"),
+        (false, _, true) => Some("protected formula-hidden"),
+        (false, false, false) => None,
+    }
+}
+
+/// Applies an ODF `style:cell-protect` value to `style`.
+pub(crate) fn parse_cell_protect(value: &str, style: &mut CellStyle) {
+    let tokens: Vec<&str> = value.split_whitespace().collect();
+    let has = |t: &str| tokens.contains(&t);
+    let hidden_all = has("hidden-and-protected");
+    style.formula_hidden = has("formula-hidden") || hidden_all;
+    let locked = has("protected") || hidden_all;
+    style.unlocked = !locked;
+    style.force_locked = locked;
+}
+
+/// Parses an ODF `style:rotation-angle` attribute into `-90..=90` degrees.
+pub(crate) fn parse_ods_rotation(raw: &str) -> i16 {
+    let Ok(mut deg) = raw.trim().parse::<i32>() else {
+        return 0;
+    };
+    if (270..=359).contains(&deg) {
+        deg -= 360;
+    }
+    if (-90..=90).contains(&deg) {
+        deg as i16
+    } else {
+        0
+    }
+}
+
+/// Emits `<style:table-cell-properties>` and `<style:paragraph-properties>`, adding explicit ODF
+/// reset attributes whenever a cell clears a property inherited from `parent`.
+pub(crate) fn cell_look_xml(k: StyleKey, parent: Option<&NamedCellStyle>) -> String {
+    let mut cell = String::new();
+    let parent_style = parent.map(|p| &p.style);
+    if let Some(protect) = cell_protect(k) {
+        let _ = write!(cell, " style:cell-protect=\"{protect}\"");
+    } else if parent_style.is_some_and(|p| p.unlocked || p.force_locked || p.formula_hidden) {
+        cell.push_str(" eo:clear-cell-protect=\"true\"");
+    }
+    if let Some(v) = k.v_align().ods() {
+        let _ = write!(cell, " style:vertical-align=\"{v}\"");
+    } else if parent_style.is_some_and(|p| p.v_align != VAlign::Bottom) {
+        cell.push_str(" style:vertical-align=\"bottom\"");
+    }
+    if k.wrap() {
+        cell.push_str(" fo:wrap-option=\"wrap\"");
+    } else if parent_style.is_some_and(|p| p.wrap) {
+        cell.push_str(" fo:wrap-option=\"no-wrap\"");
+    }
+    let rot = k.text_rotation();
+    if rot != 0 {
+        let _ = write!(cell, " style:rotation-angle=\"{rot}\"");
+    } else if parent_style.is_some_and(|p| p.text_rotation != 0) {
+        cell.push_str(" style:rotation-angle=\"0\"");
+    }
+    if let Some(rgb) = k.fill() {
+        let _ = write!(cell, " fo:background-color=\"#{rgb:06x}\"");
+    } else if parent_style.is_some_and(|p| p.fill.is_some()) {
+        cell.push_str(" fo:background-color=\"transparent\"");
+    }
+    let borders = k.borders();
+    cell.push_str(&ods_border_attrs(borders));
+    if let Some(pb) = parent_style.map(|p| p.borders) {
+        for (side, cur, par) in [
+            ("top", borders.top, pb.top),
+            ("right", borders.right, pb.right),
+            ("bottom", borders.bottom, pb.bottom),
+            ("left", borders.left, pb.left),
+        ] {
+            if cur.is_none() && !par.is_none() {
+                let _ = write!(cell, " fo:border-{side}=\"none\"");
+            }
+        }
+    }
+    let mut xml = String::new();
+    if !cell.is_empty() {
+        let _ = write!(xml, "<style:table-cell-properties{cell}/>");
+    }
+    if let Some(h) = k.h_align().ods() {
+        let _ = write!(xml, "<style:paragraph-properties fo:text-align=\"{h}\"/>");
+    } else if parent_style.is_some_and(|p| p.h_align != HAlign::General) {
+        xml.push_str("<style:paragraph-properties eo:clear-h-align=\"true\"/>");
+    }
+    xml
+}
+
+/// Emits `<style:text-properties .../>` attributes for `k` and optional `font_name`, adding explicit
+/// reset attributes whenever a cell clears a text property inherited from `parent`.
+pub(crate) fn text_properties_attrs(
+    k: StyleKey,
+    font_name: Option<&str>,
+    parent: Option<&NamedCellStyle>,
+) -> String {
+    let mut props = String::new();
+    let parent_style = parent.map(|p| &p.style);
+    if k.bold() {
+        props.push_str(" fo:font-weight=\"bold\"");
+    } else if parent_style.is_some_and(|p| p.bold) {
+        props.push_str(" fo:font-weight=\"normal\"");
+    }
+    if k.italic() {
+        props.push_str(" fo:font-style=\"italic\"");
+    } else if parent_style.is_some_and(|p| p.italic) {
+        props.push_str(" fo:font-style=\"normal\"");
+    }
+    if k.underline() {
+        props.push_str(" style:text-underline-style=\"solid\" style:text-underline-width=\"auto\" style:text-underline-color=\"font-color\"");
+    } else if parent_style.is_some_and(|p| p.underline) {
+        props.push_str(" style:text-underline-style=\"none\"");
+    }
+    if k.strike() {
+        props.push_str(" style:text-line-through-style=\"solid\"");
+    } else if parent_style.is_some_and(|p| p.strike) {
+        props.push_str(" style:text-line-through-style=\"none\"");
+    }
+    if let Some(centi) = k.size_centipt() {
+        let _ = write!(props, " fo:font-size=\"{}pt\"", format_centipt(centi));
+    } else if parent_style.is_some_and(|p| p.size_pt.is_some()) {
+        props.push_str(" eo:clear-font-size=\"true\"");
+    }
+    if let Some(rgb) = k.font_color() {
+        let _ = write!(props, " fo:color=\"#{rgb:06x}\"");
+    } else if parent_style.is_some_and(|p| p.font_color.is_some()) {
+        props.push_str(" style:use-window-font-color=\"true\"");
+    }
+    if let Some(name) = font_name {
+        let _ = write!(props, " fo:font-family=\"{}\"", quote_ods_font_family(name));
+    } else if parent.is_some_and(|p| p.font_name.is_some()) {
+        props.push_str(" eo:clear-font=\"true\"");
+    }
+    props
+}
+
+/// Emits one `<style:style style:name="ce{index}" ...>` automatic cell style, wiring
+/// `style:parent-style-name="eoCS{id}"` when `k.cell_style() != 0`.
+pub(crate) fn automatic_cell_style_xml(
+    index: usize,
+    k: StyleKey,
+    font_name: Option<&str>,
+    named_styles: &[NamedCellStyle],
+) -> String {
+    let parent_id = k.cell_style();
+    let parent = parent_id
+        .checked_sub(1)
+        .and_then(|idx| named_styles.get(usize::from(idx)));
+    let parent_attr = if parent.is_some() {
+        format!(" style:parent-style-name=\"eoCS{parent_id}\"")
+    } else {
+        String::new()
+    };
+    let data_attr = match k.num_fmt() {
+        0 if parent.is_some_and(|p| p.num_fmt_code.is_some()) => {
+            " eo:clear-data-style=\"true\"".to_string()
+        }
+        0 => String::new(),
+        id => format!(" style:data-style-name=\"eonf{id}\""),
+    };
+    let props = text_properties_attrs(k, font_name, parent);
+    let look = cell_look_xml(k, parent);
+    format!(
+        "<style:style style:name=\"ce{index}\" style:family=\"table-cell\"{parent_attr}{data_attr}>{look}<style:text-properties{props}/></style:style>"
+    )
+}
+
+/// Emits `<number:*>` data styles and `<style:style style:family="table-cell">` entries for
+/// `<office:styles>` in `styles.xml`.
+pub(crate) fn named_cell_styles_xml(list: &[NamedCellStyle]) -> String {
+    if list.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(list.len() * 192);
+    for (i, entry) in list.iter().enumerate() {
+        let id = i + 1;
+        let data_attr = match entry.num_fmt_code.as_deref() {
+            Some(code) if !code.is_empty() => {
+                out.push_str(&data_style_xml(&format!("eoCSnf{id}"), code));
+                format!(" style:data-style-name=\"eoCSnf{id}\"")
+            }
+            _ => String::new(),
+        };
+        let builtin_attr = entry
+            .builtin_id
+            .map_or_else(String::new, |b| format!(" eo:builtin-id=\"{b}\""));
+        let parts_attr = if entry.parts != ALL_PARTS {
+            format!(" eo:style-parts=\"{}\"", entry.parts)
+        } else {
+            String::new()
+        };
+        let key = entry.style.key();
+        let look = cell_look_xml(key, None);
+        let props = text_properties_attrs(key, entry.font_name.as_deref(), None);
+        let _ = write!(
+            out,
+            "<style:style style:name=\"eoCS{id}\" style:display-name=\"{}\" style:family=\"table-cell\"{data_attr}{builtin_attr}{parts_attr}>{look}<style:text-properties{props}/></style:style>",
+            XmlSanitizer::escape(&entry.name)
+        );
+    }
+    out
+}
+
+/// Parses alignment, wrapping, rotation, borders and fill from a standalone style body.
+pub(crate) fn parse_cell_look(body: &str, style: &mut CellStyle) {
+    if let Some((attrs, _)) =
+        extract_tags_or_self_closing_with_attrs(body, "style:paragraph-properties")
+            .into_iter()
+            .next()
+    {
+        style.h_align = extract_attr_from_fragment(attrs, "fo:text-align")
+            .map_or(HAlign::General, HAlign::from_ods);
+    }
+    let Some((attrs, _)) =
+        extract_tags_or_self_closing_with_attrs(body, "style:table-cell-properties")
+            .into_iter()
+            .next()
+    else {
+        return;
+    };
+    let get = |name: &str| extract_attr_from_fragment(attrs, name);
+    if let Some(value) = get("style:cell-protect") {
+        parse_cell_protect(value, style);
+    }
+    style.v_align = get("style:vertical-align").map_or(VAlign::Bottom, VAlign::from_ods);
+    style.wrap = get("fo:wrap-option") == Some("wrap");
+    style.text_rotation = get("style:rotation-angle").map_or(0, parse_ods_rotation);
+    style.fill = get("fo:background-color").and_then(ods_color);
+    style.borders = ods_borders_from(get);
+}
+
+fn is_reserved_style_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("standard")
+        || trimmed.eq_ignore_ascii_case("normal")
+        || trimmed.eq_ignore_ascii_case("hyperlink")
+        || trimmed.eq_ignore_ascii_case("followed hyperlink")
+        || trimmed == "표준"
+        || trimmed == "eoLink"
+        || trimmed == "eoLinkVisited"
+}
+
+/// Reads named `table-cell` styles from `<office:styles>` in `styles.xml` within `MAX_CELL_STYLES`.
+pub(crate) fn parse_named_cell_styles(styles_xml: Option<&str>) -> OdsNamedStyles {
+    let mut out = OdsNamedStyles::default();
+    let Some(xml) = styles_xml else {
+        return out;
+    };
+    let Some((_, office_styles)) = extract_tags_with_attrs(xml, "office:styles")
+        .into_iter()
+        .next()
+    else {
+        return out;
+    };
+    let data_codes = read_data_styles(office_styles);
+    let mut seen_display = HashSet::new();
+    for (attrs, body) in extract_tags_or_self_closing_with_attrs_limit(
+        office_styles,
+        "style:style",
+        MAX_NAMED_STYLE_TAGS,
+    ) {
+        if out.styles.len() >= MAX_CELL_STYLES {
+            break;
+        }
+        if extract_attr_from_fragment(attrs, "style:family") != Some("table-cell") {
+            continue;
+        }
+        let Some(raw_xml_name) = extract_attr_from_fragment(attrs, "style:name") else {
+            continue;
+        };
+        let xml_name = XmlSanitizer::unescape(raw_xml_name);
+        if is_reserved_style_name(&xml_name) || out.by_xml_name.contains_key(&xml_name) {
+            continue;
+        }
+        let display_name = extract_attr_from_fragment(attrs, "style:display-name")
+            .map(XmlSanitizer::unescape)
+            .unwrap_or_else(|| xml_name.clone());
+        if is_reserved_style_name(&display_name) || !valid_cell_style_name(&display_name) {
+            continue;
+        }
+        let lower = display_name.to_lowercase();
+        if seen_display.contains(&lower) {
+            continue;
+        }
+        let builtin_id = match extract_attr_from_fragment(attrs, "eo:builtin-id") {
+            None => None,
+            Some(raw) => match raw.trim().parse::<u8>() {
+                Ok(id) if id > 0 && id <= MAX_BUILTIN_ID && !matches!(id, 8 | 9) => Some(id),
+                _ => continue,
+            },
+        };
+        let parts = match extract_attr_from_fragment(attrs, "eo:style-parts") {
+            None => ALL_PARTS,
+            Some(raw) => match raw.trim().parse::<u8>() {
+                Ok(p) if p & !ALL_PARTS == 0 => p,
+                _ => continue,
+            },
+        };
+        let mut scratch_fonts = FontTable::default();
+        let (mut style, font_name) =
+            extract_tags_or_self_closing_with_attrs(body, "style:text-properties")
+                .into_iter()
+                .next()
+                .map_or_else(
+                    || (CellStyle::default(), None),
+                    |(props, _)| {
+                        let mut st = parse_text_properties(props, &mut scratch_fonts);
+                        st.font = 0;
+                        let family = first_ods_font_family(props, false)
+                            .and_then(|f| clean_font_name(&f).map(str::to_string));
+                        (st, family)
+                    },
+                );
+        parse_cell_look(body, &mut style);
+        style.num_fmt = 0;
+        style.cell_style = 0;
+        let num_fmt_code = extract_attr_from_fragment(attrs, "style:data-style-name")
+            .and_then(|data| data_codes.get(&*XmlSanitizer::unescape(data)))
+            .filter(|code| code_within_bounds(code))
+            .cloned();
+        let entry = NamedCellStyle {
+            name: display_name,
+            builtin_id,
+            parts,
+            style,
+            num_fmt_code,
+            font_name,
+        };
+        if entry.validate().is_err() {
+            continue;
+        }
+        seen_display.insert(lower);
+        let idx = out.styles.len();
+        out.styles.push(entry);
+        out.by_xml_name.insert(xml_name, idx);
+    }
+    out
+}
+
+/// Materializes a [`CellStyle`] for a cell directly using `entry` (1-based `style_id`), interning
+/// its workbook number format and font into the active tables.
+pub(crate) fn resolve_named_cell_style(
+    entry: &NamedCellStyle,
+    style_id: u16,
+    num_fmts: &mut NumFmtTable,
+    font_table: &mut FontTable,
+) -> CellStyle {
+    let mut style = entry.style;
+    style.cell_style = style_id;
+    if let Some(code) = entry.num_fmt_code.as_deref() {
+        style.num_fmt = num_fmts.intern(code);
+    }
+    if let Some(font) = entry.font_name.as_deref() {
+        style.font = font_table.intern(font);
+    }
+    style
+}
+
+/// Overlays explicit child automatic-style attributes (and ODF reset tokens) on top of a resolved
+/// parent named cell style.
+pub(crate) fn overlay_child_style(
+    parent: CellStyle,
+    attrs: &str,
+    body: &str,
+    data_codes: &HashMap<String, String>,
+    num_fmts: &mut NumFmtTable,
+    font_table: &mut FontTable,
+) -> CellStyle {
+    let mut style = parent;
+    if extract_attr_from_fragment(attrs, "eo:clear-data-style") == Some("true") {
+        style.num_fmt = 0;
+    } else if let Some(code) = extract_attr_from_fragment(attrs, "style:data-style-name")
+        .and_then(|data| data_codes.get(&*XmlSanitizer::unescape(data)))
+    {
+        style.num_fmt = num_fmts.intern(code);
+    }
+    if let Some((props, _)) = extract_tags_or_self_closing_with_attrs(body, "style:text-properties")
+        .into_iter()
+        .next()
+    {
+        let get = |name: &str| extract_attr_from_fragment(props, name);
+        if let Some(w) = get("fo:font-weight") {
+            style.bold = w == "bold" || w.parse::<u32>().is_ok_and(|n| n >= 600);
+        }
+        if let Some(s) = get("fo:font-style") {
+            style.italic = s == "italic" || s == "oblique";
+        }
+        if let Some(u) = get("style:text-underline-style") {
+            style.underline = u != "none";
+        }
+        if let Some(st) = get("style:text-line-through-style") {
+            style.strike = st != "none";
+        }
+        if get("eo:clear-font-size") == Some("true") {
+            style.size_pt = None;
+        } else if let Some(raw) = get("fo:font-size") {
+            style.size_pt = length_to_pt(raw)
+                .map(|pt| (pt * 100.0).round() / 100.0)
+                .filter(|pt| *pt >= 1.0);
+        }
+        if get("style:use-window-font-color") == Some("true") {
+            style.font_color = None;
+        } else if let Some(raw) = get("fo:color") {
+            style.font_color = ods_color(raw);
+        }
+        if get("eo:clear-font") == Some("true") {
+            style.font = 0;
+        } else if let Some(family) = first_ods_font_family(props, false) {
+            style.font = font_table.intern(&family);
+        }
+    }
+    if let Some((p_attrs, _)) =
+        extract_tags_or_self_closing_with_attrs(body, "style:paragraph-properties")
+            .into_iter()
+            .next()
+    {
+        if extract_attr_from_fragment(p_attrs, "eo:clear-h-align") == Some("true") {
+            style.h_align = HAlign::General;
+        } else if let Some(a) = extract_attr_from_fragment(p_attrs, "fo:text-align") {
+            style.h_align = HAlign::from_ods(a);
+        }
+    }
+    if let Some((c_attrs, _)) =
+        extract_tags_or_self_closing_with_attrs(body, "style:table-cell-properties")
+            .into_iter()
+            .next()
+    {
+        let get = |name: &str| extract_attr_from_fragment(c_attrs, name);
+        if get("eo:clear-cell-protect") == Some("true") {
+            style.unlocked = false;
+            style.force_locked = false;
+            style.formula_hidden = false;
+        } else if let Some(value) = get("style:cell-protect") {
+            parse_cell_protect(value, &mut style);
+        }
+        if let Some(v) = get("style:vertical-align") {
+            style.v_align = VAlign::from_ods(v);
+        }
+        if let Some(w) = get("fo:wrap-option") {
+            style.wrap = w == "wrap";
+        }
+        if let Some(rot) = get("style:rotation-angle") {
+            style.text_rotation = parse_ods_rotation(rot);
+        }
+        if let Some(bg) = get("fo:background-color") {
+            style.fill = ods_color(bg);
+        }
+        let all = get("fo:border").map(ods_border_edge);
+        if let Some(edge) = get("fo:border-top").map(ods_border_edge).or(all) {
+            style.borders.top = edge;
+        }
+        if let Some(edge) = get("fo:border-right").map(ods_border_edge).or(all) {
+            style.borders.right = edge;
+        }
+        if let Some(edge) = get("fo:border-bottom").map(ods_border_edge).or(all) {
+            style.borders.bottom = edge;
+        }
+        if let Some(edge) = get("fo:border-left").map(ods_border_edge).or(all) {
+            style.borders.left = edge;
+        }
+    }
+    style
+}

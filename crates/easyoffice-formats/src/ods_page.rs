@@ -19,7 +19,8 @@ use crate::sheet_page::{
     PageMargins, PageScale, SheetPage, MAX_FIT_PAGES, MAX_MARGIN_MILS, MAX_PRINT_RANGES,
     MAX_TITLE_COLS, MAX_TITLE_ROWS, PAPER_CHOICES,
 };
-use crate::sheet_styling::ods_numfmt::EO_NS;
+use crate::sheet_styling::ods_numfmt::{EO_NS, NUMBER_NS};
+use crate::sheet_styling::sheet_cell_styles::NamedCellStyle;
 use crate::{CellBox, SheetStyling, XmlSanitizer};
 
 const MM_PER_INCH: f64 = 25.4;
@@ -93,12 +94,13 @@ fn mils(text: &str) -> Option<u32> {
 }
 
 /// `styles.xml` carrying workbook default styles (`table-cell` font and optional `table-row` height)
-/// inside `<office:styles>`, optional hyperlink styles, and any page layouts (`Mpm<N>`) / master pages (`Mp<N>`).
+/// inside `<office:styles>`, optional hyperlink and named cell styles, and any page layouts (`Mpm<N>`) / master pages (`Mp<N>`).
 pub(crate) fn styles_xml(
     layouts: &[SheetPage],
     links: bool,
     default_font: Option<&crate::DefaultFont>,
     default_row_height: Option<crate::RowHeight>,
+    named_styles: &[NamedCellStyle],
 ) -> String {
     let mut automatic = String::new();
     let mut masters = String::new();
@@ -163,6 +165,8 @@ pub(crate) fn styles_xml(
     } else {
         ""
     };
+    let named_cell_styles =
+        crate::sheet_styling::ods_cell_styles::named_cell_styles_xml(named_styles);
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-styles ",
@@ -170,13 +174,21 @@ pub(crate) fn styles_xml(
             "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" ",
             "xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" ",
             "xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" ",
+            "xmlns:number=\"{}\" ",
             "xmlns:eo=\"{}\" office:version=\"1.2\">",
-            "<office:styles>{}{}{}</office:styles>",
+            "<office:styles>{}{}{}{}</office:styles>",
             "<office:automatic-styles>{}</office:automatic-styles>",
             "<office:master-styles>{}</office:master-styles>",
             "</office:document-styles>"
         ),
-        EO_NS, default_style, default_row_style, link_styles, automatic, masters
+        NUMBER_NS,
+        EO_NS,
+        default_style,
+        default_row_style,
+        link_styles,
+        named_cell_styles,
+        automatic,
+        masters
     )
 }
 
@@ -533,7 +545,7 @@ mod tests {
             grid_lines: true,
             ..SheetPage::default()
         };
-        let xml = styles_xml(std::slice::from_ref(&page), false, None, None);
+        let xml = styles_xml(std::slice::from_ref(&page), false, None, None, &[]);
         let (_, inner) = extract_balanced_elements(&xml, "style:page-layout").remove(0);
         assert_eq!(layout_from(layout_properties(inner).unwrap()), page);
         assert_eq!(mils("297mm"), Some(11_693));
