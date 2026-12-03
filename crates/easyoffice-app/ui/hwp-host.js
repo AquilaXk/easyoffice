@@ -522,6 +522,7 @@
             reject(new Error("한글 편집기 창을 찾지 못했습니다."));
             return;
           }
+          // nosemgrep: wildcard-postmessage-configuration 불투명 출처 프레임은 "*"로만 지정할 수 있다(위 OPAQUE_TARGET_ORIGIN 주석). 이후 통신은 넘겨 준 MessagePort로만 흐른다
           target.postMessage(
             { type: "rhwp-connect", version: PROTOCOL_VERSION, sessionId, capabilities: CAPABILITIES },
             OPAQUE_TARGET_ORIGIN,

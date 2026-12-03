@@ -147,6 +147,7 @@ export const hwpMenuSteps = [
     await page.waitForSelector("#print-preview-stage .print-preview-sheet");
     assert.equal(await page.locator("#print-preview-stage .print-preview-sheet").count(), pages, "one card per page");
     assert.equal(await page.locator("#print-preview-stage .print-preview-sheet > .eo-print-page > svg").count(), pages, "each card holds the page's SVG");
+    // nosemgrep: detect-non-literal-regexp pages는 위에서 세어 온 쪽 수(숫자)이다
     assert.match(await page.locator("#pp-page-status").textContent(), new RegExp(`1 / ${pages} 쪽`));
     const sheet = await page.locator("#print-preview-stage .print-preview-sheet").first().boundingBox();
     const svg = await page.locator("#print-preview-stage .print-preview-sheet svg").first().boundingBox();

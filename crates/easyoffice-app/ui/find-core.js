@@ -20,6 +20,7 @@
     const source = wholeCell ? "^" + escaped + "$" : escaped;
     return {
       ok: true,
+      // nosemgrep: detect-non-literal-regexp source는 escapeRegExp를 거친 리터럴 검색어이고 길이는 MAX_QUERY_CHARS로 막혀 있다
       re: new RegExp(source, matchCase ? "gu" : "giu"),
       key: (matchCase ? "C" : "c") + (wholeCell ? "W" : "p") + text,
     };

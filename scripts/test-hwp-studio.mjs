@@ -35,6 +35,7 @@ const WASM_BYTES = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 
 function makeBundle(extra = {}) {
   const dir = tmp("eo-bundle-");
+  // nosemgrep: unknown-value-with-script-tag 번들 검사기에 줄 임시 index.html 고정 문자열이다(외부 값이 섞이지 않는다)
   write(dir, "index.html", '<!doctype html><html><head><script type="module" src="./assets/app.js"></script><link rel="stylesheet" href="./assets/app.css"></head><body></body></html>');
   write(dir, "assets/app.js", 'const ns = "http://www.w3.org/2000/svg"; export default ns;');
   write(dir, "assets/app.css", "body{margin:0}");

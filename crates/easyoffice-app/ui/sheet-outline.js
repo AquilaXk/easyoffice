@@ -182,7 +182,7 @@
   function withClosed(outline, axis, closed) {
     const k = keys(axis);
     const all = groups(outline, axis);
-    const folded = mergeRuns(all.filter(closed).map((g) => [g.first, g.last]));
+    const folded = mergeRuns(all.filter((g) => closed(g)).map((g) => [g.first, g.last]));
     const open = all.filter((g) => !closed(g) && covers(folded, g.first, g.last)).map((g) => [g.first, g.last, g.level]);
     const next = { ...outline };
     if (folded.length) next[k.folded] = folded;

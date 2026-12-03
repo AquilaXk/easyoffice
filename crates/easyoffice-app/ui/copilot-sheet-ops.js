@@ -489,6 +489,7 @@
     if (!tokenRe || !refs || typeof formula !== "string" || !formula.startsWith("=")) return formula;
     const { colName, colIndex, MAX_ROWS = 1048576, MAX_COLS = 16384 } = refs;
     const editedLower = String(editedSheet || "").toLowerCase();
+    // nosemgrep: detect-non-literal-regexp 코드가 정의한 토큰 정규식의 사본이다(lastIndex 공유 방지). 입력이 들어오지 않는다
     const re = new RegExp(tokenRe.source, tokenRe.flags);
     return formula.replace(re, (match, sheetPrefix, refToken) => {
       if (!refToken) return match;

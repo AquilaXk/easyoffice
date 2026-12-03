@@ -60,7 +60,8 @@
             const [a, b = a] = String(box).split(":");
             const from = parseRef(a);
             const to = parseRef(b);
-            for (let r = from?.row; from && to && r <= to.row && unlocked.length < MAX_LOCK_CELLS; r += 1) {
+            if (!from || !to) continue;
+            for (let r = from.row; r <= to.row && unlocked.length < MAX_LOCK_CELLS; r += 1) {
               unlocked.push([r, Math.min(from.col, to.col), Math.max(from.col, to.col)]);
             }
           }

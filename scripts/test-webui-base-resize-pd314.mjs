@@ -9,8 +9,8 @@ import { createWorkspaceHarness } from "./webui-dom-harness.mjs";
 const UI = "../crates/easyoffice-app/ui/";
 const DEFAULT_ROW_PX = 24, HEAD_PX = 26, FOOT_PX = 24, CORNER_PX = 56;
 
-let curRowHeightPx = () => DEFAULT_ROW_PX;
-let curColWidthPx = () => 144;
+let curRowHeightPx = (_row) => DEFAULT_ROW_PX;
+let curColWidthPx = (_fieldId, _table) => 144;
 let stickyHeaderPx = HEAD_PX, stickyFooterPx = FOOT_PX;
 
 function patchHarness(document) {
@@ -64,7 +64,7 @@ async function openBase() {
     const attr = Number(tr?.closest?.("table")?.dataset?.rowHeight || 0);
     return attr > 0 ? attr : DEFAULT_ROW_PX;
   };
-  curColWidthPx = () => 144;
+  curColWidthPx = (_fieldId, _table) => 144;
   for (const name of ["sheet-nav.js", "base-model.js", "base-virtual.js", "base-grid-window.js", "base-cell-nav.js", "base-cell-select.js", "base-grid-size.js", "base-studio.js"]) {
     loadUiModule(new URL(UI + name, import.meta.url), host);
   }

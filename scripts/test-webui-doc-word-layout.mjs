@@ -152,7 +152,7 @@ test("텍스트를 표로 변환 turns the selected paragraphs into a table by p
   click(h, "btn-doc-tc-ok");
   await flushAsyncTurns(6);
   const rows = Array.from(h.editor.querySelectorAll("tr"), (tr) => Array.from(tr.querySelectorAll("td"), (td) => td.textContent));
-  assert.deepEqual(rows, [["가", "나", "다"], ["라", "마", ""], ["바", "", ""]].map((r, i) => r.slice(0, i === 0 ? 3 : i === 1 ? 3 : 3)));
+  assert.deepEqual(rows, [["가", "나", "다"], ["라", "마", ""], ["바", "", ""]].map((r) => r.slice(0, 3)));
   assert.equal(h.editor.querySelectorAll("p").length, 0, "the paragraphs became the table");
 });
 

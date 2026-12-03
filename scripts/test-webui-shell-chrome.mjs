@@ -26,6 +26,7 @@ const GLYPH_ICON = /[←-⇿⌀-⏿■-➿⤀-⯿\u{1F000}-\u{1FAFF}¶※]/u;
 
 function cssRule(selector, source = ALL_CSS) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  // nosemgrep: detect-non-literal-regexp selector는 위에서 메타 문자를 이스케이프한 시험 입력 리터럴이다
   const re = new RegExp(String.raw`(?:^|\})\s*${escaped}\s*\{([^}]*)\}`, "gm");
   const bodies = [];
   let m;
@@ -34,6 +35,7 @@ function cssRule(selector, source = ALL_CSS) {
 }
 
 function hasDecl(body, prop, value) {
+  // nosemgrep: detect-non-literal-regexp prop은 시험이 넘기는 CSS 속성 이름 리터럴이다
   const re = new RegExp(String.raw`(?:^|;|\s)${prop}\s*:\s*([^;]+)`, "g");
   let m;
   while ((m = re.exec(body)) !== null) {

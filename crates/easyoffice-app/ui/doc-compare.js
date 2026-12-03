@@ -56,7 +56,7 @@
   }
 
   function clearChildren(el) {
-    while (el && el.firstChild) el.removeChild(el.firstChild);
+    for (let child = el?.firstChild; child; child = el.firstChild) el.removeChild(child);
   }
 
   let activeEnv = null;

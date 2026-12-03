@@ -25,6 +25,7 @@ test("one rule gives every dialog combo box its text gap, and no dialog repeats 
   assert.equal(declared("padding"), "0 var(--picker-padding-end) 0 var(--control-padding-x)", "the text starts a control padding inside the frame");
   assert.equal(declared("column-gap"), "var(--picker-text-gap)");
   assert.equal(declared("grid-template-columns"), "minmax(0, 1fr) var(--chevron-size)", "the chevron cell is the icon size, with no divider");
+  // nosemgrep: detect-non-literal-regexp name은 시험이 넘기는 CSS 변수 이름 리터럴이다
   const token = (name) => Number.parseFloat(new RegExp(`${name}:\\s*([\\d.]+)px`).exec(tokensCss)[1]);
   assert.ok(token("--picker-text-gap") >= MIN_TEXT_GAP_PX, "at least 4px between the text and the chevron");
   assert.ok(token("--control-padding-x") >= MIN_TEXT_GAP_PX, "at least 4px before the text");

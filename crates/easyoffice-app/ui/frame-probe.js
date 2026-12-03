@@ -20,6 +20,7 @@
   }
 
   void tryCommand().then((invoke) => {
+    // nosemgrep: wildcard-postmessage-configuration 불투명 출처 프레임은 상위 출처를 지정할 수 없다. 스모크 전용 프로브이고 본문은 present/absent 같은 상태 문자열뿐이다
     window.parent.postMessage({
       type: "eo-frame-probe",
       internals: internals ? "present" : "absent",

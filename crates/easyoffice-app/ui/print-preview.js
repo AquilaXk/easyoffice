@@ -340,7 +340,7 @@
 
     eventRoot.addEventListener("click", (ev) => {
       if (!openState || isInsidePreviewPane(ev?.target)) return;
-      Promise.resolve().then(syncModuleVisibility);
+      void Promise.resolve().then(syncModuleVisibility);
     });
 
     const origActivate = host.__EASYOFFICE_ACTIVATE_MODULE__;

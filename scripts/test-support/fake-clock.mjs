@@ -42,8 +42,8 @@ export function createFakeClock() {
     },
     /** Runs timers until none are left or `limitMs` of virtual time has passed. */
     drain(limitMs = 120000) {
-      const end = nowMs + limitMs;
-      while (timers.size > 0 && nowMs < end) clock.advance(16);
+      const end = clock.now() + limitMs;
+      while (clock.pending > 0 && clock.now() < end) clock.advance(16);
     },
   };
   return clock;

@@ -99,6 +99,7 @@
   // (`[1]from!A1`) are not references to the sheet.
   function retarget(text, from, to) {
     const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // nosemgrep: detect-non-literal-regexp 시트 이름은 esc()로 정규식 메타 문자를 모두 이스케이프한 뒤에만 패턴에 들어간다
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}_.'!$\\]])(?:'${esc(from.replaceAll("'", "''"))}'|${esc(from)})!`, "giu");
     return String(text)
       .split(/("(?:[^"]|"")*")/)

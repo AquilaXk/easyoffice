@@ -661,6 +661,7 @@ const readIfThere = (rel) => (fs.existsSync(path.join(ROOT, rel)) ? fs.readFileS
   const bundleText = readIfThere("crates/easyoffice-app/src/hwp_bundle.rs");
   const serveText = readIfThere("crates/easyoffice-app/src/http_server.rs");
   const page = readIfThere("crates/easyoffice-app/ui/math-editor.html");
+  // nosemgrep: detect-non-literal-regexp name은 바로 아래 호출의 "MATH_EDITOR_CSP"류 리터럴뿐이다
   const policyOf = (text, name) => new RegExp(`const ${name}: &str\\s*=\\s*"([^"]+)"`).exec(text)?.[1];
   if (bundleText !== null && policyOf(bundleText, "MATH_EDITOR_CSP") !== MATH_EDITOR_CSP) errors.push(`hwp_bundle.rs MATH_EDITOR_CSP must be exactly ${JSON.stringify(MATH_EDITOR_CSP)} (PD-405)`);
   for (const [name, text] of [["STUDIO_CSP", bundleText], ["MAIN_CSP", serveText]]) {

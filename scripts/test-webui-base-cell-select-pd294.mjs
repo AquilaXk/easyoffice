@@ -13,7 +13,7 @@ import { createWorkspaceHarness } from "./webui-dom-harness.mjs";
 const UI = "../crates/easyoffice-app/ui/";
 const ROW_PX = 24, HEAD_PX = 26, FOOT_PX = 24, VIEW_PX = 240;
 
-let rowHeight = () => ROW_PX;
+let rowHeight = (_recordId) => ROW_PX;
 function patchHarness(document) {
   const proto = Object.getPrototypeOf(document.createElement("tr"));
   if (proto.__cellSelectPatched) return;
@@ -49,7 +49,7 @@ function patchHarness(document) {
 async function openBase(extra = {}) {
   const { document, host } = await createWorkspaceHarness();
   patchHarness(document);
-  rowHeight = () => ROW_PX;
+  rowHeight = (_recordId) => ROW_PX;
   for (const name of ["custom-select.js", "sheet-nav.js", "base-model.js", "base-virtual.js", "base-grid-window.js", "base-cell-nav.js", "base-clipboard.js", "base-cell-select.js", "base-studio.js"]) loadUiModule(new URL(UI + name, import.meta.url), host);
   const root = document.createElement("section");
   root.id = "pane-base";

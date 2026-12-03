@@ -39,6 +39,7 @@
     for (const span of Array.from(p.querySelectorAll("." + TAB_CLASS))) {
       const text = span.textContent;
       if (text === "\t") continue;
+      // nosemgrep: incomplete-sanitization 탭 칸 하나는 span에 남기고 첫 탭만 덜어 나머지를 글자 노드로 옮기는 동작이다(전부 지우는 정리가 아니다)
       const rest = text.replace("\t", "");
       if (text.includes("\t")) {
         span.textContent = "\t";

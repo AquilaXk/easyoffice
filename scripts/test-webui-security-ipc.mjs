@@ -127,6 +127,7 @@ test("stored XSS guard preserves literal HTML markup across slide, tab, and tabl
   await flushAsyncTurns(4);
   const restoredPara = document.getElementById("xss-doc-para");
   assert.ok(restoredPara);
+  // nosemgrep: unknown-value-with-script-tag 글자 그대로 복원됐는지(요소로 해석되지 않았는지) 비교하는 기대값이다
   assert.equal(restoredPara.textContent, '<script>alert("xss")</script><img src=x onerror=1>');
   assert.equal(docEditor.querySelectorAll("script").length, 0);
   assert.equal(docEditor.querySelectorAll("img").length, 0);

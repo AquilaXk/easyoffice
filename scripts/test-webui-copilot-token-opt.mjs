@@ -327,7 +327,6 @@ test("SLIDE omits duplicate body/notes/default layout, PDF sends activePage, SHE
     },
   });
   const sc = sheetH.host.__EASYOFFICE_SHEET_CONTROLLER__ || null;
-  const store = sheetH.host.__EASYOFFICE_OFFICE_PRINT__ ? null : null;
   // Seed 540 cells via Sheet write API or DOM if sheet controller is present
   const sheetNameBox = sheetH.document.getElementById("active-cell-ref");
   sheetNameBox.textContent = "Z540";

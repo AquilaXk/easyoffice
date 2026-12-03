@@ -82,6 +82,7 @@ function summarize(text, opts) {
     }
     stack.push({ depth: node.depth, name });
   }
+  // nosemgrep: detect-non-literal-regexp 개발자가 터미널에서 넘기는 --match 필터이고 신뢰 경계를 넘는 입력이 아니다
   const pattern = opts.match ? new RegExp(opts.match) : null;
   console.log("-- inclusive time");
   for (const [key, count] of [...inclusive].filter(([key]) => !pattern || pattern.test(key)).sort((a, b) => b[1] - a[1]).slice(0, opts.incl)) {
@@ -104,4 +105,4 @@ async function main() {
   if (!opts.keep) fs.rmSync(file, { force: true });
 }
 
-main();
+await main();

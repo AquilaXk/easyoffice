@@ -325,7 +325,6 @@ test("webui: the HWP module is hosted by #pane-hwp and the document-only toolbar
   assert.equal(document.getElementById("pane-doc").hidden, false);
   assert.equal(styleBar.hidden, false);
   assert.equal(document.getElementById("app").dataset.hwpEmbed, "false");
-  assert.ok(studio.requests.length >= 0);
 });
 
 test("webui: without the bundle the old editor stays usable with the explanatory notice", async () => {

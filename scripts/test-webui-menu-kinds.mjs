@@ -223,6 +223,7 @@ function rustLabels() {
 
 function submenuLines(name = "NUMFMT") {
   const src = readRustLayoutSources();
+  // nosemgrep: detect-non-literal-regexp name은 시험이 넘기는 상수 이름 리터럴이고 소스는 이 리포의 Rust 파일이다
   const body = src.match(new RegExp(`pub const ${name}_LINES: \\[&str; (\\d+)\\] = \\[([\\s\\S]*?)\\];`));
   const lines = body[2].split(",").map((t) => t.trim()).filter(Boolean).map((t) => (t === "SEPARATOR" ? "-" : t.slice(1, -1)));
   assert.equal(lines.length, Number(body[1]));

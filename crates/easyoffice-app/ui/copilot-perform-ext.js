@@ -67,7 +67,7 @@
     function cutGraph(op, entry) {
       const nodes = listOf(op.nodes).slice(0, entry);
       if (nodes.length === 0) return null;
-      const kept = new Set(nodes.map(nodeId));
+      const kept = new Set(nodes.map((node, index) => nodeId(node, index)));
       return { ...op, nodes, edges: listOf(op.edges).filter((edge) => kept.has(String(edge?.from)) && kept.has(String(edge?.to))) };
     }
 

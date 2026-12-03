@@ -15,7 +15,9 @@ const quoted = (name) => (new RegExp(`^${SHEET}$`).test(name) && !/^[A-Za-z]{1,3
 function rewrite(raw, op, sheet, newName) {
   const old = `(?:'${sheet.replaceAll("'", "''")}'|${sheet})`;
   const unit = String.raw`\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?`;
+  // nosemgrep: detect-non-literal-regexp 시험 기대값을 만드는 참조 구현이고 sheet는 시험이 넘기는 시트 이름 리터럴이다
   if (op === "delete") return raw.replace(new RegExp(`${old}!${unit}`, "g"), "#REF!");
+  // nosemgrep: detect-non-literal-regexp 위와 같다
   return raw.replace(new RegExp(`${old}!`, "g"), `${quoted(newName)}!`);
 }
 

@@ -217,7 +217,7 @@ async function clearDemo(h) {
   await select(h, "A1");
 }
 // The demo workbook's one sheet.
-const sheetName = () => "Sheet1";
+const sheetName = (_harness) => "Sheet1";
 async function addRef(h, text) {
   get(h, "sheet-consolidate-ref").value = text;
   h.userClick(get(h, "btn-sheet-consolidate-add"));

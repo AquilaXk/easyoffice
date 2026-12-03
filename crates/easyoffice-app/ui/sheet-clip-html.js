@@ -300,7 +300,7 @@
     let result = String(value).replace(/\\([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
     result = result.replace(/\\\\/g, "\u0000BACKSLASH\u0000");
     result = result.replace(/\\([^\\])/g, "$1");
-    return result.replace(/\u0000BACKSLASH\u0000/g, "\\");
+    return result.split("\u0000BACKSLASH\u0000").join("\\");
   }
 
   // The names the program gives to its built-in formats.

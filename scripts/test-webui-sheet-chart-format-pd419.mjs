@@ -402,7 +402,7 @@ test("Chart format rejects overflowing f64 axis span fail-closed and guards SVG 
 
   // 6. Small positive custom bounds (1e-13..5e-13) keep distinct ticks and stay strictly inside SVG viewport.
   const smallScale = fmtApi.resolveScale(svgApi.buildNiceScale, 1e-13, 5e-13, false, 5, { yMin: 1e-13, yMax: 5e-13 });
-  assert.ok(smallScale.ticks.length >= 2 && smallScale.ticks[0] > 0 && smallScale.ticks[smallScale.ticks.length - 1] === 5e-13);
+  assert.ok(smallScale.ticks.length >= 2 && smallScale.ticks[0] > 0 && Math.abs(smallScale.ticks[smallScale.ticks.length - 1] - 5e-13) < 5e-22);
   for (let i = 1; i < smallScale.ticks.length; i += 1) {
     assert.ok(smallScale.ticks[i] > smallScale.ticks[i - 1], `smallScale ticks must strictly increase: ${smallScale.ticks}`);
   }

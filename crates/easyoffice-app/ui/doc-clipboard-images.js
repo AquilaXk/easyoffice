@@ -330,6 +330,7 @@
   }
 
   function parseSvgLengthPx(attrText, name) {
+    // nosemgrep: detect-non-literal-regexp name은 아래 호출부의 "width"/"height" 리터럴뿐이고 클립보드 SVG 본문은 검색 대상(attrText)으로만 쓴다
     const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(attrText);
     const raw = (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
     if (!raw || raw.endsWith("%")) return null;

@@ -185,8 +185,7 @@ const sales = { name: "Sales", columns: ["Region", "Q1", "Q2", "Q3", "Q 4$"] };
 const tableFor = (name) => (name === null || name.toLowerCase() === "sales" ? sales : null);
 
 function fillFormula(formula, direction, count, mode = "auto") {
-  const horizontal = direction === "right" || direction === "left";
-  const source = horizontal ? { r1: 5, c1: 5, r2: 5, c2: 5 } : { r1: 5, c1: 5, r2: 5, c2: 5 };
+  const source = { r1: 5, c1: 5, r2: 5, c2: 5 };
   const result = core.planFill({
     source,
     direction,

@@ -1129,6 +1129,7 @@ function offlineSourceConversion(parsed) {
       if (!doc.chartRefs) return undefined;
       const at = Number(doc.at), count = Number(doc.count);
       const name = String(doc.sheet).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      // nosemgrep: detect-non-literal-regexp name은 바로 위에서 메타 문자를 이스케이프한 시트 이름이다
       const cell = new RegExp(`(${name}!\\$?[A-Z]+\\$?)(\\d+)(?::(\\$?[A-Z]+\\$?)(\\d+))?`, "g");
       const row = (n) => (Number(n) >= at ? Number(n) + count : Number(n));
       const shift = (text) => (typeof text === "string" && doc.axis === "row" && doc.op === "insert" ? text.replace(cell, (_, a, r1, b, r2) => a + row(r1) + (b === undefined ? "" : ":" + b + row(r2))) : text);
@@ -1222,7 +1223,7 @@ function offlineSourceConversion(parsed) {
       });
       if (edit.axis === "row" && !edit.cols && edit.op === "insert") {
         const above = (doc.rowHeights || []).find(([row, , flag]) => row === edit.at - 1 && flag !== 0);
-        for (let i = 0; above && i < edit.count; i += 1) rowHeights.push([edit.at + i, above[1]]);
+        if (above) for (let i = 0; i < edit.count; i += 1) rowHeights.push([edit.at + i, above[1]]);
         rowHeights.sort((a, b) => a[0] - b[0]);
       }
 

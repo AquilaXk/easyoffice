@@ -440,7 +440,7 @@
             copies.push(name);
           }
           activate(next, copies[0]);
-          return "시트 복사: " + copies.map(names.labelOf).join(", ");
+          return "시트 복사: " + copies.map((copy) => names.labelOf(copy)).join(", ");
         }
         const targetSet = new Set(targets);
         let anchor = before;

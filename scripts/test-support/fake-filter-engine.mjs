@@ -6,6 +6,7 @@ function judge(criteria, text) {
   const one = (c) => {
     if (c.op === "greaterThan") return text !== "" && Number(text) > Number(c.text);
     if (c.op === "lessThan") return text !== "" && Number(text) < Number(c.text);
+    // nosemgrep: detect-non-literal-regexp 시험용 가짜 필터 엔진이고 c.text는 시험 코드가 정한 조건 문자열이다
     return new RegExp("^" + c.text.replaceAll("*", ".*") + "$", "i").test(text);
   };
   const [a, b] = criteria.conditions;

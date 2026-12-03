@@ -193,7 +193,7 @@ test("a protected sheet refuses a color unless it allows 셀 서식", async () =
   await flushAsyncTurns(2);
   await click(h, $(h, "btn-sheet-fill"));
   assert.equal(fillOf(h, "A1"), "", "formatCells is not allowed");
-  await click(h, $(h, "btn-sheet-numfmt-apply")?.closest("dialog") ? $(h, "btn-sheet-font-color") : $(h, "btn-sheet-font-color"));
+  await click(h, $(h, "btn-sheet-font-color"));
   assert.equal(textOf(h, "A1"), "");
   layout.setProtect("표", { on: true, deny: base.filter((f) => f !== "formatCells") });
   await click(h, $(h, "btn-sheet-fill"));

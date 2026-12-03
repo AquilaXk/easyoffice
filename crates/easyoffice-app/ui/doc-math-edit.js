@@ -97,6 +97,7 @@
       frame.addEventListener("load", () => {
         const target = frame.contentWindow;
         if (!target) return fail("no window");
+        // nosemgrep: wildcard-postmessage-configuration 불투명 출처 프레임은 "*"로만 지정할 수 있다. 수신처는 이 파일이 만든 프레임의 contentWindow이고 본문은 프로토콜 버전뿐이다
         target.postMessage({ type: "eo-math-connect", version: PROTOCOL_VERSION }, OPAQUE_TARGET_ORIGIN, [channel.port2]);
       }, { once: true });
       frame.addEventListener("error", () => fail("not loaded"), { once: true });
@@ -270,7 +271,7 @@
       if (!span || !runs || !editor.contains(span) || editor.dataset.eoDocFlavor === "pages") return;
       const env = { module: "DOC", editor, document: host.document, runs };
       ensureInstalled(env);
-      openEquation(env, span);
+      void openEquation(env, span);
     });
   };
   if (host.document?.readyState === "loading") host.document.addEventListener("DOMContentLoaded", start);

@@ -83,7 +83,7 @@ test("rows with no height of their own take the default, and a row a user set st
   assert.equal(f.heightOf(5), 20);
   assert.equal(f.extraBefore(3), 0);
   assert.equal(f.extraBefore(4), 20);
-  assert.equal(f.extraBefore(6), 20 - 20, "row 3 is 20 over the default and row 5 is 20 under it");
+  assert.equal(f.extraBefore(6), 0, "row 3 is 20 over the default and row 5 is 20 under it");
   assert.equal(f.minHeight(), 20);
 });
 

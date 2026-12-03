@@ -182,7 +182,7 @@
         syncMergeRecordUi();
       } else {
         const keys = tokens.length > 0 ? tokens : DEFAULT_MERGE_FIELDS;
-        keys.map((k) => addMergeFieldRow(k, ""));
+        for (const key of keys) addMergeFieldRow(key, "");
         syncMergeRecordUi();
       }
       const st = $("doc-mailmerge-status");

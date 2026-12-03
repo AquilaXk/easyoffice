@@ -586,6 +586,7 @@
     const parts = span.ref.split(":");
     if (parts.length === 2 && parts.every((p) => AXIS_END_RE.test(p))) {
       const fixed = parts[0].startsWith("$");
+      // nosemgrep: incomplete-sanitization AXIS_END_RE를 통과한 끝점은 "$"가 맨 앞에 최대 하나뿐이다
       const ends = parts.map((p) => (fixed ? "" : "$") + upperEnd(p.replace("$", "")));
       return { token: span.sheet + ends.join(":"), target: "both", before: null, after: null };
     }

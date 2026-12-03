@@ -259,6 +259,7 @@ function pageMenuItemActions() {
   const found = [];
   for (const m of menu.matchAll(/<(?:div|button)\b[^>]*>/g)) {
     const tag = m[0];
+    // nosemgrep: detect-non-literal-regexp name은 시험이 넘기는 속성 이름 리터럴이다
     const attr = (name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1];
     if (attr("data-studio-menu-cmd")) found.push(attr("data-save-as-generic") ? OWN_ACTIONS["data-save-as-generic"] : OWN_STUDIO_COMMANDS[attr("data-studio-menu-cmd")] ?? `studio-cmd:${attr("data-studio-menu-cmd")}`);
     else if (attr("data-verify-act")) found.push(`verify-act:${attr("data-verify-act")}`);
@@ -401,6 +402,7 @@ test("macOS binds the reference keys to the four edit items and ⌘Q to the cust
 test("the native labels of the shared style, paper and justify commands are the page's labels", () => {
   const html = read("crates/easyoffice-app/ui/index.html");
   const pageLabels = (cmd) =>
+    // nosemgrep: detect-non-literal-regexp cmd는 아래 for 문이 넘기는 명령 이름 리터럴이다
     [...html.matchAll(new RegExp(`data-studio-menu-cmd="${cmd}"[^>]*><span class="md-label">([^<]+)</span>`, "g"))].map((m) => m[1]);
   for (const cmd of ["home-style", "layout-paper", "para-shape", "mod-header", "mod-footer"]) {
     const native = rustItems().filter((item) => item.action === `studio-cmd:${cmd}`).map((item) => item.label);

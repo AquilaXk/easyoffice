@@ -64,7 +64,7 @@
       return;
     }
     openedByFullscreen = !wasOpen;
-    const shown = granted ? await granted.then(() => true, () => false) : false;
+    const shown = granted === null ? false : await granted.then(() => true, () => false);
     if (shown) feedback(env, "전체 화면");
     else {
       openedByFullscreen = false;

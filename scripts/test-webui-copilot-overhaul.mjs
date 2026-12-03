@@ -41,6 +41,7 @@ test("chat Markdown renderer builds safe DOM nodes, scrollable tables, and PDF p
   const shell = h.document.getElementById("eo-copilot-shell");
   assert.equal(shell.querySelectorAll("p").length, 0, "#eo-copilot-shell keeps zero <p> elements");
   const reply = h.assistants()[0].querySelector("[data-turn-reply]");
+  // nosemgrep: unknown-value-with-script-tag <script> 요소가 생기지 않았는지 보는 단언의 메시지 문자열이다
   assert.equal(reply.querySelector("script"), null, "no <script> element created");
   assert.equal(reply.querySelector("img"), null, "no raw <img> element created");
   assert.equal(reply.querySelector("strong")?.textContent, "강조");

@@ -8,6 +8,7 @@ import { readText } from "./test-support/read-text.mjs";
 
 const UI = (name) => readText(fileURLToPath(new URL("../crates/easyoffice-app/ui/" + name, import.meta.url)));
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+// nosemgrep: detect-non-literal-regexp property는 시험이 넘기는 CSS 속성 이름 리터럴이다
 const declarations = (css, property) => [...stripComments(css).matchAll(new RegExp("(?:^|[;{\\s])" + property + "\\s*:\\s*([^;}]+)", "g"))].map((m) => m[1].trim());
 
 // copilot.css: the panel (bubble, composer card, buttons, menus, cards) takes the corner, shadow and ring values of the chat UI it

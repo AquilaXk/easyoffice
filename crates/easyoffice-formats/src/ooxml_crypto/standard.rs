@@ -128,18 +128,21 @@ pub(crate) fn derive_standard_key(
 ) -> ZeroizingBuf {
     let pw = password_utf16le(password);
     let mut h = ZeroizingBuf(vec![0u8; SHA1_HASH_SIZE]);
+    // nosemgrep: insecure-hashes [MS-OFFCRYPTO] 표준 암호화가 키 유도에 SHA-1을 고정하므로 다른 해시로 바꾸면 기존 파일을 열지 못한다
     let mut hasher = Sha1::new();
     hasher.update(salt);
     hasher.update(&pw.0);
     h.0.copy_from_slice(&hasher.finalize());
 
     for iter in 0..STANDARD_SPIN_COUNT {
+        // nosemgrep: insecure-hashes 위와 같은 [MS-OFFCRYPTO] 표준 키 유도의 스핀 반복
         let mut iter_hasher = Sha1::new();
         iter_hasher.update(iter.to_le_bytes());
         iter_hasher.update(&h.0);
         h.0.copy_from_slice(&iter_hasher.finalize());
     }
 
+    // nosemgrep: insecure-hashes 위와 같은 [MS-OFFCRYPTO] 표준 키 유도의 마무리 해시
     let mut final_hasher = Sha1::new();
     final_hasher.update(&h.0);
     final_hasher.update(0u32.to_le_bytes());

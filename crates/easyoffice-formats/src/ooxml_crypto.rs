@@ -98,6 +98,7 @@ impl AgileHash {
     fn digest_parts(self, a: &[u8], b: &[u8]) -> Vec<u8> {
         match self {
             Self::Sha1 => {
+                // nosemgrep: insecure-hashes ECMA-376 암호화 헤더가 SHA-1을 지정하므로 열 때 같은 알고리즘이어야 파일이 풀린다
                 let mut h = Sha1::new();
                 h.update(a);
                 h.update(b);

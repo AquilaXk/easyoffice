@@ -76,6 +76,7 @@ test("no script, comment or conditional start survives a mix of hostile fragment
   for (let round = 0; round < 400; round += 1) {
     const html = Array.from({ length: 12 }, () => parts[next() % parts.length]).join("");
     const out = sanitizeOfficeHtml(html).toLowerCase();
+    // nosemgrep: unknown-value-with-script-tag 정화 결과에 "<script"가 남지 않았는지 확인하는 시험 단언이고 HTML을 만들거나 실행하지 않는다
     assert.ok(!out.includes("<script") && !out.includes("<!--") && !out.includes("<![if") && !out.includes("<style") && !out.includes("<xml"), JSON.stringify([html, out]));
   }
 });
@@ -340,6 +341,7 @@ test("a group that is too short keeps its place: the picture after it does not m
 
 test("a letter with a different lower case form does not shift the scan of the clean-up", () => {
   const out = sanitizeOfficeHtml("\u0130".repeat(20) + "<script>alert(1)</script>x<style>p{}</style>y");
+  // nosemgrep: unknown-value-with-script-tag \uc815\ud654 \uacb0\uacfc\uc5d0 "<script"\uac00 \ub0a8\uc9c0 \uc54a\uc558\ub294\uc9c0 \ud655\uc778\ud558\ub294 \uc2dc\ud5d8 \ub2e8\uc5b8\uc774\uace0 HTML\uc744 \ub9cc\ub4e4\uac70\ub098 \uc2e4\ud589\ud558\uc9c0 \uc54a\ub294\ub2e4
   assert.ok(!out.toLowerCase().includes("<script") && !out.includes("alert") && !out.toLowerCase().includes("<style"), out);
   assert.ok(out.endsWith("xy"));
 });

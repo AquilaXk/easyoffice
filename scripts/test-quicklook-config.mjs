@@ -16,6 +16,7 @@ const supported = [...REQUIRED_UTIS.values()].flatMap((uti) => [uti.exported, ut
 
 /** `<key>name</key>` followed by a string value or an array of strings (the plist subset used here). */
 function plistValue(text, key) {
+  // nosemgrep: detect-non-literal-regexp key는 시험이 넘기는 plist 키 리터럴이다
   const match = text.match(new RegExp(`<key>${key}</key>\\s*(?:<string>([^<]*)</string>|<array>([\\s\\S]*?)</array>|<(true|false)/>)`));
   assert.ok(match, `${key} is missing`);
   if (match[1] !== undefined) return match[1];

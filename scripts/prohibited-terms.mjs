@@ -28,6 +28,7 @@ export const PROHIBITED_CONTENT_B64 = [
 ];
 
 export const PROHIBITED_PATTERNS = PROHIBITED_CONTENT_B64.map(
+  // nosemgrep: detect-non-literal-regexp 패턴은 이 파일에 고정된 base64 상수에서만 나오고 외부 입력이 들어오지 않는다
   (b64) => new RegExp(Buffer.from(b64, "base64").toString("utf8"), "i")
 );
 
@@ -95,6 +96,7 @@ export function allowedNotices(rel) {
 export function prohibitedPatternsIn(rel, content) {
   let rest = content;
   for (const notice of [...allowedNotices(rel), ...allowedMimeTokens(rel)]) rest = rest.split(notice).join("");
+  // nosemgrep: detect-non-literal-regexp uti는 이 리포가 허용 목록으로 고정한 식별자이고 점(.)을 이스케이프해 쓴다
   for (const uti of allowedUtiTokens(rel)) rest = rest.replace(new RegExp(`${uti.replaceAll(".", "\\.")}(?![\\w.-])`, "g"), "");
   return PROHIBITED_PATTERNS.filter((pattern) => pattern.test(rest));
 }

@@ -13,7 +13,7 @@ const ROW_PX = 24, HEAD_PX = 26;
 
 // The harness answers every getBoundingClientRect with one box. A row, the header and the sticky parts answer with the heights the
 // style sheet gives them, and `rowHeight(recordId)` lets a test make a row taller (the relation chips of a real row do).
-let rowHeight = () => ROW_PX;
+let rowHeight = (_recordId) => ROW_PX;
 function giveBoxes(document) {
   const proto = Object.getPrototypeOf(document.createElement("tr"));
   if (proto.__boxesGiven) return;
@@ -30,7 +30,7 @@ function giveBoxes(document) {
 async function openBase(extra = {}) {
   const { document, host } = await createWorkspaceHarness();
   giveBoxes(document);
-  rowHeight = () => ROW_PX;
+  rowHeight = (_recordId) => ROW_PX;
   for (const name of ["base-model.js", "base-virtual.js", "base-grid-window.js", "base-studio.js"]) loadUiModule(new URL(UI + name, import.meta.url), host);
   const root = document.createElement("section");
   root.id = "pane-base";

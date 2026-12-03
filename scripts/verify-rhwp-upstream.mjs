@@ -177,7 +177,7 @@ export function withLockRhwpVersion(lockText, version) {
 
 /** Path the workspace `[patch.crates-io]` gives rhwp, or null when it has no such entry. */
 export function patchedRhwpPath(rootManifestText) {
-  const section = /^\[patch\.crates-io\]\r?\n((?:(?!\[)[^\n]*\n?)*)/m.exec(rootManifestText);
+  const section = /^\[patch\.crates-io\]\r?\n((?:(?!\[)[^\n]*\n)*(?:(?!\[)[^\n]+)?)/m.exec(rootManifestText);
   return section ? (PATCH_RHWP_RE.exec(section[1])?.[1] ?? null) : null;
 }
 
