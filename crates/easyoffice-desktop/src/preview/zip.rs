@@ -84,9 +84,9 @@ pub fn read_thumbnail<R: Read + Seek>(src: &mut R) -> Option<Vec<u8>> {
     // The best-ranked entry that may be read at all (not encrypted, within the picture limit);
     // the first one in directory order wins a tie.
     let mut candidates: Vec<(usize, usize)> = archive
-        .file_names()
+        .file_names_raw()
         .enumerate()
-        .filter_map(|(index, name)| Some((thumbnail_rank(name.as_bytes())?, index)))
+        .filter_map(|(index, name)| Some((thumbnail_rank(name)?, index)))
         .collect();
     candidates.sort_by_key(|&(rank, index)| (rank, index));
     for (_, index) in candidates {

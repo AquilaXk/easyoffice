@@ -50,6 +50,6 @@ strip = "none"
 
 [dev-dependencies]
 # Builds hostile HWPX packages for the tests (the same zip version rhwp's own tests use).
-zip = { version = "8.5", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # Data URL of a picture in the SVG tests; already in the graph through rhwp.
 base64 = "0.23"
