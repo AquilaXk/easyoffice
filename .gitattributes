@@ -13,6 +13,7 @@
 # Vendored and generated artifacts are hashed byte-for-byte (PD-076, PD-081); never normalise line endings.
 vendor/rhwp-core/** -text
 assets/fonts/** -text
+crates/easyoffice-app/ui/vendor/** -text
 # Recorded diffs go through git apply, which rejects CRLF ("corrupt patch"); keep them byte-exact.
 patches/**/*.patch -text
 # The bundler reads this Handlebars template on Linux; keep its line ends LF on every checkout.
