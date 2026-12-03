@@ -2,6 +2,15 @@
    Landing page (.lp). Monochrome editorial: plain hero, hairline rails,
    dashed section rules. Tokens (--cl-*) come from site-theme.css.
    Motion: only short hover color transitions.
+
+   참조 구현 (reference implementation, adapted), see THIRD_PARTY_NOTICES.md:
+   - hero backdrop (.lp-hero-bg, .lp-hero-grad): the index hero background of the Tauri documentation site,
+     repository tauri-apps/tauri-docs, file src/styles/lp.scss, commit 3808d06965d7, MIT License,
+     Copyright (c) 2020-2023 Tauri Programme within the Commons Conservancy. The intro animation is dropped
+     and the grid is reduced to two layers.
+   - feature card icon tile (.lp-feature-icon): the Card component of Starlight, repository withastro/starlight,
+     file packages/starlight/src/user-components/Card.astro, commit 9fdf3d34b064, MIT License,
+     Copyright (c) 2023 Astro contributors. The tile keeps one accent instead of cycling colors.
    ============================================================================ */
 
 /* break out of the docs content column, then re-contain in one rail */
@@ -51,7 +60,37 @@ html:lang(ko) .lp-download { word-break: keep-all; overflow-wrap: break-word; }
 }
 
 /* ---- hero ---------------------------------------------------------------- */
-.lp-hero { padding-bottom: clamp(2rem, 6vh, 4rem); }
+.lp-hero { position: relative; padding-bottom: clamp(2rem, 6vh, 4rem); isolation: isolate; }
+/* grid backdrop with one accent glow, fading into the page color */
+.lp-hero-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.55;
+  background:
+    linear-gradient(-90deg, var(--cl-border) 1px, transparent 1px),
+    linear-gradient(var(--cl-border) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.lp-hero-bg::after {
+  content: '';
+  position: absolute;
+  inset: 55% 0 0;
+  background: linear-gradient(transparent, var(--cl-bg));
+}
+.lp-hero-grad {
+  position: absolute;
+  top: -60%;
+  left: 50%;
+  width: min(120vh, 90vw);
+  aspect-ratio: 1;
+  translate: -50% 0;
+  opacity: 0.35;
+  background: radial-gradient(circle, var(--sl-color-accent) 0%, transparent 70%);
+}
+:root[data-theme='light'] .lp-hero-grad { opacity: 0.22; }
 .lp-hero-copy {
   display: flex;
   flex-direction: column;
@@ -143,7 +182,7 @@ html:lang(ko) .lp-download { word-break: keep-all; overflow-wrap: break-word; }
 .lp-inline-link:hover { text-decoration: underline; }
 .lp-link-arrow { display: inline-block; }
 
-/* ---- features: plain list, no cards, no icons -------------------------------- */
+/* ---- features: hairline list with an icon tile per module --------------------- */
 .lp-feature-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -153,6 +192,19 @@ html:lang(ko) .lp-download { word-break: keep-all; overflow-wrap: break-word; }
   list-style: none;
 }
 .lp-feature { margin: 0; padding: 1.25rem 0 1.5rem; border-top: 1px solid var(--cl-border); }
+.lp-feature-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--cl-ring);
+  border-radius: 0.5rem;
+  background-color: var(--sl-color-accent-low);
+  color: var(--cl-ring);
+}
+.lp-feature-icon svg { width: 1.25rem; height: 1.25rem; }
 .lp-feature h3 { margin: 0 0 0.4rem; font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
 .lp-feature h3 a { color: var(--cl-fg); text-decoration: none; }
 .lp-feature h3 a:hover { text-decoration: underline; }
@@ -160,13 +212,8 @@ html:lang(ko) .lp-download { word-break: keep-all; overflow-wrap: break-word; }
 @media (max-width: 64rem) { .lp-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 40rem) { .lp-feature-grid { grid-template-columns: 1fr; } }
 
-/* ---- performance: one figure per entry, same rail as the features ----------- */
-.lp-perf-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.lp-feature .lp-perf-num { margin: 0 0 0.25rem; font-size: clamp(1.75rem, 3vw, 2.25rem); font-weight: var(--cl-display-weight); letter-spacing: var(--cl-display-tracking); line-height: 1.1; color: var(--cl-fg); font-variant-numeric: tabular-nums; }
-.lp-feature .lp-perf-note { margin: 0.5rem 0 0; color: var(--cl-muted-fg); font-size: var(--sl-text-xs); line-height: 1.55; }
+/* ---- performance: bars live in PerfBars.astro, this is the caption row ------- */
 .lp-perf-foot { margin: 1.25rem 0 0; text-align: center; }
-@media (max-width: 64rem) { .lp-perf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 40rem) { .lp-perf-grid { grid-template-columns: 1fr; } }
 
 /* ---- download -------------------------------------------------------------- */
 .lp-download { text-align: center; scroll-margin-top: calc(var(--sl-nav-height) + 1rem); }

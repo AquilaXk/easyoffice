@@ -11324,3 +11324,45 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Docs site components (`docs-site/`, MIT; PD-437)
+
+The documentation site under `docs-site/` adapts small pieces of the sites of three open-source projects (components, CSS and layout only; none of their text, logos, brand wording or images). Each adapted file names its origin in a leading comment. Nothing is vendored and no package is added for them. The site is built with Astro and Starlight (npm packages pinned by `docs-site/package-lock.json`, checked by `scripts/verify-licenses.mjs`); only the built HTML, CSS, JavaScript and images are published.
+
+| Adapted in | Origin (repository, file, commit) | License and copyright |
+| --- | --- | --- |
+| `docs-site/src/components/Footer.astro` | https://github.com/tauri-apps/tauri-docs, `src/components/overrides/Footer.astro`, commit 3808d06965d7217344e8c7cf37e70b42d7c8999c | MIT, Copyright (c) 2020-2023 Tauri Programme within the Commons Conservancy |
+| `docs-site/src/styles/landing.css` (`.lp-hero-bg`, `.lp-hero-grad`) | https://github.com/tauri-apps/tauri-docs, `src/styles/lp.scss`, commit 3808d06965d7217344e8c7cf37e70b42d7c8999c | MIT, Copyright (c) 2020-2023 Tauri Programme within the Commons Conservancy |
+| `docs-site/src/components/SupportStatus.astro`, `SupportLegend.astro` | https://github.com/biomejs/website, `src/components/LanguageSupportStatus.astro` and `LanguageSupportLegend.astro`, commit ca806c048848f8072a9eb84fecef086004f655aa | MIT, Copyright (c) 2024 Biome |
+| `docs-site/src/components/PerfBars.astro` | https://github.com/biomejs/website, `src/styles/_progress.css` and `src/playground/components/Progress.tsx`, commit ca806c048848f8072a9eb84fecef086004f655aa | MIT, Copyright (c) 2024 Biome |
+| `docs-site/src/styles/landing.css` (`.lp-feature-icon`) | https://github.com/withastro/starlight, `packages/starlight/src/user-components/Card.astro`, commit 9fdf3d34b064513c2cd973f9294cb62603974495 | MIT, Copyright (c) 2023 Astro contributors |
+
+The site's own header, landing page and style sheets (`Header.astro`, `Landing.astro`, `custom.css`, `site-theme.css`, `landing.css` and the three rehype and link-check integrations) are taken from a sibling project of the same author, which is not third-party code.
+
+```
+MIT License
+
+Copyright (c) 2020-2023 Tauri Programme within the Commons Conservancy
+
+Copyright (c) 2024 Biome
+
+Copyright (c) 2023 Astro contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+

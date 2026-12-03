@@ -1,0 +1,57 @@
+---
+// At-a-glance support matrix for the formats page. Rows come from src/data/formats.ts; the status icons
+// and the legend are adapted from the Biome website (see SupportStatus.astro).
+import SupportStatus from './SupportStatus.astro';
+import SupportLegend from './SupportLegend.astro';
+import { FORMAT_ROWS } from '../data/formats';
+import type { SupportId } from '../data/formats';
+import { langOf } from '../data/nav';
+
+const lang = langOf(Astro.locals.starlightRoute.locale);
+const t = (ko: string, en: string): string => (lang === 'en' ? en : ko);
+
+const labels: Record<SupportId, string> = {
+	supported: t('지원', 'Supported'),
+	experimental: t('실험적', 'Experimental'),
+	partial: t('일부만 보존', 'Partly kept'),
+	none: t('미지원', 'Not supported'),
+};
+const heads = [t('포맷', 'Format'), t('읽기', 'Read'), t('쓰기', 'Write'), t('왕복 보존', 'Round trip'), t('비고', 'Note')];
+---
+
+<div class="format-matrix not-content">
+	<div class="scroll" role="region" tabindex="0" aria-label={t('포맷 지원 현황', 'Format support matrix')}>
+		<table>
+			<thead>
+				<tr>
+					{heads.map((head, i) => <th scope="col" class={i > 0 && i < 4 ? 'mark' : undefined}>{head}</th>)}
+				</tr>
+			</thead>
+			<tbody>
+				{FORMAT_ROWS.map((row) => (
+					<tr>
+						<th scope="row">{row.name}</th>
+						<td class="mark"><SupportStatus status={row.read} label={labels[row.read]} /></td>
+						<td class="mark"><SupportStatus status={row.write} label={labels[row.write]} /></td>
+						<td class="mark"><SupportStatus status={row.roundTrip} label={labels[row.roundTrip]} /></td>
+						<td class="note">{row.note[lang]}</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	</div>
+	<SupportLegend title={t('범례', 'Legend')} labels={labels} />
+</div>
+
+<style>
+.format-matrix { margin-block: 1.25rem; }
+.scroll { overflow-x: auto; border: 1px solid var(--sl-color-hairline); border-radius: 0.75rem; }
+.scroll:focus-visible { outline: 2px solid var(--sl-color-accent); outline-offset: 2px; }
+table { width: 100%; border-collapse: collapse; font-size: var(--sl-text-sm); }
+th, td { padding: 0.55rem 0.8rem; text-align: start; border-bottom: 1px solid var(--sl-color-hairline); }
+thead th { color: var(--sl-color-gray-2); font-weight: 600; white-space: nowrap; background: var(--sl-color-gray-6); }
+tbody tr:last-child > * { border-bottom: 0; }
+tbody th { font-weight: 600; white-space: nowrap; color: var(--sl-color-white); }
+.mark { text-align: center; width: 5.5rem; }
+.note { color: var(--sl-color-gray-2); min-width: 16rem; line-height: 1.5; }
+</style>

@@ -1,0 +1,68 @@
+---
+title: 기능 한눈에
+description: EasyOffice의 모듈별 기능을 한 쪽에 모았습니다.
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+EasyOffice는 문서, 한글, 시트, 슬라이드, PDF, BASE, BOARD를 각각 창 하나로 엽니다. 파일 하나가 창 하나이고, 코파일럿과 변환은 모든 창에서 같은 방식으로 씁니다.
+
+## 모듈
+
+<CardGrid>
+  <Card title="문서" icon="document">
+    DOCX, DOC, ODT, RTF, MD, TXT 편집과 `.pages` 읽기·실험적 쓰기. 표, 각주, 변경 추적, 메일 머지.
+
+    [문서 기능 보기](/features/document/)
+  </Card>
+  <Card title="한글" icon="pencil">
+    HWP 5.0, HWPX KS X 6101, HWT, HWTX 열기와 편집. 편집기는 rhwp 기반입니다.
+
+    [한글 기능 보기](/features/hwp/)
+  </Card>
+  <Card title="시트" icon="list-format">
+    내장 함수 314종, 피벗, 차트 10종, 조건부 서식, 스파크라인.
+
+    [시트 기능 보기](/features/sheet/)
+  </Card>
+  <Card title="슬라이드" icon="desktop">
+    글상자·도형·그림·표·차트 편집, 전환 9종, 애니메이션, 발표자 보기.
+
+    [슬라이드 기능 보기](/features/slide/)
+  </Card>
+  <Card title="PDF" icon="open-book">
+    보기, 주석, 쪽 편집, 원본 객체를 보존하는 저장.
+
+    [PDF 기능 보기](/features/pdf/)
+  </Card>
+  <Card title="BASE · BOARD" icon="database">
+    표·관계·수식을 갖춘 데이터베이스와 무한 캔버스 보드.
+
+    [BASE · BOARD 보기](/features/base-board/)
+  </Card>
+</CardGrid>
+
+## 모든 창에서 쓰는 기능
+
+<CardGrid>
+  <Card title="코파일럿" icon="comment-alt">
+    등록한 AI 모델 서버에 연결하는 채팅 패널. 변경은 미리 보여 주고, 개인정보는 보내기 전에 가립니다.
+
+    [코파일럿 보기](/features/copilot/)
+  </Card>
+  <Card title="변환" icon="random">
+    20종 포맷 사이의 변환과 일괄 변환. 담지 못하는 요소는 경고로 알립니다.
+
+    [변환 보기](/features/convert/)
+  </Card>
+  <Card title="오프라인" icon="laptop">
+    문서 처리는 모두 로컬에서 실행합니다. 네트워크는 코파일럿 요청과 하루 1회 업데이트 확인에만 씁니다.
+
+    [개인정보·오프라인 보기](/project/privacy/)
+  </Card>
+</CardGrid>
+
+## 더 알아보기
+
+<LinkCard title="지원 포맷" description="포맷별 읽기·쓰기·왕복 보존 범위와 입력 상한" href="/reference/formats/" />
+<LinkCard title="단축키" description="셸 공통, 문서, 시트, 슬라이드, 보드, 한글 편집기" href="/reference/shortcuts/" />

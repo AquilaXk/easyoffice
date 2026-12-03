@@ -66,6 +66,7 @@ export default defineConfig({
       ],
       components: {
         Header: "./src/components/Header.astro",
+        Footer: "./src/components/Footer.astro",
         PageTitle: "./src/components/PageTitle.astro",
       },
       head: [

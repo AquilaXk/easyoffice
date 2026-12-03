@@ -1,0 +1,54 @@
+---
+// 참조 구현 (reference implementation, adapted): the Starlight Footer override of the Tauri documentation site,
+// repository tauri-apps/tauri-docs, file src/components/overrides/Footer.astro, commit 3808d06965d7,
+// MIT License, Copyright (c) 2020-2023 Tauri Programme within the Commons Conservancy.
+// What changed: the sponsor links point at this project, the copyright line names this project and its
+// license, and the strings follow the page locale. See THIRD_PARTY_NOTICES.md.
+import Default from '@astrojs/starlight/components/Footer.astro';
+import { GITHUB_URL, RELEASES_URL, SPONSOR_URL } from '../data/site';
+import { langOf } from '../data/nav';
+
+const lang = langOf(Astro.locals.starlightRoute.locale);
+const t = (ko: string, en: string): string => (lang === 'en' ? en : ko);
+const year = new Date().getFullYear();
+---
+
+<Default>
+  <slot />
+</Default>
+
+<hr />
+<div class="sponsors">
+  <a href={SPONSOR_URL}>{t('GitHub에서 후원하기', 'Sponsor on GitHub')}</a>
+  <a href={RELEASES_URL}>{t('릴리스', 'Releases')}</a>
+  <a href={GITHUB_URL}>GitHub</a>
+</div>
+<p>&copy; {year} EasyOffice. Apache-2.0</p>
+<style>
+  p {
+    text-align: center;
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+  }
+  hr {
+    border: 0;
+    border-bottom: 1px solid var(--sl-color-hairline);
+  }
+  .sponsors {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem 2rem;
+    margin-inline: auto;
+    margin-block: 1rem;
+  }
+
+  a {
+    color: var(--sl-color-text-accent);
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+  }
+</style>

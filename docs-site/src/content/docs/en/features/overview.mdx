@@ -1,0 +1,68 @@
+---
+title: Features at a glance
+description: The features of each EasyOffice module on one page.
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+EasyOffice opens document, Hangul, sheet, slide, PDF, BASE and BOARD files each in its own window. One file is one window, and the copilot and conversion work the same way in every window.
+
+## Modules
+
+<CardGrid>
+  <Card title="Document" icon="document">
+    Edit DOCX, DOC, ODT, RTF, MD and TXT, read `.pages` files and write them experimentally. Tables, footnotes, tracked changes and mail merge.
+
+    [See the document features](/en/features/document/)
+  </Card>
+  <Card title="Hangul" icon="pencil">
+    Open and edit HWP 5.0, HWPX KS X 6101, HWT and HWTX. The editor is based on rhwp.
+
+    [See the Hangul features](/en/features/hwp/)
+  </Card>
+  <Card title="Sheet" icon="list-format">
+    314 built-in functions, pivots, 10 chart types, conditional formatting and sparklines.
+
+    [See the sheet features](/en/features/sheet/)
+  </Card>
+  <Card title="Slide" icon="desktop">
+    Edit text boxes, shapes, pictures, tables and charts, with 9 transitions, animation and a presenter view.
+
+    [See the slide features](/en/features/slide/)
+  </Card>
+  <Card title="PDF" icon="open-book">
+    Viewing, annotation, page editing and saving that keeps the original objects.
+
+    [See the PDF features](/en/features/pdf/)
+  </Card>
+  <Card title="BASE and BOARD" icon="database">
+    A database with tables, relations and formulas, and an infinite canvas board.
+
+    [See BASE and BOARD](/en/features/base-board/)
+  </Card>
+</CardGrid>
+
+## Available in every window
+
+<CardGrid>
+  <Card title="Copilot" icon="comment-alt">
+    A chat panel that connects to the AI model server you register. Changes are previewed, and personal data is masked before it is sent.
+
+    [See the copilot](/en/features/copilot/)
+  </Card>
+  <Card title="Conversion" icon="random">
+    Conversion between 20 formats, and batch conversion. Elements a format cannot hold are reported as warnings.
+
+    [See conversion](/en/features/convert/)
+  </Card>
+  <Card title="Offline" icon="laptop">
+    All document processing runs locally. The network is used only for copilot requests and one update check a day.
+
+    [See privacy and offline](/en/project/privacy/)
+  </Card>
+</CardGrid>
+
+## Read on
+
+<LinkCard title="Supported formats" description="What each format reads, writes and keeps, and the input limits" href="/en/reference/formats/" />
+<LinkCard title="Keyboard shortcuts" description="Shell, document, sheet, slide, board and the Hangul editor" href="/en/reference/shortcuts/" />

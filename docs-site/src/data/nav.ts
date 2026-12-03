@@ -18,6 +18,7 @@ export const NAV: NavGroup[] = [
 	{
 		label: { ko: '기능', en: 'Features' },
 		links: [
+			{ slug: 'features/overview', label: { ko: '기능 한눈에', en: 'At a glance' }, icon: 'M4 4.5H10.5V10.5H4ZM13.5 4.5H20V10.5H13.5ZM4 13.5H10.5V20H4ZM13.5 13.5H20V20H13.5Z' },
 			{ slug: 'features/document', label: { ko: '문서', en: 'Document' }, icon: 'M7 4H17V20H7ZM9.5 8H14.5M9.5 11.5H14.5M9.5 15H12.5' },
 			{ slug: 'features/hwp', label: { ko: '한글', en: 'Hangul (HWP)' }, icon: 'M4.5 5.5H19.5M4.5 10H13M4.5 14.5H19.5M4.5 19H13' },
 			{ slug: 'features/sheet', label: { ko: '시트', en: 'Sheet' }, icon: 'M4 5H20V19H4ZM4 10H20M4 14.5H20M10 5V19' },

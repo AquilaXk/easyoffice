@@ -4,8 +4,9 @@
 // Styling lives in src/styles/landing.css under the `.lp` namespace.
 // No scroll-driven or pointer-driven motion.
 import { Image } from 'astro:assets';
-import homeScreen from '../assets/home.png';
+import homeScreen from '../assets/home.jpg';
 import SiteJsonLd from './SiteJsonLd.astro';
+import PerfBars from './PerfBars.astro';
 import '../styles/landing.css';
 import { DOWNLOADS, GITHUB_URL, RELEASES_URL, SPONSOR_URL } from '../data/site';
 import { NAV, langOf } from '../data/nav';
@@ -37,56 +38,67 @@ const formatChips = ['DOCX', 'XLSX', 'PPTX', 'PDF', 'HWP', 'HWPX', 'ODT', 'ODS',
 
 const features = [
 	{
+		icon: 'M6.5 11H17.5V20H6.5ZM8.5 11V8A3.5 3.5 0 0 1 15.5 8V11',
 		title: t('오프라인 처리', 'Offline processing'),
 		body: t('문서 처리는 모두 로컬에서 실행합니다. 네트워크는 코파일럿 요청과 하루 1회 업데이트 확인에만 씁니다.', 'All document processing runs locally. The network is used only for copilot requests and one update check a day.'),
 		href: docsHref('project/privacy'),
 	},
 	{
+		icon: 'M7 4H17V20H7ZM9.5 8H14.5M9.5 11.5H14.5M9.5 15H12.5',
 		title: t('문서', 'Document'),
 		body: t('DOCX, DOC, ODT, RTF, MD, TXT 편집과 .pages 읽기·실험적 쓰기', 'Edit DOCX, DOC, ODT, RTF, MD and TXT. Read .pages files and write them experimentally.'),
 		href: docsHref('features/document'),
 	},
 	{
+		icon: 'M4 5H20V19H4ZM4 10H20M4 14.5H20M10 5V19',
 		title: t('시트', 'Sheet'),
 		body: t('내장 함수 314종, 피벗, 차트, 조건부 서식 (XLSX, XLS, ODS, CSV, TSV)', '314 built-in functions, pivots, charts and conditional formatting (XLSX, XLS, ODS, CSV, TSV).'),
 		href: docsHref('features/sheet'),
 	},
 	{
+		icon: 'M3.5 5H20.5V16H3.5ZM12 16V20M8.5 20H15.5',
 		title: t('슬라이드', 'Slide'),
 		body: t('글상자·도형·그림·표·차트 개체 편집과 발표자 보기 (PPTX, PPT, PPSX, ODP)', 'Edit text boxes, shapes, pictures, tables and charts, with a presenter view (PPTX, PPT, PPSX, ODP).'),
 		href: docsHref('features/slide'),
 	},
 	{
+		icon: 'M6.5 3.5H13.5L18 8V20.5H6.5ZM13.5 3.5V8H18M9 15.5H15M9 12.5H15',
 		title: 'PDF',
 		body: t('보기, 주석, 쪽 편집, 원본 객체 보존 저장', 'Viewing, annotation, page editing and saving that keeps the original objects.'),
 		href: docsHref('features/pdf'),
 	},
 	{
+		icon: 'M4.5 5.5H19.5M4.5 10H13M4.5 14.5H19.5M4.5 19H13',
 		title: t('한글', 'Hangul'),
 		body: t('HWP (5.0 OLE2), HWPX (KS X 6101), HWT, HWTX 열기와 편집. 파싱과 렌더링은 rhwp 기반입니다.', 'Open and edit HWP (5.0 OLE2), HWPX (KS X 6101), HWT and HWTX. Parsing and rendering are based on rhwp.'),
 		href: docsHref('features/hwp'),
 	},
 	{
+		icon: 'M4 4.5H10.5V10.5H4ZM13.5 4.5H20V10.5H13.5ZM4 13.5H10.5V20H4ZM13.5 13.5H20V20H13.5Z',
 		title: 'BASE',
 		body: t('표·관계·수식과 데이터시트·보드·일정 보기를 갖춘 관계형 데이터베이스 (.eobase)', 'A relational database with tables, relations and formulas, and datasheet, board and schedule views (.eobase).'),
 		href: docsHref('features/base-board'),
 	},
 	{
+		icon: 'M4 5H20V19H4ZM7.5 15.5L11 11.5L13.5 14L16.5 10.5',
 		title: 'BOARD',
 		body: t('도형·글·그림·차트·연결선을 놓는 무한 캔버스 (.eoboard)', 'An infinite canvas for shapes, text, pictures, charts and connectors (.eoboard).'),
 		href: docsHref('features/base-board'),
 	},
 	{
+		icon: 'M4.5 5.5H19.5V15.5H11L7 19V15.5H4.5Z',
 		title: t('코파일럿', 'Copilot'),
 		body: t('앱에 모델을 내장하지 않고, 등록한 AI 모델 서버에 연결하는 채팅 패널', 'A chat panel that connects to the AI model server you register. No model is built into the app.'),
 		href: docsHref('features/copilot'),
 	},
 	{
+		icon: 'M4.5 8H18.5M15.5 5L18.5 8L15.5 11M19.5 16H5.5M8.5 13L5.5 16L8.5 19',
 		title: t('변환', 'Conversion'),
 		body: t('20종 포맷 사이의 변환과 일괄 변환', 'Conversion between 20 formats, and batch conversion.'),
 		href: docsHref('features/convert'),
 	},
 	{
+		icon: 'M3.5 4.5H20.5V15.5H3.5ZM8 19.5H16M12 15.5V19.5',
 		title: t('데스크톱 통합', 'Desktop integration'),
 		body: t('Rust 엔진 위의 Tauri v2 셸이 파일 열기·저장·PDF 내보내기·인쇄·파일 연결을 맡습니다.', 'A Tauri v2 shell on top of the Rust engine handles opening, saving, PDF export, printing and file associations.'),
 		href: docsHref('getting-started/installation'),
@@ -94,26 +106,42 @@ const features = [
 ];
 
 // Apple M4 Pro release build figures, same rows as the top table of the README.
-const perf = [
+// Each group has its own scale; values within a group share one unit.
+const ours = t('EasyOffice', 'EasyOffice');
+const compared = t('비교 구현', 'Comparison');
+const reference = t('기준 구현', 'Reference');
+const perfGroups = [
 	{
-		num: '67 ms',
 		title: t('HWP → PDF 내보내기 (6쪽)', 'HWP to PDF export (6 pages)'),
 		note: t('biz_plan.hwp. 비교 구현 710 ms 대비 8.8~10.7배', 'biz_plan.hwp. 8.8 to 10.7 times faster than the comparison implementation at 710 ms.'),
+		bars: [
+			{ label: ours, value: 67, text: '67 ms', highlight: true },
+			{ label: compared, value: 710, text: '710 ms' },
+		],
 	},
 	{
-		num: '700 ms',
 		title: t('HWP → PDF 내보내기 (77쪽)', 'HWP to PDF export (77 pages)'),
 		note: t('kps-ai.hwp. 비교 구현 11,389 ms 대비 7.7~14배', 'kps-ai.hwp. 7.7 to 14 times faster than the comparison implementation at 11,389 ms.'),
+		bars: [
+			{ label: ours, value: 700, text: '700 ms', highlight: true },
+			{ label: compared, value: 11389, text: '11,389 ms' },
+		],
 	},
 	{
-		num: '1,194 ms',
 		title: t('HWP → PDF 내보내기 (합성 300쪽)', 'HWP to PDF export (synthetic, 300 pages)'),
 		note: t('비교 구현 97,410 ms 대비 약 67~70배', 'About 67 to 70 times faster than the comparison implementation at 97,410 ms.'),
+		bars: [
+			{ label: ours, value: 1194, text: '1,194 ms', highlight: true },
+			{ label: compared, value: 97410, text: '97,410 ms' },
+		],
 	},
 	{
-		num: '108 µs',
 		title: t('하드웨어 CRC-32 (1 MiB)', 'Hardware CRC-32 (1 MiB)'),
 		note: t('기준 구현 2,180 µs 대비 19.95배', '19.95 times faster than the reference implementation at 2,180 µs.'),
+		bars: [
+			{ label: ours, value: 108, text: '108 µs', highlight: true },
+			{ label: reference, value: 2180, text: '2,180 µs' },
+		],
 	},
 ];
 
@@ -140,6 +168,7 @@ const heroAlt = t('EasyOffice 홈 화면', 'The EasyOffice home screen');
 
 <div class="lp not-content">
 	<section class="lp-hero">
+		<div class="lp-hero-bg" aria-hidden="true"><div class="lp-hero-grad"></div></div>
 		<div class="lp-hero-copy">
 			<h1 id="_top">{t('문서·시트·슬라이드·PDF·한글을 한 앱에서 여는 오프라인 올인원 오피스', 'An offline all-in-one office for documents, sheets, slides, PDF and Hangul')}</h1>
 			<p class="lp-sub">{t('macOS · Windows · Linux에서 실행하는 Rust 엔진 + Tauri v2 데스크톱 앱', 'A Rust engine plus a Tauri v2 desktop app for macOS, Windows and Linux')}</p>
@@ -168,6 +197,9 @@ const heroAlt = t('EasyOffice 홈 화면', 'The EasyOffice home screen');
 		<ul class="lp-feature-grid">
 			{features.map((feature) => (
 				<li class="lp-feature">
+					<span class="lp-feature-icon" aria-hidden="true">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={feature.icon} /></svg>
+					</span>
 					<h3><a href={feature.href}>{feature.title}</a></h3>
 					<p>{feature.body}</p>
 				</li>
@@ -177,15 +209,7 @@ const heroAlt = t('EasyOffice 홈 화면', 'The EasyOffice home screen');
 
 	<section class="lp-section lp-perf" id="performance">
 		<h2 class="lp-section-title">{t('성능', 'Performance')}</h2>
-		<ul class="lp-feature-grid lp-perf-grid">
-			{perf.map((row) => (
-				<li class="lp-feature">
-					<p class="lp-perf-num">{row.num}</p>
-					<h3>{row.title}</h3>
-					<p class="lp-perf-note">{row.note}</p>
-				</li>
-			))}
-		</ul>
+		<PerfBars groups={perfGroups} />
 		<p class="lp-perf-foot lp-dl-foot">
 			<span>{t('Apple M4 Pro release 빌드 실측 수치입니다.', 'Measured on an Apple M4 Pro with a release build.')}</span>
 			<a href={`${GITHUB_URL}/blob/main/docs/performance.md`}>{t('측정 방법과 전체 기록', 'Methods and full results')}</a>

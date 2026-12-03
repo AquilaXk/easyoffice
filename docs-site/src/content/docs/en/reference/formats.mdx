@@ -3,6 +3,8 @@ title: Supported formats
 description: A summary of what each of the 20 formats reads, writes and keeps, and the input limits.
 ---
 
+import FormatMatrix from '../../../../components/FormatMatrix.astro';
+
 This page summarizes the repository's [format support](https://github.com/AquilaXk/easyoffice/blob/main/docs/format-support.md) document (in Korean). The full tables with their sources are there.
 
 The terms mean the following.
@@ -10,6 +12,10 @@ The terms mean the following.
 - **Round-trip preservation**: what survives when you open a file and save it in the same format.
 - **Warn-only items**: opening or saving is not refused. The kind and number of what was left out are shown in the status bar and in the response warnings.
 - **Rejection limit**: a limit that, once exceeded, makes the whole file rejected.
+
+## At a glance
+
+<FormatMatrix />
 
 ## The 20 formats
 
