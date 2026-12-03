@@ -29,6 +29,10 @@ use crate::XmlSanitizer;
 
 /// Maximum `<style:style>` tags inspected inside `<office:styles>` (Fail-Closed DoS bound).
 const MAX_NAMED_STYLE_TAGS: usize = 4_096;
+/// Maximum inheritance depth for `style:parent-style-name` chains (Fail-Closed cycle/depth bound).
+pub(crate) const MAX_STYLE_INHERIT_DEPTH: usize = 16;
+/// Maximum unique cell style references collected from `<office:body>` when lazily resolving named styles.
+const MAX_BODY_STYLE_REFS: usize = 16_384;
 
 /// Parsed workbook named cell styles from `styles.xml` `<office:styles>`.
 #[derive(Debug, Default)]
@@ -36,6 +40,9 @@ pub(crate) struct OdsNamedStyles {
     pub(crate) styles: Vec<NamedCellStyle>,
     /// Maps unescaped `style:name` in `styles.xml` to 0-based index in `styles`.
     pub(crate) by_xml_name: HashMap<String, usize>,
+    /// Workbook `<number:*>` data styles declared in `styles.xml` `<office:styles>`, available to
+    /// both named styles and `<office:automatic-styles>` in `content.xml`.
+    pub(crate) data_codes: HashMap<String, String>,
 }
 
 /// `style:cell-protect` attribute token for a cell style; `None` for the default locked state.
@@ -286,140 +293,23 @@ fn is_reserved_style_name(name: &str) -> bool {
         || trimmed == "eoLinkVisited"
 }
 
-/// Reads named `table-cell` styles from `<office:styles>` in `styles.xml` within `MAX_CELL_STYLES`.
-pub(crate) fn parse_named_cell_styles(styles_xml: Option<&str>) -> OdsNamedStyles {
-    let mut out = OdsNamedStyles::default();
-    let Some(xml) = styles_xml else {
-        return out;
-    };
-    let Some((_, office_styles)) = extract_tags_with_attrs(xml, "office:styles")
-        .into_iter()
-        .next()
-    else {
-        return out;
-    };
-    let data_codes = read_data_styles(office_styles);
-    let mut seen_display = HashSet::new();
-    for (attrs, body) in extract_tags_or_self_closing_with_attrs_limit(
-        office_styles,
-        "style:style",
-        MAX_NAMED_STYLE_TAGS,
-    ) {
-        if out.styles.len() >= MAX_CELL_STYLES {
-            break;
-        }
-        if extract_attr_from_fragment(attrs, "style:family") != Some("table-cell") {
-            continue;
-        }
-        let Some(raw_xml_name) = extract_attr_from_fragment(attrs, "style:name") else {
-            continue;
-        };
-        let xml_name = XmlSanitizer::unescape(raw_xml_name);
-        if is_reserved_style_name(&xml_name) || out.by_xml_name.contains_key(&xml_name) {
-            continue;
-        }
-        let display_name = extract_attr_from_fragment(attrs, "style:display-name")
-            .map(XmlSanitizer::unescape)
-            .unwrap_or_else(|| xml_name.clone());
-        if is_reserved_style_name(&display_name) || !valid_cell_style_name(&display_name) {
-            continue;
-        }
-        let lower = display_name.to_lowercase();
-        if seen_display.contains(&lower) {
-            continue;
-        }
-        let builtin_id = match extract_attr_from_fragment(attrs, "eo:builtin-id") {
-            None => None,
-            Some(raw) => match raw.trim().parse::<u8>() {
-                Ok(id) if id > 0 && id <= MAX_BUILTIN_ID && !matches!(id, 8 | 9) => Some(id),
-                _ => continue,
-            },
-        };
-        let parts = match extract_attr_from_fragment(attrs, "eo:style-parts") {
-            None => ALL_PARTS,
-            Some(raw) => match raw.trim().parse::<u8>() {
-                Ok(p) if p & !ALL_PARTS == 0 => p,
-                _ => continue,
-            },
-        };
-        let mut scratch_fonts = FontTable::default();
-        let (mut style, font_name) =
-            extract_tags_or_self_closing_with_attrs(body, "style:text-properties")
-                .into_iter()
-                .next()
-                .map_or_else(
-                    || (CellStyle::default(), None),
-                    |(props, _)| {
-                        let mut st = parse_text_properties(props, &mut scratch_fonts);
-                        st.font = 0;
-                        let family = first_ods_font_family(props, false)
-                            .and_then(|f| clean_font_name(&f).map(str::to_string));
-                        (st, family)
-                    },
-                );
-        parse_cell_look(body, &mut style);
-        style.num_fmt = 0;
-        style.cell_style = 0;
-        let num_fmt_code = extract_attr_from_fragment(attrs, "style:data-style-name")
-            .and_then(|data| data_codes.get(&*XmlSanitizer::unescape(data)))
-            .filter(|code| code_within_bounds(code))
-            .cloned();
-        let entry = NamedCellStyle {
-            name: display_name,
-            builtin_id,
-            parts,
-            style,
-            num_fmt_code,
-            font_name,
-        };
-        if entry.validate().is_err() {
-            continue;
-        }
-        seen_display.insert(lower);
-        let idx = out.styles.len();
-        out.styles.push(entry);
-        out.by_xml_name.insert(xml_name, idx);
-    }
-    out
+/// Raw `<style:style style:family="table-cell">` declaration from `styles.xml` `<office:styles>`,
+/// kept before resolving multi-level `style:parent-style-name` inheritance.
+struct RawNamedStyle<'a> {
+    xml_name: String,
+    display_name: String,
+    parent_xml_name: Option<String>,
+    builtin_id: Option<u8>,
+    parts: u8,
+    attrs: &'a str,
+    body: &'a str,
 }
 
-/// Materializes a [`CellStyle`] for a cell directly using `entry` (1-based `style_id`), interning
-/// its workbook number format and font into the active tables.
-pub(crate) fn resolve_named_cell_style(
-    entry: &NamedCellStyle,
-    style_id: u16,
-    num_fmts: &mut NumFmtTable,
-    font_table: &mut FontTable,
-) -> CellStyle {
-    let mut style = entry.style;
-    style.cell_style = style_id;
-    if let Some(code) = entry.num_fmt_code.as_deref() {
-        style.num_fmt = num_fmts.intern(code);
-    }
-    if let Some(font) = entry.font_name.as_deref() {
-        style.font = font_table.intern(font);
-    }
-    style
-}
-
-/// Overlays explicit child automatic-style attributes (and ODF reset tokens) on top of a resolved
-/// parent named cell style.
-pub(crate) fn overlay_child_style(
-    parent: CellStyle,
-    attrs: &str,
-    body: &str,
-    data_codes: &HashMap<String, String>,
-    num_fmts: &mut NumFmtTable,
-    font_table: &mut FontTable,
-) -> CellStyle {
-    let mut style = parent;
-    if extract_attr_from_fragment(attrs, "eo:clear-data-style") == Some("true") {
-        style.num_fmt = 0;
-    } else if let Some(code) = extract_attr_from_fragment(attrs, "style:data-style-name")
-        .and_then(|data| data_codes.get(&*XmlSanitizer::unescape(data)))
-    {
-        style.num_fmt = num_fmts.intern(code);
-    }
+/// Applies explicit text, paragraph, and table-cell properties from `body` on top of `style`.
+/// Returns `Some(Some(family))` when a font family was set, `Some(None)` when `eo:clear-font`
+/// explicitly cleared the font, or `None` when the font attribute was absent.
+fn overlay_style_body(style: &mut CellStyle, body: &str) -> Option<Option<String>> {
+    let mut font_update = None;
     if let Some((props, _)) = extract_tags_or_self_closing_with_attrs(body, "style:text-properties")
         .into_iter()
         .next()
@@ -450,9 +340,9 @@ pub(crate) fn overlay_child_style(
             style.font_color = ods_color(raw);
         }
         if get("eo:clear-font") == Some("true") {
-            style.font = 0;
-        } else if let Some(family) = first_ods_font_family(props, false) {
-            style.font = font_table.intern(&family);
+            font_update = Some(None);
+        } else if let Some(family) = first_ods_font_family(props, true) {
+            font_update = Some(Some(family));
         }
     }
     if let Some((p_attrs, _)) =
@@ -477,7 +367,7 @@ pub(crate) fn overlay_child_style(
             style.force_locked = false;
             style.formula_hidden = false;
         } else if let Some(value) = get("style:cell-protect") {
-            parse_cell_protect(value, &mut style);
+            parse_cell_protect(value, style);
         }
         if let Some(v) = get("style:vertical-align") {
             style.v_align = VAlign::from_ods(v);
@@ -505,5 +395,337 @@ pub(crate) fn overlay_child_style(
             style.borders.left = edge;
         }
     }
+    font_update
+}
+
+type ResolvedNamed = (CellStyle, Option<String>, Option<String>);
+
+/// Resolves one named style in `raws` with bounded parent-chain inheritance (`MAX_STYLE_INHERIT_DEPTH`, cycle-safe).
+fn resolve_raw_named<'a>(
+    idx: usize,
+    raws: &[RawNamedStyle<'a>],
+    by_name: &HashMap<String, usize>,
+    data_codes: &HashMap<String, String>,
+    cache: &mut [Option<ResolvedNamed>],
+    visiting: &mut Vec<usize>,
+) -> ResolvedNamed {
+    if let Some(done) = &cache[idx] {
+        return done.clone();
+    }
+    let raw = &raws[idx];
+    let (mut style, mut num_fmt_code, mut font_name) = if visiting.len() < MAX_STYLE_INHERIT_DEPTH {
+        raw.parent_xml_name
+            .as_deref()
+            .and_then(|p| by_name.get(p).copied())
+            .filter(|p_idx| *p_idx != idx && !visiting.contains(p_idx))
+            .map(|p_idx| {
+                visiting.push(idx);
+                let resolved = resolve_raw_named(p_idx, raws, by_name, data_codes, cache, visiting);
+                visiting.pop();
+                resolved
+            })
+            .unwrap_or_else(|| (CellStyle::default(), None, None))
+    } else {
+        (CellStyle::default(), None, None)
+    };
+    if extract_attr_from_fragment(raw.attrs, "eo:clear-data-style") == Some("true") {
+        num_fmt_code = None;
+    } else if let Some(code) = extract_attr_from_fragment(raw.attrs, "style:data-style-name")
+        .and_then(|data| data_codes.get(&*XmlSanitizer::unescape(data)))
+        .filter(|code| code_within_bounds(code))
+    {
+        num_fmt_code = Some(code.clone());
+    }
+    if let Some(fam) = overlay_style_body(&mut style, raw.body) {
+        font_name = fam.and_then(|f| clean_font_name(&f).map(str::to_string));
+    }
+    style.num_fmt = 0;
+    style.font = 0;
+    style.cell_style = 0;
+    let res = (style, num_fmt_code, font_name);
+    cache[idx] = Some(res.clone());
+    res
+}
+
+/// Reads named `table-cell` styles from `<office:styles>` in `styles.xml` within `MAX_CELL_STYLES`,
+/// resolving multi-level `style:parent-style-name` inheritance within `MAX_STYLE_INHERIT_DEPTH`.
+pub(crate) fn parse_named_cell_styles(styles_xml: Option<&str>) -> OdsNamedStyles {
+    let mut out = OdsNamedStyles::default();
+    let Some(xml) = styles_xml else {
+        return out;
+    };
+    let Some((_, office_styles)) = extract_tags_with_attrs(xml, "office:styles")
+        .into_iter()
+        .next()
+    else {
+        return out;
+    };
+    let data_codes = read_data_styles(office_styles);
+    let mut raws: Vec<RawNamedStyle<'_>> = Vec::new();
+    let mut raw_by_name: HashMap<String, usize> = HashMap::new();
+    let mut seen_display = HashSet::new();
+    for (attrs, body) in extract_tags_or_self_closing_with_attrs_limit(
+        office_styles,
+        "style:style",
+        MAX_NAMED_STYLE_TAGS,
+    ) {
+        if raws.len() >= MAX_CELL_STYLES {
+            break;
+        }
+        if extract_attr_from_fragment(attrs, "style:family") != Some("table-cell") {
+            continue;
+        }
+        let Some(raw_xml_name) = extract_attr_from_fragment(attrs, "style:name") else {
+            continue;
+        };
+        let xml_name = XmlSanitizer::unescape(raw_xml_name);
+        if is_reserved_style_name(&xml_name) || raw_by_name.contains_key(&xml_name) {
+            continue;
+        }
+        let display_name = extract_attr_from_fragment(attrs, "style:display-name")
+            .map(XmlSanitizer::unescape)
+            .unwrap_or_else(|| xml_name.clone());
+        if is_reserved_style_name(&display_name) || !valid_cell_style_name(&display_name) {
+            continue;
+        }
+        let lower = display_name.to_lowercase();
+        if seen_display.contains(&lower) {
+            continue;
+        }
+        let builtin_id = match extract_attr_from_fragment(attrs, "eo:builtin-id") {
+            None => None,
+            Some(raw) => match raw.trim().parse::<u8>() {
+                Ok(id) if id > 0 && id <= MAX_BUILTIN_ID && !matches!(id, 8 | 9) => Some(id),
+                _ => continue,
+            },
+        };
+        let parts = match extract_attr_from_fragment(attrs, "eo:style-parts") {
+            None => ALL_PARTS,
+            Some(raw) => match raw.trim().parse::<u8>() {
+                Ok(p) if p & !ALL_PARTS == 0 => p,
+                _ => continue,
+            },
+        };
+        let parent_xml_name = extract_attr_from_fragment(attrs, "style:parent-style-name")
+            .map(XmlSanitizer::unescape)
+            .filter(|p| !is_reserved_style_name(p));
+        seen_display.insert(lower);
+        let raw_idx = raws.len();
+        raw_by_name.insert(xml_name.clone(), raw_idx);
+        raws.push(RawNamedStyle {
+            xml_name,
+            display_name,
+            parent_xml_name,
+            builtin_id,
+            parts,
+            attrs,
+            body,
+        });
+    }
+    let mut cache: Vec<Option<ResolvedNamed>> = vec![None; raws.len()];
+    let mut visiting = Vec::with_capacity(MAX_STYLE_INHERIT_DEPTH);
+    for (raw_idx, raw) in raws.iter().enumerate() {
+        let (style, num_fmt_code, font_name) = resolve_raw_named(
+            raw_idx,
+            &raws,
+            &raw_by_name,
+            &data_codes,
+            &mut cache,
+            &mut visiting,
+        );
+        let entry = NamedCellStyle {
+            name: raw.display_name.clone(),
+            builtin_id: raw.builtin_id,
+            parts: raw.parts,
+            style,
+            num_fmt_code,
+            font_name,
+        };
+        if entry.validate().is_err() {
+            continue;
+        }
+        let idx = out.styles.len();
+        out.styles.push(entry);
+        out.by_xml_name.insert(raw.xml_name.clone(), idx);
+    }
+    out.data_codes = data_codes;
+    out
+}
+
+/// Collects `table:style-name` and `table:default-cell-style-name` values appearing in `<office:body>`
+/// of `content_xml` so unused named styles never consume workbook `NumFmtTable` / `FontTable` slots.
+pub(crate) fn referenced_body_style_names(content_xml: &str) -> HashSet<String> {
+    let body = content_xml
+        .find("<office:body")
+        .map_or(content_xml, |at| &content_xml[at..]);
+    let mut refs = HashSet::new();
+    for needle in ["table:style-name=\"", "table:default-cell-style-name=\""] {
+        let mut rest = body;
+        while let Some(pos) = rest.find(needle) {
+            let after = &rest[pos + needle.len()..];
+            let Some(end) = after.find('"') else {
+                break;
+            };
+            let val = &after[..end];
+            if !val.is_empty() && refs.len() < MAX_BODY_STYLE_REFS {
+                refs.insert(XmlSanitizer::unescape(val));
+            }
+            rest = &after[end + 1..];
+        }
+    }
+    refs
+}
+
+/// Materializes a [`CellStyle`] for a cell directly using `entry` (1-based `style_id`), interning
+/// its workbook number format and font into the active tables.
+pub(crate) fn resolve_named_cell_style(
+    entry: &NamedCellStyle,
+    style_id: u16,
+    num_fmts: &mut NumFmtTable,
+    font_table: &mut FontTable,
+) -> CellStyle {
+    let mut style = entry.style;
+    style.cell_style = style_id;
+    if let Some(code) = entry.num_fmt_code.as_deref() {
+        style.num_fmt = num_fmts.intern(code);
+    }
+    if let Some(font) = entry.font_name.as_deref() {
+        style.font = font_table.intern(font);
+    }
     style
+}
+
+/// Overlays explicit child automatic-style attributes (and ODF reset tokens) on top of a resolved
+/// parent style.
+pub(crate) fn overlay_child_style(
+    parent: CellStyle,
+    attrs: &str,
+    body: &str,
+    data_codes: &HashMap<String, String>,
+    num_fmts: &mut NumFmtTable,
+    font_table: &mut FontTable,
+) -> CellStyle {
+    let mut style = parent;
+    if extract_attr_from_fragment(attrs, "eo:clear-data-style") == Some("true") {
+        style.num_fmt = 0;
+    } else if let Some(code) = extract_attr_from_fragment(attrs, "style:data-style-name")
+        .and_then(|data| data_codes.get(&*XmlSanitizer::unescape(data)))
+    {
+        style.num_fmt = num_fmts.intern(code);
+    }
+    if let Some(fam) = overlay_style_body(&mut style, body) {
+        style.font = fam.map_or(0, |f| font_table.intern(&f));
+    }
+    style
+}
+
+/// Raw automatic `table-cell` style declaration inside `content.xml` `<office:automatic-styles>`.
+pub(crate) struct RawAutoCellStyle<'a> {
+    pub(crate) name: String,
+    pub(crate) parent: Option<String>,
+    pub(crate) attrs: &'a str,
+    pub(crate) body: &'a str,
+}
+
+/// Resolves automatic and directly referenced named `table-cell` styles across chained
+/// `style:parent-style-name` hierarchies within `MAX_STYLE_INHERIT_DEPTH`, lazily interning
+/// only named styles actually referenced by automatic styles or `<office:body>`.
+pub(crate) struct AutoStyleResolver<'a> {
+    raws: &'a [RawAutoCellStyle<'a>],
+    auto_by_name: HashMap<&'a str, usize>,
+    named: Option<&'a OdsNamedStyles>,
+    data_codes: &'a HashMap<String, String>,
+    named_cache: HashMap<usize, CellStyle>,
+    auto_cache: Vec<Option<CellStyle>>,
+    visiting: Vec<usize>,
+}
+
+impl<'a> AutoStyleResolver<'a> {
+    pub(crate) fn new(
+        raws: &'a [RawAutoCellStyle<'a>],
+        named: Option<&'a OdsNamedStyles>,
+        data_codes: &'a HashMap<String, String>,
+    ) -> Self {
+        let mut auto_by_name = HashMap::with_capacity(raws.len());
+        for (idx, raw) in raws.iter().enumerate() {
+            auto_by_name.insert(raw.name.as_str(), idx);
+        }
+        Self {
+            raws,
+            auto_by_name,
+            named,
+            data_codes,
+            named_cache: HashMap::new(),
+            auto_cache: vec![None; raws.len()],
+            visiting: Vec::with_capacity(MAX_STYLE_INHERIT_DEPTH),
+        }
+    }
+
+    pub(crate) fn resolve_named(
+        &mut self,
+        xml_name: &str,
+        num_fmts: &mut NumFmtTable,
+        font_table: &mut FontTable,
+    ) -> Option<CellStyle> {
+        let ns = self.named?;
+        let n_idx = *ns.by_xml_name.get(xml_name)?;
+        if let Some(&cached) = self.named_cache.get(&n_idx) {
+            return Some(cached);
+        }
+        let entry = ns.styles.get(n_idx)?;
+        let resolved = resolve_named_cell_style(entry, (n_idx + 1) as u16, num_fmts, font_table);
+        self.named_cache.insert(n_idx, resolved);
+        Some(resolved)
+    }
+
+    pub(crate) fn resolve_auto(
+        &mut self,
+        idx: usize,
+        num_fmts: &mut NumFmtTable,
+        font_table: &mut FontTable,
+    ) -> CellStyle {
+        if let Some(done) = self.auto_cache[idx] {
+            return done;
+        }
+        let raw = &self.raws[idx];
+        let parent_style = raw.parent.as_deref().and_then(|parent_name| {
+            if self.visiting.len() < MAX_STYLE_INHERIT_DEPTH {
+                if let Some(&p_idx) = self.auto_by_name.get(parent_name) {
+                    if p_idx != idx && !self.visiting.contains(&p_idx) {
+                        self.visiting.push(idx);
+                        let resolved = self.resolve_auto(p_idx, num_fmts, font_table);
+                        self.visiting.pop();
+                        return Some(resolved);
+                    }
+                }
+            }
+            self.resolve_named(parent_name, num_fmts, font_table)
+        });
+        let resolved = if let Some(parent) = parent_style {
+            overlay_child_style(
+                parent,
+                raw.attrs,
+                raw.body,
+                self.data_codes,
+                num_fmts,
+                font_table,
+            )
+        } else {
+            let mut st = extract_tags_or_self_closing_with_attrs(raw.body, "style:text-properties")
+                .into_iter()
+                .next()
+                .map_or_else(CellStyle::default, |(props, _)| {
+                    parse_text_properties(props, font_table)
+                });
+            parse_cell_look(raw.body, &mut st);
+            if let Some(code) = extract_attr_from_fragment(raw.attrs, "style:data-style-name")
+                .and_then(|data| self.data_codes.get(&*XmlSanitizer::unescape(data)))
+            {
+                st.num_fmt = num_fmts.intern(code);
+            }
+            st
+        };
+        self.auto_cache[idx] = Some(resolved);
+        resolved
+    }
 }

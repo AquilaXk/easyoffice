@@ -10,7 +10,7 @@ use crate::cell_type::CellValueKind;
 use crate::decode_budget::DecodeBudget;
 use crate::odf_hwpx_codecs::{ods_budget_error, OdsMultiUnpacked};
 use crate::sheet_styling::ods_cell_styles::OdsNamedStyles;
-use crate::sheet_styling::ods_default_style::{read_default_styles, OdsDefaultStyles};
+use crate::sheet_styling::ods_default_style::OdsDefaultStyles;
 use crate::sheet_styling::ods_styles::{parse_automatic_styles_with_named, with_rules, StyleSink};
 use crate::sheet_styling::sheet_rules::ods_rules_read::ValidationSink;
 use crate::sheet_styling::SheetStyling;
@@ -609,24 +609,12 @@ pub(crate) fn read_ods_sheets(content_xml: &str) -> Result<OdsMultiUnpacked, Eas
     Ok(sink.into_sheets())
 }
 
-#[allow(dead_code, reason = "exercised by ods_grid unit tests")]
+#[cfg(test)]
 pub(crate) fn read_ods_sheets_with_styling(
     content_xml: &str,
 ) -> Result<(OdsMultiUnpacked, Vec<(String, SheetStyling)>), EasyOfficeError> {
-    let defaults = read_default_styles(None, content_xml)?;
-    read_ods_sheets_with_defaults(content_xml, &defaults)
-}
-
-/// Reads worksheets and their resolved styles from a single walk of `content_xml`.
-#[allow(
-    dead_code,
-    reason = "convenience wrapper over read_ods_sheets_with_named"
-)]
-pub(crate) fn read_ods_sheets_with_defaults(
-    content_xml: &str,
-    defaults: &OdsDefaultStyles,
-) -> Result<(OdsMultiUnpacked, Vec<(String, SheetStyling)>), EasyOfficeError> {
-    read_ods_sheets_with_named(content_xml, defaults, None)
+    let defaults = crate::sheet_styling::ods_default_style::read_default_styles(None, content_xml)?;
+    read_ods_sheets_with_named(content_xml, &defaults, None)
 }
 
 /// Reads worksheets and their resolved styles (including named cell styles) from a single walk of `content_xml`.

@@ -192,11 +192,11 @@ pub(crate) fn styles_xml(
     )
 }
 
-/// A sheet name as a range prefix in `table:print-ranges` or ODF cell addresses: quoted when it holds
-/// anything but letters, digits and `_`, with `'` doubled.
+/// A sheet name as a range prefix in `table:print-ranges` or ODF cell addresses: quoted whenever
+/// it contains spaces/punctuation/non-ASCII or could collide with a number or cell address (`2026`, `Q1`),
+/// with `'` doubled.
 pub(crate) fn range_sheet(name: &str) -> String {
-    let plain = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-    if plain {
+    if !crate::sheet_styling::sheet_chart::sheet_name_needs_quotes(name) {
         name.to_string()
     } else {
         format!("'{}'", name.replace('\'', "''"))
@@ -449,15 +449,7 @@ pub(crate) fn read_pages(
             ))
         })
         .collect();
-    for (attrs, inner) in extract_balanced_elements(content, "table:table") {
-        let Some(name) =
-            extract_attr_from_fragment(attrs, "table:name").map(XmlSanitizer::unescape)
-        else {
-            continue;
-        };
-        let Some((_, styling)) = stylings.iter_mut().find(|(n, _)| *n == name) else {
-            continue;
-        };
+    for_each_table_styling(content, stylings, |_name, attrs, inner, styling| {
         let layout = extract_attr_from_fragment(attrs, "table:style-name")
             .and_then(|s| table_master.get(&XmlSanitizer::unescape(s)))
             .and_then(|m| masters.get(m))
@@ -489,6 +481,25 @@ pub(crate) fn read_pages(
                 styling.page.print_area = boxes;
             }
         }
+    });
+}
+
+/// Iterates `<table:table>` elements in `content` whose `table:name` matches an entry in `stylings`.
+pub(crate) fn for_each_table_styling<'a>(
+    content: &'a str,
+    stylings: &mut [(String, SheetStyling)],
+    mut f: impl FnMut(&str, &'a str, &'a str, &mut SheetStyling),
+) {
+    for (attrs, inner) in extract_balanced_elements(content, "table:table") {
+        let Some(name) =
+            extract_attr_from_fragment(attrs, "table:name").map(XmlSanitizer::unescape)
+        else {
+            continue;
+        };
+        let Some((_, styling)) = stylings.iter_mut().find(|(n, _)| *n == name) else {
+            continue;
+        };
+        f(&name, attrs, inner, styling);
     }
 }
 

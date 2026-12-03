@@ -609,3 +609,204 @@ fn ods_read_caps_hostile_sparklines_and_named_styles_without_failing_sheet() {
         .iter()
         .all(|s| s.name != "Normal" && s.name != "HL" && s.name != "BP"));
 }
+
+#[test]
+fn unused_named_styles_do_not_exhaust_font_or_numfmt_tables() {
+    let base = OdfCodec::pack_ods_multi_styled(
+        &[("Sheet1".to_string(), vec![(0, 0, "1234.5".to_string())])],
+        &[SheetStyling::default()],
+    )
+    .expect("base ods");
+
+    // 600 unused named styles (exceeds MAX_FONTS=512 and MAX_NUM_FMTS=512), each with its own
+    // custom font and number format. Real cells in content.xml must still keep their own font/format.
+    let mut style_entries = String::new();
+    for i in 0..600 {
+        style_entries.push_str(&format!(
+            concat!(
+                r#"<number:number-style style:name="nf{i}"><number:number number:decimal-places="2"/><number:text> U{i}</number:text></number:number-style>"#,
+                r#"<style:style style:name="unused{i}" style:display-name="Unused {i}" style:family="table-cell" style:data-style-name="nf{i}"><style:text-properties fo:font-family="UnusedFont{i}"/></style:style>"#
+            ),
+            i = i
+        ));
+    }
+    let ext_styles = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" office:version="1.3"><office:styles>{style_entries}</office:styles></office:document-styles>"#
+    );
+    let ext_content = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" office:version="1.3">
+  <office:automatic-styles>
+    <number:number-style style:name="Nreal"><number:number number:decimal-places="2" number:grouping="true"/></number:number-style>
+    <style:style style:name="ce_real" style:family="table-cell" style:data-style-name="Nreal">
+      <style:text-properties fo:font-family="'Malgun Gothic'"/>
+    </style:style>
+  </office:automatic-styles>
+  <office:body><office:spreadsheet><table:table table:name="Sheet1">
+    <table:table-row><table:table-cell table:style-name="ce_real" office:value-type="float" office:value="1234.5"><text:p>1234.5</text:p></table:table-cell></table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#;
+
+    let patched = replace_part(
+        &replace_part(&base, "styles.xml", &ext_styles),
+        "content.xml",
+        ext_content,
+    );
+    let (_, back) = OdfCodec::unpack_ods_with_styling(&patched).expect("unpack");
+    let st = &back[0].1;
+    assert_eq!(st.cell_styles.len(), 600);
+    assert_eq!(st.fonts_rejected, 0);
+    assert_eq!(st.num_fmts_rejected, 0);
+    let a1 = st.cells.get(&(0, 0)).expect("A1");
+    assert_eq!(
+        easyoffice_formats::resolve_font_name(a1.font, &st.fonts),
+        Some("Malgun Gothic")
+    );
+    assert_eq!(
+        easyoffice_formats::resolve_code(a1.num_fmt, &st.num_fmts),
+        Some("#,##0.00")
+    );
+}
+
+#[test]
+fn ods_handles_multilevel_inheritance_self_closing_auto_styles_office_data_styles_and_asian_fonts()
+{
+    let base = OdfCodec::pack_ods_multi_styled(
+        &[("Sheet1".to_string(), vec![(0, 0, "1".to_string())])],
+        &[SheetStyling::default()],
+    )
+    .expect("base ods");
+
+    let ext_styles = r##"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" office:version="1.3">
+  <office:styles>
+    <number:number-style style:name="N104"><number:number number:decimal-places="1" number:grouping="true"/></number:number-style>
+    <style:style style:name="HeadingBase" style:display-name="Heading Base" style:family="table-cell">
+      <style:table-cell-properties fo:background-color="#e8f0fe"/>
+      <style:text-properties fo:font-weight="bold" style:font-family-asian="'맑은 고딕'"/>
+    </style:style>
+    <style:style style:name="HeadingSub" style:display-name="Heading Sub" style:family="table-cell" style:parent-style-name="HeadingBase">
+      <style:text-properties fo:font-size="16pt"/>
+    </style:style>
+    <style:style style:name="CycleA" style:family="table-cell" style:parent-style-name="CycleB"><style:text-properties fo:color="#112233"/></style:style>
+    <style:style style:name="CycleB" style:family="table-cell" style:parent-style-name="CycleA"><style:text-properties fo:font-style="italic"/></style:style>
+  </office:styles>
+</office:document-styles>"##;
+
+    let ext_content = r##"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3">
+  <office:automatic-styles>
+    <style:style style:name="ce_self" style:family="table-cell" style:parent-style-name="HeadingSub" style:data-style-name="N104"/>
+    <style:style style:name="ce_chain" style:family="table-cell" style:parent-style-name="ce_self">
+      <style:text-properties fo:font-style="italic"/>
+    </style:style>
+  </office:automatic-styles>
+  <office:body><office:spreadsheet><table:table table:name="Sheet1">
+    <table:table-row>
+      <table:table-cell table:style-name="ce_self" office:value-type="float" office:value="12.3"><text:p>12.3</text:p></table:table-cell>
+      <table:table-cell table:style-name="ce_chain" office:value-type="float" office:value="45.6"><text:p>45.6</text:p></table:table-cell>
+      <table:table-cell table:style-name="CycleA" office:value-type="string"><text:p>loop</text:p></table:table-cell>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"##;
+
+    let patched = replace_part(
+        &replace_part(&base, "styles.xml", ext_styles),
+        "content.xml",
+        ext_content,
+    );
+    let (_, back) = OdfCodec::unpack_ods_with_styling(&patched).expect("unpack");
+    let st = &back[0].1;
+
+    let sub = st
+        .cell_styles
+        .iter()
+        .find(|s| s.name == "Heading Sub")
+        .expect("Heading Sub");
+    assert!(sub.style.bold, "inherited bold from HeadingBase");
+    assert_eq!(sub.style.fill, Some(0xE8_F0_FE));
+    assert_eq!(sub.style.size_pt, Some(16.0));
+    assert_eq!(sub.font_name.as_deref(), Some("맑은 고딕"));
+
+    let a1 = st.cells.get(&(0, 0)).expect("A1 self-closing auto style");
+    assert!(a1.bold && !a1.italic);
+    assert_eq!(a1.fill, Some(0xE8_F0_FE));
+    assert_eq!(a1.size_pt, Some(16.0));
+    assert_eq!(
+        easyoffice_formats::resolve_font_name(a1.font, &st.fonts),
+        Some("맑은 고딕")
+    );
+    assert_eq!(
+        easyoffice_formats::resolve_code(a1.num_fmt, &st.num_fmts),
+        Some("#,##0.0")
+    );
+
+    let b1 = st.cells.get(&(0, 1)).expect("B1 chained auto style");
+    assert!(b1.bold && b1.italic);
+    assert_eq!(b1.fill, Some(0xE8_F0_FE));
+    assert_eq!(
+        easyoffice_formats::resolve_code(b1.num_fmt, &st.num_fmts),
+        Some("#,##0.0")
+    );
+
+    let c1 = st.cells.get(&(0, 2)).expect("C1 cyclic named style");
+    assert_eq!(c1.font_color, Some(0x11_22_33));
+}
+
+#[test]
+fn ods_sparklines_quote_special_sheet_names_and_reject_cross_sheet_or_bad_date_axis() {
+    let sheets = vec![
+        ("2026".to_string(), vec![(0, 0, "1".to_string())]),
+        ("Q1.2:O'Neil".to_string(), vec![(0, 0, "2".to_string())]),
+    ];
+    let s0 = SheetStyling {
+        sparklines: SheetSparklines {
+            groups: vec![SparklineGroup {
+                date_axis: Some("'2026'!$A$1:$C$1".to_string()),
+                sparklines: vec![Sparkline {
+                    data: "'Q1.2:O''Neil'!$A$1:$C$1".to_string(),
+                    row: 1,
+                    col: 2,
+                }],
+                ..SparklineGroup::default()
+            }],
+            ..SheetSparklines::default()
+        },
+        ..SheetStyling::default()
+    };
+    let ods = OdfCodec::pack_ods_multi_styled(&sheets, &[s0.clone(), SheetStyling::default()])
+        .expect("pack special sheet names");
+    let content = zip_part(&ods, "content.xml");
+    assert!(content.contains("calcext:cell-address=\"&apos;2026&apos;.C2\""));
+    assert!(content.contains(
+        "&apos;Q1.2:O&apos;&apos;Neil&apos;.$A$1:&apos;Q1.2:O&apos;&apos;Neil&apos;.$C$1"
+    ));
+    let (_, back) = OdfCodec::unpack_ods_with_styling(&ods).expect("unpack special sheet names");
+    assert_eq!(back[0].1.sparklines, s0.sparklines);
+
+    // Hostile cross-sheet cell-address, invalid date-axis range, and >1024 separate container blocks.
+    let hostile_containers = format!(
+        concat!(
+            r#"<calcext:sparkline-groups><calcext:sparkline-group calcext:id="x1" calcext:type="line"><calcext:sparklines><calcext:sparkline calcext:cell-address="'Q1.2:O''Neil'.B1" calcext:data-range="'2026'.A1:'2026'.C1"/></calcext:sparklines></calcext:sparkline-group>"#,
+            r#"<calcext:sparkline-group calcext:id="x2" calcext:date-axis="true" eo:date-axis-range="BAD!!REF"><calcext:sparklines><calcext:sparkline calcext:cell-address="'2026'.B2" calcext:data-range="'2026'.A1:'2026'.C1"/></calcext:sparklines></calcext:sparkline-group></calcext:sparkline-groups>"#,
+            "{}"
+        ),
+        r#"<calcext:sparkline-groups><calcext:sparkline-group calcext:id="ok"><calcext:sparklines><calcext:sparkline calcext:cell-address="'2026'.B3" calcext:data-range="'2026'.A1:'2026'.C1"/></calcext:sparklines></calcext:sparkline-group></calcext:sparkline-groups>"#
+            .repeat(MAX_SPARKLINE_GROUPS_PER_SHEET + 10)
+    );
+    let end = content.find("</table:table>").expect("table end");
+    let patched_xml = format!(
+        "{}{}{}",
+        &content[..end],
+        hostile_containers,
+        &content[end..]
+    );
+    let patched = replace_part(&ods, "content.xml", &patched_xml);
+    let (_, hostile_back) = OdfCodec::unpack_ods_with_styling(&patched).expect("unpack hostile");
+    assert_eq!(
+        hostile_back[0].1.sparklines.groups.len(),
+        MAX_SPARKLINE_GROUPS_PER_SHEET
+    );
+    // x1 had cross-sheet cell-address rejected + empty group rejected, x2 had bad date-axis rejected,
+    // plus overflow container rejection.
+    assert!(hostile_back[0].1.sparklines.rejected >= 4);
+}

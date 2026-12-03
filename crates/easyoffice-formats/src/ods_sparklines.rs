@@ -9,11 +9,10 @@
 use std::fmt::Write;
 
 use crate::rtf_xml_helpers::{
-    extract_attr_from_fragment, extract_balanced_elements,
-    extract_tags_or_self_closing_with_attrs_limit,
+    extract_attr_from_fragment, extract_tags_or_self_closing_with_attrs_limit,
 };
 use crate::sheet_styling::ods_default_style::{length_to_pt, ods_color};
-use crate::sheet_styling::ods_page::range_sheet;
+use crate::sheet_styling::ods_page::{for_each_table_styling, range_sheet};
 use crate::sheet_styling::sheet_rules::CellBox;
 use crate::sheet_styling::sheet_sparkline::{
     requoted_data_ref, valid_data_ref, AxisBound, EmptyCells, SheetSparklines, Sparkline,
@@ -101,12 +100,16 @@ fn split_ods_endpoint(raw: &str) -> Option<(Option<String>, &str)> {
     Some((None, s))
 }
 
-/// Parses an ODF `cellAddress` (`Sheet1.F2`, `$Sheet1.$F$2`, `F2`) into zero-based `(row, col)`.
-fn parse_ods_cell_addr(raw: &str) -> Option<(u32, u32)> {
+/// Parses an ODF `cellAddress` (`Sheet1.F2`, `$Sheet1.$F$2`, `F2`) into zero-based `(row, col)`,
+/// rejecting addresses explicitly targeting a sheet other than `expected_sheet`.
+fn parse_ods_cell_addr(raw: &str, expected_sheet: &str) -> Option<(u32, u32)> {
     if raw.chars().count() > MAX_SPARKLINE_REF_CHARS {
         return None;
     }
-    let (_, cell) = split_ods_endpoint(raw)?;
+    let (sheet, cell) = split_ods_endpoint(raw)?;
+    if sheet.as_deref().is_some_and(|s| s != expected_sheet) {
+        return None;
+    }
     let plain: String = cell.chars().filter(|c| *c != '$').collect();
     let box_cell = CellBox::parse(&plain)?;
     if box_cell.row0 != box_cell.row1
@@ -273,6 +276,7 @@ fn parse_ods_color_attr(attrs: &str, name: &str, default: u32) -> u32 {
 }
 
 fn parse_ods_group(
+    sheet_name: &str,
     attrs: &str,
     body: &str,
     budget: &mut usize,
@@ -302,7 +306,8 @@ fn parse_ods_group(
     if parse_ods_flag(attrs, "calcext:date-axis")? {
         if let Some(raw_axis) = extract_attr_from_fragment(attrs, "eo:date-axis-range") {
             let unescaped = XmlSanitizer::unescape(raw_axis);
-            group.date_axis = parse_ods_data_ref(&unescaped).map(|(_, canonical)| canonical);
+            let (_, canonical) = parse_ods_data_ref(&unescaped)?;
+            group.date_axis = Some(canonical);
         }
     }
     let defaults = SparklineColors::default();
@@ -322,7 +327,7 @@ fn parse_ods_group(
     {
         let cell = extract_attr_from_fragment(item_attrs, "calcext:cell-address")
             .map(XmlSanitizer::unescape)
-            .and_then(|s| parse_ods_cell_addr(&s));
+            .and_then(|s| parse_ods_cell_addr(&s, sheet_name));
         let data = extract_attr_from_fragment(item_attrs, "calcext:data-range")
             .map(XmlSanitizer::unescape)
             .and_then(|s| parse_ods_data_ref(&s));
@@ -349,34 +354,47 @@ pub(crate) fn read_sparklines(content_xml: &str, stylings: &mut [(String, SheetS
     if !content_xml.contains("sparkline-group") {
         return;
     }
-    for (attrs, inner) in extract_balanced_elements(content_xml, "table:table") {
-        let Some(name) =
-            extract_attr_from_fragment(attrs, "table:name").map(XmlSanitizer::unescape)
-        else {
-            continue;
-        };
-        let Some((_, styling)) = stylings.iter_mut().find(|(n, _)| *n == name) else {
-            continue;
-        };
+    for_each_table_styling(content_xml, stylings, |name, _attrs, inner, styling| {
         let mut out = SheetSparklines::default();
         let mut budget = MAX_SPARKLINES_PER_SHEET;
-        for (_, groups_body) in extract_balanced_elements(inner, "calcext:sparkline-groups") {
+        let container_cap = MAX_SPARKLINE_GROUPS_PER_SHEET * 2;
+        let containers = extract_tags_or_self_closing_with_attrs_limit(
+            inner,
+            "calcext:sparkline-groups",
+            container_cap + 1,
+        );
+        let truncated_containers = containers.len() > container_cap;
+        let mut hit_group_cap = false;
+        'containers: for (_, groups_body) in containers.into_iter().take(container_cap) {
+            let remaining = MAX_SPARKLINE_GROUPS_PER_SHEET
+                .saturating_sub(out.groups.len())
+                .saturating_add(1);
             let groups = extract_tags_or_self_closing_with_attrs_limit(
                 groups_body,
                 "calcext:sparkline-group",
-                MAX_SPARKLINE_GROUPS_PER_SHEET + 1,
+                remaining,
             );
             for (group_attrs, group_body) in groups {
                 if out.groups.len() >= MAX_SPARKLINE_GROUPS_PER_SHEET {
                     out.rejected = out.rejected.saturating_add(1);
-                    break;
+                    hit_group_cap = true;
+                    break 'containers;
                 }
-                match parse_ods_group(group_attrs, group_body, &mut budget, &mut out.rejected) {
+                match parse_ods_group(
+                    name,
+                    group_attrs,
+                    group_body,
+                    &mut budget,
+                    &mut out.rejected,
+                ) {
                     Some(group) => out.groups.push(group),
                     None => out.rejected = out.rejected.saturating_add(1),
                 }
             }
         }
+        if truncated_containers && !hit_group_cap {
+            out.rejected = out.rejected.saturating_add(1);
+        }
         styling.sparklines = out;
-    }
+    });
 }
