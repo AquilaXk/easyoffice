@@ -7522,3 +7522,18 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 유지되는 `zip` 9 크레이트를 그대로 쓴다, (2) 이미 쓰는 의존성 그대로(rhwp와 같은 `zip` 9.9.0으로 통일), (3) 이식 없음.
 - **Verified by** `cargo test --workspace`, `cargo clippy`, 웹킷 DOM 시험, `trivy fs`(전/후 결과는 커밋 보고).
 - **Revisit when** `tauri`가 `glib` 0.20 이상(gtk4)으로 옮길 때.
+
+## PD-436 — 보안 스캔 도입(Trivy·Semgrep CI), 판정 원칙, 억제 규칙 (2026-12-04)
+- **Status** Implemented (`fix/sec-triage`).
+- **Context** 외부 스캔이 열린 항목을 쌓아 두고 있었다. Semgrep 149건(INFO 106·WARNING 43, ERROR 0)과 SonarCloud 취약점 51·버그 45(차단 10), Trivy 의존성 취약점이다. 규칙 파싱 오류 180건 가운데 167건은 JS 파일의 taint 규칙이 기본 제한 시간 5초를 넘겨 조용히 빠진 분석 누락이었다. 의존성(zip·cookie)은 PD-435에서 갱신했다.
+- **Decision**
+  1. **판정 원칙**: 모든 항목을 실제 결함, 오탐, 허용 중 하나로 분류하고 근거를 한 줄로 남긴다. 규칙이 같은 반복은 묶어서 판정하되 표본 위치를 적는다. 고칠 수 있는 것은 고치고(코드를 더 단순하게 만들 수 있으면 그쪽), 못 고치는 것만 억제한다.
+  2. **판정 결과**: 제품 코드의 실제 보안 결함은 없었다. 고친 것은 시험·UI의 신뢰성 결함(항상 참인 단언, 같은 값을 내는 조건식, 인자 수가 맞지 않는 호출, `map` 반환값 버림, 처리하지 않은 Promise, 정규식의 제어 문자, 빈 문자열과 맞는 정규식)과 CI의 `cargo build`에 빠진 `--locked`이다. 오탐·허용은 `unsafe`(FFI·`libc`·휘발성 0 채우기·전역 할당기·시험, 70건), 임시 폴더(시험 코드와 CI 전용 `--smoke`, 21건), `current_exe`·`args`(자원 위치와 CLI 인자, 10건), 비리터럴 정규식(상수 사본·이스케이프한 입력·시험 리터럴, 23건), SHA-1(ECMA-376·MS-OFFCRYPTO가 고정한 해시와 git 객체 id, 4건), 불투명 출처 프레임의 `postMessage("*")`(3건), HTML 이스케이프 `replaceAll`(`&` 먼저 바꾸고 큰따옴표 속성에만 쓴다, 8건), 시험용 `<script>` 문자열(14건), 첫 탭만 지우는 의도된 `replace`(2건)이다.
+  3. **억제 규칙**: Semgrep은 저장소 루트 `.semgrepignore`(경로)와 줄 단위 `nosemgrep: <규칙 id> <사유>` 주석(사유 필수, 맨몸 `nosemgrep` 금지)만 쓴다. SonarCloud는 코드 주석 `NOSONAR` 대신 `sonar-project.properties`의 `sonar.issue.ignore.multicriteria`로 규칙·경로 단위에 근거 주석을 달아 끈다. 새 항목은 먼저 고치고 못 고칠 때만 한 줄씩 더한다.
+  4. **CI(`.github/workflows/security.yml`)**: push(main)와 pull_request에서 돈다. 권한은 `contents: read`, 시크릿은 쓰지 않는다. 보고서(SARIF)는 아티팩트로만 올리고 코드 스캔 게시는 하지 않는다. (a) Trivy `fs`(`aquasecurity/trivy-action`을 커밋 SHA로 고정, CLI는 `v0.76.2`): `vuln,secret,misconfig`, CRITICAL·HIGH에서 실패, `ignore-unfixed`(패치 릴리스가 없는 항목은 조치할 수 없으므로 게이트에서 뺀다. 주간 `Dependency Audit`이 계속 보여 준다), `**/target`·`**/node_modules`와 서브모듈의 lock 두 개(`third_party/rhwp/Cargo.lock`, `third_party/rhwp/vendor/rhwp-pdf-import-backend/Cargo.lock`: 우리가 끈 PDF 가져오기 기능 전용 `zip` 8.6.0·`rustls`라 빌드에 들어가지 않는다, PD-435)만 제외, 취약점 DB 캐시. `glib` 0.18.5(MEDIUM, tauri→gtk3 경로)는 실패 기준 밖이라 그대로 둔다. (b) Semgrep `1.187.0`(`pip` 고정): `p/default`·`p/rust`·`p/javascript`·`p/secrets`·`p/github-actions`, WARNING 이상에서 실패(INFO는 감사용이라 이 문서에서 판정한다), `--timeout 30 --timeout-threshold 0`으로 분석 누락을 막고 Express 규칙은 Express 서버가 없어 뺀다.
+  5. **남은 분석 공백**: 규칙 파싱 오류 13건이 남는다. `yaml.github-actions` 규칙 2개가 PowerShell `run:` 블록을 Bash로 읽지 못해 `ci.yml`·`release.yml`에서는 실행되지 않는다(두 파일에 `curl`·`wget`·`| sh`가 없음을 직접 확인했다). JS 파서가 `String.raw` 태그 템플릿과 정규식 안의 `<!--`를 읽지 못한 부분 파싱 5건은 시험 파일의 몇 줄이다.
+  6. **SonarCloud 게이트**: 품질 게이트를 CI 실패로 잇지 않고 지금처럼 둔다(QA 결정 대기).
+- **재사용 판단 (구현 원칙 3단계)** (1) 스캐너는 유지되는 공개 도구를 CI에서 실행만 하고 소스를 가져오지 않는다; (2) 기존 `upload-artifact` 고정 SHA와 `Dependency Audit` 구성을 따랐다; (3) 이식한 코드는 없다.
+- **Trade-offs** 레지스트리 규칙은 버전 고정이 없어 규칙이 갱신되면 새 WARNING이 CI를 막을 수 있다. 그때는 고치거나 사유를 붙여 한 줄 억제한다. Semgrep은 약 2분(로컬)에서 수 분 걸린다.
+- **Verified by** `scripts/check-repo-hygiene.mjs`, `scripts/test-*.mjs`, `cargo fmt --all -- --check`, `cargo clippy`, `cargo test --workspace`, `actionlint`, 로컬 `trivy fs`·`semgrep scan`(CI와 같은 명령, Semgrep 0건).
+- **Revisit when** tauri가 gtk4로 옮겨 `glib`을 올릴 수 있을 때, QA가 SonarCloud 게이트를 CI에 잇기로 할 때, 레지스트리 규칙 변화로 CI가 흔들릴 때.

@@ -1,0 +1,24 @@
+# Paths the static analysis skips. A custom file replaces the built-in defaults, so they are repeated here.
+
+# Built-in defaults
+test/
+tests/
+*_test.go
+node_modules/
+vendor/
+*.min.js
+*.min.css
+.git/
+
+# The upstream editor checkout and its bundled sources are not our code (scripts/checkout-rhwp.mjs, third_party/).
+third_party/
+
+# The generated editor bundle (scripts/build-hwp-studio.mjs) is minified build output, not tracked.
+crates/easyoffice-app/ui/hwp-studio/
+
+# Test inputs: sample documents and vectors, no executable code.
+fixtures/
+crates/easyoffice-formats/tests/fixtures/
+
+# Cargo and npm build output.
+target/

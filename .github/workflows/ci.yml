@@ -385,7 +385,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Build the engine binary (debug)
-        run: cargo build -p easyoffice-app
+        run: cargo build --locked -p easyoffice-app
 
       - name: Restore cached Playwright driver and WebKit browser
         id: webkit-cache
