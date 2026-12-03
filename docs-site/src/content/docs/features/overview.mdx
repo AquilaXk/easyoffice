@@ -5,6 +5,8 @@ description: EasyOffice의 모듈별 기능을 한 쪽에 모았습니다.
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
+export const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
 EasyOffice는 문서, 한글, 시트, 슬라이드, PDF, BASE, BOARD를 각각 창 하나로 엽니다. 파일 하나가 창 하나이고, 코파일럿과 변환은 모든 창에서 같은 방식으로 씁니다.
 
 ## 모듈
@@ -64,5 +66,5 @@ EasyOffice는 문서, 한글, 시트, 슬라이드, PDF, BASE, BOARD를 각각 �
 
 ## 더 알아보기
 
-<LinkCard title="지원 포맷" description="포맷별 읽기·쓰기·왕복 보존 범위와 입력 상한" href="/reference/formats/" />
-<LinkCard title="단축키" description="셸 공통, 문서, 시트, 슬라이드, 보드, 한글 편집기" href="/reference/shortcuts/" />
+<LinkCard title="지원 포맷" description="포맷별 읽기·쓰기·왕복 보존 범위와 입력 상한" href={`${base}/reference/formats/`} />
+<LinkCard title="단축키" description="셸 공통, 문서, 시트, 슬라이드, 보드, 한글 편집기" href={`${base}/reference/shortcuts/`} />

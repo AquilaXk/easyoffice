@@ -5,6 +5,8 @@ description: The features of each EasyOffice module on one page.
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
+export const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
 EasyOffice opens document, Hangul, sheet, slide, PDF, BASE and BOARD files each in its own window. One file is one window, and the copilot and conversion work the same way in every window.
 
 ## Modules
@@ -64,5 +66,5 @@ EasyOffice opens document, Hangul, sheet, slide, PDF, BASE and BOARD files each 
 
 ## Read on
 
-<LinkCard title="Supported formats" description="What each format reads, writes and keeps, and the input limits" href="/en/reference/formats/" />
-<LinkCard title="Keyboard shortcuts" description="Shell, document, sheet, slide, board and the Hangul editor" href="/en/reference/shortcuts/" />
+<LinkCard title="Supported formats" description="What each format reads, writes and keeps, and the input limits" href={`${base}/en/reference/formats/`} />
+<LinkCard title="Keyboard shortcuts" description="Shell, document, sheet, slide, board and the Hangul editor" href={`${base}/en/reference/shortcuts/`} />

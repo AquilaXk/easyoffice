@@ -40,7 +40,7 @@ sudo apt install ./EasyOffice-linux-x64.deb   # Ubuntu, Debian
 sudo dnf install ./EasyOffice-linux-x64.rpm   # Fedora
 ```
 
-The packages need glibc 2.35 or later and WebKitGTK 4.1 (Ubuntu 22.04 or later, Debian 12 or later). On arm64 Linux only the Ubuntu/Debian `.deb` is provided. The notes about the AppImage are in the [install notes](/en/getting-started/install-notes/#linux).
+The packages need glibc 2.35 or later and WebKitGTK 4.1 (Ubuntu 22.04 or later, Debian 12 or later). On arm64 Linux only the Ubuntu/Debian `.deb` is provided. The notes about the AppImage are in the [install notes](/en/getting-started/install-notes/) (Linux tab).
 
 ## First launch
 
