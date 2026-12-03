@@ -6,6 +6,15 @@ const HTML_CT: &str = "text/html; charset=utf-8";
 const CSS_CT: &str = "text/css; charset=utf-8";
 const JS_CT: &str = "application/javascript; charset=utf-8";
 const SVG_CT: &str = "image/svg+xml; charset=utf-8";
+const WOFF2_CT: &str = "font/woff2";
+
+macro_rules! ui_binary_table {
+    ($ct:expr; $($file:literal),* $(,)?) => {
+        &[
+            $( (concat!("/", $file), $ct, include_bytes!(concat!("../ui/", $file)) as &[u8]), )*
+        ]
+    };
+}
 
 macro_rules! ui_js_table {
     ($($file:literal),* $(,)?) => {
@@ -370,6 +379,30 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "zoom-range.js",
 ];
 
+const BINARY_ASSETS: &[(&str, &str, &[u8])] = ui_binary_table![
+    WOFF2_CT;
+    "vendor/mathlive/fonts/KaTeX_AMS-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Caligraphic-Bold.woff2",
+    "vendor/mathlive/fonts/KaTeX_Caligraphic-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Fraktur-Bold.woff2",
+    "vendor/mathlive/fonts/KaTeX_Fraktur-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Main-Bold.woff2",
+    "vendor/mathlive/fonts/KaTeX_Main-BoldItalic.woff2",
+    "vendor/mathlive/fonts/KaTeX_Main-Italic.woff2",
+    "vendor/mathlive/fonts/KaTeX_Main-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Math-BoldItalic.woff2",
+    "vendor/mathlive/fonts/KaTeX_Math-Italic.woff2",
+    "vendor/mathlive/fonts/KaTeX_SansSerif-Bold.woff2",
+    "vendor/mathlive/fonts/KaTeX_SansSerif-Italic.woff2",
+    "vendor/mathlive/fonts/KaTeX_SansSerif-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Script-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Size1-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Size2-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Size3-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Size4-Regular.woff2",
+    "vendor/mathlive/fonts/KaTeX_Typewriter-Regular.woff2",
+];
+
 /// Resolves a loopback `GET` route (`/` or `/filename.ext`) to `(content_type, body)`.
 pub(crate) fn static_asset(route: &str) -> Option<(&'static str, &'static str)> {
     match route {
@@ -388,6 +421,15 @@ pub(crate) fn static_asset(route: &str) -> Option<(&'static str, &'static str)> 
         return Some((ct, body));
     }
     None
+}
+
+/// Resolves a loopback `GET` route for an embedded binary asset (such as bundled equation WOFF2 fonts).
+pub(crate) fn static_binary_asset(route: &str) -> Option<(&'static str, &'static [u8])> {
+    let idx = BINARY_ASSETS
+        .binary_search_by_key(&route, |&(p, _, _)| p)
+        .ok()?;
+    let (_, ct, body) = BINARY_ASSETS[idx];
+    Some((ct, body))
 }
 
 #[cfg(test)]
@@ -412,6 +454,33 @@ mod tests {
                 pair[1].0
             );
         }
+        for pair in BINARY_ASSETS.windows(2) {
+            assert!(
+                pair[0].0 < pair[1].0,
+                "BINARY_ASSETS out of order: {} >= {}",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+    }
+
+    #[test]
+    fn bundled_equation_katex_woff2_fonts_are_served_as_binary() {
+        assert_eq!(BINARY_ASSETS.len(), 20);
+        for &(route, expected_ct, expected_bytes) in BINARY_ASSETS {
+            let (ct, bytes) = static_binary_asset(route).expect("font route is served");
+            assert_eq!(ct, WOFF2_CT);
+            assert_eq!(ct, expected_ct);
+            assert_eq!(bytes.len(), expected_bytes.len());
+            assert!(
+                bytes.starts_with(b"wOF2"),
+                "{route}: must be a valid WOFF2 binary"
+            );
+            assert!(static_asset(route).is_none());
+        }
+        assert!(static_binary_asset("/vendor/mathlive/PROVENANCE.json").is_none());
+        assert!(static_binary_asset("/vendor/mathlive/LICENSE.txt").is_none());
+        assert!(static_binary_asset("/vendor/mathlive/fonts/../PROVENANCE.json").is_none());
     }
 
     /// The equation dialog opens `math-editor.html` in a frame when it is first used (PD-405), and that page loads the vendored

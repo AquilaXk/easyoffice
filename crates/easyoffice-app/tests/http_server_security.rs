@@ -434,6 +434,33 @@ fn test_only_the_equation_page_may_style_inline() {
         bare.contains(&format!("Content-Security-Policy: {expected}\r\n")),
         "{bare:.400}"
     );
+    // Bundled KaTeX WOFF2 equation fonts are served as binary with CORS for the opaque-origin frame,
+    // while keeping MAIN_CSP (no unsafe-inline) and never exposing metadata or traversal paths.
+    let (font_head, font_body) =
+        split_response(&get(port, "/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2"));
+    assert!(font_head.starts_with("HTTP/1.1 200 OK\r\n"), "{font_head}");
+    assert!(
+        font_head.contains("Content-Type: font/woff2\r\n"),
+        "{font_head}"
+    );
+    assert!(
+        font_head.contains("Access-Control-Allow-Origin: *\r\n"),
+        "{font_head}"
+    );
+    assert!(!font_head.contains("unsafe-inline"), "{font_head}");
+    assert_eq!(&font_body[..4], b"wOF2");
+    assert_eq!(font_body.len(), 26_272);
+    for no_cors in [
+        "/vendor/mathlive/mathlive.min.js",
+        "/vendor/mathlive/PROVENANCE.json",
+        "/vendor/mathlive/fonts/../PROVENANCE.json",
+    ] {
+        let (head, _) = split_response(&get(port, no_cors));
+        assert!(
+            !head.contains("Access-Control-Allow-Origin"),
+            "{no_cors}: {head}"
+        );
+    }
     stop.store(true, Ordering::Release);
     handle.join().unwrap();
 }

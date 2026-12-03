@@ -36,6 +36,9 @@ pub fn studio_csp_for_origin(origin: &str) -> Option<String> {
 /// Route of the equation page the word processor window shows in a sandboxed frame (PD-405).
 pub const MATH_EDITOR_ROUTE: &str = "/math-editor.html";
 
+/// URL prefix of the bundled KaTeX WOFF2 math fonts loaded by the sandboxed equation frame.
+pub const MATH_FONTS_URL_PREFIX: &str = "/vendor/mathlive/fonts/";
+
 /// Content-Security-Policy of the equation page only. The input field library puts a style sheet of its own into the
 /// page, which the engine refuses without `style-src 'unsafe-inline'`; that is the single relaxation, and it is made here and
 /// not in the policy of the app. Script is `'self'` alone (no `wasm-unsafe-eval`, no inline script), nothing is fetched from
@@ -180,6 +183,25 @@ pub fn fold_request_path(raw_path: &str) -> Option<String> {
 pub fn is_bundle_request_path(raw_path: &str) -> bool {
     fold_request_path(raw_path)
         .is_some_and(|folded| folded.starts_with(BUNDLE_URL_PREFIX.trim_start_matches('/')))
+}
+
+/// True when a request path (query removed) addresses a bundled equation WOFF2 font file
+/// (`/vendor/mathlive/fonts/<plain-name>.woff2`, no subdirectories or traversal).
+pub fn is_math_font_request_path(raw_path: &str) -> bool {
+    let prefix = MATH_FONTS_URL_PREFIX.trim_start_matches('/');
+    fold_request_path(raw_path).is_some_and(|folded| {
+        let Some(file) = folded.strip_prefix(prefix) else {
+            return false;
+        };
+        !file.is_empty()
+            && !file.contains('/')
+            && file != "."
+            && file != ".."
+            && file.ends_with(".woff2")
+            && file
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    })
 }
 
 /// Maps a request path (query already removed) below `/hwp-studio/` to a safe relative path, or
@@ -358,6 +380,31 @@ mod tests {
             "/hwp%zz-studio/index.html",
         ] {
             assert!(!is_bundle_request_path(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn math_font_request_paths_accept_only_plain_woff2_files_in_fonts_dir() {
+        for yes in [
+            "/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2",
+            "/vendor/mathlive/fonts/KaTeX_Size4-Regular.woff2",
+            "/vendor/mathlive/fonts/KaTeX%5FMath-Italic.woff2",
+            "\\vendor\\mathlive\\fonts\\KaTeX_AMS-Regular.woff2",
+        ] {
+            assert!(is_math_font_request_path(yes), "{yes}");
+        }
+        for no in [
+            "/vendor/mathlive/mathlive.min.js",
+            "/vendor/mathlive/PROVENANCE.json",
+            "/vendor/mathlive/fonts/",
+            "/vendor/mathlive/fonts/sub/KaTeX_Main-Regular.woff2",
+            "/vendor/mathlive/fonts/../PROVENANCE.json",
+            "/vendor/mathlive/fonts/%2e%2e/mathlive.min.js",
+            "/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2.html",
+            "/vendor/mathlive/fonts/index.html",
+            "/other/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2",
+        ] {
+            assert!(!is_math_font_request_path(no), "{no}");
         }
     }
 

@@ -20,7 +20,8 @@
   const parentOrigin = new URLSearchParams(host.location.search).get("origin") ?? "";
   if (!lib?.MathfieldElement || !ORIGIN.test(parentOrigin)) return;
 
-  lib.MathfieldElement.fontsDirectory = null;
+  // Absolute origin URL skips MathLive's relative-path HEAD probe (`ks`) while staying inside the app origin CSP.
+  lib.MathfieldElement.fontsDirectory = `${parentOrigin}/vendor/mathlive/fonts`;
   lib.MathfieldElement.soundsDirectory = null;
   const field = new lib.MathfieldElement();
   field.setAttribute("math-virtual-keyboard-policy", "manual");

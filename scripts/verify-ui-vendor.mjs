@@ -16,7 +16,27 @@ import path from "node:path";
 export const VENDOR_DIR_REL = "crates/easyoffice-app/ui/vendor";
 const ALLOWED_LICENSES = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "ISC"]);
 const SHA256_RE = /^[0-9a-f]{64}$/;
-const SAFE_NAME_RE = /^[A-Za-z0-9_.-]+$/;
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/;
+
+function isSafeRelativeFile(rel) {
+  if (typeof rel !== "string" || rel === "") return false;
+  const parts = rel.split("/");
+  return parts.every((seg) => SAFE_SEGMENT_RE.test(seg) && seg !== "." && seg !== "..");
+}
+
+function walkFiles(baseDir, relPrefix, out, errors, name) {
+  for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    const full = path.join(baseDir, entry.name);
+    if (entry.isSymbolicLink()) {
+      errors.push(`${name}: ${rel} must not be a symlink`);
+    } else if (entry.isDirectory()) {
+      walkFiles(full, rel, out, errors, name);
+    } else if (entry.isFile()) {
+      out.push(rel);
+    }
+  }
+}
 
 function checkOne(dir, name) {
   const errors = [];
@@ -34,12 +54,12 @@ function checkOne(dir, name) {
   if (provenance.unmodified !== true) errors.push(`${name}: the file must be the published one (unmodified: true)`);
   const listed = Object.entries(provenance.files ?? {});
   for (const [file, entry] of listed) {
-    if (!SAFE_NAME_RE.test(file)) {
+    if (!isSafeRelativeFile(file)) {
       errors.push(`${name}: unsafe file name ${JSON.stringify(file)}`);
       continue;
     }
-    const full = path.join(dir, file);
-    if (!fs.existsSync(full)) {
+    const full = path.join(dir, ...file.split("/"));
+    if (!fs.existsSync(full) || fs.lstatSync(full).isSymbolicLink() || !fs.statSync(full).isFile()) {
       errors.push(`${name}: ${file} is listed but missing`);
       continue;
     }
@@ -49,7 +69,9 @@ function checkOne(dir, name) {
     else if (crypto.createHash("sha256").update(bytes).digest("hex") !== entry.sha256) errors.push(`${name}: ${file} differs from the pinned SHA-256`);
     if (bytes.length !== entry.bytes) errors.push(`${name}: ${file} is ${bytes.length} bytes, pinned ${entry.bytes}`);
   }
-  for (const file of fs.readdirSync(dir)) {
+  const actualFiles = [];
+  walkFiles(dir, "", actualFiles, errors, name);
+  for (const file of actualFiles) {
     if (file !== "PROVENANCE.json" && !(file in (provenance.files ?? {}))) errors.push(`${name}: ${file} is not listed in PROVENANCE.json`);
   }
   const license = path.join(dir, "LICENSE.txt");

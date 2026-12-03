@@ -1,8 +1,14 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 import { flushAsyncTurns } from "./webui-dom-harness.mjs";
 import { studioItem } from "./test-support/modules.mjs";
 import { createRunHarness, rangeOf, p } from "./test-support/doc-run-harness.mjs";
+import { checkUiVendor } from "./verify-ui-vendor.mjs";
 
 // The document window's remaining parity items of PD-405: Pages 편집 > 변환, 전체 화면, 상호 참조의 쪽 번호와 위/아래, 드롭 캡 글꼴과
 // 본문과의 거리, 텍스트 상자 서식, 단 너비 및 간격, 수식 편집.
@@ -540,4 +546,45 @@ test("Pages 편집 > 변환 has 대문자로, 소문자로 and 첫 글자를 대
   assert.deepEqual(textOf(pages), ["Alpha Beta"]);
   const word = await createRunHarness([p("x")]);
   assert.equal(subLabels(word, "변환"), null);
+});
+
+test("math-editor sets fontsDirectory to parentOrigin/vendor/mathlive/fonts and checkUiVendor enforces nested provenance", () => {
+  class StubMathfield {
+    setAttribute() {}
+    addEventListener() {}
+  }
+  const code = fs.readFileSync(fileURLToPath(new URL("../crates/easyoffice-app/ui/math-editor.js", import.meta.url)), "utf8");
+  const ctx = {
+    MathLive: { MathfieldElement: StubMathfield },
+    location: { search: "?origin=http%3A%2F%2F127.0.0.1%3A8787" },
+    document: { body: { appendChild() {} } },
+    URLSearchParams,
+    addEventListener() {},
+  };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(code, ctx);
+  assert.equal(StubMathfield.fontsDirectory, "http://127.0.0.1:8787/vendor/mathlive/fonts");
+  assert.equal(StubMathfield.soundsDirectory, null);
+
+  assert.deepEqual(checkUiVendor(process.cwd()), [], "repo mathlive bundle + 20 KaTeX woff2 fonts pass provenance");
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "eo-vendor-test-"));
+  try {
+    const pkg = path.join(tmp, "crates/easyoffice-app/ui/vendor/demo");
+    fs.mkdirSync(path.join(pkg, "fonts"), { recursive: true });
+    fs.writeFileSync(path.join(pkg, "LICENSE.txt"), "MIT");
+    fs.writeFileSync(path.join(pkg, "fonts/extra.woff2"), "wOF2");
+    fs.writeFileSync(path.join(pkg, "PROVENANCE.json"), JSON.stringify({
+      name: "demo",
+      version: "1.0.0",
+      license: "MIT",
+      unmodified: true,
+      files: { "LICENSE.txt": {}, "../escape.js": {} },
+    }));
+    const errs = checkUiVendor(tmp);
+    assert.ok(errs.some((e) => e.includes("unsafe file name")), `traversal rejected: ${errs}`);
+    assert.ok(errs.some((e) => e.includes("fonts/extra.woff2 is not listed")), `unlisted nested file rejected: ${errs}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

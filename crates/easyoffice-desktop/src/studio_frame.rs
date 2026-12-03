@@ -16,8 +16,8 @@
 use std::borrow::Cow;
 
 use easyoffice_app::hwp_bundle::{
-    fold_request_path, is_bundle_request_path, math_editor_csp_for_origin, studio_csp_for_origin,
-    MATH_EDITOR_CSP, STUDIO_CSP,
+    fold_request_path, is_bundle_request_path, is_math_font_request_path,
+    math_editor_csp_for_origin, studio_csp_for_origin, MATH_EDITOR_CSP, STUDIO_CSP,
 };
 use tauri::http::header::{
     HeaderValue, ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
@@ -96,6 +96,15 @@ pub(crate) fn harden_studio_response(
                 CONTENT_SECURITY_POLICY,
                 math_editor_csp_value(app_origin(cfg!(windows))),
             );
+        }
+        return;
+    }
+    if is_math_font_request_path(request.uri().path()) {
+        // The sandboxed equation frame has an opaque origin, so @font-face / FontFace fetches are cross-origin reads.
+        if !is_html(response) {
+            response
+                .headers_mut()
+                .insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
         }
         return;
     }
@@ -227,6 +236,23 @@ mod tests {
         let mut script = response("text/javascript");
         harden_studio_response(&request("tauri://localhost/math-editor.js"), &mut script);
         assert_eq!(script.headers()[CONTENT_SECURITY_POLICY], APP_CSP);
+        // Bundled KaTeX WOFF2 fonts carry CORS for the opaque-origin equation frame, but HTML and lookalikes do not.
+        let mut font = response("font/woff2");
+        harden_studio_response(
+            &request("tauri://localhost/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2"),
+            &mut font,
+        );
+        assert_eq!(font.headers()[ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        assert_eq!(font.headers()[CONTENT_SECURITY_POLICY], APP_CSP);
+        let mut spoofed_html = response("text/html");
+        harden_studio_response(
+            &request("tauri://localhost/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2"),
+            &mut spoofed_html,
+        );
+        assert_eq!(
+            spoofed_html.headers()[ACCESS_CONTROL_ALLOW_ORIGIN],
+            "tauri://localhost"
+        );
         for uri in [
             "tauri://localhost/math-editor.html.evil",
             "tauri://localhost/x/math-editor.html",

@@ -559,8 +559,17 @@ export const docSteps = [
     assert.ok(frame, "the equation page is a frame of the page");
     assert.equal(await page.$eval("#doc-math-frame", (el) => el.getAttribute("sandbox")), "allow-scripts");
     await frame.waitForFunction(() => document.querySelector("math-field")?.getValue, null, { timeout: 30000 });
-    const inFrame = await frame.evaluate(() => ({ opaque: window.origin, style: getComputedStyle(document.querySelector("math-field")).display, parent: (() => { try { return Boolean(window.parent.document); } catch { return false; } })() }));
-    assert.deepEqual([inFrame.opaque, inFrame.style, inFrame.parent], ["null", "block", false], "an opaque origin that cannot reach the shell page, with its style sheet");
+    await frame.waitForFunction(() => {
+      const loaded = Array.from(document.fonts).filter((f) => f.status === "loaded").map((f) => f.family);
+      return loaded.includes("KaTeX_Main") && loaded.includes("KaTeX_Math");
+    }, null, { timeout: 30000 });
+    const inFrame = await frame.evaluate(() => ({
+      opaque: window.origin,
+      style: getComputedStyle(document.querySelector("math-field")).display,
+      parent: (() => { try { return Boolean(window.parent.document); } catch { return false; } })(),
+      fontsFailed: document.body.classList.contains("ML__fonts-did-not-load"),
+    }));
+    assert.deepEqual([inFrame.opaque, inFrame.style, inFrame.parent, inFrame.fontsFailed], ["null", "block", false, false], "an opaque origin that cannot reach the shell page, with its style sheet and bundled KaTeX WOFF2 fonts loaded");
     await frame.evaluate(() => { document.querySelector("math-field").value = "\\frac{a+1}{2}+\\sqrt[3]{x}"; });
     await page.click("#btn-doc-math-ok");
     await page.waitForSelector(`${EDITOR} .eo-math math mfrac`);

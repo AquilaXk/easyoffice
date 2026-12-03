@@ -486,6 +486,17 @@ fn handle_http_connection(stream: &mut TcpStream, port: u16, ipc_handler: &IpcDi
 
     // Document windows are addressed with launch parameters (`/?module=DOC&win=...`); routing ignores them.
     let route = path.split('?').next().unwrap_or("/");
+    if method == "GET" {
+        if let Some((ct, bytes)) = webui_assets::static_binary_asset(route) {
+            let extra = if hwp_bundle::is_math_font_request_path(route) {
+                hwp_bundle::STUDIO_CORS_HEADER
+            } else {
+                ""
+            };
+            write_http_bytes(stream, "200 OK", ct, MAIN_CSP, extra, bytes);
+            return;
+        }
+    }
     let static_hit = if method == "GET" {
         webui_assets::static_asset(route)
     } else {
