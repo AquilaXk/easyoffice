@@ -195,7 +195,7 @@ test("쇼 설정 sets the repeat flag and the manual advance on every slide and 
 
 test("the auto advance cues the slide's own wait, stops at the last slide unless the show repeats, and a manual show has no timer", () => {
   const env = {};
-  loadUiModule(new URL("../crates/easyoffice-app/ui/slide-show-timing.js", import.meta.url).pathname, env);
+  loadUiModule(new URL("../crates/easyoffice-app/ui/slide-show-timing.js", import.meta.url), env);
   const { waitFor, nextIndex } = env.__EASYOFFICE_SHOW_TIMING__;
   const slide = { advanceAfterMs: 3000 };
   assert.equal(waitFor(slide, { manual: false, loop: false, isLast: false }), 3000);
@@ -223,7 +223,7 @@ test("the auto advance cues the slide's own wait, stops at the last slide unless
 
 test("a color scheme moves the colors of the old scheme to the same slot of the new one", () => {
   const env = {};
-  loadUiModule(new URL("../crates/easyoffice-app/ui/slide-colors.js", import.meta.url).pathname, env);
+  loadUiModule(new URL("../crates/easyoffice-app/ui/slide-colors.js", import.meta.url), env);
   const { SCHEMES, slotMap, recolorSlide } = env.__EASYOFFICE_SLIDE_COLORS_MATH__;
   const [base, office] = SCHEMES;
   const slide = {
