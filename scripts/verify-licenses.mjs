@@ -57,6 +57,12 @@ export const PERMISSIVE_SPDX_IDS = new Set([
   "Unicode-DFS-2016",
   "BSL-1.0",
   "OFL-1.1",
+  // QA decision 2026-12-04 (PD-437): both are permissive. Popular Rust projects allow them the same way:
+  // BlueOak-1.0.0 in the cargo-deny allow lists of vector (23k stars) and foundry (11k stars), Python-2.0 in
+  // cedar and PyOxidizer. The docs-site build tooling pulls in `argparse` (Python-2.0) and `sax`, `lru-cache`
+  // and `common-ancestor-path` (BlueOak-1.0.0). LGPL stays rejected.
+  "Python-2.0",
+  "BlueOak-1.0.0",
   // IJG (Independent JPEG Group): BSD-style, only an attribution notice is required. The rhwp JPEG crates carry
   // `... AND IJG`; the notice is in THIRD_PARTY_NOTICES.md (PD-403).
   "IJG",

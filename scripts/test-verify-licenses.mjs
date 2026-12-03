@@ -81,6 +81,8 @@ test("SPDX classifier accepts permissive expressions and rejects copyleft or mal
     "Zlib",
     "(MIT OR Apache-2.0) AND IJG",
     "(MIT OR Apache-2.0 OR Zlib) AND IJG",
+    "Python-2.0",
+    "BlueOak-1.0.0",
   ]) {
     assert.equal(classifySpdx(expr).kind, "permissive", expr);
   }
@@ -96,6 +98,8 @@ test("SPDX classifier accepts permissive expressions and rejects copyleft or mal
     "GPL-2.0-only",
     "GPL-3.0-or-later",
     "LGPL-2.1-only",
+    "LGPL-3.0-or-later",
+    "Apache-2.0 AND LGPL-3.0-or-later",
     "AGPL-3.0-only",
     "MIT AND GPL-3.0-only",
     "GPL-2.0-or-later OR AGPL-3.0-only",
