@@ -75,7 +75,7 @@ jobs:
       - name: Install Semgrep
         run: |
           python3 -m venv "$RUNNER_TEMP/semgrep-venv"
-          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --quiet --disable-pip-version-checking "semgrep==$SEMGREP_VERSION"
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --quiet --disable-pip-version-check "semgrep==$SEMGREP_VERSION"
 
       # Fails on WARNING and ERROR findings; INFO findings (`unsafe`, temporary folders, `current_exe`) are audit hints
       # and are judged in docs/policy-decisions.md. `--timeout 30 --timeout-threshold 0` lets the taint rules finish on
