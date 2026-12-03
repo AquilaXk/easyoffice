@@ -28,17 +28,30 @@ fn root_list(svg: &str) -> Option<&str> {
     Some(&root[start..start + root[start..].find('"')?])
 }
 
-/// The page the way an unpatched rhwp writes it: the root list copied back onto every text that has no list of its own.
+fn is_transparent_overlay(tag: &str) -> bool {
+    tag.contains(" fill-opacity=\"0\"") && !tag.contains(" stroke=")
+}
+
+/// The page the way an unpatched rhwp writes it: root `font-family` stripped, copied back onto every
+/// visible text that has no list of its own, while transparent search-overlay `<text fill-opacity="0">`
+/// stays without `font-family` just as upstream `rhwp` emits it.
 fn expanded(svg: &str) -> String {
     let Some(list) = root_list(svg) else {
         return svg.to_string();
     };
+    let root_end = svg.find('>').expect("root tag ends");
+    let root = &svg[..root_end];
+    let attr_start = root.find(ATTR).expect("root font-family");
+    let attr_end = attr_start + ATTR.len() + list.len() + 1;
     let mut out = String::with_capacity(svg.len() * 3);
-    let mut rest = svg;
+    out.push_str(&svg[..attr_start]);
+    out.push_str(&svg[attr_end..root_end]);
+    let mut rest = &svg[root_end..];
     while let Some(at) = rest.find("<text ") {
         let tag_end = at + rest[at..].find('>').expect("a text tag ends");
+        let tag = &rest[at..tag_end];
         out.push_str(&rest[..at + "<text".len()]);
-        if !rest[at..tag_end].contains(ATTR) {
+        if !tag.contains(ATTR) && !is_transparent_overlay(tag) {
             out.push_str(ATTR);
             out.push_str(list);
             out.push('"');
@@ -64,6 +77,7 @@ fn a_page_names_its_common_font_list_once_on_the_root_and_converts_like_the_expa
         return;
     };
     let mut hoisted_pages = 0usize;
+    let mut transparent_hoisted_pages = 0usize;
     for (name, limit) in [
         ("biz_plan.hwp", u32::MAX),
         ("form-002.hwpx", 4),
@@ -86,6 +100,9 @@ fn a_page_names_its_common_font_list_once_on_the_root_and_converts_like_the_expa
             }
             doc_hoisted += 1;
             hoisted_pages += 1;
+            if has_transparent_text_without_font(short) {
+                transparent_hoisted_pages += 1;
+            }
             assert!(
                 long.len() > short.len(),
                 "{name} page {page}: the expanded page is longer"
@@ -110,6 +127,25 @@ fn a_page_names_its_common_font_list_once_on_the_root_and_converts_like_the_expa
         hoisted_pages > 0,
         "the patch writes the list on the root of some pages"
     );
+    assert!(
+        transparent_hoisted_pages > 0,
+        "at least one hoisted page carries an unstyled fill-opacity=\"0\" search overlay"
+    );
+}
+
+fn has_transparent_text_without_font(svg: &str) -> bool {
+    let mut rest = svg;
+    while let Some(at) = rest.find("<text ") {
+        let Some(end) = rest[at..].find('>') else {
+            break;
+        };
+        let tag = &rest[at..at + end];
+        if !tag.contains(ATTR) && is_transparent_overlay(tag) {
+            return true;
+        }
+        rest = &rest[at + end..];
+    }
+    false
 }
 
 fn page_texts(svg: &str) -> usize {
@@ -118,11 +154,22 @@ fn page_texts(svg: &str) -> usize {
 
 #[test]
 fn the_expansion_used_here_puts_the_root_list_on_texts_without_one_and_keeps_the_others() {
-    let svg =
-        r#"<svg font-family="A, B"><text x="1">a</text><text font-family="C" x="2">b</text></svg>"#;
+    let svg = concat!(
+        r#"<svg font-family="A, B">"#,
+        r#"<text x="1">a</text>"#,
+        r#"<text x="1" fill-opacity="0">-</text>"#,
+        r#"<text font-family="C" x="2">b</text>"#,
+        r#"</svg>"#,
+    );
     assert_eq!(
         expanded(svg),
-        r#"<svg font-family="A, B"><text font-family="A, B" x="1">a</text><text font-family="C" x="2">b</text></svg>"#
+        concat!(
+            r#"<svg>"#,
+            r#"<text font-family="A, B" x="1">a</text>"#,
+            r#"<text x="1" fill-opacity="0">-</text>"#,
+            r#"<text font-family="C" x="2">b</text>"#,
+            r#"</svg>"#,
+        )
     );
     let no_root = r#"<svg><text x="1">a</text></svg>"#;
     assert_eq!(expanded(no_root), no_root);

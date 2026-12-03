@@ -452,16 +452,35 @@ fn test_only_the_equation_page_may_style_inline() {
     assert!(!font_head.contains("unsafe-inline"), "{font_head}");
     assert_eq!(&font_body[..4], b"wOF2");
     assert_eq!(font_body.len(), 26_272);
+    // Query strings on a valid bundled font still serve the WOFF2 binary with CORS.
+    let (font_q_head, font_q_body) = split_response(&get(
+        port,
+        "/vendor/mathlive/fonts/KaTeX_Main-Regular.woff2?v=1",
+    ));
+    assert!(
+        font_q_head.starts_with("HTTP/1.1 200 OK\r\n"),
+        "{font_q_head}"
+    );
+    assert!(font_q_head.contains("Access-Control-Allow-Origin: *\r\n"));
+    assert_eq!(font_q_body.len(), 26_272);
     for no_cors in [
         "/vendor/mathlive/mathlive.min.js",
         "/vendor/mathlive/PROVENANCE.json",
         "/vendor/mathlive/fonts/../PROVENANCE.json",
+        "/vendor/mathlive/fonts/%2e%2e/PROVENANCE.json",
+        "/vendor/mathlive/fonts/%2e%2e%2fmathlive.min.js",
+        "/vendor/mathlive/fonts/..\\PROVENANCE.json",
+        "/vendor/mathlive/fonts/nonexistent.woff2",
+        "/vendor/mathlive/fonts/nonexistent.woff2?x=1",
     ] {
         let (head, _) = split_response(&get(port, no_cors));
         assert!(
             !head.contains("Access-Control-Allow-Origin"),
             "{no_cors}: {head}"
         );
+        if no_cors != "/vendor/mathlive/mathlive.min.js" {
+            assert!(head.starts_with("HTTP/1.1 404 "), "{no_cors}: {head}");
+        }
     }
     stop.store(true, Ordering::Release);
     handle.join().unwrap();

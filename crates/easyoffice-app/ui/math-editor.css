@@ -1,3 +1,4 @@
 /* The equation page (PD-405): one input field that fills the frame the word processor window shows it in. */
-html, body { margin: 0; background: transparent; }
-math-field { display: block; width: 100%; min-height: 3.2em; font-size: 1.5em; }
+html, body { margin: 0; height: 100%; background: transparent; }
+math-field { display: block; width: 100%; min-height: 100%; box-sizing: border-box; border: 0; font-size: 1.5em; }
+math-field::part(virtual-keyboard-toggle), math-field::part(menu-toggle) { display: none; }

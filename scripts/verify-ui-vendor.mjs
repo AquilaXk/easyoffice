@@ -72,7 +72,7 @@ function checkOne(dir, name) {
   const actualFiles = [];
   walkFiles(dir, "", actualFiles, errors, name);
   for (const file of actualFiles) {
-    if (file !== "PROVENANCE.json" && !(file in (provenance.files ?? {}))) errors.push(`${name}: ${file} is not listed in PROVENANCE.json`);
+    if (file !== "PROVENANCE.json" && !Object.hasOwn(provenance.files ?? {}, file)) errors.push(`${name}: ${file} is not listed in PROVENANCE.json`);
   }
   const license = path.join(dir, "LICENSE.txt");
   if (!fs.existsSync(license) || fs.statSync(license).size === 0) errors.push(`${name}: LICENSE.txt is missing`);

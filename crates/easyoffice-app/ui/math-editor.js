@@ -20,11 +20,17 @@
   const parentOrigin = new URLSearchParams(host.location.search).get("origin") ?? "";
   if (!lib?.MathfieldElement || !ORIGIN.test(parentOrigin)) return;
 
-  // Absolute origin URL skips MathLive's relative-path HEAD probe (`ks`) while staying inside the app origin CSP.
+  // The vendored equation library installs a configurable getter on `window.mathVirtualKeyboard` in
+  // subframes that calls `window.top.postMessage(..., window.origin)` — throwing SyntaxError in WebKit
+  // when `window.origin` is `"null"` (sandbox="allow-scripts"), even inside `math-virtual-keyboard-policy="sandboxed"`
+  // because `Lo()` reads `window.mathVirtualKeyboard !== t` before replacing it. Deleting the proxy
+  // getter first lets `"sandboxed"` install the local in-frame keyboard cleanly with zero cross-frame postMessage.
+  delete host.mathVirtualKeyboard;
+  // Absolute origin URL skips the library's relative-path HEAD probe (`ks`) while staying inside the app origin CSP.
   lib.MathfieldElement.fontsDirectory = `${parentOrigin}/vendor/mathlive/fonts`;
   lib.MathfieldElement.soundsDirectory = null;
   const field = new lib.MathfieldElement();
-  field.setAttribute("math-virtual-keyboard-policy", "manual");
+  field.setAttribute("math-virtual-keyboard-policy", "sandboxed");
   field.setAttribute("aria-label", "수식");
   // The menu can be emptied only once the field is mounted (the library says so when it is not).
   const quiet = () => {

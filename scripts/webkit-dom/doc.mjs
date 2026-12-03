@@ -563,14 +563,19 @@ export const docSteps = [
       const loaded = Array.from(document.fonts).filter((f) => f.status === "loaded").map((f) => f.family);
       return loaded.includes("KaTeX_Main") && loaded.includes("KaTeX_Math");
     }, null, { timeout: 30000 });
-    const inFrame = await frame.evaluate(() => ({
-      opaque: window.origin,
-      style: getComputedStyle(document.querySelector("math-field")).display,
-      parent: (() => { try { return Boolean(window.parent.document); } catch { return false; } })(),
-      fontsFailed: document.body.classList.contains("ML__fonts-did-not-load"),
-    }));
-    assert.deepEqual([inFrame.opaque, inFrame.style, inFrame.parent, inFrame.fontsFailed], ["null", "block", false, false], "an opaque origin that cannot reach the shell page, with its style sheet and bundled KaTeX WOFF2 fonts loaded");
+    const inFrame = await frame.evaluate(() => {
+      const mf = document.querySelector("math-field");
+      return {
+        opaque: window.origin,
+        style: getComputedStyle(mf).display,
+        parent: (() => { try { return Boolean(window.parent.document); } catch { return false; } })(),
+        fontsFailed: document.body.classList.contains("ML__fonts-did-not-load"),
+        hasContent: Boolean(mf.shadowRoot?.querySelector(".ML__content")),
+      };
+    });
+    assert.deepEqual([inFrame.opaque, inFrame.style, inFrame.parent, inFrame.fontsFailed, inFrame.hasContent], ["null", "block", false, false, true], "an opaque origin that cannot reach the shell page, with its style sheet, bundled KaTeX WOFF2 fonts loaded, and rendered shadow DOM");
     await frame.evaluate(() => { document.querySelector("math-field").value = "\\frac{a+1}{2}+\\sqrt[3]{x}"; });
+    await frame.waitForFunction(() => (document.querySelector("math-field")?.shadowRoot?.querySelector(".ML__content")?.textContent || "").includes("a+1"), null, { timeout: 10000 });
     await page.click("#btn-doc-math-ok");
     await page.waitForSelector(`${EDITOR} .eo-math math mfrac`);
     const saved = await page.evaluate(() => window.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(document.getElementById("doc-editor"))[0].runs.find((r) => r.math));

@@ -101,7 +101,8 @@ pub(crate) fn harden_studio_response(
     }
     if is_math_font_request_path(request.uri().path()) {
         // The sandboxed equation frame has an opaque origin, so @font-face / FontFace fetches are cross-origin reads.
-        if !is_html(response) {
+        // Grant CORS only to successful non-HTML font assets (never 404/error pages or spoofed HTML).
+        if response.status().is_success() && !is_html(response) {
             response
                 .headers_mut()
                 .insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
@@ -253,6 +254,34 @@ mod tests {
             spoofed_html.headers()[ACCESS_CONTROL_ALLOW_ORIGIN],
             "tauri://localhost"
         );
+        let mut missing_font = Response::builder()
+            .status(404)
+            .header(CONTENT_TYPE, "text/plain")
+            .header(ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost")
+            .header(CONTENT_SECURITY_POLICY, APP_CSP)
+            .body(Cow::Borrowed(&b""[..]))
+            .unwrap();
+        harden_studio_response(
+            &request("tauri://localhost/vendor/mathlive/fonts/missing.woff2"),
+            &mut missing_font,
+        );
+        assert_eq!(
+            missing_font.headers()[ACCESS_CONTROL_ALLOW_ORIGIN],
+            "tauri://localhost"
+        );
+        for bad_font in [
+            "tauri://localhost/vendor/mathlive/fonts/%2e%2e/PROVENANCE.json",
+            "tauri://localhost/vendor/mathlive/fonts/..\\PROVENANCE.json",
+            "tauri://localhost/vendor/mathlive/PROVENANCE.json",
+        ] {
+            let mut probe = response("application/json");
+            harden_studio_response(&request(bad_font), &mut probe);
+            assert_eq!(
+                probe.headers()[ACCESS_CONTROL_ALLOW_ORIGIN],
+                "tauri://localhost",
+                "{bad_font}"
+            );
+        }
         for uri in [
             "tauri://localhost/math-editor.html.evil",
             "tauri://localhost/x/math-editor.html",
