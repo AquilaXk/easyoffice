@@ -1,5 +1,5 @@
 // @ts-check
-import { defineConfig } from "astro/config";
+import { defineConfig, passthroughImageService } from "astro/config";
 import starlight from "@astrojs/starlight";
 import internalLinks from "./src/integrations/internal-links.mjs";
 import rehypeBasePath from "./src/integrations/rehype-base-path.mjs";
@@ -36,6 +36,10 @@ export default defineConfig({
   site: SITE_ORIGIN,
   base: BASE_PATH,
   trailingSlash: "ignore",
+  // The image service never loads `sharp`: its prebuilt libvips binaries are LGPL, so package.json replaces
+  // the optional `sharp` dependency of astro with a permissive stand-in (see overrides). Images are shipped
+  // as they are, so keep them small in src/assets.
+  image: { service: passthroughImageService() },
   markdown: {
     rehypePlugins: [[rehypeBasePath, BASE_PATH], rehypeTableWrap],
   },
