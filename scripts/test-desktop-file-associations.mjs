@@ -154,10 +154,11 @@ test("the license and NOTICE files must be shipped as bundle resources", () => {
   }
 });
 
-test("hwt, hwtx, ppsx and pages are registered as Editor with Alternate rank and standard MIME types (PD-336)", () => {
+test("hwt, hwtx, dotx, ppsx and pages are registered as Editor with Alternate rank and standard MIME types (PD-336)", () => {
   const expected = [
     ["hwt", "Editor", "application/x-hwt"],
     ["hwtx", "Editor", "application/x-hwtx"],
+    ["dotx", "Editor", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"],
     ["ppsx", "Editor", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"],
     ["pages", "Editor", "application/x-iwork-pages-sffpages"],
   ];

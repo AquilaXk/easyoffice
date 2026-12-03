@@ -64,6 +64,7 @@
       { "ext": ["hwt"], "name": "EasyOffice.Hwt", "description": "한글 서식 문서 (HWT)", "role": "Editor", "rank": "Alternate", "mimeType": "application/x-hwt" },
       { "ext": ["hwtx"], "name": "EasyOffice.Hwtx", "description": "한글 서식 문서 (HWTX)", "role": "Editor", "rank": "Alternate", "mimeType": "application/x-hwtx" },
       { "ext": ["docx"], "name": "EasyOffice.Docx", "description": "문서 (DOCX)", "role": "Editor", "rank": "Alternate", "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+      { "ext": ["dotx"], "name": "EasyOffice.Dotx", "description": "문서 서식 (DOTX)", "role": "Editor", "rank": "Alternate", "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.template" },
       { "ext": ["odt"], "name": "EasyOffice.Odt", "description": "문서 (ODT)", "role": "Editor", "rank": "Alternate", "mimeType": "application/vnd.oasis.opendocument.text" },
       { "ext": ["pages"], "name": "EasyOffice.Pages", "description": "Pages 문서", "role": "Editor", "rank": "Alternate", "mimeType": "application/x-iwork-pages-sffpages" },
       { "ext": ["xlsx"], "name": "EasyOffice.Xlsx", "description": "스프레드시트 (XLSX)", "role": "Editor", "rank": "Alternate", "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },

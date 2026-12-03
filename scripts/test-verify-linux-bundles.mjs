@@ -158,13 +158,14 @@ test("a release package needs a non-empty signature file next to it", () => {
   assert.deepEqual(signatureProblems(deb), []);
 });
 
-test("the desktop template MimeType line matches REQUIRED_MIME_TYPES and includes hwt, hwtx, ppsx and pages (PD-336)", () => {
+test("the desktop template MimeType line matches REQUIRED_MIME_TYPES and includes hwt, hwtx, dotx, ppsx and pages (PD-336)", () => {
   const rendered = render(template);
   const line = rendered.split("\n").find((l) => l.startsWith("MimeType="));
   assert.equal(line, `MimeType=${[...REQUIRED_MIME_TYPES.values()].join(";")};`);
   for (const mime of [
     "application/x-hwt",
     "application/x-hwtx",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
     "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
     "application/x-iwork-pages-sffpages",
   ]) {
