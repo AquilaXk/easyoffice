@@ -342,6 +342,25 @@
     return { name: String(raw.name ?? "").replace(/[\u0000-\u001f]/g, "").slice(0, 64), colors };
   }
 
+  function normalizeHandoutFooter(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    let date = null;
+    if (raw.date && typeof raw.date === "object") {
+      const fixed = raw.date.kind === "fixed" ? String(raw.date.text ?? "").trim().slice(0, 128) : "";
+      date = raw.date.kind === "fixed" && fixed ? { kind: "fixed", text: fixed } : { kind: "auto" };
+    }
+    const header = String(raw.header ?? "").trim().slice(0, 256);
+    const footer = String(raw.footer ?? "").trim().slice(0, 256);
+    const pageNumber = Boolean(raw.pageNumber);
+    if (!date && !header && !footer && !pageNumber) return null;
+    const out = {};
+    if (date) out.date = date;
+    if (header) out.header = header;
+    if (footer) out.footer = footer;
+    if (pageNumber) out.pageNumber = true;
+    return out;
+  }
+
   // The deck fields of a slide read from a file (`res` is the whole open result).
   function deckFields(res) {
     const out = {};
@@ -365,6 +384,8 @@
     if (Array.isArray(res?.masterElements) && res.masterElements.length > 0) {
       out.masterElements = res.masterElements.slice(0, 32).map((e) => structuredClone(e));
     }
+    const hf = normalizeHandoutFooter(res?.handoutFooter);
+    if (hf) out.handoutFooter = hf;
     return out;
   }
 
@@ -372,7 +393,7 @@
   const deckWire = (first) => deckFields(first);
 
   host.__EASYOFFICE_SLIDE_EXT__ = {
-    deckFields, deckWire, normalizeScheme,
+    deckFields, deckWire, normalizeScheme, normalizeHandoutFooter,
     CLASS_EFFECTS, canonicalPath, clipBytes, normalize, hydrate, wire, pictureTable, registerPictures, resolvePictureRef, resolveBackgroundRef, prune, pruneRefs, paintStage, footerParts, backgroundCss, todayText,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

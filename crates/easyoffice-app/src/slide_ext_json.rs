@@ -635,6 +635,7 @@ pub(crate) fn parse_deck_settings(obj: &JsonObject) -> Result<DeckSettings, Easy
         font_scheme: parity::parse_font_scheme(obj)?,
         master_defaults: parity::parse_master_defaults(obj)?,
         master_elements: Vec::new(),
+        handout_footer: parity::parse_handout_footer(obj)?,
     })
 }
 
@@ -694,6 +695,7 @@ pub(crate) fn write_deck_settings(
     if let Some(md) = &settings.master_defaults {
         parity::write_master_defaults(out, md, push_str);
     }
+    parity::write_handout_footer(out, &settings.handout_footer, push_str);
 }
 
 fn push_f64(out: &mut String, v: f64) {

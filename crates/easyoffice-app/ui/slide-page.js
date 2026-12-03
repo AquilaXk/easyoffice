@@ -107,6 +107,7 @@
 
     function showFooterTab(tab) {
       footerTab = tab === "handout" ? "handout" : "slide";
+      const isHandout = footerTab === "handout";
       for (const btn of document.querySelectorAll("#slide-footer-dialog [data-sf-tab]")) {
         const active = btn.dataset.sfTab === footerTab;
         btn.classList.toggle("active", active);
@@ -117,7 +118,9 @@
         pane.hidden = pane.dataset.sfPane !== footerTab;
       }
       const singleBtn = $("btn-slide-footer-ok");
-      if (singleBtn) singleBtn.hidden = footerTab === "handout";
+      const allBtn = $("btn-slide-footer-all");
+      if (singleBtn) singleBtn.hidden = isHandout;
+      if (allBtn) allBtn.classList.toggle("dialog-btn-primary", isHandout);
     }
 
     function openFooter() {
@@ -132,7 +135,7 @@
       kit.setChecked("slide-footer-text-on", typeof f.text === "string");
       kit.setVal("slide-footer-text", f.text || "");
       kit.setChecked("slide-footer-skip-title", false);
-      const hf = host.__EASYOFFICE_SLIDE_HANDOUT__?.handoutHeaderFooter?.() || {};
+      const hf = (deck[0]?.handoutFooter !== undefined ? deck[0].handoutFooter : host.__EASYOFFICE_SLIDE_HANDOUT__?.handoutHeaderFooter?.()) || {};
       kit.setChecked("slide-hf-date", Boolean(hf.date));
       kit.setSelect("slide-hf-date-kind", hf.date?.kind || "auto");
       kit.setVal("slide-hf-date-text", hf.date?.kind === "fixed" ? hf.date.text : "");
@@ -158,23 +161,25 @@
     }
 
     function chosenHandoutHeaderFooter() {
-      let date = null;
-      if (kit.checked("slide-hf-date")) {
-        const fixed = kit.val("slide-hf-date-kind") === "fixed" && kit.val("slide-hf-date-text") !== "";
-        date = fixed ? { kind: "fixed", text: kit.val("slide-hf-date-text") } : { kind: "auto" };
-      }
-      return {
+      const date = kit.checked("slide-hf-date")
+        ? { kind: kit.val("slide-hf-date-kind"), text: kit.val("slide-hf-date-text") }
+        : null;
+      return host.__EASYOFFICE_SLIDE_EXT__.normalizeHandoutFooter({
         date,
         header: kit.checked("slide-hf-header-on") ? kit.val("slide-hf-header") : "",
         footer: kit.checked("slide-hf-footer-on") ? kit.val("slide-hf-footer") : "",
         pageNumber: kit.checked("slide-hf-number"),
-      };
+      });
     }
 
     function applyFooter(everySlide) {
       kit.closeDialog("slide-footer-dialog");
       if (footerTab === "handout") {
-        host.__EASYOFFICE_SLIDE_HANDOUT__?.setHandoutHeaderFooter?.(chosenHandoutHeaderFooter());
+        const next = chosenHandoutHeaderFooter();
+        change(allIndexes(), (slide) => {
+          slide.handoutFooter = next ? structuredClone(next) : null;
+        });
+        host.__EASYOFFICE_SLIDE_HANDOUT__?.setHandoutHeaderFooter?.(next);
         void host.__EASYOFFICE_PRINT_PREVIEW__?.refreshNow?.();
         say("메모 및 유인물 머리글·바닥글을 적용했습니다");
         return;
@@ -220,8 +225,21 @@
         input.value = "";
         if (file) void pickPicture(file).catch(() => {});
       });
-      for (const tab of document.querySelectorAll("#slide-footer-dialog [data-sf-tab]")) {
+      const footerTabs = [...document.querySelectorAll("#slide-footer-dialog [data-sf-tab]")];
+      for (const tab of footerTabs) {
         tab.addEventListener("click", () => showFooterTab(tab.dataset.sfTab));
+        tab.addEventListener("keydown", (ev) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key) || footerTabs.length === 0) return;
+          ev.preventDefault();
+          const cur = footerTabs.indexOf(tab);
+          const nextIdx = ev.key === "Home" ? 0
+            : ev.key === "End" ? footerTabs.length - 1
+            : (cur + (ev.key === "ArrowRight" ? 1 : -1) + footerTabs.length) % footerTabs.length;
+          const nextTab = footerTabs[nextIdx];
+          if (!nextTab) return;
+          showFooterTab(nextTab.dataset.sfTab);
+          nextTab.focus();
+        });
       }
       $("btn-slide-footer-ok")?.addEventListener("click", () => applyFooter(false));
       $("btn-slide-footer-all")?.addEventListener("click", () => applyFooter(true));

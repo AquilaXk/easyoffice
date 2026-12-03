@@ -6,12 +6,12 @@
 use std::fmt::Write;
 
 use easyoffice_formats::{
-    base64_codec, clean_face, normalize_hex_color, EasyOfficeError, MasterTextDefaults,
-    MediaPlaybackOpts, RichImage, SlideAnimSound, SlideBullet, SlideElementFill, SlideNumberStyle,
-    SlideParaFmt, SlideRichParagraph, SlideTextAlign, SlideTextRun, StrictJsonValue, TextEffects,
-    ThemeFontScheme, DEFAULT_MASTER_BODY_PT, DEFAULT_MASTER_TITLE_PT, MAX_MEDIA_TRIM_MS,
-    MAX_SLIDE_OUTLINE_LEVEL, MAX_SLIDE_RICH_PARAS, MAX_SLIDE_RUNS_PER_PARA,
-    MAX_SLIDE_TOTAL_IMAGE_BYTES, MAX_TEXT_EXTRUSION_PT,
+    base64_codec, clean_face, normalize_hex_color, EasyOfficeError, HandoutFooter,
+    MasterTextDefaults, MediaPlaybackOpts, RichImage, SlideAnimSound, SlideBullet, SlideDate,
+    SlideElementFill, SlideNumberStyle, SlideParaFmt, SlideRichParagraph, SlideTextAlign,
+    SlideTextRun, StrictJsonValue, TextEffects, ThemeFontScheme, DEFAULT_MASTER_BODY_PT,
+    DEFAULT_MASTER_TITLE_PT, MAX_MEDIA_TRIM_MS, MAX_SLIDE_OUTLINE_LEVEL, MAX_SLIDE_RICH_PARAS,
+    MAX_SLIDE_RUNS_PER_PARA, MAX_SLIDE_TOTAL_IMAGE_BYTES, MAX_TEXT_EXTRUSION_PT,
 };
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, JsonObject};
@@ -564,6 +564,104 @@ pub(crate) fn parse_bullet_levels(obj: &JsonObject) -> Result<Vec<u8>, EasyOffic
         out.push(lvl);
     }
     Ok(out)
+}
+
+/// Parses `handoutFooter` from deck JSON (Fail-Closed on invalid types or oversized strings).
+pub(crate) fn parse_handout_footer(obj: &JsonObject) -> Result<HandoutFooter, EasyOfficeError> {
+    let Some(v) = field(obj, "handoutFooter") else {
+        return Ok(HandoutFooter::default());
+    };
+    if matches!(v, StrictJsonValue::Null) {
+        return Ok(HandoutFooter::default());
+    }
+    let o = as_object(v, "handoutFooter")?;
+    let date = match field(o, "date") {
+        None | Some(StrictJsonValue::Null) => SlideDate::None,
+        Some(d) => {
+            let d = as_object(d, "handoutFooter.date")?;
+            match opt_str(d, "kind")? {
+                Some("auto") => SlideDate::Auto,
+                Some("fixed") => {
+                    let t = opt_str(d, "text")?.unwrap_or("").trim();
+                    if t.is_empty() {
+                        SlideDate::Auto
+                    } else {
+                        SlideDate::Fixed(t.to_string())
+                    }
+                }
+                other => {
+                    return Err(invalid(format!(
+                        "지원하지 않는 유인물 날짜 종류: {}",
+                        other.unwrap_or("(없음)")
+                    )));
+                }
+            }
+        }
+    };
+    let header = opt_str(o, "header")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let footer = opt_str(o, "footer")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let page_number = flag_def(o, "pageNumber", false)?;
+    let hf = HandoutFooter {
+        date,
+        header,
+        footer,
+        page_number,
+    };
+    hf.validate()?;
+    Ok(hf)
+}
+
+/// Serializes `handoutFooter` onto deck JSON when non-default.
+pub(crate) fn write_handout_footer(
+    out: &mut String,
+    hf: &HandoutFooter,
+    push_str: fn(&mut String, &str),
+) {
+    if hf.is_default() {
+        return;
+    }
+    out.push_str(",\"handoutFooter\":{");
+    let mut first = true;
+    let sep = |out: &mut String, first: &mut bool| {
+        if !*first {
+            out.push(',');
+        }
+        *first = false;
+    };
+    match &hf.date {
+        SlideDate::None => {}
+        SlideDate::Auto => {
+            sep(out, &mut first);
+            out.push_str("\"date\":{\"kind\":\"auto\"}");
+        }
+        SlideDate::Fixed(t) => {
+            sep(out, &mut first);
+            out.push_str("\"date\":{\"kind\":\"fixed\",\"text\":");
+            push_str(out, t);
+            out.push('}');
+        }
+    }
+    if let Some(h) = hf.header.as_deref().filter(|s| !s.is_empty()) {
+        sep(out, &mut first);
+        out.push_str("\"header\":");
+        push_str(out, h);
+    }
+    if let Some(f) = hf.footer.as_deref().filter(|s| !s.is_empty()) {
+        sep(out, &mut first);
+        out.push_str("\"footer\":");
+        push_str(out, f);
+    }
+    if hf.page_number {
+        sep(out, &mut first);
+        out.push_str("\"pageNumber\":true");
+    }
+    out.push('}');
 }
 
 #[cfg(test)]

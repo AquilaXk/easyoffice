@@ -38,14 +38,13 @@
   }
 
   function normalizeHandoutHf(raw) {
+    const shared = host.__EASYOFFICE_SLIDE_EXT__?.normalizeHandoutFooter;
+    if (typeof shared === "function") return { ...DEFAULT_HF, ...(shared(raw) || {}) };
     if (!raw || typeof raw !== "object") return { ...DEFAULT_HF };
-    let date = null;
-    if (raw.date && typeof raw.date === "object") {
-      const fixed = raw.date.kind === "fixed" ? String(raw.date.text ?? "").trim().slice(0, 128) : "";
-      date = raw.date.kind === "fixed" && fixed ? { kind: "fixed", text: fixed } : { kind: "auto" };
-    }
+    const d = raw.date && typeof raw.date === "object" ? raw.date : null;
+    const text = d?.kind === "fixed" ? String(d.text ?? "").trim().slice(0, 128) : "";
     return {
-      date,
+      date: d ? (text ? { kind: "fixed", text } : { kind: "auto" }) : null,
       header: String(raw.header ?? "").trim().slice(0, MAX_HF_TEXT),
       footer: String(raw.footer ?? "").trim().slice(0, MAX_HF_TEXT),
       pageNumber: Boolean(raw.pageNumber),
@@ -58,14 +57,13 @@
     return handoutHeaderFooter();
   }
 
-  function todayText(now = new Date()) {
-    const p = (n) => String(n).padStart(2, "0");
-    return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
-  }
-
   function resolveHfDate(hf, now) {
     if (!hf?.date) return "";
-    return hf.date.kind === "fixed" ? hf.date.text : todayText(now);
+    if (hf.date.kind === "fixed") return hf.date.text;
+    const fmt = host.__EASYOFFICE_SLIDE_EXT__?.todayText;
+    if (typeof fmt === "function") return fmt(now);
+    const d = now instanceof Date ? now : new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
   function hasTopBar(hf) {
@@ -110,7 +108,8 @@
 
   function slideOutlineLines(slide) {
     const rawTitle = String(slide?.title ?? "").trim();
-    const bodyLines = String(slide?.body ?? "").split(/\r?\n/);
+    const rawBody = slide?.lower !== undefined && slide?.lower !== null ? slide.lower : (slide?.body ?? "");
+    const bodyLines = String(rawBody).split(/\r?\n/);
     const levels = Array.isArray(slide?.bulletLevels) ? slide.bulletLevels : [];
     const bullets = [];
     for (let i = 0; i < bodyLines.length; i += 1) {
@@ -167,10 +166,14 @@
     return page;
   }
 
+  function resolveContextHf(ctx) {
+    return ctx.handoutFooter !== undefined ? normalizeHandoutHf(ctx.handoutFooter) : handoutHf;
+  }
+
   // Handout pages: `per` slides in a grid (`cols` x `rows`); with 3 slides the grid has a column of lines for notes beside it.
   function handoutPages(ctx, per) {
     const { document, pageClass, paperClass, items, stageOf, ratio } = ctx;
-    const hf = ctx.handoutFooter ? normalizeHandoutHf(ctx.handoutFooter) : handoutHf;
+    const hf = resolveContextHf(ctx);
     const chromeH = (hasTopBar(hf) ? CHROME_MM : 0) + (hasBottomBar(hf) ? CHROME_MM : 0);
     const [cols, rows] = GRIDS[per];
     const inner = { w: PAGE_MM.width - 2 * MARGIN_MM, h: PAGE_MM.height - 2 * MARGIN_MM - chromeH };
@@ -201,7 +204,7 @@
   // 메모 페이지: the slide on top, its notes under it.
   function notesPages(ctx) {
     const { document, pageClass, paperClass, items, stageOf, ratio } = ctx;
-    const hf = ctx.handoutFooter ? normalizeHandoutHf(ctx.handoutFooter) : handoutHf;
+    const hf = resolveContextHf(ctx);
     const chromeH = (hasTopBar(hf) ? CHROME_MM : 0) + (hasBottomBar(hf) ? CHROME_MM : 0);
     const inner = { w: PAGE_MM.width - 2 * MARGIN_MM, h: PAGE_MM.height - 2 * MARGIN_MM - chromeH };
     return items.map(([slide, index], pageIndex) => {
@@ -218,29 +221,44 @@
     });
   }
 
-  // 개요 인쇄: numbered slide titles and indented bullet lines, paginated onto A4 sheets.
+  // 개요 인쇄: numbered slide titles and indented bullet lines, paginated onto A4 sheets
+  // (splitting long slides at bullet boundaries so no lines are clipped).
   function outlinePages(ctx) {
     const { document, pageClass, paperClass, items } = ctx;
-    const hf = ctx.handoutFooter ? normalizeHandoutHf(ctx.handoutFooter) : handoutHf;
+    const hf = resolveContextHf(ctx);
     const maxUnits = OUTLINE_MAX_UNITS - (hasTopBar(hf) ? 2 : 0) - (hasBottomBar(hf) ? 2 : 0);
-    const entries = items.map(([slide, index]) => {
-      const { title, bullets } = slideOutlineLines(slide);
-      const units = 2 + bullets.reduce((sum, b) => sum + Math.max(1, Math.ceil(Array.from(b.text).length / OUTLINE_CHARS_PER_LINE)), 0);
-      return { index, title, bullets, units };
-    });
+    const bulletUnits = (b) => Math.max(1, Math.ceil(Array.from(b.text).length / OUTLINE_CHARS_PER_LINE));
     const groups = [];
     let currentGroup = [];
     let used = 0;
-    for (const entry of entries) {
-      if (currentGroup.length > 0 && used + entry.units > maxUnits) {
+    const flushPage = () => {
+      if (currentGroup.length > 0) {
         groups.push(currentGroup);
         currentGroup = [];
         used = 0;
       }
-      currentGroup.push(entry);
-      used += entry.units;
+    };
+    for (const [slide, index] of items) {
+      const { title, bullets } = slideOutlineLines(slide);
+      const firstNeed = 2 + (bullets.length > 0 ? bulletUnits(bullets[0]) : 0);
+      if (currentGroup.length > 0 && used + firstNeed > maxUnits) flushPage();
+      let chunk = { index, title, continued: false, bullets: [] };
+      used += 2;
+      for (const b of bullets) {
+        const bu = bulletUnits(b);
+        if (chunk.bullets.length > 0 && used + bu > maxUnits) {
+          currentGroup.push(chunk);
+          flushPage();
+          chunk = { index, title, continued: true, bullets: [b] };
+          used = 2 + bu;
+        } else {
+          chunk.bullets.push(b);
+          used += bu;
+        }
+      }
+      currentGroup.push(chunk);
     }
-    if (currentGroup.length > 0) groups.push(currentGroup);
+    flushPage();
     return groups.map((group, pageIndex) => {
       const page = pageOf(document, pageClass, paperClass, "outline");
       const body = document.createElement("div");
@@ -254,7 +272,8 @@
         num.className = "eo-print-outline-num";
         num.textContent = String(entry.index + 1);
         const text = document.createElement("span");
-        text.textContent = entry.title || `슬라이드 ${entry.index + 1}`;
+        const baseTitle = entry.title || `슬라이드 ${entry.index + 1}`;
+        text.textContent = entry.continued ? `${baseTitle} (계속)` : baseTitle;
         heading.appendChild(num);
         heading.appendChild(text);
         section.appendChild(heading);

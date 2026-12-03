@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+pub use crate::pptx_deck_settings::HandoutFooter;
 use crate::rich_document::normalize_hex_color;
 use crate::rich_image_layout::RichImageCrop;
 use crate::rich_slide::{
@@ -524,6 +525,8 @@ pub struct DeckSettings {
     pub master_defaults: Option<MasterTextDefaults>,
     /// Non-placeholder objects drawn on `slideMaster1.xml` behind every slide, PD-427.
     pub master_elements: Vec<SlideElement>,
+    /// Notes and handout header/footer fields (`p:handoutMaster` / ODP `settings.xml`), PD-434.
+    pub handout_footer: HandoutFooter,
 }
 
 /// Number of colors in a DrawingML color scheme: dk1, lt1, dk2, lt2, accent1 to accent6, hlink, folHlink.

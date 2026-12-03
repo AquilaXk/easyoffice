@@ -10,7 +10,9 @@ use crate::ooxml_shared_parts::{
     drawingml_theme_xml, properties_core_xml, CORE_PROPERTIES_CONTENT_TYPE,
     CORE_PROPERTIES_REL_TYPE, PML_CLR_MAP, PML_SP_TREE_HEADER,
 };
-use crate::pptx_deck_settings::{pres_props_xml, theme_xml, PRES_PROPS_CT, PRES_PROPS_PATH};
+use crate::pptx_deck_settings::{
+    append_handout_master_parts, pres_props_xml, theme_xml, PRES_PROPS_CT, PRES_PROPS_PATH,
+};
 use crate::pptx_master::{build_slide_layout_xml, presentation_default_text_style_xml};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{
@@ -263,6 +265,14 @@ pub(crate) fn finish_pptx_package(
             "<Override PartName=\"/{VIEW_PROPS_PATH}\" ContentType=\"{VIEW_PROPS_CT}\"/>"
         );
     }
+    let mut handout_entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut handout_rels: Vec<(String, &'static str, String)> = Vec::new();
+    let handout_lst = append_handout_master_parts(
+        &deck.settings.handout_footer,
+        &mut ct,
+        &mut handout_rels,
+        &mut handout_entries,
+    );
     if has_notes {
         let _ = write!(ct, "<Override PartName=\"/ppt/theme/theme2.xml\" ContentType=\"{CT_PREFIX}.theme+xml\"/><Override PartName=\"/ppt/notesMasters/notesMaster1.xml\" ContentType=\"{pml}.notesMaster+xml\"/>");
     }
@@ -289,7 +299,7 @@ pub(crate) fn finish_pptx_package(
     } else {
         ""
     };
-    let mut pres_xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p:presentation {PML_NS}><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rIdMaster1\"/></p:sldMasterIdLst>{notes_lst}<p:sldIdLst>");
+    let mut pres_xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p:presentation {PML_NS}><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rIdMaster1\"/></p:sldMasterIdLst>{notes_lst}{handout_lst}<p:sldIdLst>");
     let mut pres_rels: Vec<(String, &'static str, String)> =
         Vec::with_capacity(deck.slides.len() + 3);
     for idx in 0..deck.slides.len() {
@@ -328,6 +338,7 @@ pub(crate) fn finish_pptx_package(
             "notesMasters/notesMaster1.xml".into(),
         ));
     }
+    pres_rels.extend(handout_rels);
 
     let mut entries: Vec<(String, Vec<u8>)> = vec![
         ("[Content_Types].xml".into(), ct.into_bytes()),
@@ -395,6 +406,7 @@ pub(crate) fn finish_pptx_package(
             drawingml_theme_xml("EasyOffice Notes").into_bytes(),
         ));
     }
+    entries.extend(handout_entries);
     entries.extend(slide_entries);
     entries.extend(media.into_entries());
     entries.extend(clips.into_entries());

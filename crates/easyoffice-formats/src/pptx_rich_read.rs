@@ -8,7 +8,7 @@ use crate::ooxml_presentation::{
     extract_notes_xml_text, parse_slide_chart_xml, parse_slide_size_aspect, read_ppt_rels,
     resolve_ppt, utf8_entry, SLIDESHOW_MAIN_CT,
 };
-use crate::pptx_deck_settings::read_deck_settings;
+use crate::pptx_deck_settings::{read_deck_settings, read_handout_footer, HANDOUT_MASTER_PATH};
 use crate::pptx_ext_read::{
     apply_footer_ph, finish_ext, parse_bg, parse_timing, scan_fx, scan_text_fx, transform_group,
     ExtAccum, Member, PendingGroup,
@@ -937,6 +937,10 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
             &mut media_cache,
             &mut budget,
         )?;
+    }
+    if let Some(hm_xml) = text_of(HANDOUT_MASTER_PATH) {
+        budget.charge(hm_xml.len(), "PPTX 유인물 마스터 XML")?;
+        settings.handout_footer = read_handout_footer(hm_xml);
     }
     if let Some(view) = text_of("ppt/viewProps.xml") {
         budget.charge(view.len(), "PPTX 보기 속성")?;

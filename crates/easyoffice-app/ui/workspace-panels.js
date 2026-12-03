@@ -360,6 +360,7 @@
       }
 
       onSlideRendered?.(idx);
+      host.__EASYOFFICE_SLIDE_HANDOUT__?.setHandoutHeaderFooter?.(slideDeckState[0]?.handoutFooter ?? null);
       if (getActiveModule() === "SLIDE") {
         renderModuleOutline("SLIDE");
       }

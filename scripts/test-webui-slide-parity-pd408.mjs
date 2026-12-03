@@ -166,9 +166,13 @@ test("handout pages: slides per page, outline, a column of lines with three, the
   assert.ok(Math.abs(h.fit(100, 100, 16 / 9) - 100) < 1e-9, "a wide slide fills the width");
   assert.ok(Math.abs(h.fit(100, 20, 16 / 9) - (20 * 16) / 9) < 1e-9, "and is held by the height");
   assert.deepEqual(h.PAGE_MM, { width: 210, height: 297 });
-  const outline = h.slideOutlineLines({ title: "분기 실적", body: "매출\n세부 항목", bulletLevels: [0, 2] });
-  assert.equal(outline.title, "분기 실적");
-  assert.deepEqual(outline.bullets, [{ text: "매출", level: 0 }, { text: "세부 항목", level: 2 }]);
+  const outlineFromLower = h.slideOutlineLines({ title: "분기 실적", lower: "매출\n세부 항목", bulletLevels: [0, 2] });
+  assert.equal(outlineFromLower.title, "분기 실적");
+  assert.deepEqual(outlineFromLower.bullets, [{ text: "매출", level: 0 }, { text: "세부 항목", level: 2 }]);
+  const outlineFromBody = h.slideOutlineLines({ title: "호환", body: "항목 1\n항목 2", bulletLevels: [0, 1] });
+  assert.deepEqual(outlineFromBody.bullets, [{ text: "항목 1", level: 0 }, { text: "항목 2", level: 1 }]);
+  const emptyLower = h.slideOutlineLines({ title: "빈 본문", lower: "", body: "무시됨" });
+  assert.deepEqual(emptyLower.bullets, [], "explicit empty slide.lower takes precedence over legacy body");
 });
 
 test("the WebUI document builds handout, notes, and outline pages with optional handout headers and footers", async () => {
@@ -183,7 +187,7 @@ test("the WebUI document builds handout, notes, and outline pages with optional 
     el.className = name;
     return el;
   };
-  const items = Array.from({ length: 7 }, (_, i) => [{ title: "제목 " + (i + 1), body: "항목 A\n하위 B", bulletLevels: [0, 1], notes: "메모 " + i }, i]);
+  const items = Array.from({ length: 7 }, (_, i) => [{ title: "제목 " + (i + 1), lower: "항목 A\n하위 B", bulletLevels: [0, 1], notes: "메모 " + i }, i]);
   const base = { document: h.document, pageClass: "eo-print-page", paperClass: "eo-paper-0", items, ratio: 16 / 9, stageOf: (_s, i) => { stages.push(i); return make(h.document, "slide-stage"); } };
   handout.setHandoutHeaderFooter({ date: { kind: "fixed", text: "2026-12-03" }, header: "분기 보고서", footer: "대외비", pageNumber: true });
   handout.setLayout("handout6");
@@ -213,18 +217,81 @@ test("the WebUI document builds handout, notes, and outline pages with optional 
   assert.equal(pages[0].querySelectorAll('.eo-print-outline-item[data-level="1"]').length >= 1, true);
   assert.equal(pages[0].querySelector(".eo-print-handout-header").textContent, "분기 보고서");
 
-  // `#slide-footer-dialog` 메모 및 유인물 tab updates handout header/footer cleanly.
+  // Long slide with 45 bullets splits across multiple outline pages without dropping bullets.
+  const longLines = Array.from({ length: 45 }, (_, i) => `긴 항목 ${i + 1}`);
+  const longPages = handout.buildPages({
+    ...base,
+    handoutFooter: { header: "긴 개요", pageNumber: true },
+    items: [[{ title: "긴 슬라이드", lower: longLines.join("\n"), bulletLevels: longLines.map(() => 0) }, 0]],
+  });
+  assert.ok(longPages.length >= 2, `45 bullets must split across >= 2 outline pages, got ${longPages.length}`);
+  const allRenderedBullets = longPages.flatMap((p) => [...p.querySelectorAll(".eo-print-outline-item")].map((li) => li.textContent));
+  assert.deepEqual(allRenderedBullets, longLines, "every bullet survives pagination");
+  assert.match(longPages[1].querySelector(".eo-print-outline-title").textContent, /\(계속\)$/);
+
+  // Explicit `handoutFooter: null` overrides module-level handoutHf.
+  const cleanPages = handout.buildPages({ ...base, handoutFooter: null, items: [items[0]] });
+  assert.equal(cleanPages[0].querySelector(".eo-print-handout-header"), null);
+
+  // `#slide-footer-dialog` keyboard tab nav (ArrowRight/ArrowLeft/Home/End), primary button toggle,
+  // undo/redo, deck serialization, and deck-switch isolation.
   h.host.__EASYOFFICE_SLIDE_RUN_ACT__("header-footer");
-  h.document.querySelector('#slide-footer-dialog [data-sf-tab="handout"]').click();
+  const slideTab = h.document.getElementById("slide-footer-tab-slide");
+  const handoutTab = h.document.getElementById("slide-footer-tab-handout");
+  const okBtn = h.document.getElementById("btn-slide-footer-ok");
+  const allBtn = h.document.getElementById("btn-slide-footer-all");
+  assert.equal(slideTab.tabIndex, 0);
+  assert.equal(handoutTab.tabIndex, -1);
+  assert.equal(okBtn.hidden, false);
+  assert.equal(allBtn.classList.contains("dialog-btn-primary"), false);
+  const press = (el, key) => el.dispatchEvent({ type: "keydown", key, target: el, preventDefault() {} });
+  press(slideTab, "ArrowRight");
+  assert.equal(handoutTab.getAttribute("aria-selected"), "true");
+  assert.equal(handoutTab.tabIndex, 0);
+  assert.equal(slideTab.tabIndex, -1);
+  assert.equal(okBtn.hidden, true);
+  assert.equal(allBtn.classList.contains("dialog-btn-primary"), true);
+  press(handoutTab, "Home");
+  assert.equal(slideTab.getAttribute("aria-selected"), "true");
+  press(slideTab, "End");
+  assert.equal(handoutTab.getAttribute("aria-selected"), "true");
+  h.document.getElementById("slide-hf-date").checked = true;
+  h.document.getElementById("slide-hf-date-kind").value = "fixed";
+  h.document.getElementById("slide-hf-date-text").value = "2026-12-03";
   h.document.getElementById("slide-hf-header-on").checked = true;
   h.document.getElementById("slide-hf-header").value = "이사회 자료";
   h.document.getElementById("slide-hf-footer-on").checked = true;
   h.document.getElementById("slide-hf-footer").value = "내부용";
   h.document.getElementById("slide-hf-number").checked = true;
-  h.document.getElementById("btn-slide-footer-all").click();
+  allBtn.click();
   assert.equal(handout.handoutHeaderFooter().header, "이사회 자료");
   assert.equal(handout.handoutHeaderFooter().footer, "내부용");
   assert.equal(handout.handoutHeaderFooter().pageNumber, true);
+  assert.deepEqual(handout.handoutHeaderFooter().date, { kind: "fixed", text: "2026-12-03" });
+
+  // Deck serialization & rehydration round-trip `handoutFooter`.
+  const codec = h.host.__EASYOFFICE_SLIDE_CANVAS_CODEC__;
+  const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
+  const wire = codec.serializeDeckPayload([canvas.currentSlide()], h.document, null);
+  assert.deepEqual(wire.handoutFooter, {
+    date: { kind: "fixed", text: "2026-12-03" },
+    header: "이사회 자료",
+    footer: "내부용",
+    pageNumber: true,
+  });
+  const rehydrated = codec.hydrateDecodedDeck(JSON.parse(JSON.stringify(wire)), () => ({}));
+  assert.deepEqual(rehydrated[0].handoutFooter, wire.handoutFooter);
+  const emptyDeck = codec.hydrateDecodedDeck({ aspect: "16:9", slides: [{ title: "새 덱", bullets: [], notes: "" }] }, () => ({}));
+  assert.equal(emptyDeck[0].handoutFooter, undefined);
+
+  // Undo reverts handout header/footer and Redo restores it.
+  h.document.querySelector('[data-studio-menu-cmd="studio-undo"]').click();
+  await flushAsyncTurns(4);
+  assert.equal(handout.handoutHeaderFooter().header, "", "undo clears handout header");
+  assert.equal(canvas.currentSlide().handoutFooter, undefined);
+  h.document.querySelector('[data-studio-menu-cmd="studio-redo"]').click();
+  await flushAsyncTurns(4);
+  assert.equal(handout.handoutHeaderFooter().header, "이사회 자료", "redo restores handout header");
 
   handout.setHandoutHeaderFooter(null);
   handout.setLayout("slides");

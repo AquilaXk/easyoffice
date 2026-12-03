@@ -15,7 +15,8 @@ use crate::rich_document::normalize_hex_color;
 use crate::rich_image_layout::RichImageCrop;
 use crate::rich_slide::{parse_length_pt, SlideBox};
 use crate::rich_slide_ext::{
-    clean_face, ColorScheme, DeckSettings, MasterTextDefaults, ThemeFontScheme, COLOR_SCHEME_SLOTS,
+    clamp_footer_text, clean_face, ColorScheme, DeckSettings, HandoutFooter, MasterTextDefaults,
+    SlideDate, ThemeFontScheme, COLOR_SCHEME_SLOTS,
 };
 use crate::rich_slide_guides::{SlideGuide, GUIDE_UNITS_PER_PT, MAX_GUIDE_POS, MAX_SLIDE_GUIDES};
 use crate::rtf_xml_helpers::extract_attr;
@@ -66,7 +67,8 @@ pub(crate) fn build_odp_settings_xml(settings: &DeckSettings) -> Option<String> 
     let has_any = has_guides
         || settings.color_scheme.is_some()
         || settings.font_scheme.is_some()
-        || settings.master_defaults.is_some();
+        || settings.master_defaults.is_some()
+        || !settings.handout_footer.is_default();
     if !has_any {
         return None;
     }
@@ -124,6 +126,37 @@ pub(crate) fn build_odp_settings_xml(settings: &DeckSettings) -> Option<String> 
         let _ = write!(
             items,
             "<config:config-item config:name=\"EoMasterDefaults\" config:type=\"string\">{}</config:config-item>",
+            XmlSanitizer::escape(&val)
+        );
+    }
+    if !settings.handout_footer.is_default() {
+        let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+        let (date_kind, date_text) = match &settings.handout_footer.date {
+            SlideDate::None => ("none", String::new()),
+            SlideDate::Auto => ("auto", String::new()),
+            SlideDate::Fixed(t) => ("fixed", clean(t)),
+        };
+        let hdr = settings
+            .handout_footer
+            .header
+            .as_deref()
+            .map(clean)
+            .unwrap_or_default();
+        let ftr = settings
+            .handout_footer
+            .footer
+            .as_deref()
+            .map(clean)
+            .unwrap_or_default();
+        let num = if settings.handout_footer.page_number {
+            "1"
+        } else {
+            "0"
+        };
+        let val = format!("{date_kind}\t{date_text}\t{hdr}\t{ftr}\t{num}");
+        let _ = write!(
+            items,
+            "<config:config-item config:name=\"EoHandoutFooter\" config:type=\"string\">{}</config:config-item>",
             XmlSanitizer::escape(&val)
         );
     }
@@ -225,6 +258,32 @@ fn apply_setting_item(key: &str, val: &str, settings: &mut DeckSettings) {
                     if md.validate().is_ok() && !md.is_default() {
                         settings.master_defaults = Some(md);
                     }
+                }
+            }
+        }
+        "EoHandoutFooter" => {
+            let parts: Vec<&str> = val.split('\t').collect();
+            if parts.len() == 5 {
+                let date = match parts[0] {
+                    "auto" => SlideDate::Auto,
+                    "fixed" if !parts[1].trim().is_empty() => {
+                        SlideDate::Fixed(clamp_footer_text(parts[1].trim()))
+                    }
+                    _ => SlideDate::None,
+                };
+                let header =
+                    (!parts[2].trim().is_empty()).then(|| clamp_footer_text(parts[2].trim()));
+                let footer =
+                    (!parts[3].trim().is_empty()).then(|| clamp_footer_text(parts[3].trim()));
+                let page_number = parts[4] == "1";
+                let hf = HandoutFooter {
+                    date,
+                    header,
+                    footer,
+                    page_number,
+                };
+                if hf.validate().is_ok() {
+                    settings.handout_footer = hf;
                 }
             }
         }

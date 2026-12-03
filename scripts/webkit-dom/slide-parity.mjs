@@ -227,11 +227,36 @@ export const slideParitySteps = [
   }],
 
   ["the print preview of a deck puts 6 slides on an A4 page inside its margins, and a notes page holds the slide over its notes", async (page) => {
+    await page.click("#slide-title-zone");
+    await page.keyboard.type("분기 실적");
+    await page.click("#slide-lower-zone");
+    await page.keyboard.type("매출 요약");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("세부 항목");
     await page.evaluate(() => {
       window.__EASYOFFICE_SLIDE_CANVAS__.currentSlide().notes = "발표자 메모";
       const dup = document.getElementById("btn-slide-duplicate");
       for (let i = 0; i < 6; i += 1) dup?.click();
     });
+    // Configure handout header/footer via real `#slide-footer-dialog` keyboard tab navigation.
+    await act(page, "header-footer");
+    await page.waitForSelector("#slide-footer-dialog[open]");
+    await page.focus("#slide-footer-tab-slide");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "slide-footer-tab-handout", "ArrowRight moves focus to 메모 및 유인물 tab");
+    assert.equal(await page.evaluate(() => document.getElementById("btn-slide-footer-ok").hidden), true);
+    assert.equal(await page.evaluate(() => document.getElementById("btn-slide-footer-all").classList.contains("dialog-btn-primary")), true);
+    await page.check("#slide-hf-date");
+    await page.selectOption("#slide-hf-date-kind", "fixed");
+    await page.fill("#slide-hf-date-text", "2026-12-03");
+    await page.check("#slide-hf-header-on");
+    await page.fill("#slide-hf-header", "분기 보고서");
+    await page.check("#slide-hf-footer-on");
+    await page.fill("#slide-hf-footer", "대외비");
+    await page.check("#slide-hf-number");
+    await page.click("#btn-slide-footer-all");
+    await page.waitForSelector("#slide-footer-dialog:not([open])", { state: "attached" });
+
     await page.evaluate(() => window.__EASYOFFICE_PRINT_PREVIEW__.open());
     await page.waitForSelector("#print-preview-stage .print-preview-sheet");
     assert.equal(await page.evaluate(() => document.getElementById("pp-layout-group").hidden), false);
@@ -265,20 +290,13 @@ export const slideParitySteps = [
     await page.selectOption("#pp-layout", "handout3");
     await page.waitForFunction(() => document.querySelectorAll("#print-preview-stage .print-preview-sheet").length === 3);
     assert.equal(await page.locator("#print-preview-stage .print-preview-sheet:first-child .eo-print-handout-lines").count(), 3);
-    await page.evaluate(() => {
-      window.__EASYOFFICE_SLIDE_HANDOUT__.setHandoutHeaderFooter({
-        date: { kind: "fixed", text: "2026-12-03" },
-        header: "분기 보고서",
-        footer: "대외비",
-        pageNumber: true,
-      });
-    });
     await page.selectOption("#pp-layout", "outline");
     await page.waitForSelector("#print-preview-stage .eo-print-outline-slide");
     const outlineInfo = await page.evaluate(() => {
       const sheet = document.querySelector("#print-preview-stage .print-preview-sheet");
       return {
         slides: document.querySelectorAll("#print-preview-stage .eo-print-outline-slide").length,
+        firstBullets: [...sheet.querySelectorAll(".eo-print-outline-slide:first-child .eo-print-outline-item")].map((li) => li.textContent),
         header: sheet.querySelector(".eo-print-handout-header")?.textContent || "",
         date: sheet.querySelector(".eo-print-handout-date")?.textContent || "",
         footer: sheet.querySelector(".eo-print-handout-footer")?.textContent || "",
@@ -286,11 +304,14 @@ export const slideParitySteps = [
       };
     });
     assert.equal(outlineInfo.slides, 7);
+    assert.deepEqual(outlineInfo.firstBullets, ["매출 요약", "세부 항목"], "real slide.lower bullets appear in outline print");
     assert.equal(outlineInfo.header, "분기 보고서");
     assert.equal(outlineInfo.date, "2026-12-03");
     assert.equal(outlineInfo.footer, "대외비");
     assert.equal(outlineInfo.page, "1");
-    await page.evaluate(() => window.__EASYOFFICE_SLIDE_HANDOUT__.setHandoutHeaderFooter(null));
+    await page.click("#btn-pp-close");
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="studio-undo"]')?.click());
+    assert.equal(await page.evaluate(() => window.__EASYOFFICE_SLIDE_HANDOUT__.handoutHeaderFooter().header), "", "undo reverts handout header");
   }],
 
   ["slide media keeps its blob URL on pane leave and bfcache pagehide, and revokes it in WebKit on pagehide and reload", async (page) => {

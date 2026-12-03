@@ -389,20 +389,20 @@
 
 /* HWP printing (hwp-print.js, PD-104): the pages live in a hidden root that only the print output shows. */
 #eo-print-root { display: none; }
-/* 유인물·메모·개요 페이지 (PD-408): slides in a grid on an A4 page, notes, or slide outline; the preview uses the same rules */
-.eo-print-handout { display: flex; flex-direction: column; box-sizing: border-box; padding: 12mm; color: var(--ui-text); }
-.eo-print-handout-bar { display: flex; justify-content: space-between; align-items: center; gap: 4mm; flex: 0 0 auto; font-size: 9pt; line-height: 1.4; color: var(--ui-text-secondary); }
+/* 유인물·메모·개요 페이지 (PD-408): slides in a grid on an A4 page, notes, or slide outline; always dark ink on white paper */
+.eo-print-handout { display: flex; flex-direction: column; box-sizing: border-box; padding: 12mm; color: var(--caret-color); }
+.eo-print-handout-bar { display: flex; justify-content: space-between; align-items: center; gap: 4mm; flex: 0 0 auto; font-size: 9pt; line-height: 1.4; color: var(--caret-color); opacity: 0.72; }
 .eo-print-handout-bar--top { padding-bottom: 3mm; }
 .eo-print-handout-bar--bottom { padding-top: 3mm; }
-.eo-print-handout-grid { display: grid; flex: 1; min-height: 0; box-sizing: border-box; width: 100%; color: var(--ui-text); }
+.eo-print-handout-grid { display: grid; flex: 1; min-height: 0; box-sizing: border-box; width: 100%; color: var(--caret-color); }
 .eo-print-handout-grid--notes { display: flex; flex-direction: column; gap: 6mm; }
 .eo-print-handout-cell { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; }
 .eo-print-handout-lines { display: flex; flex-direction: column; justify-content: space-evenly; }
-.eo-print-handout-lines hr { width: 100%; margin: 0; border: 0; border-top: 0.2mm solid var(--ui-text-secondary); }
-.eo-print-handout-notes { flex: 1; padding-top: 4mm; overflow: hidden; border-top: 0.2mm solid var(--ui-text-secondary); font-size: 11pt; line-height: 1.5; white-space: pre-wrap; }
+.eo-print-handout-lines hr { width: 100%; margin: 0; border: 0; border-top: 0.2mm solid var(--caret-color); opacity: 0.45; }
+.eo-print-handout-notes { flex: 1; padding-top: 4mm; overflow: hidden; border-top: 0.2mm solid var(--caret-color); font-size: 11pt; line-height: 1.5; white-space: pre-wrap; }
 .eo-print-outline-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4mm; overflow: hidden; }
 .eo-print-outline-title { display: flex; align-items: baseline; gap: 2.5mm; margin: 0 0 1.5mm; font-size: 12pt; line-height: 1.4; font-weight: 700; }
-.eo-print-outline-num { min-width: 6mm; color: var(--ui-text-secondary); font-variant-numeric: tabular-nums; }
+.eo-print-outline-num { min-width: 6mm; color: var(--caret-color); opacity: 0.65; font-variant-numeric: tabular-nums; }
 .eo-print-outline-list { margin: 0; padding: 0 0 0 8.5mm; list-style: disc; font-size: 10.5pt; line-height: 1.45; }
 .eo-print-outline-item[data-level="1"] { margin-left: 5mm; list-style-type: circle; }
 .eo-print-outline-item[data-level="2"] { margin-left: 10mm; list-style-type: square; }

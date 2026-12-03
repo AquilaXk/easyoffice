@@ -414,8 +414,10 @@
       const handout = host.__EASYOFFICE_SLIDE_HANDOUT__;
       if (handout && handout.layout() !== "slides") {
         const { w, h } = host.__EASYOFFICE_SLIDE_CANVAS_CODEC__.stageSizeOf(aspect, deckOrientation);
+        const deckHf = slideDeckState[0]?.handoutFooter;
         return handout.buildPages({
           document, pageClass: PAGE_CLASS, paperClass: rules.classFor(handout.PAGE_MM.width, handout.PAGE_MM.height), items, ratio: w / h,
+          ...(deckHf !== undefined ? { handoutFooter: deckHf } : {}),
           stageOf: (slide, i) => slideStage(slide, aspect, slide.orientation === "portrait" ? "portrait" : deckOrientation, i),
         });
       }
