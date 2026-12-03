@@ -3,12 +3,12 @@
   "files": {
     "src/renderer/svg.rs": {
       "base": "f2d75f21dc3e87e35596bc8c25923e2795e87e0e",
-      "patched": "e351aaed642beef09a4c6bba7cd683fd5569c909",
+      "patched": "5025fe9083782e704bed2e66d90443355aeb9177",
       "patches": [
         {
           "id": "PD-403",
           "file": "patches/rhwp/svg-font-family-once-per-page.patch",
-          "summary": "page SVG: the font-family list most texts share is written once on the root svg element and those texts drop their copy (the lists are 71% of the bytes of a page)"
+          "summary": "page SVG: hoist the most common font-family list onto root svg including pages with transparent fill-opacity=\"0\" search-overlay texts (leaving any other unstyled text page untouched)"
         }
       ]
     }

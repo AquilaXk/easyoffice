@@ -77,12 +77,14 @@ fn a_page_names_its_common_font_list_once_on_the_root_and_converts_like_the_expa
             .map(|page| core.render_page_svg_native(page).expect("svg"))
             .collect();
         let full: Vec<String> = pages.iter().map(|svg| expanded(svg)).collect();
+        let mut doc_hoisted = 0usize;
         for (page, (short, long)) in pages.iter().zip(&full).enumerate() {
-            // A page with a text that has no list of its own (an invisible text layer) is left as rhwp writes it.
+            // A page with a visible text that has no list of its own is left as rhwp writes it.
             if root_list(short).is_none() {
                 assert_eq!(short, long, "{name} page {page}: nothing to expand");
                 continue;
             }
+            doc_hoisted += 1;
             hoisted_pages += 1;
             assert!(
                 long.len() > short.len(),
@@ -94,6 +96,10 @@ fn a_page_names_its_common_font_list_once_on_the_root_and_converts_like_the_expa
                 "{name} page {page}: the same texts, more lists"
             );
         }
+        assert!(
+            doc_hoisted > 0,
+            "{name}: pages with transparent fill-opacity=\"0\" text overlays also hoist their common font-family"
+        );
         assert_eq!(
             pdf(&fonts, &pages),
             pdf(&fonts, &full),
