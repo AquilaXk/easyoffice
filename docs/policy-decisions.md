@@ -7507,3 +7507,18 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) 수식 글꼴은 기존 MIT/OFL 벤더 tarball에서 원형 추출했고, ODS 스파크라인·명명 스타일은 기존 스트리밍 코덱과 상한이 달라 별도 ODF 크레이트를 넣지 않았다; (2) 기존 `webui_assets`, `hwp_bundle`, `ods_default_style`, `ods_numfmt`, `sheet_sparkline`, `sheet_cell_styles`, `slide-handout`, `sheet-numfmt-dialog`를 그대로 재사용했다; (3) ODF `calcext`/명명 스타일 직렬화, 개요 페이지네이션, 다이얼로그 단계만 최소 작성했다.
 - **Verified by** `scripts/check-repo-hygiene.mjs`, `scripts/test-*.mjs`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --no-fail-fast`, `cargo run -p easyoffice-app -- --self-test`, `scripts/webkit-dom/run.mjs`.
 - **Revisit when** QA가 `v0.3.0` 실기기 점검·한국어 오피스/Pages 화면 대조·실제 `.pages`/RTF 샘플 검증을 완료하거나 `v0.3.0` 릴리스 태그를 재지정할 때.
+
+## PD-435 — 의존성 보안 갱신: `zip` 9, `cookie` 0.18.3 (2026-12-04)
+- **Status** Implemented (`fix/sec-deps`).
+- **Context** 취약점 스캔(2026-12-04)이 `zip` 8.6.0(파서 차이로 보안 통제 우회 CRITICAL, 메모리 사전 할당 DoS HIGH 2건, 심볼릭 링크 덮어쓰기 HIGH, 무결성 검증 우회 MEDIUM)·`cookie` 0.18.2(MEDIUM)·`glib` 0.18.5(MEDIUM)를 보고했다.
+- **영향 판단**
+  1. `zip` 8.6.0은 rhwp가 아니라 우리 `easyoffice-formats`(워크스페이스 `zip = "8"`)와 quicklook 개발 의존성이 직접 끌어왔다. rhwp 0.9.1은 이미 `zip` 9를 쓴다. 우리 코드는 OOXML·ODF·HWPX·Pages 읽기와 쓰기에 쓰며, 입력은 신뢰할 수 없는 문서다.
+  2. 파서 차이·사전 할당(115905·115907·115909)은 입력 경로에 해당한다. `zip_guard.rs`가 끝 레코드·디렉터리 범위를 먼저 검사하고 `zip`에는 그 레코드만 보이게 열므로 영향이 낮았지만, 라이브러리 쪽 수정을 받는 것이 맞다.
+  3. 심볼릭 링크 덮어쓰기(115908)는 `ZipArchive::extract`를 호출할 때만 해당한다. 우리는 파일시스템으로 추출하지 않고 항목을 메모리로 읽는다(`extract` 호출 0건, 기본 기능 끔). 영향 없음.
+  4. 무결성 검증 우회(115906)는 AES 암호화 항목의 인증 태그 검증이다. 우리는 `aes-crypto` 기능을 켜지 않아 해당 코드가 빌드에 없다.
+  5. rhwp 체크아웃의 자체 `Cargo.lock`에 남은 `zip` 8.6.0은 `pdf-import` 기능(`office_oxide`) 전용이고, 그 `rustls` 0.23.44도 같은 기능 쪽 lock이다. 우리 `Cargo.lock`에는 `rustls`와 `office_oxide`가 없으므로 빌드에 들어가지 않는다. 서브모듈 자체 lock이라 고치지 않는다.
+  6. `glib` 0.18.5는 Linux GTK3 경로(`tauri`→`wry`/`tao`→`gtk` 0.18)가 끌어오며 0.20은 `gtk` 0.18과 맞지 않아 올릴 수 없다. 결함은 `VariantStrIter`의 `Iterator` 구현이 비건전하다는 것인데, 우리 코드는 `glib`을 직접 쓰지 않고 macOS·Windows 빌드에는 들어가지 않는다. `tauri`가 gtk4 계열로 옮기면 따라 올린다.
+- **Decision** `zip`을 9로 올리고(`Cargo.lock` 9.9.0, 수정판 9.0.5 이상), `cookie`를 0.18.3으로 올렸다. 9에서 `ZipArchive::file_names()`가 `Result<Cow<str>>`을 돌려주므로 `preview/zip.rs`의 썸네일 순위는 `file_names_raw()` 바이트를 그대로 쓴다. 이 밖의 API는 그대로 컴파일된다.
+- **재사용 판단 (구현 원칙 3단계)** (1) 유지되는 `zip` 9 크레이트를 그대로 쓴다, (2) 이미 쓰는 의존성 그대로(rhwp와 같은 `zip` 9.9.0으로 통일), (3) 이식 없음.
+- **Verified by** `cargo test --workspace`, `cargo clippy`, 웹킷 DOM 시험, `trivy fs`(전/후 결과는 커밋 보고).
+- **Revisit when** `tauri`가 `glib` 0.20 이상(gtk4)으로 옮길 때.
