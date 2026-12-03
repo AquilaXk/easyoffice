@@ -239,7 +239,7 @@ test("Review #8: copilot-real-sheet opens format menu & submenu for non-toolbar 
     }),
   });
 
-  const fmtPlan = planner.plan({ op: "sheet.format", range: "A1", numFmt: "#,##0" });
+  const fmtPlan = planner.plan({ op: "sheet.format", range: "A1", numFmt: "0" });
   assert.ok(fmtPlan && fmtPlan.steps.length >= 3, "non-toolbar numFmt must open format menu + submenu before clicking item");
   assert.ok(
     fmtPlan.steps.some((s) => s.label === "서식 메뉴"),
@@ -249,6 +249,9 @@ test("Review #8: copilot-real-sheet opens format menu & submenu for non-toolbar 
     fmtPlan.steps.some((s) => s.label === "표시 형식 메뉴"),
     "planFormat(number) must include opening 표시 형식 submenu step",
   );
+  const commaPlan = planner.plan({ op: "sheet.format", range: "A1", numFmt: "#,##0" });
+  assert.ok(commaPlan && commaPlan.steps.some((s) => s.label === "셀 서식"), "comma numFmt opens 셀 서식 dialog");
+  assert.ok(commaPlan.steps.some((s) => s.act === "setValue" && s.value === "#,##0"), "comma numFmt sets exact #,##0 code");
 
   const sortPlan = planner.plan({ op: "sheet.sort_filter", range: "A1:B3", colOffset: 0, ascending: true });
   assert.ok(sortPlan);
