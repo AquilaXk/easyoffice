@@ -369,6 +369,8 @@ const IGNORED_ROOT_PATHS = new Set(["third_party/rhwp", "vendor/rhwp-core", "cra
 
 const TEXT_EXTENSIONS = new Set([
   ".md",
+  ".mdx",
+  ".astro",
   ".rs",
   ".toml",
   ".html",

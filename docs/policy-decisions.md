@@ -7537,3 +7537,11 @@
 - **Trade-offs** 레지스트리 규칙은 버전 고정이 없어 규칙이 갱신되면 새 WARNING이 CI를 막을 수 있다. 그때는 고치거나 사유를 붙여 한 줄 억제한다. Semgrep은 약 2분(로컬)에서 수 분 걸린다.
 - **Verified by** `scripts/check-repo-hygiene.mjs`, `scripts/test-*.mjs`, `cargo fmt --all -- --check`, `cargo clippy`, `cargo test --workspace`, `actionlint`, 로컬 `trivy fs`·`semgrep scan`(CI와 같은 명령, Semgrep 0건).
 - **Revisit when** tauri가 gtk4로 옮겨 `glib`을 올릴 수 있을 때, QA가 SonarCloud 게이트를 CI에 잇기로 할 때, 레지스트리 규칙 변화로 CI가 흔들릴 때.
+
+## PD-437 — 소개·문서 사이트 `docs-site/`와 GitHub Pages 배포 (2026-12-04)
+- **Status** Implemented (`feat/docs-site`).
+- **Context** QA 요청: 같은 사용자의 다른 프로젝트 사이트와 같은 구조·디자인·빌드·배포 방식으로 EasyOffice 소개·문서 사이트를 만든다.
+- **Decision** (1) `docs-site/`에 Astro와 Starlight로 한국어(루트)와 영어(`/en`) 사이트를 두고 `https://aquilaxk.github.io/easyoffice`에 배포한다(`.github/workflows/deploy-docs.yml`, main 전용 가드, `docs-site/**` 경로 트리거). (2) 패키지 관리자는 npm이고 `package-lock.json`을 쓴다. `scripts/verify-licenses.mjs`가 읽는 잠금 파일이 이것뿐이기 때문이다. (3) 사이트 문구 검사는 위생 가드가 `.mdx`와 `.astro`까지 읽는 것으로 같은 금지어 규칙을 적용한다. (4) 내용은 README와 `docs/`의 기존 문서를 요약하며 새 사실을 더하지 않는다.
+- **재사용 판단 (구현 원칙 3단계)** (1) Starlight와 Astro를 그대로 쓴다, (2) 같은 사용자의 다른 프로젝트 사이트(헤더·랜딩·스타일·링크 검사 통합)를 가져와 색, 로고, 문구, 내비게이션 데이터만 바꿨다, (3) 새로 이식한 외부 코드 없음.
+- **라이선스 결정 (QA 2026-12-04, 별 많은 저장소 사례에 따름)** 사이트 빌드 도구 트리의 `argparse`(`Python-2.0`)와 `common-ancestor-path`·`lru-cache`·`sax`(`BlueOak-1.0.0`)를 위해 `scripts/verify-licenses.mjs` 허용 목록에 두 SPDX를 더했다. 둘 다 허용형이고, `BlueOak-1.0.0`은 vector(2.3만 별)·foundry(1.1만 별)의 cargo-deny 허용 목록에, `Python-2.0`은 cedar·PyOxidizer에 있다. LGPL-3.0은 GPL 계열 금지 정책대로 받지 않는다(`test-verify-licenses.mjs`가 두 허용과 LGPL 거부를 함께 확인한다).
+- **Verified by** `npm run build`(내부 링크 검사 통과), `scripts/check-repo-hygiene.mjs`, `scripts/test-workflow-refs.mjs`, actionlint.
