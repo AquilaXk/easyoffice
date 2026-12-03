@@ -110,10 +110,16 @@
       "bytes": 13568,
       "sha256": "71d517d67827787cfabdf186914cc3358eda539e37931941f2b2fd4a21f68c0b"
     },
+    "fonts/OFL.txt": {
+      "from": "KaTeX 0.16.11 dist/fonts/*.ttf name table (copyright and Reserved Font Names) with the SIL OFL 1.1 text",
+      "bytes": 4622,
+      "sha256": "f2e98fa19ee83b175e005af25c0d57ec504de9fa21001aa4bc18f663d09a376a"
+    },
     "LICENSE.txt": {
       "from": "package/LICENSE.txt"
     }
   },
+  "fontLicense": "OFL-1.1",
   "unmodified": true,
-  "notes": "The browser build and its 20 KaTeX WOFF2 math fonts, loaded on first use of the equation dialog via fontsDirectory. Sounds are not shipped (soundsDirectory is null)."
+  "notes": "The browser build and its 20 KaTeX WOFF2 math fonts, loaded on first use of the equation dialog via fontsDirectory. Sounds are not shipped (soundsDirectory is null). The 20 fonts are byte-identical to katex 0.16.11 dist/fonts; fonts/OFL.txt is not part of the mathlive package (its LICENSE.txt covers the script only)."
 }

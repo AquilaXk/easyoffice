@@ -559,18 +559,24 @@ pub(crate) fn referenced_body_style_names(content_xml: &str) -> HashSet<String> 
         .find("<office:body")
         .map_or(content_xml, |at| &content_xml[at..]);
     let mut refs = HashSet::new();
-    for needle in ["table:style-name=\"", "table:default-cell-style-name=\""] {
+    for needle in ["table:style-name=", "table:default-cell-style-name="] {
         let mut rest = body;
         while let Some(pos) = rest.find(needle) {
             let after = &rest[pos + needle.len()..];
-            let Some(end) = after.find('"') else {
+            // XML allows either quote character around an attribute value.
+            let Some(quote) = after.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+                rest = after;
+                continue;
+            };
+            let value_and_rest = &after[1..];
+            let Some(end) = value_and_rest.find(quote) else {
                 break;
             };
-            let val = &after[..end];
+            let val = &value_and_rest[..end];
             if !val.is_empty() && refs.len() < MAX_BODY_STYLE_REFS {
                 refs.insert(XmlSanitizer::unescape(val));
             }
-            rest = &after[end + 1..];
+            rest = &value_and_rest[end + 1..];
         }
     }
     refs
@@ -727,5 +733,27 @@ impl<'a> AutoStyleResolver<'a> {
         };
         self.auto_cache[idx] = Some(resolved);
         resolved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::referenced_body_style_names;
+
+    #[test]
+    fn body_style_references_accept_either_quote_and_ignore_the_styles_part() {
+        let xml =
+            "<office:automatic-styles><style:style style:name=\"ce9\"/></office:automatic-styles>\
+            <office:body><office:spreadsheet>\
+            <table:table table:style-name='ta1'>\
+            <table:table-cell table:style-name=\"ce1\"/>\
+            <table:table-cell table:style-name='ce&amp;2'/>\
+            <table:table-column table:default-cell-style-name='Heading'/>\
+            <table:table-column table:default-cell-style-name=\"Result\"/>\
+            <table:table-cell table:style-name=ce3/>\
+            </table:table></office:spreadsheet></office:body>";
+        let mut names: Vec<String> = referenced_body_style_names(xml).into_iter().collect();
+        names.sort();
+        assert_eq!(names, ["Heading", "Result", "ce&2", "ce1", "ta1"]);
     }
 }

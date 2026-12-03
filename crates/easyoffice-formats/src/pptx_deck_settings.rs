@@ -45,6 +45,15 @@ pub(crate) const HANDOUT_MASTER_PATH: &str = "ppt/handoutMasters/handoutMaster1.
 pub(crate) const HANDOUT_MASTER_CT: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.handoutMaster+xml";
 const MAX_HANDOUT_SHAPES: usize = 64;
+/// The handout master's own theme part (the slide master keeps `theme1.xml`, the notes master `theme2.xml`).
+const HANDOUT_THEME_PATH: &str = "ppt/theme/theme3.xml";
+/// Placeholder boxes of the handout page in EMU, on the 6858000 x 9144000 `p:notesSz` page the writer declares.
+/// Reference implementation: python-pptx (MIT, Copyright (c) 2013 Steve Canny), `src/pptx/templates/notesMaster.xml`, the
+/// `hdr`, `dt`, `ftr` and `sldNum` placeholder `a:off`/`a:ext` (a handout page has the same four corner fields).
+const HANDOUT_PH_W: u32 = 2_971_800;
+const HANDOUT_PH_H: u32 = 457_200;
+const HANDOUT_PH_RIGHT_X: u32 = 3_884_613;
+const HANDOUT_PH_BOTTOM_Y: u32 = 8_685_213;
 
 /// Notes and handout header/footer fields (`p:handoutMaster` `p:hf` + placeholders in PPTX,
 /// `EoHandoutFooter` in ODP `settings.xml`, `PD-408` / `PD-434`).
@@ -93,9 +102,19 @@ pub(crate) fn handout_master_xml(hf: &HandoutFooter) -> String {
     let push_ph = |out: &mut String, id: &mut u32, ph_type: &str, idx: u32, body: &str| {
         let cur = *id;
         *id += 1;
+        let x = if matches!(ph_type, "dt" | "sldNum") {
+            HANDOUT_PH_RIGHT_X
+        } else {
+            0
+        };
+        let y = if matches!(ph_type, "ftr" | "sldNum") {
+            HANDOUT_PH_BOTTOM_Y
+        } else {
+            0
+        };
         let _ = write!(
             out,
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"{cur}\" name=\"Handout {ph_type} {cur}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"{ph_type}\" idx=\"{idx}\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p>{body}</a:p></p:txBody></p:sp>"
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"{cur}\" name=\"Handout {ph_type} {cur}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"{ph_type}\" idx=\"{idx}\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{HANDOUT_PH_W}\" cy=\"{HANDOUT_PH_H}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>{body}</a:p></p:txBody></p:sp>"
         );
     };
     let has_hdr = hf.header.as_deref().is_some_and(|s| !s.is_empty());
@@ -156,7 +175,7 @@ pub(crate) fn append_handout_master_parts(
     }
     let _ = write!(
         ct,
-        "<Override PartName=\"/{HANDOUT_MASTER_PATH}\" ContentType=\"{HANDOUT_MASTER_CT}\"/>"
+        "<Override PartName=\"/{HANDOUT_THEME_PATH}\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/><Override PartName=\"/{HANDOUT_MASTER_PATH}\" ContentType=\"{HANDOUT_MASTER_CT}\"/>"
     );
     pres_rels.push((
         "rIdHandoutMaster1".into(),
@@ -169,7 +188,11 @@ pub(crate) fn append_handout_master_parts(
     ));
     entries.push((
         "ppt/handoutMasters/_rels/handoutMaster1.xml.rels".into(),
-        crate::ooxml_presentation::rels_xml(&[("rId1", "theme", "../theme/theme1.xml")]),
+        crate::ooxml_presentation::rels_xml(&[("rId1", "theme", "../theme/theme3.xml")]),
+    ));
+    entries.push((
+        HANDOUT_THEME_PATH.into(),
+        drawingml_theme_xml("EasyOffice Handout").into_bytes(),
     ));
     "<p:handoutMasterIdLst><p:handoutMasterId r:id=\"rIdHandoutMaster1\"/></p:handoutMasterIdLst>"
 }
@@ -459,5 +482,68 @@ mod tests {
         let mut oversized = deck;
         oversized.settings.handout_footer.header = Some("x".repeat(MAX_FOOTER_TEXT_BYTES + 1));
         assert!(OoxmlCodec::pack_pptx_rich(&oversized, false).is_err());
+    }
+
+    #[test]
+    fn handout_master_has_its_own_theme_and_positioned_placeholders() {
+        use crate::{OoxmlCodec, RichSlide, RichSlideDeck, ZipArchiveCodec, ZipSecurityPolicy};
+
+        let deck = RichSlideDeck {
+            title: "유인물".to_string(),
+            slides: vec![RichSlide {
+                title: "표지".to_string(),
+                notes: "발표자 메모".to_string(),
+                ..RichSlide::default()
+            }],
+            settings: DeckSettings {
+                handout_footer: HandoutFooter {
+                    date: SlideDate::Auto,
+                    header: Some("머리글".to_string()),
+                    footer: Some("바닥글".to_string()),
+                    page_number: true,
+                },
+                ..DeckSettings::default()
+            },
+            ..RichSlideDeck::default()
+        };
+        let pptx = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack");
+        let entries = ZipArchiveCodec::unpack(&pptx, &ZipSecurityPolicy::default()).expect("zip");
+        let text = |path: &str| {
+            let entry = entries
+                .iter()
+                .find(|e| e.path == path)
+                .unwrap_or_else(|| panic!("{path} is in the package"));
+            String::from_utf8(entry.data.clone()).expect("utf-8 part")
+        };
+        let rels = text("ppt/handoutMasters/_rels/handoutMaster1.xml.rels");
+        assert!(rels.contains("../theme/theme3.xml"), "{rels}");
+        assert!(
+            !rels.contains("theme1.xml"),
+            "the slide master theme is not shared: {rels}"
+        );
+        assert!(text("ppt/theme/theme3.xml").contains("EasyOffice Handout"));
+        assert!(text("[Content_Types].xml").contains("/ppt/theme/theme3.xml"));
+        assert!(text("ppt/notesMasters/_rels/notesMaster1.xml.rels").contains("theme2.xml"));
+
+        let master = text(HANDOUT_MASTER_PATH);
+        for (ph, x, y) in [
+            ("hdr", 0, 0),
+            ("dt", HANDOUT_PH_RIGHT_X, 0),
+            ("ftr", 0, HANDOUT_PH_BOTTOM_Y),
+            ("sldNum", HANDOUT_PH_RIGHT_X, HANDOUT_PH_BOTTOM_Y),
+        ] {
+            let sp = extract_balanced_elements(&master, "p:sp")
+                .into_iter()
+                .map(|(_, sp)| sp)
+                .find(|sp| extract_attr(sp, "<p:ph", "type") == Some(ph))
+                .unwrap_or_else(|| panic!("{ph} placeholder"));
+            assert!(
+                sp.contains(&format!("<a:off x=\"{x}\" y=\"{y}\"/>"))
+                    && sp.contains(&format!(
+                        "<a:ext cx=\"{HANDOUT_PH_W}\" cy=\"{HANDOUT_PH_H}\"/>"
+                    )),
+                "{ph} carries its a:xfrm: {sp}"
+            );
+        }
     }
 }

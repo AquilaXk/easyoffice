@@ -38,6 +38,23 @@ function walkFiles(baseDir, relPrefix, out, errors, name) {
   }
 }
 
+/**
+ * Font files under an OFL directory carry the copyright notice and the license text with every copy (OFL 1.1 condition 2):
+ * `fontLicense: "OFL-1.1"` in PROVENANCE.json needs `fonts/OFL.txt` with the license heading and a copyright line, and a
+ * directory that ships `.woff2` files must declare it.
+ */
+function checkFontLicense(dir, name, provenance, actualFiles) {
+  const hasFonts = actualFiles.some((file) => file.endsWith(".woff2"));
+  if (provenance.fontLicense === undefined) return hasFonts ? [`${name}: .woff2 files need "fontLicense": "OFL-1.1" and fonts/OFL.txt`] : [];
+  if (provenance.fontLicense !== "OFL-1.1") return [`${name}: fontLicense ${JSON.stringify(provenance.fontLicense)} is not an allowed one`];
+  const file = path.join(dir, "fonts", "OFL.txt");
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return [`${name}: fonts/OFL.txt is missing`];
+  const text = fs.readFileSync(file, "utf8");
+  return /^Copyright \(c\) .+/m.test(text) && text.includes("SIL OPEN FONT LICENSE Version 1.1")
+    ? []
+    : [`${name}: fonts/OFL.txt needs a copyright line and the OFL 1.1 text`];
+}
+
 function checkOne(dir, name) {
   const errors = [];
   const provenancePath = path.join(dir, "PROVENANCE.json");
@@ -76,6 +93,7 @@ function checkOne(dir, name) {
   }
   const license = path.join(dir, "LICENSE.txt");
   if (!fs.existsSync(license) || fs.statSync(license).size === 0) errors.push(`${name}: LICENSE.txt is missing`);
+  errors.push(...checkFontLicense(dir, name, provenance, actualFiles));
   return errors;
 }
 

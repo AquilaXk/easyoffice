@@ -584,6 +584,22 @@ test("math-editor sets fontsDirectory to parentOrigin/vendor/mathlive/fonts and 
     const errs = checkUiVendor(tmp);
     assert.ok(errs.some((e) => e.includes("unsafe file name")), `traversal rejected: ${errs}`);
     assert.ok(errs.some((e) => e.includes("fonts/extra.woff2 is not listed")), `unlisted nested file rejected: ${errs}`);
+    assert.ok(errs.some((e) => e.includes('"fontLicense": "OFL-1.1"')), `fonts without a declared font license rejected: ${errs}`);
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(pkg, "PROVENANCE.json"), "utf8"));
+    const withFontLicense = (extra) => {
+      fs.writeFileSync(path.join(pkg, "PROVENANCE.json"), JSON.stringify({ ...manifest, files: { "LICENSE.txt": {}, "fonts/extra.woff2": {}, ...extra }, fontLicense: "OFL-1.1" }));
+      return checkUiVendor(tmp);
+    };
+    assert.ok(withFontLicense({}).some((e) => e.includes("fonts/OFL.txt is missing")), "declared OFL needs the text file");
+    fs.writeFileSync(path.join(pkg, "fonts/OFL.txt"), "no license here");
+    assert.ok(withFontLicense({ "fonts/OFL.txt": {} }).some((e) => e.includes("needs a copyright line")), "OFL file needs copyright and license text");
+    const real = fs.readFileSync(path.join(process.cwd(), "crates/easyoffice-app/ui/vendor/mathlive/fonts/OFL.txt"), "utf8");
+    fs.writeFileSync(path.join(pkg, "fonts/OFL.txt"), real);
+    assert.deepEqual(withFontLicense({ "fonts/OFL.txt": {} }), [], "copyright line plus OFL text passes");
+    assert.match(real, /Design Science, Inc\./);
+    assert.match(real, /Khan Academy/);
+    assert.match(real, /Reserved Font Names KaTeX_AMS,/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

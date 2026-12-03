@@ -1,7 +1,11 @@
 //! The local rhwp patch "font-family once per page" (PD-403, `patches/rhwp/`): a page SVG carries the list most of
 //! its texts share on the root `<svg>` and the texts drop their copy. The patched page must draw and convert as the
-//! page of an unpatched rhwp does, with the list on every text: same PDF bytes. The tests return early where the rhwp
-//! checkout or its fonts are missing, like the other font tests.
+//! page with the list on every visible text does: same PDF bytes.
+//!
+//! Limit (PD-434): the comparison page is rebuilt from the patched output by `expanded()`, a model of what an
+//! unpatched rhwp writes. The test binary links only the patched rhwp, so no output of a pristine build is compared;
+//! `scripts/test-rhwp-local-patches.mjs` pins the patch against the recorded base blob instead. The tests return early
+//! where the rhwp checkout or its fonts are missing, like the other font tests.
 
 use crate::pdf_export::{verify_exported_pdf, PdfAssembler};
 use rhwp::DocumentCore;
@@ -32,9 +36,9 @@ fn is_transparent_overlay(tag: &str) -> bool {
     tag.contains(" fill-opacity=\"0\"") && !tag.contains(" stroke=")
 }
 
-/// The page the way an unpatched rhwp writes it: root `font-family` stripped, copied back onto every
-/// visible text that has no list of its own, while transparent search-overlay `<text fill-opacity="0">`
-/// stays without `font-family` just as upstream `rhwp` emits it.
+/// A model of the page an unpatched rhwp writes (derived from the patched page, not produced by a pristine build):
+/// root `font-family` stripped, copied back onto every visible text that has no list of its own, while transparent
+/// search-overlay `<text fill-opacity="0">` stays without `font-family`.
 fn expanded(svg: &str) -> String {
     let Some(list) = root_list(svg) else {
         return svg.to_string();
@@ -72,7 +76,7 @@ fn pdf(fonts: &Arc<Database>, pages: &[String]) -> Vec<u8> {
 }
 
 #[test]
-fn a_page_names_its_common_font_list_once_on_the_root_and_converts_like_the_expanded_page() {
+fn a_page_names_its_common_font_list_once_on_the_root_and_converts_like_the_modeled_expansion() {
     let Some(fonts) = fonts() else {
         return;
     };

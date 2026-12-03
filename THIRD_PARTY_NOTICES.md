@@ -11193,7 +11193,11 @@ DEALINGS IN THE SOFTWARE.
 
 #### KaTeX Math Fonts (`crates/easyoffice-app/ui/vendor/mathlive/fonts/KaTeX_*.woff2`, SIL OFL 1.1)
 
-Copyright (c) 2013-2020 Khan Academy and other contributors (derived from MathJax/Computer Modern/AMS math fonts), distributed unmodified from `mathlive` 0.111.4 (`package/fonts/KaTeX_*.woff2`). The fonts are not sold on their own.
+Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),
+with Reserved Font Names KaTeX_AMS, KaTeX_Caligraphic, KaTeX_Fraktur, KaTeX_Main, KaTeX_Math, KaTeX_SansSerif, KaTeX_Script, KaTeX_Size1, KaTeX_Size2, KaTeX_Size3, KaTeX_Size4 and KaTeX_Typewriter.
+
+The 20 fonts are distributed unmodified from `mathlive` 0.111.4 (`package/fonts/KaTeX_*.woff2`) and are byte-identical to `katex` 0.16.11 `dist/fonts/*.woff2`. The copyright lines and Reserved Font Names are the ones in the name table of the KaTeX font files (the `mathlive` and `katex` packages carry no separate font license file). The fonts are not sold on their own. Each copy of the fonts carries the same notice and license text in `crates/easyoffice-app/ui/vendor/mathlive/fonts/OFL.txt` (OFL 1.1 condition 2; `scripts/verify-ui-vendor.mjs` requires it).
 
 ```
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
@@ -11292,4 +11296,31 @@ Source: ECMA-376, 5th edition (December 2016), Part 1, `OfficeOpenXML-DrawingMLG
 ### Equation: MS-ODRAWXML `a14:m`, ECMA-376 22.1 OMML (no code)
 
 `crates/easyoffice-formats/src/pptx_rich_read/math.rs` and `pptx_ext_write/text_fx.rs` read and write the `mc:AlternateContent` whose `mc:Choice Requires="a14"` holds a `p:sp` with `a14:m` (Open Specifications MS-ODRAWXML 2.3) and whose `mc:Fallback` holds the picture a reader without equations shows. The OMML itself passes the word processor's reader (`checked_omml`, PD-401, PD-405), and the equation field is the MathLive library of PD-405 above. Nothing is copied.
+
+### Handout master placeholder boxes: python-pptx (MIT)
+
+Source: https://github.com/scanny/python-pptx (`src/pptx/templates/notesMaster.xml`; Copyright (c) 2013 Steve Canny). `crates/easyoffice-formats/src/pptx_deck_settings.rs` takes only the numbers of the `hdr`, `dt`, `ftr` and `sldNum` placeholder boxes (`a:off` x/y of 0/0, 3884613/0, 0/8685213 and 3884613/8685213, `a:ext` cx 2971800 and cy 457200, in EMU on the 6858000 x 9144000 page) for the placeholders of `ppt/handoutMasters/handoutMaster1.xml`. No other code or markup is copied.
+
+```
+The MIT License (MIT)
+Copyright (c) 2013 Steve Canny, https://github.com/scanny
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
