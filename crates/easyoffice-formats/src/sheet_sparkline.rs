@@ -107,6 +107,30 @@ pub enum AxisBound {
     Custom(f64),
 }
 
+impl AxisBound {
+    /// Parses `individual` / `group` / `custom` axis attributes shared by XLSX (`x14`) and ODS (`calcext`).
+    pub(crate) fn parse_xml(attrs: &str, kind_attr: &str, manual_attr: &str) -> Result<Self, ()> {
+        use crate::rtf_xml_helpers::extract_attr_from_fragment;
+        match extract_attr_from_fragment(attrs, kind_attr) {
+            None | Some("individual") => Ok(Self::Individual),
+            Some("group") => Ok(Self::Group),
+            Some("custom") => {
+                let manual = match extract_attr_from_fragment(attrs, manual_attr) {
+                    None => 0.0,
+                    Some(text) => text
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .ok_or(())?,
+                };
+                Ok(Self::Custom(manual))
+            }
+            Some(_) => Err(()),
+        }
+    }
+}
+
 /// One sparkline: the cells it reads (`Sheet1!B2:F2`, as the file writes it) and the cell it is drawn in (zero-based).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sparkline {

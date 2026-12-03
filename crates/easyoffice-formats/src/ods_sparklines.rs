@@ -13,6 +13,7 @@ use crate::rtf_xml_helpers::{
     extract_tags_or_self_closing_with_attrs_limit,
 };
 use crate::sheet_styling::ods_default_style::{length_to_pt, ods_color};
+use crate::sheet_styling::ods_page::range_sheet;
 use crate::sheet_styling::sheet_rules::CellBox;
 use crate::sheet_styling::sheet_sparkline::{
     requoted_data_ref, valid_data_ref, AxisBound, EmptyCells, SheetSparklines, Sparkline,
@@ -23,42 +24,38 @@ use crate::{OdfCodec, SheetStyling, XmlSanitizer};
 
 const MAX_LINE_WEIGHT_PT: f64 = 1_584.0;
 
-/// Quotes an ODF sheet name when it contains characters outside ASCII/Unicode alphanumerics and `_`.
-fn ods_sheet_token(name: &str) -> String {
-    let plain = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-    if plain {
-        name.to_string()
-    } else {
-        format!("'{}'", name.replace('\'', "''"))
-    }
-}
-
 /// Formats a single cell address as ODF `cellAddress` (`Sheet1.F2` or `'My Sheet'.F2`).
 fn format_ods_cell_addr(sheet_name: &str, row: u32, col: u32) -> String {
     format!(
         "{}.{}",
-        ods_sheet_token(sheet_name),
+        range_sheet(sheet_name),
         CellBox::cell(row, col).to_a1()
     )
+}
+
+/// Parses a single-quoted sheet name (`'My Sheet'!...` or `'My Sheet'....`) after its opening `'`.
+fn parse_quoted_sheet(after_open_quote: &str, sep: char) -> Option<(String, &str)> {
+    let mut sheet = String::new();
+    let mut chars = after_open_quote.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        if ch != '\'' {
+            sheet.push(ch);
+        } else if chars.peek().is_some_and(|(_, next)| *next == '\'') {
+            sheet.push('\'');
+            chars.next();
+        } else {
+            let tail = after_open_quote.get(i + 1..)?.strip_prefix(sep)?;
+            return (!sheet.is_empty() && !tail.is_empty()).then_some((sheet, tail));
+        }
+    }
+    None
 }
 
 /// Splits an XLSX data reference into `(optional unquoted sheet name, range part)`.
 fn split_xlsx_ref(text: &str) -> Option<(Option<String>, &str)> {
     if let Some(rest) = text.strip_prefix('\'') {
-        let mut sheet = String::new();
-        let mut chars = rest.char_indices().peekable();
-        while let Some((i, ch)) = chars.next() {
-            if ch != '\'' {
-                sheet.push(ch);
-            } else if chars.peek().is_some_and(|(_, next)| *next == '\'') {
-                sheet.push('\'');
-                chars.next();
-            } else {
-                let tail = rest.get(i + 1..)?.strip_prefix('!')?;
-                return (!sheet.is_empty()).then_some((Some(sheet), tail));
-            }
-        }
-        return None;
+        let (sheet, tail) = parse_quoted_sheet(rest, '!')?;
+        return Some((Some(sheet), tail));
     }
     match text.split_once('!') {
         Some((s, tail)) if !s.is_empty() => Some((Some(s.to_string()), tail)),
@@ -73,7 +70,7 @@ fn format_ods_data_ref(data_ref: &str) -> String {
     let Some((sheet, range)) = split_xlsx_ref(data_ref) else {
         return data_ref.to_string();
     };
-    let prefix = sheet.map_or_else(String::new, |s| ods_sheet_token(&s));
+    let prefix = sheet.map_or_else(String::new, |s| range_sheet(&s));
     match range.split_once(':') {
         Some((a, b)) => format!("{prefix}.{a}:{prefix}.{b}"),
         None => format!("{prefix}.{range}"),
@@ -88,20 +85,8 @@ fn split_ods_endpoint(raw: &str) -> Option<(Option<String>, &str)> {
     }
     let body = s.strip_prefix('$').unwrap_or(s);
     if let Some(quoted) = body.strip_prefix('\'') {
-        let mut sheet = String::new();
-        let mut chars = quoted.char_indices().peekable();
-        while let Some((i, ch)) = chars.next() {
-            if ch != '\'' {
-                sheet.push(ch);
-            } else if chars.peek().is_some_and(|(_, next)| *next == '\'') {
-                sheet.push('\'');
-                chars.next();
-            } else {
-                let cell = quoted.get(i + 1..)?.strip_prefix('.')?;
-                return (!sheet.is_empty() && !cell.is_empty()).then_some((Some(sheet), cell));
-            }
-        }
-        return None;
+        let (sheet, cell) = parse_quoted_sheet(quoted, '.')?;
+        return Some((Some(sheet), cell));
     }
     if let Some((head, cell)) = s.rsplit_once('.') {
         if cell.is_empty() {
@@ -271,19 +256,6 @@ fn parse_ods_flag(attrs: &str, name: &str) -> Option<bool> {
     }
 }
 
-fn parse_ods_number(attrs: &str, name: &str) -> Result<Option<f64>, ()> {
-    match extract_attr_from_fragment(attrs, name) {
-        None => Ok(None),
-        Some(text) => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|n| n.is_finite())
-            .map(Some)
-            .ok_or(()),
-    }
-}
-
 fn parse_ods_line_width(raw: &str) -> Option<f64> {
     let trimmed = raw.trim();
     let pt = length_to_pt(trimmed).or_else(|| trimmed.parse::<f64>().ok())?;
@@ -291,14 +263,7 @@ fn parse_ods_line_width(raw: &str) -> Option<f64> {
 }
 
 fn parse_ods_bound(attrs: &str, kind_attr: &str, manual_attr: &str) -> Result<AxisBound, ()> {
-    match extract_attr_from_fragment(attrs, kind_attr) {
-        None | Some("individual") => Ok(AxisBound::Individual),
-        Some("group") => Ok(AxisBound::Group),
-        Some("custom") => Ok(AxisBound::Custom(
-            parse_ods_number(attrs, manual_attr)?.unwrap_or(0.0),
-        )),
-        Some(_) => Err(()),
-    }
+    AxisBound::parse_xml(attrs, kind_attr, manual_attr)
 }
 
 fn parse_ods_color_attr(attrs: &str, name: &str, default: u32) -> u32 {

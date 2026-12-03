@@ -192,9 +192,9 @@ pub(crate) fn styles_xml(
     )
 }
 
-/// A sheet name as a range prefix in `table:print-ranges`: quoted when it holds anything but letters, digits
-/// and `_`, with `'` doubled.
-fn range_sheet(name: &str) -> String {
+/// A sheet name as a range prefix in `table:print-ranges` or ODF cell addresses: quoted when it holds
+/// anything but letters, digits and `_`, with `'` doubled.
+pub(crate) fn range_sheet(name: &str) -> String {
     let plain = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
     if plain {
         name.to_string()

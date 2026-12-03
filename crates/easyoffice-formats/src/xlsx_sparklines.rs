@@ -87,14 +87,7 @@ fn number(attrs: &str, name: &str) -> Result<Option<f64>, ()> {
 }
 
 fn bound(attrs: &str, kind_name: &str, manual_name: &str) -> Result<AxisBound, ()> {
-    match extract_attr_from_fragment(attrs, kind_name) {
-        None | Some("individual") => Ok(AxisBound::Individual),
-        Some("group") => Ok(AxisBound::Group),
-        Some("custom") => Ok(AxisBound::Custom(
-            number(attrs, manual_name)?.unwrap_or(0.0),
-        )),
-        Some(_) => Err(()),
-    }
+    AxisBound::parse_xml(attrs, kind_name, manual_name)
 }
 
 fn color_of(head: &str, tag: &str, scheme: &ColorScheme, default: u32) -> u32 {

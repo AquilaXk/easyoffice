@@ -784,6 +784,33 @@ impl OdfCodec {
         }
     }
 
+    /// Applies workbook/table post-walk styling metadata shared by `unpack_ods_styling` and
+    /// `unpack_ods_with_styling`.
+    fn finish_ods_stylings(
+        content_xml: &str,
+        meta_xml: Option<&str>,
+        settings: Option<&str>,
+        styles: Option<&str>,
+        named_styles: Vec<crate::sheet_styling::sheet_cell_styles::NamedCellStyle>,
+        stylings: &mut [(String, SheetStyling)],
+    ) -> Result<(), EasyOfficeError> {
+        Self::apply_views(stylings, settings);
+        crate::sheet_styling::ods_page::read_pages(content_xml, styles, stylings);
+        crate::sheet_styling::ods_names::read_names(content_xml, stylings);
+        crate::sheet_styling::ods_sparklines::read_sparklines(content_xml, stylings);
+        crate::sheet_styling::sheet_table::ods_tables::read_tables(content_xml, stylings)?;
+        crate::sheet_styling::ods_protect::read_protection(content_xml, stylings)?;
+        crate::sheet_styling::ods_date_system::read_date_system(content_xml, stylings);
+        if let Some((_, first)) = stylings.first_mut() {
+            if !named_styles.is_empty() {
+                first.cell_styles = std::sync::Arc::new(named_styles);
+            }
+            first.properties = crate::ooxml_shared_parts::read_odf_meta_properties(meta_xml, true);
+        }
+        Self::show_one_sheet(stylings);
+        Ok(())
+    }
+
     /// Cell formatting and column widths of every table, keyed by sheet name (PD-089).
     pub fn unpack_ods_styling(
         bytes: &[u8],
@@ -794,21 +821,14 @@ impl OdfCodec {
         let named_styles = parse_named_cell_styles(styles.as_deref());
         let mut stylings =
             parse_ods_styling_with_named(&content_xml, &defaults, Some(&named_styles))?;
-        Self::apply_views(&mut stylings, settings.as_deref());
-        crate::sheet_styling::ods_page::read_pages(&content_xml, styles.as_deref(), &mut stylings);
-        crate::sheet_styling::ods_names::read_names(&content_xml, &mut stylings);
-        crate::sheet_styling::ods_sparklines::read_sparklines(&content_xml, &mut stylings);
-        crate::sheet_styling::sheet_table::ods_tables::read_tables(&content_xml, &mut stylings)?;
-        crate::sheet_styling::ods_protect::read_protection(&content_xml, &mut stylings)?;
-        crate::sheet_styling::ods_date_system::read_date_system(&content_xml, &mut stylings);
-        if let Some((_, first)) = stylings.first_mut() {
-            if !named_styles.styles.is_empty() {
-                first.cell_styles = std::sync::Arc::new(named_styles.styles);
-            }
-            first.properties =
-                crate::ooxml_shared_parts::read_odf_meta_properties(meta_xml.as_deref(), true);
-        }
-        Self::show_one_sheet(&mut stylings);
+        Self::finish_ods_stylings(
+            &content_xml,
+            meta_xml.as_deref(),
+            settings.as_deref(),
+            styles.as_deref(),
+            named_styles.styles,
+            &mut stylings,
+        )?;
         Ok(stylings)
     }
 
@@ -827,21 +847,14 @@ impl OdfCodec {
         let named_styles = parse_named_cell_styles(styles.as_deref());
         let (sheets, mut stylings) =
             read_ods_sheets_with_named(&content_xml, &defaults, Some(&named_styles))?;
-        Self::apply_views(&mut stylings, settings.as_deref());
-        crate::sheet_styling::ods_page::read_pages(&content_xml, styles.as_deref(), &mut stylings);
-        crate::sheet_styling::ods_names::read_names(&content_xml, &mut stylings);
-        crate::sheet_styling::ods_sparklines::read_sparklines(&content_xml, &mut stylings);
-        crate::sheet_styling::sheet_table::ods_tables::read_tables(&content_xml, &mut stylings)?;
-        crate::sheet_styling::ods_protect::read_protection(&content_xml, &mut stylings)?;
-        crate::sheet_styling::ods_date_system::read_date_system(&content_xml, &mut stylings);
-        if let Some((_, first)) = stylings.first_mut() {
-            if !named_styles.styles.is_empty() {
-                first.cell_styles = std::sync::Arc::new(named_styles.styles);
-            }
-            first.properties =
-                crate::ooxml_shared_parts::read_odf_meta_properties(meta_xml.as_deref(), true);
-        }
-        Self::show_one_sheet(&mut stylings);
+        Self::finish_ods_stylings(
+            &content_xml,
+            meta_xml.as_deref(),
+            settings.as_deref(),
+            styles.as_deref(),
+            named_styles.styles,
+            &mut stylings,
+        )?;
         Ok((sheets, stylings))
     }
 }
