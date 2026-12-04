@@ -214,6 +214,12 @@ test("선택하여 붙여넣기 lists only what is there, and says so when nothi
   const html = await openWith({ "text/html": "<p>글</p>", "text/plain": "글" });
   await html.run("paste-special");
   assert.deepEqual(Array.from(html.document.getElementById("doc-ps-format").querySelectorAll("option"), (o) => o.textContent), ["HTML 형식", "서식 없는 텍스트"]);
+  const outside = await openWith({ "text/html": '<p>글</p><img src="https://evil.example/a.png">', "text/plain": "글" });
+  await outside.run("paste-special");
+  assert.deepEqual(Array.from(outside.document.getElementById("doc-ps-format").querySelectorAll("option"), (o) => o.textContent), ["HTML 형식", "서식 없는 텍스트"], "a picture at an outside address is not a picture of the clipboard");
+  const inside = await openWith({ "text/html": `<p>글</p><img src="data:image/png;base64,${PNG_1x1}">`, "text/plain": "글" });
+  await inside.run("paste-special");
+  assert.deepEqual(Array.from(inside.document.getElementById("doc-ps-format").querySelectorAll("option"), (o) => o.textContent), ["HTML 형식", "서식 없는 텍스트", "그림"]);
   const empty = await openWith({});
   await empty.run("paste-special");
   assert.equal(empty.document.getElementById("doc-paste-special-dialog").open, false);
