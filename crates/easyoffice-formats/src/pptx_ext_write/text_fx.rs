@@ -19,8 +19,21 @@ fn effects_of(fx: Option<&ElementFx>) -> Option<&TextEffects> {
     fx.and_then(|f| f.text_fx.as_ref())
 }
 
-/// `a:bodyPr` with `attrs` (already written as ` name="value"` pairs), warp, and 3D extrusion when present.
-pub(crate) fn body_pr(attrs: &str, fx: Option<&ElementFx>) -> String {
+/// `a:bodyPr` with `attrs` (already written as ` name="value"` pairs), the direction and the vertical place of the text
+/// (`default_anchor` when the element has none of its own), warp, and 3D extrusion when present.
+pub(crate) fn body_pr(attrs: &str, default_anchor: Option<&str>, fx: Option<&ElementFx>) -> String {
+    let mut attrs = attrs.to_string();
+    if let Some(dir) = fx.and_then(|f| f.text_dir) {
+        let _ = write!(attrs, " vert=\"{}\"", dir.ooxml_vert());
+    }
+    let anchor = fx
+        .and_then(|f| f.text_anchor)
+        .map(|a| a.ooxml_anchor())
+        .or(default_anchor);
+    if let Some(anchor) = anchor {
+        let _ = write!(attrs, " anchor=\"{anchor}\"");
+    }
+    let attrs = attrs.as_str();
     let warp = effects_of(fx).and_then(|t| t.warp.as_ref());
     let sp3d = crate::pptx_parity_ext::body_pr_3d_xml(fx);
     if warp.is_none() && sp3d.is_empty() {

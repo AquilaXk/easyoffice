@@ -14,9 +14,10 @@ use crate::rich_slide_ext::{
     canonical_motion_path, clean_face, clean_name, is_valid_src_pad, AnimClass, AnimDir,
     AnimEffect, AnimStart, ElementFx, MediaPlaybackOpts, SlideAnim, SlideAnimSound,
     SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup,
-    SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow, DEFAULT_ANIM_MS, MAX_ANIM_MS,
-    MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT, MAX_SHADOW_PT,
-    MAX_SHAPE_NAME_CHARS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SPACING_CPT, MIN_LINE_SPACING_PCT,
+    SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow, SlideTextAnchor, SlideTextDir,
+    DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT,
+    MAX_SHADOW_PT, MAX_SHAPE_NAME_CHARS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SPACING_CPT,
+    MIN_LINE_SPACING_PCT,
 };
 use crate::xml_stream::{attr, XmlEvent};
 use crate::EasyOfficeError;
@@ -179,6 +180,7 @@ pub(crate) fn scan_fx(
     let mut stack: Vec<&str> = Vec::new();
     let (mut ppr_seen, mut ln_w, mut ln_color) = (false, None::<f64>, None::<String>);
     let mut rpr_seen = false;
+    let mut body_seen = false;
     let mut para = SlideParaFmt::default();
     let mut shadow: Option<SlideShadow> = None;
     for (i, ev) in events.iter().enumerate() {
@@ -292,6 +294,14 @@ pub(crate) fn scan_fx(
                         } else {
                             para.space_after_pt = pts;
                         }
+                    }
+                    // The direction and the vertical place of the text; a value the editor does not offer is not kept.
+                    ("bodyPr", "txBody") if !body_seen => {
+                        body_seen = true;
+                        out.fx.text_dir =
+                            attr(attrs, "vert").and_then(|v| SlideTextDir::from_ooxml(&v));
+                        out.fx.text_anchor =
+                            attr(attrs, "anchor").and_then(|v| SlideTextAnchor::from_ooxml(&v));
                     }
                     // The strikethrough and the character spacing of the first run; a `spc` outside the `ST_TextPoint` range is dropped.
                     ("rPr", "r") if !rpr_seen => {
@@ -756,6 +766,12 @@ pub(crate) fn finish_ext(
     acc.fx.sort_by_key(|(i, _)| *i);
     for (i, mut fx) in acc.fx {
         fx.id = els[i].id().to_string();
+        // A shape is written centered when it has no place of its own, so the middle is its default and is not kept.
+        if matches!(els[i], SlideElement::Shape { .. })
+            && fx.text_anchor == Some(SlideTextAnchor::Middle)
+        {
+            fx.text_anchor = None;
+        }
         if !fx.is_default() {
             ext.fx.push(fx);
         }

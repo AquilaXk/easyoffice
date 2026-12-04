@@ -10,6 +10,7 @@ use crate::ooxml_shared_parts::{
     drawingml_theme_xml, properties_core_xml, CORE_PROPERTIES_CONTENT_TYPE,
     CORE_PROPERTIES_REL_TYPE, PML_CLR_MAP, PML_SP_TREE_HEADER,
 };
+use crate::pptx_comments as comments;
 use crate::pptx_deck_settings::{
     append_handout_master_parts, pres_props_xml, theme_xml, PRES_PROPS_CT, PRES_PROPS_PATH,
 };
@@ -286,6 +287,7 @@ pub(crate) fn finish_pptx_package(
             let _ = write!(ct, "<Override PartName=\"/ppt/notesSlides/notesSlide{n}.xml\" ContentType=\"{pml}.notesSlide+xml\"/>");
         }
     }
+    ct.push_str(&comments::content_types(deck));
     for (c_num, _) in &charts {
         let _ = write!(
             ct,
@@ -342,6 +344,7 @@ pub(crate) fn finish_pptx_package(
         ));
     }
     pres_rels.extend(handout_rels);
+    pres_rels.extend(comments::presentation_rels(deck));
 
     let mut entries: Vec<(String, Vec<u8>)> = vec![
         ("[Content_Types].xml".into(), ct.into_bytes()),
@@ -410,6 +413,7 @@ pub(crate) fn finish_pptx_package(
         ));
     }
     entries.extend(handout_entries);
+    entries.extend(comments::author_entries(deck));
     entries.extend(slide_entries);
     entries.extend(media.into_entries());
     entries.extend(clips.into_entries());

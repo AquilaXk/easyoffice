@@ -42,15 +42,28 @@ pub enum SlideMasterLayout {
     SectionHeader,
     TwoColumn,
     Blank,
+    /// `비교` (`twoTxTwoObj`): a heading and a content area on each side.
+    Comparison,
+    /// `제목만` (`titleOnly`).
+    TitleOnly,
+    /// `캡션 있는 콘텐츠` (`objTx`).
+    ContentWithCaption,
+    /// `캡션 있는 그림` (`picTx`).
+    PictureWithCaption,
 }
 
 impl SlideMasterLayout {
-    pub const ALL: [Self; 5] = [
+    /// In the order of the layout parts of the package (`layout_index`); the menu lists them in its own order.
+    pub const ALL: [Self; 9] = [
         Self::TitleSlide,
         Self::TitleAndContent,
         Self::SectionHeader,
         Self::TwoColumn,
         Self::Blank,
+        Self::Comparison,
+        Self::TitleOnly,
+        Self::ContentWithCaption,
+        Self::PictureWithCaption,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -60,24 +73,19 @@ impl SlideMasterLayout {
             Self::SectionHeader => "sectionHeader",
             Self::TwoColumn => "twoColumn",
             Self::Blank => "blank",
+            Self::Comparison => "comparison",
+            Self::TitleOnly => "titleOnly",
+            Self::ContentWithCaption => "contentWithCaption",
+            Self::PictureWithCaption => "pictureWithCaption",
         }
     }
 
+    /// The editor's name of a layout (`as_str`, any letter case) or the `ST_SlideLayoutType` of a part; `None` for others.
     pub fn parse(s: &str) -> Option<Self> {
         let t = s.trim();
-        if t.eq_ignore_ascii_case("titleSlide") || t == "title" {
-            Some(Self::TitleSlide)
-        } else if t.eq_ignore_ascii_case("titleAndContent") || t == "obj" {
-            Some(Self::TitleAndContent)
-        } else if t.eq_ignore_ascii_case("sectionHeader") || t == "secHead" {
-            Some(Self::SectionHeader)
-        } else if t.eq_ignore_ascii_case("twoColumn") || t == "twoObj" {
-            Some(Self::TwoColumn)
-        } else if t.eq_ignore_ascii_case("blank") {
-            Some(Self::Blank)
-        } else {
-            None
-        }
+        Self::ALL
+            .into_iter()
+            .find(|l| t.eq_ignore_ascii_case(l.as_str()) || t == l.ooxml_type())
     }
 
     pub const fn ooxml_type(self) -> &'static str {
@@ -87,6 +95,10 @@ impl SlideMasterLayout {
             Self::SectionHeader => "secHead",
             Self::TwoColumn => "twoObj",
             Self::Blank => "blank",
+            Self::Comparison => "twoTxTwoObj",
+            Self::TitleOnly => "titleOnly",
+            Self::ContentWithCaption => "objTx",
+            Self::PictureWithCaption => "picTx",
         }
     }
 
@@ -97,9 +109,14 @@ impl SlideMasterLayout {
             Self::SectionHeader => "구역 머리글",
             Self::TwoColumn => "두 개의 내용",
             Self::Blank => "빈 화면",
+            Self::Comparison => "비교",
+            Self::TitleOnly => "제목만",
+            Self::ContentWithCaption => "캡션 있는 콘텐츠",
+            Self::PictureWithCaption => "캡션 있는 그림",
         }
     }
 
+    /// Number of the layout part (`slideLayout<N>.xml`); the first five keep the numbers files written earlier use.
     pub const fn layout_index(self) -> usize {
         match self {
             Self::TitleSlide => 1,
@@ -107,17 +124,26 @@ impl SlideMasterLayout {
             Self::SectionHeader => 3,
             Self::TwoColumn => 4,
             Self::Blank => 5,
+            Self::Comparison => 6,
+            Self::TitleOnly => 7,
+            Self::ContentWithCaption => 8,
+            Self::PictureWithCaption => 9,
         }
     }
 
+    /// Relationship id the master gives its theme: the one after the layouts.
+    pub const THEME_REL_INDEX: usize = Self::ALL.len() + 1;
+
+    /// A layout type read from a file (`type` of `p:sldLayout`); one the editor does not offer is `제목 및 내용`.
     pub fn from_ooxml_type(t: &str) -> Self {
-        match t.trim() {
-            "title" | "ctrTitle" => Self::TitleSlide,
-            "secHead" => Self::SectionHeader,
-            "twoObj" | "twoTxTwoObj" => Self::TwoColumn,
-            "blank" => Self::Blank,
-            _ => Self::TitleAndContent,
+        let t = t.trim();
+        if t == "ctrTitle" {
+            return Self::TitleSlide;
         }
+        Self::ALL
+            .into_iter()
+            .find(|l| t == l.ooxml_type())
+            .unwrap_or(Self::TitleAndContent)
     }
 }
 
@@ -668,7 +694,8 @@ impl RichSlideDeck {
             md.validate()?;
         }
         crate::rich_slide_ext::validate_master_elements(&self.settings.master_elements)?;
-        let (mut total_elements, mut total_equations) = (0usize, 0usize);
+        let (mut total_elements, mut total_equations, mut total_comments) =
+            (0usize, 0usize, 0usize);
         let (mut total_image_bytes, mut seen_bg) = (0usize, HashSet::new());
         let (mut total_media_bytes, mut seen_media) = (0usize, HashSet::new());
         for el in &self.settings.master_elements {
@@ -703,6 +730,13 @@ impl RichSlideDeck {
             }
             let ids: HashSet<&str> = slide.elements.iter().map(SlideElement::id).collect();
             slide.ext.validate(&ids)?;
+            total_comments += slide.ext.comments.len();
+            if total_comments > crate::rich_slide_ext::MAX_DECK_COMMENTS {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "덱 전체 메모 수가 상한({})을 초과했습니다.",
+                    crate::rich_slide_ext::MAX_DECK_COMMENTS
+                )));
+            }
             total_equations += slide.ext.fx.iter().filter(|f| f.math.is_some()).count();
             if total_equations > crate::rich_slide_ext::MAX_DECK_EQUATIONS {
                 return Err(EasyOfficeError::ResourceBudgetExceeded(format!(

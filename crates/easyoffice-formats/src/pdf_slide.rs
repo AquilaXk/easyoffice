@@ -685,7 +685,7 @@ fn draw_placeholders(cv: &mut PdfCanvas, slide: &RichSlide) {
                 );
             }
         }
-        SlideMasterLayout::TwoColumn => {
+        SlideMasterLayout::TwoColumn | SlideMasterLayout::Comparison => {
             if has_t {
                 cv.draw_text_box(
                     SlideBox {
@@ -739,7 +739,11 @@ fn draw_placeholders(cv: &mut PdfCanvas, slide: &RichSlide) {
                 );
             }
         }
-        SlideMasterLayout::TitleAndContent | SlideMasterLayout::Blank => {
+        SlideMasterLayout::TitleAndContent
+        | SlideMasterLayout::Blank
+        | SlideMasterLayout::TitleOnly
+        | SlideMasterLayout::ContentWithCaption
+        | SlideMasterLayout::PictureWithCaption => {
             if has_t {
                 cv.draw_text_box(
                     SlideBox {

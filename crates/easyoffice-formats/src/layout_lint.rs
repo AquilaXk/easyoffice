@@ -438,7 +438,9 @@ pub fn lint_slide_deck(deck: &RichSlideDeck) -> LayoutLintReport {
             });
 
         match s.layout {
-            SlideMasterLayout::TitleSlide | SlideMasterLayout::SectionHeader => {
+            SlideMasterLayout::TitleSlide
+            | SlideMasterLayout::SectionHeader
+            | SlideMasterLayout::TitleOnly => {
                 if !has_title
                     && !report.push(LayoutIssue {
                         kind: LayoutIssueKind::EmptyPlaceholder,
@@ -454,7 +456,11 @@ pub fn lint_slide_deck(deck: &RichSlideDeck) -> LayoutLintReport {
                     return report;
                 }
             }
-            SlideMasterLayout::TitleAndContent | SlideMasterLayout::TwoColumn => {
+            SlideMasterLayout::TitleAndContent
+            | SlideMasterLayout::TwoColumn
+            | SlideMasterLayout::Comparison
+            | SlideMasterLayout::ContentWithCaption
+            | SlideMasterLayout::PictureWithCaption => {
                 if !has_title
                     && !report.push(LayoutIssue {
                         kind: LayoutIssueKind::EmptyPlaceholder,

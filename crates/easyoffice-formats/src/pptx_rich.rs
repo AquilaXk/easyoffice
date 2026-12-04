@@ -13,8 +13,7 @@ use crate::pptx_ext_write::{
     push_timing, run_effects, run_outline, xfrm_attrs,
 };
 use crate::pptx_master::{
-    slide_placeholder_specs, slide_placeholder_visibility, two_column_placeholder_specs,
-    PlaceholderSpec,
+    slide_placeholder_specs, slide_placeholder_visibility, split_placeholder_specs, PlaceholderSpec,
 };
 use crate::pptx_media::{relate_clip, PLAY_ON_CLICK};
 use crate::pptx_parity_ext::{
@@ -25,8 +24,7 @@ pub use crate::pptx_rich_read::unpack_pptx_rich;
 use crate::pptx_transition::{sound_xml, transition_xml};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{
-    pt_to_emu, pt_to_signed_emu, RichSlideDeck, SlideBox, SlideElement, SlideMasterLayout,
-    SlideTextAlign,
+    pt_to_emu, pt_to_signed_emu, RichSlideDeck, SlideBox, SlideElement, SlideTextAlign,
 };
 use crate::rich_slide_ext::{
     hex6, is_valid_src_pad, ElementFx, MediaPlaybackOpts, SlideDash, SlideExt, SlideMath,
@@ -289,7 +287,7 @@ impl SlideShapeEmitter<'_> {
                 }
                 push_effects(&mut self.xml, fx);
                 self.xml.push_str("</p:spPr><p:txBody>");
-                self.xml.push_str(&body_pr(" wrap=\"square\"", fx));
+                self.xml.push_str(&body_pr(" wrap=\"square\"", None, fx));
                 self.xml.push_str("<a:lstStyle/>");
                 if let Some(paras) = fx
                     .filter(|f| !f.paragraphs.is_empty())
@@ -366,7 +364,7 @@ impl SlideShapeEmitter<'_> {
                 );
                 push_effects(&mut self.xml, fx);
                 self.xml.push_str("</p:spPr><p:txBody>");
-                self.xml.push_str(&body_pr(" anchor=\"ctr\"", fx));
+                self.xml.push_str(&body_pr("", Some("ctr"), fx));
                 self.xml.push_str("<a:lstStyle/>");
                 if let Some(paras) = fx
                     .filter(|f| !f.paragraphs.is_empty())
@@ -643,6 +641,9 @@ pub fn pack_pptx_rich(
     let mut clips = ClipParts::new("ppt/media");
     let mut charts: Vec<(usize, String)> = Vec::new();
     let mut slide_entries: Vec<(String, Vec<u8>)> = Vec::with_capacity(deck.slides.len() * 4);
+    let mut comment_parts: HashMap<usize, String> = crate::pptx_comments::slide_comment_parts(deck)
+        .into_iter()
+        .collect();
 
     for (idx, slide) in deck.slides.iter().enumerate() {
         let n = idx + 1;
@@ -677,8 +678,9 @@ pub fn pack_pptx_rich(
             sid += 1;
         }
         if emit_body {
-            if slide.layout == SlideMasterLayout::TwoColumn {
-                let (left_spec, right_spec) = two_column_placeholder_specs(emu_w, emu_h);
+            if let Some((left_spec, right_spec)) =
+                split_placeholder_specs(slide.layout, emu_w, emu_h)
+            {
                 let mid = slide.bullets.len().div_ceil(2);
                 let left: Vec<&str> = slide.bullets[..mid].iter().map(String::as_str).collect();
                 let right: Vec<&str> = slide.bullets[mid..].iter().map(String::as_str).collect();
@@ -761,6 +763,7 @@ pub fn pack_pptx_rich(
                 "notesSlide",
                 format!("../notesSlides/notesSlide{n}.xml"),
             ));
+            next_rel += 1;
             slide_entries.push((
                 format!("ppt/notesSlides/notesSlide{n}.xml"),
                 notes_slide_xml(&slide.notes).into_bytes(),
@@ -776,6 +779,14 @@ pub fn pack_pptx_rich(
                     ("rId2", "slide", format!("../slides/slide{n}.xml")),
                 ]),
             ));
+        }
+        if let Some(xml) = comment_parts.remove(&n) {
+            s_rels.push((
+                format!("rId{next_rel}"),
+                "comments",
+                format!("../comments/comment{n}.xml"),
+            ));
+            slide_entries.push((format!("ppt/comments/comment{n}.xml"), xml.into_bytes()));
         }
         slide_entries.push((
             format!("ppt/slides/_rels/slide{n}.xml.rels"),

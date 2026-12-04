@@ -52,8 +52,12 @@ pub(crate) fn build_master_part(
             format!("../slideLayouts/slideLayout{k}.xml"),
         ));
     }
-    master_rels.push(("rId6".into(), "theme", "../theme/theme1.xml".into()));
-    let mut next_rel = 7usize;
+    master_rels.push((
+        format!("rId{}", SlideMasterLayout::THEME_REL_INDEX),
+        "theme",
+        "../theme/theme1.xml".into(),
+    ));
+    let mut next_rel = SlideMasterLayout::THEME_REL_INDEX + 1;
     let extra = write_master_elements_xml(
         &settings.master_elements,
         media,

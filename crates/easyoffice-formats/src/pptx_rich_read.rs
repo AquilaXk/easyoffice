@@ -8,6 +8,7 @@ use crate::ooxml_presentation::{
     extract_notes_xml_text, parse_slide_chart_xml, parse_slide_size_aspect, read_ppt_rels,
     resolve_ppt, utf8_entry, SLIDESHOW_MAIN_CT,
 };
+use crate::pptx_comments::{read_authors as read_comment_authors, read_comments};
 use crate::pptx_deck_settings::{read_deck_settings, read_handout_footer, HANDOUT_MASTER_PATH};
 use crate::pptx_ext_read::{
     apply_footer_ph, finish_ext, parse_bg, parse_timing, scan_fx, scan_text_fx, transform_group,
@@ -748,12 +749,15 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
     let mut slides = Vec::with_capacity(ordered_slides.len());
 
     let slide_paths: Vec<String> = ordered_slides.iter().map(|e| e.path.clone()).collect();
+    let comment_authors = read_comment_authors(&entry_map, &mut budget)?;
+    let mut total_comments = 0usize;
     for s_entry in ordered_slides {
         let s_xml = utf8_entry(s_entry, &s_entry.path)?;
         budget.charge(s_xml.len(), "PPTX 슬라이드 XML")?;
         let (dir, file) = s_entry.path.rsplit_once('/').unwrap_or(("", &s_entry.path));
         let rels_path = format!("{dir}/_rels/{file}.rels");
         let (mut slide_rels, mut layout_path, mut notes) = (HashMap::new(), None, String::new());
+        let mut comments = Vec::new();
         if let Some(&re) = entry_map.get(rels_path.as_str()) {
             let r_xml = utf8_entry(re, &rels_path)?;
             for (attrs, _) in extract_balanced_elements(r_xml, "Relationship") {
@@ -778,6 +782,15 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
                             notes = n;
                         }
                     }
+                }
+                if rt.ends_with("/comments") && comments.is_empty() {
+                    comments = read_comments(
+                        &entry_map,
+                        &tp,
+                        &comment_authors,
+                        &mut total_comments,
+                        &mut budget,
+                    )?;
                 }
                 slide_rels.insert(id.to_string(), tp);
             }
@@ -898,6 +911,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         acc.bullets.extend(acc.loose);
         let hidden = matches!(extract_attr(s_xml, "<p:sld", "show"), Some("0" | "false"));
         let mut ext = finish_ext(std::mem::take(&mut acc.x), &mut acc.els, hidden)?;
+        ext.comments = comments;
         ext.transition_dir = tr.dir;
         ext.advance_after_ms = tr.advance_after_ms;
         ext.no_click_advance = tr.no_click_advance;

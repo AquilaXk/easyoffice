@@ -15,11 +15,17 @@ use crate::rich_slide_media::MediaClip;
 pub use crate::rich_slide_table::TableSpan;
 use crate::{EasyOfficeError, RichImage};
 
+mod comments;
 mod deck;
 mod parity;
 mod shows;
+mod text_body;
 mod text_fx;
 mod transition;
+pub use comments::{
+    clean_comment_author, clean_comment_date, SlideComment, MAX_COMMENT_AUTHOR_CHARS,
+    MAX_COMMENT_TEXT_BYTES, MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,
+};
 pub use deck::{ColorScheme, DeckSettings, COLOR_SCHEME_SLOTS, MAX_SCHEME_NAME_CHARS};
 pub use parity::{
     check_spacing_cpt, validate_extrusion, validate_master_elements, validate_rich_paragraphs,
@@ -33,6 +39,7 @@ pub use shows::{
     clean_name, finish_custom_shows, finish_sections, CustomShow, DeckSection, MAX_CUSTOM_SHOWS,
     MAX_SECTIONS, MAX_SHAPE_NAME_CHARS, MAX_SHOW_SLIDES,
 };
+pub use text_body::{SlideTextAnchor, SlideTextDir};
 pub use text_fx::{
     canonical_motion_path, odp_unsaved_extras_warnings, SlideMath, TextEffects, TextGlow,
     TextReflection, TextWarp, MAX_DECK_EQUATIONS, MAX_GLOW_PT, MAX_PATH_CHARS, MAX_PATH_COMMANDS,
@@ -259,6 +266,11 @@ pub struct ElementFx {
     pub name: Option<String>,
     /// The object is not drawn on the slide or in the show (`p:cNvPr@hidden`), PD-445.
     pub hidden: bool,
+    /// Direction of the text (`a:bodyPr@vert`); `None` is horizontal, PD-449.
+    pub text_dir: Option<SlideTextDir>,
+    /// Vertical place of the text in its box (`a:bodyPr@anchor`); `None` is the default of the kind (top for a text box,
+    /// middle for a shape), PD-449.
+    pub text_anchor: Option<SlideTextAnchor>,
 }
 
 /// Furthest a padded `a:srcRect` side may reach out of the picture, in thousandths of a percent.
@@ -322,6 +334,8 @@ impl ElementFx {
                 .is_none_or(MediaPlaybackOpts::is_default)
             && self.name.is_none()
             && !self.hidden
+            && self.text_dir.is_none()
+            && self.text_anchor.is_none()
     }
 
     fn validate(&self) -> Result<(), EasyOfficeError> {
@@ -478,6 +492,8 @@ pub struct SlideExt {
     pub transition_sound: Option<SlideAnimSound>,
     /// Outline indentation levels (`0..=4`) parallel to `RichSlide::bullets`, PD-428.
     pub bullet_levels: Vec<u8>,
+    /// The 메모 of the slide in the order they were written, PD-449 (see `rich_slide_ext/comments.rs`).
+    pub comments: Vec<SlideComment>,
 }
 
 /// Slide transition effect.
@@ -683,6 +699,7 @@ impl SlideExt {
                 "슬라이드 본문 들여쓰기 수준은 0~{MAX_SLIDE_OUTLINE_LEVEL}이어야 합니다."
             )));
         }
+        comments::validate_list(&self.comments)?;
         self.validate_look()
     }
 

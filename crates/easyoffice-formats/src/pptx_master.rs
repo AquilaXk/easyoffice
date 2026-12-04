@@ -79,8 +79,21 @@ pub(crate) fn pptx_placeholder_boxes(
             EmuBox::new(838_200, 1_981_200, 10_515_600, 1_325_563),
             EmuBox::new(838_200, 3_429_000, 10_515_600, 1_600_200),
         ),
+        SlideMasterLayout::Comparison => (
+            EmuBox::new(839_788, 365_125, 10_515_600, 1_325_563),
+            EmuBox::new(839_788, 2_505_075, 5_157_787, 3_684_588),
+        ),
+        SlideMasterLayout::ContentWithCaption => (
+            EmuBox::new(839_788, 457_200, 3_932_237, 1_600_200),
+            EmuBox::new(5_183_188, 987_425, 6_172_200, 4_873_625),
+        ),
+        SlideMasterLayout::PictureWithCaption => (
+            EmuBox::new(839_788, 457_200, 3_932_237, 1_600_200),
+            EmuBox::new(839_788, 2_057_400, 3_932_237, 3_811_588),
+        ),
         SlideMasterLayout::TitleAndContent
         | SlideMasterLayout::TwoColumn
+        | SlideMasterLayout::TitleOnly
         | SlideMasterLayout::Blank => (
             EmuBox::new(838_200, 365_125, 10_515_600, 1_325_563),
             EmuBox::new(838_200, 1_825_625, 10_515_600, 4_381_500),
@@ -123,8 +136,23 @@ pub(crate) fn slide_placeholder_specs(
                 emu: body_emu,
             },
         ),
+        SlideMasterLayout::PictureWithCaption => (
+            PlaceholderSpec {
+                name: "Title 1",
+                ph_xml: "<p:ph type=\"title\"/>",
+                emu: title_emu,
+            },
+            PlaceholderSpec {
+                name: "Text Placeholder 3",
+                ph_xml: "<p:ph type=\"body\" sz=\"half\" idx=\"2\"/>",
+                emu: body_emu,
+            },
+        ),
         SlideMasterLayout::TitleAndContent
         | SlideMasterLayout::TwoColumn
+        | SlideMasterLayout::Comparison
+        | SlideMasterLayout::TitleOnly
+        | SlideMasterLayout::ContentWithCaption
         | SlideMasterLayout::Blank => (
             PlaceholderSpec {
                 name: "Title 1",
@@ -140,23 +168,57 @@ pub(crate) fn slide_placeholder_specs(
     }
 }
 
-/// Returns `(left_col, right_col)` placeholder specs matching `build_slide_layout_xml` (`twoObj`).
-pub(crate) fn two_column_placeholder_specs(
+/// The two content areas of a layout that splits the bullets in half (`콘텐츠 2개` and `비교`), as
+/// `(left, right)` placeholder specs matching `build_slide_layout_xml`; `None` for the other layouts.
+pub(crate) fn split_placeholder_specs(
+    layout: SlideMasterLayout,
     emu_w: u64,
     emu_h: u64,
-) -> (PlaceholderSpec, PlaceholderSpec) {
-    (
-        PlaceholderSpec {
-            name: "Content Placeholder 2",
-            ph_xml: "<p:ph idx=\"1\"/>",
-            emu: EmuBox::new(838_200, 1_825_625, 5_167_313, 4_381_500).scaled(emu_w, emu_h),
-        },
-        PlaceholderSpec {
-            name: "Content Placeholder 3",
-            ph_xml: "<p:ph idx=\"2\"/>",
-            emu: EmuBox::new(6_186_487, 1_825_625, 5_167_313, 4_381_500).scaled(emu_w, emu_h),
-        },
-    )
+) -> Option<(PlaceholderSpec, PlaceholderSpec)> {
+    let spec = |name, ph_xml, x, y, cx, cy| PlaceholderSpec {
+        name,
+        ph_xml,
+        emu: EmuBox::new(x, y, cx, cy).scaled(emu_w, emu_h),
+    };
+    match layout {
+        SlideMasterLayout::TwoColumn => Some((
+            spec(
+                "Content Placeholder 2",
+                "<p:ph idx=\"1\"/>",
+                838_200,
+                1_825_625,
+                5_167_313,
+                4_381_500,
+            ),
+            spec(
+                "Content Placeholder 3",
+                "<p:ph idx=\"2\"/>",
+                6_186_487,
+                1_825_625,
+                5_167_313,
+                4_381_500,
+            ),
+        )),
+        SlideMasterLayout::Comparison => Some((
+            spec(
+                "Content Placeholder 3",
+                "<p:ph idx=\"2\"/>",
+                839_788,
+                2_505_075,
+                5_157_787,
+                3_684_588,
+            ),
+            spec(
+                "Content Placeholder 5",
+                "<p:ph idx=\"4\"/>",
+                6_172_200,
+                2_505_075,
+                5_183_188,
+                3_684_588,
+            ),
+        )),
+        _ => None,
+    }
 }
 
 /// Date, footer and slide-number placeholders (bottom row of a 16:9 master, scaled to the slide size).
@@ -184,7 +246,10 @@ pub(crate) fn footer_placeholder_specs(emu_w: u64, emu_h: u64) -> [PlaceholderSp
 /// Returns `(emit_title, emit_body)` visibility flags for slide placeholders.
 #[inline]
 pub(crate) fn slide_placeholder_visibility(slide: &RichSlide) -> (bool, bool) {
-    if slide.layout == SlideMasterLayout::Blank {
+    if matches!(
+        slide.layout,
+        SlideMasterLayout::Blank | SlideMasterLayout::TitleOnly
+    ) {
         (!slide.title.is_empty(), !slide.bullets.is_empty())
     } else {
         (
@@ -207,8 +272,7 @@ pub(crate) fn odp_layout_boxes_pt(
         (base_w, base_h)
     };
     let (t_emu, b_emu) = pptx_placeholder_boxes(layout, emu_w, emu_h);
-    if layout == SlideMasterLayout::TwoColumn {
-        let (left, right) = two_column_placeholder_specs(emu_w, emu_h);
+    if let Some((left, right)) = split_placeholder_specs(layout, emu_w, emu_h) {
         return (t_emu.to_pt(), left.emu.to_pt(), Some(right.emu.to_pt()));
     }
     (t_emu.to_pt(), b_emu.to_pt(), None)
@@ -302,6 +366,102 @@ pub(crate) fn build_slide_master_xml(
     )
 }
 
+/// The placeholders of `콘텐츠 2개`, `비교`, `제목만`, `캡션 있는 콘텐츠` and `캡션 있는 그림`, at the standard 16:9
+/// positions of the layouts of that name (scaled to the slide size). Ids start at 2 after the group's own shape.
+fn push_layout_shapes(shapes: &mut String, layout: SlideMasterLayout, emu_w: u64, emu_h: u64) {
+    let (title, body) = pptx_placeholder_boxes(layout, emu_w, emu_h);
+    let heading = |x, w| EmuBox::new(x, 1_681_163, w, 823_912).scaled(emu_w, emu_h);
+    let caption = EmuBox::new(839_788, 2_057_400, 3_932_237, 3_811_588).scaled(emu_w, emu_h);
+    let title_anchor = match layout {
+        SlideMasterLayout::ContentWithCaption | SlideMasterLayout::PictureWithCaption => "b",
+        _ => "ctr",
+    };
+    let title_sz = matches!(
+        layout,
+        SlideMasterLayout::ContentWithCaption | SlideMasterLayout::PictureWithCaption
+    )
+    .then_some(3200);
+    shapes.push_str(&layout_placeholder_sp(
+        2,
+        "Title 1",
+        "<p:ph type=\"title\"/>",
+        title,
+        title_sz,
+        None,
+        title_anchor,
+    ));
+    let mut next_id = 3;
+    let mut add = |name: &str, ph: &str, emu: EmuBox, sz: Option<u32>, anchor: &str| {
+        shapes.push_str(&layout_placeholder_sp(
+            next_id, name, ph, emu, sz, None, anchor,
+        ));
+        next_id += 1;
+    };
+    match layout {
+        SlideMasterLayout::TwoColumn => {
+            if let Some((left, right)) = split_placeholder_specs(layout, emu_w, emu_h) {
+                add(left.name, left.ph_xml, left.emu, None, "t");
+                add(right.name, right.ph_xml, right.emu, None, "t");
+            }
+        }
+        SlideMasterLayout::Comparison => {
+            if let Some((left, right)) = split_placeholder_specs(layout, emu_w, emu_h) {
+                add(
+                    "Text Placeholder 2",
+                    "<p:ph type=\"body\" idx=\"1\"/>",
+                    heading(839_788, 5_157_787),
+                    Some(2400),
+                    "b",
+                );
+                add(left.name, left.ph_xml, left.emu, None, "t");
+                add(
+                    "Text Placeholder 4",
+                    "<p:ph type=\"body\" sz=\"quarter\" idx=\"3\"/>",
+                    heading(6_172_200, 5_183_188),
+                    Some(2400),
+                    "b",
+                );
+                add(right.name, right.ph_xml, right.emu, None, "t");
+            }
+        }
+        SlideMasterLayout::ContentWithCaption => {
+            add(
+                "Content Placeholder 2",
+                "<p:ph idx=\"1\"/>",
+                body,
+                Some(3200),
+                "t",
+            );
+            add(
+                "Text Placeholder 3",
+                "<p:ph type=\"body\" sz=\"half\" idx=\"2\"/>",
+                caption,
+                Some(1600),
+                "t",
+            );
+        }
+        SlideMasterLayout::PictureWithCaption => {
+            let picture =
+                EmuBox::new(5_183_188, 987_425, 6_172_200, 4_873_625).scaled(emu_w, emu_h);
+            add(
+                "Picture Placeholder 2",
+                "<p:ph type=\"pic\" idx=\"1\"/>",
+                picture,
+                Some(3200),
+                "t",
+            );
+            add(
+                "Text Placeholder 3",
+                "<p:ph type=\"body\" sz=\"half\" idx=\"2\"/>",
+                body,
+                Some(1600),
+                "t",
+            );
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn build_slide_layout_xml(layout: SlideMasterLayout, emu_w: u64, emu_h: u64) -> String {
     let mut shapes = String::new();
     match layout {
@@ -368,36 +528,12 @@ pub(crate) fn build_slide_layout_xml(layout: SlideMasterLayout, emu_w: u64, emu_
                 "t",
             ));
         }
-        SlideMasterLayout::TwoColumn => {
-            let (t_emu, _) = pptx_placeholder_boxes(layout, emu_w, emu_h);
-            let (left, right) = two_column_placeholder_specs(emu_w, emu_h);
-            shapes.push_str(&layout_placeholder_sp(
-                2,
-                "Title 1",
-                "<p:ph type=\"title\"/>",
-                t_emu,
-                None,
-                None,
-                "ctr",
-            ));
-            shapes.push_str(&layout_placeholder_sp(
-                3,
-                left.name,
-                left.ph_xml,
-                left.emu,
-                None,
-                None,
-                "t",
-            ));
-            shapes.push_str(&layout_placeholder_sp(
-                4,
-                right.name,
-                right.ph_xml,
-                right.emu,
-                None,
-                None,
-                "t",
-            ));
+        SlideMasterLayout::TwoColumn
+        | SlideMasterLayout::Comparison
+        | SlideMasterLayout::TitleOnly
+        | SlideMasterLayout::ContentWithCaption
+        | SlideMasterLayout::PictureWithCaption => {
+            push_layout_shapes(&mut shapes, layout, emu_w, emu_h);
         }
         SlideMasterLayout::Blank => {}
     }
