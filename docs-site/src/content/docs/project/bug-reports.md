@@ -1,13 +1,13 @@
 ---
 title: 문제 신고
-description: 버그는 이슈 양식으로, 보안 문제는 비공개로 신고합니다.
+description: 버그 신고와 기능 요청은 이슈 양식으로, 보안 문제는 비공개로 신고합니다.
 ---
 
-EasyOffice는 개인 프로젝트입니다. 신고 방법은 아래 두 가지입니다.
+EasyOffice는 개인 프로젝트입니다. 이슈는 버그 신고와 기능 요청, 두 양식으로만 받고 PR은 받지 않습니다. 보안 문제는 비공개로 신고합니다.
 
 ## 버그 신고
 
-버그는 [이슈 양식](https://github.com/AquilaXk/easyoffice/issues/new/choose)으로만 받습니다. 아래 내용을 적어 주세요.
+버그는 [이슈 양식](https://github.com/AquilaXk/easyoffice/issues/new/choose)의 버그 신고로 받습니다. 아래 내용을 적어 주세요.
 
 - 모듈(문서, 한글, 시트, 슬라이드, PDF, BASE, BOARD 등)
 - 운영체제
@@ -17,7 +17,9 @@ EasyOffice는 개인 프로젝트입니다. 신고 방법은 아래 두 가지�
 
 파일에 개인정보나 기밀이 없는지 먼저 확인해 주세요.
 
-기능 요청과 PR은 받지 않습니다. 자세한 안내는 저장소의 [CONTRIBUTING.md](https://github.com/AquilaXk/easyoffice/blob/main/CONTRIBUTING.md)에 있습니다.
+## 기능 요청
+
+같은 이슈 양식의 기능 요청으로 받습니다. 모듈, 해결하려는 문제, 원하는 동작, 대안을 적어 주세요. 요청은 프로젝트의 완성도 기준 안에서 판단하고, 범위 밖이면 이유를 달아 닫습니다. PR은 받지 않습니다. 자세한 안내는 저장소의 [CONTRIBUTING.md](https://github.com/AquilaXk/easyoffice/blob/main/CONTRIBUTING.md)에 있습니다.
 
 ## 보안 문제 신고
 

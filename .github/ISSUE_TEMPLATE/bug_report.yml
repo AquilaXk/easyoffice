@@ -5,9 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        기능 요청과 PR은 받지 않습니다. 버그 신고만 받습니다. 보안 문제는 이슈로 올리지 말고 [SECURITY.md](https://github.com/AquilaXk/easyoffice/blob/main/SECURITY.md)의 비공개 신고를 이용해 주세요.
+        이슈는 버그 신고와 기능 요청으로만 받습니다. 기능 요청은 별도 양식을 이용해 주세요. PR은 받지 않습니다. 보안 문제는 이슈로 올리지 말고 [SECURITY.md](https://github.com/AquilaXk/easyoffice/blob/main/SECURITY.md)의 비공개 신고를 이용해 주세요.
 
-        Feature requests and pull requests are not accepted. Only bug reports are. Do not file security problems here; use the private report described in [SECURITY.md](https://github.com/AquilaXk/easyoffice/blob/main/SECURITY.md).
+        Issues are accepted only as bug reports and feature requests; use the separate form for feature requests. Pull requests are not accepted. Do not file security problems here; use the private report described in [SECURITY.md](https://github.com/AquilaXk/easyoffice/blob/main/SECURITY.md).
 
         한글(HWP/HWPX) 문서 문제는 먼저 한글 엔진 원본 데모에서 같은 파일과 순서로 확인해 주세요. 거기서도 같은 문제가 나면 원본 엔진 저장소에 신고해 주세요.
 

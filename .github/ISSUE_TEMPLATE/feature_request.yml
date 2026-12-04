@@ -1,0 +1,72 @@
+name: 기능 요청 / Feature request
+title: "[기능] "
+description: 있었으면 하는 기능을 알려 주세요. / Suggest a feature you would like to see.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        이슈는 버그 신고와 기능 요청으로만 받습니다. PR은 받지 않습니다. 보안 문제는 이슈로 올리지 말고 [SECURITY.md](https://github.com/AquilaXk/easyoffice/blob/main/SECURITY.md)의 비공개 신고를 이용해 주세요.
+
+        Issues are accepted only as bug reports and feature requests. Pull requests are not accepted. Do not file security problems here; use the private report described in [SECURITY.md](https://github.com/AquilaXk/easyoffice/blob/main/SECURITY.md).
+
+        요청은 프로젝트의 완성도 기준 안에서 판단합니다. 범위 밖이면 이유를 적어 닫습니다. / Requests are judged against the project's completeness criteria. Out-of-scope requests are closed with a reason.
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 모듈 / Module
+      options:
+        - 문서 / Document
+        - 시트 / Sheet
+        - 슬라이드 / Slides
+        - PDF
+        - 한글 (HWP/HWPX) / HWP
+        - Pages
+        - BASE
+        - BOARD
+        - 코파일럿 / Copilot
+        - 변환 / Conversion
+        - 기타 / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 문제 또는 필요 / Describe the problem
+      description: 이 기능이 풀어 줄 문제를 적어 주세요. / A clear description of the problem this feature would solve.
+      placeholder: "예: 표를 붙여 넣을 때마다 서식이 깨져서... / e.g. Every time I paste a table, the formatting breaks..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 원하는 동작 / Describe the solution you'd like
+      description: 어떻게 동작하면 좋을지 적어 주세요. / A clear description of what you would like to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 대안 / Alternatives considered
+      description: 지금 쓰고 있는 우회 방법이나 생각해 본 다른 방식이 있으면 적어 주세요. / Any workarounds or alternative solutions you have considered.
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 추가 맥락 / Additional context
+      description: 화면 캡처나 예시 파일을 붙여 주세요. 파일에는 개인정보와 기밀이 없어야 합니다. / Add screenshots or sample files. They must contain no personal or confidential data.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 확인 / Checklist
+      options:
+        - label: 같은 요청이 이미 올라와 있는지 이슈 목록을 검색했습니다. / I searched the existing issues for the same request.
+          required: true

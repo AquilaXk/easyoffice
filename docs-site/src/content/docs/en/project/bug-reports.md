@@ -1,13 +1,13 @@
 ---
 title: Reporting issues
-description: Report bugs with the issue form, and security problems privately.
+description: Report bugs and request features with the issue forms, and report security problems privately.
 ---
 
-EasyOffice is a personal project. There are two ways to report a problem.
+EasyOffice is a personal project. Issues are accepted only through the two issue forms, bug report and feature request. Pull requests are not accepted. Security problems are reported privately.
 
 ## Bug reports
 
-Bugs are accepted only through the [issue form](https://github.com/AquilaXk/easyoffice/issues/new/choose). Please include:
+Bugs are reported with the bug report option of the [issue form](https://github.com/AquilaXk/easyoffice/issues/new/choose). Please include:
 
 - The module (document, Hangul, sheet, slide, PDF, BASE, BOARD and so on)
 - The operating system
@@ -17,7 +17,9 @@ Bugs are accepted only through the [issue form](https://github.com/AquilaXk/easy
 
 Please check first that the file holds no personal or confidential data.
 
-Feature requests and pull requests are not accepted. More details are in the repository's [CONTRIBUTING.md](https://github.com/AquilaXk/easyoffice/blob/main/CONTRIBUTING.md).
+## Feature requests
+
+Use the feature request option of the same issue form. Name the module, the problem you want solved, the behavior you would like and any alternatives. Requests are judged against the project's completeness criteria, and out-of-scope ones are closed with a reason. Pull requests are not accepted. More details are in the repository's [CONTRIBUTING.md](https://github.com/AquilaXk/easyoffice/blob/main/CONTRIBUTING.md).
 
 ## Security reports
 

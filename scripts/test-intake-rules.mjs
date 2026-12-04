@@ -4,14 +4,27 @@ import test from "node:test";
 import { findIntakeViolations } from "./intake-rules.mjs";
 import { readText } from "./test-support/read-text.mjs";
 
-test("allows the bug report form, its config and CONTRIBUTING", () => {
-  const paths = [".github/ISSUE_TEMPLATE/bug_report.yml", ".github/ISSUE_TEMPLATE/config.yml", "CONTRIBUTING.md"];
-  assert.deepEqual(findIntakeViolations(paths), []);
+const FORMS = [
+  ".github/ISSUE_TEMPLATE/bug_report.yml",
+  ".github/ISSUE_TEMPLATE/feature_request.yml",
+  ".github/ISSUE_TEMPLATE/config.yml",
+];
+
+test("allows the two issue forms, the config and CONTRIBUTING", () => {
+  assert.deepEqual(findIntakeViolations([...FORMS, "CONTRIBUTING.md"]), []);
+});
+
+test("requires both the bug report and the feature request form", () => {
+  for (const missing of [FORMS[0], FORMS[1]]) {
+    const problems = findIntakeViolations(FORMS.filter((path) => path !== missing));
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /required issue form is missing/);
+  }
 });
 
 test("rejects other issue forms, pull request templates and label configuration", () => {
   const bad = [
-    ".github/ISSUE_TEMPLATE/feature_request.yml",
+    ".github/ISSUE_TEMPLATE/question.yml",
     ".github/PULL_REQUEST_TEMPLATE.md",
     "docs/pull_request_template.md",
     ".github/PULL_REQUEST_TEMPLATE/default.md",
@@ -19,11 +32,21 @@ test("rejects other issue forms, pull request templates and label configuration"
     ".github/labeler.yaml",
     ".github/ISSUE_TEMPLATE.md",
   ];
-  assert.equal(findIntakeViolations(bad).length, bad.length);
+  assert.equal(findIntakeViolations([...FORMS, ...bad]).length, bad.length);
 });
 
-test("the bug report form is bug-only, keeps blank issues off and the two required checks", () => {
+test("the feature request form has the module, problem and duplicate check, and no labels", () => {
+  const form = readText(new URL("../.github/ISSUE_TEMPLATE/feature_request.yml", import.meta.url));
+  assert.match(form, /^title: "\[기능\] "$/m);
+  assert.doesNotMatch(form, /^labels:/m);
+  const ids = [...form.matchAll(/^ {4}id: (\S+)$/gm)].map((match) => match[1]);
+  assert.deepEqual(ids, ["module", "problem", "solution", "alternatives", "context", "checks"]);
+  assert.equal((form.match(/required: true/g) ?? []).length, 4);
+});
+
+test("the bug report form keeps the module and required checks, and blank issues stay off", () => {
   const form = readText(new URL("../.github/ISSUE_TEMPLATE/bug_report.yml", import.meta.url));
+  assert.match(form, /^ {4}id: module$/m);
   assert.match(form, /labels: \["bug"\]/);
   assert.equal((form.match(/required: true/g) ?? []).length >= 9, true);
   const config = readText(new URL("../.github/ISSUE_TEMPLATE/config.yml", import.meta.url));

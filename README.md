@@ -211,7 +211,7 @@ cargo run -p easyoffice-app -- --self-test
 
 ## 문제 신고
 
-버그는 [이슈 양식](https://github.com/AquilaXk/easyoffice/issues/new/choose)으로 신고해 주세요. 기능 요청과 PR은 받지 않습니다. 자세한 내용은 [CONTRIBUTING.md](CONTRIBUTING.md), 보안 취약점은 [SECURITY.md](SECURITY.md)를 참고하세요.
+버그 신고와 기능 요청은 [이슈 양식](https://github.com/AquilaXk/easyoffice/issues/new/choose)으로 받습니다. PR은 받지 않습니다. 자세한 내용은 [CONTRIBUTING.md](CONTRIBUTING.md), 보안 취약점은 [SECURITY.md](SECURITY.md)를 참고하세요.
 
 ## 후원
 

@@ -7566,3 +7566,10 @@
 - **재사용 판단 (구현 원칙 3단계)** (1) playwright-core·ffmpeg·cwebp·ImageMagick을 그대로 쓴다. (2) 이미 쓰는 `scripts/webkit-dom/support.mjs`(엔진 기동, 브라우저 로딩)를 재사용한다. (3) 별 많은 데스크톱 앱 저장소 사례 조사(공식 사이트는 지연 로드 `<video>`와 WebP 포스터·다중 해상도 WebP, README는 정지 이미지 히어로와 라이트·다크 한 쌍, 움짤은 README당 1개 이하)에서 배치만 따랐다. 허용 라이선스의 Starlight용 영상·갤러리 컴포넌트를 찾지 못해 `Clip.astro`는 널리 쓰는 영상 지연 로드 방식(IntersectionObserver)대로 새로 썼고 이식한 외부 코드는 없다.
 - **Verified by** `node scripts/capture-site-media.mjs`, `npm run build`(내부 링크 검사 통과), `scripts/test-site-media.mjs`, `scripts/check-repo-hygiene.mjs`.
 
+
+## PD-441 — 이슈는 버그 신고와 기능 요청 두 양식으로만 받는다 (2026-12-04)
+- **Status** Implemented (`chore/issue-forms`).
+- **Context** QA 요청(2026-12-04): 이슈를 버그 신고와 기능 요청으로만 쓰게 한다. 이전에는 기능 요청을 받지 않았다(PD-274).
+- **Decision** (1) `.github/ISSUE_TEMPLATE/`에 `bug_report.yml`과 `feature_request.yml` 두 양식만 둔다. 기능 요청 양식은 모듈·문제·원하는 동작·대안·추가 맥락·중복 확인으로 이루어지고 제목 접두는 `[기능] `이며 라벨 필드는 없다. (2) 빈 이슈는 계속 끄고(`blank_issues_enabled: false`) PR은 받지 않으며 보안은 비공개 신고(Security Advisories)만 쓴다. (3) 기능 요청은 PD-438 완성도 기준 안에서 판단하고 범위 밖은 이유를 달아 닫는다. (4) 위생 가드(`scripts/intake-rules.mjs`)는 두 양식이 모두 있어야 통과하고 다른 양식·PR 템플릿·라벨 설정은 계속 막는다.
+- **재사용 판단 (구현 원칙 3단계)** (1)(2) 해당 없음(양식은 설정 파일). (3) 필드 구성은 별 많은 데스크톱 앱 저장소의 기능 요청 양식(문제·해결·대안·추가 맥락)을 따랐고 모듈 선택과 중복 확인을 더했다.
+- **Verified by** `scripts/test-intake-rules.mjs`, `scripts/check-repo-hygiene.mjs`, `npm run build`(내부 링크 검사).
