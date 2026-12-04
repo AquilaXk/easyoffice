@@ -606,11 +606,13 @@ fn chain_bench() {
 }
 
 /// The request of a workbook with an array formula settles it and then calculates each formula
-/// target; the targets share the deadline of the request instead of each getting a new one.
+/// target; the targets share the deadline of the request instead of each getting a new one. The time
+/// each target is given is recorded (no wall-clock bound, so a loaded machine cannot flip it): a
+/// shared deadline hands out what is left, which never grows and ends below the whole limit, while a
+/// fresh deadline per target would hand every target the whole limit.
 #[test]
 fn formula_targets_of_a_workbook_with_arrays_share_one_deadline() {
     const TARGETS: usize = 30;
-    let one = one_cell();
     let mut wb = heavy_workbook(0);
     wb.set_cell("Sheet1", "AD1", "=SEQUENCE(3)").unwrap();
     assert!(wb.has_array_formulas());
@@ -622,19 +624,23 @@ fn formula_targets_of_a_workbook_with_arrays_share_one_deadline() {
             anchor: None,
         })
         .collect();
-    let start = Instant::now();
-    let batch = wb.evaluate_targets_within(&targets, one * 4);
-    let took = start.elapsed();
-    assert!(batch.timed_out, "the targets did not fit the limit");
+    let limit = MAX_EVAL_TIME;
+    crate::deadline::TARGET_LIMITS.with_borrow_mut(Vec::clear);
+    let batch = wb.evaluate_targets_within(&targets, limit);
+    let given = crate::deadline::TARGET_LIMITS.with_borrow(Clone::clone);
+    assert!(!batch.timed_out, "the targets fit the limit");
+    assert_eq!(given.len(), TARGETS, "every target ran on the session");
     assert!(
-        took < one * 15,
-        "{took:?} against {one:?} a target: the limit was not shared"
+        given.windows(2).all(|w| w[1] <= w[0]),
+        "the time left grew: {given:?}"
     );
-    let done = (0..TARGETS).filter(|&i| !batch.is_unreached(i)).count();
-    assert!(done > 0 && done < TARGETS, "{done}");
     assert!(
-        (0..TARGETS).all(|i| batch.is_unreached(i) || batch.values[i].as_number().is_some()),
-        "a target that has a value has its real one"
+        given[TARGETS - 1] < limit,
+        "the last target got the whole limit again: the limit was not shared"
+    );
+    assert!(
+        (0..TARGETS).all(|i| !batch.is_unreached(i) && batch.values[i].as_number().is_some()),
+        "every target has its real value"
     );
 }
 

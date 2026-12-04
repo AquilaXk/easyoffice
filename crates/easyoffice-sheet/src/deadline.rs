@@ -27,6 +27,12 @@ pub(crate) const POLL_STEPS_MASK: usize = POLL_STEPS - 1;
 /// each reads the clock about every 16 cells.
 const ROOT_TICKS: u32 = 64;
 
+#[cfg(test)]
+thread_local! {
+    /// The time left that each formula target of a settled request was given, in order.
+    pub(crate) static TARGET_LIMITS: std::cell::RefCell<Vec<Duration>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The deadline and the tick counter of one evaluation pass.
 #[derive(Debug, Default)]
 pub(crate) struct Clock {
@@ -326,6 +332,8 @@ impl WorkbookEngine {
             let expr = target.expr.trim();
             let value = if crate::parser::strip_open_formula_prefix(expr).is_some() {
                 let left = limit.saturating_sub(start.elapsed());
+                #[cfg(test)]
+                TARGET_LIMITS.with_borrow_mut(|limits| limits.push(left));
                 let (value, expired) =
                     settled
                         .session

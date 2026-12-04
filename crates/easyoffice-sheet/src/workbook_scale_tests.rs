@@ -7,8 +7,15 @@ use std::time::Instant;
 
 const SHEETS: usize = 40;
 const ROWS: usize = 200;
-/// Twice the formulas: linear work is about 2x, a quadratic pass about 4x.
-const MAX_RATIO: f64 = 2.7;
+/// How many times the formulas the large workbook has.
+const GROWTH: usize = 4;
+/// Alternating runs of the two sizes; the best of each is compared.
+const RUNS: usize = 9;
+/// Wall-clock cost is the only handle on this property: the cost of naming a sheet is not a step the
+/// evaluator counts, so no counter sees a quadratic lookup. The ratio is wide for that reason: linear
+/// work is about 4x, a quadratic pass about 16x, and the limit sits at twice the linear ratio so that
+/// a loaded machine does not flip it while a quadratic pass still fails.
+const MAX_RATIO: f64 = 8.0;
 
 /// `S0!A{r} = r`, `S{k}!A{r} = S{k-1}!A{r} + 1`: every formula names its sheet in its own string.
 fn chain_workbook(sheets: usize, rows: usize) -> WorkbookEngine {
@@ -90,16 +97,21 @@ fn sheet_names_resolve_by_identity_not_by_spelling_or_quotes() {
 #[test]
 fn evaluating_a_sheet_chain_scales_with_the_formula_count() {
     let small = chain_workbook(SHEETS, ROWS);
-    let large = chain_workbook(SHEETS, 2 * ROWS);
-    let t_small = best_of(5, || {
-        evaluate_sheet_cells(&small, &format!("S{}", SHEETS - 1), ROWS);
-    });
-    let t_large = best_of(5, || {
-        evaluate_sheet_cells(&large, &format!("S{}", SHEETS - 1), 2 * ROWS);
-    });
+    let large = chain_workbook(SHEETS, GROWTH * ROWS);
+    let last = format!("S{}", SHEETS - 1);
+    // The runs alternate, so a stretch of load hits both sizes, and each size keeps its best run.
+    let (mut t_small, mut t_large) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..RUNS {
+        t_small = t_small.min(best_of(1, || {
+            evaluate_sheet_cells(&small, &last, ROWS);
+        }));
+        t_large = t_large.min(best_of(1, || {
+            evaluate_sheet_cells(&large, &last, GROWTH * ROWS);
+        }));
+    }
     assert!(
         t_large < t_small * MAX_RATIO,
-        "2x the rows took {:.1}x the time ({:.1} ms -> {:.1} ms)",
+        "{GROWTH}x the rows took {:.1}x the time ({:.1} ms -> {:.1} ms)",
         t_large / t_small,
         t_small * 1e3,
         t_large * 1e3
