@@ -13,8 +13,8 @@ use easyoffice_formats::native_package::PackageKind;
 use easyoffice_formats::{
     evaluate_table_formulas, CellMerge, CellStyle, DecodedContent, DecodedDocument, DocumentFormat,
     EasyOfficeError, OdsUnpacked, PdfWriteOptions, RichAlignment, RichBlock, RichField, RichImage,
-    RichListKind, RichParagraph, RichRun, RichScript, RichSlideDeck, RichToc, SheetStyling,
-    StrictJsonValue, TableCellLink, UniversalFormatConverter,
+    RichListKind, RichParagraph, RichRun, RichScript, RichSlideDeck, SheetStyling, StrictJsonValue,
+    TableCellLink, UniversalFormatConverter,
 };
 use easyoffice_sheet::PackedCellCoordinate;
 use std::collections::HashSet;
@@ -148,13 +148,7 @@ pub(crate) fn write_paragraph(out: &mut String, p: &RichParagraph) {
             push_json_str(out, copy);
         }
     }
-    match p.toc {
-        Some(RichToc::Title) => out.push_str(",\"toc\":0"),
-        Some(RichToc::Entry(level)) => {
-            let _ = write!(out, ",\"toc\":{level}");
-        }
-        None => {}
-    }
+    convert_structured_word::write_toc(out, p);
     if let Some(l) = p.list {
         let token = match l {
             RichListKind::Bullet => "bullet",
@@ -964,6 +958,8 @@ mod char_advanced_tests;
 mod char_open_type_tests;
 #[cfg(test)]
 mod font_face_tests;
+#[cfg(test)]
+mod generated_block_tests;
 #[cfg(test)]
 mod page_break_tests;
 #[cfg(test)]

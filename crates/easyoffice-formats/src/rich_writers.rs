@@ -215,7 +215,7 @@ fn push_docx_paragraph(
     let list_kind = list_kind_of(p);
     let is_task = list_kind == Some(RichListKind::Task) && p.toc.is_none();
     let style = if let Some(role) = p.toc {
-        Some(docx_toc_style_id(role))
+        Some(docx_toc_style_id(role, p.block_source()))
     } else if (1..=6).contains(&p.heading_level) {
         Some(format!("Heading{}", p.heading_level))
     } else if p.caption {
@@ -261,6 +261,7 @@ fn push_docx_paragraph(
         || !frame_pr.is_empty()
         || !borders.is_empty()
         || p.page_break_before
+        || p.word.suppress_line_numbers
         || sect_pr.is_some()
     {
         out.push_str("<w:pPr>");
@@ -273,6 +274,9 @@ fn push_docx_paragraph(
         out.push_str(&frame_pr);
         if let Some(run) = num_run {
             out.push_str(&docx_num_pr(run, p));
+        }
+        if p.word.suppress_line_numbers {
+            out.push_str("<w:suppressLineNumbers/>");
         }
         out.push_str(&borders);
         out.push_str(&tabs);

@@ -3,7 +3,7 @@
 //! `w:sdt` with `docPartGallery` "Table of Contents", ODT `text:table-of-content`). The readers
 //! recover the role from the style name alone, so a file from another word processor reads the same.
 
-use crate::rich_document::{RichBlock, RichParagraph, RichToc, MAX_TOC_LEVEL};
+use crate::rich_document::{RichBlock, RichParagraph, RichToc, RichTocSource, MAX_TOC_LEVEL};
 
 /// Indent added per entry level, in twips (about 0.4 cm).
 const TOC_INDENT_TWIPS: u32 = 220;
@@ -22,13 +22,34 @@ pub(crate) fn is_toc_block(block: &RichBlock) -> bool {
 fn docx_field_begin(shape: &TocShape) -> String {
     let levels = shape.levels;
     let no_pages = if shape.dots.is_none() { " \\n" } else { "" };
+    let instruction = shape
+        .source
+        .instruction(shape.dots.is_none())
+        .unwrap_or_else(|| format!(" TOC \\o \"1-{levels}\" \\h{no_pages} "));
     format!(
-        "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> TOC \\o \"1-{levels}\" \\h{no_pages} </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>"
+        "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{instruction}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>"
     )
 }
 
+/// A paragraph inside the field of a block: an entry, or the letter line of an index.
+fn entry_source(block: Option<&RichBlock>) -> Option<&RichTocSource> {
+    match block {
+        Some(RichBlock::Paragraph(p))
+            if matches!(p.toc, Some(RichToc::Entry(_) | RichToc::Group)) =>
+        {
+            Some(p.block_source())
+        }
+        _ => None,
+    }
+}
+
 fn is_entry(block: Option<&RichBlock>) -> bool {
-    matches!(block, Some(RichBlock::Paragraph(p)) if matches!(p.toc, Some(RichToc::Entry(_))))
+    entry_source(block).is_some()
+}
+
+/// Whether `block` goes on the field that `blocks[index]` is in (two blocks of different sources are two fields).
+fn continues_field(blocks: &[RichBlock], index: usize, other: Option<&RichBlock>) -> bool {
+    entry_source(other).is_some() && entry_source(other) == entry_source(blocks.get(index))
 }
 
 /// Field markup to put before and after the runs of the paragraph at `index` (`(begin, end)`, both empty
@@ -42,8 +63,8 @@ pub(crate) fn docx_field_edges_cached(
         *cache = None;
         return (String::new(), "");
     }
-    let first = index == 0 || !is_entry(blocks.get(index - 1));
-    let last = !is_entry(blocks.get(index + 1));
+    let first = index == 0 || !continues_field(blocks, index, blocks.get(index - 1));
+    let last = !continues_field(blocks, index, blocks.get(index + 1));
     let begin = if first {
         let shape = cache.get_or_insert_with(|| shape_from(blocks, index));
         docx_field_begin(shape)
@@ -69,15 +90,29 @@ pub(crate) fn docx_field_edges(blocks: &[RichBlock], index: usize) -> (String, &
 pub(crate) struct TocShape {
     levels: u8,
     dots: Option<bool>,
+    source: RichTocSource,
+}
+
+/// The source of the generated block that starts at `index`.
+fn source_at(blocks: &[RichBlock], index: usize) -> RichTocSource {
+    match blocks.get(index) {
+        Some(RichBlock::Paragraph(p)) => p.block_source().clone(),
+        _ => RichTocSource::Headings,
+    }
 }
 
 /// The shape of the block whose paragraphs run on from `index`.
 pub(crate) fn shape_from(blocks: &[RichBlock], index: usize) -> TocShape {
+    let source = source_at(blocks, index);
     let mut shape = TocShape {
         levels: 1,
         dots: None,
+        source: source.clone(),
     };
-    for block in blocks[index..].iter().take_while(|b| is_toc_block(b)) {
+    let same_block = |b: &&RichBlock| {
+        is_toc_block(b) && matches!(b, RichBlock::Paragraph(p) if *p.block_source() == source)
+    };
+    for block in blocks[index..].iter().take_while(same_block) {
         if let RichBlock::Paragraph(p) = block {
             if let Some(RichToc::Entry(level)) = p.toc {
                 shape.levels = shape.levels.max(level);
@@ -102,6 +137,21 @@ pub(crate) fn docx_toc_tabs(p: &RichParagraph) -> String {
             "<w:tabs><w:tab w:val=\"right\" w:leader=\"{}\" w:pos=\"{DOCX_TAB_POS_TWIPS}\"/></w:tabs>",
             if p.toc_dots { "dot" } else { "none" }
         ),
+        (
+            Some(RichToc::Entry(_)),
+            None,
+        ) if matches!(
+            p.block_source(),
+            RichTocSource::Index {
+                right_align: true,
+                ..
+            }
+        ) =>
+        {
+            format!(
+                "<w:tabs><w:tab w:val=\"right\" w:leader=\"dot\" w:pos=\"{DOCX_TAB_POS_TWIPS}\"/></w:tabs>"
+            )
+        }
         _ => String::new(),
     }
 }
@@ -169,16 +219,46 @@ fn odt_toc_open(shape: &TocShape) -> String {
     xml
 }
 
-pub(crate) fn docx_toc_style_id(role: RichToc) -> String {
-    match role {
-        RichToc::Title => "TOCHeading".to_string(),
-        RichToc::Entry(level) => format!("TOC{level}"),
+/// The style id of a paragraph of a block: the `TOC` styles of the headings, `TableofFigures` for the captions and
+/// the `Index` styles for an index.
+pub(crate) fn docx_toc_style_id(role: RichToc, source: &RichTocSource) -> String {
+    match (role, source) {
+        (RichToc::Entry(_), RichTocSource::Captions { .. }) => "TableofFigures".to_string(),
+        (RichToc::Entry(level), RichTocSource::Index { .. }) => format!("Index{level}"),
+        (RichToc::Group, _) => "IndexHeading".to_string(),
+        (RichToc::Title, _) => "TOCHeading".to_string(),
+        (RichToc::Entry(level), RichTocSource::Headings) => format!("TOC{level}"),
+    }
+}
+
+/// The names of the styles of a block in the reading direction (`style id`, `w:name`) that are not the `TOC` ones.
+pub(crate) fn generated_role_from_name(name: &str, source: &RichTocSource) -> Option<RichToc> {
+    let compact: String = name
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '_')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    match source {
+        RichTocSource::Headings => None,
+        RichTocSource::Captions { .. } => {
+            (compact == "tableoffigures").then_some(RichToc::Entry(1))
+        }
+        RichTocSource::Index { .. } => {
+            let rest = compact.strip_prefix("index")?;
+            if rest == "heading" {
+                return Some(RichToc::Group);
+            }
+            rest.parse::<u8>()
+                .ok()
+                .filter(|n| (1..=MAX_TOC_LEVEL).contains(n))
+                .map(RichToc::Entry)
+        }
     }
 }
 
 pub(crate) fn odt_toc_style_name(role: RichToc) -> String {
     match role {
-        RichToc::Title => "Contents_20_Heading".to_string(),
+        RichToc::Title | RichToc::Group => "Contents_20_Heading".to_string(),
         RichToc::Entry(level) => format!("Contents_20_{level}"),
     }
 }
@@ -195,6 +275,14 @@ pub(crate) fn docx_toc_styles_xml() -> String {
     for level in entry_levels() {
         xml.push_str(&format!(
             "<w:style w:type=\"paragraph\" w:styleId=\"TOC{level}\"><w:name w:val=\"toc {level}\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"60\"/><w:ind w:left=\"{}\"/></w:pPr></w:style>",
+            u32::from(level - 1) * TOC_INDENT_TWIPS
+        ));
+    }
+    xml.push_str("<w:style w:type=\"paragraph\" w:styleId=\"TableofFigures\"><w:name w:val=\"table of figures\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"60\"/></w:pPr></w:style>");
+    xml.push_str("<w:style w:type=\"paragraph\" w:styleId=\"IndexHeading\"><w:name w:val=\"index heading\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"120\" w:after=\"60\"/></w:pPr><w:rPr><w:b/><w:bCs/></w:rPr></w:style>");
+    for level in entry_levels() {
+        xml.push_str(&format!(
+            "<w:style w:type=\"paragraph\" w:styleId=\"Index{level}\"><w:name w:val=\"index {level}\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"0\"/><w:ind w:left=\"{}\"/></w:pPr></w:style>",
             u32::from(level - 1) * TOC_INDENT_TWIPS
         ));
     }
@@ -227,28 +315,36 @@ pub(crate) struct TocScope {
     open: bool,
     open_xml: fn(&TocShape) -> String,
     close_xml: &'static str,
+    /// The DOCX container is the "Table of Contents" part: the lists of captions and the index are fields of their own.
+    headings_only: bool,
 }
 
 impl TocScope {
     pub(crate) fn docx() -> Self {
-        Self::new(|_| DOCX_TOC_OPEN.to_string(), DOCX_TOC_CLOSE)
+        Self::new(|_| DOCX_TOC_OPEN.to_string(), DOCX_TOC_CLOSE, true)
     }
 
     pub(crate) fn odt() -> Self {
-        Self::new(odt_toc_open, ODT_TOC_CLOSE)
+        Self::new(odt_toc_open, ODT_TOC_CLOSE, false)
     }
 
-    fn new(open_xml: fn(&TocShape) -> String, close_xml: &'static str) -> Self {
+    fn new(
+        open_xml: fn(&TocShape) -> String,
+        close_xml: &'static str,
+        headings_only: bool,
+    ) -> Self {
         Self {
             open: false,
             open_xml,
             close_xml,
+            headings_only,
         }
     }
 
     /// Call before each block (`index` into `blocks`), and once after the last block with `index` past the end.
     pub(crate) fn enter(&mut self, out: &mut String, blocks: &[RichBlock], index: usize) {
-        let in_toc = blocks.get(index).is_some_and(is_toc_block);
+        let in_toc = blocks.get(index).is_some_and(is_toc_block)
+            && (!self.headings_only || source_at(blocks, index) == RichTocSource::Headings);
         if in_toc == self.open {
             return;
         }

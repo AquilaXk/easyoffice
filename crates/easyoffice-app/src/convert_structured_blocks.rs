@@ -308,6 +308,7 @@ pub(crate) fn parse_paragraph_blocks(
         shading: opt_color(obj, "shade")?,
         drop_cap: parse_drop_cap(obj)?,
         column_break_before: opt_bool(obj, "columnBreak")?,
+        suppress_line_numbers: opt_bool(obj, "suppressLineNumbers")?,
         column_look: match field(obj, "columnLook") {
             None => None,
             Some(v) => parse_look(as_object(v, "columnLook")?, "separator", "narrow")?,
@@ -482,6 +483,9 @@ pub(crate) fn write_paragraph_blocks(
     }
     if w.column_break_before {
         out.push_str(",\"columnBreak\":true");
+    }
+    if w.suppress_line_numbers {
+        out.push_str(",\"suppressLineNumbers\":true");
     }
     if let Some(look) = w.column_look {
         let _ = write!(

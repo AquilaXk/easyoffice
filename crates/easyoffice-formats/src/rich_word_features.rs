@@ -10,6 +10,8 @@ pub const MAX_FIELD_CODE_BYTES: usize = 256;
 pub const MAX_BOOKMARK_CHARS: usize = 40;
 /// Most bookmarks a document keeps.
 pub const MAX_BOOKMARKS: usize = 1000;
+/// Most index entry marks (`XE` fields) a document keeps (the editor builds an index from at most as many).
+pub const MAX_INDEX_MARKS: usize = 5000;
 /// Most section breaks a document keeps (a section of a file past this reads as part of the one before it).
 pub const MAX_SECTION_BREAKS: usize = 1000;
 /// Longest watermark text, in characters.
@@ -28,7 +30,8 @@ pub const MAX_HYPHEN_LIMIT: u16 = 32_767;
 /// The fields a document keeps; any other instruction (`INCLUDETEXT`, `DDE`, `MACROBUTTON`, `HYPERLINK`, ...) is read as its
 /// result text only. `PAGEREF` is the page of a bookmark (ECMA-376 17.16.5.45); `REF` with the `\p` switch is the position
 /// (above or below) of it (17.16.5.50).
-const FIELD_VERBS: [&str; 5] = ["DATE", "TIME", "REF", "SEQ", "PAGEREF"];
+/// `XE` is an index entry (17.16.5.76): it has no result, and the `INDEX` field collects the entries.
+const FIELD_VERBS: [&str; 6] = ["DATE", "TIME", "REF", "SEQ", "PAGEREF", "XE"];
 
 /// The instruction text of a field the document keeps: the verb (`DATE`, `TIME`, `REF`, `SEQ`, `PAGEREF`) and its switches with
 /// the white space collapsed. `None` for any other instruction, an over-long one, one with a control character and a

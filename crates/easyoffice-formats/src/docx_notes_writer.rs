@@ -261,6 +261,7 @@ pub(crate) fn push_docx_paragraph_runs(out: &mut String, p: &RichParagraph, link
     for run in p.runs.iter().filter(|r| {
         !r.text.is_empty()
             || r.field.is_some()
+            || r.field_code.is_some()
             || r.note_ref.is_some()
             || r.comment_id.is_some()
             || r.bookmark_start.is_some()

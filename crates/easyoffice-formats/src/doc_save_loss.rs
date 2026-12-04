@@ -65,7 +65,9 @@ fn word_blocks(doc: &RichDocument) -> usize {
                 usize::from(!w.tab_stops.is_empty())
                     + usize::from(w.borders.is_some() || w.shading.is_some())
                     + usize::from(w.drop_cap.is_some())
-                    + usize::from(w.column_break_before || w.column_look.is_some())
+                    + usize::from(
+                        w.column_break_before || w.column_look.is_some() || w.suppress_line_numbers,
+                    )
                     + w.text_boxes.len()
                     + p.runs.iter().filter(|r| r.math.is_some()).count()
             }
@@ -92,7 +94,15 @@ fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
             RichBlock::Paragraph(p) => {
                 usize::from(p.section_break.is_some())
                     + if keeps_fields_and_headers {
-                        0
+                        // An index entry mark (`XE`) has no counterpart in ODT and HWPX: it is dropped (PD-451).
+                        p.runs
+                            .iter()
+                            .filter(|r| {
+                                r.field_code.as_deref().is_some_and(|code| {
+                                    crate::rich_word_features::field_code_verb(code) == "XE"
+                                })
+                            })
+                            .count()
                     } else {
                         p.runs
                             .iter()

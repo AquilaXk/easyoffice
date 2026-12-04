@@ -24,8 +24,8 @@ use easyoffice_formats::{
     RichParagraph, RichRun, RichScript, RichSlideDeck, RichToc, SheetStyling, StrictJsonValue,
     TextFx, MAX_COLUMN_PX, MAX_FONT_FACES, MAX_KERNING_HALF_PT, MAX_LETTER_SPACING_TWIPS,
     MAX_NUM_FMTS, MAX_PACKED_FX, MAX_PACKED_OPEN_TYPE, MAX_PAGE_FRAME_PARAGRAPHS,
-    MAX_PARA_SPACING_TWIPS, MAX_POSITION_HALF_PT, MAX_SCALE_PERCENT, MAX_SIZE_PT, MAX_TOC_LEVEL,
-    MAX_TOC_PAGE, MIN_COLUMN_PX, MIN_SIZE_PT,
+    MAX_PARA_SPACING_TWIPS, MAX_POSITION_HALF_PT, MAX_SCALE_PERCENT, MAX_SIZE_PT, MAX_TOC_PAGE,
+    MIN_COLUMN_PX, MIN_SIZE_PT,
 };
 use easyoffice_sheet::{PackedCellCoordinate, WorkbookEngine};
 
@@ -469,21 +469,7 @@ fn parse_paragraph(
             .ok_or_else(|| invalid("구조화 저장: 'heading'은 0~6 정수여야 합니다."))?
             as u8,
     };
-    let toc = match field(obj, "toc") {
-        None => None,
-        Some(v) => Some(
-            v.as_u64()
-                .filter(|n| *n <= u64::from(MAX_TOC_LEVEL))
-                .map(|n| {
-                    if n == 0 {
-                        RichToc::Title
-                    } else {
-                        RichToc::Entry(n as u8)
-                    }
-                })
-                .ok_or_else(|| invalid("구조화 저장: 'toc'는 0~9 정수여야 합니다."))?,
-        ),
-    };
+    let (toc, toc_source) = convert_structured_word::parse_toc(obj)?;
     let bookmark = match field(obj, "bookmark") {
         None => None,
         Some(v) => Some(
@@ -564,6 +550,7 @@ fn parse_paragraph(
         )?
         .map(|v| v as u32),
         toc,
+        toc_source,
         bookmark,
         toc_page,
         toc_dots,

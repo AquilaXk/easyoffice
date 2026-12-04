@@ -16,7 +16,7 @@ use easyoffice_formats::rich_word_features::{
 use easyoffice_formats::{
     safe_bookmark_name, safe_field_code, EasyOfficeError, RichDocument, RichHyphenation,
     RichLineNumberRestart, RichLineNumbers, RichParagraph, RichProperties, RichRun,
-    RichSectionBreak,
+    RichSectionBreak, RichToc, RichTocSource,
 };
 
 use super::{as_object, field, invalid, opt_bool, opt_bounded, opt_str, JsonObject};
@@ -80,6 +80,86 @@ pub(crate) fn parse_paragraph_word(
         ),
     };
     Ok((opt_bool(obj, "caption")?, section_break))
+}
+
+/// The wire number of the letter line of an index in `"toc"` (0 is the title, 1 to 9 an entry level).
+const TOC_GROUP_WIRE: u64 = 10;
+
+/// `"toc"` (the role in a generated block) and `"tocSource"` (what the block lists: `{"kind":"captions","label"}` or
+/// `{"kind":"index","columns","rightAlign"}`; none for the headings). A source on a paragraph without a role, a value
+/// past the bounds or an unknown kind rejects the save.
+pub(crate) fn parse_toc(
+    obj: &JsonObject,
+) -> Result<(Option<RichToc>, Option<Box<RichTocSource>>), EasyOfficeError> {
+    let toc = match field(obj, "toc") {
+        None => None,
+        Some(v) => Some(
+            v.as_u64()
+                .filter(|n| *n <= TOC_GROUP_WIRE)
+                .map(|n| match n {
+                    0 => RichToc::Title,
+                    TOC_GROUP_WIRE => RichToc::Group,
+                    level => RichToc::Entry(level as u8),
+                })
+                .ok_or_else(|| invalid("구조화 저장: 'toc'는 0~10 정수여야 합니다."))?,
+        ),
+    };
+    let source = match field(obj, "tocSource") {
+        None => None,
+        Some(_) if toc.is_none() => {
+            return Err(invalid(
+                "구조화 저장: 'tocSource'는 목차 문단에만 쓸 수 있습니다.",
+            ))
+        }
+        Some(v) => {
+            let source = as_object(v, "tocSource")?;
+            match opt_str(source, "kind")? {
+                Some("captions") => RichTocSource::Captions {
+                    label: opt_str(source, "label")?.unwrap_or_default().to_string(),
+                },
+                Some("index") => RichTocSource::Index {
+                    columns: opt_bounded(source, "columns", 1, 255)?.unwrap_or(1) as u8,
+                    right_align: opt_bool(source, "rightAlign")?,
+                },
+                _ => return Err(invalid("구조화 저장: 'tocSource.kind'를 알 수 없습니다.")),
+            }
+            .checked()
+            .map(|checked| Some(Box::new(checked)))
+            .ok_or_else(|| invalid("구조화 저장: 'tocSource'가 범위를 벗어났습니다."))?
+        }
+    };
+    Ok((toc, source))
+}
+
+/// `"toc"` and `"tocSource"` of the open JSON.
+pub(crate) fn write_toc(out: &mut String, p: &RichParagraph) {
+    match p.toc {
+        Some(RichToc::Title) => out.push_str(",\"toc\":0"),
+        Some(RichToc::Entry(level)) => {
+            let _ = write!(out, ",\"toc\":{level}");
+        }
+        Some(RichToc::Group) => {
+            let _ = write!(out, ",\"toc\":{TOC_GROUP_WIRE}");
+        }
+        None => return,
+    }
+    match p.block_source() {
+        RichTocSource::Headings => {}
+        RichTocSource::Captions { label } => {
+            out.push_str(",\"tocSource\":{\"kind\":\"captions\",\"label\":");
+            push_json_str(out, label);
+            out.push('}');
+        }
+        RichTocSource::Index {
+            columns,
+            right_align,
+        } => {
+            let _ = write!(
+                out,
+                ",\"tocSource\":{{\"kind\":\"index\",\"columns\":{columns},\"rightAlign\":{right_align}}}"
+            );
+        }
+    }
 }
 
 /// The paragraph flags of the open JSON: `pageBreakBefore`, `caption` and `sectionBreak`.

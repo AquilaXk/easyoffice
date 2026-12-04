@@ -439,6 +439,8 @@ pub struct RichParagraphWord {
     pub drop_cap: Option<RichDropCap>,
     /// The paragraph starts in the next column (a `w:br w:type="column"` before its text).
     pub column_break_before: bool,
+    /// The paragraph gets no line number (`w:suppressLineNumbers`), whatever the section's line numbering says.
+    pub suppress_line_numbers: bool,
     /// The look of the column layout the paragraph's section has.
     pub column_look: Option<RichColumnLook>,
     pub text_boxes: Vec<RichTextBox>,

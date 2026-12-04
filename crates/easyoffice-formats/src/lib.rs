@@ -132,6 +132,7 @@ mod rich_table;
 mod rich_table_cells;
 mod rich_table_style;
 mod rich_table_writers;
+pub mod rich_toc_source;
 mod rich_toc_writers;
 pub mod rich_word_blocks;
 mod rich_word_codec;
@@ -203,8 +204,9 @@ pub use rich_document::{
     RichLineSpacing, RichListKind, RichListNumber, RichNumberEnclosure, RichNumberFormat,
     RichPageFrame, RichPageMargins, RichPaper, RichParagraph, RichProperties,
     RichProperties as CoreProperties, RichRun, RichScript, RichSectionBreak, RichToc,
-    MAX_LINE_PERCENT, MAX_LINE_SPACING_TWIPS, MAX_PAGE_FRAME_PARAGRAPHS, MAX_PAGE_MARGIN_TWIPS,
-    MAX_PARA_SPACING_TWIPS, MAX_TOC_LEVEL, MAX_TOC_PAGE, TOC_BOOKMARK_PREFIX,
+    RichTocSource, MAX_LINE_PERCENT, MAX_LINE_SPACING_TWIPS, MAX_PAGE_FRAME_PARAGRAPHS,
+    MAX_PAGE_MARGIN_TWIPS, MAX_PARA_SPACING_TWIPS, MAX_TOC_LEVEL, MAX_TOC_PAGE,
+    TOC_BOOKMARK_PREFIX,
 };
 pub use rich_font_face::{font_face, MAX_FONT_FACE_BYTES};
 pub use rich_form_controls::{

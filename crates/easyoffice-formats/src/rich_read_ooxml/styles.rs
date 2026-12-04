@@ -5,6 +5,8 @@ use crate::rich_document::{
     highlight_name_to_hex, normalize_hex_color, RichColumns, RichLineSpacing, RichToc,
 };
 use crate::rich_read_numbering::{Numbering, LIST_LEVELS};
+use crate::rich_toc_source::RichTocSource;
+use crate::rich_toc_writers::generated_role_from_name;
 use crate::rich_xml::{
     heading_level_from_name, take_toc_page, toc_role_from_name, toggle_on, CharFmt,
 };
@@ -31,6 +33,8 @@ pub(super) struct ParaState {
     pub(super) space_before: Option<u32>,
     pub(super) space_after: Option<u32>,
     pub(super) bookmark: Option<u32>,
+    /// The source of the generated block (table of figures, index) whose field is open in this paragraph.
+    pub(super) toc_source: crate::rich_toc_source::RichTocSource,
     pub(super) tab_leader: Option<String>,
     pub(super) page_break_before: bool,
     pub(super) page_break_after: bool,
@@ -134,15 +138,26 @@ impl Resolver<'_> {
         (heading, list_from_style)
     }
 
-    fn toc_role(&self, style_id: &str) -> Option<RichToc> {
-        toc_role_from_name(style_id).or_else(|| {
-            let name = self.styles.get(style_id)?.name.as_deref()?;
-            toc_role_from_name(name)
-        })
+    /// The role of a paragraph in a generated block: the `TOC` styles in a table of contents, the styles of the captions
+    /// list and of the index inside the field of one (a style of one of them outside its field is a plain paragraph).
+    fn toc_role(&self, style_id: &str, source: &RichTocSource) -> Option<RichToc> {
+        let role = |name: &str| match source {
+            RichTocSource::Headings => toc_role_from_name(name),
+            _ => generated_role_from_name(name, source),
+        };
+        role(style_id).or_else(|| role(self.styles.get(style_id)?.name.as_deref()?))
     }
 
     pub(super) fn finish(&self, mut p: ParaState) -> RichParagraph {
-        let toc = p.style_id.as_deref().and_then(|id| self.toc_role(id));
+        let toc = p
+            .style_id
+            .as_deref()
+            .and_then(|id| self.toc_role(id, &p.toc_source));
+        let toc_source = if toc.is_some() {
+            std::mem::take(&mut p.toc_source)
+        } else {
+            RichTocSource::Headings
+        };
         let (mut heading, style_list) = p
             .style_id
             .as_deref()
@@ -191,8 +206,11 @@ impl Resolver<'_> {
                 };
             }
         }
+        // The page numbers of an index are text of the entry (a list of pages), so only the other blocks split one off.
         let toc_page = match toc {
-            Some(RichToc::Entry(_)) => take_toc_page(&mut p.runs),
+            Some(RichToc::Entry(_)) if !matches!(toc_source, RichTocSource::Index { .. }) => {
+                take_toc_page(&mut p.runs)
+            }
             _ => None,
         };
         let custom = p
@@ -218,6 +236,7 @@ impl Resolver<'_> {
             space_before_twips: p.space_before,
             space_after_twips: p.space_after,
             toc,
+            toc_source: (toc_source != RichTocSource::Headings).then(|| Box::new(toc_source)),
             bookmark: p.bookmark,
             toc_page,
             toc_dots: toc_page.is_some() && p.tab_leader.as_deref().is_none_or(|l| l == "dot"),

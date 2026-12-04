@@ -176,6 +176,8 @@ pub(super) struct DocxWalker {
     /// Instruction text of the open complex field (`w:fldChar` begin to separate) and whether its text is open.
     field_instruction: Option<String>,
     in_instruction: bool,
+    /// The complex fields open now and the generated blocks (figures, index) and entry marks read (PD-451).
+    generated: word_blocks::GeneratedFields,
     /// The field of an open `w:fldSimple` and whether its field run is written.
     simple_field: Option<(RichField, bool)>,
     /// The field of a complex field whose result is open.
@@ -307,7 +309,7 @@ impl DocxWalker {
                     VMerge::Continue
                 };
             }
-            "w:p" => self.paras.push(ParaState::default()),
+            "w:p" => self.paras.push(self.new_para_state()),
             "w:hyperlink" => {
                 self.link = attr(attrs, "r:id")
                     .and_then(|id| self.links.get(id.as_ref()).cloned())
@@ -815,6 +817,7 @@ impl DocxWalker {
 /// bookmark (a paragraph dropped with the end of a bookmark would leave the start without its end).
 fn run_keeps_paragraph(r: &RichRun) -> bool {
     r.field.is_some()
+        || r.field_code.is_some()
         || r.math.is_some()
         || r.form_control.is_some()
         || r.note_ref.is_some()

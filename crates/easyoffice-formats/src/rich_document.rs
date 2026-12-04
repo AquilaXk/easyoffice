@@ -212,6 +212,7 @@ pub use crate::rich_page_setup::{
     RichBinding, RichBindingKind, RichPageMargins, RichPaper, MAX_PAGE_MARGIN_TWIPS,
     MIN_PAGE_BODY_TWIPS,
 };
+pub use crate::rich_toc_source::RichTocSource;
 pub use crate::rich_word_features::{
     safe_bookmark_name, safe_field_code, RichHyphenation, RichLineNumberRestart, RichLineNumbers,
     RichProperties, RichSectionBreak,
@@ -394,6 +395,8 @@ impl RichRun {
 pub enum RichToc {
     Title,
     Entry(u8),
+    /// The letter line that opens a group of entries of an index (`Index Heading`); it sits inside the index field.
+    Group,
 }
 
 /// Largest page number of a table-of-contents entry (seven digits).
@@ -442,6 +445,10 @@ pub struct RichParagraph {
     /// Set on the paragraphs of a generated table of contents; the writers wrap consecutive ones in the
     /// format's table-of-contents container and the readers recover the role from the style name.
     pub toc: Option<RichToc>,
+    /// What the generated block of a `toc` paragraph lists when it is not the headings (the captions of a label, the
+    /// marked entries of an index); every paragraph of one block holds the same value. Boxed to keep the paragraph small;
+    /// read it with [`RichParagraph::block_source`].
+    pub toc_source: Option<Box<crate::rich_toc_source::RichTocSource>>,
     /// Number of the table-of-contents bookmark (`_Toc<number>`) that marks this heading; the entries of a
     /// table of contents link to it as `#_Toc<number>`.
     pub bookmark: Option<u32>,
@@ -465,6 +472,12 @@ pub struct RichParagraph {
 }
 
 impl RichParagraph {
+    /// The source of the generated block this paragraph is in ([`RichTocSource::Headings`] when it has none).
+    pub fn block_source(&self) -> &RichTocSource {
+        static HEADINGS: RichTocSource = RichTocSource::Headings;
+        self.toc_source.as_deref().unwrap_or(&HEADINGS)
+    }
+
     pub fn plain_text(&self) -> String {
         self.runs
             .iter()
