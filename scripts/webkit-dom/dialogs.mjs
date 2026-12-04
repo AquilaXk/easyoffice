@@ -345,6 +345,8 @@ const SLIDE_DIALOGS = [
   ["WordArt", "slide-wa-gallery", [slideAct("insert-wordart")]],
   ["화면 전환", "slide-trans-dialog", [slideAct("transition-dialog")]],
   ["문자 간격", "slide-spacing-dialog", [slideAct("char-spacing-dialog", { withElement: true })]],
+  ["선택 창", "slide-select-dialog", [slideAct("select-pane", { withElement: true })]],
+  ["사용자 지정 쇼", "slide-shows-dialog", [slideAct("custom-shows")]],
   ["색 구성표", "slide-colors-dialog", [slideAct("color-scheme")]],
   ["슬라이드 크기", "slide-size-dialog", [slideAct("slide-size")]],
   ["슬라이드 글꼴", "doc-font-dialog", [slideAct("font-dialog", { withElement: true })]],
