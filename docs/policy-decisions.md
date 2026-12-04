@@ -7646,3 +7646,28 @@
 - **Trade-offs** (a) 개체 이름을 파일 이름과 id로 같이 써서 이름을 바꾸면 파일을 다시 읽을 때 id도 그 이름이 된다(참조는 내부 번호로 이어져 영향 없음). (b) 구역은 시작 슬라이드 표지 방식이라 공식 앱과 슬라이드 이동 동작이 다르다. (c) 숨긴 개체의 ODP 표기가 비표준이다. (d) 한국어판 화면 이름은 도움말에서 확인하지 못했다(TODO).
 - **Verified by** `crates/easyoffice-formats/tests/slide_batch_pd445.rs`(왕복·악의적 값), `crates/easyoffice-app/tests/slide_batch_ipc_pd445.rs`(전송·거부), `scripts/test-webui-slide-batch-pd445.mjs`, WebKit DOM `slide-batch.mjs`.
 - **Revisit when** QA가 한국어판 화면에서 이름을 확인할 때, ODF가 구역·개체 숨김의 표준 속성을 정할 때.
+
+## PD-446 — 페이지 색·페이지 테두리, 목차 텍스트 추가, 다음 각주·메모 표시, 붙여넣기 옵션과 선택하여 붙여넣기 (2026-12-04)
+- **Status** Implemented (`feat/doc-batch2`).
+- **Context** QA 요청(2026-12-04, 작업 계속): 문서 창 대조표(`docs/parity/doc.md`)의 `없음` 여섯 줄을 채운다.
+- **Decision**
+  1. **페이지 색**: 문서 설정 `eoWordMeta.pageColor`(`RRGGBB`)와 엔진 `RichPageFrame.page_color`. DOCX는 `w:background@w:color`를 본문 앞에, 설정에 `w:displayBackgroundShape`를 쓴다(읽을 때는 `w:color`가 여섯 자리 16진수일 때만 받고 `auto`·그 밖의 값은 버린다). ODT는 페이지 레이아웃 `fo:background-color`다. 화면은 편집기의 `--eo-page-color`를 쪽 시트가 물려받고, 인쇄는 쪽마다 배경색을 준다. 엔진 PDF는 쪽 전체를 칠한다. 대화상자는 공용 팔레트(`색 없음`·`다른 색…`)를 쓴다.
+  2. **페이지 테두리**: `테두리 및 음영`에 `페이지 테두리` 탭을 더했다(설정 없음·상자·그림자·3차원·사용자 지정, 스타일·색·너비·여백 기준·간격). 선 모델은 문단 테두리(`RichBorderLine`: 너비 2~96/8pt, 간격 0~31pt, 실선·이중선·점선·파선)를 그대로 쓰고 값 검증도 같다. DOCX `w:pgBorders`(`w:offsetFrom`은 없으면 `text`, ECMA-376 17.6.10)를 `w:pgMar` 다음에 모든 구역에 쓰고 읽을 때는 첫 구역 것만 받는다. 그림자는 `w:shadow`, 3차원은 `w:frame`으로 쓴다. ODT는 페이지 레이아웃에 `fo:border-*`·`fo:padding-*`·`style:shadow`를 쓰고, 본문 자리가 바뀌지 않도록 여백에서 선 굵기와 간격만큼 뺀다(쪽 가장자리 기준은 여백이 간격이 되고 나머지가 안쪽 간격). 읽을 때 안쪽 간격이 31pt를 넘고 바깥 여백이 31pt 이하이면 쪽 가장자리 기준으로 되돌린다. 3차원은 ODT에 없어 그림자 없는 상자로 읽힌다(저장 손실 알림은 두지 않았다).
+  3. **PDF**: 엔진의 문서 PDF(`pdf_laid_doc.rs`)가 쪽 색과 테두리를 쓴다. 쪽 색이나 테두리만 있어도 쪽 배치 경로를 탄다. 점선·파선은 대시 연산자, 이중선은 가는 두 줄, 그림자는 3pt 회색 띠다. 참조 앱은 `배경 색 및 이미지 인쇄` 옵션이 꺼진 채 시작하는데, 우리는 그 옵션이 없고 QA 요청(PDF 내보내기에 반영)에 따라 인쇄·PDF에 항상 넣는다.
+  4. **목차 텍스트 추가**: `수준 적용 안 함`·`수준 1~3`은 문단을 `표준`·`제목 1~3`으로 바꾼다(`setStyle`, 되돌리기 한 단계). 우리 목차가 제목(`h1`~`h6`)을 읽기 때문이다. 공식 도움말로 `w:outlineLvl`을 쓰는지 확인하지 못했다.
+  5. **다음 각주·메모 표시**: `다음 각주`·`이전 각주`·`다음 미주`·`이전 미주`는 본문의 참조 뒤로 커서를 옮긴다(한 번의 문서 순회, 참조 바로 뒤에서 이전은 한 칸 더 간다. 메모 안에 있으면 그 메모의 참조 자리에서 센다). `메모 표시`는 참조와 메모 본문을 오간다. 둘 다 문서를 바꾸지 않는다.
+  6. **붙여넣기 옵션**: `원본 서식 유지`(지금까지의 붙여넣기), `서식 병합`(모델에서 글꼴·크기·색·강조·정렬·제목 수준을 떼고 굵게·기울임·밑줄·취소선·첨자·링크·목록·표만 둠), `그림`(클립보드의 그림, 없으면 HTML의 그림만. 글을 그림으로 바꾸지는 않는다), `텍스트만 유지`. `선택하여 붙여넣기…`(Ctrl+Alt+V)는 클립보드에 있는 `HTML 형식`·`서식 없는 텍스트`·`그림`만 목록에 보이고 고른 것을 위 경로로 붙인다.
+- **재사용 판단 (구현 원칙 3단계)**
+  | 기능 | 출처 | 판단 |
+  | :--- | :--- | :--- |
+  | 페이지 테두리 선·검증·CSS | 우리 `RichBorderLine`·`doc-word-blocks.js` `borderCss`·`doc-para-border.js` 대화상자와 탭 | (1) 그대로 씀. 새 디자인 없음 |
+  | 페이지 색 팔레트 | 우리 `color-picker.js` | (1) |
+  | 설정 저장·되돌리기 | 우리 `eoWordMeta`와 `updateMeta`(줄 번호·워터마크와 같은 길) | (1) |
+  | 선택하여 붙여넣기 대화상자 | 우리 시트의 같은 이름 대화상자 마크업과 `sheet-dialog-kit.js` | (1) |
+  | 붙여넣기 정화 | 우리 `doc-paste-sanitize.js`(참조 앱 `sanitizeOfficeHtmlForCore` 이식)와 `doc-paste-model.js`(브라우저의 비활성 파서로 읽어 모델만 만들고 쪽에는 글·검증한 값·그림만 닿음) | (1) 이 길이 이미 허용 목록 방식이라 HTML 정화 라이브러리를 더하지 않았다. 새 정화기 없음 |
+  | 각주·미주 이동, 목차 수준 | 우리 `doc-notes.js` 참조·메모 표시와 `setStyle` | (1) |
+  | DOCX·ODT 쪽 배경·테두리 요소 | 직접(ECMA-376 17.6.10·17.2.1, ODF 1.2 16.5의 명세) | 명세로 썼다. 가져온 코드 없음 |
+- **Limits (Fail-Closed)** 선 너비 2~96, 간격 0~31pt, 색은 여섯 자리 16진수이고 나머지는 저장(`pageBorder`·`pageColor`)을 거부하거나(IPC) 읽을 때 버리거나 범위로 줄인다(파일). ODT의 안쪽 간격은 페이지 최대 여백의 2배로 줄이고 합이 범위를 넘으면 여백을 받지 않는다. 붙여넣기: HTML 4 MiB(글자 수)·크기 12 MiB(바이트)·노드 30만·깊이 100·그림 32개(한 개 32 MiB, 합계 64 MiB)를 넘으면 통째로 거부하고 글자만 붙인다. 허용 태그·속성 밖(스크립트·스타일·프레임·폼·`on*`·`javascript:`·외부 주소 그림·`url()` 스타일)은 모델에 들어가지 않는다.
+- **Trade-offs** (a) `이 구역` 적용 대상이 없다: 쪽 설정은 문서 하나 값이다(PD-395). 적용 대상은 `문서 전체`로 적었다. (b) 그림 테두리와 `머리글·바닥글 둘러싸기`가 없다. 텍스트 기준 테두리의 PDF는 머리글·바닥글을 감싸지 않는다. (c) 3차원은 `w:frame` 속성으로 썼지만 참조 앱이 같은 요소를 쓰는지 대조하지 못했다. (d) 배경 색 인쇄 옵션이 없다. (e) 붙여넣기 `그림`은 글을 그림으로 바꾸지 않는다(웹뷰에서 HTML을 그림으로 만드는 길이 쪽을 오염시킨다). (f) `선택하여 붙여넣기`에 서식 있는 텍스트(RTF)와 연결하여 붙여넣기가 없다. (g) 목차 `텍스트 추가`가 `w:outlineLvl`이 아니라 제목 스타일을 쓴다.
+- **Verified by** `crates/easyoffice-formats/tests/doc_page_look_pd446.rs`(DOCX·ODT 왕복, 악의적 값, PDF 바이트), `crates/easyoffice-app/src/page_look_json.rs`와 `tests/doc_page_look_ipc_pd446.rs`(전송·거부), `scripts/test-webui-doc-page-look-pd446.mjs`, `scripts/test-webui-doc-notes-nav-pd446.mjs`, `scripts/test-webui-doc-paste-options-pd446.mjs`(XSS 벡터 목록을 모든 새 길로 통과시킴, 상한, 되돌리기 한 단계), WebKit DOM `doc.mjs`·`dialogs.mjs`.
+- **Revisit when** QA가 한국어판 화면으로 `텍스트 추가`·`메모 표시`·`3차원`의 동작을 확인할 때, 구역별 쪽 설정을 모델에 둘 때, 배경 색 인쇄 옵션을 정할 때.

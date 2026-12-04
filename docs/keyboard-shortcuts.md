@@ -52,6 +52,7 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 | 페이지 나누기 | ⌘Enter | Ctrl+Enter | |
 | 서식 복사 | ⇧⌘C | Ctrl+Shift+C | 데스크톱 앱만 |
 | 서식 붙여넣기 | ⇧⌘V | Ctrl+Shift+V | |
+| 선택하여 붙여넣기… | ⌥⌘V | Ctrl+Alt+V | 편집 메뉴(`paste-special`). 에디터 안에서만 잡는다(`doc-paste-special.js`, `PD-446`) |
 | 대/소문자 바꾸기 순환 | Shift+F3 | Shift+F3 | 문서 창 전용(Pages 창 제외, `PD-400`) |
 
 ## Pages 창

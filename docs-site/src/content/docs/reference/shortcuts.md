@@ -46,6 +46,7 @@ macOS는 ⌘(Command), Windows와 Linux는 Ctrl을 씁니다. 표의 "Windows / 
 | 페이지 나누기 | ⌘Enter | Ctrl+Enter | |
 | 서식 복사 | ⇧⌘C | Ctrl+Shift+C | 데스크톱 앱만 |
 | 서식 붙여넣기 | ⇧⌘V | Ctrl+Shift+V | |
+| 선택하여 붙여넣기 | ⌥⌘V | Ctrl+Alt+V | |
 | 대/소문자 바꾸기 순환 | Shift+F3 | Shift+F3 | `.pages` 창 제외 |
 
 ## `.pages` 창
