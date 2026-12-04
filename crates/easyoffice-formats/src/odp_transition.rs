@@ -7,9 +7,14 @@
 //! as they are; (3) names and values follow the ODF specification and the files the reference office suite writes; nothing was
 //! copied. A cover and a pull both read back through `slideWipe` (`smil:direction="reverse"` is the pull).
 
+use std::collections::HashMap;
+
+use crate::odp_media::read_plugin;
 use crate::rich_slide::SlideTransition;
-use crate::rich_slide_ext::{AnimDir, MAX_ADVANCE_MS};
+use crate::rich_slide_ext::{AnimDir, SlideAnimSound, MAX_ADVANCE_MS, MAX_TRANSITION_MS};
+use crate::rich_slide_media::{ClipParts, ClipReads, MediaKind};
 use crate::xml_stream::{attr, Attrs};
+use crate::ZipArchiveEntry;
 
 fn from_side(dir: Option<AnimDir>) -> &'static str {
     match dir.unwrap_or(AnimDir::Left) {
@@ -40,6 +45,7 @@ pub(crate) fn transition_attrs(
     transition: SlideTransition,
     dir: Option<AnimDir>,
     advance_after_ms: Option<u32>,
+    duration_ms: Option<u32>,
 ) -> String {
     let side = from_side(dir);
     let (kind, smil) = match transition {
@@ -103,15 +109,57 @@ pub(crate) fn transition_attrs(
             duration_text(ms.min(MAX_ADVANCE_MS))
         ));
     }
+    // The run time is `smil:dur`; `presentation:transition-speed` is the word an older reader gets for it (PD-443).
+    if let Some(ms) = duration_ms.map(|v| v.min(MAX_TRANSITION_MS)) {
+        let speed = match ms {
+            0..=500 => "fast",
+            501..=1000 => "medium",
+            _ => "slow",
+        };
+        out.push_str(&format!(
+            " presentation:transition-speed=\"{speed}\" smil:dur=\"{}\"",
+            duration_text(ms)
+        ));
+    }
     out
 }
 
+/// `<presentation:sound>` of the transition sound, whose clip `parts` stores as a package part (PD-443).
+pub(crate) fn sound_xml(parts: &mut ClipParts, sound: &SlideAnimSound) -> String {
+    let Some(clip) = &sound.audio else {
+        return String::new();
+    };
+    format!(
+        "<presentation:sound xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"new\" xlink:actuate=\"onRequest\" presentation:play-full=\"true\"/>",
+        parts.add(clip)
+    )
+}
+
+/// The sound a package part gives: its audio clip, named by the part's file name without the extension.
+pub(crate) fn read_sound(
+    href: &str,
+    clips: &mut ClipReads,
+    entry_map: &HashMap<&str, &ZipArchiveEntry>,
+) -> Option<SlideAnimSound> {
+    let clip = read_plugin(href, clips, entry_map).filter(|c| c.kind() == MediaKind::Audio)?;
+    let file = href.rsplit('/').next().unwrap_or(href);
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    Some(SlideAnimSound {
+        name: SlideAnimSound::checked_name(stem)?,
+        audio: Some(clip),
+    })
+}
+
 /// A page's transition as read.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct OdpTransition {
     pub kind: SlideTransition,
     pub dir: Option<AnimDir>,
     pub advance_after_ms: Option<u32>,
+    /// `smil:dur`, within [`MAX_TRANSITION_MS`].
+    pub duration_ms: Option<u32>,
+    /// `xlink:href` of the `presentation:sound` child (read by [`read_sound`]).
+    pub sound_href: Option<String>,
 }
 
 /// `PT00H00M03.5S` as milliseconds; `None` for anything else or a value past [`MAX_ADVANCE_MS`].
@@ -175,6 +223,10 @@ impl OdpTransition {
             kind,
             dir,
             advance_after_ms: attr(attrs, "presentation:duration").and_then(|v| parse_duration(&v)),
+            duration_ms: attr(attrs, "smil:dur")
+                .and_then(|v| parse_duration(&v))
+                .filter(|ms| *ms <= MAX_TRANSITION_MS),
+            sound_href: None,
         }
     }
 }
@@ -195,8 +247,19 @@ mod tests {
 
     #[test]
     fn a_push_names_its_side() {
-        let xml = transition_attrs(SlideTransition::Push, Some(AnimDir::Left), Some(2000));
+        let xml = transition_attrs(SlideTransition::Push, Some(AnimDir::Left), Some(2000), None);
         assert!(xml.contains("smil:type=\"pushWipe\" smil:subtype=\"fromRight\""));
         assert!(xml.contains("presentation:duration=\"PT00H00M02S\""));
+        assert!(!xml.contains("smil:dur"));
+    }
+
+    #[test]
+    fn a_run_time_is_smil_dur_and_hostile_ones_are_dropped() {
+        let xml = transition_attrs(SlideTransition::Fade, None, None, Some(2500));
+        assert!(xml.contains("presentation:transition-speed=\"slow\" smil:dur=\"PT00H00M02.500S\""));
+        let over = transition_attrs(SlideTransition::Fade, None, None, Some(u32::MAX));
+        assert!(over.contains("smil:dur=\"PT00H01M00S\""));
+        assert_eq!(parse_duration("PT00H01M00.001S").filter(|ms| *ms <= MAX_TRANSITION_MS), None);
+        assert_eq!(parse_duration("PT00H00M02.500S"), Some(2500));
     }
 }

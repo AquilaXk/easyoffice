@@ -257,6 +257,8 @@ pub(crate) fn parse_element_fx(
         .filter(|p| !p.is_default());
     fx.font = face(obj, "font")?;
     fx.east_font = face(obj, "eastFont")?;
+    fx.strike = flag(obj, "strike")?;
+    fx.spacing_cpt = parity::parse_spc(obj)?.filter(|v| *v != 0);
     fx.src_pad = field(obj, "srcPad").map(parse_src_pad).transpose()?;
     fx.crop = field(obj, "crop")
         .map(parse_crop)
@@ -559,6 +561,9 @@ pub(crate) fn parse_slide_ext(
             }
         },
         no_click_advance: flag(obj, "noClickAdvance")?,
+        // `transitionMs` and `transitionSound` are read by `slide_transition_json.rs`, which has the media table.
+        transition_ms: None,
+        transition_sound: None,
         bullet_levels: parity::parse_bullet_levels(obj)?,
     })
 }
@@ -770,6 +775,11 @@ pub(crate) fn write_element_fx(
             push_str(out, face);
         }
     }
+    parity::write_char_fields(
+        out,
+        fx.strike.then_some(true),
+        fx.spacing_cpt.filter(|v| *v != 0),
+    );
     if let Some([l, t, r, b]) = fx.src_pad {
         let _ = write!(out, ",\"srcPad\":[{l},{t},{r},{b}]");
     }

@@ -100,6 +100,7 @@ mod slide_ext_json;
 mod slide_image_table;
 mod slide_media_json;
 mod slide_parity_json;
+mod slide_transition_json;
 pub mod smart_tools;
 mod table_style_json;
 mod webui_assets;

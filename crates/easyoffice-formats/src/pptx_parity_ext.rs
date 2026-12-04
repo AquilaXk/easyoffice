@@ -24,7 +24,8 @@ use crate::rich_slide_ext::{
     clean_face, hex6, ElementFx, MediaPlaybackOpts, SlideAnimSound, SlideBullet, SlideElementFill,
     SlideNumberStyle, SlideParaFmt, SlideRichParagraph, SlideTextRun, TextEffects,
     MAX_LINE_SPACING_PCT, MAX_MEDIA_TRIM_MS, MAX_PARA_SPACE_PT, MAX_SLIDE_OUTLINE_LEVEL,
-    MAX_SLIDE_RICH_PARAS, MAX_SLIDE_RUNS_PER_PARA, MAX_TEXT_EXTRUSION_PT, MIN_LINE_SPACING_PCT,
+    MAX_SLIDE_RICH_PARAS, MAX_SLIDE_RUNS_PER_PARA, MAX_SPACING_CPT, MAX_TEXT_EXTRUSION_PT,
+    MIN_LINE_SPACING_PCT,
 };
 use crate::rich_slide_media::{ClipParts, MediaClip, MediaFormat, MediaKind};
 use crate::xml_stream::{attr, XmlEvent};
@@ -192,9 +193,13 @@ pub(crate) fn write_rich_paragraphs(
                 );
                 let latin = XmlSanitizer::escape(run.font.as_deref().unwrap_or(default_latin));
                 let east = XmlSanitizer::escape(run.east_font.as_deref().unwrap_or(default_east));
+                let chars = char_attrs(
+                    run.strike.unwrap_or(fx.is_some_and(|f| f.strike)),
+                    run.spacing_cpt.or(fx.and_then(|f| f.spacing_cpt)),
+                );
                 let _ = write!(
                     out,
-                    "<a:r><a:rPr lang=\"ko-KR\" sz=\"{sz}\" b=\"{b}\" i=\"{i}\" u=\"{u}\" dirty=\"0\">\
+                    "<a:r><a:rPr lang=\"ko-KR\" sz=\"{sz}\" b=\"{b}\" i=\"{i}\" u=\"{u}\"{chars} dirty=\"0\">\
                      {outline}{fill}{effects}<a:latin typeface=\"{latin}\"/><a:ea typeface=\"{east}\"/></a:rPr>\
                      <a:t>{}</a:t></a:r>",
                     XmlSanitizer::escape(&run.text),
@@ -203,6 +208,18 @@ pub(crate) fn write_rich_paragraphs(
         }
         out.push_str("</a:p>");
     }
+}
+
+/// `strike` and `spc` attributes of an `a:rPr` (empty for no strikethrough and no spacing), PD-443.
+pub(crate) fn char_attrs(strike: bool, spacing_cpt: Option<i32>) -> String {
+    let mut attrs = String::new();
+    if strike {
+        attrs.push_str(" strike=\"sngStrike\"");
+    }
+    if let Some(v) = spacing_cpt.filter(|v| *v != 0) {
+        let _ = write!(attrs, " spc=\"{}\"", v.clamp(-MAX_SPACING_CPT, MAX_SPACING_CPT));
+    }
+    attrs
 }
 
 /// Writes body placeholder paragraphs with optional outline indentation levels (`0..=4`).
@@ -685,6 +702,18 @@ pub(crate) fn scan_rich_paragraphs(
                                 if let Some(u) = attr(attrs, "u") {
                                     r.underline = Some(u != "none");
                                 }
+                                // A run names its own strikethrough and spacing: one without the attribute has none, whatever the
+                                // first run (the element's) has.
+                                r.strike =
+                                    Some(attr(attrs, "strike").is_some_and(|s| s == "sngStrike"));
+                                r.spacing_cpt = Some(
+                                    attr(attrs, "spc")
+                                        .and_then(|v| v.trim().parse::<i32>().ok())
+                                        .filter(|v| {
+                                            (-MAX_SPACING_CPT..=MAX_SPACING_CPT).contains(v)
+                                        })
+                                        .unwrap_or(0),
+                                );
                                 if let Some(sz) =
                                     attr(attrs, "sz").and_then(|v| v.trim().parse::<f64>().ok())
                                 {
@@ -755,8 +784,15 @@ pub(crate) fn scan_rich_paragraphs(
             _ => {}
         }
     }
+    // The element's own strikethrough and spacing are the first run's (`scan_fx`); a run that differs from it is rich text.
+    let char_of = |r: &SlideTextRun| (r.strike.unwrap_or(false), r.spacing_cpt.unwrap_or(0));
+    let base_char = paras
+        .first()
+        .and_then(|p| p.runs.first())
+        .map(char_of);
     let has_rich_diff = paras.iter().any(|p| {
-        p.level > 0
+        p.runs.iter().any(|r| Some(char_of(r)) != base_char)
+            || p.level > 0
             || p.align.is_some_and(|a| a != base_align)
             || p.para.as_ref() != base_para
             || p.runs.len() > 1

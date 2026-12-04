@@ -12,17 +12,18 @@ use crate::odp_ext_read::{
 };
 use crate::odp_media::read_plugin;
 use crate::odp_parity_ext::{
-    odp_own_face, parse_odp_crop, read_odp_settings_xml, read_presentation_settings,
+    parse_odp_crop, read_odp_settings_xml, read_presentation_settings,
 };
-use crate::odp_transition::OdpTransition;
+use crate::odp_text_style::OdfTextStyle;
+use crate::odp_transition::{read_sound, OdpTransition};
 use crate::pptx_ext_read::{finish_ext, ExtAccum, Member, PendingGroup};
 use crate::rich_document::normalize_hex_color;
 use crate::rich_image::safe_package_path;
 use crate::rich_slide::{
     normalize_table_rows, parse_length_pt, push_checked_slide_element, RichSlide, RichSlideDeck,
     SlideBox, SlideElement, SlidePlaceholderRole, SlideShapeType, SlideTextAlign,
-    DEFAULT_SLIDE_FONT_PT, DEFAULT_SLIDE_STROKE_PT, MAX_SLIDES_PER_DECK, MAX_SLIDE_FONT_PT,
-    MAX_SLIDE_STROKE_PT, MAX_SLIDE_TABLE_COLS, MAX_SLIDE_TABLE_ROWS, MIN_SLIDE_FONT_PT,
+    DEFAULT_SLIDE_FONT_PT, DEFAULT_SLIDE_STROKE_PT, MAX_SLIDES_PER_DECK, MAX_SLIDE_STROKE_PT,
+    MAX_SLIDE_TABLE_COLS, MAX_SLIDE_TABLE_ROWS,
 };
 use crate::rich_slide_ext::{charge_background, ElementFx, SlideOutline};
 use crate::rich_slide_media::{media_poster, ClipReads, MediaClip};
@@ -43,17 +44,6 @@ struct OdfGraphicStyle {
     stroke: Option<String>,
     stroke_width_pt: Option<f64>,
     clip: Option<String>,
-}
-
-#[derive(Clone, Default)]
-struct OdfTextStyle {
-    font_size_pt: Option<f64>,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    color: Option<String>,
-    font: Option<String>,
-    east_font: Option<String>,
 }
 
 fn parse_odp_rect(
@@ -134,6 +124,9 @@ fn collect_odp_styles(sub: &[XmlEvent<'_>], maps: &mut OdpStyleMaps) {
                 "drawing-page-properties" if family == "drawing-page" => {
                     tr = OdpTransition::read(attrs);
                 }
+                "sound" if family == "drawing-page" => {
+                    tr.sound_href = attr(attrs, "xlink:href").map(|s| s.into_owned());
+                }
                 "graphic-properties" if family == "graphic" => {
                     let fill_mode = attr(attrs, "draw:fill").unwrap_or_default();
                     if fill_mode == "gradient" {
@@ -160,30 +153,14 @@ fn collect_odp_styles(sub: &[XmlEvent<'_>], maps: &mut OdpStyleMaps) {
                         al = a;
                     }
                 }
-                "text-properties" if family == "text" => {
-                    ts.font_size_pt = attr(attrs, "fo:font-size")
-                        .and_then(|s| parse_length_pt(&s))
-                        .map(|pt| pt.clamp(MIN_SLIDE_FONT_PT, MAX_SLIDE_FONT_PT));
-                    ts.bold |=
-                        attr(attrs, "fo:font-weight").is_some_and(|v| v == "bold" || v == "700");
-                    ts.italic |= attr(attrs, "fo:font-style")
-                        .is_some_and(|v| v == "italic" || v == "oblique");
-                    ts.underline |=
-                        attr(attrs, "style:text-underline-style").is_some_and(|v| v != "none");
-                    ts.color = attr(attrs, "fo:color").and_then(|v| normalize_hex_color(&v));
-                    ts.font = attr(attrs, "fo:font-family")
-                        .or_else(|| attr(attrs, "style:font-name"))
-                        .and_then(|v| odp_own_face(&v));
-                    ts.east_font = attr(attrs, "style:font-family-asian")
-                        .or_else(|| attr(attrs, "style:font-name-asian"))
-                        .and_then(|v| odp_own_face(&v));
-                }
+                "text-properties" if family == "text" => ts = OdfTextStyle::read(attrs),
                 _ => {}
             },
             XmlEvent::End(name) if loc(name) == "style" && !cur_name.is_empty() => {
                 match family.as_str() {
                     "drawing-page" => {
-                        maps.transitions.insert(cur_name.clone(), tr);
+                        maps.transitions
+                            .insert(cur_name.clone(), std::mem::take(&mut tr));
                     }
                     "graphic" => {
                         maps.graphics.insert(cur_name.clone(), gs.clone());
@@ -660,8 +637,7 @@ fn element_fx(
             fx.para = scan_para(sub, &ctx.styles.x);
             fx.fill_ext = grad;
             if let Some(ts) = first_ts {
-                fx.font = ts.font.clone();
-                fx.east_font = ts.east_font.clone();
+                ts.apply_to(&mut fx);
             }
         }
         SlideElement::TextBox { .. } => {
@@ -669,8 +645,7 @@ fn element_fx(
             fx.para = scan_para(sub, &ctx.styles.x);
             fx.fill_ext = grad;
             if let Some(ts) = first_ts {
-                fx.font = ts.font.clone();
-                fx.east_font = ts.east_font.clone();
+                ts.apply_to(&mut fx);
             }
         }
         SlideElement::Image { rect, .. } => {
@@ -887,7 +862,7 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
                     let transition = style_maps
                         .transitions
                         .get(&page_style)
-                        .copied()
+                        .cloned()
                         .unwrap_or_default();
                     let notes = attr(&attrs_copy, "notes")
                         .map(|s| XmlSanitizer::unescape(&s))
@@ -949,6 +924,11 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
                     let mut ext = finish_ext(acc.x, &mut acc.els, page.hidden)?;
                     ext.transition_dir = transition.dir;
                     ext.advance_after_ms = transition.advance_after_ms;
+                    ext.transition_ms = transition.duration_ms;
+                    ext.transition_sound = transition
+                        .sound_href
+                        .as_deref()
+                        .and_then(|href| read_sound(href, &mut clips, &entry_map));
                     charge_background(&ext, &mut seen_bg, &mut total_img_b)?;
                     slides.push(RichSlide {
                         title: s_title,

@@ -11,7 +11,8 @@ use crate::odp_ext_write::{
 use crate::odp_media::plugin_xml;
 use crate::odp_parity_ext::{odp_crop_attr, presentation_settings_xml};
 pub use crate::odp_rich_read::unpack_odp_rich;
-use crate::odp_transition::transition_attrs;
+use crate::odp_text_style::char_attrs;
+use crate::odp_transition::{sound_xml, transition_attrs};
 use crate::pptx_master::{odp_layout_boxes_pt, slide_placeholder_visibility};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{RichSlideDeck, SlideBox, SlideElement, SlideMasterLayout, SlideTextAlign};
@@ -174,9 +175,10 @@ impl StyleGen {
             fx.and_then(|f| f.east_font.as_deref())
                 .unwrap_or("맑은 고딕"),
         );
+        let chars = char_attrs(fx);
         let _ = write!(
             self.auto_xml,
-            "<style:style style:name=\"{tid}\" style:family=\"text\"><style:text-properties style:font-name=\"{latin}\" fo:font-family=\"{latin}\" style:font-name-asian=\"{east}\" style:font-family-asian=\"{east}\" fo:font-size=\"{font_pt:.2}pt\" style:font-size-asian=\"{font_pt:.2}pt\" fo:font-weight=\"{fw}\" style:font-weight-asian=\"{fw}\" fo:font-style=\"{fs}\" style:font-style-asian=\"{fs}\" style:text-underline-style=\"{ul}\"{clr}/></style:style>"
+            "<style:style style:name=\"{tid}\" style:family=\"text\"><style:text-properties style:font-name=\"{latin}\" fo:font-family=\"{latin}\" style:font-name-asian=\"{east}\" style:font-family-asian=\"{east}\" fo:font-size=\"{font_pt:.2}pt\" style:font-size-asian=\"{font_pt:.2}pt\" fo:font-weight=\"{fw}\" style:font-weight-asian=\"{fw}\" fo:font-style=\"{fs}\" style:font-style-asian=\"{fs}\" style:text-underline-style=\"{ul}\"{clr}{chars}/></style:style>"
         );
         (pid, tid)
     }
@@ -530,9 +532,16 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
             slide.transition,
             slide.ext.transition_dir,
             slide.ext.advance_after_ms,
+            slide.ext.transition_ms,
         );
         let page_attrs = crate::odp_ext_write::page_attrs(&slide.ext, &mut fills, &mut media);
-        let _ = write!(sg.auto_xml, "<style:style style:name=\"{dp}\" style:family=\"drawing-page\"><style:drawing-page-properties {tr_attrs}{page_attrs}/></style:style>");
+        let sound = slide
+            .ext
+            .transition_sound
+            .as_ref()
+            .map(|s| sound_xml(&mut clips, s))
+            .unwrap_or_default();
+        let _ = write!(sg.auto_xml, "<style:style style:name=\"{dp}\" style:family=\"drawing-page\"><style:drawing-page-properties {tr_attrs}{page_attrs}>{sound}</style:drawing-page-properties></style:style>");
         let _ = write!(
             body,
             "<draw:page draw:name=\"{}\" draw:style-name=\"{dp}\" draw:master-page-name=\"Standard\" presentation:presentation-page-layout-name=\"eo_{}\">",

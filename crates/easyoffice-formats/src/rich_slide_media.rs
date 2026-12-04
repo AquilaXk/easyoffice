@@ -314,6 +314,12 @@ pub(crate) fn check_slide_media(
             *total = total.saturating_add(clip.bytes.len());
         }
     }
+    // The transition sound is a clip of the deck too (PD-443).
+    if let Some(clip) = ext.transition_sound.as_ref().and_then(|s| s.audio.as_ref()) {
+        if seen.insert(clip.key()) {
+            *total = total.saturating_add(clip.bytes.len());
+        }
+    }
     if *total > MAX_SLIDE_TOTAL_MEDIA_BYTES {
         return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
             "슬라이드 전체 미디어 크기가 상한({}MiB)을 초과했습니다.",

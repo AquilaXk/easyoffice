@@ -18,11 +18,11 @@ use crate::pptx_master::{
 };
 use crate::pptx_media::{relate_clip, PLAY_ON_CLICK};
 use crate::pptx_parity_ext::{
-    media_nvpr_with_opts, run_fill_xml, write_body_placeholder_levels, write_element_fill,
+    char_attrs, media_nvpr_with_opts, run_fill_xml, write_body_placeholder_levels, write_element_fill,
     write_rich_paragraphs,
 };
 pub use crate::pptx_rich_read::unpack_pptx_rich;
-use crate::pptx_transition::transition_xml;
+use crate::pptx_transition::{sound_xml, transition_xml};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{
     pt_to_emu, pt_to_signed_emu, RichSlideDeck, SlideBox, SlideElement, SlideMasterLayout,
@@ -56,6 +56,8 @@ struct RunStyle<'a> {
     east: Option<&'a str>,
     outline: String,
     effects: String,
+    /// `strike` and `spc` attributes of the run (PD-443).
+    chars: String,
 }
 
 impl<'a> RunStyle<'a> {
@@ -72,6 +74,10 @@ impl<'a> RunStyle<'a> {
             east: fx.and_then(|f| f.east_font.as_deref()),
             outline: run_outline(fx),
             effects: run_effects(fx),
+            chars: char_attrs(
+                fx.is_some_and(|f| f.strike),
+                fx.and_then(|f| f.spacing_cpt),
+            ),
         }
     }
 }
@@ -92,11 +98,11 @@ fn write_paragraphs(
     let latin = XmlSanitizer::escape(style.latin.unwrap_or("+mn-lt"));
     let east = XmlSanitizer::escape(style.east.unwrap_or("+mn-ea"));
     let clr = &style.fill_xml;
-    let (outline, effects) = (&style.outline, &style.effects);
+    let (outline, effects, chars) = (&style.outline, &style.effects, &style.chars);
     for line in text.split('\n') {
         let _ = write!(
             out,
-            "<a:p>{ppr}<a:r><a:rPr lang=\"ko-KR\" sz=\"{sz}\" b=\"{b}\" i=\"{i}\" u=\"{u}\" dirty=\"0\">\
+            "<a:p>{ppr}<a:r><a:rPr lang=\"ko-KR\" sz=\"{sz}\" b=\"{b}\" i=\"{i}\" u=\"{u}\"{chars} dirty=\"0\">\
              {outline}{clr}{effects}<a:latin typeface=\"{latin}\"/><a:ea typeface=\"{east}\"/></a:rPr>\
              <a:t>{}</a:t></a:r></a:p>",
             XmlSanitizer::escape(line),
@@ -725,12 +731,8 @@ pub fn pack_pptx_rich(
             emitter.clip_spids,
         );
         s_xml.push_str("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>");
-        s_xml.push_str(&transition_xml(
-            slide.transition,
-            slide.ext.transition_dir,
-            slide.ext.advance_after_ms,
-            slide.ext.no_click_advance,
-        ));
+        let snd = sound_xml(&slide.ext, &mut clips, &mut s_rels, &mut next_rel);
+        s_xml.push_str(&transition_xml(slide.transition, &slide.ext, &snd));
         push_timing(
             &mut s_xml,
             &slide.ext.anims,

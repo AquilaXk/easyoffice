@@ -9,8 +9,10 @@
 
 use std::fmt::Write;
 
+use crate::pptx_parity_ext::write_anim_sound;
 use crate::rich_slide::SlideTransition;
-use crate::rich_slide_ext::{AnimDir, MAX_ADVANCE_MS};
+use crate::rich_slide_ext::{AnimDir, SlideExt, MAX_ADVANCE_MS, MAX_TRANSITION_MS};
+use crate::rich_slide_media::ClipParts;
 use crate::xml_stream::{attr, Attrs};
 
 fn side(dir: Option<AnimDir>) -> &'static str {
@@ -30,18 +32,74 @@ fn axis(dir: Option<AnimDir>) -> &'static str {
     }
 }
 
-/// `<p:transition>` of a slide, or an empty string for a slide with no transition and no timing.
+/// `<p:sndAc>` of the transition sound (empty for none); its clip becomes a part of the package with a relationship.
+pub(crate) fn sound_xml(
+    ext: &SlideExt,
+    clips: &mut ClipParts,
+    rels: &mut Vec<(String, &'static str, String)>,
+    next_rel: &mut usize,
+) -> String {
+    let Some(sound) = &ext.transition_sound else {
+        return String::new();
+    };
+    let mut out = String::from("<p:sndAc>");
+    write_anim_sound(&mut out, sound, clips, rels, next_rel);
+    out.push_str("</p:sndAc>");
+    out
+}
+
+const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const P14_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2010/main";
+
+/// The `spd` word an older reader gets for a duration (`fast` up to 0.5 s, `med` up to 1 s, else `slow`).
+fn speed_word(ms: u32) -> &'static str {
+    match ms {
+        0..=500 => "fast",
+        501..=1000 => "med",
+        _ => "slow",
+    }
+}
+
+/// `<p:transition>` of a slide, or an empty string for a slide with no transition, timing, duration or sound.
+///
+/// A duration is the `p14:dur` of an `mc:AlternateContent` whose `mc:Fallback` is the same transition with `spd`, as the
+/// presentation program writes it. `sound_xml` is the `<p:sndAc>` element (empty for none), written into both.
 pub(crate) fn transition_xml(
     transition: SlideTransition,
-    dir: Option<AnimDir>,
-    advance_after_ms: Option<u32>,
-    no_click_advance: bool,
+    ext: &SlideExt,
+    sound_xml: &str,
 ) -> String {
-    if transition == SlideTransition::None && advance_after_ms.is_none() && !no_click_advance {
+    if transition == SlideTransition::None
+        && ext.advance_after_ms.is_none()
+        && !ext.no_click_advance
+        && ext.transition_ms.is_none()
+        && sound_xml.is_empty()
+    {
         return String::new();
     }
+    let Some(ms) = ext.transition_ms.map(|v| v.min(MAX_TRANSITION_MS)) else {
+        return transition_element(transition, ext, "", sound_xml);
+    };
+    let choice = format!(" spd=\"{}\" p14:dur=\"{ms}\"", speed_word(ms));
+    let fallback = format!(" spd=\"{}\"", speed_word(ms));
+    format!(
+        "<mc:AlternateContent xmlns:mc=\"{MC_NS}\"><mc:Choice xmlns:p14=\"{P14_NS}\" Requires=\"p14\">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>",
+        transition_element(transition, ext, &choice, sound_xml),
+        transition_element(transition, ext, &fallback, sound_xml),
+    )
+}
+
+fn transition_element(
+    transition: SlideTransition,
+    ext: &SlideExt,
+    extra_attrs: &str,
+    sound_xml: &str,
+) -> String {
+    let (dir, advance_after_ms, no_click_advance) =
+        (ext.transition_dir, ext.advance_after_ms, ext.no_click_advance);
     let mut out = String::with_capacity(96);
     out.push_str("<p:transition");
+    out.push_str(extra_attrs);
     if no_click_advance {
         out.push_str(" advClick=\"0\"");
     }
@@ -72,6 +130,7 @@ pub(crate) fn transition_xml(
             let _ = write!(out, "<p:randomBar dir=\"{}\"/>", axis(dir));
         }
     }
+    out.push_str(sound_xml);
     out.push_str("</p:transition>");
     out
 }
@@ -83,11 +142,23 @@ pub(crate) struct TransitionRead {
     pub dir: Option<AnimDir>,
     pub advance_after_ms: Option<u32>,
     pub no_click_advance: bool,
+    /// `p14:dur` in milliseconds; a value past [`MAX_TRANSITION_MS`] or not a number is dropped.
+    pub duration_ms: Option<u32>,
+    /// `name` and `r:embed` of the `p:snd` of `p:sndAc > p:stSnd`.
+    pub sound: Option<(Option<String>, Option<String>)>,
 }
 
 impl TransitionRead {
     /// The `p:transition` start tag: the timing attributes. A value past [`MAX_ADVANCE_MS`] or not a number is dropped.
+    /// The `mc:Fallback` copy of the transition has no `p14:dur`, so a duration read before it stays.
     pub(crate) fn on_start(&mut self, attrs: &Attrs<'_>) {
+        if let Some(v) = attr(attrs, "p14:dur") {
+            self.duration_ms = v
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|ms| *ms <= MAX_TRANSITION_MS);
+        }
         self.no_click_advance = attr(attrs, "advClick").is_some_and(|v| v == "0" || v == "false");
         self.advance_after_ms = attr(attrs, "advTm")
             .and_then(|v| v.trim().parse::<u32>().ok())
@@ -96,6 +167,13 @@ impl TransitionRead {
 
     /// A child of `p:transition`: the effect and its side. An effect the editor does not offer changes nothing.
     pub(crate) fn on_child(&mut self, local: &str, attrs: &Attrs<'_>) {
+        if local == "snd" {
+            self.sound = Some((
+                attr(attrs, "name").map(|v| v.into_owned()),
+                attr(attrs, "r:embed").map(|v| v.into_owned()),
+            ));
+            return;
+        }
         self.transition = match local {
             "fade" => SlideTransition::Fade,
             "zoom" => SlideTransition::Zoom,
@@ -140,33 +218,98 @@ fn axis_dir(v: Option<&str>) -> Option<AnimDir> {
 mod tests {
     use super::*;
 
+    fn ext(dir: Option<AnimDir>, adv: Option<u32>, no_click: bool) -> SlideExt {
+        SlideExt {
+            transition_dir: dir,
+            advance_after_ms: adv,
+            no_click_advance: no_click,
+            ..SlideExt::default()
+        }
+    }
+
     #[test]
     fn writes_each_effect_with_its_side_and_timing() {
-        assert_eq!(transition_xml(SlideTransition::None, None, None, false), "");
+        let x = |t, e: &SlideExt| transition_xml(t, e, "");
+        assert_eq!(x(SlideTransition::None, &ext(None, None, false)), "");
         assert_eq!(
-            transition_xml(SlideTransition::Push, None, None, false),
+            x(SlideTransition::Push, &ext(None, None, false)),
             "<p:transition><p:push dir=\"l\"/></p:transition>"
         );
         assert_eq!(
-            transition_xml(
+            x(
                 SlideTransition::Wipe,
-                Some(AnimDir::Bottom),
-                Some(3000),
-                true
+                &ext(Some(AnimDir::Bottom), Some(3000), true)
             ),
             "<p:transition advClick=\"0\" advTm=\"3000\"><p:wipe dir=\"d\"/></p:transition>"
         );
         assert_eq!(
-            transition_xml(SlideTransition::Split, Some(AnimDir::Top), None, false),
+            x(
+                SlideTransition::Split,
+                &ext(Some(AnimDir::Top), None, false)
+            ),
             "<p:transition><p:split orient=\"horz\" dir=\"out\"/></p:transition>"
         );
         assert_eq!(
-            transition_xml(SlideTransition::None, None, Some(500), false),
+            x(SlideTransition::None, &ext(None, Some(500), false)),
             "<p:transition advTm=\"500\"></p:transition>"
         );
-        assert!(
-            transition_xml(SlideTransition::Fade, None, Some(u32::MAX), false)
-                .contains("advTm=\"86400000\"")
-        );
+        assert!(x(SlideTransition::Fade, &ext(None, Some(u32::MAX), false))
+            .contains("advTm=\"86400000\""));
+    }
+
+    #[test]
+    fn a_duration_is_a_p14_choice_with_a_fallback_and_is_clamped() {
+        let mut e = ext(None, None, false);
+        e.transition_ms = Some(2000);
+        let xml = transition_xml(SlideTransition::Fade, &e, "");
+        assert!(xml.contains("Requires=\"p14\"><p:transition spd=\"slow\" p14:dur=\"2000\"><p:fade/>"));
+        assert!(xml.contains("<mc:Fallback><p:transition spd=\"slow\"><p:fade/>"));
+        e.transition_ms = Some(u32::MAX);
+        assert!(transition_xml(SlideTransition::Fade, &e, "").contains("p14:dur=\"60000\""));
+    }
+
+    #[test]
+    fn the_reader_keeps_the_duration_across_the_fallback_copy() {
+        let doc = "<p:sld xmlns:p=\"p\" xmlns:p14=\"q\"><mc:AlternateContent><mc:Choice><p:transition p14:dur=\"1500\"><p:wipe dir=\"d\"/></p:transition></mc:Choice><mc:Fallback><p:transition spd=\"slow\"><p:wipe dir=\"d\"/></p:transition></mc:Fallback></mc:AlternateContent></p:sld>";
+        let mut reader = crate::xml_stream::XmlReader::new(doc);
+        let mut tr = TransitionRead::default();
+        let mut inside = false;
+        while let Some(ev) = reader.next_event().expect("well formed") {
+            match ev {
+                crate::xml_stream::XmlEvent::Start { name, attrs } => {
+                    let local = crate::xml_stream::local_name(name);
+                    if local == "transition" {
+                        inside = true;
+                        tr.on_start(&attrs);
+                    } else if inside {
+                        tr.on_child(local, &attrs);
+                    }
+                }
+                crate::xml_stream::XmlEvent::End(name)
+                    if crate::xml_stream::local_name(name) == "transition" =>
+                {
+                    inside = false;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(tr.duration_ms, Some(1500));
+        assert_eq!(tr.transition, SlideTransition::Wipe);
+        assert_eq!(tr.dir, Some(AnimDir::Bottom));
+    }
+
+    #[test]
+    fn hostile_durations_are_dropped() {
+        for hostile in ["60001", "-5", "1e3", "abc", "4294967296"] {
+            let doc = format!("<p:transition xmlns:p14=\"q\" p14:dur=\"{hostile}\"/>");
+            let mut reader = crate::xml_stream::XmlReader::new(&doc);
+            let mut tr = TransitionRead::default();
+            if let Some(crate::xml_stream::XmlEvent::Start { attrs, .. }) =
+                reader.next_event().expect("well formed")
+            {
+                tr.on_start(&attrs);
+            }
+            assert_eq!(tr.duration_ms, None, "{hostile}");
+        }
     }
 }

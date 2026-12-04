@@ -15,8 +15,8 @@ use crate::pptx_ext_read::{
 };
 use crate::pptx_media::read_pic_media;
 use crate::pptx_parity_ext::{
-    read_pic_trim, read_placeholder_levels, read_timing_media_opts, scan_rich_paragraphs,
-    scan_sp_fill_ext, scan_wordart_parity,
+    parse_anim_sound, read_pic_trim, read_placeholder_levels, read_timing_media_opts,
+    scan_rich_paragraphs, scan_sp_fill_ext, scan_wordart_parity,
 };
 use crate::pptx_shape_read::{parse_cxn_sp, parse_sp, ParsedSp};
 use crate::pptx_theme_cache::PptxThemeCache;
@@ -28,7 +28,7 @@ use crate::rich_slide::{
 };
 use crate::rich_slide_ext::{charge_background, ElementFx, MAX_DECK_EQUATIONS};
 use crate::rich_slide_guides::read_view_part;
-use crate::rich_slide_media::{ClipReads, MediaClip};
+use crate::rich_slide_media::{ClipReads, MediaClip, MediaKind};
 use crate::rich_slide_table::{scan_spans, DRAWINGML};
 use crate::rtf_xml_helpers::{extract_attr, extract_attr_from_fragment, extract_balanced_elements};
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
@@ -897,6 +897,13 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         ext.transition_dir = tr.dir;
         ext.advance_after_ms = tr.advance_after_ms;
         ext.no_click_advance = tr.no_click_advance;
+        ext.transition_ms = tr.duration_ms;
+        // Only an audio clip is a transition sound: a placeholder or a part that is not audio gives none.
+        ext.transition_sound = tr
+            .sound
+            .take()
+            .and_then(|(name, rid)| parse_anim_sound(name.as_deref(), rid.as_deref(), &mut ctx))
+            .filter(|s| s.audio.as_ref().is_some_and(|c| c.kind() == MediaKind::Audio));
         charge_background(&ext, &mut seen_bg, &mut total_img_b)?;
         slides.push(RichSlide {
             title: s_title,

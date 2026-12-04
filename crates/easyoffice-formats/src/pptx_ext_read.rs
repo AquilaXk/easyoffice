@@ -16,7 +16,7 @@ use crate::rich_slide_ext::{
     SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup, SlideNumberStyle, SlideOutline,
     SlideParaFmt, SlideShadow, DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING,
     MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT, MAX_SHADOW_PT, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS,
-    MIN_LINE_SPACING_PCT,
+    MAX_SPACING_CPT, MIN_LINE_SPACING_PCT,
 };
 use crate::xml_stream::{attr, XmlEvent};
 use crate::EasyOfficeError;
@@ -178,6 +178,7 @@ pub(crate) fn scan_fx(
     };
     let mut stack: Vec<&str> = Vec::new();
     let (mut ppr_seen, mut ln_w, mut ln_color) = (false, None::<f64>, None::<String>);
+    let mut rpr_seen = false;
     let mut para = SlideParaFmt::default();
     let mut shadow: Option<SlideShadow> = None;
     for (i, ev) in events.iter().enumerate() {
@@ -289,6 +290,14 @@ pub(crate) fn scan_fx(
                         } else {
                             para.space_after_pt = pts;
                         }
+                    }
+                    // The strikethrough and the character spacing of the first run; a `spc` outside the `ST_TextPoint` range is dropped.
+                    ("rPr", "r") if !rpr_seen => {
+                        rpr_seen = true;
+                        out.fx.strike = attr(attrs, "strike").is_some_and(|v| v == "sngStrike");
+                        out.fx.spacing_cpt = attr(attrs, "spc")
+                            .and_then(|v| v.trim().parse::<i32>().ok())
+                            .filter(|v| *v != 0 && (-MAX_SPACING_CPT..=MAX_SPACING_CPT).contains(v));
                     }
                     // The typefaces of the first run; a theme reference (`+mn-lt`, `+mj-ea`) is no face of its own.
                     ("latin", "rPr") if out.fx.font.is_none() => {

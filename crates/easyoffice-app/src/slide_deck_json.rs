@@ -17,6 +17,7 @@ use crate::slide_ext_json::{
 };
 use crate::slide_image_table::{image_by_ref, parse_image_table, ImageRefs, ImageTable};
 use crate::slide_media_json::{attach_media, parse_media_table, MediaTable};
+use crate::slide_transition_json::{parse_transition_timing, write_transition_timing};
 
 fn push_f64(out: &mut String, v: f64) {
     if v.is_finite() {
@@ -386,7 +387,7 @@ pub(crate) fn parse_slide_deck(
                 elements.push(el);
             }
         }
-        let ext = parse_slide_ext(
+        let mut ext = parse_slide_ext(
             obj,
             fxs,
             budget,
@@ -394,6 +395,7 @@ pub(crate) fn parse_slide_deck(
             &mut bg_cache,
             &images,
         )?;
+        parse_transition_timing(obj, &mut ext, &media)?;
         slides.push(RichSlide {
             title: opt_str(obj, "title")?.unwrap_or("").to_string(),
             bullets,
@@ -706,6 +708,7 @@ pub(crate) fn write_slide_deck_decode_fields(
             out.push(']');
         }
         write_slide_ext(out, &s.ext, &table, push_str);
+        write_transition_timing(out, &s.ext, &media, push_str);
         out.push('}');
     }
 }

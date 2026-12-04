@@ -182,10 +182,30 @@ pub struct SlideTextRun {
     pub font_size_pt: Option<f64>,
     pub font: Option<String>,
     pub east_font: Option<String>,
+    /// Single strikethrough (`strike="sngStrike"`), PD-443.
+    pub strike: Option<bool>,
+    /// Space added after each character in hundredths of a point (`a:rPr spc`), PD-443.
+    pub spacing_cpt: Option<i32>,
+}
+
+/// Largest character spacing either way, in hundredths of a point (`spc` of `ST_TextPoint`: 4,000 pt), PD-443.
+pub const MAX_SPACING_CPT: i32 = 400_000;
+
+/// Fails when `spacing_cpt` is outside the `spc` range of `ST_TextPoint`.
+pub fn check_spacing_cpt(spacing_cpt: Option<i32>) -> Result<(), EasyOfficeError> {
+    match spacing_cpt {
+        Some(v) if !(-MAX_SPACING_CPT..=MAX_SPACING_CPT).contains(&v) => {
+            Err(EasyOfficeError::InvalidArgument(format!(
+                "슬라이드 문자 간격은 -{MAX_SPACING_CPT}~{MAX_SPACING_CPT}(1/100pt)여야 합니다."
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 impl SlideTextRun {
     pub fn validate(&self) -> Result<(), EasyOfficeError> {
+        check_spacing_cpt(self.spacing_cpt)?;
         if self.text.len() > MAX_SLIDE_TEXT_BYTES {
             return Err(EasyOfficeError::ResourceBudgetExceeded(
                 "슬라이드 텍스트 런 길이가 상한을 초과했습니다.".to_string(),

@@ -38,6 +38,7 @@ mod odp_media;
 mod odp_parity_ext;
 pub mod odp_rich;
 mod odp_rich_read;
+mod odp_text_style;
 mod odp_transition;
 mod odt_notes_writer;
 mod odt_rich_writer;

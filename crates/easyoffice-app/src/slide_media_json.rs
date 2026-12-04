@@ -26,7 +26,18 @@ impl<'a> MediaTable<'a> {
             list: Vec::new(),
         };
         for slide in &deck.slides {
-            for clip in slide.ext.fx.iter().filter_map(|f| f.media.as_ref()) {
+            let sound = slide
+                .ext
+                .transition_sound
+                .as_ref()
+                .and_then(|s| s.audio.as_ref());
+            for clip in slide
+                .ext
+                .fx
+                .iter()
+                .filter_map(|f| f.media.as_ref())
+                .chain(sound)
+            {
                 if !table.ids.contains_key(&clip.key()) {
                     table.ids.insert(clip.key(), table.list.len() + 1);
                     table.list.push(clip);
@@ -34,6 +45,11 @@ impl<'a> MediaTable<'a> {
             }
         }
         table
+    }
+
+    /// The number the table gives `clip` (`med-N`), when the deck has it.
+    pub(crate) fn id_of(&self, clip: &MediaClip) -> Option<usize> {
+        self.ids.get(&clip.key()).copied()
     }
 
     /// `"media":[...],` for the deck object (nothing when the deck has no clip).

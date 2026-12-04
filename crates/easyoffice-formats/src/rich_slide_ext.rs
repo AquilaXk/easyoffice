@@ -11,15 +11,19 @@ use crate::rich_image_layout::RichImageCrop;
 use crate::rich_slide::{
     SlideBox, SlideElement, MAX_ELEMENTS_PER_SLIDE, MAX_SLIDE_STROKE_PT, MAX_SLIDE_TEXT_BYTES,
 };
-use crate::rich_slide_guides::SlideGuide;
 use crate::rich_slide_media::MediaClip;
 pub use crate::rich_slide_table::TableSpan;
 use crate::{EasyOfficeError, RichImage};
 
+mod deck;
 mod parity;
 mod text_fx;
+mod transition;
+pub use deck::{ColorScheme, DeckSettings, COLOR_SCHEME_SLOTS, MAX_SCHEME_NAME_CHARS};
+use transition::validate_transition_timing;
+pub use transition::MAX_TRANSITION_MS;
 pub use parity::{
-    validate_extrusion, validate_master_elements, validate_rich_paragraphs, MasterTextDefaults,
+    check_spacing_cpt, validate_extrusion, MAX_SPACING_CPT, validate_master_elements, validate_rich_paragraphs, MasterTextDefaults,
     MediaPlaybackOpts, SlideAnimSound, SlideElementFill, SlideRichParagraph, SlideTextRun,
     ThemeFontScheme, ANIM_SOUND_PRESETS, DEFAULT_MASTER_BODY_PT, DEFAULT_MASTER_TITLE_PT,
     MAX_MASTER_ELEMENTS, MAX_MEDIA_TRIM_MS, MAX_SLIDE_OUTLINE_LEVEL, MAX_SLIDE_RICH_PARAS,
@@ -221,6 +225,10 @@ pub struct ElementFx {
     pub font: Option<String>,
     /// East Asian typeface of the text (`a:ea`), PD-398.
     pub east_font: Option<String>,
+    /// Single strikethrough of the text (`strike="sngStrike"`), PD-443.
+    pub strike: bool,
+    /// Space after each character in hundredths of a point (`spc`), PD-443.
+    pub spacing_cpt: Option<i32>,
     /// Merged cells of a table element, PD-402 (see `rich_slide_table.rs`).
     pub spans: Vec<TableSpan>,
     /// Part of each side of a picture that is cut away (`a:srcRect`), PD-402; the document window's crop type.
@@ -288,6 +296,8 @@ impl ElementFx {
             && self.para.is_none_or(|p| p.is_default())
             && self.font.is_none()
             && self.east_font.is_none()
+            && !self.strike
+            && self.spacing_cpt.is_none_or(|v| v == 0)
             && self.spans.is_empty()
             && self.crop.is_none()
             && self.src_pad.is_none()
@@ -314,6 +324,7 @@ impl ElementFx {
                 "슬라이드 그림 여백(srcRect)이 허용 범위를 벗어났습니다.".to_string(),
             ));
         }
+        check_spacing_cpt(self.spacing_cpt)?;
         for face in [&self.font, &self.east_font].into_iter().flatten() {
             if clean_face(face).as_deref() != Some(face.as_str()) {
                 return Err(EasyOfficeError::InvalidArgument(
@@ -440,6 +451,10 @@ pub struct SlideExt {
     pub advance_after_ms: Option<u32>,
     /// True when a click does not move the show on (`advClick="0"`).
     pub no_click_advance: bool,
+    /// How long the transition effect runs (`p14:dur`, ODF `smil:dur`), PD-443.
+    pub transition_ms: Option<u32>,
+    /// Sound played as the transition starts (`p:sndAc`, ODF `presentation:sound`), PD-443.
+    pub transition_sound: Option<SlideAnimSound>,
     /// Outline indentation levels (`0..=4`) parallel to `RichSlide::bullets`, PD-428.
     pub bullet_levels: Vec<u8>,
 }
@@ -497,66 +512,6 @@ impl SlideTransition {
     /// True when the effect has a side it comes from (`p:push`, `p:wipe`, `p:cover`, `p:pull` carry `dir`).
     pub const fn has_side(self) -> bool {
         matches!(self, Self::Push | Self::Wipe | Self::Cover | Self::Pull)
-    }
-}
-
-/// Deck-wide settings that sit outside any one slide: the slide show's repeat flag (`p:showPr loop`), its manual advance
-/// (`useTimings="0"`) and the color scheme (`a:clrScheme` of the theme), PD-398.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DeckSettings {
-    /// The show starts again after the last slide (`loop="1"`).
-    pub show_loop: bool,
-    /// The show moves on by hand only and ignores the slides' advance times (`useTimings="0"`).
-    pub manual_advance: bool,
-    /// The theme's color scheme when it is not the default one.
-    pub color_scheme: Option<ColorScheme>,
-    /// The drawing guides (`p:guideLst` of the view part) and whether they are shown, PD-402.
-    pub guides: Vec<SlideGuide>,
-    pub show_guides: bool,
-    /// The view part a PPTX came with, kept so a save writes its other views back as they were (see `rich_slide_guides.rs`).
-    pub view_props: Option<String>,
-    /// Clips a file named but this reader did not keep (a link outside the file, a format or size not allowed), PD-404. Not written.
-    pub media_dropped: u32,
-    /// Presentation core properties (`docProps/core.xml` for PPTX, `meta.xml` for ODP, PD-417).
-    pub properties: crate::CoreProperties,
-    /// Theme font scheme (`a:fontScheme`: major/minor Latin & East Asian fonts), PD-427.
-    pub font_scheme: Option<ThemeFontScheme>,
-    /// Slide master text defaults (`p:txStyles` title/body font size and color), PD-427.
-    pub master_defaults: Option<MasterTextDefaults>,
-    /// Non-placeholder objects drawn on `slideMaster1.xml` behind every slide, PD-427.
-    pub master_elements: Vec<SlideElement>,
-    /// Notes and handout header/footer fields (`p:handoutMaster` / ODP `settings.xml`), PD-434.
-    pub handout_footer: HandoutFooter,
-}
-
-/// Number of colors in a DrawingML color scheme: dk1, lt1, dk2, lt2, accent1 to accent6, hlink, folHlink.
-pub const COLOR_SCHEME_SLOTS: usize = 12;
-/// Longest color scheme name (in characters).
-pub const MAX_SCHEME_NAME_CHARS: usize = 64;
-
-/// A DrawingML color scheme: a name and twelve `RRGGBB` colors in the order of [`COLOR_SCHEME_SLOTS`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct ColorScheme {
-    pub name: String,
-    pub colors: [String; COLOR_SCHEME_SLOTS],
-}
-
-impl ColorScheme {
-    /// The scheme with every color normalized to `RRGGBB`; `None` when a color is not one or there are not twelve.
-    pub fn checked(name: &str, colors: &[String]) -> Option<Self> {
-        let colors: Vec<String> = colors
-            .iter()
-            .map(|c| normalize_hex_color(c))
-            .collect::<Option<_>>()?;
-        Some(Self {
-            name: name
-                .trim()
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(MAX_SCHEME_NAME_CHARS)
-                .collect(),
-            colors: colors.try_into().ok()?,
-        })
     }
 }
 
@@ -756,6 +711,7 @@ impl SlideExt {
                 "슬라이드 자동 넘김 시간이 상한(24시간)을 초과했습니다.".to_string(),
             ));
         }
+        validate_transition_timing(self.transition_ms, self.transition_sound.as_ref())?;
         match &self.background {
             Some(SlideBackground::Solid(c)) => check_hex(c, "background")?,
             Some(SlideBackground::Gradient {

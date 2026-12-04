@@ -11,13 +11,35 @@ use easyoffice_formats::{
     SlideElementFill, SlideNumberStyle, SlideParaFmt, SlideRichParagraph, SlideTextAlign,
     SlideTextRun, StrictJsonValue, TextEffects, ThemeFontScheme, DEFAULT_MASTER_BODY_PT,
     DEFAULT_MASTER_TITLE_PT, MAX_MEDIA_TRIM_MS, MAX_SLIDE_OUTLINE_LEVEL, MAX_SLIDE_RICH_PARAS,
-    MAX_SLIDE_RUNS_PER_PARA, MAX_SLIDE_TOTAL_IMAGE_BYTES, MAX_TEXT_EXTRUSION_PT,
+    MAX_SLIDE_RUNS_PER_PARA, MAX_SLIDE_TOTAL_IMAGE_BYTES, MAX_SPACING_CPT, MAX_TEXT_EXTRUSION_PT,
 };
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, JsonObject};
 use crate::slide_image_table::{image_by_ref, ImageRefs, ImageTable};
 
-fn num(obj: &JsonObject, key: &str) -> Result<Option<f64>, EasyOfficeError> {
+/// `spc` of an element or a run: whole hundredths of a point within the `ST_TextPoint` range. A run keeps a zero (no spacing
+/// where its element has some); an element has none for zero.
+pub(crate) fn parse_spc(obj: &JsonObject) -> Result<Option<i32>, EasyOfficeError> {
+    match num(obj, "spc")? {
+        None => Ok(None),
+        Some(v) if v.fract() == 0.0 && v.abs() <= f64::from(MAX_SPACING_CPT) => Ok(Some(v as i32)),
+        Some(_) => Err(invalid(format!(
+            "슬라이드 문자 간격 'spc'는 -{MAX_SPACING_CPT}~{MAX_SPACING_CPT}의 정수여야 합니다."
+        ))),
+    }
+}
+
+/// `,"strike":true` and `,"spc":N` of an element or a run.
+pub(crate) fn write_char_fields(out: &mut String, strike: Option<bool>, spacing_cpt: Option<i32>) {
+    if let Some(s) = strike {
+        let _ = write!(out, ",\"strike\":{s}");
+    }
+    if let Some(v) = spacing_cpt {
+        let _ = write!(out, ",\"spc\":{v}");
+    }
+}
+
+pub(crate) fn num(obj: &JsonObject, key: &str) -> Result<Option<f64>, EasyOfficeError> {
     let Some(v) = field(obj, key) else {
         return Ok(None);
     };
@@ -277,6 +299,8 @@ pub(crate) fn parse_rich_paragraphs(
                 font_size_pt: num(ro, "fontSizePt")?,
                 font: face_opt("font")?,
                 east_font: face_opt("eastFont")?,
+                strike: opt_b("strike")?,
+                spacing_cpt: parse_spc(ro)?,
             };
             run.validate()?;
             runs.push(run);
@@ -406,6 +430,7 @@ pub(crate) fn write_rich_paragraphs(
                 out.push_str(",\"eastFont\":");
                 push_str(out, ef);
             }
+            write_char_fields(out, r.strike, r.spacing_cpt);
             out.push('}');
         }
         out.push_str("]}");
