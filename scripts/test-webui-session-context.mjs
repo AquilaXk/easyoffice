@@ -135,7 +135,8 @@ function normalizeShortcutLabel(catalog, raw) {
 function collectIndexHtmlShortcutLabels() {
   const labels = [];
   for (const m of INDEX_HTML.matchAll(/<span class="md-shortcut">([^<]*)<\/span>/g)) {
-    labels.push({ where: "menu", raw: m[1] });
+    // `&gt;` and `&lt;` are the keys of 글꼴 크기 크게·작게 (Ctrl+Shift+> and Ctrl+Shift+<).
+    labels.push({ where: "menu", raw: m[1].replaceAll("&gt;", ">").replaceAll("&lt;", "<") });
   }
   const looksLikeShortcut = /(Ctrl|Alt|Shift|Cmd|⌘|⌥|⇧|⌃|^F\d+$|^Insert$|^[A-Z/]$)/;
   for (const m of INDEX_HTML.matchAll(/title="[^"]*\(([^()"]*)\)"/g)) {
