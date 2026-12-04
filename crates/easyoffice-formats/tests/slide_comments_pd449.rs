@@ -320,19 +320,16 @@ fn comments_that_cannot_be_shown_whole_and_modern_comments_are_warned_about() {
         "{warnings:?}"
     );
 
-    let pairs: Vec<(String, Vec<u8>)> = ZipArchiveCodec::unpack(
-        &bytes,
-        &ZipSecurityPolicy::default(),
-    )
-    .expect("unpack")
-    .into_iter()
-    .map(|e| (e.path, e.data))
-    .chain([(
-        "ppt/comments/modernComment_100_0.xml".to_string(),
-        b"<p188:cmLst xmlns:p188=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\"/>"
-            .to_vec(),
-    )])
-    .collect();
+    let pairs: Vec<(String, Vec<u8>)> =
+        ZipArchiveCodec::unpack(&bytes, &ZipSecurityPolicy::default())
+            .expect("unpack")
+            .into_iter()
+            .map(|e| (e.path, e.data))
+            .chain([(
+                "ppt/comments/modernComment_100_0.xml".to_string(),
+                b"<x:cmLst xmlns:x=\"urn:threaded-comments\"/>".to_vec(),
+            )])
+            .collect();
     let modern = ZipArchiveCodec::pack(&pairs).expect("repack");
     let read = OoxmlCodec::unpack_pptx_rich(&modern).expect("opens");
     assert_eq!(read.settings.comment_loss.modern_slides, 1);
