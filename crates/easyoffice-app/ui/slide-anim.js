@@ -9,8 +9,16 @@
   const EFFECT_LABELS = Object.freeze({
     "path:motionPath": "사용자 지정 경로",
     "entrance:appear": "나타내기", "entrance:fade": "페이드", "entrance:fly": "날아오기", "entrance:wipe": "닦아내기", "entrance:zoom": "확대",
-    "emphasis:spin": "회전", "emphasis:growShrink": "확대/축소",
+    "entrance:shape": "도형", "entrance:wheel": "바퀴", "entrance:split": "분할", "entrance:float": "올라오기",
+    "emphasis:spin": "회전", "emphasis:growShrink": "확대/축소", "emphasis:pulse": "펄스", "emphasis:lineColor": "색 윤곽선", "emphasis:teeter": "흔들기",
     "exit:appear": "사라지기", "exit:fade": "페이드", "exit:fly": "날아가기", "exit:wipe": "닦아내기", "exit:zoom": "축소",
+    "exit:shape": "도형", "exit:wheel": "바퀴", "exit:split": "분할", "exit:float": "올라가기",
+  });
+  // 효과 옵션 of the effects that have one (PD-455): the choices by the value of `option`, as the file engine counts them.
+  const OPTION_LABELS = Object.freeze({
+    shape: [[0, "원"], [1, "상자"], [2, "마름모"], [3, "더하기"]],
+    wheel: [[1, "1 스포크"], [2, "2 스포크"], [3, "3 스포크"], [4, "4 스포크"], [8, "8 스포크"]],
+    split: [[2, "세로 안쪽"], [3, "세로 바깥쪽"], [0, "가로 안쪽"], [1, "가로 바깥쪽"]],
   });
   const KIND_LABELS = Object.freeze({ textbox: "텍스트 상자", shape: "도형", image: "그림", table: "표", chart: "차트" });
   const START_LABELS = Object.freeze({ onClick: "클릭", withPrevious: "함께", afterPrevious: "다음" });
@@ -49,7 +57,8 @@
       if (!sl || ids.length === 0) return say("개체를 먼저 선택하세요");
       const targets = [...new Set(ids.map((id) => groupApi().topOf(sl, id)))];
       pushUndoSnapshot(false);
-      const added = targets.map((target) => ({ target, class: cls, effect, start: "onClick", durationMs: DEFAULT_MS, delayMs: 0, direction: "bottom" }));
+      const option = host.__EASYOFFICE_SLIDE_EXT__.defaultOption(cls, effect);
+      const added = targets.map((target) => ({ target, class: cls, effect, start: "onClick", durationMs: DEFAULT_MS, delayMs: 0, direction: "bottom", option }));
       sl.anims = [...(sl.anims || []), ...added];
       noteActivity();
       return say("애니메이션 추가: " + EFFECT_LABELS[cls + ":" + effect]);
@@ -78,6 +87,21 @@
       kit.setSelect("slide-anim-trigger", a.trigger || "");
     }
 
+    // The 효과 옵션 select holds the choices of the effect `a` has and is off for an effect without any.
+    function fillOption(a) {
+      const select = $("slide-anim-option");
+      if (!select) return;
+      const choices = Object.hasOwn(OPTION_LABELS, a.effect) ? OPTION_LABELS[a.effect] : [];
+      select.replaceChildren(...choices.map(([value, label]) => {
+        const option = document.createElement("option");
+        option.value = String(value);
+        option.textContent = label;
+        return option;
+      }));
+      select.disabled = choices.length === 0;
+      if (choices.length > 0) kit.setSelect("slide-anim-option", String(a.option));
+    }
+
     function renderList() {
       const list = $("slide-anim-list");
       if (!list) return;
@@ -90,7 +114,7 @@
         return li;
       }));
       const a = working[current];
-      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger", "slide-anim-sound", "btn-slide-anim-up", "btn-slide-anim-down", "btn-slide-anim-remove"]) {
+      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-option", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger", "slide-anim-sound", "btn-slide-anim-up", "btn-slide-anim-down", "btn-slide-anim-remove"]) {
         const el = $(id);
         if (el) el.disabled = !a;
       }
@@ -100,6 +124,7 @@
       kit.setSelect("slide-anim-effect", effectKey(a));
       kit.setSelect("slide-anim-start", a.start);
       kit.setSelect("slide-anim-direction", a.direction);
+      fillOption(a);
       kit.setVal("slide-anim-duration", String(a.durationMs / 1000));
       kit.setVal("slide-anim-delay", String(a.delayMs / 1000));
       kit.setSelect("slide-anim-sound", a.sound || "");
@@ -125,7 +150,12 @@
       if (!a || filling) return;
       const [cls, effect] = kit.val("slide-anim-effect").split(":");
       const ms = (id) => Math.round(Math.max(0, Math.min(60, Number(kit.val(id)) || 0)) * 1000);
+      const changedEffect = a.class !== cls || a.effect !== effect;
       Object.assign(a, { class: cls, effect, start: kit.val("slide-anim-start"), direction: kit.val("slide-anim-direction") || "bottom", durationMs: ms("slide-anim-duration"), delayMs: ms("slide-anim-delay") });
+      // A new effect starts with its own default option; the same effect takes the one chosen.
+      const slideExt = host.__EASYOFFICE_SLIDE_EXT__;
+      a.option = changedEffect ? slideExt.defaultOption(cls, effect) : slideExt.optionOf(cls, effect, Number(kit.val("slide-anim-option")));
+      if (changedEffect) fillOption(a);
       // A path effect keeps its path (a line down when it had none), any other effect has none; the trigger is a click on another object.
       if (effect === "motionPath") a.path ??= host.__EASYOFFICE_SLIDE_ANIM_PATH__.PRESETS.down;
       else delete a.path;
@@ -185,7 +215,7 @@
         current = Number(li.dataset.index);
         renderList();
       });
-      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger", "slide-anim-sound"]) $(id)?.addEventListener("change", readControls);
+      for (const id of ["slide-anim-effect", "slide-anim-start", "slide-anim-direction", "slide-anim-option", "slide-anim-duration", "slide-anim-delay", "slide-anim-trigger", "slide-anim-sound"]) $(id)?.addEventListener("change", readControls);
       $("btn-slide-anim-up")?.addEventListener("click", () => move(-1));
       $("btn-slide-anim-down")?.addEventListener("click", () => move(1));
       $("btn-slide-anim-remove")?.addEventListener("click", remove);

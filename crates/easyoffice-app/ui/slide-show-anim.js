@@ -90,7 +90,8 @@
           }));
         }
         default:
-          return [{ transform: base }, { transform: `${base} scale(${GROW})` }];
+          // The effects of PD-455 (`slide-show-effects.js`); a grow/shrink is the plain scale.
+          return host.__EASYOFFICE_SLIDE_SHOW_EFFECTS__?.keyframes(a, base, cr) ?? [{ transform: base }, { transform: `${base} scale(${GROW})` }];
       }
     }
 

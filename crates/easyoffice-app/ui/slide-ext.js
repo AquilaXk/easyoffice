@@ -7,11 +7,16 @@
   // This module normalizes and prunes them, turns them to and from the wire form and paints the
   // background and footer fields onto a stage or a show frame.
   const CLASS_EFFECTS = Object.freeze({
-    entrance: ["appear", "fade", "fly", "wipe", "zoom"],
-    emphasis: ["spin", "growShrink"],
-    exit: ["appear", "fade", "fly", "wipe", "zoom"],
+    entrance: ["appear", "fade", "fly", "wipe", "zoom", "shape", "wheel", "split", "float"],
+    emphasis: ["spin", "growShrink", "pulse", "lineColor", "teeter"],
+    exit: ["appear", "fade", "fly", "wipe", "zoom", "shape", "wheel", "split", "float"],
     path: ["motionPath"],
   });
+  // The effect option of PD-455 (`option` of the wire form): the shape of a 도형 (원, 상자, 마름모, 더하기), the spokes of a 바퀴 and the way
+  // a 분할 opens (가로 안쪽, 가로 바깥쪽, 세로 안쪽, 세로 바깥쪽). The other effects take none (0); a value outside the list is the default.
+  const EFFECT_OPTIONS = Object.freeze({ shape: [0, 1, 2, 3], wheel: [1, 2, 3, 4, 8], split: [0, 1, 2, 3] });
+  const defaultOption = (cls, effect) => (effect === "wheel" ? 4 : effect === "split" ? (cls === "exit" ? 3 : 2) : 0);
+  const optionOf = (cls, effect, raw) => (Object.hasOwn(EFFECT_OPTIONS, effect) ? (EFFECT_OPTIONS[effect].includes(raw) ? raw : defaultOption(cls, effect)) : 0);
   // The motion path of an animation (PD-408), in the canonical text the file engine keeps (`canonical_motion_path`): `M x y`, then `L x y`
   // and `C x1 y1 x2 y2 x y` segments, `Z`, and a last `E`; fractions of the slide size, at most 256 commands and 8,192 characters.
   const MAX_PATH_COMMANDS = 256;
@@ -114,6 +119,7 @@
       const out = {
         target: a.target, class: a.class, effect: a.effect, start: STARTS.has(a.start) ? a.start : "onClick",
         durationMs: asMs(a.durationMs, DEFAULT_ANIM_MS), delayMs: asMs(a.delayMs, 0), direction: DIRECTIONS.has(a.direction) ? a.direction : "bottom",
+        option: optionOf(a.class, a.effect, a.option),
       };
       if (path) out.path = path;
       if (typeof a.trigger === "string" && a.trigger !== "") out.trigger = a.trigger;
@@ -410,6 +416,6 @@
 
   host.__EASYOFFICE_SLIDE_EXT__ = {
     deckFields, deckWire, normalizeScheme, normalizeHandoutFooter,
-    CLASS_EFFECTS, canonicalPath, clipBytes, normalize, hydrate, wire, pictureTable, registerPictures, resolvePictureRef, resolveBackgroundRef, prune, pruneRefs, paintStage, footerParts, backgroundCss, todayText,
+    CLASS_EFFECTS, EFFECT_OPTIONS, defaultOption, optionOf, canonicalPath, clipBytes, normalize, hydrate, wire, pictureTable, registerPictures, resolvePictureRef, resolveBackgroundRef, prune, pruneRefs, paintStage, footerParts, backgroundCss, todayText,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

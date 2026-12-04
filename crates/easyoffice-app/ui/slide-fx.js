@@ -27,7 +27,9 @@
     rotate270: { writingMode: "vertical-rl", transform: "rotate(180deg)" },
     stacked: { writingMode: "vertical-rl", textOrientation: "upright" },
   });
-  const TEXT_ANCHOR_ALIGN = Object.freeze({ top: "start", middle: "center", bottom: "end" });
+  // The jumps of an action on the wire (`SlideJump::to_wire`): next, previous, first, last, or `slide:N` counted from 1 (up to 2,000 slides).
+  const ACTION_WIRE = /^(?:next|previous|first|last|slide:(?:[1-9]\d{0,2}|1\d{3}|2000))$/;
+  const TEXT_ANCHOR_ALIGN =Object.freeze({ top: "start", middle: "center", bottom: "end" });
   const MAX_SPACING_CPT = 400000; // `spc` of `ST_TextPoint`, hundredths of a point either way (PD-443)
   const FX_KINDS = new Set(["textbox", "shape", "image"]);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -86,6 +88,8 @@
     const name = cleanObjectName(raw.name);
     if (name) out.name = name;
     if (raw.hidden === true) out.hidden = true;
+    // 동작 (PD-455): what a click on the object and the pointer over it do in the show, for every kind of object.
+    for (const key of ["actionClick", "actionHover"]) if (typeof raw[key] === "string" && ACTION_WIRE.test(raw[key])) out[key] = raw[key];
     if (!FX_KINDS.has(kind)) return out;
     const rot = round2(((finite(raw.rot, 0) % 360) + 360) % 360);
     if (rot > 0 && rot < 360) out.rot = rot;
@@ -151,7 +155,7 @@
     return [...text].slice(0, MAX_NAME_CHARS).join("");
   }
 
-  const FX_KEYS = ["name", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc", "textDir", "textAnchor"];
+  const FX_KEYS = ["name", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc", "textDir", "textAnchor", "actionClick", "actionHover"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value
@@ -339,6 +343,6 @@
   }
 
   host.__EASYOFFICE_SLIDE_FX__ = {
-    BULLET_CHARS, NUMBER_STYLES, MAX_CROP_SIDE, cleanObjectName, normalize, normalizeCrop, normalizeSrcPad, cropImage, clear, withFx, paintText, beginTextEdit, applyDom, markerFor, hex6, decorationOf,
+    BULLET_CHARS, NUMBER_STYLES, MAX_CROP_SIDE, ACTION_WIRE, cleanObjectName, normalize, normalizeCrop, normalizeSrcPad, cropImage, clear, withFx, paintText, beginTextEdit, applyDom, markerFor, hex6, decorationOf,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
