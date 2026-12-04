@@ -7,6 +7,7 @@ import { copilotBasePointerSteps, copilotBoardPointerSteps, copilotSheetPointerS
 import { copilotRealBaseSteps, copilotRealBoardSteps, copilotRealDocSteps, copilotRealSheetSteps, copilotRealSlideSteps } from "./copilot-real.mjs";
 import { baseDialogSteps, boardDialogSteps, docDialogSteps, pdfDialogSteps, sheetDialogSteps, slideDialogSteps } from "./dialogs.mjs";
 import { docSteps } from "./doc.mjs";
+import { docPd451Steps } from "./doc-pd451.mjs";
 import { hwpInsertBelowSteps, hwpPointerSteps } from "./hwp.mjs";
 import { hwpMenuSteps } from "./hwp-menu.mjs";
 import { sheetSteps } from "./sheet.mjs";
@@ -31,7 +32,7 @@ try {
     captureDir,
     groups: [
       { module: "SHEET", steps: [...sheetSteps, ...sheetPd448Steps, ...sheetDialogSteps, ...copilotSheetPointerSteps, ...copilotRealSheetSteps] },
-      { module: "DOC", steps: [...docSteps, ...copilotDocSteps, ...copilotRealDocSteps, ...docDialogSteps] },
+      { module: "DOC", steps: [...docSteps, ...docPd451Steps, ...copilotDocSteps, ...copilotRealDocSteps, ...docDialogSteps] },
       { module: "HWP", steps: [...hwpMenuSteps, ...hwpInsertBelowSteps, ...hwpPointerSteps] },
       { module: "SLIDE", steps: [...slideParitySteps, ...slideBatchSteps, ...slidePd449Steps, ...copilotSlideSteps, ...copilotRealSlideSteps, ...slideDialogSteps] },
       { module: "BASE", steps: [...baseSteps, ...copilotBasePointerSteps, ...copilotRealBaseSteps, ...baseDialogSteps] },
