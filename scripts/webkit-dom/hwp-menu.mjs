@@ -155,6 +155,213 @@ export const hwpMenuSteps = [
     await page.evaluate(() => window.__EASYOFFICE_PRINT_PREVIEW__.close());
   }],
 
+  ["보기 ▸ 문서 창 ▸ 가로 눈금자·세로 눈금자: the two check items hide and show their ruler and give the room back to the page (PD-447)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    const view = studio.locator('#menu-bar .menu-item[data-menu="view"]');
+    const rulers = () => studio.locator("body").evaluate(() => {
+      const box = (id) => document.getElementById(id).getBoundingClientRect().toJSON();
+      const shown = (id) => getComputedStyle(document.getElementById(id)).display !== "none";
+      return { h: shown("h-ruler"), v: shown("v-ruler"), corner: shown("ruler-corner"), hBox: box("h-ruler"), vBox: box("v-ruler"), page: box("scroll-container") };
+    });
+    const toggle = async (cmd) => {
+      await view.locator(".menu-title").click();
+      await view.locator(":scope > .menu-dropdown > .md-sub > .md-label", { hasText: "문서 창" }).hover();
+      assert.deepEqual(await view.locator(`:scope .md-sub-panel .md-item[data-cmd="${cmd}"]`).count(), 1, "the item is in 문서 창");
+      await view.locator(`.md-item[data-cmd="${cmd}"]`).click();
+    };
+    const item = (cmd) => view.locator(`.md-item[data-cmd="${cmd}"]`);
+    assert.equal(await view.locator('.md-sub .md-sub-panel .md-item[data-cmd$="-ruler"]').count(), 2, "the two check items are in the 문서 창 submenu");
+    const start = await rulers();
+    assert.deepEqual([start.h, start.v, start.corner], [true, true, true], "both rulers are shown at the start");
+    assert.equal(await item("view:h-ruler").getAttribute("aria-checked"), "true");
+    await toggle("view:h-ruler");
+    const noH = await rulers();
+    assert.deepEqual([noH.h, noH.v, noH.corner], [false, true, false], "the horizontal ruler is gone");
+    assert.ok(noH.page.top < start.page.top - 15 && noH.page.height > start.page.height + 15, "the page area took its row back");
+    assert.equal(await item("view:h-ruler").getAttribute("aria-checked"), "false");
+    assert.equal(await item("view:v-ruler").getAttribute("aria-checked"), "true", "the other check item is not touched");
+    await toggle("view:v-ruler");
+    const none = await rulers();
+    assert.deepEqual([none.h, none.v], [false, false]);
+    assert.ok(none.page.left < start.page.left - 15 && none.page.width > start.page.width + 15, "and its column");
+    await toggle("view:h-ruler");
+    await toggle("view:v-ruler");
+    const back = await rulers();
+    assert.deepEqual([back.h, back.v, back.corner], [true, true, true]);
+    assert.ok(Math.abs(back.page.top - start.page.top) < 2 && Math.abs(back.page.left - start.page.left) < 2, "the layout is as it was");
+    assert.ok(back.hBox.width > 100 && back.vBox.height > 100, "the rulers are drawn again at their size");
+  }],
+
+  ["입력 ▸ 날짜/시간 문자열·코드·형식: the string and the code write today at the caret, the 형식 dialog picks the country and the format, one undo takes each back (PD-447)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    const insert = studio.locator('#menu-bar .menu-item[data-menu="insert"]');
+    assert.deepEqual(await insert.locator(":scope > .menu-dropdown > .md-sub > .md-label").filter({ hasText: "날짜/시간/파일 이름" }).allTextContents(), ["날짜/시간/파일 이름"]);
+    assert.deepEqual(await insert.locator('.md-item[data-cmd^="insert:date-"] .md-label').allTextContents(), ["날짜/시간 문자열", "날짜/시간 코드", "날짜/시간 형식"]);
+    const texts = async () => (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 200 })).paragraphs.map((p) => p.text);
+    const dateText = /\d{4}년 \d{1,2}월 \d{1,2}일 [월화수목금토일]요일/;
+    const dated = (list) => list.filter((text) => dateText.test(text)).length;
+    const before = await texts();
+    assert.equal(dated(before), 0);
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: 0, charOffset: 0, length: 0 } });
+    await editorCall(page, "automation.execute", { id: "insert:date-string" });
+    const withString = await texts();
+    assert.equal(dated(withString), 1, "the string is in the paragraph at the caret");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.deepEqual(await texts(), before, "one undo takes the string back");
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: 0, charOffset: 0, length: 0 } });
+    await editorCall(page, "automation.execute", { id: "insert:date-code" });
+    const withCode = await texts();
+    assert.equal(dated(withCode), 1, "the code shows today's date as text");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.deepEqual(await texts(), before, "one undo takes the code back");
+    // the dialog: 국가 선택 and 기본 형식, the two buttons
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: "날짜/시간 형식" }) });
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: 0, charOffset: 0, length: 0 } });
+    void editorCall(page, "automation.execute", { id: "insert:date-format", allowDialog: true }).catch(() => {});
+    await dialog.waitFor();
+    assert.deepEqual(await dialog.locator("select.dialog-select option").allTextContents(), ["한국", "미국", "일본", "중국", "대만"]);
+    assert.equal(await dialog.locator('input[type="radio"][name="date-time-format"]').count(), 10, "the Korean list");
+    assert.deepEqual(await dialog.locator("button.dialog-btn").filter({ hasText: /날짜\/시간/ }).allTextContents(), ["날짜/시간 코드", "날짜/시간 문자열"]);
+    await dialog.locator("select.dialog-select").selectOption("en");
+    assert.equal(await dialog.locator('input[type="radio"][name="date-time-format"]').count(), 6, "the list follows the country");
+    await dialog.locator('input[type="radio"][name="date-time-format"]').nth(2).check();
+    const chosen = (await dialog.locator("label.nd-radio-label").nth(2).textContent()).trim();
+    assert.match(chosen, /^[A-Z][a-z]+ \d{1,2}, \d{4}$/, `a US format: ${chosen}`);
+    await dialog.locator("button.dialog-btn", { hasText: "날짜/시간 문자열" }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await texts()).filter((text) => text.includes(chosen)).length, 1, "the string is written in the chosen format");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.deepEqual(await texts(), before);
+  }],
+
+  ["도구 ▸ 정렬: the dialog has the official parts and 실행 puts the block's paragraphs in 가나다 order, one undo restores them (PD-447)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["다람쥐", "가지", "나비"] }] });
+    const words = async () => (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.map((p) => p.text).filter((text) => text !== "");
+    assert.deepEqual(await words(), ["다람쥐", "가지", "나비"]);
+    const all = await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 });
+    const first = all.paragraphs.findIndex((p) => p.text === "다람쥐");
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: first, charOffset: 0, length: 3 } });
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    // A block that ends at the start of a paragraph does not hold that paragraph, so the block runs to the end of the third one.
+    await page.keyboard.press("Shift+End");
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: /^정렬/ }) });
+    void editorCall(page, "automation.execute", { id: "tool:sort", allowDialog: true }).catch(() => {});
+    await dialog.waitFor();
+    assert.deepEqual(await dialog.locator(".dialog-section-title").allTextContents(), ["정렬 기준", "필드 구분", "정렬 설정"]);
+    assert.deepEqual(await dialog.locator(".dialog-label").filter({ hasText: /번째/ }).allTextContents(), ["첫 번째", "두 번째", "세 번째"]);
+    assert.deepEqual(await dialog.locator('select[aria-label="첫 번째 형식"] option').allTextContents(), ["글자(가나다)", "코드"]);
+    assert.deepEqual(await dialog.locator('input[name="sort-delimiter"]').evaluateAll((radios) => radios.map((radio) => radio.parentElement.textContent.trim())), ["빈칸", "탭", "쉼표", "기호"]);
+    assert.deepEqual(await dialog.locator("label.dialog-checkbox").allTextContents(), ["뒤에서 앞으로 비교", "종성/중성/초성 순으로 비교"]);
+    assert.equal((await dialog.locator(".dialog-btn-primary").textContent()).trim(), "실행", "the official button");
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual(await words(), ["가지", "나비", "다람쥐"]);
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.deepEqual(await words(), ["다람쥐", "가지", "나비"], "one undo is the order before");
+  }],
+
+  ["도구 ▸ 정렬 in a table: a cell block of one column is sorted, the other column stays, the 위치 is closed, one undo restores it (PD-447)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: 0, charOffset: 0, length: 0 } });
+    void editorCall(page, "automation.execute", { id: "table:create", allowDialog: true }).catch(() => {});
+    await studio.locator('div[data-row="3"][data-col="1"]').click();
+    // A click into the first cell of the new table (the editor takes typed text into a cell only after a real click), then Tab goes
+    // through the cells in order. The table starts at the top of the page, 3.1 cm from its left edge.
+    await page.waitForTimeout(500);
+    await studio.locator("#scroll-container").click({ position: { x: 200, y: 136 } });
+    // Letters, because the browser's key events carry them into the cell; the order of letters is the order of the code.
+    const cells = ["b", "r1", "a", "r2", "d", "r3", "c", "r4"];
+    for (const [index, text] of cells.entries()) {
+      await page.keyboard.type(text);
+      if (index < cells.length - 1) await page.keyboard.press("Tab");
+    }
+    const shown = async () => {
+      const batch = await editorCall(page, "getPrintPages", { from: 0, count: 1 });
+      return [...batch.pages[0].svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join("");
+    };
+    const typed = await shown();
+    assert.ok(typed.includes("br1ar2dr3cr4"), `the table holds the cells in the order typed: ${typed.slice(0, 80)}`);
+    // Shift+Tab goes back to the last cell of the first column; the first F5 selects that cell (arrows move it), the second F5 lets the
+    // arrows stretch the block, and three ArrowUp take it to the top.
+    await page.keyboard.press("Shift+Tab");
+    await page.waitForTimeout(150);
+    await page.keyboard.press("F5");
+    await page.keyboard.press("F5");
+    for (let step = 0; step < 3; step += 1) await page.keyboard.press("ArrowUp");
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: /^정렬/ }) });
+    void editorCall(page, "automation.execute", { id: "tool:sort", allowDialog: true }).catch(() => {});
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('select[aria-label$="위치"]').evaluateAll((selects) => selects.every((select) => select.disabled)), true, "the 위치 cannot be set in a table");
+    assert.equal(await dialog.locator('select[aria-label="두 번째 형식"]').isDisabled(), true, "only the first 정렬 기준 is open");
+    assert.equal(await dialog.locator('input[name="sort-delimiter"]').evaluateAll((radios) => radios.every((radio) => radio.disabled)), true, "no 필드 구분 either");
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.ok((await shown()).includes("ar1br2cr3dr4"), "the first column is in order and the second column did not move");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.ok((await shown()).includes("br1ar2dr3cr4"), "one undo is the order before");
+  }],
+
+  ["서식 ▸ 개요 번호 모양: the dialog has the 시작 번호 방식, the 적용 범위 and the shapes, 설정 changes the shape of the outline paragraphs, one undo restores it (PD-447)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["첫째"] }] });
+    const index = (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.findIndex((p) => p.text === "첫째");
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: 2 } });
+    // The editor makes an outline paragraph with the style 개요 1 (it has no 개요 적용/해제 command).
+    const styleId = await studio.locator("#style-name option").evaluateAll((options) => {
+      const option = options.find((candidate) => candidate.textContent.trim() === "개요 1");
+      return option ? Number(option.value) : null;
+    });
+    assert.notEqual(styleId, null, "the style list has 개요 1");
+    await editorCall(page, "automation.execute", { id: "format:apply-style", params: { styleId } });
+    const numbers = async () => {
+      const batch = await editorCall(page, "getPrintPages", { from: 0, count: 1 });
+      return [...batch.pages[0].svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join("");
+    };
+    assert.match(await numbers(), /1\.첫째/, "the outline paragraph shows the first shape's number");
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: "개요 번호 모양" }) });
+    void editorCall(page, "automation.execute", { id: "format:outline-shape", allowDialog: true }).catch(() => {});
+    await dialog.waitFor();
+    assert.deepEqual(await dialog.locator(".dialog-section-title").allTextContents(), ["시작 번호 방식", "적용 범위", "개요 번호 모양"]);
+    assert.deepEqual(await dialog.locator('input[name="outline-start"]').evaluateAll((radios) => radios.map((radio) => radio.parentElement.textContent.trim())), ["앞 구역의 개요 번호에 이어", "새 번호로 시작"]);
+    assert.deepEqual(await dialog.locator('input[name="outline-scope"]').evaluateAll((radios) => radios.map((radio) => radio.parentElement.textContent.trim())), ["새 구역으로", "문서 전체", "현재 구역"]);
+    assert.equal(await dialog.locator('input[name="outline-scope"]:checked').evaluate((radio) => radio.value), "current-section");
+    assert.equal(await dialog.locator('input[name="outline-shape"]').count(), 6);
+    assert.equal(await dialog.locator('input.dialog-input[type="number"]').isDisabled(), true, "the start number is open only for 새 번호로 시작");
+    assert.equal((await dialog.locator(".dialog-btn-primary").textContent()).trim(), "설정", "the official button");
+    await dialog.locator('input[name="outline-shape"][value="circled"]').check();
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.match(await numbers(), /①첫째/, "the outline paragraph shows the chosen shape");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.match(await numbers(), /1\.첫째/, "one undo is the shape before");
+  }],
+
+  ["표 ▸ 표 나누기·표 붙이기 sit before 줄/칸 추가하기 with their official keys and are off outside a table (PD-447)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    const table = studio.locator('#menu-bar .menu-item[data-menu="table"] > .menu-dropdown');
+    const cmds = await table.locator(":scope > .md-item").evaluateAll((nodes) => nodes.map((node) => node.dataset.cmd));
+    const at = (cmd) => cmds.indexOf(cmd);
+    assert.ok(at("table:split") >= 0 && at("table:split") < at("table:attach") && at("table:attach") < at("table:insert-row-col"), cmds.join(","));
+    assert.equal((await table.locator('[data-cmd="table:split"] .md-label').textContent()).trim(), "표 나누기");
+    assert.equal((await table.locator('[data-cmd="table:attach"] .md-label').textContent()).trim(), "표 붙이기");
+    assert.equal(keyText(await table.locator('[data-cmd="table:split"] .md-shortcut').textContent()), "Ctrl+N,A");
+    assert.equal(keyText(await table.locator('[data-cmd="table:attach"] .md-shortcut').textContent()), "Ctrl+N,Z");
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: 0, charOffset: 0, length: 0 } });
+    assert.equal((await editorCall(page, "automation.execute", { id: "table:split" }).catch((err) => ({ ok: false, error: String(err) }))).ok, false, "outside a table the command is not run");
+  }],
+
   ["the editor hides its own menu row when the shell says the native menu bar is drawn (nativeMenu=1) and keeps the toolbar", async (page) => {
     await page.goto(`${page.url().split("/?")[0]}${STUDIO_URL}?nativeMenu=1`);
     await page.waitForSelector("#icon-toolbar");

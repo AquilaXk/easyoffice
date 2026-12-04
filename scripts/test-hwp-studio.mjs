@@ -762,7 +762,7 @@ test("official keys: 문자표 is Ctrl+F10, 줄/칸 추가하기 is Alt+Insert, 
     Object.fromEntries([...commands].map(([id, def]) => [id, def.shortcutLabel])),
     {
       "insert:symbols": "Ctrl+F10", "insert:hyperlink": "Ctrl+K,H", "insert:field": "Ctrl+K,E", "table:insert-row-col": "Alt+Insert",
-      "page:page-number": "Ctrl+N,P", "page:section-break": "Alt+Shift+Enter",
+      "table:split": "Ctrl+N,A", "table:attach": "Ctrl+N,Z", "page:page-number": "Ctrl+N,P", "page:section-break": "Alt+Shift+Enter",
     },
   );
   // A command the build does not register is skipped, not invented.
