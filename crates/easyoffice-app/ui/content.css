@@ -850,6 +850,92 @@
   font-family: var(--font-family-ui);
   font-size: var(--font-size-base);
 }
+/* 보기 > 페이지 썸네일 (Pages window only): a left column that shifts the rulers, the page and the right sidebar by one. */
+#app:not([data-doc-flavor="pages"]) #pages-thumbs,
+.pages-thumbs[hidden] {
+  display: none;
+}
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])) {
+  grid-template-columns: 148px 20px minmax(0, 1fr);
+}
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])):has(> #doc-review-pane:not([hidden])),
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])):has(> #pages-inspector:not([hidden])) {
+  grid-template-columns: 148px 20px minmax(0, 1fr) 260px;
+}
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])) > #ruler-corner,
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])) > #v-ruler {
+  grid-column: 2;
+}
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])) > #h-ruler,
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])) > .doc-scroll-container {
+  grid-column: 3;
+}
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])) > #doc-review-pane,
+.doc-studio-grid:has(> #pages-thumbs:not([hidden])) > #pages-inspector {
+  grid-column: 4;
+}
+.pages-thumbs {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--ui-surface-raised);
+  border-right: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  font-family: var(--font-family-ui);
+  font-size: var(--font-size-sm);
+}
+.pages-thumbs-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+.pages-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  color: var(--ui-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.pages-thumb:hover {
+  background: var(--ui-hover);
+}
+.pages-thumb[aria-current="page"] {
+  border-color: var(--accent-strong);
+  background: var(--ui-selected);
+}
+.pages-thumb:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
+.pages-thumb-paper {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  padding: var(--space-2);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  font-size: 5px;
+  line-height: 1.3;
+  text-align: left;
+  word-break: break-all;
+}
+.pages-thumb-num {
+  font-variant-numeric: tabular-nums;
+}
+.pages-thumbs-note {
+  padding: var(--space-2) var(--space-3);
+  color: var(--ui-text-muted);
+}
 .eo-text-grad,
 .eo-text-img {
   background-size: cover;

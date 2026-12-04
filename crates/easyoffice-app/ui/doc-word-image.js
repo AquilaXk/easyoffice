@@ -148,12 +148,32 @@
   }
   commands?.register("image-rotate-right", (env) => change(env, (layout) => (layout.rotation = normalize(layout.rotation + 90)), "오른쪽으로 90도 회전"));
   commands?.register("image-rotate-left", (env) => change(env, (layout) => (layout.rotation = normalize(layout.rotation - 90)), "왼쪽으로 90도 회전"));
-  commands?.register("image-crop", (env) => {
+  // The edge handles of the selection frame cut the picture while it is `is-cropping`; 자르기 and 마스크 편집 both switch that on.
+  const toggleCropFrame = (env, onText, offText) => {
     if (!selectedPicture(env)) return;
     const frame = env.document.getElementById("doc-image-resizer");
     const on = !frame?.classList.contains("is-cropping");
     frame?.classList.toggle("is-cropping", on);
-    feedback(env.document, on ? "자르기: 가장자리 핸들을 끌어 자릅니다" : "자르기를 마쳤습니다");
+    feedback(env.document, on ? onText : offText);
+  };
+  commands?.register("image-crop", (env) => toggleCropFrame(env, "자르기: 가장자리 핸들을 끌어 자릅니다", "자르기를 마쳤습니다"));
+
+  // 마스크: the mask of a picture is its crop window (`a:srcRect`, bounded by `MAX_CROP_SIDE`), so 마스크 편집 is the crop handles,
+  // 마스크 해제 takes the window off and 원본 크기 gives the picture the pixel size of its file.
+  commands?.register("image-mask-edit", (env) => toggleCropFrame(env, "마스크 편집: 가장자리 핸들을 끌어 가립니다", "마스크 편집을 마쳤습니다"));
+  commands?.register("image-mask-remove", (env) => {
+    const img = selectedPicture(env);
+    if (!img) return;
+    const { left, top, right, bottom } = M().imageLayoutOf(img).crop;
+    if (!(left || top || right || bottom)) return feedback(env.document, "가린 부분이 없습니다");
+    env.document.getElementById("doc-image-resizer")?.classList.remove("is-cropping");
+    change(env, (layout) => (layout.crop = { left: 0, top: 0, right: 0, bottom: 0 }), "마스크 해제");
+  });
+  commands?.register("image-original-size", (env) => {
+    const img = selectedPicture(env);
+    if (!img) return;
+    const done = api().restoreOriginalSize(img);
+    feedback(env.document, done.error ?? "원본 크기");
   });
 
   host.__EASYOFFICE_DOC_WORD_IMAGE__ = { applyLayout, setPosition, onHandleDown, WRAP_LABELS };

@@ -44,21 +44,24 @@ test("the menus come in the reference app's order and hold its items under its n
   const h = await openPages();
   const titles = h.document.querySelectorAll(".studio-menubar > .menu-item").filter((m) => !m.hidden).map((m) => m.querySelector(".menu-title").textContent);
   assert.deepEqual(titles, ["파일", "편집", "삽입", "포맷", "정렬", "보기", "도구", "도움말"]);
-  assert.deepEqual(menuRows(h, "삽입"), ["도형", "이미지", "차트", "표 삽입", "-", "링크", "북마크…", "날짜 및 시간…", "-", "페이지 나누기", "-", "각주", "미주", "-", "자동 목차 생성", "목차 업데이트", "머리말", "꼬리말"]);
+  assert.deepEqual(menuRows(h, "삽입"), ["도형", "이미지", "차트", "표 삽입", "-", "링크", "북마크…", "날짜 및 시간…", "-", "페이지 나누기", "섹션 나누기", "-", "각주", "미주", "-", "자동 목차 생성", "목차 업데이트", "머리말", "꼬리말"]);
   assert.deepEqual(menuRows(h, "포맷"), [
     "볼드체", "이탤릭체", "밑줄체", "취소선", "위 첨자", "아래 첨자", "-",
     "서체 윈도우", "하이라이트", "대문자 > 없음 | 모두 대문자 | 작은 대문자 | 첫 글자만 대문자", "-",
     "스타일 적용", "좌우 정렬", "-", "체크리스트", "들여쓰기 단계 증가", "들여쓰기 단계 감소", "-",
+    "이미지 > 마스크 편집 | 마스크 해제 | - | 원본 크기",
     "표 > 위에 행 추가 | 아래에 행 추가 | 앞에 열 추가 | 뒤에 열 추가 | 행 삭제 | 열 삭제 | - | 셀 병합 해제 | 셀 병합 | 같은 너비로 열 조절 | - | 테두리 및 음영 | 표 속성 | - | 블록 합계 | 오름차순·내림차순 정렬",
   ]);
   assert.deepEqual(menuRows(h, "정렬"), ["텍스트 줄 바꿈 > 줄 안 | 정사각형 | 위/아래 | 텍스트 뒤 | 텍스트 앞", "-", "자르기", "오른쪽으로 90° 회전", "왼쪽으로 90° 회전", "-", "워터마크…"]);
   const view = menuRows(h, "보기");
   assert.deepEqual(view.slice(-2), ["보이지 않는 요소 보기", "단어 수 보기"]);
+  assert.ok(view.includes("페이지 썸네일"));
   assert.ok(menuRows(h, "도구").includes("주석 추가"));
   assert.ok(!menuRows(h, "도구").includes("문서 엔진 성능 진단"), "the engine diagnostic is in the command search only");
   assert.ok(!menuRows(h, "도구").includes("문서 통계·글자 수"));
   const file = menuRows(h, "파일");
   assert.deepEqual(file.slice(-5), ["페이지 설정", "프린트 미리 보기", "프린트…", "-", "닫기"]);
+  assert.ok(file.includes("템플릿으로 별도 저장…"));
   assert.equal(menuRows(h, "편집").includes("찾기 및 대치"), true);
   assert.equal(menuRows(h, "편집").includes("실행 복귀"), true);
 });

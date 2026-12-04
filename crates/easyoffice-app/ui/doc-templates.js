@@ -123,8 +123,11 @@
     return out;
   }
 
+  // The built-in templates, then the ones saved with 템플릿으로 별도 저장 (`pages-templates.js`).
+  const allTemplates = () => [...TEMPLATES, ...(host.__EASYOFFICE_PAGES_TEMPLATES__?.list() ?? [])];
+
   function applyTemplate(doc, id, env) {
-    const tpl = TEMPLATES.find((t) => t.id === id) || TEMPLATES[0];
+    const tpl = allTemplates().find((t) => t.id === id) || TEMPLATES[0];
     const editor = doc.getElementById("doc-editor");
     if (!editor || !tpl) return false;
     const preserved = Array.from(editor.children || []).filter((el) => {
@@ -148,7 +151,7 @@
     const list = doc.getElementById("doc-template-list");
     if (!list) return;
     list.replaceChildren();
-    for (const tpl of TEMPLATES) {
+    for (const tpl of allTemplates()) {
       const btn = doc.createElement("button");
       btn.type = "button";
       btn.className = "doc-template-card" + (selectedId === tpl.id ? " selected" : "");

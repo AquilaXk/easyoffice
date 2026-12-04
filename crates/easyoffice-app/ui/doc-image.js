@@ -265,6 +265,23 @@
       return stored ? parseImageHeader(utils.base64ToBytes(stored.base64)) : null;
     }
 
+    // 원본 크기: the picture takes the pixel size of its file (the dialog's own reset). A size past the dialog's range is not applied.
+    function restoreOriginalSize(img) {
+      const nat = img && editor()?.contains(img) ? naturalDimensionsPx(img) : null;
+      if (!nat) return { error: "원본 크기를 알 수 없습니다" };
+      const wMm = (nat.widthPx * EMU_PER_PX) / EMU_PER_MM;
+      const hMm = (nat.heightPx * EMU_PER_PX) / EMU_PER_MM;
+      if (wMm < MIN_DIALOG_MM || hMm < MIN_DIALOG_MM || wMm > MAX_DIALOG_MM || hMm > MAX_DIALOG_MM) {
+        return { error: "원본 크기가 " + MIN_DIALOG_MM + "mm 이상 " + MAX_DIALOG_MM + "mm 이하 범위를 벗어나 적용하지 않았습니다" };
+      }
+      withUndo(() => {
+        applyImageSizeEmu(img, nat.widthPx * EMU_PER_PX, nat.heightPx * EMU_PER_PX);
+        return { changed: true };
+      });
+      syncResizerBox();
+      return { ok: true };
+    }
+
     function syncDialogFields(wEmu, hEmu) {
       dialogAspect = wEmu / Math.max(1, hEmu);
       exactWEmu = wEmu;
@@ -446,7 +463,7 @@
     const handles = (cmd) => cmd === CMD_INSERT_IMAGE;
     const run = (cmd) => (cmd === CMD_INSERT_IMAGE ? ($("doc-image-input")?.click(), { changed: false, openedPicker: true }) : { changed: false });
 
-    const api = { selected: () => selectedImg, withUndo, bind, handles, run, insertImageBytes, createImageElement, validateImageBytes, selectImage, clearSelection, syncResizer: syncResizerBox, parseImageHeader };
+    const api = { selected: () => selectedImg, withUndo, bind, handles, run, insertImageBytes, createImageElement, validateImageBytes, selectImage, clearSelection, syncResizer: syncResizerBox, parseImageHeader, restoreOriginalSize };
     host.__EASYOFFICE_DOC_IMAGE_API__ = api;
     return api;
   }

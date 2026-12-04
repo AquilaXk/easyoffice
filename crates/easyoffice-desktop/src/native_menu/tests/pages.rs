@@ -82,12 +82,56 @@ fn the_new_items_run_the_commands_the_document_window_already_has() {
         ("arrange:wrap-front", "image-wrap-front"),
         ("page:break", "doc-mod-page-break"),
         ("format:font-dialog", "font-dialog"),
+        ("file:pages-template-save", "pages-template-save"),
+        ("insert:section-break", "section-break-next-page"),
+        ("format:image-mask-edit", "image-mask-edit"),
+        ("format:image-mask-remove", "image-mask-remove"),
+        ("format:image-original-size", "image-original-size"),
+        ("view:page-thumbnails", "view-page-thumbnails"),
     ] {
         assert_eq!(
             action(id),
             Some(format!("studio-cmd:{cmd}").as_str()),
             "{id}"
         );
+    }
+}
+
+#[test]
+fn the_template_section_mask_and_thumbnail_items_sit_where_the_reference_menus_have_them() {
+    let file = lines_of(MenuKind::Pages, "파일");
+    assert!(file.contains(&"file:pages-template-save"));
+    let insert = lines_of(MenuKind::Pages, "삽입");
+    let page_break = insert.iter().position(|id| *id == "page:break").unwrap();
+    assert_eq!(
+        insert[page_break + 1],
+        "insert:section-break",
+        "섹션 나누기 follows 페이지 나누기"
+    );
+    assert!(lines_of(MenuKind::Pages, "보기").contains(&"view:page-thumbnails"));
+    let format = lines_of(MenuKind::Pages, "포맷");
+    assert!(format.contains(&"@pages-image"));
+    let image = layout::pages_submenu("@pages-image").expect("the 이미지 submenu");
+    assert_eq!(image.title, "이미지");
+    assert_eq!(
+        image.lines,
+        [
+            "format:image-mask-edit",
+            "format:image-mask-remove",
+            "-",
+            "format:image-original-size"
+        ]
+    );
+    let spec = |id: &str| ITEMS.iter().find(|spec| spec.id == id).expect(id);
+    for (id, label) in [
+        ("file:pages-template-save", "템플릿으로 별도 저장…"),
+        ("insert:section-break", "섹션 나누기"),
+        ("format:image-mask-edit", "마스크 편집"),
+        ("format:image-mask-remove", "마스크 해제"),
+        ("format:image-original-size", "원본 크기"),
+        ("view:page-thumbnails", "페이지 썸네일"),
+    ] {
+        assert_eq!(label_for(MenuKind::Pages, spec(id)), label, "{id}");
     }
 }
 

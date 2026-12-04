@@ -74,6 +74,7 @@
                   <button type="button" class="md-item" data-kinds="DOC PAGES SHEET SLIDE BASE BOARD PDF" data-export-dialog="true" role="menuitem" tabindex="-1"><span class="md-label">다른 형식으로 내보내기…</span></button>
                 </div>
               </div>
+              <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="pages-template-save" role="menuitem" tabindex="-1"><span class="md-label">템플릿으로 별도 저장…</span></div>
               <div class="md-item" data-kinds="BASE" data-base-act="import" role="menuitem" tabindex="-1"><span class="md-label">가져오기…</span></div>
               <div class="md-item" data-kinds="HWP" data-hwp-save-as="hwp" role="menuitem" tabindex="-1"><span class="md-label">다른 이름으로 저장</span><span class="md-hint">HWP</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
               <div class="md-item" data-kinds="HWP" data-hwp-save-as="hwpx" role="menuitem" tabindex="-1"><span class="md-label">다른 이름으로 저장</span><span class="md-hint">HWPX</span></div>
@@ -224,6 +225,7 @@
               <div class="md-item" data-kinds="DOC PAGES SHEET SLIDE PDF" data-studio-menu-cmd="view-split" role="menuitem" tabindex="-1"><span class="md-label">창 나누기</span></div>
               <div class="md-item" data-kinds="DOC PAGES SHEET SLIDE PDF" data-studio-menu-cmd="view-outline" role="menuitem" tabindex="-1"><span class="md-label">문서 개요…</span></div>
               <div class="md-item" data-kinds="PAGES" data-pages-inspector-toggle="true" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">포맷 속성</span></div>
+              <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="view-page-thumbnails" role="menuitem" tabindex="-1"><span class="md-label">페이지 썸네일</span></div>
               <div class="md-sep"></div>
               <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">테마</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
@@ -261,6 +263,7 @@
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="insert-datetime" role="menuitem" tabindex="-1"><span class="md-label">날짜 및 시간…</span></div>
               <div class="md-sep" data-kinds="PAGES"></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="doc-mod-page-break" role="menuitem" tabindex="-1"><span class="md-label">페이지 나누기</span><span class="md-shortcut">Ctrl+Enter</span></div>
+              <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="section-break-next-page" role="menuitem" tabindex="-1"><span class="md-label">섹션 나누기</span></div>
               <div class="md-sep"></div>
               <div class="md-item" data-studio-menu-cmd="mod-footnote" role="menuitem" tabindex="-1"><span class="md-label">각주</span></div>
               <div class="md-item" data-kinds="DOC PAGES HWP" data-studio-menu-cmd="mod-endnote" role="menuitem" tabindex="-1"><span class="md-label">미주</span></div>
@@ -506,6 +509,15 @@
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="indent-out" role="menuitem" tabindex="-1"><span class="md-label">들여쓰기 줄임</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="indent-out" role="menuitem" tabindex="-1"><span class="md-label">들여쓰기 단계 감소</span></div>
               <div class="md-sep" data-kinds="PAGES"></div>
+              <div class="md-sub" data-kinds="PAGES" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">이미지</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="이미지">
+                  <div class="md-item" data-studio-menu-cmd="image-mask-edit" role="menuitem" tabindex="-1"><span class="md-label">마스크 편집</span></div>
+                  <div class="md-item" data-studio-menu-cmd="image-mask-remove" role="menuitem" tabindex="-1"><span class="md-label">마스크 해제</span></div>
+                  <div class="md-sep"></div>
+                  <div class="md-item" data-studio-menu-cmd="image-original-size" role="menuitem" tabindex="-1"><span class="md-label">원본 크기</span></div>
+                </div>
+              </div>
               <div class="md-sub" data-kinds="PAGES" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">표</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="표">
@@ -1341,6 +1353,14 @@
           <div id="pane-doc" class="editor-pane active">
             <p id="hwp-fallback-notice" class="manuscript-notice" role="status" hidden><span id="hwp-fallback-text">한글 편집기 구성 요소가 포함되지 않은 빌드입니다. 텍스트 전용 편집기로 대체합니다.</span> <button type="button" id="btn-hwp-use-embed" class="tb-btn" hidden>한글 편집기로 돌아가기</button></p>
             <div class="doc-studio-grid">
+              <aside id="pages-thumbs" class="pages-thumbs" aria-labelledby="pages-thumbs-title" hidden>
+                <div class="doc-review-head">
+                  <span id="pages-thumbs-title" class="doc-review-title">페이지 썸네일</span>
+                  <button id="btn-pages-thumbs-close" type="button" class="dialog-btn doc-review-close">닫기</button>
+                </div>
+                <div id="pages-thumbs-list" class="pages-thumbs-list" role="list" aria-label="페이지 썸네일"></div>
+                <div id="pages-thumbs-note" class="pages-thumbs-note" role="status" hidden></div>
+              </aside>
               <div id="ruler-corner" class="ruler-corner" aria-hidden="true">cm</div>
               <div id="h-ruler" class="page-ruler h-ruler" aria-label="문서 가로 눈금자">
                 <span id="ruler-pin-first-indent" class="ruler-pin" data-icon="pin-down" title="첫 줄 들여쓰기"></span>
@@ -4616,6 +4636,21 @@
       </div>
     </dialog>
 
+    <dialog id="pages-template-dialog" class="tool-dialog" aria-labelledby="pages-template-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="pages-template-title">템플릿으로 별도 저장</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="pages-template-name">템플릿 이름</label><input id="pages-template-name" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-status-row"><span id="pages-template-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-pages-template-add" type="button" class="dialog-btn dialog-btn-primary">템플릿 선택 화면에 추가</button>
+          <button id="btn-pages-template-file" type="button" class="dialog-btn">저장</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="doc-form-dialog" class="tool-dialog" aria-labelledby="doc-form-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="doc-form-title">양식 컨트롤</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
@@ -5534,6 +5569,8 @@
     <script src="./doc-view-pages.js"></script>
     <script src="./pages-commands.js"></script>
     <script src="./doc-templates.js"></script>
+    <script src="./pages-templates.js"></script>
+    <script src="./pages-thumbs.js"></script>
     <script src="./doc-form-controls.js"></script>
     <script src="./doc-mailmerge-data.js"></script>
     <script src="./doc-dialogs-ext.js"></script>

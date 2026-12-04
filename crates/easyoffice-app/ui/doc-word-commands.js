@@ -13,7 +13,8 @@
     "insert-datetime", "insert-bookmark", "layout-watermark", "home-highlight", "text-case-none", "text-case-all", "text-case-small", "text-case-title",
     "text-case-upper", "text-case-lower",
     "image-wrap-inline", "image-wrap-square", "image-wrap-topBottom", "image-wrap-top-bottom", "image-wrap-behind", "image-wrap-front",
-    "image-crop", "image-rotate-right", "image-rotate-left",
+    "image-crop", "image-rotate-right", "image-rotate-left", "image-mask-edit", "image-mask-remove", "image-original-size",
+    "section-break-next-page", "view-page-thumbnails", "pages-template-save",
     "para-tabs", "layout-columns-dialog", "insert-dropcap-none", "insert-dropcap-drop", "insert-dropcap-margin", "insert-dropcap-options",
   ]);
   const isPagesWindow = (env) => env.module === "DOC" && env.editor?.dataset?.eoDocFlavor === "pages";

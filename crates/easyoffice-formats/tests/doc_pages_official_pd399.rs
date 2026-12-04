@@ -2,10 +2,15 @@
 //! from the word processor (PD-399). What `.pages` keeps is written; what it cannot hold is counted by the save warnings
 //! (`doc_save_loss` for the Word-style items, `pages_write_loss` for the rest) instead of being dropped without a word.
 
+#[allow(dead_code, reason = "the shared builders; this test uses one of them")]
+mod image_fixture;
+
 use easyoffice_formats::{
     doc_save_loss, pages_write_loss, CharAdvanced, DocumentFormat, RichBlock, RichDocument,
-    RichPageFrame, RichParagraph, RichRun, TextFx,
+    RichImage, RichImageCrop, RichImageLayout, RichPageFrame, RichParagraph, RichRun,
+    RichSectionBreak, TextFx, MAX_CROP_SIDE,
 };
+use image_fixture::make_png;
 
 fn doc_with(paragraph: RichParagraph, watermark: Option<&str>) -> RichDocument {
     RichDocument {
@@ -98,4 +103,65 @@ fn the_highlight_is_written_to_pages_and_is_not_a_loss() {
         ..RichRun::plain("강조")
     };
     assert!(warnings(&doc_with(paragraph(vec![highlighted]), None)).is_empty());
+}
+
+fn picture_doc(
+    layout: RichImageLayout,
+) -> Result<RichDocument, easyoffice_formats::EasyOfficeError> {
+    let mut image = RichImage::new(make_png(32, 24, 2, 3), "표본")?;
+    image.set_layout(layout)?;
+    Ok(RichDocument {
+        title: "표본".to_string(),
+        blocks: vec![RichBlock::Image(image)],
+        ..RichDocument::default()
+    })
+}
+
+#[test]
+fn a_masked_picture_and_a_section_break_are_warned_about_in_a_pages_save() {
+    let masked = RichImageLayout {
+        crop: RichImageCrop {
+            left: 10_000,
+            top: 0,
+            right: 20_000,
+            bottom: 5_000,
+        },
+        ..RichImageLayout::default()
+    };
+    let lines = warnings(&picture_doc(masked).unwrap());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("그림 배치 1곳"), "{lines:?}");
+    assert!(warnings(&picture_doc(RichImageLayout::default()).unwrap()).is_empty());
+
+    let mut broken = paragraph(vec![RichRun::plain("첫 섹션")]);
+    broken.section_break = Some(RichSectionBreak::NextPage);
+    let lines = warnings(&doc_with(broken, None));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("구역 나누기"), "{lines:?}");
+}
+
+#[test]
+fn a_mask_past_the_limits_of_a_picture_is_refused() {
+    for crop in [
+        RichImageCrop {
+            left: MAX_CROP_SIDE + 1,
+            ..RichImageCrop::default()
+        },
+        RichImageCrop {
+            left: MAX_CROP_SIDE,
+            right: 1,
+            ..RichImageCrop::default()
+        },
+        RichImageCrop {
+            top: u32::MAX,
+            bottom: u32::MAX,
+            ..RichImageCrop::default()
+        },
+    ] {
+        let layout = RichImageLayout {
+            crop,
+            ..RichImageLayout::default()
+        };
+        assert!(picture_doc(layout).is_err(), "{crop:?}");
+    }
 }

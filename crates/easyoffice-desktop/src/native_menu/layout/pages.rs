@@ -15,9 +15,20 @@ pub const PAGES_TABLE: &str = "@pages-table";
 pub const PAGES_CASE: &str = "@pages-case";
 pub const PAGES_WRAP: &str = "@pages-wrap";
 pub const PAGES_TRANSFORM: &str = "@pages-transform";
+pub const PAGES_IMAGE: &str = "@pages-image";
 
 /// The submenus of the bar below.
-pub const PAGES_SUBMENUS: [TokenSubmenu; 4] = [
+pub const PAGES_SUBMENUS: [TokenSubmenu; 5] = [
+    TokenSubmenu {
+        token: PAGES_IMAGE,
+        title: "이미지",
+        lines: &[
+            "format:image-mask-edit",
+            "format:image-mask-remove",
+            S,
+            "format:image-original-size",
+        ],
+    },
     TokenSubmenu {
         token: PAGES_TRANSFORM,
         title: "변환",
@@ -88,6 +99,7 @@ const FILE_PAGES: MenuSpec = menu(
         "file:save",
         "file:save-as",
         EXPORT_DOC,
+        "file:pages-template-save",
         S,
         "page:pages-paper",
         "file:print-preview",
@@ -123,6 +135,7 @@ const INSERT_PAGES: MenuSpec = menu(
         "insert:datetime",
         S,
         "page:break",
+        "insert:section-break",
         S,
         "insert:footnote",
         "insert:endnote",
@@ -154,6 +167,7 @@ const FORMAT_PAGES: MenuSpec = menu(
         "format:indent-in",
         "format:indent-out",
         S,
+        PAGES_IMAGE,
         PAGES_TABLE,
     ],
 );
@@ -182,6 +196,7 @@ const VIEW_PAGES: MenuSpec = menu(
         "view:split",
         "view:outline",
         "view:pages-inspector",
+        "view:page-thumbnails",
         S,
         THEME,
         "view:theme-toggle",

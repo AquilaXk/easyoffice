@@ -51,6 +51,32 @@ pub const PAGES_ITEMS: &[MenuItemSpec] = &[
         "image-rotate-left"
     ),
     sc!("arrange:watermark", "워터마크…", "layout-watermark"),
+    sc!(
+        "file:pages-template-save",
+        "템플릿으로 별도 저장…",
+        "pages-template-save"
+    ),
+    sc!(
+        "insert:section-break",
+        "섹션 나누기",
+        "section-break-next-page"
+    ),
+    sc!("format:image-mask-edit", "마스크 편집", "image-mask-edit"),
+    sc!(
+        "format:image-mask-remove",
+        "마스크 해제",
+        "image-mask-remove"
+    ),
+    sc!(
+        "format:image-original-size",
+        "원본 크기",
+        "image-original-size"
+    ),
+    sc!(
+        "view:page-thumbnails",
+        "페이지 썸네일",
+        "view-page-thumbnails"
+    ),
 ];
 
 /// The text the Pages window shows for an item of the shared table.
