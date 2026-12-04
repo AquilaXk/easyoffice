@@ -420,7 +420,7 @@ test("the 서식 menu and the toolbar list the look commands, each with a label 
   assert.deepEqual(labels.slice(0, 7), ["텍스트 왼쪽 맞춤", "가운데 맞춤", "텍스트 오른쪽 맞춤", "위쪽 맞춤", "가운데 맞춤", "아래쪽 맞춤", "텍스트 줄 바꿈"]);
   assert.deepEqual(labels.slice(7), ["모든 테두리", "바깥쪽", "안쪽", "위쪽", "아래쪽", "왼쪽", "오른쪽", "테두리 없음", "가는 실선", "굵은 실선", "파선", "점선", "이중 실선", "테두리 색…"]);
   const buttons = [...h.document.querySelectorAll(".tb-btn[data-sheet-look]")];
-  assert.equal(buttons.length, 8);
+  assert.equal(buttons.length, 10);
   for (const b of buttons) assert.ok(b.getAttribute("aria-label"), b.dataset.sheetLook);
 });
 
@@ -522,4 +522,25 @@ test("the wrapped rows of a sheet move the rows below them in the grid", async (
   assert.equal(h.document.querySelector('#pane-sheet tbody tr[data-row="1"]').style.height, "");
   await undo(h);
   assert.equal(h.document.querySelector('#pane-sheet tbody tr[data-row="2"]').style.height, "", "undo restores the plain row");
+});
+
+test("글꼴 크기 늘리기 and 줄이기 step every cell through the font size list and one undo reverts", async () => {
+  const h = await createHarness();
+  await openModel(h);
+  await selectRange(h.document, "A1", [["ArrowRight", 1]]);
+  await click(h, look(h.document, "font-size-up"));
+  assert.equal(cell(h.document, "A1").style.fontSize, "16px", "the default 11 pt goes to 12 pt");
+  await click(h, look(h.document, "font-size-up"));
+  assert.equal(cell(h.document, "B1").style.fontSize, "18.67px", "12 pt goes to 14 pt");
+  await click(h, look(h.document, "font-size-down"));
+  await click(h, look(h.document, "font-size-down"));
+  await click(h, look(h.document, "font-size-down"));
+  assert.equal(cell(h.document, "A1").style.fontSize, "13.33px", "14 pt, 12 pt, 11 pt, 10 pt");
+  assert.equal(cell(h.document, "A2").style.fontSize, "", "a cell outside stays");
+  await undo(h);
+  assert.equal(cell(h.document, "A1").style.fontSize, "14.67px", "one undo reverts the last step only");
+});
+
+test("the font size list the buttons step through is the dialog's list", () => {
+  assert.deepEqual([...L.FONT_SIZE_STEPS], [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72]);
 });

@@ -160,6 +160,27 @@
       return null;
     }
 
+    // 글꼴 크기 늘리기 / 줄이기: every cell of the selection goes to the next (previous) size of the font size list from
+    // its own size; a size at the end of the list stays, and a size between two steps goes to the nearer step on that side.
+    const PT_PER_PX = 0.75;
+    function steppedSize(pt, direction) {
+      const steps = look.FONT_SIZE_STEPS;
+      const next = direction > 0 ? steps.find((s) => s > pt + 0.01) : steps.findLast((s) => s < pt - 0.01);
+      return next ?? pt;
+    }
+    function stepFontSize(direction) {
+      const label = direction > 0 ? "글꼴 크기 늘리기" : "글꼴 크기 줄이기";
+      const basePt = host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.baseFontPt?.() ?? 11;
+      return format.editStyles(label, (ctx) => walkRanges(ctx, (r, c) => {
+        const ref = gridUtils.refOf(r, c);
+        const px = /^(\d+(?:\.\d+)?)px$/.exec(String(ctx.map[ref]?.style?.fontSize || "").trim());
+        const pt = px ? Number(px[1]) * PT_PER_PX : basePt;
+        ctx.patch(ref, (st) => {
+          st.fontSize = Math.round((steppedSize(pt, direction) / PT_PER_PX) * 100) / 100 + "px";
+        });
+      }));
+    }
+
     // The selected cells with `values` written by `{ textAlign, verticalAlign, wrap, textRotation, fontFamily, fontSize, fill, fontColor }`
     // in one step (the dialog), and `locks` `{ locked, hideFormula }` (PD-216), plus optional `mergeOp` ("merge"|"unmerge").
     async function setLook(values, border, locks, mergeOp = null) {
@@ -363,6 +384,7 @@
       if (action in H_ACTIONS) return setKey(LABELS.align, "textAlign", H_ACTIONS[action]);
       if (action in V_ACTIONS) return setKey(LABELS.align, "verticalAlign", V_ACTIONS[action]);
       if (action === "wrap") return setKey(LABELS.wrap, "wrap", true);
+      if (action === "font-size-up" || action === "font-size-down") return stepFontSize(action === "font-size-up" ? 1 : -1);
       if (action in BORDER_KINDS) return applyBorder(BORDER_KINDS[action]);
       if (action.startsWith("line-") && look.LINES.includes(action.slice(5))) return setLine(action.slice(5));
       const [colorKind, colorValue = ""] = action.split(":");

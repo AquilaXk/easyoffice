@@ -14,7 +14,7 @@
     ["함초롬바탕", "함초롬바탕"], ["나눔고딕", "나눔고딕"], ["돋움", "돋움"], ["바탕", "바탕"],
     ["Arial", "Arial"], ["Calibri", "Calibri"], ["Times New Roman", "Times New Roman"], ["Courier New", "Courier New"],
   ];
-  const FONT_SIZES = ["", "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "36", "48", "72"];
+  const FONT_SIZES = ["", ...host.__EASYOFFICE_SHEET_LOOK__.FONT_SIZE_STEPS.map(String)];
   const MIXED = [["mixed", "혼합"]];
   function cssPxToPtStr(pxStr) {
     const m = /^(\d+(?:\.\d+)?)px$/.exec(String(pxStr || "").trim());

@@ -21,6 +21,7 @@ fn the_spreadsheet_bar_has_the_number_format_and_row_column_items_in_the_page_or
             layout::CF,
             "sheet:cell-styles",
             s,
+            "sheet:cell-delete",
             layout::SHEET_ROW,
             layout::SHEET_COL,
             layout::SHEET_TAB,
@@ -142,8 +143,9 @@ fn the_spreadsheet_bar_has_the_number_format_and_row_column_items_in_the_page_or
         ["틀 고정", "첫 행 고정", "첫 열 고정", "틀 고정 취소"]
     );
     assert_eq!(
-        &lines_of(MenuKind::Sheet, "삽입")[..4],
+        &lines_of(MenuKind::Sheet, "삽입")[..5],
         [
+            "sheet:cell-insert",
             "sheet:row-insert-above",
             "sheet:col-insert-left",
             "sheet:tab-insert",

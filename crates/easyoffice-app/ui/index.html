@@ -195,6 +195,7 @@
               <div class="md-item" data-kinds="PAGES HWP SHEET SLIDE PDF" data-studio-menu-cmd="zoom-fit-page" role="menuitem" tabindex="-1"><span class="md-label">쪽 맞춤</span></div>
               <div class="md-item" data-kinds="PAGES HWP SHEET SLIDE PDF" data-studio-menu-cmd="zoom-fit-width" role="menuitem" tabindex="-1"><span class="md-label">폭 맞춤</span></div>
               <div class="md-item" data-kinds="DOC PAGES SHEET SLIDE PDF BASE BOARD START CONV" data-studio-menu-cmd="view-zoom" role="menuitem" tabindex="-1"><span class="md-label">100%</span><span class="md-shortcut">Ctrl+0</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="zoom-selection" role="menuitem" tabindex="-1"><span class="md-label">선택 영역 확대/축소</span></div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="view-zoom" role="menuitem" tabindex="-1"><span class="md-label">실제 크기</span><span class="md-shortcut">Ctrl+0</span></div>
               <div class="md-sep" data-kinds="SHEET"></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-formula-bar" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">수식 입력줄</span></div>
@@ -312,6 +313,7 @@
           <div class="menu-item" data-menu="insert-object" data-kinds="SHEET SLIDE">
             <button type="button" class="studio-menu-item menu-title" role="menuitem" aria-haspopup="menu" aria-expanded="false" data-menu-cat="insert">삽입</button>
             <div class="menu-dropdown" role="menu">
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="cell-insert" role="menuitem" tabindex="-1"><span class="md-label">셀 삽입…</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="row-insert-above" role="menuitem" tabindex="-1"><span class="md-label">시트 행 삽입</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="col-insert-left" role="menuitem" tabindex="-1"><span class="md-label">시트 열 삽입</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="tab-insert" role="menuitem" tabindex="-1"><span class="md-label">시트 삽입</span></div>
@@ -675,6 +677,7 @@
               </div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="cell-styles" role="menuitem" tabindex="-1"><span class="md-label">셀 스타일…</span></div>
               <div class="md-sep" data-kinds="SHEET"></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="cell-delete" role="menuitem" tabindex="-1"><span class="md-label">셀 삭제…</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">행</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="행">
@@ -953,6 +956,10 @@
                 </div>
               </div>
               <div class="md-sep"></div>
+              <div class="md-item" data-sheet-act="trace-precedents" role="menuitem" tabindex="-1"><span class="md-label">참조되는 셀 추적</span></div>
+              <div class="md-item" data-sheet-act="trace-dependents" role="menuitem" tabindex="-1"><span class="md-label">참조하는 셀 추적</span></div>
+              <div class="md-item" data-sheet-act="trace-clear" role="menuitem" tabindex="-1"><span class="md-label">연결선 제거</span></div>
+              <div class="md-sep"></div>
               <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">계산 옵션</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="계산 옵션">
@@ -1143,6 +1150,7 @@
         <div class="tb-group" data-kinds="SHEET">
           <button type="button" class="tb-btn" data-sheet-numfmt="currency" title="통화 스타일" aria-label="통화 스타일"><span class="tb-sprite icon-currency"></span><span class="tb-label">통화<br/>스타일</span></button>
           <button type="button" class="tb-btn" data-sheet-numfmt="percent" title="백분율 스타일" aria-label="백분율 스타일"><span class="tb-sprite icon-percent"></span><span class="tb-label">백분율<br/>스타일</span></button>
+          <button type="button" class="tb-btn" data-sheet-numfmt="comma" title="쉼표 스타일" aria-label="쉼표 스타일"><span class="tb-icon-text" aria-hidden="true">,</span><span class="tb-label">쉼표<br/>스타일</span></button>
           <button type="button" class="tb-btn" data-sheet-numfmt="decimal-down" title="자릿수 줄임" aria-label="자릿수 줄임"><span class="tb-sprite icon-decimal-decrease"></span><span class="tb-label">자릿수<br/>줄임</span></button>
           <button type="button" class="tb-btn" data-sheet-numfmt="decimal-up" title="자릿수 늘림" aria-label="자릿수 늘림"><span class="tb-sprite icon-decimal-increase"></span><span class="tb-label">자릿수<br/>늘림</span></button>
         </div>
@@ -1159,6 +1167,8 @@
         </div>
         <span class="tb-sep" data-kinds="SHEET" aria-hidden="true"></span>
         <div class="tb-group" data-kinds="SHEET">
+          <button type="button" class="tb-btn" data-sheet-look="font-size-up" title="글꼴 크기 늘리기" aria-label="글꼴 크기 늘리기"><span class="tb-icon-text" aria-hidden="true">A+</span><span class="tb-label">글꼴 크기<br/>늘리기</span></button>
+          <button type="button" class="tb-btn" data-sheet-look="font-size-down" title="글꼴 크기 줄이기" aria-label="글꼴 크기 줄이기"><span class="tb-icon-text" aria-hidden="true">A-</span><span class="tb-label">글꼴 크기<br/>줄이기</span></button>
           <div id="sheet-fill-host" class="sb-color-host tb-color-host">
             <button id="btn-sheet-fill" type="button" class="tb-btn tb-color-btn" title="채우기 색" aria-label="채우기 색 적용"><span class="tb-sprite icon-fill-color"></span><span class="tb-label">채우기<br/>색</span></button>
             <button class="sb-color-arrow" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="채우기 색 선택" aria-label="채우기 색 선택"><span class="eo-chevron" aria-hidden="true"></span></button>
@@ -1834,6 +1844,7 @@
               <div id="sheet-shape-layer" class="sheet-shape-layer" aria-label="도형 영역" hidden></div>
               <div id="sheet-chart-layer" class="sheet-chart-layer" aria-label="차트 영역" hidden></div>
               <div id="sheet-note-layer" class="sheet-note-layer" aria-label="메모 영역" hidden></div>
+              <div id="sheet-trace-layer" class="sheet-trace-layer" aria-hidden="true" hidden></div>
               </div>
             </div>
             <div id="sheet-tab-bar" class="sheet-tab-bar" role="tablist" aria-label="시트 탭 전환">
@@ -4093,8 +4104,8 @@
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="sheet-cell-shift-dialog-title">삽입</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-body">
-          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-shift-horiz" type="radio" name="sheet-cell-shift-kind" value="horiz" /> <span id="sheet-shift-horiz-label">오른쪽으로 셀 밀기</span></label></div>
-          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-shift-vert" type="radio" name="sheet-cell-shift-kind" value="vert" checked /> <span id="sheet-shift-vert-label">아래로 셀 밀기</span></label></div>
+          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-shift-horiz" type="radio" name="sheet-cell-shift-kind" value="horiz" /> <span id="sheet-shift-horiz-label">셀을 오른쪽으로 밀기</span></label></div>
+          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-shift-vert" type="radio" name="sheet-cell-shift-kind" value="vert" checked /> <span id="sheet-shift-vert-label">셀을 아래로 밀기</span></label></div>
           <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-shift-row" type="radio" name="sheet-cell-shift-kind" value="row" /> <span>행 전체</span></label></div>
           <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-shift-col" type="radio" name="sheet-cell-shift-kind" value="col" /> <span>열 전체</span></label></div>
           <p id="sheet-cell-shift-status" class="dialog-pdf-note" role="status"></p>
@@ -5415,6 +5426,9 @@
     <script src="./sheet-sort-ui.js"></script>
     <script src="./sheet-view-ui.js"></script>
     <script src="./sheet-view-options.js"></script>
+    <script src="./sheet-zoom-selection.js"></script>
+    <script src="./sheet-trace.js"></script>
+    <script src="./sheet-trace-ui.js"></script>
     <script src="./sheet-page.js"></script>
     <script src="./sheet-page-print.js"></script>
     <script src="./sheet-names-ui.js"></script>

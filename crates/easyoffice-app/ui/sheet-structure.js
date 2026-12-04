@@ -101,6 +101,8 @@
     const shapeUi = host.__EASYOFFICE_CREATE_SHEET_SHAPE_UI__?.(deps) ?? null;
     const noteUi = host.__EASYOFFICE_CREATE_SHEET_NOTE_UI__?.(deps) ?? null;
     const viewOptions = host.__EASYOFFICE_CREATE_SHEET_VIEW_OPTIONS__?.(deps) ?? null;
+    const zoomSelection = host.__EASYOFFICE_CREATE_SHEET_ZOOM_SELECTION__?.(deps) ?? null;
+    const traceUi = host.__EASYOFFICE_CREATE_SHEET_TRACE_UI__?.(deps) ?? null;
     const gotoUi = host.__EASYOFFICE_CREATE_SHEET_GOTO__?.(deps) ?? null;
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
 
@@ -259,7 +261,8 @@
         const p = grid.parseRef(ref);
         const style = moved[ref].style;
         if (!p || !style || (byRow ? p.row : p.col) !== before) continue;
-        if (byRow && edit.cols && (p.col < edit.cols[0] || p.col > edit.cols[1])) continue;
+        const scope = byRow ? edit.cols : edit.rows;
+        if (scope && ((byRow ? p.col : p.row) < scope[0] || (byRow ? p.col : p.row) > scope[1])) continue;
         for (let i = 1; i <= edit.count; i += 1) {
           copies[byRow ? grid.refOf(before + i, p.col) : grid.refOf(p.row, before + i)] = { value: "", formula: "", style };
         }
@@ -330,13 +333,14 @@
 
     // Whether the sheet's protection lets the rows or columns be inserted or deleted: the flag, and for a
     // deletion that no locked cell with content goes with them (PD-216).
-    function editAllowed(name, axis, op, at, count, cols = null) {
+    function editAllowed(name, axis, op, at, count, cross = null) {
       if (!protectApi.guardAction(name, EDIT_FLAGS[axis + ":" + op])) return false;
       if (op !== "delete" || !protectApi.isOn(name)) return true;
       const map = sheetDataStore[name] || {};
       for (const ref of Object.keys(map)) {
         const p = grid.parseRef(ref);
-        if (axis === "row" && cols && p && (p.col < cols[0] || p.col > cols[1])) continue;
+        const across = p && (axis === "row" ? p.col : p.row);
+        if (cross && p && (across < cross[0] || across > cross[1])) continue;
         const index = p && (axis === "row" ? p.row : p.col);
         const entry = map[ref];
         if (index >= at && index < at + count && (entry.value || entry.formula) && !protectApi.cellEditable(name, p.row, p.col, entry.style)) {
@@ -348,7 +352,9 @@
     }
 
     // `inStep(sheet)` runs in the step after the answer is applied, so a command that opens a row for its own cells is one undo step.
-    function editAxis(axis, op, at, count, inStep, cols = null) {
+    // `cross` `[first, last]` limits the edit to the cells of those columns (a row edit: they move down or up) or rows (a
+    // column edit: they move right or left), the cell shift of 삽입 and 삭제 (PD-448).
+    function editAxis(axis, op, at, count, inStep, cross = null) {
       const unit = axis === "row" ? "행" : "열";
       const limit = axis === "row" ? MAX_ROWS_PER_EDIT : MAX_COLS_PER_EDIT;
       if (count > limit) {
@@ -360,8 +366,8 @@
         commitIfEditing();
         const name = getActiveSheetName();
         sheetDataStore[name] = snapshotDomSheetCells();
-        if (protectApi && !editAllowed(name, axis, op, at, count, cols)) return false;
-        const edit = cols ? { axis, op, at, count, cols } : { axis, op, at, count };
+        if (protectApi && !editAllowed(name, axis, op, at, count, cross)) return false;
+        const edit = cross ? { axis, op, at, count, [axis === "row" ? "cols" : "rows"]: cross } : { axis, op, at, count };
         // Every cell may move or be rewritten by the edit, and the engine's answer lands on the model before the cells
         // move: the step keeps the cells the edit changed or deleted, read against where the edit puts them (PD-216).
         const change = sheetHistory.begin({ sheets: "all", parts: "all", shift: { sheet: name, ...edit } });
@@ -563,6 +569,9 @@
     }
 
     const ACTIONS = {
+      // 삽입 ▸ 셀 삽입… and 삭제 ▸ 셀 삭제…: the dialog of the cell menu (which way the cells move).
+      "cell-insert": () => contextMenu?.openShiftDialog("insert"),
+      "cell-delete": () => contextMenu?.openShiftDialog("delete"),
       "row-insert-above": () => {
         const [first, last] = span("row");
         return editAxis("row", "insert", first, last - first + 1);
@@ -609,6 +618,8 @@
       ...(shapeUi?.actions || {}),
       ...(noteUi?.actions || {}),
       ...(viewOptions?.actions || {}),
+      ...(zoomSelection?.actions || {}),
+      ...(traceUi?.actions || {}),
       ...(gotoUi?.actions || {}),
       ...(subtotalUi?.actions || {}),
       ...(clearUi?.actions || {}),
@@ -861,6 +872,7 @@
       mediaUi?.syncLayer();
       shapeUi?.syncLayer();
       noteUi?.syncLayer();
+      traceUi?.syncLayer();
     }
 
     // What follows the active sheet: the filter menu's check, the defined names submenu, and the outline bars.

@@ -12,7 +12,7 @@ const TC = loadUiModule(UI("sheet-text-columns.js"), {});
 const MR = loadUiModule(UI("sheet-multi-range.js"), {});
 const SZ = loadUiModule(UI("sheet-size-dialogs.js"), {});
 
-async function openSheet(model) {
+async function openSheet(model, { sessions = false } = {}) {
   const { sandbox } = await createWebUiDom();
   const cat = sandbox.__EASYOFFICE_RIBBON_CATALOG__;
   const offline = sandbox.__EASYOFFICE_CREATE_OFFLINE_RPC__({
@@ -28,6 +28,7 @@ async function openSheet(model) {
     testIpc: (cmd, p) => {
       const body = typeof p === "string" && p.startsWith("{") ? JSON.parse(p) : null;
       if (body?.sessionAction === "filter") return filterMock(body);
+      if (cmd === "get_workspace_bootstrap") return { ...offline[cmd](p), sheetSessions: sessions };
       return offline[cmd](p);
     },
   });
@@ -235,7 +236,7 @@ test("Ctrl+click multi-range selection deduplicates aggregates, paints ranges, r
 test("general cell and header right-click context menus open, dismiss cleanly, and preserve link/note menu", async () => {
   const h = await openSheet({
     sheets: [{ name: "시트1", cells: [{ ref: "B1", raw: "B" }, { ref: "C1", raw: "=A1" }, { ref: "A1", raw: "10" }] }],
-  });
+  }, { sessions: true });
   const cellMenu = byId(h, "sheet-cell-menu");
   const hdrMenu = byId(h, "sheet-header-menu");
 
@@ -262,7 +263,20 @@ test("general cell and header right-click context menus open, dismiss cleanly, a
   assert.equal(cell(h, "A1").textContent, "10");
   assert.equal(cell(h, "B1").textContent, "");
   assert.equal(cell(h, "C1").textContent, "B");
-  assert.equal(cell(h, "D1").dataset.formula, "=B1");
+  assert.equal(cell(h, "D1").dataset.formula, "=A1", "the cell moved with its reference, the engine rewrites the text, and A1 did not move");
+  assert.equal(byId(h, "sheet-shift-horiz-label").textContent, "셀을 오른쪽으로 밀기");
+  assert.equal(byId(h, "sheet-shift-vert-label").textContent, "셀을 아래로 밀기");
+  await undo(h);
+  assert.equal(cell(h, "B1").textContent, "B", "one undo reverts the whole shift");
+  assert.equal(cell(h, "C1").dataset.formula, "=A1");
+  assert.equal(cell(h, "D1").dataset.formula, undefined);
+  cell(h, "B1").dispatchEvent({ type: "contextmenu", target: cell(h, "B1"), button: 2, clientX: 50, clientY: 50, bubbles: true });
+  h.userClick(cellMenu.querySelector('[data-sheet-ctx="cell-delete"]'));
+  assert.equal(byId(h, "sheet-cell-shift-dialog-title").textContent, "삭제");
+  assert.equal(byId(h, "sheet-shift-horiz-label").textContent, "셀을 왼쪽으로 밀기");
+  assert.equal(byId(h, "sheet-shift-vert-label").textContent, "셀을 위로 밀기");
+  h.userClick(h.document.querySelector("#sheet-cell-shift-dialog [data-dialog-close]:not(.dialog-close)"));
+  await flushAsyncTurns(4);
 
   // Header right-click shows row/col height & width items
   const rowTh = h.document.querySelector('#pane-sheet th[data-row="2"]');

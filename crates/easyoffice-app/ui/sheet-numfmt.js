@@ -173,6 +173,8 @@
     { id: "percent", label: "백분율", code: "0.00%" },
     { id: "scientific", label: "지수", code: "0.00E+00" },
     { id: "accounting", label: "회계", code: `"${DEFAULT_CURRENCY}" #,##0_);[Red]("${DEFAULT_CURRENCY}"#,##0)` },
+    // 쉼표 스타일: the reference's built-in format 43 (ECMA-376 Part 1 §18.8.30, the accounting format without a symbol).
+    { id: "comma", label: "쉼표 스타일", code: '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)' },
     { id: "financial", label: "재무", code: "#,##0.00;[Red]#,##0.00" },
     { id: "currency", label: "통화", code: currencyFormat(DEFAULT_CURRENCY) },
     { id: "rounding-currency", label: "통화(정수)", code: `"${DEFAULT_CURRENCY}"#,##0;[Red]"${DEFAULT_CURRENCY}"#,##0` },

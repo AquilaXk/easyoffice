@@ -18,6 +18,8 @@
   const LINES = ["thin", "thick", "dashed", "dotted", "double"];
   const SIDES = ["t", "r", "b", "l"];
   const DEFAULT_COLOR = "000000";
+  // The sizes of the font size list in points, which 글꼴 크기 늘리기 and 줄이기 step through.
+  const FONT_SIZE_STEPS = Object.freeze([8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72]);
   // CSS of a line kind: [style, width in px].
   const LINE_CSS = { thin: ["solid", 1], thick: ["solid", 2], dashed: ["dashed", 1], dotted: ["dotted", 1], double: ["double", 3] };
   const SIDE_CSS = { t: "Top", r: "Right", b: "Bottom", l: "Left" };
@@ -426,6 +428,7 @@
     LINES,
     SIDES,
     DEFAULT_COLOR,
+    FONT_SIZE_STEPS,
     LOOK_KEYS,
     LINE_HEIGHT_RATIO,
     WRAP_PAD_V,

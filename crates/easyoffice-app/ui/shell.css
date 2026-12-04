@@ -676,6 +676,13 @@
 .sheet-shape-layer { z-index: 6; }
 .sheet-note-layer { z-index: 7; }
 .sheet-image-layer[hidden], .sheet-shape-layer[hidden], .sheet-note-layer[hidden] { display: none; }
+/* The arrows of 참조되는 셀 추적 and 참조하는 셀 추적 (PD-448): over the cells, never taking the pointer. */
+.sheet-trace-layer { grid-area: 2 / 2; position: relative; pointer-events: none; overflow: hidden; z-index: 4; }
+.sheet-trace-layer[hidden] { display: none; }
+.sheet-trace-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+.sheet-trace-line { stroke: var(--accent-strong); stroke-width: 1.25; fill: none; }
+.sheet-trace-head, .sheet-trace-dot { fill: var(--accent-strong); }
+.sheet-trace-range { stroke: var(--accent-strong); stroke-width: 1; fill: none; }
 .sheet-image-card, .sheet-shape-card { position: absolute; pointer-events: auto; box-sizing: border-box; border: 1px solid transparent; background: transparent; cursor: move; user-select: none; outline: none; }
 .sheet-image-card:hover, .sheet-shape-card:hover { border-color: var(--ui-border-strong); }
 .sheet-image-card.selected, .sheet-image-card:focus-visible, .sheet-shape-card.selected, .sheet-shape-card:focus-visible { border-color: var(--accent-primary); outline: 1px solid var(--accent-primary); }

@@ -1160,16 +1160,19 @@ function offlineSourceConversion(parsed) {
         at: Number(doc.at),
         count: Number(doc.count),
         ...(Array.isArray(doc.cols) ? { cols: doc.cols } : {}),
+        ...(Array.isArray(doc.rows) ? { rows: doc.rows } : {}),
       };
       const at0 = Math.max(0, edit.at - 1);
       const limit0 = edit.axis === "row" ? 1048575 : 16383;
-      const coversCols0 = (c0, c1) => !edit.cols || (c0 >= edit.cols[0] - 1 && c1 <= edit.cols[1] - 1);
+      // A cell shift moves a box only when it lies in the block: the columns of a row edit, the rows of a column edit.
+      const scope = edit.axis === "row" ? edit.cols : edit.rows;
+      const coversCols0 = (c0, c1) => !scope || (c0 >= scope[0] - 1 && c1 <= scope[1] - 1);
 
       const images = (doc.images || []).flatMap((img) => {
         const a = img?.anchor || {};
         const fc = Number(a.fromCol) || 0, fr = Number(a.fromRow) || 0;
         const tc = Math.max(fc, Number(a.toCol) || fc), tr = Math.max(fr, Number(a.toRow) || fr);
-        if (edit.axis === "row" && !coversCols0(fc, tc)) return [img];
+        if (edit.axis === "row" ? !coversCols0(fc, tc) : !coversCols0(fr, tr)) return [img];
         const shifted = edit.axis === "row"
           ? shiftSpan0(fr, tr, edit.op, at0, edit.count, limit0)
           : shiftSpan0(fc, tc, edit.op, at0, edit.count, limit0);
@@ -1199,7 +1202,7 @@ function offlineSourceConversion(parsed) {
         const [ra, rb] = String(text).split(":");
         const p = gridUtils?.parseRef(ra), q = gridUtils?.parseRef(rb || ra);
         if (!p || !q) return [];
-        if (edit.axis === "row" && !coversCols0(p.col - 1, q.col - 1)) return [text];
+        if (edit.axis === "row" ? !coversCols0(p.col - 1, q.col - 1) : !coversCols0(p.row - 1, q.row - 1)) return [text];
         const s0 = (edit.axis === "row" ? p.row : p.col) - 1;
         const e0 = (edit.axis === "row" ? q.row : q.col) - 1;
         const sh = shiftSpan0(s0, e0, edit.op, at0, edit.count, limit0);
@@ -1210,7 +1213,7 @@ function offlineSourceConversion(parsed) {
       });
 
       const widths = (doc.widths || []).flatMap(([col, px]) => {
-        if (edit.axis !== "col" || !layoutApi) return [[col, px]];
+        if (edit.axis !== "col" || edit.rows || !layoutApi) return [[col, px]];
         const mapped = layoutApi.mapIndex(edit, Number(col));
         return mapped === null ? [] : [[mapped, px]];
       });

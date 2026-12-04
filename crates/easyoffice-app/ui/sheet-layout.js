@@ -807,7 +807,9 @@
   function remapRef(edit, ref) {
     const p = host.__EASYOFFICE_SHEET_GRID_UTILS__.parseRef(ref);
     if (!p) return ref;
-    if (edit.axis === "row" && edit.cols && (p.col < edit.cols[0] || p.col > edit.cols[1])) return ref;
+    const scope = edit.axis === "row" ? edit.cols : edit.rows;
+    const across = edit.axis === "row" ? p.col : p.row;
+    if (scope && (across < scope[0] || across > scope[1])) return ref;
     const row = edit.axis === "row" ? mapIndex(edit, p.row) : p.row;
     const col = edit.axis === "col" ? mapIndex(edit, p.col) : p.col;
     return row === null || col === null ? null : refOf(row, col);

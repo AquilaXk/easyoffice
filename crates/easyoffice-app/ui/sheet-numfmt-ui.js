@@ -34,7 +34,7 @@
     fraction: ["list"],
     special: ["list"],
   };
-  const MENU_PRESETS = new Set(["general", "number", "currency", "accounting", "percent", "date", "time", "text"]);
+  const MENU_PRESETS = new Set(["general", "number", "currency", "accounting", "percent", "comma", "date", "time", "text"]);
   const SAMPLE_NUMBER = "-1234.5678";
 
   function createSheetNumfmtUi(deps) {

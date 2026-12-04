@@ -1,3 +1,4 @@
+//! The cell shift dialogs, the zoom to the selection and the trace arrows came with PD-448.
 //! The items of the spreadsheet window's menu bar that came with PD-400 (`items.rs` is at its line ceiling): the 지우기
 //! list, 서식 복사 and 서식 붙여넣기, 수식 표시; and the 채우기 list and 눈금선 of PD-444. Each runs the page menu item `data-sheet-act="<act>"` of the same name, as
 //! the `sa!` items of `items.rs` do.
@@ -34,4 +35,22 @@ pub const SHEET_ITEMS: &[MenuItemSpec] = &[
     sa!("sheet:spark-winloss", "승패", "spark-winloss"),
     sa!("sheet:cell-styles", "셀 스타일…", "cell-styles"),
     sa!("sheet:insert-textbox", "텍스트 상자", "insert-textbox"),
+    sa!("sheet:cell-insert", "셀 삽입…", "cell-insert"),
+    sa!("sheet:cell-delete", "셀 삭제…", "cell-delete"),
+    sa!(
+        "sheet:zoom-selection",
+        "선택 영역 확대/축소",
+        "zoom-selection"
+    ),
+    sa!(
+        "sheet:trace-precedents",
+        "참조되는 셀 추적",
+        "trace-precedents"
+    ),
+    sa!(
+        "sheet:trace-dependents",
+        "참조하는 셀 추적",
+        "trace-dependents"
+    ),
+    sa!("sheet:trace-clear", "연결선 제거", "trace-clear"),
 ];

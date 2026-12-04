@@ -535,7 +535,7 @@
     // Moves the mirror of the session after an `structure` answer: the cells and values of the
     // edited sheet change position and the rewritten formulas replace their text.
     function moveMirror(request, answer, sheetsMap) {
-      const edit = { axis: request.axis, op: request.op, at: request.at, count: request.count, ...(request.cols ? { cols: request.cols } : {}) };
+      const edit = { axis: request.axis, op: request.op, at: request.at, count: request.count, ...(request.cols ? { cols: request.cols } : {}), ...(request.rows ? { rows: request.rows } : {}) };
       const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
       const mirror = session.raw.get(request.sheet);
       if (mirror) {

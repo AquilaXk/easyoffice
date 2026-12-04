@@ -308,6 +308,7 @@
     "sheet:consolidate": "sheet-act:consolidate",
     ...Object.fromEntries(["line", "column", "winloss"].map((kind) => ["sheet:spark-" + kind, "sheet-act:spark-" + kind])),
     "sheet:cell-styles": "sheet-act:cell-styles",
+    ...Object.fromEntries(["cell-insert", "cell-delete", "zoom-selection", "trace-precedents", "trace-dependents", "trace-clear"].map((act) => ["sheet:" + act, "sheet-act:" + act])), // PD-448 (`items_sheet.rs`)
     "sheet:freeze-first-row": "sheet-act:freeze-first-row",
     "sheet:freeze-first-col": "sheet-act:freeze-first-col",
     "sheet:freeze-clear": "sheet-act:freeze-clear",
@@ -440,7 +441,7 @@
     "insert:shape", "insert:image", "insert:chart", "insert:symbol", "insert:link", "insert:toc", "insert:mailmerge",
     "format:bold", "format:italic", "format:underline", "format:strike", "format:superscript", "format:subscript",
     "format:cell-format", "format:row-height", "format:row-autofit", "format:col-width", "format:col-autofit", "format:border-color",
-    "sheet:sort", "sheet:remove-duplicates", "sheet:text-to-columns", "sheet:adv-filter", "sheet:goal-seek", "sheet:consolidate", "sheet:spark-line", "sheet:spark-column", "sheet:spark-winloss", "sheet:cell-styles", "sheet:page-setup", "sheet:protect", "sheet:protect-workbook", "sheet:protect-ranges",
+    "sheet:sort", "sheet:remove-duplicates", "sheet:text-to-columns", "sheet:adv-filter", "sheet:goal-seek", "sheet:consolidate", "sheet:spark-line", "sheet:spark-column", "sheet:spark-winloss", "sheet:cell-styles", "sheet:cell-insert", "sheet:cell-delete", "sheet:page-setup", "sheet:protect", "sheet:protect-workbook", "sheet:protect-ranges",
     "sheet:name-define", "sheet:name-manage", "sheet:name-create", "sheet:name-paste", "sheet:tab-delete", "sheet:tab-rename", "sheet:tab-move-copy", "sheet:tab-unhide",
     "slide:bring-forward", "slide:send-backward", "slide:align-left", "slide:align-center", "slide:align-right", "slide:align-top", "slide:align-middle", "slide:align-bottom", "slide:distribute-h", "slide:distribute-v",
     "page:doc-paper", "page:paper", "page:margins", "page:columns", "page:slide-transition",

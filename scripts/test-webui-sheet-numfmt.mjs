@@ -15,7 +15,7 @@ const N = loadUiModule(UI("sheet-numfmt.js"), {}).__EASYOFFICE_SHEET_NUMFMT__;
 test("the presets keep the reference menu order and codes", () => {
   assert.deepEqual(
     N.PRESETS.map((p) => p.id),
-    ["general", "text", "number", "percent", "scientific", "accounting", "financial", "currency", "rounding-currency", "date", "time", "datetime", "duration"]
+    ["general", "text", "number", "percent", "scientific", "accounting", "comma", "financial", "currency", "rounding-currency", "date", "time", "datetime", "duration"]
   );
   assert.equal(N.presetById("percent").code, "0.00%");
   assert.equal(N.presetById("currency").code, '"₩"#,##0_);[Red]("₩"#,##0)');
@@ -153,6 +153,18 @@ test("the percent and decimal buttons of the toolbar edit the code", async () =>
   await click(h, action(h.document, "decimal-up"));
   assert.equal(cell(h.document, "A2").textContent, "-25.600%");
   assert.equal(cell(h.document, "A3").textContent, "3.14159", "a cell outside the selection stays");
+});
+
+test("쉼표 스타일 sets the reference's built-in accounting format without a symbol", async () => {
+  assert.equal(N.presetById("comma").code, '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)');
+  assert.equal(N.patternKind(N.presetById("comma").code), "number");
+  const h = await createHarness();
+  await openModel(h);
+  cell(h.document, "A1").focus();
+  await flushAsyncTurns(2);
+  await click(h, action(h.document, "comma"));
+  const asked = h.formats.flatMap((f) => f.items.map((i) => i.code));
+  assert.ok(asked.includes(N.presetById("comma").code), "the engine is asked to show the cell with the comma code");
 });
 
 test("a General cell gains decimal places from its own digits", async () => {
