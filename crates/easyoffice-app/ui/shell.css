@@ -765,6 +765,7 @@
 .tool-dialog .slide-select-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tool-dialog .slide-select-eye { display: inline-flex; align-items: center; flex: 0 0 auto; padding: 0 var(--space-1); border: 0; background: transparent; color: inherit; cursor: pointer; }
 .tool-dialog .slide-select-row.is-hidden .slide-select-eye { color: var(--color-text-muted); }
+.tool-dialog .slide-select-row[hidden], .tool-dialog .slide-select-eye[hidden] { display: none; }
 .slide-section-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-2) var(--space-3); color: var(--ui-text); font-size: 12px; font-weight: 700; background: var(--ui-hover); }
 .slide-section-toggle { display: inline-flex; align-items: center; flex: 0 0 auto; padding: 0 var(--space-1); border: 0; background: transparent; color: inherit; cursor: pointer; }
 .slide-section-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
