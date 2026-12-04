@@ -18,7 +18,7 @@
     },
     {
       "file": "src/document_core/queries/field_query.rs",
-      "patched": "a217bba5d22135ad0bca02f29886a34f98cbb76e",
+      "patched": "c1b0f908ec0d4e008a843c2716c9e2e5a8e27b1a",
       "patches": [
         "PD-447"
       ]
@@ -48,8 +48,8 @@
   "buildHost": "macOS 26 arm64 (host toolchain 1.93.1-aarch64-apple-darwin)",
   "artifacts": {
     "rhwp_bg.wasm": {
-      "bytes": 15713056,
-      "sha256": "f9624cc19c254c955f822e613abaff37e5cc840dbcfcc2f1ebc537d00dc3a219"
+      "bytes": 15716827,
+      "sha256": "c4df18df12bcd3f84bb4b7795c4db87110a4d649566ca0df9ee7a9e07164ed34"
     },
     "rhwp.js": {
       "bytes": 588516,

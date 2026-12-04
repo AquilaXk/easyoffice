@@ -1,8 +1,27 @@
 diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
-index 65cc7efb..a217bba5 100644
+index 65cc7efb..c1b0f908 100644
 --- a/src/document_core/queries/field_query.rs
 +++ b/src/document_core/queries/field_query.rs
-@@ -337,6 +337,293 @@ impl DocumentCore {
+@@ -4,11 +4,17 @@
+ 
+ use crate::document_core::DocumentCore;
+ use crate::error::HwpError;
+-use crate::model::control::{Control, Field, FieldType};
++use crate::model::control::{Control, Field, FieldType, CTRL_CHAR_CODE_UNITS};
+ use crate::model::event::DocumentEvent;
+ use crate::model::paragraph::{FieldRange, Paragraph};
+ use crate::parser::tags;
+ 
++/// 문단을 고치기 전에 보관한 모습. 다시 조판이 실패하면 되돌린다.
++struct EditBackup {
++    paragraphs: Vec<(FieldLocation, Paragraph)>,
++    raw_streams: Vec<(usize, Option<Vec<u8>>)>,
++}
++
+ /// 필드 위치 정보
+ #[derive(Debug, Clone)]
+ pub struct FieldLocation {
+@@ -337,6 +343,361 @@ impl DocumentCore {
          ))
      }
  
@@ -183,12 +202,23 @@ index 65cc7efb..a217bba5 100644
 +                owners.push((location.clone(), stored_end));
 +            }
 +        }
-+        for (location, range_index, text) in &edits {
-+            self.set_field_text_at(location, *range_index, text)?;
++        // 쓰거나 다시 조판하다 실패하면 문단이 옛 글로 돌아가야 하므로 고치기 전에 문단을 보관해 둔다.
++        let backup = self.backup_edit_targets(owners.iter().map(|(location, _)| location))?;
++        let written = (|| -> Result<(), HwpError> {
++            for (location, range_index, text) in &edits {
++                self.set_field_text_at(location, *range_index, text)?;
++            }
++            for (location, stored_end) in &owners {
++                self.reflow_field_location_after_edit(location, *stored_end)?;
++            }
++            Ok(())
++        })();
++        if let Err(error) = written {
++            self.restore_edit_targets(backup);
++            return Err(error);
 +        }
 +        let mut sections = std::collections::BTreeSet::new();
-+        for (location, stored_end) in &owners {
-+            self.reflow_field_location_after_edit(location, *stored_end)?;
++        for (location, _) in &owners {
 +            sections.insert(location.section_index);
 +        }
 +        for section_index in sections {
@@ -261,8 +291,8 @@ index 65cc7efb..a217bba5 100644
 +            }
 +            // 바꾸기 전에 문단이 있는지, 바뀌는 글자가 안전한지 모두 본다.
 +            let para = self.get_para_mut_at_location(&location)?;
-+            if convert_chars_check(para, &request.text)? {
-+                edits.push((location, request.text));
++            if let Some(text) = convert_chars_check(para, &request.text)? {
++                edits.push((location, text));
 +            }
 +        }
 +        let mut owners: Vec<(FieldLocation, Option<i32>)> = Vec::new();
@@ -271,17 +301,15 @@ index 65cc7efb..a217bba5 100644
 +            let stored_end = self.field_body_flow_end(location);
 +            owners.push((location.clone(), stored_end));
 +        }
-+        for (location, text) in &edits {
-+            if let Some(sec) = self.document.sections.get_mut(location.section_index) {
-+                sec.raw_stream = None;
-+            }
-+            let para = self.get_para_mut_at_location(location)?;
-+            para.text = text.clone();
-+            para.replace_line_segs(Vec::new());
++        // 쓰는 도중 다시 조판이 실패하면 문단이 옛 글로 돌아가야 하므로 고치기 전에 문단을 보관해 둔다.
++        let backup = self.backup_edit_targets(owners.iter().map(|(location, _)| location))?;
++        let written = self.write_converted_chars_and_reflow(&edits, &owners);
++        if let Err(error) = written {
++            self.restore_edit_targets(backup);
++            return Err(error);
 +        }
 +        let mut sections = std::collections::BTreeSet::new();
-+        for (location, stored_end) in &owners {
-+            self.reflow_field_location_after_edit(location, *stored_end)?;
++        for (location, _) in &owners {
 +            sections.insert(location.section_index);
 +        }
 +        for section_index in sections {
@@ -293,10 +321,69 @@ index 65cc7efb..a217bba5 100644
 +        Ok(format!("{{\"ok\":true,\"changed\":{}}}", edits.len()))
 +    }
 +
++    /// 글자를 문단에 쓰고 문단마다 다시 조판한다. 실패해도 되돌리는 일은 부른 쪽이 한다.
++    fn write_converted_chars_and_reflow(
++        &mut self,
++        edits: &[(FieldLocation, String)],
++        owners: &[(FieldLocation, Option<i32>)],
++    ) -> Result<(), HwpError> {
++        for (location, text) in edits {
++            let para = self.get_para_mut_at_location(location)?;
++            para.text = text.clone();
++            para.replace_line_segs(Vec::new());
++        }
++        for (location, stored_end) in owners {
++            self.reflow_field_location_after_edit(location, *stored_end)?;
++        }
++        Ok(())
++    }
++
++    /// 고칠 문단 전체와 그 구역의 저장 원본 바이트를 보관한다(`restore_edit_targets`로 되돌린다). 원본 바이트는
++    /// 고치는 쪽이 구역마다 비워야 모델로 저장되므로 여기서 꺼내 두고 되돌릴 때 다시 넣는다.
++    fn backup_edit_targets<'a>(
++        &mut self,
++        locations: impl Iterator<Item = &'a FieldLocation>,
++    ) -> Result<EditBackup, HwpError> {
++        let mut paragraphs = Vec::new();
++        for location in locations {
++            paragraphs.push((location.clone(), self.get_para_mut_at_location(location)?.clone()));
++        }
++        // 문단을 모두 보관한 뒤에만 원본 바이트를 꺼낸다(보관이 실패해도 문서가 그대로이도록).
++        let mut raw_streams: Vec<(usize, Option<Vec<u8>>)> = Vec::new();
++        for (location, _) in &paragraphs {
++            if !raw_streams.iter().any(|(index, _)| *index == location.section_index) {
++                if let Some(section) = self.document.sections.get_mut(location.section_index) {
++                    raw_streams.push((location.section_index, section.raw_stream.take()));
++                }
++            }
++        }
++        Ok(EditBackup {
++            paragraphs,
++            raw_streams,
++        })
++    }
++
++    /// `backup_edit_targets`로 보관한 문단과 구역 원본 바이트를 되돌리고 구역을 다시 구성한다.
++    fn restore_edit_targets(&mut self, backup: EditBackup) {
++        for (location, paragraph) in backup.paragraphs {
++            if let Ok(slot) = self.get_para_mut_at_location(&location) {
++                *slot = paragraph;
++            }
++        }
++        for (section_index, raw_stream) in backup.raw_streams {
++            if let Some(section) = self.document.sections.get_mut(section_index) {
++                section.raw_stream = raw_stream;
++            }
++            self.recompose_section(section_index);
++            self.mark_section_dirty(section_index);
++        }
++        self.invalidate_page_tree_cache();
++    }
++
      /// getFieldList: 모든 필드를 JSON 배열로 반환
      pub fn get_field_list_json(&self) -> String {
          let fields = self.collect_all_fields();
-@@ -2364,6 +2651,72 @@ impl DocumentCore {
+@@ -2364,6 +2725,130 @@ impl DocumentCore {
      }
  }
  
@@ -318,42 +405,100 @@ index 65cc7efb..a217bba5 100644
 +    insert_field_in_para(para, char_offset, field)
 +}
 +
-+/// 날짜 형식 문자열(`command`)과 필드 내용 글이 문서에 넣을 만한지 본다. 상한을 넘거나 제어 문자가 있으면 거부한다.
-+/// 글자 바꾸기의 새 글이 문단 글자를 같은 자리에서 바꿀 수 있는지 본다. 글이 달라지면 true.
++/// 이 글자가 컨트롤의 8유닛 자리를 차지하는 자리표인가(그 글자 뒤 `char_offsets` 틈이 컨트롤 한 칸 이상이다).
++/// 문단 끝 글자는 뒤 틈이 없어 자리표일 수 있다. `Paragraph::control_owns_char`의 글자·틈 조건과 같다.
++fn char_has_control_gap(para: &Paragraph, index: usize) -> bool {
++    para.char_offsets.get(index).is_some_and(|&start| {
++        para.char_offsets
++            .get(index + 1)
++            .is_none_or(|&next| next >= start + CTRL_CHAR_CODE_UNITS)
++    })
++}
++
++/// 글자 바꾸기가 손대면 안 되는 글자 자리: 컨트롤이 글자 하나를 소유한 자리(자동 번호·새 번호의 공백 자리표와
++/// 개체 표식 U+FFFC), 묶음 빈칸·U+2007로 저장된 자리. 파서는 0x0012 컨트롤을 글자 `' '` 하나와 8유닛 틈으로 넣고
++/// 직렬화기와 `control_owns_char`는 그 `' '`/U+FFFC만 자리표로 본다. 이 글자를 U+3000 같은 다른 글자로 바꾸면
++/// 번호가 화면에서 사라지고 저장하면 리터럴 글자가 되어 다시 열 때 글자가 하나 늘고 컨트롤이 한 칸 밀린다.
++fn pinned_char_places(para: &Paragraph) -> std::collections::HashSet<usize> {
++    let mut pinned: std::collections::HashSet<usize> =
++        para.literal_figure_spaces.iter().copied().collect();
++    if let Some(spaces) = &para.nb_space_control_indices {
++        pinned.extend(spaces.iter().copied());
++    }
++    let chars: Vec<char> = para.text.chars().collect();
++    let positions = crate::document_core::find_control_text_positions(para);
++    for (control_index, control) in para.controls.iter().enumerate() {
++        let Some(&at) = positions.get(control_index) else {
++            continue;
++        };
++        let marker = match chars.get(at) {
++            Some('\u{FFFC}') => true,
++            Some(' ') => matches!(control, Control::AutoNumber(_) | Control::NewNumber(_)),
++            _ => false,
++        };
++        if marker && char_has_control_gap(para, at) {
++            pinned.insert(at);
++        }
++    }
++    // 개체 표식은 어느 컨트롤에 속하든 그대로 둔다.
++    pinned.extend(
++        chars
++            .iter()
++            .enumerate()
++            .filter(|&(_, &c)| c == '\u{FFFC}')
++            .map(|(index, _)| index),
++    );
++    pinned
++}
++
++/// 글자 바꾸기의 새 글이 문단 글자를 같은 자리에서 바꿀 수 있는지 보고, 실제로 쓸 글을 돌려준다(달라지는 글이 없으면 `None`).
 +///
-+/// 글자 수와 글자마다 UTF-16 길이가 같아야 `char_offsets`·글자 모양·컨트롤·필드 위치가 그대로 맞는다.
-+/// 바뀌는 글자(옛 글자도 새 글자도)는 제어 문자(탭·줄바꿈 포함)가 아니어야 하고, 묶음 빈칸이나 U+2007로
-+/// 저장된 자리는 바꾸지 않는다.
-+fn convert_chars_check(para: &Paragraph, new_text: &str) -> Result<bool, HwpError> {
++/// 글자 수와 글자마다 UTF-16 길이가 같아야 `char_offsets`·글자 모양·컨트롤·필드 위치가 그대로 맞는다. 바뀌는 글자(옛 글자도
++/// 새 글자도)는 제어 문자(탭·줄바꿈 포함)가 아니어야 한다. [`pinned_char_places`]의 자리는 요청이 바꾸라 해도 옛 글자를
++/// 그대로 두고 문단을 거부하지 않는다. 반대로 새 글자가 `' '`/U+FFFC이면서 그 자리 뒤에 컨트롤 틈이 있어 다음에 열 때
++/// 자리표로 오인될 수 있으면(번호 컨트롤이 있는 문단의 `' '`, 모든 문단의 U+FFFC) 그 자리도 옛 글자를 둔다.
++fn convert_chars_check(para: &Paragraph, new_text: &str) -> Result<Option<String>, HwpError> {
 +    let mismatch = || HwpError::InvalidField("글자 바꾸기 글이 문단의 글자 수·글자 길이와 다름".into());
++    let pinned = pinned_char_places(para);
++    let has_number_control = para
++        .controls
++        .iter()
++        .any(|control| matches!(control, Control::AutoNumber(_) | Control::NewNumber(_)));
 +    let mut old = para.text.chars();
 +    let mut new = new_text.chars();
++    let mut effective = String::with_capacity(para.text.len());
 +    let mut changed = false;
 +    let mut index = 0usize;
 +    loop {
 +        match (old.next(), new.next()) {
 +            (None, None) => break,
 +            (Some(a), Some(b)) => {
++                let mut keep = b;
 +                if a != b {
-+                    let pinned = para.literal_figure_spaces.contains(&index)
-+                        || para
-+                            .nb_space_control_indices
-+                            .as_ref()
-+                            .is_some_and(|spaces| spaces.contains(&index));
-+                    if a.len_utf16() != b.len_utf16() || a.is_control() || b.is_control() || pinned
-+                    {
++                    if a.len_utf16() != b.len_utf16() || a.is_control() || b.is_control() {
 +                        return Err(mismatch());
 +                    }
-+                    changed = true;
++                    let looks_like_marker = match b {
++                        '\u{FFFC}' => true,
++                        ' ' => has_number_control,
++                        _ => false,
++                    } && char_has_control_gap(para, index);
++                    if pinned.contains(&index) || looks_like_marker {
++                        keep = a;
++                    } else {
++                        changed = true;
++                    }
 +                }
++                effective.push(keep);
 +            }
 +            _ => return Err(mismatch()),
 +        }
 +        index += 1;
 +    }
-+    Ok(changed)
++    Ok(changed.then_some(effective))
 +}
 +
++/// 날짜 형식 문자열(`command`)과 필드 내용 글이 문서에 넣을 만한지 본다. 상한을 넘거나 제어 문자가 있으면 거부한다.
 +fn check_date_field_strings(command: &str, text: &str) -> Result<(), HwpError> {
 +    const MAX_COMMAND_CHARS: usize = 128;
 +    const MAX_TEXT_CHARS: usize = 256;

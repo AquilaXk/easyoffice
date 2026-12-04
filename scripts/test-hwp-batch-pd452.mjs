@@ -536,6 +536,77 @@ test("글자 바꾸기 of a thousand paragraphs takes one engine call and a shor
   many.free();
 });
 
+/**
+ * A paragraph with auto numbers as a file brings it (HWPX `<hp:autoNum>` between the text parts): the parser leaves a
+ * blank in the text for each one, with an 8-unit gap after it. `parts` are the texts and `"#"` for an auto number.
+ * The editing API puts such a blank where the control goes only when the file is saved, so the paragraph is written
+ * as the XML of a file and opened from it.
+ */
+function numberedDocument(engine, parts) {
+  const made = engine.HwpDocument.createEmpty();
+  made.createBlankDocument();
+  made.insertText(0, 0, 0, "@@");
+  const control = '<hp:ctrl><hp:autoNum num="0" numType="PAGE"><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar="" supscript="0"/></hp:autoNum></hp:ctrl>';
+  const runs = parts.map((part) => (part === "#" ? control : `<hp:t>${part}</hp:t>`)).join("");
+  const bytes = rewriteZipEntry(made.exportHwpx(), "Contents/section0.xml", (xml) => {
+    assert.ok(xml.includes("<hp:t>@@</hp:t>"), "the paragraph text is in the section XML");
+    return xml.replace(/<hp:t>@@<\/hp:t>/, () => runs);
+  });
+  made.free();
+  return new engine.HwpDocument(bytes);
+}
+
+/** The text, the places of the controls and the numbers the page shows. */
+function numberedShape(doc) {
+  const svg = doc.renderPageSvg(0);
+  return {
+    text: doc.getTextRange(0, 0, 0, 60),
+    length: doc.getParagraphLength(0, 0),
+    controls: JSON.parse(doc.getControlTextPositions(0, 0)),
+    digits: svgText(svg).replace(/\D/g, ""),
+  };
+}
+
+/** Converts every blank of the paragraph (or every ideographic blank) and checks what a save and a reopen make of it. */
+function convertBlanksAndCompare(engine, doc, from, to) {
+  const before = numberedShape(doc);
+  assert.ok(before.digits.length > 0, `the page shows the number before: ${JSON.stringify(before)}`);
+  const savedBefore = formats(doc).map(([name, bytes]) => [name, numberedShape(new engine.HwpDocument(bytes))]);
+  const request = [{ section: 0, para: 0, cell: null, textbox: false, text: [...before.text].map((c) => (c === from ? to : c)).join("") }];
+  assert.equal(JSON.parse(doc.convertParagraphChars(JSON.stringify(request))).changed, 1);
+  const after = numberedShape(doc);
+  assert.equal(after.length, before.length, "the same number of characters");
+  assert.deepEqual(after.controls, before.controls, "the controls are at the same places");
+  assert.equal(after.digits, before.digits, "the page shows the same number");
+  const olds = [...before.text];
+  const news = [...after.text];
+  assert.ok(news.some((c, i) => c !== olds[i]), "an ordinary blank was converted");
+  assert.ok(news.every((c, i) => c === olds[i] || (olds[i] === from && c === to)), "only the blanks changed");
+  assert.ok(news.some((c, i) => olds[i] === " " && c === " "), "the blank of a number was kept as it was");
+  for (const [name, bytes] of formats(doc)) {
+    const reopened = numberedShape(new engine.HwpDocument(bytes));
+    const reference = savedBefore.find(([saved]) => saved === name)[1];
+    assert.equal(reopened.length, reference.length, `${name}: no character added by the save`);
+    assert.deepEqual(reopened.controls, reference.controls, `${name}: the controls are where the unchanged document puts them`);
+    assert.equal(reopened.digits, reference.digits, `${name}: the reopened page shows the number`);
+  }
+}
+
+test("글자 바꾸기 keeps the blank a new number and an auto number own: full-width symbols leave it, and the save reopens the same", async () => {
+  const engine = await loadEngine();
+  const doc = numberedDocument(engine, ["ab", "#", "cd ef"]);
+  convertBlanksAndCompare(engine, doc, " ", "　");
+  doc.free();
+});
+
+test("글자 바꾸기 of the ideographic blanks beside an auto number to half-width blanks: the number stays and the save reopens the same", async () => {
+  const engine = await loadEngine();
+  const doc = numberedDocument(engine, ["ab　", "#", "cd"]);
+  assert.ok(doc.getTextRange(0, 0, 0, 60).includes("　 "), "an ideographic blank is right before the blank of the number");
+  convertBlanksAndCompare(engine, doc, "　", " ");
+  doc.free();
+});
+
 test("the editor module builds one whole-paragraph request per changed slice, with the converted part put back in its place", async () => {
   // char-convert.ts imports the editor's dialog kit and cannot load outside the bundle (the WebKit steps run it); its source is checked here
   const source = readText(path.join(REPO, `${COMMAND}/char-convert.ts`));

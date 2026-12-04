@@ -14,12 +14,12 @@
     },
     "src/document_core/queries/field_query.rs": {
       "base": "65cc7efb105a889c362d87c97566aeb32efb9d89",
-      "patched": "a217bba5d22135ad0bca02f29886a34f98cbb76e",
+      "patched": "c1b0f908ec0d4e008a843c2716c9e2e5a8e27b1a",
       "patches": [
         {
           "id": "PD-447",
           "file": "patches/rhwp/date-field-insert-and-refresh.patch",
-          "summary": "date/time code and file name code (PD-447, PD-452): insert_code_field_at puts a %dte field with its format string, or a %pat field with the command $F (editable in form mode or not), and its text in a body, table cell or text box paragraph (a text box of a group, a place inside a field and the place where a field starts are refused), set_code_field_texts rewrites the text of the listed date and file name fields in one pass (at most 1024, the fields are collected once, a paragraph is drawn once, nothing changes when one is no such code or a path field whose command is not $F; format at most 128 chars, text at most 256, no control characters), convert_paragraph_chars changes the characters of up to 5000 body, table cell or text box paragraphs (2 million characters) in place for 글자 바꾸기: same character count and UTF-16 length per character, no control characters, no figure space or no-break space places, all checked before anything changes, so controls, field ranges, tabs and character shapes keep their character numbers"
+          "summary": "date/time code and file name code (PD-447, PD-452): insert_code_field_at puts a %dte field with its format string, or a %pat field with the command $F (editable in form mode or not), and its text in a body, table cell or text box paragraph (a text box of a group, a place inside a field and the place where a field starts are refused), set_code_field_texts rewrites the text of the listed date and file name fields in one pass (at most 1024, the fields are collected once, a paragraph is drawn once, nothing changes when one is no such code or a path field whose command is not $F; format at most 128 chars, text at most 256, no control characters), convert_paragraph_chars changes the characters of up to 5000 body, table cell or text box paragraphs (2 million characters) in place for 글자 바꾸기: same character count and UTF-16 length per character, no control characters, no figure space or no-break space places, all checked before anything changes, so controls, field ranges, tabs and character shapes keep their character numbers; the blank an auto number or new number owns and the object marker U+FFFC keep their character whatever is asked, and a new blank or U+FFFC that could be taken for such a marker is not written), and both set_code_field_texts and convert_paragraph_chars put the paragraphs and the section raw bytes back when the write or the reflow fails"
         }
       ]
     },
