@@ -3,9 +3,8 @@
 // performance summary, download sheet, sponsor links, docs map.
 // Styling lives in src/styles/landing.css under the `.lp` namespace.
 // No scroll-driven or pointer-driven motion.
-import { Image } from 'astro:assets';
-import homeScreen from '../assets/home.jpg';
 import SiteJsonLd from './SiteJsonLd.astro';
+import Clip from './Clip.astro';
 import PerfBars from './PerfBars.astro';
 import '../styles/landing.css';
 import { DOWNLOADS, GITHUB_URL, RELEASES_URL, SPONSOR_URL } from '../data/site';
@@ -159,7 +158,28 @@ const docsMap = NAV.map((group, i) => ({
 	],
 }));
 
-const heroAlt = t('EasyOffice 홈 화면', 'The EasyOffice home screen');
+const heroAlt = t('시트 창에서 표를 입력하고 수식으로 합계를 구한 뒤 차트를 넣은 EasyOffice 화면', 'The EasyOffice sheet window with a typed table, a row of SUM formulas and a column chart');
+
+// Media of scripts/capture-site-media.mjs. The hero is the sheet shot; the gallery tiles use the 800 px WebP of every module.
+const mediaBase = `${base}media`;
+const demos = [
+	{ id: 'doc', label: t('문서 창에서 제목과 본문을 입력하고 서식을 지정하는 화면 녹화', 'Screen recording: typing and formatting a document'), caption: t('문서: 글 입력과 서식', 'Document: typing and formatting') },
+	{ id: 'sheet', label: t('시트 창에서 표를 입력하고 합계 수식을 채운 뒤 차트를 넣는 화면 녹화', 'Screen recording: a sheet with a typed table, a filled formula and a chart'), caption: t('시트: 수식 입력·채우기·차트', 'Sheet: formulas, fill and chart') },
+	{ id: 'hwp', label: t('한글 창에서 HWP 문서를 열고 제목 줄을 고치는 화면 녹화', 'Screen recording: opening an HWP document and editing its title line'), caption: t('한글: 문서 열기와 편집', 'Hangul: opening and editing a document') },
+	{ id: 'slide', label: t('슬라이드 창에서 제목과 글을 쓰고 차트를 넣는 화면 녹화', 'Screen recording: a slide with a title, text and a chart'), caption: t('슬라이드: 글과 차트', 'Slide: text and chart') },
+];
+const gallery = [
+	{ id: 'home', slug: 'features/overview', label: t('홈', 'Home'), alt: t('모듈 선택 카드가 놓인 EasyOffice 홈 화면', 'The EasyOffice home screen with its module cards') },
+	{ id: 'doc', slug: 'features/document', label: t('문서', 'Document'), alt: t('제목과 본문, 글머리 목록을 쓴 문서 창', 'The document window with a title, a paragraph and a bulleted list') },
+	{ id: 'sheet', slug: 'features/sheet', label: t('시트', 'Sheet'), alt: t('표, 합계 수식과 막대 차트가 있는 시트 창', 'The sheet window with a table, SUM formulas and a bar chart') },
+	{ id: 'slide', slug: 'features/slide', label: t('슬라이드', 'Slide'), alt: t('제목, 글, 차트가 있는 슬라이드 창', 'The slide window with a title, text and a chart') },
+	{ id: 'pdf', slug: 'features/pdf', label: 'PDF', alt: t('PDF 스튜디오에서 연 PDF 문서', 'A PDF document open in the PDF studio') },
+	{ id: 'hwp', slug: 'features/hwp', label: t('한글', 'Hangul'), alt: t('한글 창에서 연 HWP 문서의 표지', 'The cover page of an HWP document open in the Hangul window') },
+	{ id: 'base', slug: 'features/base-board', label: 'BASE', alt: t('가져온 작업 목록을 데이터시트로 보여 주는 BASE 창', 'The BASE window showing an imported task list as a datasheet') },
+	{ id: 'board', slug: 'features/base-board', label: 'BOARD', alt: t('도형과 연결선, 차트를 놓은 BOARD 캔버스', 'The BOARD canvas with shapes, connectors and a chart') },
+	{ id: 'copilot', slug: 'features/copilot', label: t('코파일럿', 'Copilot'), alt: t('문서 옆에 연 코파일럿 패널', 'The copilot panel open beside a document') },
+	{ id: 'convert', slug: 'features/convert', label: t('변환', 'Conversion'), alt: t('Markdown 파일을 DOCX로 바꾼 포맷 변환기 결과', 'The format converter after turning a Markdown file into DOCX') },
+];
 ---
 
 {/* Site-name markup: Landing only renders on the locale home pages, so this is
@@ -188,7 +208,13 @@ const heroAlt = t('EasyOffice 홈 화면', 'The EasyOffice home screen');
 			</ul>
 		</div>
 		<div class="lp-stage-in">
-			<Image src={homeScreen} width={1280} class="lp-home-shot" alt={heroAlt} />
+			<figure class="eo-shot lp-home-shot">
+				<picture>
+					<source type="image/webp" media="(prefers-color-scheme: dark)" data-eo-dark srcset={`${mediaBase}/shots/sheet-dark-800.webp 800w, ${mediaBase}/shots/sheet-dark.webp 1280w`} sizes="(min-width: 64rem) 64rem, 100vw" />
+					<source type="image/webp" srcset={`${mediaBase}/shots/sheet-light-800.webp 800w, ${mediaBase}/shots/sheet-light.webp 1280w`} sizes="(min-width: 64rem) 64rem, 100vw" />
+					<img src={`${mediaBase}/shots/sheet-light.png`} width="1280" height="800" alt={heroAlt} decoding="async" fetchpriority="high" />
+				</picture>
+			</figure>
 		</div>
 	</section>
 
@@ -202,6 +228,33 @@ const heroAlt = t('EasyOffice 홈 화면', 'The EasyOffice home screen');
 					</span>
 					<h3><a href={feature.href}>{feature.title}</a></h3>
 					<p>{feature.body}</p>
+				</li>
+			))}
+		</ul>
+	</section>
+
+	<section class="lp-section lp-demos" id="demos">
+		<h2 class="lp-section-title">{t('실제 화면 시연', 'See it work')}</h2>
+		<ul class="lp-demos-grid">
+			{demos.map((demo) => (
+				<li><Clip id={demo.id} label={demo.label} caption={demo.caption} /></li>
+			))}
+		</ul>
+	</section>
+
+	<section class="lp-section lp-gallery" id="screens">
+		<h2 class="lp-section-title">{t('모듈별 화면', 'Every module')}</h2>
+		<ul class="lp-gallery-grid">
+			{gallery.map((shot) => (
+				<li>
+					<a href={docsHref(shot.slug)}>
+						<figure>
+							<div class="eo-shot">
+								<img src={`${mediaBase}/shots/${shot.id}-light-800.webp`} data-eo-light={`${mediaBase}/shots/${shot.id}-light-800.webp`} data-eo-dark-src={`${mediaBase}/shots/${shot.id}-dark-800.webp`} width="800" height="500" alt={shot.alt} loading="lazy" decoding="async" />
+							</div>
+							<figcaption>{shot.label}</figcaption>
+						</figure>
+					</a>
 				</li>
 			))}
 		</ul>

@@ -7558,3 +7558,11 @@
 - **Trade-offs** (a) 그룹·명령 이름 대부분을 검색으로 확인하지 못했다(공식 지원 문서가 목록을 싣지 않는다). 그래서 `≠`가 없는 같음 행에도 문구 미검증이 섞여 있다. 실제 한국어판 화면 대조(QA)가 끝나야 문구 불일치 수가 확정된다. (b) 우리 창이 리본이 아니라 메뉴 줄이라 명령 단위 일대일 대응이 어긋나는 행이 있고, 이런 행은 구성 차이로 따로 센다. (c) 표 637행을 손으로 만들었고 숫자는 표를 읽어 센 값이다.
 - **Verified by** `scripts/check-repo-hygiene.mjs`, `scripts/test-*.mjs`, `scripts/check-commit-messages.mjs`.
 - **Revisit when** QA가 실제 한국어판 화면으로 문구를 대조해 `≠?`를 확정·해소할 때, 미확인 13행을 코드로 확인할 때.
+
+## PD-439 — 사이트·README 매체는 실제 앱 화면만 쓰고 스크립트로 다시 만든다 (2026-12-04)
+- **Status** Implemented (`feat/site-media`).
+- **Context** QA 지적: 사이트와 README가 홈 화면 PNG 한 장을 돌려 쓰고, 기능마다 실제 화면이 없고 움직이는 시연이 없다.
+- **Decision** (1) 스크린샷과 시연 영상은 `easyoffice-app --serve`와 헤드리스 WebKit(`scripts/webkit-dom`의 하네스)으로 실제 앱의 메뉴·버튼·키 입력을 조작해 만든다. 합성 화면과 화면에 그려 넣은 요소를 쓰지 않는다. 녹화에 보이는 점 모양 포인터만 페이지가 그린 표식이다. (2) 코파일럿은 모델을 연결해야 답이 나오므로 시연 영상을 만들지 않고, 스크린샷에는 입력창에 질문만 적은 패널을 쓴다(고정 답변 재생은 연출이라 넣지 않는다). (3) 입력 샘플은 `docs/media-src/`의 중립 예시와 고정 rhwp 체크아웃의 시험 문서이며, 타 제품명·실명·개인정보를 넣지 않는다. (4) 산출물은 `docs-site/public/media/`에 두고 README도 같은 파일을 가리킨다. 스크린샷은 1600×1000 창을 2배로 찍어, 내용이 있는 부분을 16:10으로 잘라 1280 px 폭 WebP와 256색 PNG(타일용 800 px WebP 포함)로 줄이고 라이트·다크 쌍을 둔다(잘라 내는 범위는 모듈마다 `scripts/site-media/shots.mjs`에 적는다). 클립은 라이트·다크 각각 mp4(H.264)·webm(VP9)·포스터 WebP이고 파일마다 600 kB 이하이며, README용 GIF는 1개다. 예시 내용은 한 쪽이 차도록 `docs/media-src/`의 보고서(Markdown, 표·목록 포함)를 문서 창에서 열고 차트를 넣어 만든다. 파일 하나는 5 MiB를 넘기지 않는다(`scripts/test-site-media.mjs`). (5) 홈 화면의 최근 문서 목록은 데스크톱 셸이 쌓는 것이라 `--serve`에서는 비어 있다. 앱 코드를 바꾸지 않으므로 목록이 빈 홈 화면을 그대로 싣는다. (6) 사이트는 히어로를 라이트·다크 한 쌍의 `<picture>`로 두고, 시연 클립은 사이트 테마에 맞는 쪽을 불러오며, 클립은 `autoplay muted loop playsinline preload="metadata"`에 지연 로드를 더한다. 사이트 이미지 서비스가 passthrough이므로 미리 줄인 파일을 넣는다.
+- **재사용 판단 (구현 원칙 3단계)** (1) playwright-core·ffmpeg·cwebp·ImageMagick을 그대로 쓴다. (2) 이미 쓰는 `scripts/webkit-dom/support.mjs`(엔진 기동, 브라우저 로딩)를 재사용한다. (3) 별 많은 데스크톱 앱 저장소 사례 조사(공식 사이트는 지연 로드 `<video>`와 WebP 포스터·다중 해상도 WebP, README는 정지 이미지 히어로와 라이트·다크 한 쌍, 움짤은 README당 1개 이하)에서 배치만 따랐다. 허용 라이선스의 Starlight용 영상·갤러리 컴포넌트를 찾지 못해 `Clip.astro`는 널리 쓰는 영상 지연 로드 방식(IntersectionObserver)대로 새로 썼고 이식한 외부 코드는 없다.
+- **Verified by** `node scripts/capture-site-media.mjs`, `npm run build`(내부 링크 검사 통과), `scripts/test-site-media.mjs`, `scripts/check-repo-hygiene.mjs`.
+

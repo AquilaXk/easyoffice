@@ -5,6 +5,8 @@ description: Viewing, annotation, page editing and saving that keeps the origina
 
 The PDF window opens and edits PDF ISO 32000 documents while keeping their original objects.
 
+![A PDF document open in the PDF studio](shot:pdf)
+
 ## Viewing and search
 
 - Navigate by the bookmark tree, and search the body text without regard to case, using the text extracted for each page.

@@ -5,6 +5,8 @@ description: Conversion between 20 formats, and batch conversion.
 
 Conversion turns one file into another format across the 20 supported formats, and batch conversion handles many files at once. `.pages` is also a conversion target. The list of formats is in [Supported formats](/en/reference/formats/).
 
+![The format converter after turning a Markdown file into DOCX](shot:convert)
+
 ## What conversion does
 
 - It identifies the format from the magic bytes at the start of the file, not from the extension.

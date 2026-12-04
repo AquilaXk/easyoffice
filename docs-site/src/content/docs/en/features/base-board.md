@@ -7,6 +7,8 @@ BASE and BOARD use EasyOffice's own formats. Saving writes an editing package th
 
 ## BASE
 
+![The BASE window showing an imported task list as a datasheet](shot:base)
+
 A relational database with tables, relations, formulas and several views. The editing package extension is `.eobase`.
 
 - A database holds up to 32 tables. There are nine field types: text, number, select, multi-select, date, checkbox, URL, relation to another table (including rollup sum) and `{field}` formulas.
@@ -18,6 +20,8 @@ A relational database with tables, relations, formulas and several views. The ed
 - Export goes to XLSX (a workbook holding several tables), UTF-8 BOM CSV and TSV.
 
 ## BOARD
+
+![The BOARD canvas with shapes, connectors and a chart](shot:board)
 
 An infinite canvas for shapes, text, pictures, charts and connectors. The editing package extension is `.eoboard`.
 

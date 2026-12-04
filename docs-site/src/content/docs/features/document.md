@@ -5,6 +5,8 @@ description: DOCX, DOC, ODT, RTF, MD, TXT 편집과 .pages 읽기·실험적 쓰
 
 문서 창은 워드 프로세서 기능을 맡습니다. 열고 저장할 수 있는 형식은 DOCX, DOC, ODT, RTF, MD, TXT이고, `.pages`는 읽기와 실험적 쓰기를 지원합니다. 형식별 보존 범위는 [지원 포맷](/reference/formats/)에 있습니다.
 
+![제목과 본문, 글머리 목록을 쓴 문서 창](shot:doc)
+
 ## 조판
 
 - 용지 규격은 A4, Letter, B5이고 세로와 가로 방향을 고릅니다. 다단은 1~4단, 여백은 상하좌우를 따로 정합니다.

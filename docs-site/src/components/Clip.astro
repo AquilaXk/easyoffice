@@ -1,0 +1,78 @@
+---
+// A short screen recording of the app (files of scripts/capture-site-media.mjs: /media/clips/<id>.mp4, .webm and the poster .webp, and the
+// same three with a `-dark` suffix for the dark theme).
+// It plays as a muted loop (autoplay muted loop playsinline preload="metadata" with a poster) and is lazy: the poster and the sources are set
+// when the figure comes near the viewport, so a page that never scrolls to it downloads nothing of it. The files follow the site's theme and
+// are swapped when the theme changes. With reduced motion it shows the controls and does not autoplay. Without JavaScript the box stays empty.
+// No existing component with a permissive license was found for this (QA 2026-12-04), so it is written for the site;
+// the loading is the usual IntersectionObserver pattern for video. No external code is copied.
+interface Props {
+	id: string;
+	label: string;
+	caption: string;
+}
+const { id, label, caption } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const stem = `${base}media/clips/${id}`;
+---
+
+<figure class="eo-clip">
+	<video
+		class="eo-clip-video"
+		muted
+		loop
+		playsinline
+		autoplay
+		preload="metadata"
+		width="1280"
+		height="800"
+		aria-label={label}
+		data-stem={stem}
+	></video>
+	<figcaption>{caption}</figcaption>
+</figure>
+
+<script>
+	// One observer for every clip of the page.
+	const clips = document.querySelectorAll<HTMLVideoElement>('video.eo-clip-video');
+	const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const isDark = () => document.documentElement.dataset.theme === 'dark';
+	const load = (video: HTMLVideoElement) => {
+		const stem = `${video.dataset.stem ?? ''}${isDark() ? '-dark' : ''}`;
+		video.querySelectorAll('source').forEach((source) => source.remove());
+		video.poster = `${stem}.webp`;
+		for (const [type, ext] of [['video/webm', 'webm'], ['video/mp4', 'mp4']] as const) {
+			const source = document.createElement('source');
+			source.src = `${stem}.${ext}`;
+			source.type = type;
+			video.append(source);
+		}
+		if (reduced) {
+			video.controls = true;
+			video.autoplay = false;
+		}
+		video.dataset.loaded = isDark() ? 'dark' : 'light';
+		video.load();
+	};
+	if ('IntersectionObserver' in window) {
+		const watch = new IntersectionObserver(
+			(entries, observer) => {
+				for (const entry of entries) {
+					if (!entry.isIntersecting) continue;
+					observer.unobserve(entry.target);
+					load(entry.target as HTMLVideoElement);
+				}
+			},
+			{ rootMargin: '200px 0px' },
+		);
+		clips.forEach((clip) => watch.observe(clip));
+	} else {
+		clips.forEach(load);
+	}
+	// A theme change swaps the files of the clips that are already loaded; the others pick the theme when they load.
+	new MutationObserver(() => {
+		clips.forEach((clip) => {
+			if (clip.dataset.loaded && clip.dataset.loaded !== (isDark() ? 'dark' : 'light')) load(clip);
+		});
+	}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>

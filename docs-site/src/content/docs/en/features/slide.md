@@ -5,6 +5,8 @@ description: Edit text boxes, shapes, pictures, tables and charts, with a presen
 
 The slide window opens and saves PPTX, PPT, PPSX and ODP.
 
+![The slide window with a title, text and a chart](shot:slide)
+
 ## Slides and objects
 
 - Aspect ratios are 16:9, 4:3, A4 and custom sizes (1 to 56 inches, portrait or landscape). There are five master layouts: title slide, title and content, section header, two-column comparison and blank canvas.

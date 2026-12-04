@@ -109,6 +109,10 @@ cargo test -p easyoffice-desktop
 - **`.github/workflows/size-probe.yml`**: 수동 실행(`workflow_dispatch`) 전용으로 Linux x64·Windows x64 데스크톱 실행 파일의 `strip = "symbols"` 대 `strip = "none"` 크기 차이를 측정해 잡 요약에 기록합니다(`PD-397`).
 - **워크플로 계약 테스트**: `scripts/test-workflow-refs.mjs`와 `scripts/test-rust-toolchain-pin.mjs`가 모든 워크플로·액션의 외부 액션 40자 SHA 고정, `persist-credentials: false`, `permissions`, `timeout-minutes`, PR 읽기 전용 캐시, 스크립트·잠금 파일 경로 존재, 고정 Rust 버전을 검증합니다(`PD-359`).
 
+### 사이트·README 스크린샷과 시연 영상
+
+`node scripts/capture-site-media.mjs`가 실제 앱을 위 WebKit 하네스로 조작해 `docs-site/public/media/`의 스크린샷(모듈 10종, 라이트·다크, WebP·PNG)과 시연 클립(라이트·다크 각각 mp4·webm·포스터, README용 GIF)을 다시 만듭니다. 준비물은 WebKit 시험과 같고(엔진 빌드, `EO_PW_DIR`, `PLAYWRIGHT_BROWSERS_PATH`, 편집기 번들, rhwp 체크아웃) 인코더로 `ffmpeg`·`cwebp`·ImageMagick이 필요합니다. `--only shots|clips`, `--ids doc,sheet`로 일부만 다시 만들 수 있고 입력 샘플은 `docs/media-src/`에 있습니다.
+
 ### 한글 편집기 번들 준비
 
 데스크톱 셸 빌드와 한글 편집기 시험은 생성된 번들 `crates/easyoffice-app/ui/hwp-studio/`(추적하지 않음)가 필요합니다. 고정 커밋은 `config/rhwp-upstream.json`이 정합니다.

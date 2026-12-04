@@ -1,0 +1,43 @@
+/* Screenshots (.eo-shot), clips (.eo-clip) and the landing gallery (.lp-gallery). A screenshot is one picture with a light and a dark source
+   (see src/integrations/rehype-shot.mjs). Tokens (--cl-*) come from site-theme.css. */
+.eo-shot { margin: 1.5rem 0; }
+.eo-shot picture { display: block; }
+.eo-shot img,
+.eo-clip-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--cl-hair-strong);
+  border-radius: 0.75rem;
+  box-shadow: var(--cl-card-shadow);
+  background: var(--cl-muted);
+}
+
+.lp-stage-in .eo-shot { margin: 0; }
+.eo-clip { margin: 0; }
+.eo-clip-video { aspect-ratio: 16 / 10; object-fit: cover; }
+.eo-clip figcaption,
+.lp-gallery figcaption {
+  margin-top: 0.6rem;
+  color: var(--cl-muted-fg);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
+/* landing: the clips and the gallery */
+.lp-demos-grid,
+.lp-gallery-grid {
+  display: grid;
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lp-demos-grid { grid-template-columns: 1fr; }
+@media (min-width: 40rem) { .lp-demos-grid { grid-template-columns: repeat(2, 1fr); } }
+.lp-gallery-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 1.25rem; }
+.lp-gallery-grid a { display: block; border: 0; color: inherit; text-decoration: none; }
+.lp-gallery-grid a:hover figcaption { color: var(--cl-fg); }
+.lp-gallery figure { margin: 0; }
+.lp-gallery .eo-shot { margin: 0; }

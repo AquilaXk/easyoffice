@@ -5,6 +5,8 @@ description: Open and edit HWP 5.0, HWPX KS X 6101, HWT and HWTX files.
 
 The Hangul window opens and edits HWP, HWPX, HWT and HWTX. Parsing and rendering come from an editor based on [rhwp](https://github.com/edwardkim/rhwp), which is embedded in the app window.
 
+![The cover page of an HWP document open in the Hangul window](shot:hwp)
+
 | Extension | Specification |
 | --- | --- |
 | `.hwp` | HWP 5.0 (OLE2) |

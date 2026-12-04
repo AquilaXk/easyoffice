@@ -5,6 +5,8 @@ description: A spreadsheet with 314 built-in functions, pivots, charts and condi
 
 The sheet window opens and saves XLSX, XLS, ODS, CSV and TSV. The grid handles 1,048,576 rows by 16,384 columns with virtual scrolling.
 
+![The sheet window with a table, SUM formulas and a bar chart](shot:sheet)
+
 ## Editing
 
 - Select a cell and type to overwrite its content. `F2` or a double click edits the cell.

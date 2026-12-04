@@ -3,6 +3,8 @@ import { defineConfig, passthroughImageService } from "astro/config";
 import starlight from "@astrojs/starlight";
 import internalLinks from "./src/integrations/internal-links.mjs";
 import rehypeBasePath from "./src/integrations/rehype-base-path.mjs";
+import rehypeShot from "./src/integrations/rehype-shot.mjs";
+import { SHOT_THEME_SCRIPT } from "./src/data/shot-theme.mjs";
 import rehypeTableWrap from "./src/integrations/rehype-table-wrap.mjs";
 import { codeBlockLocale } from "./src/data/code-block-locale";
 import { NAV } from "./src/data/nav";
@@ -41,7 +43,8 @@ export default defineConfig({
   // as they are, so keep them small in src/assets.
   image: { service: passthroughImageService() },
   markdown: {
-    rehypePlugins: [[rehypeBasePath, BASE_PATH], rehypeTableWrap],
+    // rehypeShot writes root-relative /media URLs; rehypeBasePath puts the base path in front of them.
+    rehypePlugins: [rehypeShot, [rehypeBasePath, BASE_PATH], rehypeTableWrap],
   },
   // lightningcss merges animation-timeline into the `animation` shorthand,
   // which Chrome cannot parse — the scroll-driven animations die silently.
@@ -63,6 +66,7 @@ export default defineConfig({
         "wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.css",
         "./src/styles/custom.css",
         "./src/styles/site-theme.css",
+        "./src/styles/media.css",
       ],
       components: {
         Header: "./src/components/Header.astro",
@@ -70,6 +74,8 @@ export default defineConfig({
         PageTitle: "./src/components/PageTitle.astro",
       },
       head: [
+        // Screenshot pictures: the dark source follows the site's theme (see src/data/shot-theme.mjs).
+        { tag: "script", content: SHOT_THEME_SCRIPT },
         // Google favicon guidelines: PNG at a multiple of 48px, exposed via rel="icon".
         { tag: "link", attrs: { rel: "icon", type: "image/png", sizes: "192x192", href: `${BASE_PATH}/favicon.png` } },
         { tag: "link", attrs: { rel: "apple-touch-icon", href: `${BASE_PATH}/favicon.png` } },

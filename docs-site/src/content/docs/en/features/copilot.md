@@ -5,6 +5,8 @@ description: A chat panel that connects to the AI model server you register.
 
 The copilot is a chat panel on the right side of the window. No model is built into the app. It connects to the AI model server you register and helps with your document work. Open and close it with `⇧⌘K` (`Ctrl+Shift+K` on Windows and Linux).
 
+![The copilot panel open beside a document](shot:copilot)
+
 ## Where it works
 
 The same panel is available in the seven windows: document, Hangul, sheet, slide, BASE, BOARD and PDF. You can resize it between 280px and 520px.

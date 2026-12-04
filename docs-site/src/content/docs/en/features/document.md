@@ -5,6 +5,8 @@ description: Edit DOCX, DOC, ODT, RTF, MD and TXT. Read .pages files and write t
 
 The document window is the word processor. It opens and saves DOCX, DOC, ODT, RTF, MD and TXT, and supports reading `.pages` files and writing them experimentally. What each format keeps on a round trip is in [Supported formats](/en/reference/formats/).
 
+![The document window with a title, a paragraph and a bulleted list](shot:doc)
+
 ## Layout
 
 - Paper sizes are A4, Letter and B5, in portrait or landscape. Columns run from 1 to 4, and the four margins are set separately.

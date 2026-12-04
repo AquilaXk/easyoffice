@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/easyoffice-home.png" alt="EasyOffice 홈 화면" width="840" />
+  <img src="docs-site/public/media/clips/hero.gif" alt="시트 창에서 표를 입력하고 합계 수식을 채운 뒤 차트를 넣는 화면 녹화" width="840" />
 </p>
 
 <p align="center">
@@ -55,6 +55,33 @@
 - **데스크톱 통합** — Rust 엔진 위의 [Tauri](https://tauri.app) v2 셸이 파일 열기·저장·PDF 내보내기·인쇄·파일 연결을 맡습니다.
 
 포맷별 읽기·쓰기·보존 범위와 상한은 [docs/format-support.md](docs/format-support.md), 기능 명세는 [docs/product-spec.md](docs/product-spec.md)에 있습니다.
+
+## 화면
+
+실제 앱 창을 녹화하고 캡처한 화면입니다(라이트·다크 테마를 따라갑니다). 사진을 누르면 해당 기능 문서로 이동합니다. 시연 영상은 [웹사이트](https://aquilaxk.github.io/easyoffice/)에서 볼 수 있습니다.
+
+<table>
+  <tr>
+    <td width="50%"><a href="https://aquilaxk.github.io/easyoffice/features/document/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/doc-dark.png" /><img src="docs-site/public/media/shots/doc-light.png" alt="제목과 본문, 글머리 목록을 쓴 문서 창" /></picture></a><br /><sub><b>문서</b> · 글 입력과 서식</sub></td>
+    <td width="50%"><a href="https://aquilaxk.github.io/easyoffice/features/sheet/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/sheet-dark.png" /><img src="docs-site/public/media/shots/sheet-light.png" alt="표, 합계 수식과 막대 차트가 있는 시트 창" /></picture></a><br /><sub><b>시트</b> · 수식과 차트</sub></td>
+  </tr>
+  <tr>
+    <td><a href="https://aquilaxk.github.io/easyoffice/features/slide/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/slide-dark.png" /><img src="docs-site/public/media/shots/slide-light.png" alt="제목, 글, 차트가 있는 슬라이드 창" /></picture></a><br /><sub><b>슬라이드</b> · 글과 차트</sub></td>
+    <td><a href="https://aquilaxk.github.io/easyoffice/features/pdf/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/pdf-dark.png" /><img src="docs-site/public/media/shots/pdf-light.png" alt="PDF 스튜디오에서 연 PDF 문서" /></picture></a><br /><sub><b>PDF</b> · 보기와 주석</sub></td>
+  </tr>
+  <tr>
+    <td><a href="https://aquilaxk.github.io/easyoffice/features/hwp/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/hwp-dark.png" /><img src="docs-site/public/media/shots/hwp-light.png" alt="한글 창에서 연 HWP 문서의 표지" /></picture></a><br /><sub><b>한글</b> · HWP 열기와 편집</sub></td>
+    <td><a href="https://aquilaxk.github.io/easyoffice/features/base-board/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/base-dark.png" /><img src="docs-site/public/media/shots/base-light.png" alt="가져온 작업 목록을 데이터시트로 보여 주는 BASE 창" /></picture></a><br /><sub><b>BASE</b> · 데이터시트 보기</sub></td>
+  </tr>
+  <tr>
+    <td><a href="https://aquilaxk.github.io/easyoffice/features/base-board/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/board-dark.png" /><img src="docs-site/public/media/shots/board-light.png" alt="도형과 연결선, 차트를 놓은 BOARD 캔버스" /></picture></a><br /><sub><b>BOARD</b> · 무한 캔버스</sub></td>
+    <td><a href="https://aquilaxk.github.io/easyoffice/features/copilot/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/copilot-dark.png" /><img src="docs-site/public/media/shots/copilot-light.png" alt="문서 옆에 연 코파일럿 패널" /></picture></a><br /><sub><b>코파일럿</b> · 채팅 패널</sub></td>
+  </tr>
+  <tr>
+    <td><a href="https://aquilaxk.github.io/easyoffice/features/convert/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/convert-dark.png" /><img src="docs-site/public/media/shots/convert-light.png" alt="Markdown 파일을 DOCX로 바꾼 포맷 변환기 결과" /></picture></a><br /><sub><b>변환</b> · 포맷 변환기</sub></td>
+    <td><a href="https://aquilaxk.github.io/easyoffice/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs-site/public/media/shots/home-dark.png" /><img src="docs-site/public/media/shots/home-light.png" alt="모듈 선택 카드가 놓인 EasyOffice 홈 화면" /></picture></a><br /><sub><b>홈</b> · 모듈 선택</sub></td>
+  </tr>
+</table>
 
 ## 다운로드
 
