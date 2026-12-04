@@ -101,11 +101,6 @@ fn blocks_of_two_sources_next_to_each_other_read_back_with_their_own_source() {
     );
 }
 
-/// The text as the document part has it: the quotes of an instruction are escaped.
-fn q(text: &str) -> String {
-    text.replace('"', "&quot;")
-}
-
 #[test]
 fn an_instruction_the_reader_does_not_take_makes_no_block() {
     let bytes = docx(&index_doc());
@@ -115,7 +110,7 @@ fn an_instruction_the_reader_does_not_take_makes_no_block() {
         ("INDEX", "INCLUDETEXT"),
         ("\\c \"그림\"", "\\c \"\""),
     ] {
-        let hostile = patched(&bytes, |xml| xml.replace(&q(from), &q(to)));
+        let hostile = patched(&bytes, |xml| xml.replace(from, to));
         assert_ne!(hostile, bytes, "{from}");
         let back = read(&hostile);
         let blocks = sources(&back);
@@ -253,10 +248,10 @@ fn the_other_switches_of_a_file_survive_open_and_save() {
     let bytes = docx(&index_doc());
     let file = patched(&bytes, |xml| {
         xml.replace(
-            &q("\\h \"A\" \\z \"1042\""),
-            &q("\\b \"부록\" \\f \"x\" \\h \"가\" \\z \"1033\" \\r"),
+            "\\h \"A\" \\z \"1042\"",
+            "\\b \"부록\" \\f \"x\" \\h \"가\" \\z \"1033\" \\r",
         )
-        .replace("\\h \\z", &q("\\h \\z \\p \" \" \\t \"A,1\""))
+        .replace("\\h \\z", "\\h \\z \\p \" \" \\t \"A,1\"")
     });
     let once = read(&file);
     let rewritten = docx(&once);
@@ -269,7 +264,7 @@ fn the_other_switches_of_a_file_survive_open_and_save() {
         "\\p \" \"",
         "\\t \"A,1\"",
     ] {
-        assert!(xml.contains(&q(kept)), "{kept}: {xml}");
+        assert!(xml.contains(kept), "{kept}: {xml}");
     }
     assert_eq!(sources(&read(&rewritten)), sources(&once));
 }

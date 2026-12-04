@@ -42,11 +42,7 @@ const FIGURES: &str = concat!(
 fn a_table_of_figures_is_one_toc_caption_field_and_reads_back_with_its_label() {
     let bytes = save_docx(FIGURES).unwrap();
     let xml = document_xml(&bytes);
-    assert_eq!(
-        xml.matches("TOC \\h \\z \\c &quot;그림&quot;").count(),
-        1,
-        "{xml}"
-    );
+    assert_eq!(xml.matches("TOC \\h \\z \\c \"그림\"").count(), 1, "{xml}");
     assert!(xml.contains("w:pStyle w:val=\"TableofFigures\""), "{xml}");
     assert!(!xml.contains("Table of Contents"), "{xml}");
     let json = reopen(&bytes);
@@ -69,8 +65,8 @@ fn a_table_of_figures_next_to_a_table_of_contents_stays_two_fields() {
         1,
     );
     let xml = document_xml(&save_docx(&payload).unwrap());
-    assert_eq!(xml.matches("TOC \\o &quot;1-1&quot;").count(), 1, "{xml}");
-    assert_eq!(xml.matches("\\c &quot;그림&quot;").count(), 1, "{xml}");
+    assert_eq!(xml.matches("TOC \\o \"1-1\"").count(), 1, "{xml}");
+    assert_eq!(xml.matches("\\c \"그림\"").count(), 1, "{xml}");
     assert!(xml.matches("fldCharType=\"end\"").count() >= 2, "{xml}");
 }
 
@@ -86,7 +82,7 @@ fn an_index_and_its_entry_marks_survive_docx_save_and_reopen() {
     let bytes = save_docx(INDEX).unwrap();
     let xml = document_xml(&bytes);
     assert!(xml.contains("XE &quot;사과&quot;"), "{xml}");
-    assert_eq!(xml.matches(" INDEX \\e &quot;\t&quot;").count(), 1, "{xml}");
+    assert_eq!(xml.matches(" INDEX \\e \"\t\"").count(), 1, "{xml}");
     assert!(xml.contains("w:pStyle w:val=\"IndexHeading\""), "{xml}");
     assert!(xml.contains("w:pStyle w:val=\"Index1\""), "{xml}");
     let json = reopen(&bytes);
@@ -197,10 +193,7 @@ fn the_other_switches_of_a_block_travel_through_the_json_and_the_file() {
     );
     let bytes = save_docx(&payload).unwrap();
     let xml = document_xml(&bytes);
-    assert!(
-        xml.contains("\\p &quot; &quot; \\t &quot;A,1&quot;"),
-        "{xml}"
-    );
+    assert!(xml.contains("\\p \" \" \\t \"A,1\""), "{xml}");
     let json = reopen(&bytes);
     assert!(
         json.contains("\"switches\":\"\\\\h \\\\z \\\\p \\\" \\\" \\\\t \\\"A,1\\\"\""),
