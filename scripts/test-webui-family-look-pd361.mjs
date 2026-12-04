@@ -466,7 +466,7 @@ test("Official Korean terminology separation holds across DOC, PAGES, SHEET, SLI
   switchModule(doc, "DOC");
   await flushAsyncTurns(6);
   // The editor still holds the .pages document, so the window is the Pages one: its 포맷 menu has the 대문자 and 표 submenus (PD-399) and no slide one.
-  assert.deepEqual([...doc.querySelectorAll('#menu-bar [data-menu="format"] > .menu-dropdown > .md-sub')].filter((el) => !el.hidden).map((el) => el.querySelector(".md-label").textContent), ["대문자", "표"]);
+  assert.deepEqual([...doc.querySelectorAll('#menu-bar [data-menu="format"] > .menu-dropdown > .md-sub')].filter((el) => !el.hidden).map((el) => el.querySelector(".md-label").textContent), ["대문자", "이미지", "표"]);
 });
 
 // The Pages format sidebar follows the product's own guide: the toolbar's 포맷 and 문서 buttons each open a sidebar, the format sidebar

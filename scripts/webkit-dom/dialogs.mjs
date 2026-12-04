@@ -245,6 +245,12 @@ async function stubClipboard(page) {
 const FONT_DIALOG = click('[data-studio-menu-cmd="font-dialog"]');
 const DOC_MENU = (cmd) => click(`[data-studio-menu-cmd="${cmd}"]`);
 
+/** The document window as the Pages window (the flavor of an opened `.pages` file), for the commands only that window has. */
+const asPagesWindow = (page) => page.evaluate(() => {
+  document.getElementById("doc-editor").dataset.eoDocFlavor = "pages";
+  window.__EASYOFFICE_ACTIVATE_MODULE__("DOC");
+});
+
 /** A two-by-two table with the caret in its first cell, so the table dialogs have a table to act on. */
 async function pasteTable(page) {
   await page.click("#doc-editor p");
@@ -310,6 +316,7 @@ const DOC_DIALOGS = [
   ["문서 비교", "doc-compare-dialog", [DOC_MENU("doc-compare")]],
   ["하이픈 넣기", "doc-hyphenation-dialog", [DOC_MENU("layout-hyphen-options")]],
   ["서식 파일로 새로 만들기", "doc-template-dialog", [DOC_MENU("doc-template-new")]],
+  ["템플릿으로 별도 저장", "pages-template-dialog", [asPagesWindow, DOC_MENU("pages-template-save")]],
   ["양식 컨트롤", "doc-form-dialog", [selectDocText, DOC_MENU("insert-form-control")]],
   ["텍스트 효과", "doc-textfx-dialog", [selectDocText, FONT_DIALOG, click("#btn-doc-font-effects")]],
   ["글꼴 기본값 설정", "doc-font-default-dialog", [selectDocText, FONT_DIALOG, click("#btn-doc-font-default")]],
