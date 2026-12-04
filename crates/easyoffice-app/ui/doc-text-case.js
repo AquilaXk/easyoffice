@@ -1,7 +1,7 @@
 (function (host) {
   "use strict";
 
-  // 대/소문자 바꾸기 of the word processor window (the Word program's 홈 > 글꼴 > Aa: 문장 대/소문자, 소문자로, 대문자로,
+  // 대/소문자 바꾸기 of the word processor window (the reference word processor's 홈 > 글꼴 > Aa: 문장 대/소문자, 소문자로, 대문자로,
   // 각 단어의 첫 글자를 대문자로, 대/소문자 전환) and Shift+F3, and of the Pages window's 대문자 > 첫 글자만 대문자 (PD-400). The
   // command changes the characters of the selection (or the word at the caret) and leaves the run formats where they are: only
   // the `data` of the text nodes is written, so a bold word stays bold.
