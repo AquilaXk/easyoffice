@@ -48,7 +48,7 @@
   }
 
   function lex(text) {
-    const refs = new RegExp(host.__EASYOFFICE_SHEET_REF_TOKENS__.TOKEN_RE.source, "uy");
+    const refs = host.__EASYOFFICE_SHEET_REF_TOKENS__.TOKEN_AT_RE;
     const tokens = [];
     let at = 0;
     scan: while (at < text.length) {

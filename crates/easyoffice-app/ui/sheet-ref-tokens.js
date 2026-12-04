@@ -17,12 +17,13 @@
   // paste leaves it as written (PD-225). The group nests up to the depth the engine reads (`'` escapes the next character).
   const SHEET_NAME = String.raw`(?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)`;
   const GROUP_RE = String.raw`\[(?:[^\[\]']|'.|\[(?:[^\[\]']|'.|\[(?:[^\[\]']|'.|\[(?:[^\[\]']|'.)*\])*\])*\])*\]`;
-  const TOKEN_RE = new RegExp(
+  const TOKEN_SOURCE =
     String.raw`"(?:[^"]|"")*"|` + GROUP_RE + String.raw`|(?<![\p{L}\p{N}_.$!])((?:${SHEET_NAME}(?::${SHEET_NAME})?)!)?` +
-      `(${CELL}(?::${CELL})?|${COL_RANGE}|${ROW_RANGE})` +
-      String.raw`(?![\p{L}\p{N}_(!])`,
-    "gu"
-  );
+    `(${CELL}(?::${CELL})?|${COL_RANGE}|${ROW_RANGE})` +
+    String.raw`(?![\p{L}\p{N}_(!])`;
+  const TOKEN_RE = new RegExp(TOKEN_SOURCE, "gu");
+  // The same pattern that reads one token at `lastIndex` (the step-by-step formula calculation, PD-454).
+  const TOKEN_AT_RE = new RegExp(TOKEN_SOURCE, "uy");
 
-  host.__EASYOFFICE_SHEET_REF_TOKENS__ = { TOKEN_RE };
+  host.__EASYOFFICE_SHEET_REF_TOKENS__ = { TOKEN_RE, TOKEN_AT_RE };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
