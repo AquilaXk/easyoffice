@@ -93,7 +93,7 @@ export const sheetPd448Steps = [
       const vp = document.getElementById("sheet-viewport").getBoundingClientRect();
       const last = document.querySelector('#pane-sheet td[data-cell="C4"]').getBoundingClientRect();
       const first = document.querySelector('#pane-sheet td[data-cell="A1"]').getBoundingClientRect();
-      return { zoom: Number(document.getElementById("status-zoom-label").textContent.replace("%", "")), vp: { w: vp.width, h: vp.height }, w: last.right - first.left, h: last.bottom - first.top };
+      return { zoom: parseFloat(document.getElementById("status-zoom-label").textContent), vp: { w: vp.width, h: vp.height }, w: last.right - first.left, h: last.bottom - first.top };
     });
     assert.ok(fit.zoom > 100 && fit.zoom <= 400, `the small selection zooms in (${fit.zoom})`);
     assert.ok(fit.w <= fit.vp.w && fit.h <= fit.vp.h, "the selection is inside the window");
