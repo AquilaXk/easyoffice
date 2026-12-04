@@ -25,7 +25,11 @@ pub const HWP_SUBMENUS: [TokenSubmenu; 10] = [
     TokenSubmenu {
         token: HWP_CHANGE_CHARS,
         title: "글자 바꾸기",
-        lines: &["edit:change-case", "edit:change-width", "edit:change-japanese"],
+        lines: &[
+            "edit:change-case",
+            "edit:change-width",
+            "edit:change-japanese",
+        ],
     },
     TokenSubmenu {
         token: HWP_DOC_WINDOW,
