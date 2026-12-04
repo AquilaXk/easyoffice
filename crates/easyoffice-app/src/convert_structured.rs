@@ -58,10 +58,7 @@ const MAX_COLUMN_ENTRIES: usize = 16_384;
 
 pub(crate) type SlideTriple = (String, Vec<String>, String);
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "short-lived result of one decode; boxing the deck adds an allocation and a change at every use (PD-445)"
-)]
+// The document variant is as large as the deck since the page color and border (PD-446), so the size lint no longer applies.
 pub(crate) enum StructuredContent {
     /// A document and the page settings a PDF target writes with it.
     Document(RichDocument, PdfWriteOptions),

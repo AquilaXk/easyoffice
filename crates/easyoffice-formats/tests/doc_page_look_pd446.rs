@@ -2,7 +2,7 @@
 //! `w:pgBorders`, ODT `fo:background-color`, `fo:border-*` and `fo:padding-*` of the page layout, and the engine's PDF.
 //! Each is written and read back, and the readers refuse what a hostile file claims beyond the bounds.
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "the shared builders; this test uses one of them")]
 mod image_fixture;
 
 use easyoffice_formats::rich_word_blocks::{RichBorderLine, RichBorderStyle, RichParaBorders};
