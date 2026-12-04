@@ -38,6 +38,23 @@
   min-height: 32px;
 }
 
+/* 보기 > 문서 창 > 가로 눈금자 / 세로 눈금자: the editor area is a 2x2 grid (corner, horizontal ruler, vertical ruler, page area), so
+   a hidden ruler gives its 20px row or column back to the page area. The corner is only there while both rulers are. */
+:root[data-ruler-h="hidden"] #editor-area {
+  grid-template-rows: 0 minmax(0, 1fr);
+}
+
+:root[data-ruler-v="hidden"] #editor-area {
+  grid-template-columns: 0 minmax(0, 1fr) auto;
+}
+
+:root[data-ruler-h="hidden"] #h-ruler,
+:root[data-ruler-v="hidden"] #v-ruler,
+:root[data-ruler-h="hidden"] #ruler-corner,
+:root[data-ruler-v="hidden"] #ruler-corner {
+  display: none;
+}
+
 /* Fit embed document cleanly inside iframe height without bottom status-bar clipping. */
 html,
 body,

@@ -83,6 +83,10 @@ import { createSavePassword } from './embed/save-password.ts';
 import { convertEditableCommand } from './command/convert-editable.ts';
 import { pageNumberCommand } from './command/page-number.ts';
 import { sectionBreakCommand } from './command/section-break.ts';
+import { dateCodeCommand, dateFormatCommand, dateStringCommand } from './command/date-time.ts';
+import { outlineShapeCommand } from './command/outline.ts';
+import { sortCommand } from './command/sort.ts';
+import { horizontalRulerCommand, initRulers, verticalRulerCommand } from './ui/rulers.ts';
 import { showHwpSavePasswordDialog } from '@/ui/hwp-password-dialog';
 import { safeCopyCommand, safeCutCommand } from './command/safe-cut.ts';
 import type { EmbedRendererRuntimeRequestV1 } from '@/embed/rpc-router';
@@ -295,6 +299,10 @@ registry.register(convertEditableCommand);
 registry.registerAll(pageCommands);
 registry.register(pageNumberCommand);
 registry.register(sectionBreakCommand);
+// 입력 > 날짜/시간/파일 이름, 서식 > 개요 번호 모양, 도구 > 정렬, 보기 > 문서 창 > 가로·세로 눈금자 (PD-447).
+registry.registerAll([dateStringCommand, dateCodeCommand, dateFormatCommand, outlineShapeCommand, sortCommand]);
+registry.registerAll([horizontalRulerCommand, verticalRulerCommand]);
+initRulers();
 registry.registerAll(toolCommands);
 // 공식 메뉴의 키: 문자표 Ctrl+F10, 줄/칸 추가하기 Alt+Insert(줄/칸 지우기는 Alt+Delete), chord 표기는 Ctrl+K,H 꼴.
 applyOfficialShortcuts(defaultShortcuts, registry);

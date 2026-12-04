@@ -22,6 +22,7 @@ import { withBusyCursor } from '@/view/busy-cursor';
 import { showHmlImportWarning } from '@/ui/hml-import-warning';
 import { showToast } from '@/ui/toast';
 import { isDocumentOpenCancelled, loadDocumentForOpen } from './password-open.ts';
+import { refreshDateCodes, type DateFieldEngine } from '../command/date-time-model.ts';
 import { t } from '@/i18n/index.ts';
 
 /** View state the open pipeline writes and the status-bar listeners read. */
@@ -159,6 +160,9 @@ export function createOpenPipeline(deps: OpenPipelineDeps): OpenPipeline {
       getInputHandler()?.deactivate();
       await updateLoadProgress(82, '페이지 렌더 준비 중…');
       const savedZoomFitMode = userSettings.getViewSettings().zoomFitMode;
+      // 날짜/시간 코드: the official program writes the text of a date code again whenever a document is opened (PD-447).
+      const dateEngine = (wasm as unknown as { doc: DateFieldEngine | null }).doc;
+      if (dateEngine) refreshDateCodes(dateEngine);
       await getCanvasView()?.loadDocument();
       // 쪽 크기를 알 수 있는 첫 시점이다 — 저장된 맞춤은 이 문서의 쪽으로 다시 계산한다.
       applySavedZoomFitMode(savedZoomFitMode);

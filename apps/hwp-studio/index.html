@@ -109,6 +109,13 @@
               <div class="md-item" role="menuitemcheckbox" aria-checked="true" data-cmd="view:toolbox-format"><span class="md-label" data-i18n="command.view.toolboxFormat.label">서식</span></div>
             </div>
           </div>
+          <div class="md-sub">
+            <span class="md-label">문서 창</span><span class="md-arrow">▶</span>
+            <div class="md-sub-panel">
+              <div class="md-item" role="menuitemcheckbox" aria-checked="true" data-cmd="view:h-ruler"><span class="md-label">가로 눈금자</span></div>
+              <div class="md-item" role="menuitemcheckbox" aria-checked="true" data-cmd="view:v-ruler"><span class="md-label">세로 눈금자</span></div>
+            </div>
+          </div>
         </div>
       </div>
       <!-- ── 입력 ── -->
@@ -144,6 +151,15 @@
           <div class="md-item" data-cmd="insert:endnote"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnote.label">미주</span></div>
           <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
           <div class="md-sep"></div>
+          <div class="md-sub">
+            <span class="md-label">날짜/시간/파일 이름</span><span class="md-arrow">▶</span>
+            <div class="md-sub-panel">
+              <div class="md-item" data-cmd="insert:date-string"><span class="md-icon"></span><span class="md-label">날짜/시간 문자열</span><span class="md-shortcut">Ctrl+K,D</span></div>
+              <div class="md-item" data-cmd="insert:date-code"><span class="md-icon"></span><span class="md-label">날짜/시간 코드</span><span class="md-shortcut">Ctrl+K,C</span></div>
+              <div class="md-item" data-cmd="insert:date-format"><span class="md-icon"></span><span class="md-label">날짜/시간 형식</span><span class="md-shortcut">Ctrl+K,F</span></div>
+            </div>
+          </div>
+          <div class="md-sep"></div>
           <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Ctrl+F10</span></div>
           <div class="md-sep"></div>
           <div class="md-item" data-cmd="insert:hyperlink"><span class="md-icon icon-hyperlink"></span><span class="md-label" data-i18n="command.insert.hyperlink.label">하이퍼링크</span><span class="md-shortcut">Ctrl+K,H</span></div>
@@ -177,6 +193,7 @@
           <div class="md-sep"></div>
           <div class="md-item disabled" data-cmd="format:para-num-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.paraNumShape.label">문단 번호 모양</span></div>
           <div class="md-item disabled" data-cmd="format:bullet-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.bulletShape.label">글머리표 모양</span></div>
+          <div class="md-item disabled" data-cmd="format:outline-shape"><span class="md-icon"></span><span class="md-label">개요 번호 모양</span><span class="md-shortcut">Ctrl+K,O</span></div>
           <div class="md-sep"></div>
           <div class="md-item" data-cmd="format:level-increase"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelIncrease.label">한 수준 증가</span><span class="md-shortcut">Ctrl+Num -</span></div>
           <div class="md-item" data-cmd="format:level-decrease"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelDecrease.label">한 수준 감소</span><span class="md-shortcut">Ctrl+Num +</span></div>
@@ -380,6 +397,8 @@
             </div>
           </div>
           <div class="md-sep"></div>
+          <div class="md-item disabled" data-cmd="table:split"><span class="md-icon"></span><span class="md-label">표 나누기</span><span class="md-shortcut">Ctrl+N,A</span></div>
+          <div class="md-item disabled" data-cmd="table:attach"><span class="md-icon"></span><span class="md-label">표 붙이기</span><span class="md-shortcut">Ctrl+N,Z</span></div>
           <div class="md-item disabled" data-cmd="table:insert-row-col"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.insertRowCol.label">줄/칸 추가하기</span><span class="md-shortcut">Alt+Insert</span></div>
           <div class="md-item disabled" data-cmd="table:delete-row-col"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.deleteRowCol.label">줄/칸 지우기</span><span class="md-shortcut">Alt+Delete</span></div>
           <div class="md-sep"></div>
@@ -422,6 +441,8 @@
         <span class="menu-title" data-i18n="menu.tool">도구</span>
         <div class="menu-dropdown">
           <div class="md-item" data-cmd="tool:copilot"><span class="md-icon"></span><span class="md-label">코파일럿</span><span class="md-shortcut">Ctrl+Shift+K</span></div>
+          <div class="md-sep"></div>
+          <div class="md-item disabled" data-cmd="tool:sort"><span class="md-icon"></span><span class="md-label">정렬</span></div>
           <div class="md-sep"></div>
           <div class="md-item" data-cmd="tool:options"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.options.label">환경 설정</span></div>
           <div class="md-sub">

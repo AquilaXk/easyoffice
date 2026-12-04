@@ -16,9 +16,25 @@ pub const HWP_ROTATE: &str = "@hwp-rotate";
 pub const HWP_HEADER_FOOTER: &str = "@hwp-header-footer";
 pub const HWP_CELL_BORDER: &str = "@hwp-cell-border";
 pub const HWP_MANUSCRIPT: &str = "@hwp-manuscript";
+pub const HWP_DOC_WINDOW: &str = "@hwp-doc-window";
+pub const HWP_DATE_TIME: &str = "@hwp-date-time";
 
 /// The submenus of the bar below.
-pub const HWP_SUBMENUS: [TokenSubmenu; 7] = [
+pub const HWP_SUBMENUS: [TokenSubmenu; 9] = [
+    TokenSubmenu {
+        token: HWP_DOC_WINDOW,
+        title: "문서 창",
+        lines: &["view:h-ruler", "view:v-ruler"],
+    },
+    TokenSubmenu {
+        token: HWP_DATE_TIME,
+        title: "날짜/시간/파일 이름",
+        lines: &[
+            "insert:date-string",
+            "insert:date-code",
+            "insert:date-format",
+        ],
+    },
     TokenSubmenu {
         token: HWP_TOOLBOX,
         title: "도구 상자",
@@ -134,6 +150,7 @@ const VIEW_HWP: MenuSpec = menu(
         "view:grid-settings",
         S,
         HWP_TOOLBOX,
+        HWP_DOC_WINDOW,
         "view:toolbar-labels",
         "view:form-mode",
     ],
@@ -150,6 +167,8 @@ const INSERT_HWP: MenuSpec = menu(
         "insert:footnote",
         "insert:endnote",
         "insert:endnote-shape",
+        S,
+        HWP_DATE_TIME,
         S,
         "insert:bookmark",
         "insert:link",
@@ -169,6 +188,7 @@ const FORMAT_HWP: MenuSpec = menu(
         S,
         "format:para-numbering",
         "format:para-bullet",
+        "format:outline-shape",
         "format:indent-in",
         "format:indent-out",
         S,
@@ -244,6 +264,8 @@ const TOOL_HWP: MenuSpec = menu(
         S,
         "tool:review-stats",
         S,
+        "tool:sort",
+        S,
         "tool:palette",
         S,
         "tool:options",
@@ -258,13 +280,14 @@ const TABLE_HWP: MenuSpec = menu(
         "table:cell-props",
         HWP_CELL_BORDER,
         S,
+        "table:hwp-split",
+        "table:hwp-attach",
         "table:insert-row-col",
         "table:delete-row-col",
         S,
         "table:cell-select",
         "table:merge",
         "table:cell-split",
-        "table:hwp-split",
         "table:row-equal",
         "table:col-equal",
         "table:transpose-copy",

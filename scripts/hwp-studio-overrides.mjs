@@ -54,6 +54,15 @@ const OVERLAY_NON_OVERRIDE = new Set([
   "src/command/section-break.ts",
   "src/command/convert-editable.ts",
   "src/styles/page-number.css",
+  // EasyOffice-only modules (PD-447): 날짜/시간 문자열·코드·형식 (the local rhwp patch insertDateField), 개요 번호 모양
+  // (createNumbering and setSectionDef), 정렬 (the local rhwp patch permuteParagraphs) and the 눈금자 check items.
+  "src/command/date-time.ts",
+  "src/command/date-time-model.ts",
+  "src/command/outline.ts",
+  "src/command/outline-model.ts",
+  "src/command/sort.ts",
+  "src/command/sort-model.ts",
+  "src/ui/rulers.ts",
   // EasyOffice-only module (the reference editor's save-password dialog and WASM export): 보안 ▸ 문서 암호 설정 (PD-396).
   "src/embed/save-password.ts",
   // EasyOffice-only module: the shell's edit commands go to a focused dialog text field, never the document.

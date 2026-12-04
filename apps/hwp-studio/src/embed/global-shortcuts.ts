@@ -2,7 +2,7 @@
 // focus (navigation keys, zoom keys, undo/redo fallback, Alt+N and Ctrl/Cmd+O without a document).
 import { defaultShortcuts, matchShortcut } from '@/command/shortcut-map';
 import { handleDocumentSelectAllShortcut, isTextEditingTarget } from '@/command/document-shortcut-guard';
-import { createOfficialChordMatcher } from '../command/official-shortcuts.ts';
+import { OWNED_CHORD_PREFIXES, createOfficialChordMatcher } from '../command/official-shortcuts.ts';
 import { physicalLatinKey } from './shell-shortcuts.ts';
 import type { CommandDispatcher } from '@/command/dispatcher';
 import type { InputHandler } from '@/engine/input-handler';
@@ -100,7 +100,9 @@ export function setupGlobalShortcuts({ dispatcher, getInputHandler, getCanvasVie
       dispatcher.dispatch(chord);
       return;
     }
-    if (chord === 'arm' && !e.altKey && (e.key === 'n' || e.key === 'N' || e.code === 'KeyN')) {
+    // Ctrl+N is the browser's new window and Ctrl+K is upstream's own chord prefix: this module owns both prefixes (PD-447).
+    // Ctrl+M stays with upstream, which has its own chords on it.
+    if (chord === 'arm' && !e.altKey && OWNED_CHORD_PREFIXES.has(officialChord.armedPrefix())) {
       e.preventDefault();
       e.stopPropagation();
     }
