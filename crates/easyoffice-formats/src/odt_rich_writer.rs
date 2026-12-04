@@ -230,6 +230,8 @@ pub(crate) fn odt_rich_entries(
         paper: page.paper.as_ref(),
         binding: page.binding,
         columns: None,
+        page_color: page.page_color,
+        page_border: page.page_border.as_ref(),
     });
     let styles_xml = odt_styles_xml(
         &font_decls,

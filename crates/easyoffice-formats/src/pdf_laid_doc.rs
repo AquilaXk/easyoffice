@@ -2,14 +2,17 @@
 
 use std::fmt::Write;
 
-use super::{width_pt, Canvas, TWIPS_PER_PT};
+use super::{rgb_ops, width_pt, Canvas, TWIPS_PER_PT};
 use crate::pdf_text_wrap::wrap_spans;
 use crate::pdf_writer::{PdfPageEntry, PDF_TEXT_FONT_PT};
 use crate::rich_document::{
     RichAlignment, RichBindingKind, RichDocument, RichField, RichParagraph,
 };
+use crate::rich_page_look::parse_rgb;
+use crate::rich_word_blocks::{RichBorderLine, RichBorderStyle};
 use crate::rich_writers::render_plain_text;
 use crate::RichPaper;
+use crate::{RichPageBorderEffect, RichPageFrame};
 
 const BODY_LINE_PITCH_PT: f64 = 16.0;
 const FRAME_FONT_PT: f64 = 10.0;
@@ -36,10 +39,125 @@ fn frame_text(p: &RichParagraph, number: usize, total: usize, title: &str) -> St
     out
 }
 
-/// Whether the engine's document PDF has to lay the pages out itself: the document has a header, a footer or a page setup.
+/// Whether the engine's document PDF has to lay the pages out itself: the document has a header, a footer, a page setup, a
+/// page color or a page border.
 pub(crate) fn needs_laid_pages(doc: &RichDocument) -> bool {
     let f = &doc.page_frame;
-    !f.is_empty() || f.margins.is_some() || f.paper.is_some()
+    !f.is_empty()
+        || f.margins.is_some()
+        || f.paper.is_some()
+        || f.page_color.is_some()
+        || f.page_border.is_some()
+}
+
+/// The shadow of a page border: how far it falls right and down, and its gray.
+const BORDER_SHADOW_PT: f64 = 3.0;
+const BORDER_SHADOW_RGB: u32 = 0x808080;
+
+/// One side of the page border as the PDF draws it: a solid line, a dashed or dotted one, or two thin lines for a double.
+fn border_side(canvas: &mut Canvas, from: (f64, f64), to: (f64, f64), line: &RichBorderLine) {
+    let rgb = line.color.as_deref().and_then(parse_rgb).unwrap_or(0);
+    let width = f64::from(line.eighths) / 8.0;
+    if line.style == RichBorderStyle::Double {
+        // Two lines of a third of the width with a third between them, centered on the side.
+        let third = width / 3.0;
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let length = dx.hypot(dy).max(f64::EPSILON);
+        let (nx, ny) = (-dy / length * third, dx / length * third);
+        for k in [-1.0, 1.0] {
+            canvas.stroke_line(
+                from.0 + nx * k,
+                from.1 + ny * k,
+                to.0 + nx * k,
+                to.1 + ny * k,
+                rgb,
+                third,
+            );
+        }
+        return;
+    }
+    let dash = match line.style {
+        RichBorderStyle::Dashed => Some((width * 3.0, width * 2.0)),
+        RichBorderStyle::Dotted => Some((width, width)),
+        _ => None,
+    };
+    match dash {
+        None => canvas.stroke_line(from.0, from.1, to.0, to.1, rgb, width),
+        Some((on, off)) => {
+            let mut op = String::new();
+            let _ = write!(
+                op,
+                "q [{on:.2} {off:.2}] 0 d {} RG {width:.2} w {:.2} {:.2} m {:.2} {:.2} l S Q",
+                rgb_ops(rgb),
+                from.0,
+                from.1,
+                to.0,
+                to.1
+            );
+            canvas.push_raw_op(op);
+        }
+    }
+}
+
+/// The color of the page and the border around it, drawn first so the text is over them (`w`, `h` is the paper in points,
+/// `body` the text area as `(left, bottom, right, top)`). From the text edge the lines are `space` pt outside the text area,
+/// from the page edge `space` pt inside the paper.
+fn draw_page_look(
+    canvas: &mut Canvas,
+    frame: &RichPageFrame,
+    (w, h): (f64, f64),
+    body: (f64, f64, f64, f64),
+) {
+    if let Some(rgb) = frame.page_color {
+        canvas.fill_rect(0.0, 0.0, w, h, rgb);
+    }
+    let Some(border) = &frame.page_border else {
+        return;
+    };
+    let space =
+        |line: &Option<RichBorderLine>| line.as_ref().map_or(0.0, |l| f64::from(l.space_pt));
+    let b = &border.borders;
+    let (left, bottom, right, top) = if border.from_text {
+        (
+            body.0 - space(&b.left),
+            body.1 - space(&b.bottom),
+            body.2 + space(&b.right),
+            body.3 + space(&b.top),
+        )
+    } else {
+        (
+            space(&b.left),
+            space(&b.bottom),
+            w - space(&b.right),
+            h - space(&b.top),
+        )
+    };
+    if border.effect == RichPageBorderEffect::Shadow {
+        canvas.fill_rect(
+            left + BORDER_SHADOW_PT,
+            bottom - BORDER_SHADOW_PT,
+            right - left,
+            BORDER_SHADOW_PT,
+            BORDER_SHADOW_RGB,
+        );
+        canvas.fill_rect(
+            right,
+            bottom - BORDER_SHADOW_PT,
+            BORDER_SHADOW_PT,
+            top - bottom,
+            BORDER_SHADOW_RGB,
+        );
+    }
+    for (line, from, to) in [
+        (&b.top, (left, top), (right, top)),
+        (&b.bottom, (left, bottom), (right, bottom)),
+        (&b.left, (left, bottom), (left, top)),
+        (&b.right, (right, bottom), (right, top)),
+    ] {
+        if let Some(line) = line {
+            border_side(canvas, from, to, line);
+        }
+    }
 }
 
 /// The document's PDF laid out on its own paper when it has a header, a footer or a page setup (the caller has ruled out a
@@ -101,6 +219,12 @@ pub(crate) fn laid_document_pages(doc: &RichDocument, rotation_degrees: u16) -> 
     let mut pages = Vec::with_capacity(total);
     for (i, chunk) in chunks.iter().enumerate() {
         let mut canvas = Canvas::new(w, h);
+        draw_page_look(
+            &mut canvas,
+            frame,
+            (w, h),
+            (body_left, body_bottom, body_right, body_top),
+        );
         for (n, line) in chunk.iter().enumerate() {
             canvas.text(
                 body_left,

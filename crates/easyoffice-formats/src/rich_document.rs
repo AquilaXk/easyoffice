@@ -247,6 +247,10 @@ pub struct RichPageFrame {
     pub watermark: Option<String>,
     /// Document-wide automatic hyphenation settings (DOCX `word/settings.xml`, ODT `styles.xml`).
     pub hyphenation: Option<RichHyphenation>,
+    /// The color of every page, `0xRRGGBB` (DOCX `w:background`, ODT page layout `fo:background-color`).
+    pub page_color: Option<u32>,
+    /// The border around every page (DOCX `w:pgBorders`, ODT page layout `fo:border-*`).
+    pub page_border: Option<crate::RichPageBorder>,
 }
 
 impl RichPageFrame {

@@ -13,6 +13,7 @@ use crate::rich_document::{
 };
 use crate::rich_notes::{RichNoteKind, RichRevision, RichRevisionKind};
 use crate::rich_page_frame::field_of_instruction;
+use crate::rich_page_look::DocxPageBorderReader;
 use crate::rich_read_images::{drawing_picture, DocxMedia, DocxRelationships, DrawingOutcome};
 use crate::rich_read_numbering::{read_numbering, Numbering};
 use crate::rich_read_page_setup::{
@@ -205,6 +206,8 @@ pub(super) struct DocxWalker {
     section_gutter: u32,
     first_gutter: u32,
     first_paper: Option<RichPaper>,
+    /// PD-446: the page color and the page border.
+    page_look: DocxPageBorderReader,
     text_budget: DecodeBudget,
     sdt_stack: Vec<Option<bool>>,
     checkbox_sdt_content_depth: usize,
@@ -348,7 +351,13 @@ impl DocxWalker {
                 self.section_cols = None;
                 self.section_title_pg = false;
                 self.section_type = None;
+                self.page_look.start_section();
                 self.in_sect_pr = true;
+            }
+            "w:background" => self.page_look.set_color(attrs),
+            "w:pgBorders" if self.in_sect_pr => self.page_look.begin(attrs),
+            "w:top" | "w:left" | "w:bottom" | "w:right" => {
+                self.page_look.side(name, attrs, word_blocks::border_line)
             }
             "w:type" if self.in_sect_pr => {
                 self.section_type = attr(attrs, "w:val")
@@ -540,8 +549,10 @@ impl DocxWalker {
                 self.simple_field = None;
                 self.field_code = None;
             }
+            "w:pgBorders" => self.page_look.finish(),
             "w:sectPr" => {
                 self.in_sect_pr = false;
+                self.page_look.end_section();
                 let ordinal = self.section_types.len();
                 self.section_types.push(self.section_type.take());
                 if self.first_margins.is_none() && self.section_margins.is_some() {
@@ -949,6 +960,8 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
         page_frame.binding = binding;
     }
     page_frame.line_numbers = walker.line_numbers;
+    (page_frame.page_color, page_frame.page_border) =
+        (walker.page_look.color, walker.page_look.take_border());
     walker.apply_section_breaks();
     let properties = word::read_properties(checked_part(&parts, "docProps/core.xml"));
     let mut warnings = walker.warnings;

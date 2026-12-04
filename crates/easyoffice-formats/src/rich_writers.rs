@@ -30,9 +30,10 @@ use crate::rich_list_writers::{
 pub(crate) use crate::rich_markdown_writer::render_markdown_rich;
 use crate::rich_notes::{collect_note_ordinals, is_deleted_run, RichNoteKind};
 use crate::rich_page_frame::{
-    docx_cols_xml, docx_frame_parts_and_refs, docx_line_numbers_xml, docx_page_margins, docx_paper,
-    docx_settings, page_text_width_twips, DOCX_SETTINGS_PART,
+    docx_cols_xml, docx_frame_parts_and_refs, docx_line_numbers_xml, docx_paper, docx_settings,
+    page_text_width_twips, DOCX_SETTINGS_PART,
 };
+use crate::rich_page_look::{docx_body_open, docx_margins_and_border};
 use crate::rich_rtf_writer::line_spacing_240ths;
 use crate::rich_run_writers::OdtTextKey;
 use crate::rich_table_writers::{push_docx_table, DocxTableContext};
@@ -370,14 +371,14 @@ pub(crate) fn docx_rich_entries(
         "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"",
     );
     body.push_str(DOCX_PICTURE_NAMESPACES);
-    body.push_str("><w:body>");
+    body.push_str(&docx_body_open(doc.page_frame.page_color));
     let mut media = MediaParts::new();
     let mut image_rels = String::new();
     let mut links = DocxLinks::default();
     let mut toc_scope = TocScope::docx();
     let mut toc_field_cache = None;
     let pg_sz = docx_paper(doc.page_frame.paper.as_ref());
-    let pg_mar = docx_page_margins(doc.page_frame.margins.as_ref(), doc.page_frame.binding);
+    let pg_mar = docx_margins_and_border(&doc.page_frame);
     // The column layout of a paragraph: the columns and their look (a change of either ends a section).
     type ColumnKey = (Option<RichColumns>, Option<RichColumnLook>);
     let column_key = |p: &RichParagraph| -> ColumnKey { (p.columns, p.word.column_look) };
@@ -481,6 +482,7 @@ pub(crate) fn docx_rich_entries(
         doc.track_changes,
         defaults.tab_stop_twips,
         pf.hyphenation,
+        pf.page_color.is_some(),
     );
     frame.relationships.push_str(&settings.1);
     frame.content_types.push_str(&settings.2);

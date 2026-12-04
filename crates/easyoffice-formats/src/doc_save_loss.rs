@@ -40,7 +40,7 @@ impl DocSaveLoss {
         }
         if self.word_features > 0 {
             out.push(format!(
-                "{label} 저장에서 빠진 필드·책갈피·구역 나누기·줄 번호·워터마크·표 머리글 행·그림 배치 {}곳",
+                "{label} 저장에서 빠진 필드·책갈피·구역 나누기·줄 번호·워터마크·페이지 색·페이지 테두리·표 머리글 행·그림 배치 {}곳",
                 self.word_features
             ));
         }
@@ -104,7 +104,19 @@ fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
             RichBlock::Image(image) => usize::from(!image.layout().is_default()),
         })
         .sum();
+    // DOCX, ODT and the engine's PDF write the page color and the page border (PD-446).
+    let keeps_page_look = matches!(
+        format,
+        DocumentFormat::Docx | DocumentFormat::Odt | DocumentFormat::Pdf
+    );
+    let page_look = if keeps_page_look {
+        0
+    } else {
+        usize::from(doc.page_frame.page_color.is_some())
+            + usize::from(doc.page_frame.page_border.is_some())
+    };
     in_text
+        + page_look
         + usize::from(doc.page_frame.line_numbers.is_some())
         + usize::from(doc.page_frame.watermark.is_some())
         + usize::from(!keeps_hyphenation && doc.page_frame.hyphenation.is_some_and(|h| h.auto))

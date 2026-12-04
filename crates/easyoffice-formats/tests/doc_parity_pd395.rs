@@ -788,7 +788,7 @@ fn a_save_to_a_format_without_them_counts_the_word_style_items_it_leaves_out() {
             .warnings("RTF")
             .iter()
             .any(|w| w
-                .contains("필드·책갈피·구역 나누기·줄 번호·워터마크·표 머리글 행·그림 배치 6곳"))
+                .contains("필드·책갈피·구역 나누기·줄 번호·워터마크·페이지 색·페이지 테두리·표 머리글 행·그림 배치 6곳"))
     );
     for format in [DocumentFormat::Odt, DocumentFormat::Hwpx] {
         let loss = easyoffice_formats::doc_save_loss(&doc, format);
@@ -797,7 +797,7 @@ fn a_save_to_a_format_without_them_counts_the_word_style_items_it_leaves_out() {
             .warnings("ODT")
             .iter()
             .any(|w| w
-                .contains("필드·책갈피·구역 나누기·줄 번호·워터마크·표 머리글 행·그림 배치 4곳")));
+                .contains("필드·책갈피·구역 나누기·줄 번호·워터마크·페이지 색·페이지 테두리·표 머리글 행·그림 배치 4곳")));
     }
     assert_eq!(
         easyoffice_formats::doc_save_loss(&doc, DocumentFormat::Docx).word_features,

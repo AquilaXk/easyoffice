@@ -153,7 +153,7 @@ fn parse_tabs(obj: &JsonObject) -> Result<Vec<RichTabStop>, EasyOfficeError> {
     Ok(normalize_tab_stops(stops))
 }
 
-fn parse_border_side(
+pub(crate) fn parse_border_side(
     obj: &JsonObject,
     key: &str,
 ) -> Result<Option<RichBorderLine>, EasyOfficeError> {
@@ -359,7 +359,7 @@ pub(crate) fn parse_doc_styles(entries: &JsonObject) -> Result<Vec<RichStyleDef>
 
 // ---------------------------------------------------------------- open JSON
 
-fn write_line(out: &mut String, key: &str, line: &RichBorderLine) {
+pub(crate) fn write_line(out: &mut String, key: &str, line: &RichBorderLine) {
     let _ = write!(
         out,
         "\"{key}\":{{\"style\":\"{}\",\"eighths\":{},\"space\":{}",

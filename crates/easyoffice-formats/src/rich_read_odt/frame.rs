@@ -10,10 +10,11 @@ use crate::rich_document::{
     MAX_PAGE_FRAME_PARAGRAPHS,
 };
 use crate::rich_list_writers::LIST_LEVELS;
+use crate::rich_page_look::{odt_read_page_look, parse_odt_line, parse_rgb, OdtSide};
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
 use crate::{
     EasyOfficeError, RichBinding, RichBindingKind, RichBlock, RichDocument, RichListKind,
-    RichPageFrame, RichPageMargins, RichPaper, RichParagraph, XmlSanitizer,
+    RichPageFrame, RichPageMargins, RichPaper, RichParagraph, XmlSanitizer, MAX_PAGE_MARGIN_TWIPS,
 };
 
 #[derive(Clone, Copy)]
@@ -91,6 +92,34 @@ struct OdtLayout {
     header_height: i32,
     footer_height: i32,
     columns: Option<RichColumns>,
+    /// PD-446: the page color and the page border; the margins above already hold the border's room again.
+    page_color: Option<u32>,
+    border_sides: [OdtSide; 4],
+    shadow: bool,
+}
+
+/// The border sides of a page layout, `top`, `right`, `bottom`, `left`, read from `fo:border`, `fo:border-*` and
+/// `fo:padding-*`; a side named on its own wins over the shorthand.
+fn read_border_sides(attrs: &Attrs<'_>, margins: [Option<i32>; 4]) -> [OdtSide; 4] {
+    let length = |key: &str| attr(attrs, key).as_deref().and_then(length_twips);
+    let shorthand = attr(attrs, "fo:border").as_deref().map(parse_odt_line);
+    let all_padding = length("fo:padding");
+    let mut sides = [OdtSide::default(); 4];
+    for (i, name) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
+        let own = attr(attrs, &format!("fo:border-{name}"))
+            .as_deref()
+            .map(parse_odt_line);
+        sides[i] = OdtSide {
+            margin: margins[i],
+            // A padding wider than any page is a hostile value: the bound keeps the sums below in range.
+            padding: length(&format!("fo:padding-{name}"))
+                .or(all_padding)
+                .unwrap_or(0)
+                .clamp(0, 2 * MAX_PAGE_MARGIN_TWIPS as i32),
+            line: own.or(shorthand).flatten(),
+        };
+    }
+    sides
 }
 
 /// The page layouts of `styles.xml` by name.
@@ -129,6 +158,21 @@ fn read_odt_layouts(xml: &str) -> Result<HashMap<String, OdtLayout>, EasyOfficeE
                     layout.page_height = length("fo:page-height");
                     layout.mirrored =
                         attr(&attrs, "style:page-usage").as_deref() == Some("mirrored");
+                    layout.page_color = attr(&attrs, "fo:background-color")
+                        .as_deref()
+                        .and_then(parse_rgb);
+                    layout.border_sides = read_border_sides(
+                        &attrs,
+                        [
+                            layout.margin_top,
+                            layout.margin_right,
+                            layout.margin_bottom,
+                            layout.margin_left,
+                        ],
+                    );
+                    layout.shadow = attr(&attrs, "style:shadow").is_some_and(|s| {
+                        !s.trim().eq_ignore_ascii_case("none") && !s.trim().is_empty()
+                    });
                 }
             }
             XmlEvent::Start {
@@ -389,8 +433,19 @@ pub(super) fn read_page_frame(
     }
     let layouts = read_odt_layouts(xml)?;
     let mut columns = None;
-    if let Some(layout) = layout_name.and_then(|n| layouts.get(&n).copied()) {
+    if let Some(mut layout) = layout_name.and_then(|n| layouts.get(&n).copied()) {
         columns = layout.columns;
+        let (border, margins) = odt_read_page_look(layout.border_sides, layout.shadow);
+        if border.is_some() {
+            [
+                layout.margin_top,
+                layout.margin_right,
+                layout.margin_bottom,
+                layout.margin_left,
+            ] = margins;
+        }
+        frame.page_color = layout.page_color;
+        frame.page_border = border;
         (frame.margins, frame.paper) =
             odt_setup(layout, frame.has_any_header(), frame.has_any_footer());
         if frame.margins.is_some() && layout.mirrored {

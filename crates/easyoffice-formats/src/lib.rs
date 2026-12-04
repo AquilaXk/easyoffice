@@ -105,6 +105,7 @@ mod rich_list_writers;
 mod rich_markdown_writer;
 pub mod rich_notes;
 mod rich_page_frame;
+pub mod rich_page_look;
 mod rich_page_setup;
 mod rich_read_hwpx;
 mod rich_read_images;
@@ -222,6 +223,7 @@ pub use rich_notes::{
     MAX_AUTHOR_BYTES, MAX_COMMENTS_PER_DOCUMENT, MAX_DATE_BYTES, MAX_NOTES_PER_DOCUMENT,
     MAX_NOTE_TEXT_BYTES, MAX_REVISIONS_PER_DOCUMENT,
 };
+pub use rich_page_look::{RichPageBorder, RichPageBorderEffect};
 pub use rich_readers::{DecodedContent, DecodedDocument, DecodedSlide};
 pub use rich_slide::*;
 pub use rich_slide_ext::*;

@@ -96,7 +96,7 @@ pub(crate) fn opt_str<'a>(
         .transpose()
 }
 
-fn opt_bool(obj: &JsonObject, key: &str) -> Result<bool, EasyOfficeError> {
+pub(crate) fn opt_bool(obj: &JsonObject, key: &str) -> Result<bool, EasyOfficeError> {
     field(obj, key).map_or(Ok(false), |v| {
         v.as_bool()
             .ok_or_else(|| invalid(format!("구조화 저장: '{key}'는 true/false여야 합니다.")))
@@ -249,6 +249,8 @@ pub(crate) fn parse_structured_content(
         page_frame.line_numbers = word_meta.line_numbers;
         page_frame.watermark = word_meta.watermark;
         page_frame.hyphenation = word_meta.hyphenation;
+        (page_frame.page_color, page_frame.page_border) =
+            crate::page_look_json::parse_page_look(entries)?;
         let doc = RichDocument {
             page_frame,
             properties: word_meta.properties,
@@ -375,6 +377,8 @@ fn parse_page_frame(
         line_numbers: None,
         watermark: None,
         hyphenation: None,
+        page_color: None,
+        page_border: None,
     })
 }
 

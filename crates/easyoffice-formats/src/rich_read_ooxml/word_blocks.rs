@@ -233,7 +233,7 @@ impl ColumnLookState {
 }
 
 /// A border side of `w:pBdr`: `w:val`, `w:sz` (eighths of a point), `w:space` (points) and `w:color`.
-fn border_line(attrs: &Attrs<'_>) -> Option<RichBorderLine> {
+pub(super) fn border_line(attrs: &Attrs<'_>) -> Option<RichBorderLine> {
     let style = RichBorderStyle::from_docx(attr(attrs, "w:val").as_deref().unwrap_or("single"))?;
     let number = |key: &str, default: u32| {
         attr(attrs, key)

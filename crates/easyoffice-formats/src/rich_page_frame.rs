@@ -177,8 +177,13 @@ pub(crate) fn docx_settings(
     track_changes: bool,
     tab_stop_twips: u32,
     hyphenation: Option<crate::RichHyphenation>,
+    page_color: bool,
 ) -> (String, String, String) {
     let mut flags = String::new();
+    // `displayBackgroundShape` comes before `mirrorMargins` in `CT_Settings`.
+    if page_color {
+        flags.push_str("<w:displayBackgroundShape/>");
+    }
     match binding.kind {
         RichBindingKind::Single | RichBindingKind::BookFold => {}
         RichBindingKind::Duplex => flags.push_str("<w:mirrorMargins/>"),
@@ -533,6 +538,8 @@ pub(crate) struct OdtMasterInput<'a> {
     pub paper: Option<&'a RichPaper>,
     pub binding: RichBinding,
     pub columns: Option<RichColumns>,
+    pub page_color: Option<u32>,
+    pub page_border: Option<&'a crate::RichPageBorder>,
 }
 
 /// The page layout and master page that give an ODT its page setup, columns, header and footer:
@@ -557,14 +564,28 @@ pub(crate) fn odt_master_page(inp: OdtMasterInput<'_>) -> (String, String) {
     } else {
         (m.bottom, 0)
     };
-    let usage = if matches!(
+    let mut usage = if matches!(
         inp.binding.kind,
         RichBindingKind::Duplex | RichBindingKind::BookFold
     ) {
-        " style:page-usage=\"mirrored\""
+        " style:page-usage=\"mirrored\"".to_string()
     } else {
-        ""
+        String::new()
     };
+    // The page color and border (PD-446): the border takes its room out of the margin, so the text keeps its place.
+    let (looked, look_attrs) = crate::rich_page_look::odt_page_look(
+        &RichPageMargins {
+            top: margin_top,
+            bottom: margin_bottom,
+            header: 0,
+            footer: 0,
+            left: m.left,
+            right: m.right,
+        },
+        inp.page_color,
+        inp.page_border,
+    );
+    usage.push_str(&look_attrs);
     let cols_xml = match inp.columns.filter(|c| c.count > 1) {
         Some(cols) => format!(
             "<style:columns fo:column-count=\"{}\" fo:column-gap=\"{}\"/>",
@@ -585,10 +606,10 @@ pub(crate) fn odt_master_page(inp: OdtMasterInput<'_>) -> (String, String) {
         odt_pt(paper.width),
         odt_pt(paper.height),
         orientation,
-        odt_pt(margin_top),
-        odt_pt(margin_bottom),
-        odt_pt(m.left),
-        odt_pt(m.right),
+        odt_pt(looked.top),
+        odt_pt(looked.bottom),
+        odt_pt(looked.left),
+        odt_pt(looked.right),
         usage,
         cols_xml,
         odt_pt(header_height),
