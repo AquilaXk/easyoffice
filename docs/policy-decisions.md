@@ -7718,3 +7718,13 @@
 - **Trade-offs** (a) 추적은 같은 시트만 그린다. 다른 시트 참조·오류 셀 빨간 선·편집 뒤 자동 갱신이 없다. (b) 떠 있는 그림·차트·도형은 셀 밀기에도 앵커를 옮긴다(행 범위 밀기는 이전부터 그랬다). (c) 글꼴 크기 목록 값과 끝 동작, 대화상자 항목 이름은 도움말에서 확인하지 못했다. (d) 쉼표 스타일 서식 43의 영문 코드를 쓰고 한국어판의 통화 기호 표기는 따로 두지 않는다.
 - **Verified by** `crates/easyoffice-sheet/src/axis/tests.rs`·`rules/axis_shift.rs`(열 편집 범위, 시트 끝, 표 가로지름), `crates/easyoffice-app/src/sheet_structure_ipc_tests.rs`(IPC, 악의적 범위), `cell_display.rs`(쉼표 코드), `scripts/test-webui-sheet-trace-pd448.mjs`(추적·상한·확대/축소 계산), `test-webui-sheet-look.mjs`·`test-webui-sheet-numfmt.mjs`·`test-webui-sheet-slice4-pd356.mjs`, 네이티브 막대 시험, `scripts/webkit-dom/sheet-pd448.mjs`(실제 WebKit, 실제 엔진).
 - **Revisit when** QA가 한국어판 화면으로 대화상자·메뉴 이름을 확인할 때, 추적에 다른 시트·오류 선이 필요할 때, 떠 있는 개체의 셀 밀기 동작을 공식과 대조할 때.
+
+## PD-450 — Node 시험 CI 샤드를 3개에서 8개로 늘림 (2026-12-05)
+- **Status** Implemented (`fix/ci-shards`).
+- **Context** `node-tests (1/3)`가 20분 한도에 걸려 취소됐다. 가장 느린 샤드의 시간은 8→10→14→12→20(취소)→16→19분으로 늘었고, 같은 커밋에서도 샤드 사이가 최대 8분 벌어졌다(예: 11.6·16.4·19.1분). PD-370 때 샤드당 예상은 8분이었다.
+- **Decision** `--test-shard=i/N`은 파일 이름순 목록의 `i` 번째마다 가져가므로 샤드 수 N만 바꾼다. N=8로 바꾸고 `sonar`의 병합 목록·아티팩트 이름·시험(`scripts/test-workflow-refs.mjs`는 행렬 크기를 읽는다)을 같이 맞췄다. 한도 20분은 그대로 둔다(새 예상의 약 2.5배).
+- **실측(로컬, 시험 파일 309개를 파일별 3개 동시로 돌린 시간 합 1,544초)** 샤드별 합은 N=3: 623·495·427초, N=4: 348·404·404·389초, N=5: 최대 338초, N=6: 최대 358초, N=8: 196·243·203·205·152·161·200·183초. 가장 큰 샤드는 N=3의 623초에서 N=8의 243초로 39%다. 샤드 고정비 약 1.5분을 더해 CI의 가장 느린 샤드 19분은 약 8분으로 본다 `[추정]`.
+- **Why** 한도만 올리면 시험이 늘 때마다 같은 일이 되풀이된다. 시간 가중 배분은 파일별 시간표를 따로 유지해야 하고 새 파일이 시간표에 없을 때 다시 쏠린다. 이름순 modulo는 새 파일에도 그대로 맞고 N=8에서 최대/평균이 1.26이다.
+- **Trade-offs** (1) 러너가 3대에서 8대로 늘어 CI 분 합계가 샤드 고정비(약 1.5분×5)만큼 늘지만 벽시계 피드백은 줄어든다. (2) 샤드를 더 나누면 병합 lcov 보고서가 8개다(`merge-lcov.mjs`는 개수와 무관). (3) N=6은 최대/평균이 1.39로 N=4(1.05)·N=5(1.10)보다 쏠려 쓰지 않았다. 파일 배치가 바뀌면 쏠림도 바뀐다.
+- **Verified by** `scripts/test-workflow-refs.mjs`, `scripts/test-merge-lcov.mjs`, `actionlint`, `check-repo-hygiene.mjs`, 전체 `node --test`.
+- **Revisit when** 가장 느린 샤드가 12분을 넘을 때(샤드를 12개로 늘리거나 시간 가중 배분을 도입).
