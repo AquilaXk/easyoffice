@@ -51,6 +51,8 @@ async function sendKey(keyName, code, vk, modifiers = 0) {
 }
 
 async function mouseClick(sel, button = "left", modifiers = 0) {
+  // The toolbar scrolls sideways at this width (PD-448 added three buttons before the Σ button).
+  await js(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView?.({ block: "nearest", inline: "nearest" })`);
   const r = await rectOf(sel);
   assert.ok(r, `element visible for click: ${sel}`);
   const x = r.left + r.width / 2;
