@@ -61,6 +61,15 @@ const OVERLAY_NON_OVERRIDE = new Set([
   "src/command/outline.ts",
   "src/command/outline-model.ts",
   "src/command/sort.ts",
+  // EasyOffice-only modules (PD-452): 파일 이름 넣기 (the local rhwp patch insertFileNameField), 글자 겹치기 (the engine's insertCharOverlap),
+  // 개요 적용/해제 (the editor's applyStyle) and 편집 > 글자 바꾸기 (대문자/소문자, 전각/반각, 일어: replaceText over the block).
+  "src/command/file-name.ts",
+  "src/command/overlap.ts",
+  "src/command/overlap-model.ts",
+  "src/command/outline-toggle.ts",
+  "src/command/outline-toggle-model.ts",
+  "src/command/char-convert.ts",
+  "src/command/char-convert-model.ts",
   "src/command/sort-model.ts",
   "src/ui/rulers.ts",
   // EasyOffice-only module (the reference editor's save-password dialog and WASM export): 보안 ▸ 문서 암호 설정 (PD-396).

@@ -18,9 +18,15 @@ pub const HWP_CELL_BORDER: &str = "@hwp-cell-border";
 pub const HWP_MANUSCRIPT: &str = "@hwp-manuscript";
 pub const HWP_DOC_WINDOW: &str = "@hwp-doc-window";
 pub const HWP_DATE_TIME: &str = "@hwp-date-time";
+pub const HWP_CHANGE_CHARS: &str = "@hwp-change-chars";
 
 /// The submenus of the bar below.
-pub const HWP_SUBMENUS: [TokenSubmenu; 9] = [
+pub const HWP_SUBMENUS: [TokenSubmenu; 10] = [
+    TokenSubmenu {
+        token: HWP_CHANGE_CHARS,
+        title: "글자 바꾸기",
+        lines: &["edit:change-case", "edit:change-width", "edit:change-japanese"],
+    },
     TokenSubmenu {
         token: HWP_DOC_WINDOW,
         title: "문서 창",
@@ -33,6 +39,7 @@ pub const HWP_SUBMENUS: [TokenSubmenu; 9] = [
             "insert:date-string",
             "insert:date-code",
             "insert:date-format",
+            "insert:file-name",
         ],
     },
     TokenSubmenu {
@@ -129,6 +136,8 @@ const EDIT_HWP: MenuSpec = menu(
         "edit:replace",
         "edit:find-again",
         "edit:goto",
+        S,
+        HWP_CHANGE_CHARS,
     ],
 );
 const VIEW_HWP: MenuSpec = menu(
@@ -169,6 +178,7 @@ const INSERT_HWP: MenuSpec = menu(
         "insert:endnote-shape",
         S,
         HWP_DATE_TIME,
+        "insert:char-overlap",
         S,
         "insert:bookmark",
         "insert:link",
@@ -189,6 +199,7 @@ const FORMAT_HWP: MenuSpec = menu(
         "format:para-numbering",
         "format:para-bullet",
         "format:outline-shape",
+        "format:outline-toggle",
         "format:indent-in",
         "format:indent-out",
         S,

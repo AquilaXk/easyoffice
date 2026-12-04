@@ -67,6 +67,15 @@
           <div class="md-item" data-cmd="edit:find-replace"><span class="md-icon icon-find-replace"></span><span class="md-label" data-i18n="command.edit.findReplace.label">찾아 바꾸기(E)</span><span class="md-shortcut">Ctrl+F2</span></div>
           <div class="md-item" data-cmd="edit:find-again"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.findAgain.label">다시 찾기(X)</span><span class="md-shortcut">Ctrl+L</span></div>
           <div class="md-item" data-cmd="edit:goto"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.goto.label">찾아가기(G)</span><span class="md-shortcut">Alt+G</span></div>
+          <div class="md-sep"></div>
+          <div class="md-sub">
+            <span class="md-label">글자 바꾸기</span><span class="md-arrow">▶</span>
+            <div class="md-sub-panel">
+              <div class="md-item disabled" data-cmd="edit:change-case"><span class="md-icon"></span><span class="md-label">대문자/소문자 바꾸기</span></div>
+              <div class="md-item disabled" data-cmd="edit:change-width"><span class="md-icon"></span><span class="md-label">전각/반각 바꾸기</span></div>
+              <div class="md-item disabled" data-cmd="edit:change-japanese"><span class="md-icon"></span><span class="md-label">일어 바꾸기</span></div>
+            </div>
+          </div>
         </div>
       </div>
       <!-- ── 보기 ── -->
@@ -157,8 +166,10 @@
               <div class="md-item" data-cmd="insert:date-string"><span class="md-icon"></span><span class="md-label">날짜/시간 문자열</span><span class="md-shortcut">Ctrl+K,D</span></div>
               <div class="md-item" data-cmd="insert:date-code"><span class="md-icon"></span><span class="md-label">날짜/시간 코드</span><span class="md-shortcut">Ctrl+K,C</span></div>
               <div class="md-item" data-cmd="insert:date-format"><span class="md-icon"></span><span class="md-label">날짜/시간 형식</span><span class="md-shortcut">Ctrl+K,F</span></div>
+              <div class="md-item" data-cmd="insert:file-name"><span class="md-icon"></span><span class="md-label">파일 이름 넣기</span></div>
             </div>
           </div>
+          <div class="md-item" data-cmd="insert:char-overlap"><span class="md-icon"></span><span class="md-label">글자 겹치기</span></div>
           <div class="md-sep"></div>
           <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Ctrl+F10</span></div>
           <div class="md-sep"></div>
@@ -194,6 +205,7 @@
           <div class="md-item disabled" data-cmd="format:para-num-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.paraNumShape.label">문단 번호 모양</span></div>
           <div class="md-item disabled" data-cmd="format:bullet-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.bulletShape.label">글머리표 모양</span></div>
           <div class="md-item disabled" data-cmd="format:outline-shape"><span class="md-icon"></span><span class="md-label">개요 번호 모양</span><span class="md-shortcut">Ctrl+K,O</span></div>
+          <div class="md-item disabled" data-cmd="format:outline-toggle"><span class="md-icon"></span><span class="md-label">개요 적용/해제</span><span class="md-shortcut">Ctrl+Insert</span></div>
           <div class="md-sep"></div>
           <div class="md-item" data-cmd="format:level-increase"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelIncrease.label">한 수준 증가</span><span class="md-shortcut">Ctrl+Num -</span></div>
           <div class="md-item" data-cmd="format:level-decrease"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelDecrease.label">한 수준 감소</span><span class="md-shortcut">Ctrl+Num +</span></div>

@@ -85,6 +85,10 @@ import { pageNumberCommand } from './command/page-number.ts';
 import { sectionBreakCommand } from './command/section-break.ts';
 import { dateCodeCommand, dateFormatCommand, dateStringCommand } from './command/date-time.ts';
 import { outlineShapeCommand } from './command/outline.ts';
+import { outlineToggleCommand } from './command/outline-toggle.ts';
+import { fileNameCommand } from './command/file-name.ts';
+import { overlapCommand } from './command/overlap.ts';
+import { changeCaseCommand, changeKanaCommand, changeWidthCommand } from './command/char-convert.ts';
 import { sortCommand } from './command/sort.ts';
 import { horizontalRulerCommand, initRulers, verticalRulerCommand } from './ui/rulers.ts';
 import { showHwpSavePasswordDialog } from '@/ui/hwp-password-dialog';
@@ -302,6 +306,8 @@ registry.register(sectionBreakCommand);
 // 입력 > 날짜/시간/파일 이름, 서식 > 개요 번호 모양, 도구 > 정렬, 보기 > 문서 창 > 가로·세로 눈금자 (PD-447).
 registry.registerAll([dateStringCommand, dateCodeCommand, dateFormatCommand, outlineShapeCommand, sortCommand]);
 registry.registerAll([horizontalRulerCommand, verticalRulerCommand]);
+// 입력 > 파일 이름 넣기·글자 겹치기, 서식 > 개요 적용/해제, 편집 > 글자 바꾸기 (PD-452).
+registry.registerAll([fileNameCommand, overlapCommand, outlineToggleCommand, changeCaseCommand, changeWidthCommand, changeKanaCommand]);
 initRulers();
 registry.registerAll(toolCommands);
 // 공식 메뉴의 키: 문자표 Ctrl+F10, 줄/칸 추가하기 Alt+Insert(줄/칸 지우기는 Alt+Delete), chord 표기는 Ctrl+K,H 꼴.

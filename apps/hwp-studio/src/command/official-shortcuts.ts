@@ -22,6 +22,7 @@ const REBINDINGS: readonly Rebinding[] = [
 
 const ADDITIONS: readonly [ShortcutDef, string][] = [
   [{ key: 'enter', alt: true, shift: true }, 'page:section-break'],
+  [{ key: 'insert', ctrl: true }, 'format:outline-toggle'],
 ];
 
 /** Official two-key chords added by EasyOffice (PD-431): Ctrl+N,P (and browser-safe Ctrl+M,P) -> page:page-number. */

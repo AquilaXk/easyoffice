@@ -377,6 +377,208 @@ export const hwpMenuSteps = [
     assert.equal((await editorCall(page, "automation.execute", { id: "table:split" }).catch((err) => ({ ok: false, error: String(err) }))).ok, false, "outside a table the command is not run");
   }],
 
+  ["입력 ▸ 파일 이름 넣기: the dialog has the official parts and 넣기 puts the file name as a code, one undo takes it back; in a header it is refused (PD-452)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["본문 한 줄"] }] });
+    const texts = async () => (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.map((p) => p.text);
+    const before = await texts();
+    const index = before.indexOf("본문 한 줄");
+    const jump = () => editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: 6 } });
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: "파일 이름 넣기" }) });
+    await jump();
+    await page.keyboard.press("Home");
+    void editorCall(page, "automation.execute", { id: "insert:file-name", allowDialog: true }).catch(() => {});
+    await dialog.waitFor();
+    assert.deepEqual(await dialog.locator('input[name="file-name-format"]').evaluateAll((radios) => radios.map((radio) => [radio.parentElement.textContent.trim(), radio.checked, radio.disabled])), [["파일 이름만", true, false], ["경로 포함", false, true]], "경로 포함 is shown and closed: the editor does not know the folder");
+    assert.equal((await dialog.locator("label.dialog-checkbox").textContent()).trim(), "양식 모드에서 편집 가능");
+    assert.equal((await dialog.locator(".dialog-btn-primary").textContent()).trim(), "넣기", "the official button");
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    const after = await texts();
+    assert.match(after[index], /^.+\.hwp본문 한 줄$/, `the name of the file is at the caret: ${after[index]}`);
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.deepEqual(await texts(), before, "one undo takes the code back");
+    await editorCall(page, "automation.execute", { id: "page:header-create" });
+    void editorCall(page, "automation.execute", { id: "insert:file-name", allowDialog: true }).catch(() => {});
+    await dialog.waitFor();
+    await dialog.locator(".dialog-btn-primary").click();
+    assert.match(await studio.locator("#rhwp-toast-container").textContent(), /머리말·꼬리말·각주 안에는 파일 이름을 넣을 수 없습니다/, "the editor says why");
+    assert.deepEqual(await texts(), before, "the body is as it was");
+  }],
+
+  ["서식 ▸ 개요 적용/해제 (Ctrl+Insert): the number of the first level shows and goes, one undo each, by the menu command and by the key (PD-452)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["첫째"] }] });
+    const index = (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.findIndex((p) => p.text === "첫째");
+    const jump = () => editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: 2 } });
+    const shown = async () => {
+      const batch = await editorCall(page, "getPrintPages", { from: 0, count: 1 });
+      return [...batch.pages[0].svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join("");
+    };
+    const style = () => studio.locator("#style-name").evaluate((select) => select.selectedOptions[0]?.textContent.trim());
+    assert.equal(await shown(), "첫째");
+    await jump();
+    assert.equal((await editorCall(page, "automation.execute", { id: "format:outline-toggle" })).ok, true);
+    assert.match(await shown(), /1\.첫째/, "개요 적용: the number of the first level");
+    assert.equal(await style(), "개요 1", "and the style is 개요 1");
+    await editorCall(page, "automation.execute", { id: "format:outline-toggle" });
+    assert.equal(await shown(), "첫째", "개요 해제: the number is gone");
+    assert.equal(await style(), "바탕글", "and the style is 바탕글 again");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.match(await shown(), /1\.첫째/, "one undo of the 해제 gives the outline back");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.equal(await shown(), "첫째", "one undo of the 적용 takes it away");
+    await jump();
+    await page.keyboard.press("Control+Insert");
+    assert.match(await shown(), /1\.첫째/, "Ctrl+Insert runs the same command");
+    await page.keyboard.press("Control+Insert");
+    assert.equal(await shown(), "첫째");
+    const format = studio.locator('#menu-bar .menu-item[data-menu="format"]');
+    assert.equal((await format.locator('.md-item[data-cmd="format:outline-toggle"] .md-label').textContent()).trim(), "개요 적용/해제");
+  }],
+
+  ["입력 ▸ 글자 겹치기: the dialog has the official parts and 넣기 puts the overlapped characters at the caret, one undo takes them back; in a header it is refused (PD-452)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["앞뒤"] }] });
+    const index = (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.findIndex((p) => p.text === "앞뒤");
+    const shown = async () => {
+      const batch = await editorCall(page, "getPrintPages", { from: 0, count: 1 });
+      return [...batch.pages[0].svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join("");
+    };
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: "글자 겹치기" }) });
+    const before = await shown();
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: 2 } });
+    await page.keyboard.press("End");
+    void editorCall(page, "automation.execute", { id: "insert:char-overlap", allowDialog: true }).catch(() => {});
+    await dialog.waitFor();
+    assert.equal((await dialog.locator(".dialog-label").first().textContent()).trim(), "겹쳐 쓸 글자");
+    assert.deepEqual(await dialog.locator('input[name="overlap-kind"]').evaluateAll((radios) => radios.map((radio) => radio.parentElement.textContent.trim())), ["글자끼리 겹치기", "원 문자", "반전된 원 문자", "사각형 문자", "반전된 사각형 문자", "기타 문자"]);
+    assert.equal(await dialog.locator("label.dialog-checkbox").textContent().then((t) => t.trim()), "모양 안에 글자 겹치기");
+    assert.deepEqual(await dialog.locator("select.dialog-select").nth(1).locator("option").allTextContents(), ["50%", "60%", "70%", "80%", "90%", "100%", "110%", "120%"]);
+    assert.equal((await dialog.locator(".dialog-btn-primary").textContent()).trim(), "넣기", "the official button");
+    const text = dialog.locator('input.dialog-input[type="text"]');
+    await text.fill("1 2");
+    assert.equal(await text.inputValue(), "12", "a blank is not taken");
+    assert.equal(await text.evaluate((input) => input.maxLength), 9, "nine characters at most");
+    await dialog.locator('input[name="overlap-kind"][value="2"]').check();
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    const after = await shown();
+    assert.notEqual(after, before, "the page shows the overlapped characters");
+    assert.ok(after.includes("1") && after.includes("2"), `the characters are on the page: ${after}`);
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.equal(await shown(), before, "one undo takes them back");
+    await editorCall(page, "automation.execute", { id: "page:header-create" });
+    void editorCall(page, "automation.execute", { id: "insert:char-overlap", allowDialog: true }).catch(() => {});
+    await dialog.waitFor();
+    await dialog.locator('input.dialog-input[type="text"]').fill("7");
+    await dialog.locator(".dialog-btn-primary").click();
+    assert.match(await studio.locator("#rhwp-toast-container").textContent(), /머리말·꼬리말·각주 안에는 글자 겹치기를 넣을 수 없습니다/, "the editor says why");
+  }],
+
+  ["편집 ▸ 글자 바꾸기: the three dialogs have the official options and 바꾸기 converts the block, one undo each; without a block the command says so (PD-452)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["hello World. ok 12 ひらがな"] }] });
+    const texts = async () => (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.map((p) => p.text);
+    const index = (await texts()).findIndex((text) => text.startsWith("hello"));
+    assert.ok(index >= 0, `the appended paragraph is there: ${JSON.stringify(await texts())}`);
+    const original = (await texts())[index];
+    assert.equal(original, "hello World. ok 12 ひらがな");
+    const select = () => editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: [...original].length } });
+    const edit = studio.locator('#menu-bar .menu-item[data-menu="edit"]');
+    assert.deepEqual(await edit.locator(":scope > .menu-dropdown > .md-sub > .md-label").filter({ hasText: "글자 바꾸기" }).allTextContents(), ["글자 바꾸기"]);
+    assert.deepEqual(await edit.locator('.md-item[data-cmd^="edit:change-"] .md-label').allTextContents(), ["대문자/소문자 바꾸기", "전각/반각 바꾸기", "일어 바꾸기"]);
+    const dialogOf = (title) => studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: title }) });
+    const labels = (dialog, name) => dialog.locator(`input[name="${name}"]`).evaluateAll((radios) => radios.map((radio) => radio.parentElement.textContent.trim()));
+    const run = async (id, title) => {
+      await select();
+      void editorCall(page, "automation.execute", { id, allowDialog: true }).catch(() => {});
+      const dialog = dialogOf(title);
+      await dialog.waitFor();
+      assert.equal((await dialog.locator(".dialog-btn-primary").textContent()).trim(), "바꾸기", "the official button");
+      return dialog;
+    };
+    // 대문자/소문자 바꾸기
+    let dialog = await run("edit:change-case", "대문자/소문자 바꾸기");
+    assert.deepEqual(await labels(dialog, "change-case-mode"), ["모두 대문자로", "모두 소문자로", "대소문자 서로 바꿈", "단어 첫 글자만 대문자로", "문장 첫 글자를 대문자로", "문장 첫 글자만 대문자로"]);
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await texts())[index], "HELLO WORLD. OK 12 ひらがな", "모두 대문자로: only the English letters");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.equal((await texts())[index], original, "one undo gives the block back");
+    // 전각/반각 바꾸기
+    dialog = await run("edit:change-width", "전각/반각 바꾸기");
+    assert.deepEqual(await labels(dialog, "change-width-direction"), ["모두 반각으로", "모두 전각으로"]);
+    assert.deepEqual(await dialog.locator("label.dialog-checkbox").allTextContents(), ["숫자", "영문자", "기호", "(일어) 가타카나", "한글 자모"]);
+    await dialog.locator('input[name="change-width-direction"][value="full"]').check();
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await texts())[index], "ｈｅｌｌｏ Ｗｏｒｌｄ. ｏｋ １２ ひらがな", "모두 전각으로: the digits and the English letters (the blanks and the full stop are symbols, not checked)");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.equal((await texts())[index], original);
+    // 일어 바꾸기
+    dialog = await run("edit:change-japanese", "일어 바꾸기");
+    assert.deepEqual(await labels(dialog, "change-kana-direction"), ["히라가나를 가타카나로", "가타카나를 히라가나로"]);
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await texts())[index], "hello World. ok 12 ヒラガナ");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.equal((await texts())[index], original);
+    // without a block the command says so and opens nothing
+    await select();
+    await page.keyboard.press("Home");
+    await editorCall(page, "automation.execute", { id: "edit:change-case", allowDialog: true }).catch(() => {});
+    assert.equal(await dialogOf("대문자/소문자 바꾸기").count(), 0, "no dialog without a block");
+  }],
+
+  ["편집 ▸ 글자 바꾸기 and 입력 ▸ 글자 겹치기 in a table cell: the cell's text is converted and the overlap goes into the cell, one undo each (PD-452)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: 0, charOffset: 0, length: 0 } });
+    void editorCall(page, "automation.execute", { id: "table:create", allowDialog: true }).catch(() => {});
+    await studio.locator('div[data-row="0"][data-col="1"]').click();
+    await page.waitForTimeout(500);
+    await studio.locator("#scroll-container").click({ position: { x: 200, y: 136 } });
+    await page.keyboard.type("abcde");
+    const shown = async () => {
+      const batch = await editorCall(page, "getPrintPages", { from: 0, count: 1 });
+      return [...batch.pages[0].svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join("");
+    };
+    assert.equal(await shown(), "abcde", "the cell holds the text typed");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+End");
+    const dialogOf = (title) => studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: title }) });
+    void editorCall(page, "automation.execute", { id: "edit:change-case", allowDialog: true }).catch(() => {});
+    await dialogOf("대문자/소문자 바꾸기").waitFor();
+    await dialogOf("대문자/소문자 바꾸기").locator(".dialog-btn-primary").click();
+    await dialogOf("대문자/소문자 바꾸기").waitFor({ state: "detached" });
+    assert.equal(await shown(), "ABCDE", "the text of the cell is in capitals");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.equal(await shown(), "abcde", "one undo gives it back");
+    // the overlap at the end of the cell text
+    await page.keyboard.press("End");
+    void editorCall(page, "automation.execute", { id: "insert:char-overlap", allowDialog: true }).catch(() => {});
+    const overlap = dialogOf("글자 겹치기");
+    await overlap.waitFor();
+    await overlap.locator('input.dialog-input[type="text"]').fill("7");
+    await overlap.locator('input[name="overlap-kind"][value="1"]').check();
+    await overlap.locator(".dialog-btn-primary").click();
+    await overlap.waitFor({ state: "detached" });
+    const withOverlap = await shown();
+    assert.ok(withOverlap.startsWith("abcde") && withOverlap.includes("7"), `the overlapped character is in the cell: ${withOverlap}`);
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.equal(await shown(), "abcde", "one undo takes it back");
+  }],
+
   ["the editor hides its own menu row when the shell says the native menu bar is drawn (nativeMenu=1) and keeps the toolbar", async (page) => {
     await page.goto(`${page.url().split("/?")[0]}${STUDIO_URL}?nativeMenu=1`);
     await page.waitForSelector("#icon-toolbar");
