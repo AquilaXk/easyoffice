@@ -65,6 +65,21 @@
     return [...freed];
   }
 
+  // What `ungroup(slide, ids)` would dissolve, as the member lists of the outermost groups (each once), for `regroup`.
+  function dissolvable(slide, ids) {
+    const tops = new Set(ids.map((id) => topOf(slide, id)));
+    return [...tops].map((top) => groupById(slide, top)).filter(Boolean).map((g) => [...g.members]);
+  }
+
+  // 다시 그룹: ties `units` (the members of a group that was dissolved) into one group again. The units must all still
+  // exist and stand on their own (a unit that went into another group since is not tied again); returns the new group id,
+  // or null when they no longer do.
+  function regroup(slide, units) {
+    const exists = (id) => (slide.elements || []).some((e) => e.id === id) || groupById(slide, id) !== null;
+    if (units.length < 2 || !units.every((u) => exists(u) && topOf(slide, u) === u)) return null;
+    return group(slide, units);
+  }
+
   function rotatedBounds(el) {
     const rad = ((el.rot || 0) * Math.PI) / 180;
     const s = Math.abs(Math.sin(rad)), c = Math.abs(Math.cos(rad));
@@ -114,7 +129,7 @@
   }
 
   host.__EASYOFFICE_SLIDE_GROUP__ = {
-    cardSelector, groupById, parentOf, topOf, leavesOf, expand, group, ungroup, nextGroupId,
+    cardSelector, groupById, parentOf, topOf, leavesOf, expand, group, ungroup, nextGroupId, dissolvable, regroup,
     rotatedBounds, unionBounds, centerOf, snapshot, transformAbout, transform, norm360,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

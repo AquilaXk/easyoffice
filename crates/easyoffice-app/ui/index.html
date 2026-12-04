@@ -186,6 +186,15 @@
               <div class="md-item" data-kinds="SLIDE" data-slide-act="view-grid" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">눈금선</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="view-guides" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">안내선</span></div>
               <div class="md-sep" data-kinds="SLIDE"></div>
+              <div class="md-sub" data-kinds="SLIDE" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">컬러/회색조</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="컬러/회색조">
+                  <button type="button" class="md-item" data-slide-act="view-color:color" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">컬러</span></button>
+                  <button type="button" class="md-item" data-slide-act="view-color:grayscale" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">회색조</span></button>
+                  <button type="button" class="md-item" data-slide-act="view-color:bw" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">흑백</span></button>
+                </div>
+              </div>
+              <div class="md-sep" data-kinds="SLIDE"></div>
               <div class="md-item" data-studio-menu-cmd="zoom-in" role="menuitem" tabindex="-1"><span class="md-label">확대</span><span class="md-shortcut">Ctrl+=</span></div>
               <div class="md-item" data-studio-menu-cmd="zoom-out" role="menuitem" tabindex="-1"><span class="md-label">축소</span><span class="md-shortcut">Ctrl+-</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="zoom-fit-page" role="menuitem" tabindex="-1"><span class="md-label">한 페이지</span></div>
@@ -540,6 +549,7 @@
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="그룹화">
                   <button type="button" class="md-item" data-slide-act="group" role="menuitem" tabindex="-1"><span class="md-label">그룹</span><span class="md-shortcut" data-shortcut-mac="Ctrl+Alt+G">Ctrl+G</span></button>
                   <button type="button" class="md-item" data-slide-act="ungroup" role="menuitem" tabindex="-1"><span class="md-label">그룹 해제</span><span class="md-shortcut" data-shortcut-mac="Ctrl+Alt+Shift+G">Ctrl+Shift+G</span></button>
+                  <button type="button" class="md-item" data-slide-act="regroup" role="menuitem" tabindex="-1"><span class="md-label">다시 그룹</span></button>
                 </div>
               </div>
               <div class="md-sub" data-kinds="SLIDE" role="menuitem" aria-haspopup="menu" tabindex="-1">
@@ -555,6 +565,23 @@
               <div class="md-sep" data-kinds="SLIDE"></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="format-shape" role="menuitem" tabindex="-1"><span class="md-label">도형 서식…</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="format-para" role="menuitem" tabindex="-1"><span class="md-label">단락…</span></div>
+              <div class="md-sub" data-kinds="SLIDE" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">텍스트 방향</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="텍스트 방향">
+                  <button type="button" class="md-item" data-slide-act="text-dir:horz" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">가로</span></button>
+                  <button type="button" class="md-item" data-slide-act="text-dir:rotate90" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">모든 텍스트를 90° 회전</span></button>
+                  <button type="button" class="md-item" data-slide-act="text-dir:rotate270" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">모든 텍스트를 270° 회전</span></button>
+                  <button type="button" class="md-item" data-slide-act="text-dir:stacked" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">스택형</span></button>
+                </div>
+              </div>
+              <div class="md-sub" data-kinds="SLIDE" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">텍스트 맞춤</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="텍스트 맞춤">
+                  <button type="button" class="md-item" data-slide-act="text-anchor:top" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">위쪽</span></button>
+                  <button type="button" class="md-item" data-slide-act="text-anchor:middle" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">중간</span></button>
+                  <button type="button" class="md-item" data-slide-act="text-anchor:bottom" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">아래쪽</span></button>
+                </div>
+              </div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="text-effects" role="menuitem" tabindex="-1"><span class="md-label">텍스트 효과…</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="edit-object" role="menuitem" tabindex="-1"><span class="md-label">개체 편집…</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="media-opts" role="menuitem" tabindex="-1"><span class="md-label">미디어 재생 옵션…</span></div>
@@ -809,7 +836,11 @@
                   <button type="button" class="md-item" data-slide-act="set-layout:titleAndContent" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">제목 및 내용</span></button>
                   <button type="button" class="md-item" data-slide-act="set-layout:sectionHeader" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">구역 머리글</span></button>
                   <button type="button" class="md-item" data-slide-act="set-layout:twoColumn" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">콘텐츠 2개</span></button>
+                  <button type="button" class="md-item" data-slide-act="set-layout:comparison" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">비교</span></button>
+                  <button type="button" class="md-item" data-slide-act="set-layout:titleOnly" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">제목만</span></button>
                   <button type="button" class="md-item" data-slide-act="set-layout:blank" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">빈 화면</span></button>
+                  <button type="button" class="md-item" data-slide-act="set-layout:contentWithCaption" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">캡션 있는 콘텐츠</span></button>
+                  <button type="button" class="md-item" data-slide-act="set-layout:pictureWithCaption" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">캡션 있는 그림</span></button>
                 </div>
               </div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="slide-reset" role="menuitem" tabindex="-1"><span class="md-label">다시 설정</span></div>
@@ -1022,6 +1053,10 @@
               <div class="md-item" data-kinds="DOC PAGES" data-studio-menu-cmd="review-accept-all" role="menuitem" tabindex="-1"><span class="md-label">모든 변경 내용 수락</span></div>
               <div class="md-item" data-kinds="DOC PAGES" data-studio-menu-cmd="review-reject-all" role="menuitem" tabindex="-1"><span class="md-label">모든 변경 내용 거부</span></div>
               <div class="md-item" data-kinds="DOC SHEET SLIDE" data-studio-menu-cmd="review-comment" role="menuitem" tabindex="-1"><span class="md-label">새 메모</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="comment-delete" role="menuitem" tabindex="-1"><span class="md-label">삭제</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="comment-prev" role="menuitem" tabindex="-1"><span class="md-label">이전</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="comment-next" role="menuitem" tabindex="-1"><span class="md-label">다음</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="comments-show" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">메모 표시</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="review-comment" role="menuitem" tabindex="-1"><span class="md-label">주석 추가</span><span class="md-shortcut">Ctrl+Shift+K</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="review-stats" role="menuitem" tabindex="-1"><span class="md-label">단어 수</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-compare" role="menuitem" tabindex="-1"><span class="md-label">문서 비교…</span></div>
@@ -1882,7 +1917,11 @@
                   <option value="titleAndContent">제목 및 내용</option>
                   <option value="sectionHeader">구역 머리글</option>
                   <option value="twoColumn">콘텐츠 2개</option>
+                  <option value="comparison">비교</option>
+                  <option value="titleOnly">제목만</option>
                   <option value="blank">빈 화면</option>
+                  <option value="contentWithCaption">캡션 있는 콘텐츠</option>
+                  <option value="pictureWithCaption">캡션 있는 그림</option>
                 </select>
                 <label for="slide-transition-select" class="sb-size-unit">전환</label>
                 <select id="slide-transition-select" class="sb-combo slide-transition-select">
@@ -4515,7 +4554,11 @@
               <option value="titleAndContent" selected>제목 및 내용</option>
               <option value="sectionHeader">구역 머리글</option>
               <option value="twoColumn">콘텐츠 2개</option>
+              <option value="comparison">비교</option>
+              <option value="titleOnly">제목만</option>
               <option value="blank">빈 화면</option>
+              <option value="contentWithCaption">캡션 있는 콘텐츠</option>
+              <option value="pictureWithCaption">캡션 있는 그림</option>
             </select>
           </div>
           <div class="dialog-section">
@@ -4963,6 +5006,20 @@
       </div>
     </dialog>
 
+    <dialog id="slide-comments-dialog" class="tool-dialog" aria-labelledby="slide-comments-dialog-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="slide-comments-dialog-title">메모</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <ul id="slide-comments-list" class="dialog-list" role="listbox" aria-label="슬라이드의 메모 목록"></ul>
+          <div class="dialog-row"><button id="btn-slide-comment-prev" type="button" class="dialog-btn">이전</button><button id="btn-slide-comment-next" type="button" class="dialog-btn">다음</button><button id="btn-slide-comment-delete" type="button" class="dialog-btn">삭제</button></div>
+          <p id="slide-comments-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button type="button" class="dialog-btn dialog-btn-primary" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="slide-shows-dialog" class="tool-dialog" aria-labelledby="slide-shows-dialog-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="slide-shows-dialog-title">사용자 지정 쇼</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
@@ -5314,6 +5371,9 @@
     <script src="./slide-deck-lists.js"></script>
     <script src="./slide-shows.js"></script>
     <script src="./slide-section.js"></script>
+    <script src="./slide-comments.js"></script>
+    <script src="./slide-text-body.js"></script>
+    <script src="./slide-view-color.js"></script>
     <script src="./doc-symbol-dialog.js"></script>
     <script src="./doc-status-text.js"></script>
     <script src="./doc-word-count.js"></script>

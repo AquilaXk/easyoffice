@@ -77,7 +77,7 @@ fn op_item_schema(req: &CopilotRunRequest) -> (String, Option<&'static str>) {
             None,
         ),
         CopilotModule::Slide => (
-            r##"{"type":"object","properties":{"kind":{"type":"string","enum":["slide.add","slide.update","slide.add_element"]},"index":{"type":"integer","minimum":0},"slideIndex":{"type":"integer","minimum":0},"title":{"type":"string"},"body":{"type":"string"},"bullets":{"type":"array","items":{"type":"string"}},"notes":{"type":"string"},"layout":{"type":"string","enum":["titleSlide","titleAndContent","sectionHeader","twoColumn","blank"]},"transition":{"type":"string","enum":["none","fade","push","wipe","split","zoom"]},"elements":{"type":"array","items":{"$ref":"#/$defs/SlideEl"}},"element":{"$ref":"#/$defs/SlideEl"}},"required":["kind"]}"##.to_string(),
+            r##"{"type":"object","properties":{"kind":{"type":"string","enum":["slide.add","slide.update","slide.add_element"]},"index":{"type":"integer","minimum":0},"slideIndex":{"type":"integer","minimum":0},"title":{"type":"string"},"body":{"type":"string"},"bullets":{"type":"array","items":{"type":"string"}},"notes":{"type":"string"},"layout":{"type":"string","enum":["titleSlide","titleAndContent","sectionHeader","twoColumn","comparison","titleOnly","blank","contentWithCaption","pictureWithCaption"]},"transition":{"type":"string","enum":["none","fade","push","wipe","split","zoom"]},"elements":{"type":"array","items":{"$ref":"#/$defs/SlideEl"}},"element":{"$ref":"#/$defs/SlideEl"}},"required":["kind"]}"##.to_string(),
             Some(SLIDE_ELEMENT_SCHEMA),
         ),
         CopilotModule::Base => (

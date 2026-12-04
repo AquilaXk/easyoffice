@@ -113,8 +113,9 @@
       renderThumbs: () => renderThumbs(getActiveSlideIndex()),
       buildFrame: (slide, idx) => buildSlideFrame(slide, idx), paintTransition: (frame, slide, options) => paintTransition(frame, slide, options), deckAspect: () => deckAspect(), deckOrientation: () => deckOrientation(),
     };
-    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW", "TEXT_CASE", "RESET", "SELECT_PANE", "ANIM_COPY", "SHOWS", "SECTION"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
-    const slideTools = [slideFormat, slidePage, slideAnim, ...extraTools];
+    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW", "TEXT_CASE", "RESET", "SELECT_PANE", "ANIM_COPY", "SHOWS", "SECTION", "VIEW_COLOR", "TEXT_BODY"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
+    const slideComments = slideCanvas ? host.__EASYOFFICE_CREATE_SLIDE_COMMENTS__?.(deps) : null;
+    const slideTools = [slideFormat, slidePage, slideAnim, slideComments, ...extraTools];
     const showAnim = host.__EASYOFFICE_CREATE_SHOW_ANIM__?.();
     const timing = host.__EASYOFFICE_CREATE_SHOW_TIMING__?.();
     host.__EASYOFFICE_SLIDE_RUN_ACT__ = (act) => slideTools.some((m) => m?.run?.(act) === true);
@@ -292,18 +293,6 @@
       getPanels().renderSlideDeck(getActiveSlideIndex());
       noteActivity();
       setFeedback("하이퍼링크 적용: " + url);
-    }
-
-    function appendNote(text) {
-      const clean = String(text || "").trim();
-      const curSlide = deck[getActiveSlideIndex()];
-      if (!clean || !curSlide) return;
-      pushUndoSnapshot(false);
-      curSlide.notes = curSlide.notes ? curSlide.notes + "\n" + clean : clean;
-      getPanels().renderSlideDeck(getActiveSlideIndex());
-      noteActivity();
-      byId("slide-presenter-notes")?.focus?.();
-      setFeedback("슬라이드 메모 추가 완료");
     }
 
     // ---- thumbnails ------------------------------------------------------------------------
@@ -864,7 +853,7 @@
       cycleDeckAspect,
       toggleDeckOrientation,
       appendLink,
-      appendNote,
+      addComment: (text) => slideComments?.add(text) ?? false,
       runAct: (act) => host.__EASYOFFICE_SLIDE_RUN_ACT__?.(act) ?? false,      isShowing: () => showing,
     };
   }

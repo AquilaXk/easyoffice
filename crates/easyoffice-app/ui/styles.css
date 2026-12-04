@@ -168,6 +168,9 @@ select:focus-visible,
   overflow-y: auto;
   min-width: 0;
 }
+/* 보기 > 컬러/회색조: the slide and the sorter are shown in gray or black and white; the deck keeps its colors (PD-449). */
+#pane-slide[data-color-view="grayscale"] :is(.slide-stage, .slide-sorter) { filter: grayscale(1); }
+#pane-slide[data-color-view="bw"] :is(.slide-stage, .slide-sorter) { filter: grayscale(1) contrast(1000%); }
 .slide-thumb { display: flex; gap: 8px; align-items: flex-start; min-width: 0; padding: 8px 10px; color: var(--ui-text-secondary); font-size: 12px; text-align: left; border-left: 2px solid transparent; cursor: grab; }
 .slide-thumb:hover { color: var(--ui-text); background: var(--ui-hover); }
 .slide-thumb-num { flex: 0 0 auto; min-width: 1.4em; font-variant-numeric: tabular-nums; }

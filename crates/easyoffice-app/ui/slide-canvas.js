@@ -10,8 +10,8 @@
   const { STAGE_SIZES, isKnownAspect, stageSizeOf, applyStageSize } = host.__EASYOFFICE_SLIDE_STAGE_SIZE__;
   const tableSpan = host.__EASYOFFICE_SLIDE_TABLE_SPAN__;
   const LAYOUT_LABELS = Object.freeze({
-    titleSlide: "제목 슬라이드", titleAndContent: "제목 및 내용",
-    sectionHeader: "구역 머리글", twoColumn: "콘텐츠 2개", blank: "빈 화면",
+    titleSlide: "제목 슬라이드", titleAndContent: "제목 및 내용", sectionHeader: "구역 머리글", twoColumn: "콘텐츠 2개", comparison: "비교",
+    titleOnly: "제목만", blank: "빈 화면", contentWithCaption: "캡션 있는 콘텐츠", pictureWithCaption: "캡션 있는 그림",
   });
   const SHAPE_LABELS = Object.freeze({
     rect: "직사각형", roundRect: "모서리가 둥근 직사각형", ellipse: "타원",

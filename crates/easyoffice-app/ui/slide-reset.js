@@ -20,12 +20,17 @@
   const REF_W = 12192000;
   const REF_H = 6858000;
   const TITLE_AND_CONTENT = { title: [838200, 365125, 10515600, 1325563], body: [838200, 1825625, 10515600, 4381500] };
+  const CAPTION_TITLE = [839788, 457200, 3932237, 1600200];
   const LAYOUT_BOXES = Object.freeze({
     titleSlide: { title: [1524000, 1562100, 9144000, 2209800], body: [1524000, 3962400, 9144000, 1371600] },
     sectionHeader: { title: [838200, 1981200, 10515600, 1325563], body: [838200, 3429000, 10515600, 1600200] },
     titleAndContent: TITLE_AND_CONTENT,
     blank: TITLE_AND_CONTENT,
     twoColumn: { ...TITLE_AND_CONTENT, body: [838200, 1825625, 5167313, 4381500], body2: [6186487, 1825625, 5167313, 4381500] },
+    comparison: { title: [839788, 365125, 10515600, 1325563], body: [839788, 2505075, 5157787, 3684588], body2: [6172200, 2505075, 5183188, 3684588] },
+    titleOnly: TITLE_AND_CONTENT,
+    contentWithCaption: { title: CAPTION_TITLE, body: [5183188, 987425, 6172200, 4873625] },
+    pictureWithCaption: { title: CAPTION_TITLE, body: [839788, 2057400, 3932237, 3811588] },
   });
   const round2 = (v) => Math.round(v * 100) / 100;
 

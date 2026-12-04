@@ -11,7 +11,7 @@
   const ROTATE_STEP = 90;
 
   function createSlideFormat(deps, canvas) {
-    const { document, pushUndoSnapshot } = deps;
+    const { document, pushUndoSnapshot, getActiveSlideIndex } = deps;
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
     const codec = host.__EASYOFFICE_SLIDE_CANVAS_CODEC__;
     const num = (id, fallback) => {
@@ -39,16 +39,45 @@
       return gid;
     }
 
+    // The groups the last 그룹 해제 dissolved, for 다시 그룹: the index of the slide (an undo step replaces the slide objects) and the
+    // members of each group.
+    let lastUngrouped = { slideIdx: -1, groups: [] };
+
     function ungroupSelection() {
       const slide = canvas.currentSlide();
       const ids = canvas.getSelectedIds();
+      const dissolved = groupApi().dissolvable(slide, ids);
       let freed = [];
       canvas.mutateWithUndo(() => {
         freed = groupApi().ungroup(slide, ids);
         return freed.length > 0;
       });
-      if (freed.length > 0) canvas.setSelectedIds(freed);
+      if (freed.length > 0) {
+        lastUngrouped = { slideIdx: getActiveSlideIndex(), groups: dissolved };
+        canvas.setSelectedIds(freed);
+      }
       return freed;
+    }
+
+    // 다시 그룹: ties again the groups of the last 그룹 해제 that have an object in the selection.
+    function regroupSelection() {
+      const slide = canvas.currentSlide();
+      const api = groupApi();
+      const selectedIds = new Set(canvas.getSelectedIds());
+      const pending = lastUngrouped.slideIdx === getActiveSlideIndex()
+        ? lastUngrouped.groups.filter((units) => units.some((u) => api.leavesOf(slide, u).some((leaf) => selectedIds.has(leaf))))
+        : [];
+      const made = [];
+      canvas.mutateWithUndo(() => {
+        for (const units of pending) {
+          const gid = api.regroup(slide, units);
+          if (gid) made.push(gid);
+        }
+        return made.length > 0;
+      });
+      if (made.length === 0) return say("다시 그룹할 개체를 선택하세요");
+      canvas.setSelectedIds(made.flatMap((gid) => api.leavesOf(slide, gid)));
+      return made;
     }
 
     // Turns or flips everything selected about its common center, as one change.
@@ -222,6 +251,7 @@
     const ACTS = {
       group: groupSelection,
       ungroup: ungroupSelection,
+      regroup: regroupSelection,
       "rotate-right": () => transformSelection({ angle: ROTATE_STEP }),
       "rotate-left": () => transformSelection({ angle: -ROTATE_STEP }),
       "flip-h": () => transformSelection({ flipH: true }),
@@ -263,7 +293,7 @@
       }
     }
 
-    return { bind, run, groupSelection, ungroupSelection, transformSelection, openFormatShape, openParagraph, closeAll: () => ["slide-fmt-dialog", "slide-para-dialog"].forEach((id) => kit.closeDialog(id)) };
+    return { bind, run, groupSelection, ungroupSelection, regroupSelection, transformSelection, openFormatShape, openParagraph, closeAll: () => ["slide-fmt-dialog", "slide-para-dialog"].forEach((id) => kit.closeDialog(id)) };
   }
 
   host.__EASYOFFICE_CREATE_SLIDE_FORMAT__ = createSlideFormat;

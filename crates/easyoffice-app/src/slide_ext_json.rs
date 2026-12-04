@@ -10,12 +10,14 @@ use easyoffice_formats::{
     ColorScheme, DeckSettings, EasyOfficeError, ElementFx, RichImage, RichImageCrop, SlideAnim,
     SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup,
     SlideGuide, SlideMath, SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow,
-    StrictJsonValue, TableSpan, TextEffects, TextGlow, TextReflection, TextWarp,
-    COLOR_SCHEME_SLOTS, DEFAULT_ANIM_MS, GUIDE_UNITS_PER_PT, MAX_ADVANCE_MS, MAX_CROP_SIDE,
-    MAX_GUIDE_POS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SLIDE_TOTAL_IMAGE_BYTES,
+    SlideTextAnchor, SlideTextDir, StrictJsonValue, TableSpan, TextEffects, TextGlow,
+    TextReflection, TextWarp, COLOR_SCHEME_SLOTS, DEFAULT_ANIM_MS, GUIDE_UNITS_PER_PT,
+    MAX_ADVANCE_MS, MAX_CROP_SIDE, MAX_GUIDE_POS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS,
+    MAX_SLIDE_TOTAL_IMAGE_BYTES,
 };
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, Budget, JsonObject};
+use crate::slide_comments_json::{parse_comments, write_comments};
 use crate::slide_image_table::{image_by_ref, ImageRefs, ImageTable};
 use crate::slide_parity_json as parity;
 
@@ -259,6 +261,8 @@ pub(crate) fn parse_element_fx(
     fx.east_font = face(obj, "eastFont")?;
     fx.strike = flag(obj, "strike")?;
     fx.spacing_cpt = parity::parse_spc(obj)?.filter(|v| *v != 0);
+    fx.text_dir = named(obj, "textDir", SlideTextDir::parse)?;
+    fx.text_anchor = named(obj, "textAnchor", SlideTextAnchor::parse)?;
     fx.src_pad = field(obj, "srcPad").map(parse_src_pad).transpose()?;
     fx.crop = field(obj, "crop")
         .map(parse_crop)
@@ -565,6 +569,7 @@ pub(crate) fn parse_slide_ext(
         transition_ms: None,
         transition_sound: None,
         bullet_levels: parity::parse_bullet_levels(obj)?,
+        comments: parse_comments(obj)?,
     })
 }
 
@@ -785,6 +790,12 @@ pub(crate) fn write_element_fx(
         fx.strike.then_some(true),
         fx.spacing_cpt.filter(|v| *v != 0),
     );
+    if let Some(dir) = fx.text_dir {
+        let _ = write!(out, ",\"textDir\":\"{}\"", dir.as_str());
+    }
+    if let Some(anchor) = fx.text_anchor {
+        let _ = write!(out, ",\"textAnchor\":\"{}\"", anchor.as_str());
+    }
     if let Some([l, t, r, b]) = fx.src_pad {
         let _ = write!(out, ",\"srcPad\":[{l},{t},{r},{b}]");
     }
@@ -950,6 +961,7 @@ pub(crate) fn write_slide_ext(
         }
         out.push(']');
     }
+    write_comments(out, &ext.comments, push_str);
     if !ext.bullet_levels.is_empty() {
         out.push_str(",\"bulletLevels\":[");
         for (i, &lvl) in ext.bullet_levels.iter().enumerate() {

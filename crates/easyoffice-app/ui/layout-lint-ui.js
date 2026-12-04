@@ -350,7 +350,7 @@
         || (Array.isArray(slide.insertedNodes) && slide.insertedNodes.length > 0)
         || els.length > 0;
 
-      if ((layout === "titleSlide" || layout === "sectionHeader") && !hasTitle) {
+      if ((layout === "titleSlide" || layout === "sectionHeader" || layout === "titleOnly") && !hasTitle) {
         if (!collector.push({
           kind: "emptyPlaceholder",
           pageOrSlide: slideNo,
@@ -360,7 +360,7 @@
           targetId: `slide-${slideNo}-title`,
           message: `슬라이드 ${slideNo}의 제목 영역이 비어 있습니다.`,
         })) return;
-      } else if (layout === "titleAndContent" || layout === "twoColumn") {
+      } else if (["titleAndContent", "twoColumn", "comparison", "contentWithCaption", "pictureWithCaption"].includes(layout)) {
         if (!hasTitle) {
           if (!collector.push({
             kind: "emptyPlaceholder",

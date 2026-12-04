@@ -60,7 +60,15 @@ pub(super) fn parse_slide_layout(obj: &[(String, StrictJsonValue)]) -> Option<Op
             let t = s.trim();
             matches!(
                 t,
-                "titleSlide" | "titleAndContent" | "sectionHeader" | "twoColumn" | "blank"
+                "titleSlide"
+                    | "titleAndContent"
+                    | "sectionHeader"
+                    | "twoColumn"
+                    | "comparison"
+                    | "titleOnly"
+                    | "blank"
+                    | "contentWithCaption"
+                    | "pictureWithCaption"
             )
             .then(|| Some(t.to_string()))
         }

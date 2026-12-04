@@ -20,6 +20,14 @@
   const MAX_SHADOW_PT = 100;
   const MAX_FACE_CHARS = 64;
   const MAX_NAME_CHARS = 64;
+  // 텍스트 방향 (`a:bodyPr@vert`) and 텍스트 맞춤 (`@anchor`) of PD-449 by their CSS: the writing mode of the text, and where the
+  // text sits in the block direction of the box (top is the start side of the lines, so it follows a vertical text too).
+  const TEXT_DIR_WRITING = Object.freeze({
+    rotate90: { writingMode: "vertical-rl" },
+    rotate270: { writingMode: "vertical-rl", transform: "rotate(180deg)" },
+    stacked: { writingMode: "vertical-rl", textOrientation: "upright" },
+  });
+  const TEXT_ANCHOR_ALIGN = Object.freeze({ top: "start", middle: "center", bottom: "end" });
   const MAX_SPACING_CPT = 400000; // `spc` of `ST_TextPoint`, hundredths of a point either way (PD-443)
   const FX_KINDS = new Set(["textbox", "shape", "image"]);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -122,6 +130,9 @@
       // Strikethrough and character spacing of the text (PD-443): `strike="sngStrike"` and `spc` in hundredths of a point.
       if (raw.strike === true) out.strike = true;
       if (Number.isInteger(raw.spc) && raw.spc !== 0 && Math.abs(raw.spc) <= MAX_SPACING_CPT) out.spc = raw.spc;
+      // The direction and the vertical place of the text (PD-449); a name outside the lists is dropped (horizontal, default place).
+      if (Object.hasOwn(TEXT_DIR_WRITING, raw.textDir)) out.textDir = raw.textDir;
+      if (Object.hasOwn(TEXT_ANCHOR_ALIGN, raw.textAnchor)) out.textAnchor = raw.textAnchor;
     }
     return out;
   }
@@ -140,7 +151,7 @@
     return [...text].slice(0, MAX_NAME_CHARS).join("");
   }
 
-  const FX_KEYS = ["name", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc"];
+  const FX_KEYS = ["name", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc", "textDir", "textAnchor"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value
@@ -276,6 +287,15 @@
     if (el.spc) node.style.letterSpacing = round2(el.spc / 100 / (el.fontSizePt || 18)) + "em";
   }
 
+  // The direction and the vertical place of the text of a text box or shape (PD-449). A box that has neither keeps its own look; one
+  // that has either is laid out as a grid whose rows pack at the place (`align-content`), so a text with several paragraphs moves as one.
+  function paintTextBody(card, el) {
+    const node = card.querySelector(".slide-el-textbox, .slide-el-shape-text");
+    if (!node || (!el.textDir && !el.textAnchor)) return;
+    const anchor = el.textAnchor ?? (el.kind === "shape" ? "middle" : "top");
+    Object.assign(node.style, { display: "grid", gridAutoRows: "max-content", alignContent: TEXT_ANCHOR_ALIGN[anchor], ...TEXT_DIR_WRITING[el.textDir] });
+  }
+
   // Rotation, flips, shadow and outline of a freshly built element card; an interactive card also gets
   // the rotation handle.
   function applyDom(document, card, el, stage, interactive) {
@@ -288,6 +308,7 @@
     card.style.fontFamily = [el.font, el.eastFont].filter(Boolean).map((f) => `"${f}"`).join(", ");
     card.style.filter = el.shadow ? dropShadow(el.shadow, stage) : "";
     paintCharFormat(card, el);
+    paintTextBody(card, el);
     if (el.fillExt) {
       const bg = host.__EASYOFFICE_SLIDE_PARITY__?.fillExtCss?.(el.fillExt);
       if (bg) {

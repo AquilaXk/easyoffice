@@ -211,6 +211,9 @@
     if (sound) out.transitionSound = sound;
     const lvls = host.__EASYOFFICE_SLIDE_PARITY__?.normalizeBulletLevels?.(raw?.bulletLevels);
     if (lvls) out.bulletLevels = lvls;
+    // The 메모 of the slide (PD-449), `slide-comments.js`.
+    const comments = host.__EASYOFFICE_SLIDE_COMMENTS__?.normalize(raw?.comments) ?? [];
+    if (comments.length > 0) out.comments = comments;
     return out;
   }
 
