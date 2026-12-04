@@ -39,6 +39,8 @@ use crate::{
 mod defaults;
 #[path = "rich_read_ooxml/frame.rs"]
 mod frame;
+#[path = "rich_read_ooxml/generated.rs"]
+mod generated;
 #[path = "rich_read_ooxml/notes.rs"]
 mod notes;
 #[path = "rich_read_ooxml/styles.rs"]
@@ -176,8 +178,7 @@ pub(super) struct DocxWalker {
     /// Instruction text of the open complex field (`w:fldChar` begin to separate) and whether its text is open.
     field_instruction: Option<String>,
     in_instruction: bool,
-    /// The complex fields open now and the generated blocks (figures, index) and entry marks read (PD-451).
-    generated: word_blocks::GeneratedFields,
+    generated: generated::GeneratedFields, // open complex fields, generated blocks and entry marks (PD-451)
     /// The field of an open `w:fldSimple` and whether its field run is written.
     simple_field: Option<(RichField, bool)>,
     /// The field of a complex field whose result is open.

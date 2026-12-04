@@ -14,7 +14,6 @@ use crate::rich_word_blocks::{
     MAX_COLUMNS, MAX_COLUMN_TWIPS, MAX_DROP_CAP_DISTANCE_TWIPS, MAX_MATHS, MAX_MATH_BYTES,
     MAX_MATH_DEPTH, MAX_MATH_NODES, MAX_TAB_STOPS, MAX_TEXT_BOXES, MAX_TEXT_BOX_PARAGRAPHS,
 };
-use crate::rich_word_features::MAX_INDEX_MARKS;
 use crate::{normalize_hex_color, RichAlignment};
 
 /// Sorted OMML element whitelist (`ECMA-376-1` §22.1) for O(log N) lookup; `m:ctrlPr` and unknown subtrees are skipped.
@@ -859,66 +858,15 @@ pub(super) fn custom_styles(styles: &HashMap<String, DocxStyle>) -> Vec<RichStyl
     out
 }
 
-/// The complex fields of the body: how many are open, the open one that wraps a generated block with the depth it began at,
-/// and how many index entry marks were kept (a file past [`MAX_INDEX_MARKS`] keeps the first ones, as bookmarks do).
-#[derive(Default)]
-pub(super) struct GeneratedFields {
-    depth: usize,
-    block: Option<(usize, crate::rich_toc_source::RichTocSource)>,
-    marks: usize,
-}
-
 impl DocxWalker {
     pub(super) fn on_form_data(&mut self, events: &[XmlEvent<'_>]) {
         self.form_state.on_ff_data(events);
     }
 
-    /// The state of a new paragraph: inside the field of a generated block it holds that block's source.
-    pub(super) fn new_para_state(&self) -> ParaState {
-        ParaState {
-            toc_source: self
-                .generated
-                .block
-                .as_ref()
-                .map(|(_, source)| source.clone())
-                .unwrap_or_default(),
-            ..ParaState::default()
-        }
-    }
-
-    /// A field of a table of figures or an index starts here: its paragraphs (this one and the ones until it ends) are
-    /// the block's.
-    fn open_block_field(&mut self, instruction: Option<&str>) {
-        let Some(source) = instruction.and_then(crate::rich_toc_source::parse_block_instruction)
-        else {
-            return;
-        };
-        if let Some(top) = self.paras.last_mut() {
-            top.toc_source = source.clone();
-        }
-        self.generated.block = Some((self.generated.depth, source));
-    }
-
-    /// An index entry (`XE` field): it shows nothing, so it is a run of no text that holds the instruction.
-    fn push_index_mark(&mut self, code: String) -> Result<(), EasyOfficeError> {
-        if self.generated.marks >= MAX_INDEX_MARKS {
-            return Ok(());
-        }
-        self.generated.marks += 1;
-        if let Some(top) = self.paras.last_mut() {
-            self.text_budget.charge_run(code.len(), "DOCX 색인 항목")?;
-            top.runs.push(RichRun {
-                field_code: Some(code),
-                ..RichRun::default()
-            });
-        }
-        Ok(())
-    }
-
     pub(super) fn on_fld_char(&mut self, kind: Option<&str>) -> Result<(), EasyOfficeError> {
         match kind {
             Some("begin") => {
-                self.generated.depth += 1;
+                self.generated_field_begins();
                 self.field_instruction = Some(String::new());
             }
             Some("separate") if self.form_state.has_pending() => {
@@ -937,31 +885,12 @@ impl DocxWalker {
             }
             Some("separate") => {
                 let instruction = self.field_instruction.take();
-                if self.generated.block.is_none() {
-                    self.open_block_field(instruction.as_deref());
-                }
+                self.generated_field_separates(instruction.as_deref());
                 self.field_code =
                     instruction.and_then(|i| crate::rich_word_features::safe_field_code(&i));
             }
             Some("end") => {
-                if self
-                    .generated
-                    .block
-                    .as_ref()
-                    .is_some_and(|(d, _)| *d == self.generated.depth)
-                {
-                    self.generated.block = None;
-                }
-                self.generated.depth = self.generated.depth.saturating_sub(1);
-                let code = self.field_code.take().or_else(|| {
-                    let instruction = self.field_instruction.as_deref()?;
-                    crate::rich_word_features::safe_field_code(instruction)
-                });
-                if let Some(code) =
-                    code.filter(|c| crate::rich_word_features::field_code_verb(c) == "XE")
-                {
-                    self.push_index_mark(code)?;
-                }
+                self.generated_field_ends()?;
                 self.field_instruction = None;
                 self.result_field = None;
                 if let Some(ctrl) = self.form_state.finish() {
