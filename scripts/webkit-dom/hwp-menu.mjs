@@ -236,6 +236,21 @@ export const hwpMenuSteps = [
     assert.deepEqual(await texts(), before);
   }],
 
+  ["입력 ▸ 날짜/시간 in a header: the caret space of the header is not the body, so nothing is written into the body and the editor says so (PD-447)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["본문 한 줄"] }] });
+    const texts = async () => (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.map((p) => p.text);
+    const before = await texts();
+    await editorCall(page, "automation.execute", { id: "page:header-create" });
+    for (const id of ["insert:date-string", "insert:date-code"]) {
+      await editorCall(page, "automation.execute", { id });
+      assert.match(await studio.locator("#rhwp-toast-container").textContent(), /머리말·꼬리말·각주 안에는 날짜\/시간을 넣을 수 없습니다/, `${id}: the editor says why`);
+      assert.deepEqual(await texts(), before, `${id}: the body is as it was`);
+    }
+  }],
+
   ["도구 ▸ 정렬: the dialog has the official parts and 실행 puts the block's paragraphs in 가나다 order, one undo restores them (PD-447)", async (page) => {
     await openSampleWithPanel(page);
     const studio = page.frameLocator("#hwp-frame");

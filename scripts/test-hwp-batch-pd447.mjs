@@ -135,12 +135,15 @@ test("the refresh at open rewrites only the date codes of the base formats and c
       { fieldType: "date", cellField: false, command: "%y-%m-%d", value: "made by another program" },
       { fieldType: "date", cellField: false, command: "yyyy년 M월 d일 dddd", value: "2020년 1월 1일 수요일" },
     ]),
-    setDateFieldTextAtIndex: (index, text) => (calls.push([index, text]), JSON.stringify({ ok: true, changed: true })),
+    setDateFieldTexts: (pairs) => (calls.push(JSON.parse(pairs)), JSON.stringify({ ok: true, changed: JSON.parse(pairs).length })),
   };
   assert.equal(refreshDateCodes(engine, FRIDAY), 2);
-  assert.deepEqual(calls, [[1, "2026-12-04"], [5, "2026년 12월 4일 금요일"]]);
-  assert.equal(refreshDateCodes({ getFieldList: () => "not json", setDateFieldTextAtIndex: () => assert.fail("no call") }, FRIDAY), 0);
-  assert.equal(refreshDateCodes({ getFieldList: () => { throw new Error("no document"); }, setDateFieldTextAtIndex: () => assert.fail("no call") }, FRIDAY), 0);
+  assert.deepEqual(calls, [[[1, "2026-12-04"], [5, "2026년 12월 4일 금요일"]]], "one call for both codes");
+  const noCall = () => assert.fail("no call");
+  assert.equal(refreshDateCodes({ getFieldList: () => "not json", setDateFieldTexts: noCall }, FRIDAY), 0);
+  assert.equal(refreshDateCodes({ getFieldList: () => { throw new Error("no document"); }, setDateFieldTexts: noCall }, FRIDAY), 0);
+  assert.equal(refreshDateCodes({ getFieldList: () => JSON.stringify([{ fieldType: "date", command: "yyyy-MM-dd", value: "2026-12-04" }]), setDateFieldTexts: noCall }, FRIDAY), 0, "nothing to rewrite, no call");
+  assert.equal(refreshDateCodes({ getFieldList: () => JSON.stringify([{ fieldType: "date", command: "yyyy-MM-dd", value: "x" }]), setDateFieldTexts: () => { throw new Error("refused"); } }, FRIDAY), 0, "an engine refusal leaves the document as saved");
 });
 
 test("a date code is a %dte field with its format as the command, in the body and in a table cell, and survives the HWP and HWPX save", async () => {
@@ -151,7 +154,7 @@ test("a date code is a %dte field with its format as the command, in the body an
   assert.equal(body.charOffset, 2 + "2026년 12월 4일 금요일".length, "the caret comes back right after the date");
   assert.equal(bodyTexts(doc)[0], "앞 2026년 12월 4일 금요일글");
   const table = tableDocument(engine, ["가"], ["나"]);
-  const inCell = JSON.parse(table.doc.insertDateFieldInCell(0, table.para, table.control, 1, 0, 0, "yyyy-MM-dd", "2026-12-04"));
+  const inCell = JSON.parse(table.doc.insertDateFieldInCell(0, table.para, table.control, 1, 0, 0, false, "yyyy-MM-dd", "2026-12-04"));
   assert.equal(inCell.ok, true);
   assert.equal(table.doc.getTextInCell(0, table.para, table.control, 1, 0, 0, 40), "2026-12-04나");
   const fields = (d) => JSON.parse(d.getFieldList()).filter((field) => field.fieldType === "date");
@@ -161,7 +164,8 @@ test("a date code is a %dte field with its format as the command, in the body an
     assert.deepEqual(fields(reopened).map((f) => [f.command, f.value]), [["yyyy년 M월 d일 dddd", "2026년 12월 4일 금요일"]], name);
     assert.equal(bodyTexts(reopened)[0], "앞 2026년 12월 4일 금요일글", name);
     // the refresh of the open: the nth date code gets another text and that stays through a second save
-    assert.equal(JSON.parse(reopened.setDateFieldTextAtIndex(JSON.parse(reopened.getFieldList()).findIndex((f) => f.fieldType === "date"), "2027년 1월 1일 금요일")).changed, true, name);
+    const dateIndex = JSON.parse(reopened.getFieldList()).findIndex((f) => f.fieldType === "date");
+    assert.equal(JSON.parse(reopened.setDateFieldTexts(JSON.stringify([[dateIndex, "2027년 1월 1일 금요일"]]))).changed, 1, name);
     assert.equal(bodyTexts(reopened)[0], "앞 2027년 1월 1일 금요일글", name);
     for (const [again, bytes2] of formats(reopened)) {
       const second = new engine.HwpDocument(bytes2);
@@ -189,22 +193,106 @@ test("the engine refuses a date field with a long or control-character format or
   assert.throws(() => doc.insertDateField(0, 0, 0, "yyyy\u0007", "x"));
   assert.throws(() => doc.insertDateField(0, 0, 0, "yyyy", "a\nb"));
   assert.throws(() => doc.insertDateField(0, 9, 0, "yyyy", "x"), "a paragraph that is not there");
-  assert.throws(() => doc.insertDateFieldInCell(0, 0, 0, 0, 0, 0, "yyyy", "x"), "a paragraph without a table");
+  assert.throws(() => doc.insertDateFieldInCell(0, 0, 0, 0, 0, 0, false, "yyyy", "x"), "a paragraph without a table");
+  assert.throws(() => doc.insertDateFieldInCell(0, 0, 0, 0, 0, 0, true, "yyyy", "x"), "a paragraph without a text box");
   assert.equal(JSON.parse(doc.getFieldList()).filter((f) => f.fieldType === "date").length, 0, "nothing was inserted");
   assert.equal(bodyTexts(doc)[0].includes("x"), false);
-  JSON.parse(doc.insertDateField(0, 0, 0, "yyyy", "2026"));
+  JSON.parse(doc.insertDateField(0, 0, doc.getParagraphLength(0, 0), "yyyy", "2026"));
   const list = JSON.parse(doc.getFieldList());
   const clickHere = list.findIndex((field) => field.fieldType === "clickhere");
   const date = list.findIndex((field) => field.fieldType === "date");
   assert.ok(date >= 0);
-  if (clickHere >= 0) assert.throws(() => doc.setDateFieldTextAtIndex(clickHere, "2026"), "not a date code");
-  assert.throws(() => doc.setDateFieldTextAtIndex(99, "2026"), "no such field");
-  assert.throws(() => doc.setDateFieldTextAtIndex(date, "x".repeat(257)));
-  assert.equal(JSON.parse(doc.setDateFieldTextAtIndex(date, "2026")).changed, false, "the same text is no change");
+  const set = (pairs) => doc.setDateFieldTexts(JSON.stringify(pairs));
+  if (clickHere >= 0) assert.throws(() => set([[date, "2027"], [clickHere, "2026"]]), "not a date code");
+  assert.throws(() => set([[99, "2026"]]), "no such field");
+  assert.throws(() => set([[date, "x".repeat(257)]]));
+  assert.throws(() => set([[date, "a"], [date, "b"]]), "the same field twice");
+  assert.throws(() => set([[date, "a\nb"]]), "a control character");
+  assert.throws(() => doc.setDateFieldTexts("not json"));
+  assert.throws(() => set(Array.from({ length: 1025 }, () => [date, "x"])), "more than 1024");
+  assert.equal(JSON.parse(doc.getFieldList())[date].value, "2026", "a refusal changes nothing, not even the valid pairs before the bad one");
+  assert.equal(JSON.parse(set([[date, "2026"]])).changed, 0, "the same text is no change");
+  doc.free();
+});
+
+test("a date code is refused where another field starts or inside one, so two fields never share their text", async () => {
+  const engine = await loadEngine();
+  const doc = paragraphsDocument(engine, ["본문"]);
+  const first = JSON.parse(doc.insertDateField(0, 0, 0, "yyyy-MM-dd", "2026-12-04"));
+  const dates = () => JSON.parse(doc.getFieldList()).filter((field) => field.fieldType === "date").map((field) => field.value);
+  assert.throws(() => doc.insertDateField(0, 0, 0, "yyyy-MM-dd", "2020-01-01"), "where the first code starts");
+  assert.throws(() => doc.insertDateField(0, 0, 3, "yyyy-MM-dd", "2020-01-01"), "inside the first code");
+  assert.deepEqual(dates(), ["2026-12-04"], "a refusal changes nothing");
+  assert.equal(bodyTexts(doc)[0], "2026-12-04본문");
+  const next = JSON.parse(doc.insertDateField(0, 0, first.charOffset, "yyyy-MM-dd", "2027-01-01"));
+  assert.equal(next.ok, true, "right after the first code is a place of its own");
+  assert.deepEqual(dates(), ["2026-12-04", "2027-01-01"], "two codes side by side, each with its own text");
+  doc.free();
+});
+
+test("a date code in a text box is a field of the text box and survives the HWP and HWPX save; a text box of a group is refused", async () => {
+  const engine = await loadEngine();
+  const doc = paragraphsDocument(engine, ["본문"]);
+  const box = JSON.parse(doc.createShapeControl(JSON.stringify({ sectionIdx: 0, paraIdx: 0, charOffset: 0, width: 8000, height: 3000, horzOffset: 0, vertOffset: 0, shapeType: "textbox", treatAsChar: true, textWrap: "Square" })));
+  assert.equal(box.ok, true);
+  assert.equal(doc.getTextBoxControlIndex(0, box.paraIdx), box.controlIdx, "the engine names the control of the text box");
+  doc.insertTextInCell(0, box.paraIdx, box.controlIdx, 0, 0, 0, "상자");
+  const inserted = JSON.parse(doc.insertDateFieldInCell(0, box.paraIdx, box.controlIdx, 0, 0, 1, true, "yyyy-MM-dd", "2026-12-04"));
+  assert.equal(inserted.ok, true);
+  assert.equal(doc.getTextInCell(0, box.paraIdx, box.controlIdx, 0, 0, 0, 40), "상2026-12-04자");
+  assert.equal(bodyTexts(doc)[0].includes("2026-12-04"), false, "the body paragraph is not touched");
+  const dates = (d) => JSON.parse(d.getFieldList()).filter((field) => field.fieldType === "date").map((field) => [field.command, field.value]);
+  assert.deepEqual(dates(doc), [["yyyy-MM-dd", "2026-12-04"]]);
+  assert.throws(() => doc.insertDateFieldInCell(0, box.paraIdx, box.controlIdx, 1, 0, 0, true, "yyyy", "x"), "a text box of a group has no field place");
+  for (const [name, bytes] of formats(doc)) {
+    const reopened = new engine.HwpDocument(bytes);
+    assert.deepEqual(dates(reopened), [["yyyy-MM-dd", "2026-12-04"]], name);
+    reopened.free();
+  }
+  doc.free();
+});
+
+test("the refresh at open rewrites at most 256 date codes and a document of a thousand of them still opens quickly", async () => {
+  const engine = await loadEngine();
+  const { refreshDateCodes, DATE_REFRESH_MAX } = await loadTs("apps/hwp-studio/src/command/date-time-model.ts");
+  assert.equal(DATE_REFRESH_MAX, 256);
+  const doc = paragraphsDocument(engine, ["본문"]);
+  const total = 1000;
+  // Each code goes right after the one before it (the caret the engine hands back), so the codes stand side by side.
+  let offset = 0;
+  for (let i = 0; i < total; i++) offset = JSON.parse(doc.insertDateField(0, 0, offset, "yyyy-MM-dd", "2020-01-01")).charOffset;
+  const values = () => JSON.parse(doc.getFieldList()).filter((field) => field.fieldType === "date").map((field) => field.value);
+  assert.equal(values().length, total);
+  const started = performance.now();
+  const changed = refreshDateCodes(doc, FRIDAY);
+  const elapsed = performance.now() - started;
+  assert.equal(changed, DATE_REFRESH_MAX);
+  const after = values();
+  assert.equal(after.filter((value) => value === "2026-12-04").length, DATE_REFRESH_MAX);
+  assert.equal(after.filter((value) => value === "2020-01-01").length, total - DATE_REFRESH_MAX, "the codes after the bound keep their saved text");
+  assert.ok(elapsed < 3000,`the refresh of ${total} codes took ${elapsed.toFixed(0)} ms`);
   doc.free();
 });
 
 // ─── 정렬 ───────────────────────────────────────────────────────────────────────────────────
+
+test("the engine's 20000-item bound: exactly 20001 valid paragraphs are refused and 20000 are moved", async () => {
+  const engine = await loadEngine();
+  const doc = engine.HwpDocument.createEmpty();
+  doc.createBlankDocument();
+  const count = 20003;
+  doc.pasteHtml(0, 0, 0, Array.from({ length: count }, (_, i) => `<p>항목${i}</p>`).join(""));
+  assert.equal(doc.getParagraphCount(0), count);
+  const rotate = (n) => Uint32Array.from({ length: n }, (_, i) => (i + 1) % n);
+  const at = (index) => doc.getTextRange(0, index, 0, 20);
+  const [first, second, last] = [at(1), at(2), at(20000)];
+  // 20001 items starting at paragraph 1 are all inside the document, so only the bound refuses them.
+  assert.throws(() => doc.permuteParagraphs(0, 1, rotate(20001)), /2~20000/);
+  assert.deepEqual([at(1), at(2), at(20000)], [first, second, last], "a refusal changes nothing");
+  assert.deepEqual(JSON.parse(doc.permuteParagraphs(0, 1, rotate(20000))), { ok: true, count: 20000 });
+  assert.deepEqual([at(1), at(20000)], [second, first], "the bound itself is moved: every paragraph takes the place of the one before it");
+  doc.free();
+});
 
 test("the sort order: 가나다, code, fields, the settings, stable", async () => {
   const { sortOrder, DEFAULT_SORT_OPTIONS, isIdentityOrder } = await loadTs("apps/hwp-studio/src/command/sort-model.ts");
@@ -275,7 +363,6 @@ test("permuteParagraphs and permuteCellParagraphs refuse a bad order, a bad rang
   assert.throws(() => doc.permuteParagraphs(0, 3, Uint32Array.from([1, 0])), "past the last paragraph");
   assert.throws(() => doc.permuteParagraphs(0, 0, Uint32Array.from([1, 0, 2, 3])), "the first paragraph holds the section definition");
   assert.throws(() => doc.permuteParagraphs(3, 0, Uint32Array.from([1, 0])), "no such section");
-  assert.throws(() => doc.permuteParagraphs(0, 0, new Uint32Array(20001).map((_, i) => (i + 1) % 20001)), "more than the bound");
   assert.deepEqual(bodyTexts(doc), before, "a refusal changes nothing");
   doc.free();
 
