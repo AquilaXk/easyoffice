@@ -756,6 +756,20 @@
 .slide-thumb.is-hidden-slide { opacity: 0.55; }
 .slide-thumb.is-hidden-slide .slide-thumb-num { text-decoration: line-through; }
 .tool-dialog #slide-anim-list:empty::before { content: "애니메이션 없음"; }
+/* 선택 창·사용자 지정 쇼·구역 (PD-445): the lists of the dialogs and the header rows of the thumbnail list, drawn with the shell's tokens. */
+.tool-dialog #slide-select-list:empty::before { content: "개체 없음"; }
+.tool-dialog #slide-shows-list:empty::before { content: "사용자 지정 쇼 없음"; }
+.tool-dialog #slide-shows-source, .tool-dialog #slide-shows-members, .tool-dialog #slide-select-list { max-height: 180px; }
+.tool-dialog .slide-select-row { display: flex; align-items: center; gap: 6px; }
+.tool-dialog .slide-select-row.is-hidden .slide-select-name { color: var(--color-text-muted); text-decoration: line-through; }
+.tool-dialog .slide-select-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tool-dialog .slide-select-eye { display: inline-flex; align-items: center; flex: 0 0 auto; padding: 0 2px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.tool-dialog .slide-select-row.is-hidden .slide-select-eye { color: var(--color-text-muted); }
+.slide-section-head { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 4px 6px; color: var(--ui-text); font-size: 12px; font-weight: 700; background: var(--ui-hover); }
+.slide-section-toggle { display: inline-flex; align-items: center; flex: 0 0 auto; padding: 0 2px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.slide-section-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slide-section-count { flex: 0 0 auto; color: var(--ui-text-muted); font-weight: 400; }
+.slide-thumb[hidden] { display: none; }
 .slide-guide-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
 .slide-grid { position: absolute; inset: 0; background-image: linear-gradient(to right, var(--ui-border) 1px, transparent 1px), linear-gradient(to bottom, var(--ui-border) 1px, transparent 1px); }
 .slide-ruler { position: absolute; background-color: var(--ui-bg); background-image: linear-gradient(to right, var(--ui-text-muted) 1px, transparent 1px); }

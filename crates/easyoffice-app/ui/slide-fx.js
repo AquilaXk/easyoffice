@@ -19,6 +19,7 @@
   const MAX_SPACE_PT = 200;
   const MAX_SHADOW_PT = 100;
   const MAX_FACE_CHARS = 64;
+  const MAX_NAME_CHARS = 64;
   const MAX_SPACING_CPT = 400000; // `spc` of `ST_TextPoint`, hundredths of a point either way (PD-443)
   const FX_KINDS = new Set(["textbox", "shape", "image"]);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -72,7 +73,12 @@
   // The effect properties of `raw` that apply to an element of `kind`; tables and charts take none.
   function normalize(raw, kind) {
     const out = {};
-    if (!raw || !FX_KINDS.has(kind)) return out;
+    if (!raw) return out;
+    // The name the selection pane shows and whether the object is hidden (PD-445) belong to every kind.
+    const name = cleanObjectName(raw.name);
+    if (name) out.name = name;
+    if (raw.hidden === true) out.hidden = true;
+    if (!FX_KINDS.has(kind)) return out;
     const rot = round2(((finite(raw.rot, 0) % 360) + 360) % 360);
     if (rot > 0 && rot < 360) out.rot = rot;
     if (raw.flipH === true) out.flipH = true;
@@ -128,7 +134,13 @@
     return cps.length > 0 ? cps.slice(0, MAX_FACE_CHARS).join("") : "";
   }
 
-  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc"];
+  // An object name: one line of at most 64 characters, no control characters (the file engine's `clean_name`).
+  function cleanObjectName(raw) {
+    const text = String(raw ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+    return [...text].slice(0, MAX_NAME_CHARS).join("");
+  }
+
+  const FX_KEYS = ["name", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value
@@ -267,6 +279,11 @@
   // Rotation, flips, shadow and outline of a freshly built element card; an interactive card also gets
   // the rotation handle.
   function applyDom(document, card, el, stage, interactive) {
+    // A hidden object (selection pane, PD-445) is in the model but not on the stage, in the show, in a thumbnail or in print.
+    if (el.hidden) {
+      card.hidden = true;
+      card.style.display = "none";
+    }
     card.style.transform = el.rot ? `rotate(${el.rot}deg)` : "";
     card.style.fontFamily = [el.font, el.eastFont].filter(Boolean).map((f) => `"${f}"`).join(", ");
     card.style.filter = el.shadow ? dropShadow(el.shadow, stage) : "";
@@ -301,6 +318,6 @@
   }
 
   host.__EASYOFFICE_SLIDE_FX__ = {
-    BULLET_CHARS, NUMBER_STYLES, MAX_CROP_SIDE, normalize, normalizeCrop, normalizeSrcPad, cropImage, clear, withFx, paintText, beginTextEdit, applyDom, markerFor, hex6, decorationOf,
+    BULLET_CHARS, NUMBER_STYLES, MAX_CROP_SIDE, cleanObjectName, normalize, normalizeCrop, normalizeSrcPad, cropImage, clear, withFx, paintText, beginTextEdit, applyDom, markerFor, hex6, decorationOf,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

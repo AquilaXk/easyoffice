@@ -650,7 +650,7 @@
     FONT_PRESETS, SOUND_LABELS, MAX_MASTER_ELEMENTS, MAX_LEVEL,
     normalizeFontScheme, normalizeMasterDefaults, normalizeFillExt, wireFillExt, fillExtCss,
     normalizeParagraphs, normalizeMediaOpts, normalizeSound, normalizeBulletLevels,
-    applyRunPatchToElement, applyParaPatchToElement, runsInRange, paintRichParagraphs, paintMasterLayer, playAnimSound,
+    elementToParagraphs, applyRunPatchToElement, applyParaPatchToElement, runsInRange, paintRichParagraphs, paintMasterLayer, playAnimSound,
   };
   host.__EASYOFFICE_CREATE_SLIDE_PARITY__ = createSlideParity;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

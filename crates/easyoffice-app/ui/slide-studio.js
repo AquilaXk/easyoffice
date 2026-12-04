@@ -85,6 +85,8 @@
     let menuIdx = -1;
     let showIdx = 0;
     let showStartIdx = 0;
+    let showSeq = null;
+    let showPos = 0;
     let arrivedBack = false;
     let showing = false;
     let fullscreenEntered = false;
@@ -108,9 +110,10 @@
     // `run(act)` for its menu items, `bind()` and `closeAll()`. `ops` is what they take from the studio.
     const ops = {
       moveSlide: (from, to) => moveSlide(from, to), setDeckSize: (...a) => setDeckSize(...a), startShow: (...a) => startShow(...a),
+      renderThumbs: () => renderThumbs(getActiveSlideIndex()),
       buildFrame: (slide, idx) => buildSlideFrame(slide, idx), paintTransition: (frame, slide, options) => paintTransition(frame, slide, options), deckAspect: () => deckAspect(), deckOrientation: () => deckOrientation(),
     };
-    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
+    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW", "TEXT_CASE", "RESET", "SELECT_PANE", "ANIM_COPY", "SHOWS", "SECTION"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
     const slideTools = [slideFormat, slidePage, slideAnim, ...extraTools];
     const showAnim = host.__EASYOFFICE_CREATE_SHOW_ANIM__?.();
     const timing = host.__EASYOFFICE_CREATE_SHOW_TIMING__?.();
@@ -173,6 +176,7 @@
           aspect: deckAspect(),
           orientation: deckOrientation(),
           ...host.__EASYOFFICE_SLIDE_EXT__.deckWire(deck[0]),
+          ...(deck.some((s) => s.shows?.length > 0) ? { shows: structuredClone(host.__EASYOFFICE_SLIDE_LISTS__.showsOf(deck)) } : {}),
         });
         return deck.length - 1;
       });
@@ -181,7 +185,11 @@
     function duplicateSlide(idx = getActiveSlideIndex()) {
       if (!deck[idx]) return;
       applyDeckChange(() => {
-        deck.splice(idx + 1, 0, structuredClone(deck[idx]));
+        // The copy is a slide of its own: a new id for the custom shows, and a section starts only where its first slide is (PD-445).
+        const copy = structuredClone(deck[idx]);
+        copy.uid = host.__EASYOFFICE_SLIDE_LISTS__.newUid();
+        delete copy.section;
+        deck.splice(idx + 1, 0, copy);
         return idx + 1;
       });
     }
@@ -193,7 +201,10 @@
         return;
       }
       applyDeckChange(() => {
+        // The section that started at the slide goes on from the next one (PD-445).
+        const marker = deck[idx].section;
         deck.splice(idx, 1);
+        if (marker && deck[idx] && !deck[idx].section) deck[idx].section = marker;
         return Math.min(idx, deck.length - 1);
       });
       setFeedback("슬라이드를 삭제했습니다");
@@ -321,6 +332,8 @@
     function renderThumbs(activeIdx) {
       const list = byId("slide-thumb-list");
       if (!list) return;
+      // A deck with sections has header rows among the buttons (PD-445).
+      if (host.__EASYOFFICE_SLIDE_SECTION__?.renderThumbs(list, deck, activeIdx, buildThumb, fillThumb)) return;
       const items = list.children;
       if (items.length !== deck.length) {
         list.replaceChildren(...deck.map((s, i) => buildThumb(s, i, i === activeIdx)));
@@ -473,8 +486,10 @@
       if (!deck.length) return false;
       const cur = getActiveSlideIndex();
       let next = -1;
-      if (ev.key === "ArrowUp") next = Math.max(0, cur - 1);
-      else if (ev.key === "ArrowDown") next = Math.min(deck.length - 1, cur + 1);
+      // The slides of a folded section are skipped (PD-445).
+      const step = host.__EASYOFFICE_SLIDE_SECTION__?.stepVisible;
+      if (ev.key === "ArrowUp") next = step ? step(deck, cur, -1) : Math.max(0, cur - 1);
+      else if (ev.key === "ArrowDown") next = step ? step(deck, cur, 1) : Math.min(deck.length - 1, cur + 1);
       else if (ev.key === "Home") next = 0;
       else if (ev.key === "End") next = deck.length - 1;
       else return false;
@@ -607,9 +622,10 @@
 
     // 쇼 설정: the show moves on by itself after the slide's wait (`advanceAfterMs`) unless it is set to move by hand.
     function cueAutoAdvance(slide) {
-      const state = { manual: Boolean(deck[0]?.manualAdvance), loop: Boolean(deck[0]?.showLoop), isLast: nextShown(showIdx + 1) >= deck.length };
+      const isLast = showSeq ? showPos >= showSeq.length - 1 : nextShown(showIdx + 1) >= deck.length;
+      const state = { manual: Boolean(deck[0]?.manualAdvance), loop: Boolean(deck[0]?.showLoop), isLast };
       timing?.cue(slide, state, () => {
-        if (showing) goTo(nextIndexOfShow());
+        if (showing) goNext();
       });
     }
 
@@ -619,10 +635,18 @@
       return next < 0 ? deck.length : next;
     }
 
+    // A custom show (PD-445) plays its own list of slides, in its order: `showSeq` holds their places in the deck and `showPos` the
+    // one shown. The next step is the next entry, the first again when the show repeats, or the end.
+    function goNext() {
+      if (!showSeq) return goTo(nextIndexOfShow());
+      const pos = showPos + 1 < showSeq.length ? showPos + 1 : deck[0]?.showLoop ? 0 : -1;
+      return pos < 0 ? endShow() : goTo(showSeq[pos], pos);
+    }
+
     function paintShowChrome() {
       const slide = deck[showIdx];
-      const next = deck[showIdx + 1];
-      byId("slide-show-counter").textContent = showIdx + 1 + " / " + deck.length;
+      const next = showSeq ? deck[showSeq[showPos + 1]] : deck[showIdx + 1];
+      byId("slide-show-counter").textContent = (showSeq ? showPos + 1 : showIdx + 1) + " / " + (showSeq ? showSeq.length : deck.length);
       byId("slide-show-notes").textContent = String(slide?.notes || "").trim() || "(노트 없음)";
       byId("slide-show-next").textContent = next ? slideLabel(next) : "(마지막 슬라이드)";
       byId("slide-show-timer").textContent = formatElapsed(elapsedSeconds);
@@ -658,7 +682,11 @@
       if (showing || getActiveModule() !== "SLIDE" || deck.length === 0) return;
       getPanels().syncActiveSlideDomStylesToDeck();
       closeMenu();
-      showIdx = fromCurrent ? Math.min(getActiveSlideIndex(), deck.length - 1) : Math.min(nextShown(0), deck.length - 1);
+      // A custom show names the slides it plays (`options.sequence`, places in the deck), hidden ones included.
+      showSeq = Array.isArray(options.sequence) ? options.sequence.filter((i) => deck[i]) : null;
+      if (showSeq?.length === 0) showSeq = null;
+      showPos = 0;
+      showIdx = showSeq ? showSeq[0] : fromCurrent ? Math.min(getActiveSlideIndex(), deck.length - 1) : Math.min(nextShown(0), deck.length - 1);
       showStartIdx = showIdx;
       showing = true;
       elapsedSeconds = 0;
@@ -687,15 +715,17 @@
       if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
         Promise.resolve(document.exitFullscreen()).catch(() => {});
       }
-      if (showIdx !== showStartIdx && deck[showIdx]) getPanels().switchToSlideIndex(showIdx);
+      if (!showSeq && showIdx !== showStartIdx && deck[showIdx]) getPanels().switchToSlideIndex(showIdx);
+      showSeq = null;
       returnFocusEl?.focus?.();
       returnFocusEl = null;
       extraTools.forEach((m) => m?.onShow?.("end"));
     }
 
-    function goTo(idx) {
+    function goTo(idx, pos) {
       if (idx >= deck.length) return endShow();
       showIdx = Math.max(0, idx);
+      if (showSeq) showPos = pos ?? Math.max(0, showSeq.indexOf(showIdx));
       delete byId("slide-show-overlay").dataset.screen;
       paintShowSlide();
     }
@@ -716,16 +746,16 @@
     // The next click of the slide's animations, or the next slide once they have all played.
     function advance() {
       if (showAnim?.next()) return;
-      goTo(nextIndexOfShow());
+      goNext();
     }
 
     // The last played click taken back, or the previous slide shown as it ends.
     function retreat() {
       if (showAnim?.back()) return;
-      const prev = prevShown(showIdx - 1);
+      const prev = showSeq ? (showPos > 0 ? showSeq[showPos - 1] : -1) : prevShown(showIdx - 1);
       if (prev < 0) return;
       arrivedBack = true;
-      goTo(prev);
+      goTo(prev, showSeq ? showPos - 1 : undefined);
     }
 
     function toggleScreen(color) {
@@ -742,8 +772,8 @@
       if (k === "Escape") endShow();
       else if (NEXT_KEYS.has(k)) advance();
       else if (PREV_KEYS.has(k)) retreat();
-      else if (k === "Home") goTo(Math.min(nextShown(0), deck.length - 1));
-      else if (k === "End") goTo(Math.max(prevShown(deck.length - 1), 0));
+      else if (k === "Home") goTo(showSeq ? showSeq[0] : Math.min(nextShown(0), deck.length - 1), showSeq ? 0 : undefined);
+      else if (k === "End") goTo(showSeq ? showSeq.at(-1) : Math.max(prevShown(deck.length - 1), 0), showSeq ? showSeq.length - 1 : undefined);
       else if (lower === "b") toggleScreen("black");
       else if (lower === "w") toggleScreen("white");
       else if (lower === "p") {

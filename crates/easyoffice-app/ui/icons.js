@@ -123,6 +123,14 @@
     printer: ["M7 8V4h10v4", "M5 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1", "M7 14h10v6H7z"],
     "file-export-pdf": ["M6 3h8l5 5v13H6z", "M14 3v5h5", "M12 11v6", "M9.5 14.5L12 17l2.5-2.5"],
     autosum: ["M18 6H7l5.5 6L7 18h11"],
+    // Lucide `eye` and `eye-off` (ISC, see THIRD_PARTY_NOTICES.md): the show/hide switch of the slide window's selection pane (PD-445).
+    eye: ["M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0", circle(12, 12, 3)],
+    "eye-off": [
+      "M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49",
+      "M14.084 14.158a3 3 0 0 1-4.242-4.242",
+      "M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143",
+      "m2 2 20 20",
+    ],
   });
 
   function createIcon(document, name) {

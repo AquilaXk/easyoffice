@@ -73,6 +73,9 @@
       }
     }
 
+    // The other text commands (대/소문자 바꾸기, 모든 서식 지우기, PD-445) take the selected text the same way.
+    canvas.selectionRangeOf = captureSelectionRange;
+
     function openDialog() {
       const els = selectedTexts();
       const fb = document.getElementById("status-command-feedback");
