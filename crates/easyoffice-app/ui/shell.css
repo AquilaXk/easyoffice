@@ -332,6 +332,11 @@
 #sheet-evalformula-dialog { width: min(520px, calc(100vw - 32px)); }
 #sheet-evalformula-box { flex: 1; min-width: 0; min-height: 3em; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
 #sheet-errcheck-dialog { width: min(560px, calc(100vw - 32px)); }
+/* 오류 검사 (sheet-error-check.js): the cell and its error on the left, the buttons in a column on the right, as the hyperlink dialog lays them out. */
+#sheet-errcheck-dialog .dialog-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 150px; }
+#sheet-errcheck-dialog .dialog-wrap > .dialog-title { grid-column: 1 / -1; }
+#sheet-errcheck-dialog .dialog-wrap > .dialog-body { padding: var(--space-10) var(--space-6) var(--space-8) var(--space-10); min-width: 0; }
+#sheet-errcheck-dialog .dialog-wrap > .dialog-footer { padding: var(--space-10) var(--space-6) var(--space-8) 0; display: flex; flex-direction: column; justify-content: flex-start; gap: var(--space-4); border: 0; background: transparent; }
 #sheet-name-use-menu { max-height: min(440px, calc(100vh - 24px)); overflow-y: auto; }
 /* The preview of a conditional formatting rule (sheet-cf-preview.js): a data bar, the colors of a scale, the icons of a set, or "123" in the look of the rule. Colors come from custom properties. */
 .cfp { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 72px; height: 20px; font-size: var(--font-size-sm); pointer-events: none; }
