@@ -23,16 +23,9 @@ function pngBytes(width, height) {
   return out;
 }
 
-// A browser storage for the template store (the harness window has none).
-const memoryStorage = () => {
-  const map = new Map();
-  return { getItem: (key) => map.get(key) ?? null, setItem: (key, value) => map.set(key, String(value)) };
-};
-
 async function openPages(width = 100, height = 50) {
   const selection = createSelection();
   const h = await createWorkspaceHarness({ selection, search: "?module=DOC&win=w-pd453" });
-  h.host.localStorage ??= memoryStorage();
   await flushAsyncTurns(10);
   const editor = h.document.getElementById("doc-editor");
   editor.dataset.eoDocFlavor = "pages";
@@ -119,21 +112,35 @@ test("섹션 나누기 ends the section at the caret and starts a new one", asyn
   assert.equal(feedback(h), "구역 나누기를 넣을 문단 안에 커서를 놓으세요");
 });
 
-test("페이지 썸네일 opens a left column with one card per page and closes again", async () => {
+// The print preview's pages as the test window can give them (its layout has no measures): a node per page and the paper.
+function stubPreview(h, texts) {
+  const nodes = texts.map((text) => {
+    const page = h.document.createElement("div");
+    page.className = "eo-print-page eo-print-doc-page";
+    page.textContent = text;
+    return page;
+  });
+  const calls = { builds: 0 };
+  h.host.__EASYOFFICE_OFFICE_PRINT__.buildPreview = async () => {
+    calls.builds += 1;
+    return { pages: nodes, pageSizesMm: nodes.map(() => ({ width: 210, height: 297 })), paperMm: { width: 210, height: 297 } };
+  };
+  return { nodes, calls };
+}
+
+test("페이지 썸네일 shows the render of every page, shrunk, marks the caret's page and goes to a page", async () => {
   const h = await openPages();
   const pane = byId(h, "pages-thumbs");
   assert.equal(pane.hidden, true);
-  // The layout pass has no measures in the test window: two pages are given, the second one holding the picture's paragraph.
   const second = h.document.createElement("p");
   second.textContent = "둘째 쪽 글";
   h.editor.appendChild(second);
   const scrolled = [];
   second.scrollIntoView = (options) => scrolled.push(options);
+  const { nodes } = stubPreview(h, ["본문 글", "둘째 쪽 글"]);
   Object.assign(h.host.__EASYOFFICE_DOC_PAGES__, {
-    layoutNow: () => ({}),
     pageCount: () => 2,
     currentPage: () => 2,
-    geometry: () => ({ width: 794, height: 1123 }),
     blockPages: () => [
       { el: h.para, page: 1, endPage: 1 },
       { el: second, page: 2, endPage: 2 },
@@ -144,60 +151,74 @@ test("페이지 썸네일 opens a left column with one card per page and closes 
   assert.equal(feedback(h), "페이지 썸네일 보기");
   const cards = [...byId(h, "pages-thumbs-list").children];
   assert.deepEqual(cards.map((card) => card.dataset.page), ["1", "2"]);
-  assert.equal(cards[0].querySelector(".pages-thumb-paper").textContent.includes("본문 글"), true);
-  assert.equal(cards[1].querySelector(".pages-thumb-paper").textContent, "둘째 쪽 글");
+  const sheet = cards[0].querySelector(".pages-thumb-sheet");
+  assert.equal(sheet.firstChild, nodes[0], "the card holds the page node of the print preview itself");
+  assert.ok(nodes[0].hasAttribute("inert"), "a page node takes no caret, no link and no control");
+  assert.equal(Math.round(Number.parseFloat(sheet.style.width)), 794, "the paper at its own size, then zoomed");
+  assert.ok(Number(sheet.style.zoom) < 0.2, "shrunk to the column: " + sheet.style.zoom);
   assert.equal(cards[1].getAttribute("aria-current"), "page", "the page the caret is on");
   assert.equal(cards[0].getAttribute("aria-current"), null);
   h.userClick(cards[1]);
   assert.equal(scrolled.length, 1, "a click scrolls to the first block of the page");
   h.userClick(byId(h, "btn-pages-thumbs-close"));
   assert.equal(pane.hidden, true);
+  assert.equal(byId(h, "pages-thumbs-list").children.length, 0, "a closed column holds no page nodes");
 });
 
-test("템플릿으로 별도 저장 adds a template of the text and tables to the gallery, and checks its input", async () => {
+test("페이지 썸네일 draws at most 500 pages and says so, and tells why when the pages cannot be built", async () => {
   const h = await openPages();
-  const templates = h.host.__EASYOFFICE_PAGES_TEMPLATES__;
-  h.editor.replaceChildren();
-  build(h.document, h.editor, p("제목 글"));
-  const table = h.document.createElement("table");
-  const tr = h.document.createElement("tr");
-  const td = h.document.createElement("td");
-  td.textContent = "칸";
-  tr.appendChild(td);
-  table.appendChild(tr);
-  h.editor.appendChild(table);
+  const many = Array.from({ length: 503 }, (_, i) => "쪽 " + (i + 1));
+  stubPreview(h, many);
+  Object.assign(h.host.__EASYOFFICE_DOC_PAGES__, { pageCount: () => many.length, currentPage: () => 1, blockPages: () => [] });
+  await run(h, "view-page-thumbnails");
+  assert.equal(byId(h, "pages-thumbs-list").children.length, h.host.__EASYOFFICE_PAGES_THUMBS__.MAX_THUMBS);
+  assert.equal(byId(h, "pages-thumbs-note").textContent, "처음 500쪽만 표시합니다 (전체 503쪽)");
+  h.userClick(byId(h, "btn-pages-thumbs-close"));
+  h.host.__EASYOFFICE_OFFICE_PRINT__.buildPreview = async () => {
+    throw new Error("인쇄 범위가 너무 커서 한 번에 인쇄할 수 없습니다.");
+  };
+  await run(h, "view-page-thumbnails");
+  assert.equal(byId(h, "pages-thumbs-list").children.length, 0);
+  assert.equal(byId(h, "pages-thumbs-note").textContent, "인쇄 범위가 너무 커서 한 번에 인쇄할 수 없습니다.");
+});
+
+test("템플릿으로 별도 저장 asks for a name and saves the whole document as a .dotx through the export, and keeps nothing in the browser storage", async () => {
+  const h = await openPages();
+  const stored = [];
+  h.host.localStorage = { getItem: () => null, setItem: (...args) => stored.push(args) };
+  const exported = [];
+  h.host.__EASYOFFICE_EXPORT_AS__ = async (ext, name) => exported.push([ext, name]);
   await run(h, "pages-template-save");
   assert.equal(byId(h, "pages-template-dialog").open, true);
-  byId(h, "pages-template-name").value = "";
-  h.userClick(byId(h, "btn-pages-template-add"));
-  assert.match(byId(h, "pages-template-status").textContent, /이름은 1자 이상/);
-  byId(h, "pages-template-name").value = "내 보고서";
-  h.userClick(byId(h, "btn-pages-template-add"));
-  await flushAsyncTurns(4);
+  assert.equal(h.document.getElementById("btn-pages-template-add"), null, "no template kept apart from the file");
+  const save = byId(h, "btn-pages-template-file");
+  for (const bad of ["", "   ", "가".repeat(65)]) {
+    byId(h, "pages-template-name").value = bad;
+    h.userClick(save);
+    await flushAsyncTurns(4);
+    assert.match(byId(h, "pages-template-status").textContent, /1자 이상 64자 이하/, JSON.stringify(bad));
+    assert.equal(byId(h, "pages-template-dialog").open, true);
+  }
+  assert.deepEqual(exported, []);
+  byId(h, "pages-template-name").value = "  내 보고서  ";
+  h.userClick(save);
+  await flushAsyncTurns(6);
+  assert.deepEqual(exported, [["dotx", "내 보고서"]]);
   assert.equal(byId(h, "pages-template-dialog").open, false);
-  const [mine] = templates.list();
-  assert.equal(mine.name, "내 보고서");
-  assert.equal(mine.category, "나의 템플릿");
-  assert.deepEqual(mine.blocks, [{ tag: "p", text: "제목 글" }, { tag: "table", rows: [["칸"]] }]);
-  assert.equal(templates.addTemplate("내 보고서", h.editor).error, "같은 이름의 템플릿이 있습니다");
+  assert.deepEqual(stored, [], "nothing of the document goes to the browser storage");
 });
 
-test("a template the store holds with a tag or a size past the limits is left out", async () => {
+test("the .dotx export is in the document export list and cleans a hostile file name", async () => {
   const h = await openPages();
-  const templates = h.host.__EASYOFFICE_PAGES_TEMPLATES__;
-  const good = { id: "a", name: "정상", blocks: [{ tag: "p", text: "글" }] };
-  const bad = [
-    { id: "b", name: "스크립트", blocks: [{ tag: "script", text: "x" }] },
-    { id: "c", name: "긴 글", blocks: [{ tag: "p", text: "가".repeat(4001) }] },
-    { id: "d", name: "", blocks: [{ tag: "p", text: "글" }] },
-    { id: "e", name: "빈 표", blocks: [{ tag: "table", rows: [] }] },
-  ];
-  h.host.localStorage.setItem(templates.STORE_KEY, JSON.stringify([good, ...bad]));
-  assert.deepEqual(templates.list().map((t) => t.name), ["정상"]);
-  h.host.localStorage.setItem(templates.STORE_KEY, "{not json");
-  assert.deepEqual(templates.list(), []);
-  const huge = h.document.createElement("p");
-  huge.textContent = "가".repeat(4001);
-  h.editor.replaceChildren(huge);
-  assert.match(templates.addTemplate("긴 문서", h.editor).error, /4000자/);
+  const ui = h.host.__EASYOFFICE_EXPORT_UI__;
+  assert.ok(ui.formatsForModule("DOC").some((item) => item.ext === "dotx"));
+  const clean = (raw) => ui.sanitizeBaseName(raw, "EasyOffice_문서");
+  assert.equal(clean("../../etc/passwd"), "passwd");
+  assert.equal(clean("a\\b\\서식.dotx"), "서식");
+  assert.equal(clean("서식.dotx"), "서식", "the extension is not doubled");
+  assert.equal(clean("CON"), "_CON");
+  assert.equal(clean("보\u0000고\u0007서"), "보고서");
+  assert.equal(clean(".."), "EasyOffice_문서");
+  assert.ok(Array.from(clean("가".repeat(500))).length <= 120);
+  assert.equal(clean("a:b*c?"), "a_b_c_");
 });

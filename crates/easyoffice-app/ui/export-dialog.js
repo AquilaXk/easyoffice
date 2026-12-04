@@ -8,6 +8,7 @@
   const EXPORT_SPECS = Object.freeze({
     DOC: [
       { ext: "docx", label: "DOCX 문서 (.docx)" },
+      { ext: "dotx", label: "DOCX 서식 파일 (.dotx)" },
       { ext: "odt", label: "ODF 텍스트 (.odt)" },
       { ext: "rtf", label: "RTF 문서 (.rtf)" },
       { ext: "pages", label: "Pages 문서 (.pages)" },
@@ -49,7 +50,7 @@
     ],
   });
 
-  const KNOWN_EXT_RE = /\.(?:docx|doc|odt|rtf|pages|md|markdown|txt|xlsx|xls|ods|csv|tsv|pptx|ppsx|ppt|odp|pdf|eobase|eoboard|hwpx|hwp)$/i;
+  const KNOWN_EXT_RE = /\.(?:docx|dotx|doc|odt|rtf|pages|md|markdown|txt|xlsx|xls|ods|csv|tsv|pptx|ppsx|ppt|odp|pdf|eobase|eoboard|hwpx|hwp)$/i;
   const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 
   function formatsForModule(mod) {
@@ -281,6 +282,8 @@
     }
 
     function bind() {
+      // The export by name for the commands that save one fixed format (`pages-templates.js`).
+      host.__EASYOFFICE_EXPORT_AS__ = exportAsFormat;
       const dialog = document.getElementById("export-dialog");
       const select = document.getElementById("export-format-select");
       const status = document.getElementById("export-dialog-status");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // The Pages window steps of PD-453 in a real WebKit: 섹션 나누기 on the real caret, 페이지 썸네일 beside the real page layout,
-// 마스크 해제 and 원본 크기 on a real picture, and 템플릿으로 별도 저장 kept in the browser's storage across a reload.
+// 마스크 해제 and 원본 크기 on a real picture, and 템플릿으로 별도 저장 as a .dotx file the engine reads back with its formats.
 
 const EDITOR = "#doc-editor";
 const menu = (page, cmd) => page.evaluate((name) => document.querySelector(`.md-item[data-studio-menu-cmd="${name}"]`).click(), cmd);
@@ -62,8 +62,11 @@ export const pagesPd453Steps = [
     await fill(page, ["첫 쪽 글", "둘째 쪽 글", "셋째 쪽 글"]);
     await menu(page, "view-page-thumbnails");
     await page.waitForFunction(() => document.querySelectorAll("#pages-thumbs-list .pages-thumb").length === 3);
-    const texts = await page.$$eval("#pages-thumbs-list .pages-thumb-paper", (nodes) => nodes.map((n) => n.textContent));
-    assert.deepEqual(texts, ["첫 쪽 글", "둘째 쪽 글", "셋째 쪽 글"]);
+    const texts = await page.$$eval("#pages-thumbs-list .pages-thumb-sheet .eo-print-doc-page .eo-print-unit", (nodes) => nodes.map((n) => n.textContent));
+    assert.deepEqual(texts, ["첫 쪽 글", "둘째 쪽 글", "셋째 쪽 글"], "each card holds the render of its page");
+    const sheet = await page.$eval("#pages-thumbs-list .pages-thumb-sheet", (el) => el.getBoundingClientRect().toJSON());
+    assert.ok(sheet.width > 90 && sheet.width < 130 && sheet.height > sheet.width, `a page shrunk to the column, taller than wide (${sheet.width}x${sheet.height})`);
+    assert.equal(await page.$eval("#pages-thumbs-list .eo-print-doc-page", (el) => el.hasAttribute("inert")), true);
     const boxes = await page.evaluate(() => {
       const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
       return { pane: box("#pages-thumbs"), editor: box("#doc-editor"), ruler: box("#h-ruler") };
@@ -97,17 +100,73 @@ export const pagesPd453Steps = [
     assert.equal(await page.$eval(img, (el) => el.style.width), "120px");
   }],
 
-  ["Pages 템플릿으로 별도 저장 keeps the template in the browser's storage across a reload", async (page) => {
+  ["Pages 페이지 썸네일 time: the real render of 60 and of 520 pages, at most 500 drawn", async (page) => {
     await asPagesWindow(page);
-    await fill(page, ["보고서 제목", "본문 한 줄"]);
+    const timed = async (count) => {
+      await fill(page, Array.from({ length: count }, (_, i) => `쪽 ${i + 1} 본문 ${"가나다라 마바사 ".repeat(150)}`));
+      await page.evaluate(() => window.__EASYOFFICE_DOC_PAGES__.layoutNow());
+      const started = Date.now();
+      await menu(page, "view-page-thumbnails");
+      const want = Math.min(count, 500);
+      await page.waitForFunction((n) => document.querySelectorAll("#pages-thumbs-list .pages-thumb").length === n, want, { timeout: 120000 });
+      const ms = Date.now() - started;
+      const note = await page.$eval("#pages-thumbs-note", (el) => (el.hidden ? "" : el.textContent));
+      await page.click("#btn-pages-thumbs-close");
+      return { ms, note };
+    };
+    const small = await timed(60);
+    const large = await timed(520);
+    console.log(`     페이지 썸네일 time: 60쪽 ${small.ms} ms, 520쪽(500쪽 그림) ${large.ms} ms`);
+    assert.equal(small.note, "");
+    assert.equal(large.note, "처음 500쪽만 표시합니다 (전체 520쪽)");
+    assert.ok(small.ms < 5000 && large.ms < 60000, `the column opens in time (${small.ms} ms, ${large.ms} ms)`);
+  }],
+
+  ["Pages 템플릿으로 별도 저장 writes the whole document as a .dotx the engine reads back with its formats", async (page) => {
+    await asPagesWindow(page);
+    await page.evaluate(() => {
+      const editor = document.getElementById("doc-editor");
+      const title = document.createElement("p");
+      const bold = document.createElement("strong");
+      bold.textContent = "굵은 제목";
+      title.append(bold, " 이어지는 글");
+      const table = document.createElement("table");
+      table.className = "doc-inline-table";
+      const row = document.createElement("tr");
+      for (const text of ["가", "나"]) {
+        const cell = document.createElement("td");
+        cell.textContent = text;
+        row.append(cell);
+      }
+      const body = document.createElement("tbody");
+      body.append(row);
+      table.append(body);
+      editor.replaceChildren(title, table);
+    });
     await menu(page, "pages-template-save");
     await page.waitForSelector("#pages-template-dialog[open]");
-    await page.fill("#pages-template-name", "WebKit 표본");
-    await page.click("#btn-pages-template-add");
-    await page.waitForFunction(() => !document.getElementById("pages-template-dialog").open);
-    await page.reload();
-    await page.waitForSelector(EDITOR);
-    const kept = await page.evaluate(() => window.__EASYOFFICE_PAGES_TEMPLATES__.list().map((t) => [t.name, t.category, t.blocks.length]));
-    assert.deepEqual(kept, [["WebKit 표본", "나의 템플릿", 2]]);
+    await page.fill("#pages-template-name", "../WebKit 표본.dotx");
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: 20000 }), page.click("#btn-pages-template-file")]);
+    assert.equal(download.suggestedFilename().normalize("NFC"), "WebKit 표본.dotx", "the name is cleaned and the extension is not doubled");
+    const bytes = await (async () => {
+      const stream = await download.createReadStream();
+      const chunks = [];
+      for await (const chunk of stream) chunks.push(chunk);
+      return Buffer.concat(chunks);
+    })();
+    assert.equal(bytes.subarray(0, 2).toString("latin1"), "PK", "a package");
+    const opened = await page.evaluate(async (b64) => {
+      const response = await fetch("/api/ipc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-EasyOffice-Ipc": "1" },
+        body: JSON.stringify({ command: "convert_document_format", payload: JSON.stringify({ action: "decode", fileName: "x.dotx", sourceBase64: b64 }) }),
+      });
+      if (!response.ok) throw new Error("ipc " + response.status + " " + (await response.text()));
+      return JSON.stringify(await response.json());
+    }, bytes.toString("base64"));
+    assert.match(opened, /굵은 제목/);
+    assert.match(opened, /이어지는 글/);
+    assert.match(opened, /"bold":\s*true/, "the run format is kept");
+    assert.match(opened, /나/, "the table is kept");
   }],
 ];
