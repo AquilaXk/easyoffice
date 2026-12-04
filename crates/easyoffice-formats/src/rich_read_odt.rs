@@ -67,7 +67,7 @@ struct StyleProps {
 }
 
 /// A CSS/ODF length (`36pt`, `0.5in`, `1.27cm`, `12.7mm`, `48px`) in EMU.
-fn length_emu(value: &str) -> Option<f64> {
+pub(crate) fn length_emu(value: &str) -> Option<f64> {
     let v = value.trim();
     let (number, unit) = v.split_at(v.find(|c: char| c.is_ascii_alphabetic())?);
     let n: f64 = number.trim().parse().ok()?;

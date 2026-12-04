@@ -168,6 +168,7 @@ mod write_options {
             watermark: Some("대외비".to_string()),
             approval_stamp: Some("승인필".to_string()),
             highlight: None,
+            ..PdfWriteOptions::default()
         };
         let (bytes, warnings) = UniversalFormatConverter::encode_rich_pdf(&doc(), &options);
         assert!(warnings.is_empty());

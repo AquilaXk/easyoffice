@@ -7,7 +7,9 @@ use easyoffice_formats::{
     SlidePlaceholderRole,
 };
 
-use crate::convert_structured::{field, invalid, opt_bounded, opt_str, JsonObject, SlideTriple};
+use crate::convert_structured::{
+    field, invalid, opt_bool, opt_bounded, opt_str, JsonObject, SlideTriple,
+};
 
 /// Longest watermark or stamp text, in characters.
 const MAX_PDF_LABEL_CHARS: usize = 200;
@@ -17,7 +19,7 @@ const ROTATION_STEP_DEGREES: i64 = 90;
 const SLIDE_TITLE_HEADING_LEVEL: u8 = 2;
 
 /// `{"rotationDegrees":0|90|180|270,"watermark":"…","stamp":"…","highlight":{"text":"…",
-/// "kind":"highlight"|"underline","color":"#RRGGBB"}}`; every key is optional and an absent `pdf`
+/// "kind":"highlight"|"underline","color":"#RRGGBB"},"printBackground":bool}`; every key is optional and an absent `pdf`
 /// object writes no settings. Only a PDF target uses them.
 pub(crate) fn parse_pdf_options(entries: &JsonObject) -> Result<PdfWriteOptions, EasyOfficeError> {
     let Some(value) = field(entries, "pdf") else {
@@ -45,6 +47,7 @@ pub(crate) fn parse_pdf_options(entries: &JsonObject) -> Result<PdfWriteOptions,
                 )
             })
             .transpose()?,
+        print_background: opt_bool(obj, "printBackground")?,
     })
 }
 

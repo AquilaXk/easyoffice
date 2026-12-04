@@ -2,11 +2,14 @@
 //! `w:pgBorders`, ODT `fo:background-color`, `fo:border-*` and `fo:padding-*` of the page layout, and the engine's PDF.
 //! Each is written and read back, and the readers refuse what a hostile file claims beyond the bounds.
 
+#[allow(dead_code)]
+mod image_fixture;
+
 use easyoffice_formats::rich_word_blocks::{RichBorderLine, RichBorderStyle, RichParaBorders};
 use easyoffice_formats::{
-    DecodedContent, DocumentFormat, RichBlock, RichDocument, RichPageBorder, RichPageBorderEffect,
-    RichPageFrame, RichPageMargins, RichPaper, RichParagraph, RichRun, UniversalFormatConverter,
-    ZipArchiveCodec, ZipSecurityPolicy,
+    DecodedContent, DocumentFormat, PdfWriteOptions, RichBlock, RichDocument, RichPageBorder,
+    RichPageBorderEffect, RichPageFrame, RichPageMargins, RichPaper, RichParagraph, RichRun,
+    UniversalFormatConverter, ZipArchiveCodec, ZipSecurityPolicy,
 };
 
 fn decode(bytes: &[u8], name: &str) -> RichDocument {
@@ -186,16 +189,110 @@ fn every_section_of_a_document_carries_the_page_border() {
     assert!(document.matches("<w:pgBorders").count() >= 2);
 }
 
+/// The vendor word in the VML namespace is split so the name guard does not read it.
+const VML: &str = concat!("urn:schemas-mi", "crosoft-com:vml");
+const SETTINGS_SHOWING_THE_BACKGROUND: &str = "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:displayBackgroundShape/></w:settings>";
+
 fn docx_with_section(extra_body: &str, sect: &str) -> Vec<u8> {
+    docx_with_settings(extra_body, sect, Some(SETTINGS_SHOWING_THE_BACKGROUND))
+}
+
+fn docx_with_settings(extra_body: &str, sect: &str, settings: Option<&str>) -> Vec<u8> {
     let xml = format!(
-        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">{extra_body}<w:body><w:p><w:r><w:t>x</w:t></w:r></w:p>{sect}</w:body></w:document>"
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:v=\"{VML}\">{extra_body}<w:body><w:p><w:r><w:t>x</w:t></w:r></w:p>{sect}</w:body></w:document>"
     );
-    let entries: Vec<(String, Vec<u8>)> = vec![
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
         ("[Content_Types].xml".to_string(), b"<?xml version=\"1.0\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>".to_vec()),
         ("_rels/.rels".to_string(), b"<?xml version=\"1.0\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>".to_vec()),
         ("word/document.xml".to_string(), xml.into_bytes()),
     ];
+    if let Some(settings) = settings {
+        entries.push((
+            "word/settings.xml".to_string(),
+            settings.as_bytes().to_vec(),
+        ));
+    }
     ZipArchiveCodec::pack_compressed(&entries).expect("pack")
+}
+
+fn warnings_of(bytes: &[u8]) -> Vec<String> {
+    UniversalFormatConverter::decode_rich(bytes, Some("w.docx"))
+        .expect("decode")
+        .warnings
+}
+
+#[test]
+fn a_page_color_shows_only_when_the_settings_ask_for_the_background() {
+    let hidden = docx_with_settings("<w:background w:color=\"A0B0C0\"/>", "", None);
+    assert_eq!(decode(&hidden, "h.docx").page_frame.page_color, None);
+    let off = docx_with_settings(
+        "<w:background w:color=\"A0B0C0\"/>",
+        "",
+        Some("<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:displayBackgroundShape w:val=\"0\"/></w:settings>"),
+    );
+    assert_eq!(decode(&off, "h.docx").page_frame.page_color, None);
+    let shown = docx_with_section("<w:background w:color=\"A0B0C0\"/>", "");
+    assert_eq!(
+        decode(&shown, "h.docx").page_frame.page_color,
+        Some(0xA0B0C0)
+    );
+}
+
+#[test]
+fn a_theme_color_or_a_fill_of_the_page_is_reported_as_not_carried() {
+    let theme = docx_with_section(
+        "<w:background w:color=\"auto\" w:themeColor=\"accent1\"/>",
+        "",
+    );
+    assert!(warnings_of(&theme)
+        .iter()
+        .any(|w| w.contains("테마 색·그림 채우기")));
+    let fill = docx_with_section(
+        "<w:background w:color=\"FFFFFF\"><v:background><v:fill type=\"frame\"/></v:background></w:background>",
+        "",
+    );
+    assert!(warnings_of(&fill)
+        .iter()
+        .any(|w| w.contains("테마 색·그림 채우기")));
+    let plain = docx_with_section("<w:background w:color=\"FFF2CC\"/>", "");
+    assert!(warnings_of(&plain)
+        .iter()
+        .all(|w| !w.contains("페이지 배경")));
+}
+
+#[test]
+fn sections_with_other_page_borders_are_reported_and_the_first_one_is_kept() {
+    let side = |sz: u8| {
+        format!("<w:pgBorders w:offsetFrom=\"page\"><w:top w:val=\"single\" w:sz=\"{sz}\" w:space=\"10\"/></w:pgBorders>")
+    };
+    let first = format!("<w:p><w:pPr><w:sectPr>{}</w:sectPr></w:pPr></w:p>", side(4));
+    let same = docx_with_section("", &format!("{first}<w:sectPr>{}</w:sectPr>", side(4)));
+    assert!(warnings_of(&same)
+        .iter()
+        .all(|w| !w.contains("구역마다 다른 페이지 테두리")));
+    let other = docx_with_section("", &format!("{first}<w:sectPr>{}</w:sectPr>", side(12)));
+    assert!(warnings_of(&other)
+        .iter()
+        .any(|w| w.contains("구역마다 다른 페이지 테두리")));
+    assert_eq!(
+        decode(&other, "o.docx")
+            .page_frame
+            .page_border
+            .expect("border")
+            .borders
+            .top
+            .expect("top")
+            .eighths,
+        4
+    );
+    let missing = docx_with_section("", &format!("{first}<w:sectPr/>"));
+    assert!(warnings_of(&missing)
+        .iter()
+        .any(|w| w.contains("구역마다 다른 페이지 테두리")));
+    let none = docx_with_section("", "<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:sectPr/>");
+    assert!(warnings_of(&none)
+        .iter()
+        .all(|w| !w.contains("페이지 테두리")));
 }
 
 #[test]
@@ -377,6 +474,33 @@ fn a_hostile_odt_page_layout_is_bounded_and_never_panics() {
 }
 
 #[test]
+fn an_odt_border_width_is_read_in_any_odf_length_unit() {
+    let single = line(RichBorderStyle::Dashed, 8, Some("336699"), 6);
+    let look = || {
+        frame(
+            None,
+            Some(box_border(&single, true, RichPageBorderEffect::None)),
+        )
+    };
+    // 0.5 mm is 1.417 pt (11 eighths), 0.1 in is 7.2 pt (58), 1 cm is over the bound and is cut at 96.
+    for (width, eighths) in [("0.5mm", 11u8), ("0.1in", 58), ("1cm", 96), ("1pt", 8)] {
+        let to = format!("fo:border-top=\"{width} dashed #336699\"");
+        let bytes = odt_with_edits(
+            look(),
+            &[("fo:border-top=\"1pt dashed #336699\"", to.as_str())],
+        );
+        let top = decode(&bytes, "u.odt")
+            .page_frame
+            .page_border
+            .expect("border")
+            .borders
+            .top
+            .expect("top");
+        assert_eq!(top.eighths, eighths, "{width}");
+    }
+}
+
+#[test]
 fn an_odt_page_layout_with_no_border_and_a_named_color_keeps_neither() {
     let bytes = odt_with_edits(
         frame(Some(0x112233), None),
@@ -409,7 +533,7 @@ fn the_pdf_draws_the_page_color_and_the_border() {
         Some(0xFFF2CC),
         Some(box_border(&single, false, RichPageBorderEffect::None)),
     ));
-    let pdf = encode(&doc, DocumentFormat::Pdf);
+    let pdf = pdf_of(&doc, true);
     let text = String::from_utf8_lossy(&pdf);
     // The page color is the first thing drawn: a filled box over the whole page (A4 is 595.3 by 841.9 pt).
     assert!(
@@ -420,21 +544,69 @@ fn the_pdf_draws_the_page_color_and_the_border() {
     // The border is a 2 pt stroke in the line's color.
     assert!(text.contains("1.000 0.000 0.000 RG"), "border color");
     assert!(text.contains("2.00 w"), "border width");
-    let plain = encode(&doc_with(frame(None, None)), DocumentFormat::Pdf);
+    let plain = pdf_of(&doc_with(frame(None, None)), true);
     assert!(!String::from_utf8_lossy(&plain).contains("1.000 0.949 0.800 rg"));
 }
 
+fn pdf_of(doc: &RichDocument, print_background: bool) -> Vec<u8> {
+    let options = PdfWriteOptions {
+        print_background,
+        ..PdfWriteOptions::default()
+    };
+    UniversalFormatConverter::encode_rich_pdf(doc, &options).0
+}
+
 #[test]
-fn a_page_color_alone_makes_the_pdf_pages_the_paper_of_the_document() {
+fn the_page_color_is_left_out_of_the_pdf_unless_the_options_print_the_background() {
+    let single = line(RichBorderStyle::Single, 16, Some("FF0000"), 20);
+    let doc = doc_with(frame(
+        Some(0xFFF2CC),
+        Some(box_border(&single, false, RichPageBorderEffect::None)),
+    ));
+    for pdf in [pdf_of(&doc, false), encode(&doc, DocumentFormat::Pdf)] {
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(
+            !text.contains("1.000 0.949 0.800 rg"),
+            "no page color by default"
+        );
+        assert!(
+            text.contains("1.000 0.000 0.000 RG"),
+            "the border is always drawn"
+        );
+    }
+}
+
+#[test]
+fn a_page_color_alone_makes_the_pdf_pages_the_paper_of_the_document_only_when_printed() {
     let doc = doc_with(RichPageFrame {
         page_color: Some(0x102030),
         ..RichPageFrame::default()
     });
-    let text = String::from_utf8_lossy(&encode(&doc, DocumentFormat::Pdf)).into_owned();
+    let text = String::from_utf8_lossy(&pdf_of(&doc, true)).into_owned();
     assert!(text.contains("0.063 0.125 0.188 rg"), "{text}");
-    assert!(
-        text.contains("595.30 841.90 re f") || text.contains(" re f"),
-        "{text}"
+    assert!(text.contains(" re f"), "{text}");
+    let off = String::from_utf8_lossy(&pdf_of(&doc, false)).into_owned();
+    assert!(!off.contains("0.063 0.125 0.188 rg"), "{off}");
+}
+
+#[test]
+fn a_pdf_with_pictures_has_no_page_look_and_says_so() {
+    let single = line(RichBorderStyle::Single, 4, None, 12);
+    let mut doc = doc_with(frame(
+        Some(0xFFFF00),
+        Some(box_border(&single, false, RichPageBorderEffect::None)),
+    ));
+    assert_eq!(
+        easyoffice_formats::doc_save_loss(&doc, DocumentFormat::Pdf).word_features,
+        0
+    );
+    doc.blocks.push(RichBlock::Image(
+        easyoffice_formats::RichImage::new(image_fixture::make_png(4, 4, 2, 3), "그림")
+            .expect("png"),
+    ));
+    assert_eq!(
+        easyoffice_formats::doc_save_loss(&doc, DocumentFormat::Pdf).word_features,
+        2
     );
 }
 

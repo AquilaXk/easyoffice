@@ -952,12 +952,7 @@ pub(crate) fn serialize_pdf_rich(
         .or_else(|| doc.official_agency.clone());
     let highlight = options.highlight.as_ref().filter(|h| !h.text.is_empty());
     let mut pass = highlight.map(HighlightPass::new);
-    let has_images = doc.blocks.iter().any(|b| match b {
-        RichBlock::Image(_) => true,
-        RichBlock::Table(t) => !t.cell_images.is_empty(),
-        RichBlock::Paragraph(_) => false,
-    });
-    if has_images {
+    if crate::pdf_laid::has_pictures(doc) {
         let mut entries = pdf_entries(doc, stamp.clone(), &mut pass);
         if entries.iter().any(|e| matches!(e, PdfPageEntry::Image(_))) {
             options.rotate(&mut entries);

@@ -6,7 +6,7 @@ use super::{rgb_ops, width_pt, Canvas, TWIPS_PER_PT};
 use crate::pdf_text_wrap::wrap_spans;
 use crate::pdf_writer::{PdfPageEntry, PDF_TEXT_FONT_PT};
 use crate::rich_document::{
-    RichAlignment, RichBindingKind, RichDocument, RichField, RichParagraph,
+    RichAlignment, RichBindingKind, RichBlock, RichDocument, RichField, RichParagraph,
 };
 use crate::rich_page_look::parse_rgb;
 use crate::rich_word_blocks::{RichBorderLine, RichBorderStyle};
@@ -40,14 +40,23 @@ fn frame_text(p: &RichParagraph, number: usize, total: usize, title: &str) -> St
 }
 
 /// Whether the engine's document PDF has to lay the pages out itself: the document has a header, a footer, a page setup, a
-/// page color or a page border.
-pub(crate) fn needs_laid_pages(doc: &RichDocument) -> bool {
+/// page color (when the options print it) or a page border.
+pub(crate) fn needs_laid_pages(doc: &RichDocument, print_background: bool) -> bool {
     let f = &doc.page_frame;
     !f.is_empty()
         || f.margins.is_some()
         || f.paper.is_some()
-        || f.page_color.is_some()
+        || (print_background && f.page_color.is_some())
         || f.page_border.is_some()
+}
+
+/// Whether the engine's PDF puts a picture of the document on a page of its own, which carries no page color or border.
+pub(crate) fn has_pictures(doc: &RichDocument) -> bool {
+    doc.blocks.iter().any(|b| match b {
+        RichBlock::Image(_) => true,
+        RichBlock::Table(t) => !t.cell_images.is_empty(),
+        RichBlock::Paragraph(_) => false,
+    })
 }
 
 /// The shadow of a page border: how far it falls right and down, and its gray.
@@ -107,8 +116,9 @@ fn draw_page_look(
     frame: &RichPageFrame,
     (w, h): (f64, f64),
     body: (f64, f64, f64, f64),
+    page_color: Option<u32>,
 ) {
-    if let Some(rgb) = frame.page_color {
+    if let Some(rgb) = page_color {
         canvas.fill_rect(0.0, 0.0, w, h, rgb);
     }
     let Some(border) = &frame.page_border else {
@@ -166,8 +176,8 @@ pub(crate) fn laid_document_pdf(
     doc: &RichDocument,
     options: &crate::PdfWriteOptions,
 ) -> Option<Vec<u8>> {
-    needs_laid_pages(doc).then(|| {
-        let entries = laid_document_pages(doc, options.rotation_degrees);
+    needs_laid_pages(doc, options.print_background).then(|| {
+        let entries = laid_document_pages(doc, options.rotation_degrees, options.print_background);
         crate::PdfSerializer::serialize_entries(
             &doc.display_title(),
             options.watermark.as_deref(),
@@ -176,8 +186,13 @@ pub(crate) fn laid_document_pdf(
     })
 }
 
-/// The pages of a document on its own paper and margins with its header, footer and page numbers.
-pub(crate) fn laid_document_pages(doc: &RichDocument, rotation_degrees: u16) -> Vec<PdfPageEntry> {
+/// The pages of a document on its own paper and margins with its header, footer and page numbers; the page color only with
+/// `print_background`, the page border always.
+pub(crate) fn laid_document_pages(
+    doc: &RichDocument,
+    rotation_degrees: u16,
+    print_background: bool,
+) -> Vec<PdfPageEntry> {
     let frame = &doc.page_frame;
     let paper = frame.paper.unwrap_or(RichPaper::A4);
     let (w, h) = (
@@ -224,6 +239,7 @@ pub(crate) fn laid_document_pages(doc: &RichDocument, rotation_degrees: u16) -> 
             frame,
             (w, h),
             (body_left, body_bottom, body_right, body_top),
+            frame.page_color.filter(|_| print_background),
         );
         for (n, line) in chunk.iter().enumerate() {
             canvas.text(

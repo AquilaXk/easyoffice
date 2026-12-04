@@ -8,6 +8,7 @@
 
 use std::fmt::Write;
 
+use crate::rich_image::EMU_PER_POINT;
 use crate::rich_page_setup::RichPageMargins;
 use crate::rich_word_blocks::{
     RichBorderLine, RichBorderStyle, RichParaBorders, MAX_BORDER_SPACE_PT,
@@ -136,28 +137,85 @@ pub(crate) fn docx_page_borders_xml(border: Option<&RichPageBorder>) -> String {
 /// its sides added one by one) and the border of the first section that gives one.
 #[derive(Default)]
 pub(crate) struct DocxPageBorderReader {
-    pub(crate) color: Option<u32>,
+    color: Option<u32>,
+    /// A `w:background` with no usable color, or a fill of it (`v:background`): not carried.
+    fill_lost: bool,
     open: Option<RichPageBorder>,
     section: Option<RichPageBorder>,
     first: Option<RichPageBorder>,
+    sections: usize,
+    /// A section whose border is not the one kept.
+    differs: bool,
 }
 
 impl DocxPageBorderReader {
-    pub(crate) fn start_section(&mut self) {
-        self.section = None;
+    /// An element that starts: `w:background`, its `v:background` fill, `w:pgBorders` of a section's properties and the sides
+    /// of an open `w:pgBorders` (`parse_side` reads the line of a side's attributes).
+    pub(crate) fn on_start(
+        &mut self,
+        name: &str,
+        attrs: &Attrs<'_>,
+        in_sect_pr: bool,
+        parse_side: fn(&Attrs<'_>) -> Option<RichBorderLine>,
+    ) {
+        match name {
+            "w:background" => self.set_color(attrs),
+            "v:background" => self.note_fill(),
+            "w:pgBorders" if in_sect_pr => self.begin(attrs),
+            "w:top" | "w:left" | "w:bottom" | "w:right" => self.side(name, attrs, parse_side),
+            _ => {}
+        }
     }
 
-    pub(crate) fn end_section(&mut self) {
-        self.first = self.first.take().or(self.section.take());
+    /// An element that ends: `w:pgBorders` closes the border of the section, `w:sectPr` the section.
+    pub(crate) fn on_end(&mut self, name: &str) {
+        match name {
+            "w:pgBorders" => self.section = self.open.take().and_then(RichPageBorder::checked),
+            "w:sectPr" => self.end_section(),
+            _ => {}
+        }
     }
 
-    /// The border of the first section that gives one.
-    pub(crate) fn take_border(&mut self) -> Option<RichPageBorder> {
-        self.first.take()
+    /// The border of the first section that gives one is kept; any section that has another says so in the notes.
+    fn end_section(&mut self) {
+        let section = self.section.take();
+        if self.first.is_none() {
+            if let Some(border) = section {
+                self.differs |= self.sections > 0;
+                self.first = Some(border);
+            }
+        } else if section != self.first {
+            self.differs = true;
+        }
+        self.sections += 1;
+    }
+
+    /// `v:background` inside `w:background`: a picture, gradient or pattern fill, which the page color does not hold.
+    fn note_fill(&mut self) {
+        self.fill_lost = true;
+    }
+
+    /// The page color and border at the end of the file, and what was left out. A color shows only when the settings ask for
+    /// the background (`w:displayBackgroundShape`), as the reference app does; a file without it has a hidden color.
+    pub(crate) fn finish_look(
+        &mut self,
+        frame: &mut crate::RichPageFrame,
+        display_background: bool,
+    ) -> Vec<String> {
+        let mut notes = Vec::new();
+        if self.fill_lost {
+            notes.push("페이지 배경의 테마 색·그림 채우기는 가져오지 않았습니다.".to_string());
+        }
+        if self.differs {
+            notes.push("구역마다 다른 페이지 테두리는 첫 구역의 것만 가져왔습니다.".to_string());
+        }
+        frame.page_color = self.color.filter(|_| display_background);
+        frame.page_border = self.first.take();
+        notes
     }
 
     /// `w:pgBorders` starts. The reference defaults to the text when `w:offsetFrom` is absent.
-    pub(crate) fn begin(&mut self, attrs: &Attrs<'_>) {
+    fn begin(&mut self, attrs: &Attrs<'_>) {
         self.open = Some(RichPageBorder {
             borders: RichParaBorders::default(),
             from_text: attr(attrs, "w:offsetFrom").as_deref() != Some("page"),
@@ -166,13 +224,14 @@ impl DocxPageBorderReader {
     }
 
     /// `w:background`: a color that is not six hex digits (`auto` included) is no color.
-    pub(crate) fn set_color(&mut self, attrs: &Attrs<'_>) {
+    fn set_color(&mut self, attrs: &Attrs<'_>) {
         self.color = attr(attrs, "w:color").as_deref().and_then(parse_rgb);
+        self.fill_lost |= self.color.is_none();
     }
 
     /// One side of the open border (a side element outside `w:pgBorders` is not ours). A side that is not a line (`nil`,
     /// `none`) or is out of bounds is no side. `parse` reads the line of the side's attributes.
-    pub(crate) fn side(
+    fn side(
         &mut self,
         name: &str,
         attrs: &Attrs<'_>,
@@ -196,11 +255,6 @@ impl DocxPageBorderReader {
             "w:bottom" => open.borders.bottom = line,
             _ => open.borders.right = line,
         }
-    }
-
-    /// `w:pgBorders` ends: the border of the open section, when it has a line.
-    pub(crate) fn finish(&mut self) {
-        self.section = self.open.take().and_then(RichPageBorder::checked);
     }
 }
 
@@ -308,10 +362,11 @@ pub(crate) fn parse_odt_line(raw: &str) -> Option<OdtLine> {
             "dotted" => style = RichBorderStyle::Dotted,
             "dashed" => style = RichBorderStyle::Dashed,
             t => {
-                if let Some(num) = t.strip_suffix("pt") {
-                    width_pt = num.parse::<f64>().ok().filter(|w| w.is_finite());
-                } else if let Some(c) = t.strip_prefix('#').and_then(parse_rgb) {
+                // The width is any ODF length (`pt`, `mm`, `cm`, `in`, `px`), by the reader's own length parser.
+                if let Some(c) = t.strip_prefix('#').and_then(parse_rgb) {
                     rgb = Some(c);
+                } else if let Some(emu) = crate::rich_read_odt::length_emu(t) {
+                    width_pt = Some(emu / EMU_PER_POINT as f64);
                 }
             }
         }

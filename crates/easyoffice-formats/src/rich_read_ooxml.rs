@@ -206,7 +206,6 @@ pub(super) struct DocxWalker {
     section_gutter: u32,
     first_gutter: u32,
     first_paper: Option<RichPaper>,
-    /// PD-446: the page color and the page border.
     page_look: DocxPageBorderReader,
     text_budget: DecodeBudget,
     sdt_stack: Vec<Option<bool>>,
@@ -344,6 +343,8 @@ impl DocxWalker {
 
     /// Section header/footer references (body parts) and page fields (header/footer parts).
     fn track_frame(&mut self, name: &str, attrs: &Attrs<'_>) -> Result<(), EasyOfficeError> {
+        self.page_look
+            .on_start(name, attrs, self.in_sect_pr, word_blocks::border_line);
         match name {
             "w:sectPr" => {
                 self.section_margins = None;
@@ -351,13 +352,7 @@ impl DocxWalker {
                 self.section_cols = None;
                 self.section_title_pg = false;
                 self.section_type = None;
-                self.page_look.start_section();
                 self.in_sect_pr = true;
-            }
-            "w:background" => self.page_look.set_color(attrs),
-            "w:pgBorders" if self.in_sect_pr => self.page_look.begin(attrs),
-            "w:top" | "w:left" | "w:bottom" | "w:right" => {
-                self.page_look.side(name, attrs, word_blocks::border_line)
             }
             "w:type" if self.in_sect_pr => {
                 self.section_type = attr(attrs, "w:val")
@@ -525,6 +520,7 @@ impl DocxWalker {
     }
 
     fn on_end(&mut self, name: &str, resolver: &Resolver<'_>) -> Result<(), EasyOfficeError> {
+        self.page_look.on_end(name);
         match name {
             "w:sdtContent" if self.sdt_stack.last().copied().flatten().is_some() => {
                 self.checkbox_sdt_content_depth = self.checkbox_sdt_content_depth.saturating_sub(1);
@@ -549,10 +545,8 @@ impl DocxWalker {
                 self.simple_field = None;
                 self.field_code = None;
             }
-            "w:pgBorders" => self.page_look.finish(),
             "w:sectPr" => {
                 self.in_sect_pr = false;
-                self.page_look.end_section();
                 let ordinal = self.section_types.len();
                 self.section_types.push(self.section_type.take());
                 if self.first_margins.is_none() && self.section_margins.is_some() {
@@ -960,11 +954,13 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
         page_frame.binding = binding;
     }
     page_frame.line_numbers = walker.line_numbers;
-    (page_frame.page_color, page_frame.page_border) =
-        (walker.page_look.color, walker.page_look.take_border());
+    let look = walker
+        .page_look
+        .finish_look(&mut page_frame, settings.display_background);
     walker.apply_section_breaks();
     let properties = word::read_properties(checked_part(&parts, "docProps/core.xml"));
     let mut warnings = walker.warnings;
+    warnings.extend(look);
     warnings.extend(word_blocks::style_warnings(style_notes, &styles));
     for note in frame_warnings {
         if !warnings.contains(&note) {

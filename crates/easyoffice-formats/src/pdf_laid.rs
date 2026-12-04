@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 #[path = "pdf_laid_doc.rs"]
 mod doc;
-pub(crate) use doc::laid_document_pdf;
+pub(crate) use doc::{has_pictures, laid_document_pdf};
 #[path = "pdf_sheet_wrap.rs"]
 mod wrap;
 
@@ -979,7 +979,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let pages = doc::laid_document_pages(&doc, 0);
+        let pages = doc::laid_document_pages(&doc, 0, false);
         assert_eq!(pages.len(), 1);
     }
 

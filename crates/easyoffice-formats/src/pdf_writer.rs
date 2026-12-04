@@ -290,6 +290,8 @@ pub struct PdfWriteOptions {
     pub approval_stamp: Option<String>,
     /// A phrase marked with highlight or underline annotations wherever it occurs.
     pub highlight: Option<PdfHighlight>,
+    /// Whether the page color of a document is drawn (the reference app's `배경색 및 이미지 인쇄`, off by default, PD-446).
+    pub print_background: bool,
 }
 
 impl PdfWriteOptions {

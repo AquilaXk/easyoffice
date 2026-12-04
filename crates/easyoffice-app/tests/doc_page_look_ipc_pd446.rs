@@ -87,6 +87,27 @@ fn the_pdf_of_the_payload_carries_the_color() {
 }
 
 #[test]
+fn the_pdf_option_to_print_the_background_takes_a_bool_only() {
+    let pdf = |option: &str| {
+        format!(
+            "{{\"sourceFormat\":\"docx\",\"targetFormat\":\"pdf\",\"title\":\"x\",{LOOK}\"pdf\":{{{option}}},\"blocks\":[{{\"type\":\"paragraph\",\"runs\":[{{\"text\":\"a\"}}]}}]}}"
+        )
+    };
+    for ok in ["\"printBackground\":true", "\"printBackground\":false", ""] {
+        assert!(
+            EasyOfficeIpcRouter::dispatch("convert_document_format", &pdf(ok)).is_ok(),
+            "{ok}"
+        );
+    }
+    for bad in ["\"printBackground\":\"yes\"", "\"printBackground\":1"] {
+        assert!(
+            EasyOfficeIpcRouter::dispatch("convert_document_format", &pdf(bad)).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn hostile_page_looks_fail_closed() {
     for look in [
         "\"pageColor\":\"red\",",

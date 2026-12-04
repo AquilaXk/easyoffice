@@ -19,6 +19,8 @@ pub(crate) struct DocxSettings {
     /// `w:bookFoldPrinting`: the pages are printed as a folded booklet.
     pub(crate) book_fold: bool,
     pub(crate) track_revisions: bool,
+    /// `w:displayBackgroundShape`: the page color is shown (PD-446).
+    pub(crate) display_background: bool,
     /// `w:defaultTabStop`, in twips.
     pub(crate) default_tab_stop: Option<u32>,
     /// `w:autoHyphenation`, `w:doNotHyphenateCaps`, `w:hyphenationZone`, `w:consecutiveHyphenLimit`.
@@ -63,6 +65,7 @@ pub(super) fn read_word_settings(settings: Option<&str>) -> Result<DocxSettings,
                 "w:gutterAtTop" => s.gutter_at_top = on,
                 "w:bookFoldPrinting" => s.book_fold = on,
                 "w:trackRevisions" => s.track_revisions = on,
+                "w:displayBackgroundShape" => s.display_background = on,
                 "w:defaultTabStop" => {
                     s.default_tab_stop = attr(&attrs, "w:val").and_then(|v| v.trim().parse().ok());
                 }

@@ -95,6 +95,7 @@ fn a_document_saved_as_pdf_is_rendered_by_the_host_from_its_hwpx() {
             watermark: Some("대외비".into()),
             approval_stamp: Some("승인필".into()),
             highlight: None,
+            ..PdfWriteOptions::default()
         }
     );
 }
@@ -212,6 +213,7 @@ fn page_settings() -> PdfWriteOptions {
         watermark: Some("대외비".into()),
         approval_stamp: Some("승인필".into()),
         highlight: None,
+        ..PdfWriteOptions::default()
     }
 }
 
