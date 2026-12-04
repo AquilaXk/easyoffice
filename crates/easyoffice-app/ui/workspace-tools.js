@@ -144,7 +144,6 @@
           ...(docCols >= 2 ? { docColumns: docCols } : {}),
           ...savePayload.collectPageFrame(tempDiv, options),
           ...savePayload.collectDocAnnotations(tempDiv),
-          ...host.__EASYOFFICE_DOC_PAGE_LOOK__?.pdfOptions(),
           ...host.__EASYOFFICE_DOC_PAGE_SETUP_CORE__.payloadOf(ls.eoPage),
         };
       }

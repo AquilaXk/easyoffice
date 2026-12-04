@@ -192,41 +192,25 @@ test("the border box of a page: lines per side, distance from the page edge or f
   assert.equal(none.children.length, 0);
 });
 
-test("배경색 및 이미지 인쇄 is off by default: the printed page has no page color, and the PDF export is not asked for it", async () => {
+test("배경색 및 이미지 인쇄 is off with no switch (QA 2026-12-04): the printed page has the border and no page color", async () => {
   const store = new Map();
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const h = await createRunHarness([p("본문")], { localStorage: storage });
-  h.editor.dataset.eoWordMeta = JSON.stringify({ pageColor: "FFF2CC" });
+  const side = line({ space: 6 });
+  h.editor.dataset.eoWordMeta = JSON.stringify({ pageColor: "FFF2CC", pageBorder: { top: side, right: side, bottom: side, left: side, fromText: false, effect: "none" } });
+  const page = h.document.createElement("div");
+  h.host.__EASYOFFICE_DOC_PAGE_OVERLAYS__.renderPrintOverlays(h.document, h.editor, null, [page]);
+  assert.equal(page.style.backgroundColor, "", "no page color is printed");
+  assert.ok(page.querySelector(".eo-page-border"), "the page border is");
+  // Nothing in the print preview or the app switches it on, and nothing is kept for it.
+  assert.equal(byId(h, "btn-pp-background"), null);
+  assert.equal(byId(h, "pp-background-group"), null);
   const look = h.host.__EASYOFFICE_DOC_PAGE_LOOK__;
-  const printed = () => {
-    const page = h.document.createElement("div");
-    h.host.__EASYOFFICE_DOC_PAGE_OVERLAYS__.renderPrintOverlays(h.document, h.editor, null, [page]);
-    return page.style.backgroundColor;
-  };
-  assert.equal(look.printsBackground(), false);
-  assert.equal(printed(), "");
-  assert.deepEqual(look.pdfOptions(), {});
-  // The switch in the print preview's tool bar turns it on, for the print and for the PDF.
-  const group = byId(h, "pp-background-group");
-  const button = byId(h, "btn-pp-background");
-  assert.ok(group && button, "the print preview has the switch");
-  assert.equal(button.textContent, "배경색 및 이미지 인쇄");
-  h.userClick(button);
-  await flushAsyncTurns(8);
-  assert.equal(look.printsBackground(), true);
-  assert.equal(store.get("easyoffice.doc-print-background"), "on");
-  assert.match(printed(), /rgb\(255, 242, 204\)|#fff2cc/i);
-  assert.deepEqual(look.pdfOptions(), { pdf: { printBackground: true } });
-  h.userClick(button);
-  await flushAsyncTurns(8);
-  assert.equal(look.printsBackground(), false);
-  assert.equal(printed(), "");
-});
-
-test("without a storage 배경색 및 이미지 인쇄 stays off and the switch does not throw", () => {
-  const look = h0.host.__EASYOFFICE_DOC_PAGE_LOOK__;
-  assert.equal(look.printsBackground(), false);
-  assert.doesNotThrow(() => look.setPrintBackground(true));
+  assert.equal(look.printsBackground, undefined);
+  assert.equal(look.pdfOptions, undefined);
+  assert.deepEqual([...store.keys()], [], "no setting is written");
+  // The page color still shows on the screen.
+  assert.equal(JSON.stringify(h.host.__EASYOFFICE_SAVE_DOC_META__.readWordMeta(h.editor.dataset.eoWordMeta).pageColor), '"FFF2CC"');
 });
 
 test("the page color and border go through the settings of an opened file and back into the save payload", () => {

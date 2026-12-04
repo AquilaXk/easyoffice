@@ -25,28 +25,9 @@
     if (el) el.textContent = text;
   };
 
-  // ---- 배경색 및 이미지 인쇄
-
-  // The reference app prints the page color only when its option `배경색 및 이미지 인쇄` is on (off by default), an app setting
-  // and not the document's. We have no options window, so the switch is in the print preview's tool bar (`print-preview.js`) and
-  // lives in this app's own local storage. It decides the printed pages and the page color of an exported PDF.
-  const PRINT_BACKGROUND_KEY = "easyoffice.doc-print-background";
-  function printsBackground() {
-    try {
-      return host.localStorage?.getItem(PRINT_BACKGROUND_KEY) === "on";
-    } catch {
-      return false;
-    }
-  }
-  function setPrintBackground(on) {
-    try {
-      host.localStorage?.setItem(PRINT_BACKGROUND_KEY, on ? "on" : "off");
-    } catch {
-      // Without storage the switch is off again at the next start.
-    }
-  }
-  // The `pdf` part of a save payload: the option the engine's PDF reads.
-  const pdfOptions = () => (printsBackground() ? { pdf: { printBackground: true } } : {});
+  // The page color is never printed and never put in an exported PDF: the reference app's `배경색 및 이미지 인쇄` is off by
+  // default and we have no options window to turn it on (QA 2026-12-04). The page border is printed. The engine's PDF still
+  // has the option (`PdfWriteOptions.print_background`), which no window sets.
 
   // ---- on the page
 
@@ -219,5 +200,5 @@
     openColor(env);
   });
 
-  host.__EASYOFFICE_DOC_PAGE_LOOK__ = { BORDER_CLASS, syncColor, showOn, createPageTab, applyBorder, printsBackground, setPrintBackground, pdfOptions };
+  host.__EASYOFFICE_DOC_PAGE_LOOK__ = { BORDER_CLASS, syncColor, showOn, createPageTab, applyBorder };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

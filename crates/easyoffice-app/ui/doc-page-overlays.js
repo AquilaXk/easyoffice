@@ -152,7 +152,7 @@
     const gapPx = lineNumbers && lineNumbers.distance > 0
       ? Math.round((lineNumbers.distance / TWIPS_PER_PX) * 100) / 100
       : DEFAULT_LINE_GAP_PX;
-    return { watermark, lineNumbers, gapPx, pageColor: settings.pageColor || "", pageBorder: settings.pageBorder || null };
+    return { watermark, lineNumbers, gapPx, pageBorder: settings.pageBorder || null };
   }
 
   function renderSheetOverlays(editor, layer, plan) {
@@ -171,7 +171,7 @@
 
   function renderPrintOverlays(document, editor, plan, pages) {
     if (!document || !editor || !Array.isArray(pages)) return;
-    const { watermark, lineNumbers, gapPx, pageColor, pageBorder } = overlaySettings(editor);
+    const { watermark, lineNumbers, gapPx, pageBorder } = overlaySettings(editor);
     const lnByPage = lineNumbers && plan ? computeLineNumbers(plan, lineNumbers) : null;
     const hyp = editor.dataset?.eoHyphenation || "";
     const hypLimit = editor.style?.getPropertyValue?.("hyphenate-limit-lines") || "";
@@ -185,9 +185,8 @@
         }
       }
       clearOverlays(page);
-      // The printed page is a box of its own, outside the editor the sheets inherit the color from; the color is printed only when
-      // the app's `배경색 및 이미지 인쇄` is on (`doc-page-look.js`).
-      if (pageColor && host.__EASYOFFICE_DOC_PAGE_LOOK__?.printsBackground()) page.style.backgroundColor = "#" + pageColor;
+      // The page color is not printed (`doc-page-look.js`): the printed page is a box outside the editor, so it does not
+      // inherit the color the sheets on the screen show.
       appendOverlaysToPage(document, page, watermark, lnByPage?.[k] || null, gapPx, pageBorder, plan?.geo);
     }
   }
