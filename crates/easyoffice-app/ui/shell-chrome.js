@@ -382,7 +382,7 @@
     "table:insert", "table:sort", "table:validation", "table:fn-browser", "table:doc-formula", "table:border-bg", "table:cell-props", "table:sheet-pivot", "table:sheet-condfmt", "table:sheet-freeze", "table:hwp-border",
     "tool:diagnose", "tool:scrub-pii", "tool:doc-inspect", "tool:review-comment", "tool:review-stats", "tool:pdf-highlight", "tool:pdf-rotate", "tool:pdf-splitmerge", "tool:pdf-tooffice", "tool:palette",
     "insert:datetime", "insert:pages-bookmark", "format:highlight", "format:case-none", "format:case-all", "format:case-small", "format:case-title", "arrange:watermark",
-    "arrange:wrap-inline", "arrange:wrap-square", "arrange:wrap-top-bottom", "arrange:wrap-behind", "arrange:wrap-front", "arrange:crop", "arrange:rotate-right", "arrange:rotate-left",
+    "arrange:wrap-inline", "arrange:wrap-square", "arrange:wrap-top-bottom", "arrange:wrap-behind", "arrange:wrap-front", "arrange:crop", "arrange:rotate-right", "arrange:rotate-left", "file:pages-template-save", "insert:section-break", "format:image-mask-edit", "format:image-mask-remove", "format:image-original-size", "view:page-thumbnails",
   ]);
   const FIELD_GATED_NATIVE_IDS = new Set([
     "insert:link", "edit:paste-special", "format:bold", "format:italic", "format:underline", "format:strike", "format:superscript", "format:subscript",
