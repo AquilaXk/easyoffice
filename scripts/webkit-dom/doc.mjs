@@ -679,4 +679,111 @@ export const docSteps = [
     assert.ok(box.nums.length >= 3, `expected at least 3 margin line numbers, got ${box.nums.length}`);
     assert.ok(box.nums.every((n) => n.right < box.pLeft), "line numbers must sit to the left of body text");
   }],
+
+  ["the page color fills every page sheet and the page border is a box inside it, from the page edge and from the text", async (page) => {
+    await page.evaluate(() => {
+      document.getElementById("doc-editor").innerHTML = "<p>첫 번째 문단</p><p>두 번째 문단</p>";
+      const meta = { pageColor: "FFF2CC", pageBorder: { top: { style: "double", eighths: 12, color: "1F4E79", space: 12 }, right: { style: "double", eighths: 12, color: "1F4E79", space: 12 }, bottom: { style: "double", eighths: 12, color: "1F4E79", space: 12 }, left: { style: "double", eighths: 12, color: "1F4E79", space: 12 }, fromText: false, effect: "shadow" } };
+      document.getElementById("doc-editor").dataset.eoWordMeta = JSON.stringify(meta);
+      window.__EASYOFFICE_DOC_PAGE_LOOK__.syncColor(document.getElementById("doc-editor"));
+      window.__EASYOFFICE_DOC_PAGES__?.refresh?.();
+    });
+    await page.waitForSelector(".doc-page-sheet .eo-page-border");
+    const look = () => page.evaluate(() => {
+      const sheet = document.querySelector(".doc-page-sheet");
+      const box = sheet.querySelector(".eo-page-border");
+      const sr = sheet.getBoundingClientRect();
+      const br = box.getBoundingClientRect();
+      const pr = document.querySelector("#doc-editor p").getBoundingClientRect();
+      return {
+        color: getComputedStyle(sheet).backgroundColor,
+        top: getComputedStyle(box).borderTopStyle,
+        shadow: getComputedStyle(box).boxShadow !== "none",
+        gapLeft: br.left - sr.left,
+        gapTop: br.top - sr.top,
+        inside: br.left >= sr.left && br.right <= sr.right && br.top >= sr.top && br.bottom <= sr.bottom,
+        aroundText: br.left < pr.left && br.top < pr.top,
+      };
+    });
+    const fromPage = await look();
+    assert.equal(fromPage.color, "rgb(255, 242, 204)");
+    assert.equal(fromPage.top, "double");
+    assert.equal(fromPage.shadow, true);
+    assert.ok(Math.abs(fromPage.gapLeft - 16) <= 1 && Math.abs(fromPage.gapTop - 16) <= 1, `12 pt (16 px) from the page edge: ${fromPage.gapLeft}, ${fromPage.gapTop}`);
+    assert.equal(fromPage.inside && fromPage.aroundText, true);
+    await page.evaluate(() => {
+      const ed = document.getElementById("doc-editor");
+      const meta = JSON.parse(ed.dataset.eoWordMeta);
+      meta.pageBorder.fromText = true;
+      meta.pageBorder.effect = "none";
+      ed.dataset.eoWordMeta = JSON.stringify(meta);
+      window.__EASYOFFICE_DOC_PAGES__?.refresh?.();
+    });
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".doc-page-sheet .eo-page-border")).boxShadow === "none");
+    const fromText = await look();
+    assert.ok(fromText.gapLeft > fromPage.gapLeft, "measured from the text the box is further in than 12 pt from the edge");
+    assert.equal(fromText.aroundText, true, "and still around the text");
+  }],
+
+  ["the paste options read the clipboard through the real parser: 서식 병합 drops the color and size, 선택하여 붙여넣기 lists the formats", async (page) => {
+    await page.evaluate(() => {
+      document.getElementById("doc-editor").innerHTML = "<p>앞뒤</p>";
+      const html = '<p style="color:#ff0000;font-size:24pt"><b>굵게</b> <span style="color:#00ff00">초록</span></p><script>window.__eoPwned = 1</script><img src="https://evil.example/a.png" onerror="window.__eoPwned = 2">';
+      const blobs = { "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob(["굵게 초록"], { type: "text/plain" }) };
+      const item = { types: Object.keys(blobs), getType: async (type) => blobs[type] };
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read: async () => [item], readText: async () => "굵게 초록" } });
+    });
+    await page.click(`${EDITOR} p`);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="paste-merge"]').click());
+    await page.waitForFunction(() => document.querySelector("#doc-editor").textContent.includes("굵게"));
+    const merged = await page.$eval(EDITOR, (el) => ({ text: el.textContent, bold: Boolean(el.querySelector('[data-eo-bold="true"]')), colored: Boolean(el.querySelector("[data-eo-color], [data-eo-size]")), img: el.querySelectorAll("img, script").length, pwned: window.__eoPwned ?? 0 }));
+    assert.deepEqual(merged, { text: "앞뒤굵게 초록", bold: true, colored: false, img: 0, pwned: 0 });
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="paste-special"]').click());
+    await page.waitForSelector("#doc-paste-special-dialog[open]");
+    assert.deepEqual(await page.$$eval("#doc-ps-format option", (o) => o.map((x) => x.textContent)), ["HTML 형식", "서식 없는 텍스트"]);
+    await page.evaluate(() => document.querySelector("#doc-paste-special-dialog [data-dialog-close]").click());
+  }],
+
+  ["다음 각주 and 메모 표시 move the real caret, and 텍스트 추가 makes the paragraph a heading", async (page) => {
+    await page.evaluate(() => {
+      const ed = document.getElementById("doc-editor");
+      ed.innerHTML = "<p>첫 문단</p><p>둘째 문단</p>";
+      const api = window.__EASYOFFICE_DOC_NOTES_API__;
+      const [p1, p2] = ed.querySelectorAll("p");
+      const at = (p) => { const r = document.createRange(); r.setStart(p.firstChild, 2); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); };
+      at(p2);
+      api.insertNote("footnote", "둘째 각주");
+      at(p1);
+      api.insertNote("footnote", "첫째 각주");
+      const r = document.createRange();
+      r.setStart(p1, 0);
+      r.collapse(true);
+      getSelection().removeAllRanges();
+      getSelection().addRange(r);
+    });
+    const where = () => page.evaluate(() => {
+      const sel = getSelection();
+      const node = sel.anchorNode;
+      const el = node?.nodeType === 1 ? node : node?.parentElement;
+      return { inNote: Boolean(el?.closest(".eo-doc-note-body")), prev: node?.nodeType === 1 ? node.childNodes[sel.anchorOffset - 1]?.textContent ?? "" : "" };
+    });
+    const run = (cmd) => page.evaluate((c) => document.querySelector(`[data-studio-menu-cmd="${c}"]`).click(), cmd);
+    await run("note-next-footnote");
+    assert.equal((await where()).prev, "1)", "just after the first reference");
+    await run("note-next-footnote");
+    assert.equal((await where()).prev, "2)");
+    await run("note-prev-footnote");
+    assert.equal((await where()).prev, "1)");
+    await run("note-show");
+    assert.equal((await where()).inNote, true, "메모 표시 goes to the text of the note");
+    await run("note-show");
+    assert.equal((await where()).inNote, false, "and back");
+    await page.evaluate(() => { const r = document.createRange(); const t = document.querySelector("#doc-editor p").firstChild; r.setStart(t, 1); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); });
+    await run("toc-add-level-2");
+    assert.equal(await page.$eval(`${EDITOR} > :first-child`, (el) => el.tagName), "H2");
+    await run("toc-add-level-0");
+    assert.equal(await page.$eval(`${EDITOR} > :first-child`, (el) => el.tagName), "P");
+  }],
 ];

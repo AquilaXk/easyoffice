@@ -58,6 +58,8 @@ const REQUIRED_TRACKED_CONTRACTS = [
   "crates/easyoffice-app/ui/doc-word-model.js",
   "crates/easyoffice-app/ui/doc-word-fields.js",
   "crates/easyoffice-app/ui/doc-word-layout.js",
+  "crates/easyoffice-app/ui/doc-page-look.js",
+  "crates/easyoffice-app/ui/doc-paste-special.js",
   "crates/easyoffice-app/ui/doc-word-image.js",
   "crates/easyoffice-app/ui/doc-word-blocks.js",
   "crates/easyoffice-app/ui/doc-word-columns.js",

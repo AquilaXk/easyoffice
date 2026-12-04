@@ -233,5 +233,14 @@
     }
     commands.run("format-styles", env);
   });
+  // 참조 ▸ 목차 ▸ 텍스트 추가 (PD-446): 수준 1 to 3 make the paragraphs `제목 1` to `제목 3`, the headings the table of contents
+  // lists (`doc-toc.js` reads `h1`..`h6`); 수준 적용 안 함 makes them `표준` again. One undo step, by the style box's own command.
+  for (const level of [0, 1, 2, 3]) {
+    commands?.register("toc-add-level-" + level, (env) => {
+      const res = env.runs.setStyle(level === 0 ? "표준" : "제목 " + level);
+      if (res.blocks === 0) return;
+      feedback(env, res.changed ? (level === 0 ? "목차에서 뺐습니다" : "목차 수준 " + level + " 적용 완료") : "이미 " + (level === 0 ? "목차 수준을 적용하지 않은 문단입니다" : "목차 수준 " + level + "입니다"));
+    });
+  }
   host.__EASYOFFICE_DOC_STYLES__ = { BUILT_IN, stylesOf, FIELDS };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

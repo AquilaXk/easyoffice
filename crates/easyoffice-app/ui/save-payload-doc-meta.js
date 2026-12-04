@@ -35,6 +35,42 @@
   const MAX_HYPHEN_ZONE_TWIPS = 14400;
   const MAX_HYPHEN_LIMIT = 32767;
   const LINE_RESTARTS = ["newPage", "newSection", "continuous"];
+  // PD-446: the page color and the page border. A side is `{ style, eighths, color, space }` as a paragraph border's (width
+  // 2 to 96 eighths of a point, distance 0 to 31 pt, `color` "" for the automatic one); the engine checks them again.
+  const BORDER_SIDES = ["top", "right", "bottom", "left"];
+  const PAGE_BORDER_EFFECTS = ["none", "shadow", "threeD"];
+  const HEX_COLOR = /^[0-9A-Fa-f]{6}$/;
+  const cleanPageColor = (value) => (typeof value === "string" && HEX_COLOR.test(value) ? value.toUpperCase() : "");
+  function cleanPageBorder(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const styles = host.__EASYOFFICE_DOC_WORD_BLOCKS__?.BORDER_STYLES ?? ["single", "double", "dotted", "dashed"];
+    const out = {};
+    let any = false;
+    for (const side of BORDER_SIDES) {
+      const line = raw[side];
+      if (!line || typeof line !== "object") continue;
+      const color = line.color ? cleanPageColor(line.color) : "";
+      const ok = styles.includes(line.style) && Number.isInteger(line.eighths) && line.eighths >= 2 && line.eighths <= 96
+        && Number.isInteger(line.space) && line.space >= 0 && line.space <= 31 && (!line.color || color);
+      if (!ok) continue;
+      out[side] = { style: line.style, eighths: line.eighths, color, space: line.space };
+      any = true;
+    }
+    if (!any) return null;
+    out.fromText = raw.fromText === true;
+    out.effect = PAGE_BORDER_EFFECTS.includes(raw.effect) ? raw.effect : "none";
+    return out;
+  }
+  // The payload form of a clean border: the engine reads a missing `color` as the automatic one.
+  function pageBorderPayload(border) {
+    const out = { fromText: border.fromText, effect: border.effect };
+    for (const side of BORDER_SIDES) {
+      if (!border[side]) continue;
+      const { style, eighths, color, space } = border[side];
+      out[side] = color ? { style, eighths, color, space } : { style, eighths, space };
+    }
+    return out;
+  }
   const noControls = (text, newline) => Array.from(String(text ?? "")).filter((c) => (c >= " " && c !== "\u007f") || (newline && c === "\n")).join("");
 
   // The settings of the editor root (`{ props, lineNumbers, watermark }`) as the editor keeps them, cleaned and bounded; the
@@ -72,6 +108,10 @@
       }
       meta.hyphenation = cleanHy;
     }
+    const pageColor = cleanPageColor(raw.pageColor);
+    if (pageColor) meta.pageColor = pageColor;
+    const pageBorder = cleanPageBorder(raw.pageBorder);
+    if (pageBorder) meta.pageBorder = pageBorder;
     // PD-401: the styles of the user and the look of the document's columns (`doc-word-blocks.js` checks them).
     const blocks = host.__EASYOFFICE_DOC_WORD_BLOCKS__;
     const styles = blocks?.cleanStyles(raw.styles) ?? [];
@@ -89,6 +129,8 @@
     if (meta.lineNumbers) out.lineNumbers = meta.lineNumbers;
     if (meta.watermark) out.watermark = meta.watermark;
     if (meta.hyphenation) out.hyphenation = meta.hyphenation;
+    if (meta.pageColor) out.pageColor = meta.pageColor;
+    if (meta.pageBorder) out.pageBorder = pageBorderPayload(meta.pageBorder);
     if (meta.styles) out.styles = meta.styles;
     if (meta.columns) {
       out.docColumnGap = meta.columns.gap;
@@ -112,7 +154,7 @@
     const own = title && title !== stem && title !== "문서" ? { title } : {};
     const first = (res?.blocks ?? []).find((b) => b.type === "paragraph" && b.columns?.count >= 2);
     const columns = first && { gap: first.columns.gapTwips, sep: first.columnLook?.separator === true, narrow: first.columnLook?.narrow ?? "none" };
-    return packWordMeta({ props: { ...res?.properties, ...own }, lineNumbers: res?.lineNumbers, watermark: res?.watermark, hyphenation: res?.hyphenation, styles: res?.styles, columns });
+    return packWordMeta({ props: { ...res?.properties, ...own }, lineNumbers: res?.lineNumbers, watermark: res?.watermark, hyphenation: res?.hyphenation, pageColor: res?.pageColor, pageBorder: res?.pageBorder, styles: res?.styles, columns });
   }
 
   function collectDocAnnotations(root) {

@@ -29,6 +29,7 @@
       if (after) root.dataset.eoWordMeta = after;
       else delete root.dataset.eoWordMeta;
       showWatermark(root, settings.watermark);
+      host.__EASYOFFICE_DOC_PAGE_LOOK__?.syncColor(root);
       return { changed: true };
     });
     host.__EASYOFFICE_DOC_PAGES__?.schedule?.();
@@ -277,5 +278,5 @@
     if (slug !== kind) host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("section-break-" + slug, runBreak);
   }
 
-  host.__EASYOFFICE_DOC_WORD_LAYOUT__ = { gridOf, showWatermark, SEPARATORS };
+  host.__EASYOFFICE_DOC_WORD_LAYOUT__ = { gridOf, showWatermark, updateMeta, SEPARATORS };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

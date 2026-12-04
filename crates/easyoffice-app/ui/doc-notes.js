@@ -490,9 +490,82 @@
     return { changed: true };
   }
 
+  // ---- moving between notes (PD-446): 참조 ▸ 각주 ▸ 다음 각주, 이전 각주, 다음 미주, 이전 미주 and 메모 표시
+
+  const isNoteRef = (el) => el?.nodeType === 1 && tagOf(el) === "SUP" && el.classList.contains("eo-note-ref") && NOTE_KIND_SET.has(el.dataset?.eoNoteKind);
+  const noteRefsOf = (root, kind) => Array.from(root.querySelectorAll("sup.eo-note-ref")).filter((r) => r.dataset.eoNoteKind === kind && !insideNoteOrMeta(root, r));
+
+  // The note references of `kind` that come before the point `(node, offset)`, one walk over the document in order.
+  function noteRefsBefore(root, node, offset, kind) {
+    let count = 0;
+    const walk = (el) => {
+      const kids = el.childNodes;
+      for (let i = 0; i < kids.length; i += 1) {
+        if (el === node && i === offset) return true;
+        const child = kids[i];
+        if (child === node && child.nodeType === 3) return true;
+        if (child.nodeType !== 1) continue;
+        if (isNoteRef(child) && child.dataset.eoNoteKind === kind) count += 1;
+        if (walk(child)) return true;
+      }
+      return el === node;
+    };
+    walk(root);
+    return count;
+  }
+
+  const noteItemOf = (root, node) => {
+    for (let el = node?.nodeType === 1 ? node : node?.parentElement; el && el !== root; el = el.parentElement) {
+      if (el.classList?.contains("eo-doc-note-item") && el.parentElement?.dataset?.eoNotes) return el;
+    }
+    return null;
+  };
+  const refOfItem = (root, item) => root.querySelector(`sup.eo-note-ref[data-eo-note-kind="${item.parentElement.dataset.eoNotes}"][data-eo-note-id="${item.dataset.eoNoteId}"]`);
+  const itemOfRef = (root, ref) => root.querySelector(`section[data-eo-notes="${ref.dataset.eoNoteKind}"] .eo-doc-note-item[data-eo-note-id="${ref.dataset.eoNoteId}"]`);
+
+  // The place just after a reference: `{ node, offset }`.
+  const pointAfterRef = (ref) => ({ node: ref.parentElement, offset: Array.prototype.indexOf.call(ref.parentElement.childNodes, ref) + 1 });
+
+  // The reference after (`dir` 1) or before (-1) the point, of one kind; null when there is none. A point inside a note counts as
+  // the place of that note's reference, and one right behind a reference is not "before" it again.
+  function adjacentNoteRef(root, node, offset, kind, dir) {
+    const refs = noteRefsOf(root, kind);
+    let point = { node, offset };
+    const item = noteItemOf(root, node);
+    const own = item && refOfItem(root, item);
+    if (own?.parentElement) point = pointAfterRef(own);
+    const before = noteRefsBefore(root, point.node, point.offset, kind);
+    if (dir > 0) return refs[before] ?? null;
+    let i = before - 1;
+    const behind = refs[i];
+    const justAfter = behind?.parentElement && (point.node === behind.parentElement ? point.offset === pointAfterRef(behind).offset : point.node.nodeType === 3 && point.offset === 0 && point.node.previousSibling === behind);
+    if (justAfter) i -= 1;
+    return i >= 0 ? refs[i] : null;
+  }
+
+  // 메모 표시: from a reference to its text, from the text back to the reference; from anywhere else to the text of the first
+  // footnote (the first endnote when there is no footnote). `{ kind: "body" | "ref", el }` or null when the document has no note.
+  function showNotesTarget(root, node, offset = 0) {
+    const item = noteItemOf(root, node);
+    const own = item && refOfItem(root, item);
+    if (own) return { kind: "ref", el: own };
+    // The reference the caret is in, right behind or right before.
+    const beside = (() => {
+      for (let el = node?.nodeType === 1 ? node : node?.parentElement; el && el !== root; el = el.parentElement) if (isNoteRef(el)) return el;
+      const around = node?.nodeType === 1
+        ? [node.childNodes[offset - 1], node.childNodes[offset]]
+        : [offset === 0 ? node?.previousSibling : null, offset === node?.data?.length ? node.nextSibling : null];
+      return around.find(isNoteRef) ?? null;
+    })();
+    const ref = beside ?? noteRefsOf(root, "footnote")[0] ?? noteRefsOf(root, "endnote")[0];
+    const target = ref && itemOfRef(root, ref)?.querySelector(".eo-doc-note-body");
+    return target ? { kind: "body", el: target } : null;
+  }
+
   host.__EASYOFFICE_DOC_NOTES__ = {
     NOTE_KINDS, NOTE_KIND_SET, DEFAULT_AUTHOR, MAX_NOTES, MAX_COMMENTS, MAX_TEXT_CHARS,
     isNoteOrMetaSection, insideNoteOrMeta, syncNotesDom, insertNoteDom,
+    adjacentNoteRef, showNotesTarget, pointAfterRef,
     addCommentDom, deleteCommentDom, syncCommentsDom,
     recordInsertionDom, recordDeletionDom, resolveRevisionsDom,
   };

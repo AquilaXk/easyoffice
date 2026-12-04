@@ -15,13 +15,40 @@ pub const DOC_IMAGE_FMT: &str = "@doc-image-fmt";
 pub const DOC_COLUMNS: &str = "@doc-columns";
 pub const DOC_SECTION_BREAK: &str = "@doc-section-break";
 pub const DOC_HYPHENATION: &str = "@doc-hyphenation";
+pub const DOC_NOTE_NAV: &str = "@doc-note-nav";
+pub const DOC_TOC_ADD: &str = "@doc-toc-add";
 
 /// Submenus belonging to the word-processor (`DOC`) native menu bar.
-pub const DOC_SUBMENUS: [TokenSubmenu; 7] = [
+pub const DOC_SUBMENUS: [TokenSubmenu; 9] = [
     TokenSubmenu {
         token: DOC_PASTE_OPTS,
         title: "붙여넣기 옵션",
-        lines: &["edit:doc-paste-text"],
+        lines: &[
+            "edit:doc-paste-keep",
+            "edit:doc-paste-merge",
+            "edit:doc-paste-picture",
+            "edit:doc-paste-text",
+        ],
+    },
+    TokenSubmenu {
+        token: DOC_NOTE_NAV,
+        title: "다음 각주",
+        lines: &[
+            "insert:doc-note-next-fn",
+            "insert:doc-note-prev-fn",
+            "insert:doc-note-next-en",
+            "insert:doc-note-prev-en",
+        ],
+    },
+    TokenSubmenu {
+        token: DOC_TOC_ADD,
+        title: "텍스트 추가",
+        lines: &[
+            "insert:doc-toc-lvl0",
+            "insert:doc-toc-lvl1",
+            "insert:doc-toc-lvl2",
+            "insert:doc-toc-lvl3",
+        ],
     },
     TokenSubmenu {
         token: DOC_DROPCAP,
@@ -131,6 +158,7 @@ const EDIT_DOC: MenuSpec = menu(
         "edit:copy",
         PASTE,
         DOC_PASTE_OPTS,
+        "edit:doc-paste-special",
         SELECT_ALL,
         S,
         "edit:find",
@@ -172,6 +200,8 @@ const INSERT_DOC: MenuSpec = menu(
         S,
         "insert:footnote",
         "insert:endnote",
+        DOC_NOTE_NAV,
+        "insert:doc-note-show",
         "insert:symbol",
         "insert:doc-textbox",
         "insert:doc-form-control",
@@ -186,6 +216,7 @@ const INSERT_DOC: MenuSpec = menu(
         S,
         "insert:toc",
         "insert:toc-update",
+        DOC_TOC_ADD,
         "insert:mailmerge",
     ],
 );
@@ -238,6 +269,8 @@ const PAGE_DOC: MenuSpec = menu(
         "page:doc-linenumbers",
         DOC_HYPHENATION,
         "page:doc-watermark",
+        "page:doc-page-color",
+        "page:doc-page-border",
     ],
 );
 

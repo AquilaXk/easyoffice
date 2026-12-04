@@ -128,9 +128,13 @@
               <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">붙여넣기 옵션</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="붙여넣기 옵션">
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="paste-keep-source" role="menuitem" tabindex="-1"><span class="md-label">원본 서식 유지</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="paste-merge" role="menuitem" tabindex="-1"><span class="md-label">서식 병합</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="paste-picture" role="menuitem" tabindex="-1"><span class="md-label">그림</span></div>
                   <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="paste-text-only" role="menuitem" tabindex="-1"><span class="md-label">텍스트만 유지</span></div>
                 </div>
               </div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="paste-special" role="menuitem" tabindex="-1"><span class="md-label">선택하여 붙여넣기…</span><span class="md-shortcut">Ctrl+Alt+V</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-paste="special" role="menuitem" tabindex="-1"><span class="md-label">선택하여 붙여넣기…</span><span class="md-shortcut">Ctrl+Alt+V</span></div>
               <div class="md-sep"></div>
               <div class="md-item" data-kinds="DOC PAGES HWP SHEET SLIDE BASE BOARD PDF" data-studio-menu-cmd="find" role="menuitem" tabindex="-1"><span class="md-label">찾기</span><span class="md-shortcut">Ctrl+F</span></div>
@@ -251,6 +255,16 @@
               <div class="md-item" data-studio-menu-cmd="mod-footnote" role="menuitem" tabindex="-1"><span class="md-label">각주</span></div>
               <div class="md-item" data-kinds="DOC PAGES HWP" data-studio-menu-cmd="mod-endnote" role="menuitem" tabindex="-1"><span class="md-label">미주</span></div>
               <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">다음 각주</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="다음 각주">
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="note-next-footnote" role="menuitem" tabindex="-1"><span class="md-label">다음 각주</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="note-prev-footnote" role="menuitem" tabindex="-1"><span class="md-label">이전 각주</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="note-next-endnote" role="menuitem" tabindex="-1"><span class="md-label">다음 미주</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="note-prev-endnote" role="menuitem" tabindex="-1"><span class="md-label">이전 미주</span></div>
+                </div>
+              </div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="note-show" role="menuitem" tabindex="-1"><span class="md-label">메모 표시</span></div>
+              <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">기호</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="기호">
                   <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="mod-symbol" role="menuitem" tabindex="-1"><span class="md-label">다른 기호…</span></div>
@@ -280,6 +294,15 @@
               <div class="md-sep"></div>
               <div class="md-item" data-kinds="DOC PAGES" data-studio-menu-cmd="doc-mod-toc" role="menuitem" tabindex="-1"><span class="md-label">자동 목차 생성</span></div>
               <div class="md-item" data-kinds="DOC PAGES" data-studio-menu-cmd="doc-mod-toc-update" role="menuitem" tabindex="-1"><span class="md-label">목차 업데이트</span></div>
+              <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">텍스트 추가</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="텍스트 추가">
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="toc-add-level-0" role="menuitem" tabindex="-1"><span class="md-label">수준 적용 안 함</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="toc-add-level-1" role="menuitem" tabindex="-1"><span class="md-label">수준 1</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="toc-add-level-2" role="menuitem" tabindex="-1"><span class="md-label">수준 2</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="toc-add-level-3" role="menuitem" tabindex="-1"><span class="md-label">수준 3</span></div>
+                </div>
+              </div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="mod-header" role="menuitem" tabindex="-1"><span class="md-label">머리말</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="mod-footer" role="menuitem" tabindex="-1"><span class="md-label">꼬리말</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-mod-mailmerge" role="menuitem" tabindex="-1"><span class="md-label">편지 병합</span></div>
@@ -763,6 +786,8 @@
                 </div>
               </div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="layout-watermark" role="menuitem" tabindex="-1"><span class="md-label">워터마크…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="layout-page-color" role="menuitem" tabindex="-1"><span class="md-label">페이지 색…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="layout-page-border" role="menuitem" tabindex="-1"><span class="md-label">페이지 테두리…</span></div>
               <div class="md-sep"></div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="hwp-mod-header" role="menuitem" tabindex="-1"><span class="md-label">행정 공문서 두문·결재란</span></div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="hwp-mod-manuscript" role="menuitem" tabindex="-1"><span class="md-label">200자 원고지 매수 검산</span></div>
@@ -2451,6 +2476,7 @@
         <div class="dialog-title"><span id="doc-pb-title">테두리 및 음영</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-tabs" role="tablist" aria-label="테두리 및 음영">
           <button type="button" class="dialog-tab active" role="tab" aria-selected="true" data-pb-tab="border">테두리(B)</button>
+          <button type="button" class="dialog-tab" role="tab" aria-selected="false" data-pb-tab="page">페이지 테두리(P)</button>
           <button type="button" class="dialog-tab" role="tab" aria-selected="false" data-pb-tab="shade">음영(S)</button>
         </div>
         <div class="dialog-body" role="tabpanel" data-pb-pane="border">
@@ -2461,6 +2487,16 @@
           <div class="dialog-row"><label class="dialog-label" for="doc-pb-space">텍스트와의 간격(P)</label><input id="doc-pb-space" class="dialog-input" type="number" min="0" max="31" step="1" /><span class="dialog-unit">pt</span></div>
           <div class="dialog-row"><span class="dialog-label">미리 보기</span><div id="doc-pb-preview" class="doc-pb-preview" role="img" aria-label="미리 보기">가나다 ABC</div><div class="dialog-btn-group" role="group" aria-label="테두리 위치"><button type="button" aria-pressed="false" data-pb-side="top">위</button><button type="button" aria-pressed="false" data-pb-side="bottom">아래</button><button type="button" aria-pressed="false" data-pb-side="left">왼쪽</button><button type="button" aria-pressed="false" data-pb-side="right">오른쪽</button></div></div>
           <div class="dialog-row"><span class="dialog-label">적용 대상(L)</span><span>단락</span></div>
+        </div>
+        <div class="dialog-body" role="tabpanel" data-pb-pane="page" hidden>
+          <div class="dialog-row"><span class="dialog-label">설정</span><div class="dialog-btn-group" role="group" aria-label="설정"><button type="button" data-pg-preset="none">없음(N)</button><button type="button" data-pg-preset="box">상자(X)</button><button type="button" data-pg-preset="shadow">그림자(A)</button><button type="button" data-pg-preset="threeD">3차원(D)</button><button type="button" data-pg-preset="custom" aria-pressed="false">사용자 지정(U)</button></div></div>
+          <div class="dialog-row"><span class="dialog-label">스타일(Y)</span><div class="dialog-radio-group sheet-line-choices" role="radiogroup" aria-label="스타일"><button type="button" class="sheet-line-item" role="radio" aria-checked="true" data-pg-style="single">실선</button><button type="button" class="sheet-line-item" role="radio" aria-checked="false" data-pg-style="double">이중선</button><button type="button" class="sheet-line-item" role="radio" aria-checked="false" data-pg-style="dotted">점선</button><button type="button" class="sheet-line-item" role="radio" aria-checked="false" data-pg-style="dashed">파선</button></div></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-pg-color">색(C)</label><input id="doc-pg-color" class="dialog-input" type="color" value="#000000" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-pg-width">너비(W)</label><select id="doc-pg-width" class="sb-combo dialog-select"><option value="2">1/4pt</option><option value="4">1/2pt</option><option value="6">3/4pt</option><option value="8">1pt</option><option value="12">1 1/2pt</option><option value="18">2 1/4pt</option><option value="24">3pt</option><option value="36">4 1/2pt</option><option value="48">6pt</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-pg-from">여백 기준(M)</label><select id="doc-pg-from" class="sb-combo dialog-select"><option value="page">페이지 가장자리</option><option value="text">텍스트</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-pg-space">간격(P)</label><input id="doc-pg-space" class="dialog-input" type="number" min="0" max="31" step="1" /><span class="dialog-unit">pt</span></div>
+          <div class="dialog-row"><span class="dialog-label">미리 보기</span><div id="doc-pg-preview" class="doc-pb-preview" role="img" aria-label="미리 보기">가나다 ABC</div><div class="dialog-btn-group" role="group" aria-label="테두리 위치"><button type="button" aria-pressed="false" data-pg-side="top">위</button><button type="button" aria-pressed="false" data-pg-side="bottom">아래</button><button type="button" aria-pressed="false" data-pg-side="left">왼쪽</button><button type="button" aria-pressed="false" data-pg-side="right">오른쪽</button></div></div>
+          <div class="dialog-row"><span class="dialog-label">적용 대상(L)</span><span>문서 전체</span></div>
         </div>
         <div class="dialog-body" role="tabpanel" data-pb-pane="shade" hidden>
           <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-pb-shade-on" type="checkbox" />채우기 색(F)</label><input id="doc-pb-shade" class="dialog-input" type="color" value="#ffff00" aria-label="채우기 색" /></div>
@@ -2553,6 +2589,33 @@
         <div class="dialog-footer">
           <button id="btn-doc-wm-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button id="btn-doc-wm-remove" type="button" class="dialog-btn">워터마크 제거(R)</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-paste-special-dialog" class="tool-dialog" aria-labelledby="doc-ps-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-ps-title">선택하여 붙여넣기</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="doc-ps-format">형식(A)</label><select id="doc-ps-format" class="sb-combo dialog-select" size="4"></select></div>
+          <div class="dialog-status-row"><span id="doc-ps-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-ps-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-page-color-dialog" class="tool-dialog" aria-labelledby="doc-pc-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-pc-title">페이지 색</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><span class="dialog-label">색(C)</span><div id="doc-pc-color-host" class="sb-color-host dialog-color-host"><button class="dialog-swatch" type="button" data-color-toggle aria-haspopup="true" aria-expanded="false" title="페이지 색" aria-label="페이지 색"><span class="dialog-swatch-chip" aria-hidden="true"></span><span class="eo-chevron" aria-hidden="true"></span></button><input id="doc-pc-color" type="color" value="#ffffff" aria-label="페이지 색" /><div id="doc-pc-color-palette" class="sb-hl-palette" hidden></div></div></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-pc-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -5155,6 +5218,7 @@
     <script src="./doc-clipboard-images.js"></script>
     <script src="./doc-paste-model.js"></script>
     <script src="./doc-paste.js"></script>
+    <script src="./doc-paste-special.js"></script>
     <script src="./doc-line-spacing.js"></script>
     <script src="./doc-font-defaults.js"></script>
     <script src="./doc-font-dialog.js"></script>
@@ -5248,6 +5312,7 @@
     <script src="./doc-word-model.js"></script>
     <script src="./doc-word-fields.js"></script>
     <script src="./doc-word-layout.js"></script>
+    <script src="./doc-page-look.js"></script>
     <script src="./doc-hyphenation.js"></script>
     <script src="./office-props.js"></script>
     <script src="./office-password.js"></script>

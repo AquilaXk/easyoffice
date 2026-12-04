@@ -20,7 +20,16 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     ),
     sc!("tool:doc-compare", "문서 비교…", "doc-compare"),
     // 편집
+    sc!("edit:doc-paste-keep", "원본 서식 유지", "paste-keep-source"),
+    sc!("edit:doc-paste-merge", "서식 병합", "paste-merge"),
+    sc!("edit:doc-paste-picture", "그림", "paste-picture"),
     sc!("edit:doc-paste-text", "텍스트만 유지", "paste-text-only"),
+    // Ctrl+Alt+V (⌥⌘V) is the editor's own key (`doc-paste-special.js`), so the native item carries no accelerator.
+    sc!(
+        "edit:doc-paste-special",
+        "선택하여 붙여넣기…",
+        "paste-special"
+    ),
     // 보기
     sc!("view:doc-multipage", "여러 페이지", "view-multipage"),
     sc!("view:doc-fullscreen", "전체 화면", "view-fullscreen"),
@@ -48,6 +57,15 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
         "드롭 캡 옵션…",
         "insert-dropcap-options"
     ),
+    sc!("insert:doc-note-next-fn", "다음 각주", "note-next-footnote"),
+    sc!("insert:doc-note-prev-fn", "이전 각주", "note-prev-footnote"),
+    sc!("insert:doc-note-next-en", "다음 미주", "note-next-endnote"),
+    sc!("insert:doc-note-prev-en", "이전 미주", "note-prev-endnote"),
+    sc!("insert:doc-note-show", "메모 표시", "note-show"),
+    sc!("insert:doc-toc-lvl0", "수준 적용 안 함", "toc-add-level-0"),
+    sc!("insert:doc-toc-lvl1", "수준 1", "toc-add-level-1"),
+    sc!("insert:doc-toc-lvl2", "수준 2", "toc-add-level-2"),
+    sc!("insert:doc-toc-lvl3", "수준 3", "toc-add-level-3"),
     sc!("insert:doc-bookmark", "책갈피…", "insert-bookmark"),
     sc!("insert:doc-xref", "상호 참조…", "insert-xref"),
     sc!("insert:doc-caption", "캡션 삽입…", "insert-caption"),
@@ -127,6 +145,12 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
         "layout-hyphen-options"
     ),
     sc!("page:doc-watermark", "워터마크…", "layout-watermark"),
+    sc!("page:doc-page-color", "페이지 색…", "layout-page-color"),
+    sc!(
+        "page:doc-page-border",
+        "페이지 테두리…",
+        "layout-page-border"
+    ),
     // 표
     sc!(
         "table:doc-header-repeat",

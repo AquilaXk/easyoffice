@@ -605,11 +605,12 @@
     }
 
     // Ref `pasteExternalHtml`: cleaned HTML, and the plain text when the HTML has nothing to paste or is refused.
-    function pasteExternalHtml(html, text, fallbackRange = null) {
+    // `transform` (the 서식 병합 of the paste options) changes the model before it goes in; it never sees the page's DOM.
+    function pasteExternalHtml(html, text, fallbackRange = null, transform = null) {
       const cleaned = host.__EASYOFFICE_DOC_PASTE_SANITIZE__.sanitizeOfficeHtml(html);
       const parsed = host.__EASYOFFICE_DOC_PASTE_MODEL__.parseHtml(cleaned, env);
       if (parsed.blocks) {
-        if (insertModel(parsed.blocks, fallbackRange)) {
+        if (insertModel(transform ? transform(parsed.blocks) : parsed.blocks, fallbackRange)) {
           setFeedback?.(MSG_DONE);
           return true;
         }
@@ -620,7 +621,7 @@
       return false;
     }
 
-    async function pasteHtmlOrText(html, text, rtf, { fallbackRange = null, requireLiveCaret = false } = {}) {
+    async function pasteHtmlOrText(html, text, rtf, { fallbackRange = null, requireLiveCaret = false, transform = null } = {}) {
       const limits = host.__EASYOFFICE_DOC_PASTE_MODEL__.LIMITS;
       if (html.length > limits.MAX_HTML_CHARS) {
         if (text) return pasteText(text, MSG_TOO_LARGE, fallbackRange);
@@ -630,7 +631,7 @@
       if (!html) return pasteText(text, MSG_DONE, fallbackRange);
       const images = host.__EASYOFFICE_DOC_CLIPBOARD_IMAGES__;
       if (!images.needsAsyncImagePrep(html, rtf)) {
-        return pasteExternalHtml(html, text, fallbackRange);
+        return pasteExternalHtml(html, text, fallbackRange, transform);
       }
       // Prepare RTF/GIF/SVG pictures, then paste only if the document window is still active (and caret remains if event paste).
       let merged = html;
@@ -646,7 +647,7 @@
         const caret = now?.rangeCount > 0 ? now.getRangeAt(0).startContainer : null;
         if (!caret || !root.contains(caret)) return false;
       }
-      return pasteExternalHtml(merged, text, fallbackRange);
+      return pasteExternalHtml(merged, text, fallbackRange, transform);
     }
 
     // Ref `onPaste`.
@@ -751,12 +752,128 @@
       return pasteText(text, MSG_TEXT_ONLY_DONE, range);
     }
 
-    function bind() {
-      editor()?.addEventListener("paste", onPaste);
-      host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("paste-text-only", () => void pasteTextOnly(null, null));
+    // ------------------------------------------------------------ 붙여넣기 옵션 and 선택하여 붙여넣기 (PD-446)
+    // Every format goes through the paths above: HTML through the clean-up and the inert parser into the model (`doc-paste-sanitize.js`,
+    // `doc-paste-model.js`: only text and the values the editor checks reach the page, with the limits of those files), a picture
+    // through the same size, header and format check as a pasted picture file, text as lines.
+
+    const MSG_NO_PICTURE = "그림으로 붙여넣을 내용이 없습니다";
+    const model = () => host.__EASYOFFICE_DOC_PASTE_MODEL__;
+
+    // What the clipboard holds by format: `{ html, text, rtf, image }` (strings, the picture a Blob). A format over its limit is
+    // not given (`htmlTooLarge`, `textTooLarge` say so), so nothing that the plain paste refuses is parsed or listed.
+    async function readClipboardFormats(fallbackReadText) {
+      const { LIMITS: limits } = model();
+      const found = { html: "", text: "", rtf: "", image: null, htmlTooLarge: false, textTooLarge: false };
+      const clip = env.navigator?.clipboard;
+      if (clip && typeof clip.read === "function") {
+        try {
+          for (const item of await clip.read()) {
+            const types = Array.from(item.types || []);
+            const imageType = types.find((t) => String(t).startsWith("image/"));
+            if (imageType && !found.image) found.image = await item.getType(imageType);
+            if (types.includes("text/plain") && !found.text && !found.textTooLarge) {
+              const blob = await item.getType("text/plain");
+              if (blob.size > limits.MAX_TEXT_CHARS * 4) found.textTooLarge = true;
+              else found.text = await blob.text();
+            }
+            if (types.includes("text/html") && !found.html && !found.htmlTooLarge) {
+              const blob = await item.getType("text/html");
+              if (blob.size > limits.MAX_HTML_CHARS * 3) found.htmlTooLarge = true;
+              else found.html = await blob.text();
+            }
+            if (types.includes("text/rtf") && !found.rtf) {
+              const blob = await item.getType("text/rtf");
+              if (blob.size <= host.__EASYOFFICE_DOC_CLIPBOARD_IMAGES__.LIMITS.MAX_RTF_CHARS) found.rtf = await blob.text();
+            }
+          }
+        } catch {
+          // Permission denied or clipboard.read unavailable: the text-only read below.
+        }
+      }
+      if (!found.text && !found.textTooLarge && !found.html && !found.image) {
+        try {
+          found.text = (await clip?.readText?.()) ?? "";
+        } catch {
+          // Permission denied: the caller's reader (the system clipboard of the shell) is the fallback.
+        }
+        if (!found.text && typeof fallbackReadText === "function") found.text = (await fallbackReadText()) ?? "";
+        if (found.text.length > limits.MAX_TEXT_CHARS * 4) found.text = "";
+      }
+      return found;
     }
 
-    return { bind, onPaste, insertModel, pasteFromClipboard, pasteTextOnly };
+    const htmlUsable = (found) => Boolean(found.html) && found.html.length <= model().LIMITS.MAX_HTML_CHARS;
+
+    // 그림: the picture of the clipboard, else the pictures of its HTML (an office or Hangul clipboard's from its RTF too). The
+    // text is not turned into a picture.
+    async function pastePicture(found, range) {
+      if (found.image) return pasteImageFile(found.image, range);
+      if (htmlUsable(found)) {
+        const images = host.__EASYOFFICE_DOC_CLIPBOARD_IMAGES__;
+        let html = found.html;
+        if (images.needsAsyncImagePrep(html, found.rtf)) {
+          try {
+            html = await images.prepareClipboardHtmlImages(html, found.rtf, env);
+          } catch {
+            // the pictures that need no conversion are still pasted
+          }
+        }
+        if (!isDocModule() || !editor()) return false;
+        const parsed = model().parseHtml(host.__EASYOFFICE_DOC_PASTE_SANITIZE__.sanitizeOfficeHtml(html), env);
+        const pictures = parsed.blocks ? model().picturesOf(parsed.blocks) : [];
+        if (pictures.length > 0 && insertModel(pictures, range)) {
+          setFeedback?.(MSG_DONE);
+          return true;
+        }
+      }
+      setFeedback?.(MSG_NO_PICTURE);
+      return false;
+    }
+
+    // `kind`: "keep" (원본 서식 유지: HTML as it is), "merge" (서식 병합), "picture" (그림) or "text" (서식 없는 텍스트). With no
+    // HTML the picture or the text of the clipboard goes in, as for any paste.
+    async function pasteFormats(found, kind, range) {
+      if (kind === "picture") return pastePicture(found, range);
+      if (kind === "text" && found.text) return pasteText(found.text, MSG_TEXT_ONLY_DONE, range);
+      if (kind !== "text" && htmlUsable(found)) {
+        const transform = kind === "merge" ? model().mergeFormatting : null;
+        return pasteHtmlOrText(found.html, found.text, found.rtf, { fallbackRange: range, transform });
+      }
+      if (kind !== "text" && found.image && !found.text) return pasteImageFile(found.image, range);
+      if (found.text) return pasteText(found.text, found.htmlTooLarge ? MSG_TOO_LARGE : MSG_DONE, range);
+      setFeedback?.(found.textTooLarge || found.htmlTooLarge ? MSG_TEXT_TOO_LARGE : MSG_NO_CONTENT);
+      return false;
+    }
+
+    // The paste options of the menu: read the clipboard now, paste as `kind`.
+    async function pasteWith(kind, fallbackRange, fallbackReadText) {
+      const root = editor();
+      if (!root || !isDocModule()) return false;
+      const { range } = activeEditorRange(root, fallbackRange);
+      return pasteFormats(await readClipboardFormats(fallbackReadText), kind, range);
+    }
+
+    // The selection a dialog has to paste into later: a copy of the live range (the dialog takes the focus).
+    function rangeForLater() {
+      const root = editor();
+      const { range } = root ? activeEditorRange(root, null) : { range: null };
+      return range?.cloneRange?.() ?? range;
+    }
+
+    const api = { bind, onPaste, insertModel, pasteFromClipboard, pasteTextOnly, pasteWith, pasteFormats, readClipboardFormats, rangeForLater, htmlUsable };
+
+    function bind() {
+      editor()?.addEventListener("paste", onPaste);
+      const commands = host.__EASYOFFICE_DOC_WORD_COMMANDS__;
+      commands?.register("paste-text-only", () => void pasteTextOnly(null, null));
+      commands?.register("paste-keep-source", () => void pasteFromClipboard(null, null));
+      commands?.register("paste-merge", () => void pasteWith("merge", null, null));
+      commands?.register("paste-picture", () => void pasteWith("picture", null, null));
+      commands?.register("paste-special", () => void host.__EASYOFFICE_DOC_PASTE_SPECIAL__?.open(api));
+    }
+
+    return api;
   }
 
   host.__EASYOFFICE_CREATE_DOC_PASTE__ = createDocPaste;

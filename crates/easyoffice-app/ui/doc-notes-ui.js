@@ -5,7 +5,10 @@
   // (`변경 내용 추적` · `수락` · `거부`). Uses verbatim Korean labels from the reference editor (`각주`, `미주`;
   // MIT, Copyright (c) 2025-2026 Edward Kim, see THIRD_PARTY_NOTICES.md) and standard word processor Korean UI.
 
-  const HANDLED_COMMANDS = new Set(["mod-endnote", "review-accept-all", "review-reject-all"]);
+  const HANDLED_COMMANDS = new Set([
+    "mod-endnote", "review-accept-all", "review-reject-all",
+    "note-next-footnote", "note-prev-footnote", "note-next-endnote", "note-prev-endnote", "note-show",
+  ]);
 
   function formatDisplayDate(iso) {
     const raw = String(iso || "").trim();
@@ -399,10 +402,59 @@
       }
     }
 
+    // 참조 ▸ 각주 ▸ 다음 각주, 이전 각주, 다음 미주, 이전 미주: the caret goes just after the next or previous reference.
+    const NOTE_NAV = {
+      "note-next-footnote": ["footnote", 1, "다음 각주", "각주"],
+      "note-prev-footnote": ["footnote", -1, "이전 각주", "각주"],
+      "note-next-endnote": ["endnote", 1, "다음 미주", "미주"],
+      "note-prev-endnote": ["endnote", -1, "이전 미주", "미주"],
+    };
+
+    function goToNote(cmd) {
+      const root = editor();
+      const [kind, dir, label, noun] = NOTE_NAV[cmd];
+      const range = activeRange();
+      const from = range ? { node: range.startContainer, offset: range.startOffset } : { node: root, offset: dir > 0 ? 0 : root.childNodes.length };
+      const ref = root ? N.adjacentNoteRef(root, from.node, from.offset, kind, dir) : null;
+      if (!ref) {
+        setFeedback?.(dir > 0 ? `다음 ${noun}가 없습니다` : `이전 ${noun}가 없습니다`);
+        return { changed: false };
+      }
+      const point = N.pointAfterRef(ref);
+      setSelectionPoint(point.node, point.offset, true);
+      ref.scrollIntoView?.({ block: "nearest" });
+      setFeedback?.(label);
+      return { changed: false };
+    }
+
+    // 메모 표시: between a reference and the text of its note.
+    function showNotes() {
+      const root = editor();
+      const range = activeRange();
+      const target = root && N.showNotesTarget(root, range?.startContainer ?? root, range?.startOffset ?? 0);
+      if (!target) {
+        setFeedback?.("각주와 미주가 없습니다");
+        return { changed: false };
+      }
+      if (target.kind === "ref") {
+        const point = N.pointAfterRef(target.el);
+        setSelectionPoint(point.node, point.offset, true);
+      } else {
+        const first = target.el.firstChild;
+        if (first?.nodeType === 3) setSelectionPoint(first, first.data.length, true);
+        else setSelectionPoint(target.el, 0, true);
+      }
+      target.el.scrollIntoView?.({ block: "nearest" });
+      setFeedback?.(target.kind === "ref" ? "본문의 참조로 이동" : "메모 표시");
+      return { changed: false };
+    }
+
     const handles = (cmd) => HANDLED_COMMANDS.has(cmd);
 
     function run(cmd) {
       if (!isDocOnly()) return { changed: false };
+      if (Object.hasOwn(NOTE_NAV, cmd)) return goToNote(cmd);
+      if (cmd === "note-show") return showNotes();
       if (cmd === "mod-endnote") return insertNote("endnote");
       if (cmd === "review-accept-all") return acceptAllRevisions();
       if (cmd === "review-reject-all") return rejectAllRevisions();

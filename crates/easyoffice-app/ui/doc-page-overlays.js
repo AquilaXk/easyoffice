@@ -14,6 +14,8 @@
   const WM_CLASS = "eo-page-watermark";
   const LN_RAIL_CLASS = "eo-page-linenums";
   const LN_ITEM_CLASS = "eo-line-num";
+  // The page border's box (`doc-page-look.js`).
+  const BORDER_CLASS = "eo-page-border";
 
   const meta = () => host.__EASYOFFICE_SAVE_DOC_META__;
   const px = (value) => Math.round(value * 100) / 100 + "px";
@@ -21,7 +23,7 @@
   function clearOverlays(container) {
     if (!container) return;
     for (const child of Array.from(container.children || [])) {
-      if (child.classList?.contains(WM_CLASS) || child.classList?.contains(LN_RAIL_CLASS)) {
+      if (child.classList?.contains(WM_CLASS) || child.classList?.contains(LN_RAIL_CLASS) || child.classList?.contains(BORDER_CLASS)) {
         child.remove();
       }
     }
@@ -114,7 +116,8 @@
     return byPage;
   }
 
-  function appendOverlaysToPage(document, pageEl, watermark, items, gapPx) {
+  function appendOverlaysToPage(document, pageEl, watermark, items, gapPx, border, geo) {
+    host.__EASYOFFICE_DOC_PAGE_LOOK__?.showOn(document, pageEl, border, geo);
     if (watermark) {
       const wm = document.createElement("div");
       wm.className = WM_CLASS;
@@ -149,26 +152,26 @@
     const gapPx = lineNumbers && lineNumbers.distance > 0
       ? Math.round((lineNumbers.distance / TWIPS_PER_PX) * 100) / 100
       : DEFAULT_LINE_GAP_PX;
-    return { watermark, lineNumbers, gapPx };
+    return { watermark, lineNumbers, gapPx, pageColor: settings.pageColor || "", pageBorder: settings.pageBorder || null };
   }
 
   function renderSheetOverlays(editor, layer, plan) {
     if (!editor || !layer) return;
     const document = editor.ownerDocument || host.document;
     if (!document) return;
-    const { watermark, lineNumbers, gapPx } = overlaySettings(editor);
+    const { watermark, lineNumbers, gapPx, pageBorder } = overlaySettings(editor);
     const lnByPage = lineNumbers && plan ? computeLineNumbers(plan, lineNumbers) : null;
     const sheets = Array.from(layer.children || []);
     for (let k = 0; k < sheets.length; k += 1) {
       const sheet = sheets[k];
       clearOverlays(sheet);
-      appendOverlaysToPage(document, sheet, watermark, lnByPage?.[k] || null, gapPx);
+      appendOverlaysToPage(document, sheet, watermark, lnByPage?.[k] || null, gapPx, pageBorder, plan?.geo);
     }
   }
 
   function renderPrintOverlays(document, editor, plan, pages) {
     if (!document || !editor || !Array.isArray(pages)) return;
-    const { watermark, lineNumbers, gapPx } = overlaySettings(editor);
+    const { watermark, lineNumbers, gapPx, pageColor, pageBorder } = overlaySettings(editor);
     const lnByPage = lineNumbers && plan ? computeLineNumbers(plan, lineNumbers) : null;
     const hyp = editor.dataset?.eoHyphenation || "";
     const hypLimit = editor.style?.getPropertyValue?.("hyphenate-limit-lines") || "";
@@ -182,7 +185,9 @@
         }
       }
       clearOverlays(page);
-      appendOverlaysToPage(document, page, watermark, lnByPage?.[k] || null, gapPx);
+      // The printed page is a box of its own, outside the editor the sheets inherit the color from.
+      if (pageColor) page.style.backgroundColor = "#" + pageColor;
+      appendOverlaysToPage(document, page, watermark, lnByPage?.[k] || null, gapPx, pageBorder, plan?.geo);
     }
   }
 

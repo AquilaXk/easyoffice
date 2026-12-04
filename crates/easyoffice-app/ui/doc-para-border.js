@@ -24,6 +24,9 @@
     let eighths = 4;
     let color = "000000";
     let shade = "";
+    let activeTab = "border";
+    // The 페이지 테두리 tab (`doc-page-look.js`) is the document's, not the paragraphs'.
+    const pageTab = host.__EASYOFFICE_DOC_PAGE_LOOK__.createPageTab(document);
 
     const lineOf = () => ({ style, eighths, color: color === "000000" ? "" : color, space: Number(kit.val("doc-pb-space")) || 1 });
     function paint() {
@@ -39,6 +42,7 @@
       for (const item of document.querySelectorAll("#doc-para-border-dialog [data-pb-style]")) item.setAttribute("aria-checked", String(item.dataset.pbStyle === style));
     }
     const showPane = (name) => {
+      activeTab = name;
       for (const tab of document.querySelectorAll("#doc-para-border-dialog [data-pb-tab]")) {
         const on = tab.dataset.pbTab === name;
         tab.classList.toggle("active", on);
@@ -47,28 +51,41 @@
       for (const pane of document.querySelectorAll("#doc-para-border-dialog [data-pb-pane]")) pane.hidden = pane.dataset.pbPane !== name;
     };
 
-    function open() {
+    // `tab` is the one the dialog opens on: the paragraph tabs need a paragraph, the page border tab does not.
+    function open(tab = "border") {
       const range = env.runs.currentRange();
       targets = range ? host.__EASYOFFICE_DOC_RUNS__.blocksInRange(env.editor, range).filter((b) => /^(P|H[1-6]|LI)$/.test(b.tagName)) : [];
-      if (targets.length === 0) return feedback(env, "테두리를 넣을 문단 안에 커서를 놓으세요");
-      const first = blocks().decodeBorders(targets[0].dataset.eoBorder);
+      if (targets.length === 0 && tab !== "page") return feedback(env, "테두리를 넣을 문단 안에 커서를 놓으세요");
+      pageTab.load(host.__EASYOFFICE_SAVE_DOC_META__.readWordMeta(env.editor.dataset.eoWordMeta).pageBorder ?? null);
+      const first = blocks().decodeBorders(targets[0]?.dataset.eoBorder);
       sides = new Set(SIDES.filter((s) => first[s]));
       const any = first[[...sides][0]];
       style = any?.style ?? "single";
       eighths = any?.eighths ?? 4;
       color = any?.color || "000000";
-      shade = /^[0-9A-F]{6}$/.test(targets[0].dataset.eoShade ?? "") ? targets[0].dataset.eoShade : "";
+      shade = /^[0-9A-F]{6}$/.test(targets[0]?.dataset.eoShade ?? "") ? targets[0].dataset.eoShade : "";
       kit.setVal("doc-pb-color", "#" + color.toLowerCase());
       kit.setSelect("doc-pb-width", String(eighths));
       kit.setVal("doc-pb-space", String(any?.space ?? 1));
       kit.setChecked("doc-pb-shade-on", shade !== "");
       kit.setVal("doc-pb-shade", "#" + (shade || "FFFF00").toLowerCase());
-      showPane("border");
+      kit.note("doc-pb-status", "");
+      showPane(tab);
       paint();
       kit.openDialog("doc-para-border-dialog");
     }
 
+    // 확인 on the 페이지 테두리 tab sets the document's border, on the other tabs the paragraphs'.
+    function applyPage() {
+      const made = pageTab.read();
+      if (made.error) return kit.note("doc-pb-status", made.error);
+      host.__EASYOFFICE_DOC_PAGE_LOOK__.applyBorder(env, made.border);
+      kit.closeDialog("doc-para-border-dialog");
+    }
+
     function apply() {
+      if (activeTab === "page") return applyPage();
+      if (targets.length === 0) return kit.note("doc-pb-status", "테두리를 넣을 문단 안에 커서를 놓으세요");
       const space = Math.round(Number(kit.val("doc-pb-space")));
       if (!(space >= 0 && space <= 31)) return kit.note("doc-pb-status", "텍스트와의 간격은 0에서 31pt 사이여야 합니다");
       kit.note("doc-pb-status", "");
@@ -124,15 +141,19 @@
       paint();
     });
     byId("btn-doc-pb-ok")?.addEventListener("click", apply);
-    host.__EASYOFFICE_DOC_WORD_COMMANDS__.register("format-borders", (e) => ((env = e), open()));
+    host.__EASYOFFICE_DOC_WORD_COMMANDS__.register("format-borders", (e) => ((env = e), open("border")));
+    host.__EASYOFFICE_DOC_WORD_COMMANDS__.register("layout-page-border", (e) => ((env = e), open("page")));
     return open;
   }
 
   const commands = host.__EASYOFFICE_DOC_WORD_COMMANDS__;
   let installed = null;
-  commands?.register("format-borders", (env) => {
-    if (!installed) installed = install(env);
-    commands.run("format-borders", env);
-  });
+  // The dialog is built on first use by either command, which then runs again with its own handler.
+  for (const cmd of ["format-borders", "layout-page-border"]) {
+    commands?.register(cmd, (env) => {
+      if (!installed) installed = install(env);
+      commands.run(cmd, env);
+    });
+  }
   host.__EASYOFFICE_DOC_PARA_BORDER__ = { WIDTHS };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

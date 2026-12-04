@@ -217,6 +217,16 @@ async function selectDocText(page) {
   await page.keyboard.press("Shift+Home");
 }
 
+/** A clipboard with HTML, text and a picture, for the paste dialogs (the page cannot read the system's in a test run). */
+async function stubClipboard(page) {
+  await page.evaluate(() => {
+    const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+    const blobs = { "text/html": new Blob(["<p><b>굵게</b> 글</p>"], { type: "text/html" }), "text/plain": new Blob(["굵게 글"], { type: "text/plain" }), "image/png": new Blob([png], { type: "image/png" }) };
+    const item = { types: Object.keys(blobs), getType: async (type) => blobs[type] };
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read: async () => [item], readText: async () => "굵게 글" } });
+  });
+}
+
 const FONT_DIALOG = click('[data-studio-menu-cmd="font-dialog"]');
 const DOC_MENU = (cmd) => click(`[data-studio-menu-cmd="${cmd}"]`);
 
@@ -271,6 +281,9 @@ const DOC_DIALOGS = [
   ["탭", "doc-tabs-dialog", [selectDocText, DOC_MENU("para-tabs")]],
   ["테두리 및 음영 테두리 탭", "doc-para-border-dialog", [selectDocText, DOC_MENU("format-borders")]],
   ["테두리 및 음영 음영 탭", "doc-para-border-dialog", [selectDocText, DOC_MENU("format-borders"), click('[data-pb-tab="shade"]')]],
+  ["테두리 및 음영 페이지 테두리 탭", "doc-para-border-dialog", [DOC_MENU("layout-page-border")]],
+  ["페이지 색", "doc-page-color-dialog", [DOC_MENU("layout-page-color")]],
+  ["선택하여 붙여넣기", "doc-paste-special-dialog", [stubClipboard, DOC_MENU("paste-special")]],
   ["드롭 캡", "doc-dropcap-dialog", [selectDocText, DOC_MENU("insert-dropcap-options")]],
   ["스타일", "doc-styles-dialog", [selectDocText, DOC_MENU("format-styles")]],
   ["새 스타일 만들기", "doc-style-edit-dialog", [selectDocText, DOC_MENU("format-styles"), click("#btn-doc-styles-new")]],

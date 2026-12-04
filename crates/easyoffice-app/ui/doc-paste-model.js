@@ -466,5 +466,25 @@
     return { blocks };
   }
 
-  host.__EASYOFFICE_DOC_PASTE_MODEL__ = { LIMITS, parseHtml, parseText };
+  // 붙여넣기 옵션 > 서식 병합 (PD-446): the model with the look of its source taken off, so the text takes the look of the place it
+  // goes to. What stays is the emphasis (bold, italic, underline, strike, superscript, subscript), the links, the lists, the
+  // tables and the pictures; the font, size, color, highlight, spacing and the like, the alignment and the heading levels
+  // (a heading becomes a paragraph) go. A pure copy: the input is not changed.
+  const MERGE_KEEPS = ["bold", "italic", "underline", "strike", "superscript", "subscript"];
+  const mergedRun = (run) => (run.br ? run : { ...run, fmt: Object.fromEntries(MERGE_KEEPS.filter((k) => run.fmt?.[k]).map((k) => [k, true])) });
+
+  function mergeFormatting(blocks) {
+    return blocks.map((item) => {
+      if (item.type === "text") return { ...item, tag: item.tag === "li" ? "li" : "p", align: null, runs: item.runs.map(mergedRun) };
+      if (item.type === "table") return { ...item, rows: item.rows.map((row) => row.map((cell) => ({ ...cell, blocks: mergeFormatting(cell.blocks) }))) };
+      return item;
+    });
+  }
+
+  // The pictures of a model, in order, tables flattened: what 붙여넣기 옵션 > 그림 takes from pasted HTML.
+  function picturesOf(blocks) {
+    return blocks.flatMap((item) => (item.type === "image" ? [item] : item.type === "table" ? picturesOf(item.rows.flat().flatMap((cell) => cell.blocks)) : []));
+  }
+
+  host.__EASYOFFICE_DOC_PASTE_MODEL__ = { LIMITS, parseHtml, parseText, mergeFormatting, picturesOf };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
