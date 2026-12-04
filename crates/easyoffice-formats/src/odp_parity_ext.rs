@@ -25,9 +25,36 @@ use crate::{EasyOfficeError, XmlSanitizer, ZipArchiveEntry};
 
 const MAX_SETTINGS_EVENTS: usize = 16_384;
 
-/// Emits `<presentation:settings>` inside `<office:presentation>` when show-loop or manual-advance is set.
-pub(crate) fn presentation_settings_xml(settings: &DeckSettings) -> String {
-    if !settings.show_loop && !settings.manual_advance {
+/// Page name of a slide without a title in a deck with custom shows; a reader does not take it for the slide's title.
+pub(crate) const UNTITLED_PAGE_PREFIX: &str = "eo-page-";
+
+/// Names of the pages (`draw:page@draw:name`) in order. A deck with custom shows needs one name per page that is unique and has
+/// no comma (`presentation:pages` is a comma separated list of them); any other deck keeps the slide titles.
+pub(crate) fn page_names(deck: &crate::RichSlideDeck) -> Vec<String> {
+    if deck.settings.custom_shows.is_empty() {
+        return deck.slides.iter().map(|s| s.title.clone()).collect();
+    }
+    let mut taken = std::collections::HashSet::new();
+    deck.slides
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let base = crate::rich_slide_ext::clean_name(&s.title.replace(',', " "), 64)
+                .unwrap_or_else(|| format!("{UNTITLED_PAGE_PREFIX}{}", i + 1));
+            let mut name = base.clone();
+            let mut n = 2;
+            while !taken.insert(name.clone()) {
+                name = format!("{base} ({n})");
+                n += 1;
+            }
+            name
+        })
+        .collect()
+}
+
+/// Emits `<presentation:settings>` inside `<office:presentation>` when show-loop, manual-advance or a custom show is set.
+pub(crate) fn presentation_settings_xml(settings: &DeckSettings, pages: &[String]) -> String {
+    if !settings.show_loop && !settings.manual_advance && settings.custom_shows.is_empty() {
         return String::new();
     }
     let mut s = String::from("<presentation:settings");
@@ -37,8 +64,46 @@ pub(crate) fn presentation_settings_xml(settings: &DeckSettings) -> String {
     if settings.manual_advance {
         s.push_str(" presentation:force-manual=\"true\"");
     }
-    s.push_str("/>");
+    s.push('>');
+    for show in &settings.custom_shows {
+        let list: Vec<&str> = show
+            .slides
+            .iter()
+            .filter_map(|&i| pages.get(i).map(String::as_str))
+            .collect();
+        let _ = write!(
+            s,
+            "<presentation:show presentation:name=\"{}\" presentation:pages=\"{}\"/>",
+            XmlSanitizer::escape(&show.name),
+            XmlSanitizer::escape(&list.join(","))
+        );
+    }
+    s.push_str("</presentation:settings>");
     s
+}
+
+/// The `presentation:show` entries of `content.xml` as custom shows over the pages named `pages` (in order). A name that is not a
+/// page is dropped; the first page of a name wins.
+pub(crate) fn read_custom_shows(
+    raw: Vec<(String, String)>,
+    pages: &[String],
+) -> Result<Vec<crate::rich_slide_ext::CustomShow>, EasyOfficeError> {
+    let mut first = std::collections::HashMap::new();
+    for (i, name) in pages.iter().enumerate() {
+        first.entry(name.as_str()).or_insert(i);
+    }
+    let shows = raw
+        .into_iter()
+        .map(|(name, list)| crate::rich_slide_ext::CustomShow {
+            name,
+            slides: list
+                .split(',')
+                .take(crate::rich_slide_ext::MAX_SHOW_SLIDES + 1)
+                .filter_map(|p| first.get(p.trim()).copied())
+                .collect(),
+        })
+        .collect();
+    crate::rich_slide_ext::finish_custom_shows(shows, pages.len())
 }
 
 /// Reads `presentation:endless` and `presentation:force-manual` from ODP `content.xml`.

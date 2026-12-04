@@ -17,6 +17,7 @@ use crate::{EasyOfficeError, RichImage};
 
 mod deck;
 mod parity;
+mod shows;
 mod text_fx;
 mod transition;
 pub use deck::{ColorScheme, DeckSettings, COLOR_SCHEME_SLOTS, MAX_SCHEME_NAME_CHARS};
@@ -26,6 +27,11 @@ pub use parity::{
     SlideTextRun, ThemeFontScheme, ANIM_SOUND_PRESETS, DEFAULT_MASTER_BODY_PT,
     DEFAULT_MASTER_TITLE_PT, MAX_MASTER_ELEMENTS, MAX_MEDIA_TRIM_MS, MAX_SLIDE_OUTLINE_LEVEL,
     MAX_SLIDE_RICH_PARAS, MAX_SLIDE_RUNS_PER_PARA, MAX_SPACING_CPT, MAX_TEXT_EXTRUSION_PT,
+};
+pub(crate) use shows::validate_lists as validate_show_lists;
+pub use shows::{
+    clean_name, finish_custom_shows, finish_sections, CustomShow, DeckSection, MAX_CUSTOM_SHOWS,
+    MAX_SECTIONS, MAX_SHAPE_NAME_CHARS, MAX_SHOW_SLIDES,
 };
 pub use text_fx::{
     canonical_motion_path, odp_unsaved_extras_warnings, SlideMath, TextEffects, TextGlow,
@@ -249,6 +255,10 @@ pub struct ElementFx {
     pub paragraphs: Vec<SlideRichParagraph>,
     /// Media playback & trim options (`p:cMediaNode`/`p14:trim`), PD-428.
     pub media_opts: Option<MediaPlaybackOpts>,
+    /// Name shown in the selection pane when it differs from the id (`p:cNvPr@name`), PD-445.
+    pub name: Option<String>,
+    /// The object is not drawn on the slide or in the show (`p:cNvPr@hidden`), PD-445.
+    pub hidden: bool,
 }
 
 /// Furthest a padded `a:srcRect` side may reach out of the picture, in thousandths of a percent.
@@ -310,6 +320,8 @@ impl ElementFx {
                 .media_opts
                 .as_ref()
                 .is_none_or(MediaPlaybackOpts::is_default)
+            && self.name.is_none()
+            && !self.hidden
     }
 
     fn validate(&self) -> Result<(), EasyOfficeError> {
@@ -325,6 +337,15 @@ impl ElementFx {
             ));
         }
         check_spacing_cpt(self.spacing_cpt)?;
+        if self
+            .name
+            .as_deref()
+            .is_some_and(|n| clean_name(n, MAX_SHAPE_NAME_CHARS).as_deref() != Some(n))
+        {
+            return Err(EasyOfficeError::InvalidArgument(
+                "슬라이드 개체 이름이 비었거나 너무 깁니다.".to_string(),
+            ));
+        }
         for face in [&self.font, &self.east_font].into_iter().flatten() {
             if clean_face(face).as_deref() != Some(face.as_str()) {
                 return Err(EasyOfficeError::InvalidArgument(

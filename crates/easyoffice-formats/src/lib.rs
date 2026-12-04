@@ -81,6 +81,7 @@ mod pptx_parity_ext;
 pub mod pptx_rich;
 mod pptx_rich_read;
 mod pptx_shape_read;
+mod pptx_show_lists;
 mod pptx_theme_cache;
 mod pptx_theme_color;
 mod pptx_transition;

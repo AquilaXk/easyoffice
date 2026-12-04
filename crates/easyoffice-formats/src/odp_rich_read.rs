@@ -11,7 +11,10 @@ use crate::odp_ext_read::{
     OdpExtStyles,
 };
 use crate::odp_media::read_plugin;
-use crate::odp_parity_ext::{parse_odp_crop, read_odp_settings_xml, read_presentation_settings};
+use crate::odp_parity_ext::{
+    parse_odp_crop, read_custom_shows, read_odp_settings_xml, read_presentation_settings,
+    UNTITLED_PAGE_PREFIX,
+};
 use crate::odp_text_style::OdfTextStyle;
 use crate::odp_transition::{read_sound, OdpTransition};
 use crate::pptx_ext_read::{finish_ext, ExtAccum, Member, PendingGroup};
@@ -23,6 +26,7 @@ use crate::rich_slide::{
     DEFAULT_SLIDE_FONT_PT, DEFAULT_SLIDE_STROKE_PT, MAX_SLIDES_PER_DECK, MAX_SLIDE_STROKE_PT,
     MAX_SLIDE_TABLE_COLS, MAX_SLIDE_TABLE_ROWS,
 };
+use crate::rich_slide_ext::MAX_CUSTOM_SHOWS;
 use crate::rich_slide_ext::{charge_background, ElementFx, SlideOutline};
 use crate::rich_slide_media::{media_poster, ClipReads, MediaClip};
 use crate::rich_slide_table::{scan_spans, ODF};
@@ -660,8 +664,10 @@ fn element_fx(
                 ..ElementFx::default()
             };
         }
-        SlideElement::Chart { .. } => return (ElementFx::default(), odf_id),
+        SlideElement::Chart { .. } => fx = ElementFx::default(),
     }
+    // `draw:display="none"` hides the object (the layer attribute of ODF 1.2, written on the object itself), PD-445.
+    fx.hidden = attr(attrs, "draw:display").is_some_and(|v| v == "none");
     (fx, odf_id)
 }
 
@@ -835,6 +841,7 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
     let mut clips = ClipReads::default();
     let mut seen_bg = std::collections::HashSet::new();
     let mut slides = Vec::new();
+    let (mut page_names, mut raw_shows) = (Vec::<String>::new(), Vec::<(String, String)>::new());
 
     while let Some(ev) = reader.next_event()? {
         if let XmlEvent::Start { name, attrs } = &ev {
@@ -844,6 +851,15 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
                     let sub = reader.collect_subtree(ev)?;
                     collect_odp_styles(&sub, &mut style_maps);
                     style_maps.x.collect(&sub);
+                }
+                // `presentation:show` (a custom show) is read once the page names are known, PD-445.
+                "show" if raw_shows.len() <= MAX_CUSTOM_SHOWS => {
+                    let get = |key: &str| attr(&attrs_copy, key).map(|s| s.into_owned());
+                    if let (Some(name), Some(pages)) =
+                        (get("presentation:name"), get("presentation:pages"))
+                    {
+                        raw_shows.push((name, pages));
+                    }
                 }
                 "page" => {
                     if slides.len() >= MAX_SLIDES_PER_DECK {
@@ -865,9 +881,16 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
                     let notes = attr(&attrs_copy, "notes")
                         .map(|s| XmlSanitizer::unescape(&s))
                         .unwrap_or_default();
-                    let attr_name = attr(&attrs_copy, "draw:name")
+                    let raw_name = attr(&attrs_copy, "draw:name")
                         .map(|s| s.into_owned())
                         .unwrap_or_default();
+                    page_names.push(raw_name.clone());
+                    // The name a writer made up for a slide without a title is no title.
+                    let attr_name = if raw_name.starts_with(UNTITLED_PAGE_PREFIX) {
+                        String::new()
+                    } else {
+                        raw_name
+                    };
                     let page_events = reader.collect_subtree(ev)?;
                     let mut ctx = OdpPageCtx {
                         sx,
@@ -948,6 +971,7 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
         ..Default::default()
     };
     read_presentation_settings(&content_xml, &mut settings);
+    settings.custom_shows = read_custom_shows(raw_shows, &page_names)?;
     read_odp_settings_xml(&entries, &mut settings)?;
     let deck = RichSlideDeck {
         title,

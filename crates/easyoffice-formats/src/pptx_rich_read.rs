@@ -508,6 +508,7 @@ fn dispatch_shape_subtree(
         let idx = acc.els.len() - 1;
         let scan = scan_fx(fx_events, ctx.palette, ctx.clr_map);
         let mut fx = scan.fx;
+        let hidden = fx.hidden;
         if matches!(kind, FxKind::Overlay | FxKind::Shape) {
             fx.text_fx = scan_text_fx(fx_events, ctx.palette, ctx.clr_map);
             fx.fill_ext = scan_sp_fill_ext(fx_events, ctx, &mut acc.total_img_b)?;
@@ -577,6 +578,8 @@ fn dispatch_shape_subtree(
                 }
             }
         }
+        // The `hidden` flag of the object is the same for every kind (tables and charts keep no other effect).
+        fx.hidden = hidden;
         if !fx.is_default() {
             acc.x.fx.push((idx, fx));
         }
@@ -744,6 +747,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
     let mut seen_bg = HashSet::new();
     let mut slides = Vec::with_capacity(ordered_slides.len());
 
+    let slide_paths: Vec<String> = ordered_slides.iter().map(|e| e.path.clone()).collect();
     for s_entry in ordered_slides {
         let s_xml = utf8_entry(s_entry, &s_entry.path)?;
         budget.charge(s_xml.len(), "PPTX 슬라이드 XML")?;
@@ -958,6 +962,9 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         // A part that is not a well-formed view part gives no guides and is not kept (the deck gets a fresh one).
         (settings.guides, settings.show_guides, settings.view_props) = read_view_part(view)?;
     }
+    let paths: Vec<&str> = slide_paths.iter().map(String::as_str).collect();
+    (settings.custom_shows, settings.sections) =
+        crate::pptx_show_lists::read_show_lists(pres_xml, &paths, &pres_rels)?;
     settings.media_dropped = clips.dropped;
     settings.properties =
         crate::ooxml_shared_parts::read_core_properties(text_of("docProps/core.xml"), true);

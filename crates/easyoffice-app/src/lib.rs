@@ -98,6 +98,7 @@ mod sheet_view_json;
 mod slide_deck_json;
 mod slide_ext_json;
 mod slide_image_table;
+mod slide_list_json;
 mod slide_media_json;
 mod slide_parity_json;
 mod slide_transition_json;

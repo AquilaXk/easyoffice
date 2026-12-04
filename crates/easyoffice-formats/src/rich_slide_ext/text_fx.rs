@@ -227,7 +227,9 @@ pub fn odp_unsaved_extras_warnings(deck: &crate::RichSlideDeck) -> Vec<String> {
         art += slide.ext.fx.iter().filter(|f| f.text_fx.is_some()).count();
         equations += slide.ext.fx.iter().filter(|f| f.math.is_some()).count();
     }
+    let sections = deck.settings.sections.len();
     [
+        (sections, "구역 {}개는 ODP에 저장하는 표준 방법이 없어 뺐습니다. PPTX로 저장하면 남습니다."),
         (paths, "애니메이션 이동 경로 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
         (triggers, "애니메이션 트리거 {}개는 ODP에 저장하지 못해 그 효과를 뺐습니다. PPTX로 저장하면 남습니다."),
         (art, "워드아트(글자 변환·윤곽선·그림자·반사·네온) {}개는 ODP에 저장하지 못해 일반 글자로 저장했습니다."),

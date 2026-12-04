@@ -9,7 +9,7 @@ use crate::odp_ext_write::{
     shadow_attrs, OdpFills, FOOTER_TEXT, LOEXT_NS,
 };
 use crate::odp_media::plugin_xml;
-use crate::odp_parity_ext::{odp_crop_attr, presentation_settings_xml};
+use crate::odp_parity_ext::{odp_crop_attr, page_names, presentation_settings_xml};
 pub use crate::odp_rich_read::unpack_odp_rich;
 use crate::odp_text_style::char_attrs;
 use crate::odp_transition::{sound_xml, transition_attrs};
@@ -220,11 +220,27 @@ struct PageEmit<'a> {
 }
 
 impl PageEmit<'_> {
+    /// ` xml:id=… draw:id=…` of the object an animation points at, and ` draw:display="none"` of a hidden one (PD-445).
     fn id_attr(&self, id: &str) -> String {
-        self.ids
+        let mut attrs = self
+            .ids
             .get(id)
             .map(|x| format!(" xml:id=\"{x}\" draw:id=\"{x}\""))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if self.ext.fx_of(id).is_some_and(|f| f.hidden) {
+            attrs.push_str(" draw:display=\"none\"");
+        }
+        attrs
+    }
+
+    /// `draw:name` of an object: the name it was given, else its id.
+    fn name_of(&self, id: &str) -> String {
+        XmlSanitizer::escape(
+            self.ext
+                .fx_of(id)
+                .and_then(|f| f.name.as_deref())
+                .unwrap_or(id),
+        )
     }
 
     fn texts(
@@ -276,7 +292,7 @@ impl PageEmit<'_> {
                 let _ = write!(
                     self.body,
                     "<draw:frame draw:name=\"{}\"{idx} draw:style-name=\"{gid}\" presentation:user-transformed=\"true\"{role_attr} {}><draw:text-box>",
-                    XmlSanitizer::escape(id), place_attrs(*rect, fx)
+                    self.name_of(id), place_attrs(*rect, fx)
                 );
                 self.texts(
                     text,
@@ -325,7 +341,7 @@ impl PageEmit<'_> {
                 let _ = write!(
                     self.body,
                     "<draw:custom-shape draw:name=\"{}\"{idx} draw:style-name=\"{gid}\" {}><draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{}\"{mirror}/>",
-                    XmlSanitizer::escape(id), place_attrs(*rect, fx), shape_type.odf_type()
+                    self.name_of(id), place_attrs(*rect, fx), shape_type.odf_type()
                 );
                 self.texts(
                     text,
@@ -384,7 +400,7 @@ impl PageEmit<'_> {
                 let _ = write!(
                     self.body,
                     "<draw:frame draw:name=\"{}\"{idx}{style} {}>{plugin}<draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/><svg:desc>{}</svg:desc></draw:frame>",
-                    XmlSanitizer::escape(id), place_attrs(*rect, fx), mref.path, XmlSanitizer::escape(desc)
+                    self.name_of(id), place_attrs(*rect, fx), mref.path, XmlSanitizer::escape(desc)
                 );
             }
             SlideElement::Table {
@@ -407,7 +423,7 @@ impl PageEmit<'_> {
                 let _ = write!(
                     self.body,
                     "<draw:frame draw:name=\"{}\"{idx} draw:style-name=\"{gid}\" {}><table:table table:use-first-row-styles=\"{header_row}\"><table:table-column table:number-columns-repeated=\"{cols}\"/>",
-                    XmlSanitizer::escape(id), place_attrs(*rect, None)
+                    self.name_of(id), place_attrs(*rect, None)
                 );
                 let cover = cover_map(fx.map_or(&[][..], |f| f.spans.as_slice()), rows.len(), cols);
                 for (r, row) in rows.iter().enumerate() {
@@ -460,7 +476,7 @@ impl PageEmit<'_> {
                 let _ = write!(
                     self.body,
                     "<draw:frame draw:name=\"{}\"{idx} {}><draw:object xlink:href=\"./Object {c_num}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/></draw:frame>",
-                    XmlSanitizer::escape(id), place_attrs(*rect, None)
+                    self.name_of(id), place_attrs(*rect, None)
                 );
             }
         }
@@ -525,6 +541,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
     let mut charts: Vec<(usize, String)> = Vec::new();
     let mut body = String::with_capacity(4_096);
     let mut used_ids = 0usize;
+    let pages = page_names(deck);
 
     for (idx, slide) in deck.slides.iter().enumerate() {
         let dp = format!("dp{}", idx + 1);
@@ -545,7 +562,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
         let _ = write!(
             body,
             "<draw:page draw:name=\"{}\" draw:style-name=\"{dp}\" draw:master-page-name=\"Standard\" presentation:presentation-page-layout-name=\"eo_{}\">",
-            XmlSanitizer::escape(&slide.title), slide.layout.as_str()
+            XmlSanitizer::escape(&pages[idx]), slide.layout.as_str()
         );
         let (title_box, body_box, _) =
             odp_layout_boxes_pt(slide.layout, deck.aspect, deck.orientation);
@@ -599,7 +616,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
         }
         body.push_str("</draw:page>");
     }
-    body.push_str(&presentation_settings_xml(&deck.settings));
+    body.push_str(&presentation_settings_xml(&deck.settings, &pages));
 
     let content_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content {ODP_CONTENT_NS} xmlns:loext=\"{LOEXT_NS}\" office:version=\"1.2\"><office:font-face-decls><style:font-face style:name=\"맑은 고딕\" svg:font-family=\"&apos;맑은 고딕&apos;\" style:font-family-generic=\"swiss\"/></office:font-face-decls><office:automatic-styles>{}</office:automatic-styles><office:body><office:presentation>{body}</office:presentation></office:body></office:document-content>",

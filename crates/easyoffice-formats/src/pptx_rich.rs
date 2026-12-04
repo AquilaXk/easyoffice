@@ -151,12 +151,24 @@ impl SlideShapeEmitter<'_> {
         sid
     }
 
+    /// `name="…"` (the object's own name, else its id) and `hidden="1"` of the `p:cNvPr` of element `id`, PD-445.
+    fn cnv_attrs(&self, id: &str) -> String {
+        let fx = self.ext.fx_of(id);
+        let name = XmlSanitizer::escape(fx.and_then(|f| f.name.as_deref()).unwrap_or(id));
+        let hidden = if fx.is_some_and(|f| f.hidden) {
+            " hidden=\"1\""
+        } else {
+            ""
+        };
+        format!("name=\"{name}\"{hidden}")
+    }
+
     fn open_graphic_frame(&mut self, sid: usize, id: &str, rect: SlideBox, uri: &str) {
+        let attrs = self.cnv_attrs(id);
         let _ = write!(
             self.xml,
-            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" name=\"{}\"/>\
-             <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>",
-            XmlSanitizer::escape(id)
+            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" {attrs}/>\
+             <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>"
         );
         write_xfrm(&mut self.xml, "p:xfrm", rect, None);
         let _ = write!(self.xml, "<a:graphic><a:graphicData uri=\"{uri}\">");
@@ -164,10 +176,10 @@ impl SlideShapeEmitter<'_> {
 
     fn open_shape(&mut self, sid: usize, id: &str, extra: &str, tx_box: &str, rect: SlideBox) {
         let fx = self.ext.fx_of(id);
+        let attrs = self.cnv_attrs(id);
         let _ = write!(
             self.xml,
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"{}\"{extra}/><p:cNvSpPr{tx_box}/><p:nvPr/></p:nvSpPr><p:spPr>",
-            XmlSanitizer::escape(id)
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" {attrs}{extra}/><p:cNvSpPr{tx_box}/><p:nvPr/></p:nvSpPr><p:spPr>"
         );
         write_xfrm(&mut self.xml, "a:xfrm", rect, fx);
     }
@@ -201,11 +213,11 @@ impl SlideShapeEmitter<'_> {
                     mref.path.strip_prefix("ppt/").unwrap_or(&mref.path)
                 );
                 self.rels.push((rid.clone(), "image", target));
+                let attrs = self.cnv_attrs(id);
                 let _ = write!(
                     self.xml,
-                    "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
-                     <p:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>",
-                    XmlSanitizer::escape(id)
+                    "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" {attrs}/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
+                     <p:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>"
                 );
                 write_xfrm(&mut self.xml, "a:xfrm", rect, fx);
                 self.xml
@@ -429,12 +441,12 @@ impl SlideShapeEmitter<'_> {
                 };
                 let cnv_end = if click.is_empty() { "/>" } else { ">" };
                 let cnv_close = if click.is_empty() { "" } else { "</p:cNvPr>" };
+                let attrs = self.cnv_attrs(id);
                 let _ = write!(
                     self.xml,
-                    "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" name=\"{}\" descr=\"{}\"{cnv_end}{click}{cnv_close}\
+                    "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" {attrs} descr=\"{}\"{cnv_end}{click}{cnv_close}\
                      <p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr>{nvpr}</p:nvPicPr>\
                      <p:blipFill><a:blip r:embed=\"{rid}\"/>{}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>",
-                    XmlSanitizer::escape(id),
                     XmlSanitizer::escape(descr),
                     src_rect_xml(fx)
                 );

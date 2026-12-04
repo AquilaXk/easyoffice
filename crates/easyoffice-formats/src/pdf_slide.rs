@@ -958,7 +958,12 @@ pub fn encode_slide_pdf(deck: &RichSlideDeck, title: &str) -> Result<Vec<u8>, Ea
             render_element(&mut cv, mel, None);
         }
         draw_placeholders(&mut cv, slide);
-        for el in &slide.elements {
+        // An object hidden in the selection pane is not drawn (PD-445).
+        for el in slide
+            .elements
+            .iter()
+            .filter(|el| !slide.ext.fx_of(el.id()).is_some_and(|f| f.hidden))
+        {
             ext::draw_element(&mut cv, slide, el);
         }
         ext::draw_footer(&mut cv, slide, slide_idx + 1, emu);

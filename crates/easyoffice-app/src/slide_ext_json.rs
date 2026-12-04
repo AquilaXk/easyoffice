@@ -641,6 +641,9 @@ pub(crate) fn parse_deck_settings(obj: &JsonObject) -> Result<DeckSettings, Easy
         master_defaults: parity::parse_master_defaults(obj)?,
         master_elements: Vec::new(),
         handout_footer: parity::parse_handout_footer(obj)?,
+        // The show lists need the slide count, so the deck parser reads them (`slide_list_json.rs`).
+        custom_shows: Vec::new(),
+        sections: Vec::new(),
     })
 }
 
@@ -701,6 +704,7 @@ pub(crate) fn write_deck_settings(
         parity::write_master_defaults(out, md, push_str);
     }
     parity::write_handout_footer(out, &settings.handout_footer, push_str);
+    crate::slide_list_json::write_show_lists(out, settings, push_str);
 }
 
 fn push_f64(out: &mut String, v: f64) {
@@ -716,6 +720,7 @@ pub(crate) fn write_element_fx(
     push_str: fn(&mut String, &str),
 ) {
     let Some(fx) = fx else { return };
+    crate::slide_list_json::write_object_look(out, fx, push_str);
     if let Some(m) = &fx.math {
         out.push_str(",\"math\":{\"omml\":");
         push_str(out, &m.omml);

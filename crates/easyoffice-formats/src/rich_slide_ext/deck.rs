@@ -1,6 +1,6 @@
 //! Deck-wide settings of a slide deck (`DeckSettings`) and the theme color scheme (`ColorScheme`).
 
-use super::{HandoutFooter, MasterTextDefaults, ThemeFontScheme};
+use super::{CustomShow, DeckSection, HandoutFooter, MasterTextDefaults, ThemeFontScheme};
 use crate::rich_document::normalize_hex_color;
 use crate::rich_slide::SlideElement;
 use crate::rich_slide_guides::SlideGuide;
@@ -32,6 +32,10 @@ pub struct DeckSettings {
     pub master_elements: Vec<SlideElement>,
     /// Notes and handout header/footer fields (`p:handoutMaster` / ODP `settings.xml`), PD-434.
     pub handout_footer: HandoutFooter,
+    /// Custom slide shows (`p:custShowLst`, ODF `presentation:show`), PD-445.
+    pub custom_shows: Vec<CustomShow>,
+    /// Sections (`p14:sectionLst`; not saved to ODP), PD-445.
+    pub sections: Vec<DeckSection>,
 }
 
 /// Number of colors in a DrawingML color scheme: dk1, lt1, dk2, lt2, accent1 to accent6, hlink, folHlink.

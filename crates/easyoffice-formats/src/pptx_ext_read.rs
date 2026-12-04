@@ -11,12 +11,12 @@ use crate::rich_image::RichImage;
 use crate::rich_image_layout::RichImageCrop;
 use crate::rich_slide::{emu_to_pt, SlideElement, MAX_SLIDE_STROKE_PT};
 use crate::rich_slide_ext::{
-    canonical_motion_path, clean_face, is_valid_src_pad, AnimClass, AnimDir, AnimEffect, AnimStart,
-    ElementFx, MediaPlaybackOpts, SlideAnim, SlideAnimSound, SlideBackground, SlideBullet,
-    SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup, SlideNumberStyle, SlideOutline,
-    SlideParaFmt, SlideShadow, DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING,
-    MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT, MAX_SHADOW_PT, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS,
-    MAX_SPACING_CPT, MIN_LINE_SPACING_PCT,
+    canonical_motion_path, clean_face, clean_name, is_valid_src_pad, AnimClass, AnimDir,
+    AnimEffect, AnimStart, ElementFx, MediaPlaybackOpts, SlideAnim, SlideAnimSound,
+    SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup,
+    SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow, DEFAULT_ANIM_MS, MAX_ANIM_MS,
+    MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT, MAX_SHADOW_PT,
+    MAX_SHAPE_NAME_CHARS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SPACING_CPT, MIN_LINE_SPACING_PCT,
 };
 use crate::xml_stream::{attr, XmlEvent};
 use crate::EasyOfficeError;
@@ -196,7 +196,9 @@ pub(crate) fn scan_fx(
                 );
                 match (ln, parent) {
                     ("cNvPr", _) if out.spid.is_none() => {
-                        out.spid = attr(attrs, "id").map(|s| s.into_owned())
+                        out.spid = attr(attrs, "id").map(|s| s.into_owned());
+                        out.fx.hidden =
+                            attr(attrs, "hidden").is_some_and(|v| v == "1" || v == "true");
                     }
                     ("xfrm", "spPr") => {
                         let rot = fnum(attrs, "rot").unwrap_or(0.0) / ANGLE_UNIT;
@@ -686,9 +688,29 @@ pub(crate) fn finish_ext(
     hidden: bool,
 ) -> Result<SlideExt, EasyOfficeError> {
     let mut taken = HashSet::new();
-    for el in els.iter_mut() {
+    // Two objects with one name keep it as their own name; only their ids (which must differ) get a suffix, PD-445.
+    let mut renamed: Vec<(usize, String)> = Vec::new();
+    for (i, el) in els.iter_mut().enumerate() {
         let id = unique_name(el.id(), &mut taken);
+        if id != el.id() {
+            renamed.push((i, el.id().to_string()));
+        }
         el.set_id(id);
+    }
+    for (i, raw) in renamed {
+        let Some(name) = clean_name(&raw, MAX_SHAPE_NAME_CHARS) else {
+            continue;
+        };
+        match acc.fx.iter_mut().find(|(k, _)| *k == i) {
+            Some((_, fx)) => fx.name = Some(name),
+            None => acc.fx.push((
+                i,
+                ElementFx {
+                    name: Some(name),
+                    ..ElementFx::default()
+                },
+            )),
+        }
     }
     let group_ids: Vec<String> = acc
         .groups

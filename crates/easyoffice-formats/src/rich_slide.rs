@@ -656,6 +656,11 @@ impl RichSlideDeck {
         check_text_len(&self.title, "프레젠테이션 제목")?;
         crate::rich_slide_guides::check_guides(&self.settings.guides)?;
         self.settings.handout_footer.validate()?;
+        crate::rich_slide_ext::validate_show_lists(
+            &self.settings.custom_shows,
+            &self.settings.sections,
+            self.slides.len(),
+        )?;
         if let Some(fs) = &self.settings.font_scheme {
             fs.validate()?;
         }

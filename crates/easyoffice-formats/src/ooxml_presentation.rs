@@ -315,9 +315,12 @@ pub(crate) fn finish_pptx_package(
         ""
     };
     let default_tx = presentation_default_text_style_xml();
+    let shows = crate::pptx_show_lists::cust_show_lst_xml(&deck.settings.custom_shows);
+    let sections =
+        crate::pptx_show_lists::section_ext_xml(&deck.settings.sections, deck.slides.len());
     let _ = write!(
         pres_xml,
-        "</p:sldIdLst><p:sldSz cx=\"{emu_w}\" cy=\"{emu_h}\"{sz_type}/><p:notesSz cx=\"6858000\" cy=\"9144000\"/>{default_tx}</p:presentation>"
+        "</p:sldIdLst><p:sldSz cx=\"{emu_w}\" cy=\"{emu_h}\"{sz_type}/><p:notesSz cx=\"6858000\" cy=\"9144000\"/>{shows}{default_tx}{sections}</p:presentation>"
     );
     pres_rels.extend([
         (

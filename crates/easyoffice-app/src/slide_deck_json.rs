@@ -16,6 +16,7 @@ use crate::slide_ext_json::{
     parse_element_fx, parse_slide_ext, parse_table_fx, write_element_fx, write_slide_ext,
 };
 use crate::slide_image_table::{image_by_ref, parse_image_table, ImageRefs, ImageTable};
+use crate::slide_list_json::{merge_object_look, parse_object_look, parse_show_lists};
 use crate::slide_media_json::{attach_media, parse_media_table, MediaTable};
 use crate::slide_transition_json::{parse_transition_timing, write_transition_timing};
 
@@ -384,6 +385,9 @@ pub(crate) fn parse_slide_deck(
                         fxs.extend(fx.filter(|f| !f.is_default()));
                     }
                 }
+                if let Some(look) = parse_object_look(as_object(e_item, "elements")?, el.id())? {
+                    merge_object_look(&mut fxs, look);
+                }
                 elements.push(el);
             }
         }
@@ -408,6 +412,7 @@ pub(crate) fn parse_slide_deck(
     }
 
     let mut settings = crate::slide_ext_json::parse_deck_settings(entries)?;
+    (settings.custom_shows, settings.sections) = parse_show_lists(entries, slides.len())?;
     if let Some(mv) = field(entries, "masterElements") {
         let m_arr = as_array(mv, "masterElements")?;
         if m_arr.len() > easyoffice_formats::MAX_MASTER_ELEMENTS {
