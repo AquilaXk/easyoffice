@@ -19,6 +19,7 @@
   const MAX_SPACE_PT = 200;
   const MAX_SHADOW_PT = 100;
   const MAX_FACE_CHARS = 64;
+  const MAX_SPACING_CPT = 400000; // `spc` of `ST_TextPoint`, hundredths of a point either way (PD-443)
   const FX_KINDS = new Set(["textbox", "shape", "image"]);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const round2 = (v) => Math.round(v * 100) / 100;
@@ -112,6 +113,9 @@
         const face = normalizeFace(raw[key]);
         if (face) out[key] = face;
       }
+      // Strikethrough and character spacing of the text (PD-443): `strike="sngStrike"` and `spc` in hundredths of a point.
+      if (raw.strike === true) out.strike = true;
+      if (Number.isInteger(raw.spc) && raw.spc !== 0 && Math.abs(raw.spc) <= MAX_SPACING_CPT) out.spc = raw.spc;
     }
     return out;
   }
@@ -124,7 +128,7 @@
     return cps.length > 0 ? cps.slice(0, MAX_FACE_CHARS).join("") : "";
   }
 
-  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs"];
+  const FX_KEYS = ["rot", "flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value
@@ -247,12 +251,26 @@
     return `drop-shadow(${unit(shadow.distPt * Math.cos(rad))} ${unit(shadow.distPt * Math.sin(rad))} ${unit(shadow.blurPt)} rgba(${r}, ${g}, ${b}, ${shadow.alphaPct / 100}))`;
   }
 
+  // The line of a text and the line-through together: what a text box or shape shows for its underline and strikethrough.
+  const decorationOf = (underline, strike) => [underline ? "underline" : "", strike ? "line-through" : ""].filter(Boolean).join(" ");
+
+  // The strikethrough and the spacing of the whole text box or shape (PD-443). A text with its own runs paints them per run
+  // (`paintRichParagraphs`), since a line a box draws cannot be taken off one of its runs. The spacing is in `em` of the text size, so it
+  // follows the size the stage is drawn at.
+  function paintCharFormat(card, el) {
+    const node = card.querySelector(".slide-el-textbox, .slide-el-shape-text");
+    if (!node || (Array.isArray(el.paragraphs) && el.paragraphs.length > 0)) return;
+    if (el.strike) node.style.textDecoration = decorationOf(el.underline, true);
+    if (el.spc) node.style.letterSpacing = round2(el.spc / 100 / (el.fontSizePt || 18)) + "em";
+  }
+
   // Rotation, flips, shadow and outline of a freshly built element card; an interactive card also gets
   // the rotation handle.
   function applyDom(document, card, el, stage, interactive) {
     card.style.transform = el.rot ? `rotate(${el.rot}deg)` : "";
     card.style.fontFamily = [el.font, el.eastFont].filter(Boolean).map((f) => `"${f}"`).join(", ");
     card.style.filter = el.shadow ? dropShadow(el.shadow, stage) : "";
+    paintCharFormat(card, el);
     if (el.fillExt) {
       const bg = host.__EASYOFFICE_SLIDE_PARITY__?.fillExtCss?.(el.fillExt);
       if (bg) {
@@ -283,6 +301,6 @@
   }
 
   host.__EASYOFFICE_SLIDE_FX__ = {
-    BULLET_CHARS, NUMBER_STYLES, MAX_CROP_SIDE, normalize, normalizeCrop, normalizeSrcPad, cropImage, clear, withFx, paintText, beginTextEdit, applyDom, markerFor, hex6,
+    BULLET_CHARS, NUMBER_STYLES, MAX_CROP_SIDE, normalize, normalizeCrop, normalizeSrcPad, cropImage, clear, withFx, paintText, beginTextEdit, applyDom, markerFor, hex6, decorationOf,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

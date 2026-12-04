@@ -24,7 +24,10 @@ pub(super) fn validate_transition_timing(
     }
     if let Some(s) = sound {
         s.validate()?;
-        if s.audio.as_ref().is_none_or(|c| c.kind() != MediaKind::Audio) {
+        if s.audio
+            .as_ref()
+            .is_none_or(|c| c.kind() != MediaKind::Audio)
+        {
             return Err(EasyOfficeError::InvalidArgument(
                 "슬라이드 전환 소리는 오디오 파일이어야 합니다.".to_string(),
             ));

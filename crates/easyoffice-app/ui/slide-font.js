@@ -106,13 +106,120 @@
       host.__EASYOFFICE_DOC_FONT_DIALOG__.open(runs, document, { limited: true });
     }
 
+    // ---- 글꼴 크기 크게·작게, 취소선, 문자 간격 (PD-443) --------------------------------------------------------------------
+
+    const say = (text) => {
+      const fb = document.getElementById("status-command-feedback");
+      if (fb) fb.textContent = text;
+    };
+
+    // Applies one change to the selected text objects, as one undo step: to the selected text of a single object (`runPatch` on the
+    // runs it covers), else to every selected object whole (`elPatch(el)` on the object, and `runPatch` on every run of one that has
+    // runs). `elPatch` and `runPatch` hand back the same keys; the size of a run patch may be a function of the size the run has.
+    function formatSelection(label, elPatch, runPatch) {
+      const els = selectedTexts();
+      if (els.length === 0) return say("텍스트 상자나 도형을 먼저 선택하세요");
+      const parity = host.__EASYOFFICE_SLIDE_PARITY__;
+      const range = els.length === 1 ? captureSelectionRange(els[0]) : null;
+      pushUndoSnapshot(false);
+      for (const el of els) {
+        const part = range && parity?.applyRunPatchToElement ? parity.applyRunPatchToElement(el, runPatch, range[0], range[1]) : null;
+        if (part) {
+          delete el._eoRunSelection;
+          canvas.updateElement(el.id, part, { recordUndo: false });
+          continue;
+        }
+        const patch = elPatch(el);
+        const runs = Array.isArray(el.paragraphs) && el.paragraphs.length > 0 ? parity?.applyRunPatchToElement?.(el, runPatch, 0, String(el.text ?? "").length) : null;
+        canvas.updateElement(el.id, { ...patch, ...runs }, { recordUndo: false });
+      }
+      return say(label);
+    }
+
+    // The runs a command looks at to tell what the selection has now: the selected text of one object, else every object.
+    function runsOfSelection(els) {
+      const parity = host.__EASYOFFICE_SLIDE_PARITY__;
+      const range = els.length === 1 ? captureSelectionRange(els[0]) : null;
+      return els.flatMap((el) => (parity?.runsInRange?.(el, range?.[0] ?? null, range?.[1] ?? null) ?? []).map((r) => ({ el, run: r })));
+    }
+
+    function stepFontSize(dir) {
+      const { stepSize } = host.__EASYOFFICE_SLIDE_FONT_STEPS__;
+      const els = selectedTexts();
+      if (els.length === 0) return say("텍스트 상자나 도형을 먼저 선택하세요");
+      const size = (el) => el.fontSizePt || 18;
+      const next = els.length === 1 && captureSelectionRange(els[0]) ? null : els.map((el) => stepSize(size(el), dir));
+      if (next && next.every((n, i) => n === size(els[i]))) return say(dir > 0 ? "더 키울 수 없습니다" : "더 줄일 수 없습니다");
+      return formatSelection("글꼴 크기 " + (dir > 0 ? "크게" : "작게"), (el) => ({ fontSizePt: stepSize(size(el), dir) }), { fontSizePt: (now) => stepSize(now, dir) });
+    }
+
+    // 취소선 turns on unless everything selected has it already.
+    function toggleStrike() {
+      const els = selectedTexts();
+      if (els.length === 0) return say("텍스트 상자나 도형을 먼저 선택하세요");
+      const on = !runsOfSelection(els).every(({ el, run }) => (run.strike ?? el.strike) === true);
+      return formatSelection("취소선: " + (on ? "켬" : "끔"), () => ({ strike: on }), { strike: on });
+    }
+
+    function setSpacing(cpt) {
+      const spc = Math.round(cpt);
+      return formatSelection("문자 간격: " + (spc / 100) + "pt", () => ({ spc }), { spc });
+    }
+
+    // 문자 간격 > 기타 간격…: the 간격 (표준·넓게·좁게) and 값 (pt) boxes of the font dialog's 고급 tab, in a dialog of their own.
+    const DIALOG = "slide-spacing-dialog";
+    const TWIPS_TO_CPT = 5; // a twip is a twentieth of a point, `spc` a hundredth
+    const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__?.(document);
+    const fontDialog = () => host.__EASYOFFICE_DOC_FONT_DIALOG__;
+
+    function openSpacingDialog() {
+      const els = selectedTexts();
+      if (els.length === 0 || !kit) return say("텍스트 상자나 도형을 먼저 선택하세요");
+      const first = runsOfSelection(els).map(({ el, run }) => run.spc ?? el.spc ?? 0);
+      const shown = fontDialog().spacingShown(first.every((v) => v === first[0]) ? Math.round((first[0] ?? 0) / TWIPS_TO_CPT) : 0);
+      kit.note("slide-spacing-status", "");
+      kit.setSelect("slide-spacing-kind", shown.kind);
+      kit.setVal("slide-spacing-value", shown.value);
+      kit.openDialog(DIALOG);
+      document.getElementById("btn-slide-spacing-ok")?.focus?.();
+    }
+
+    function applySpacingDialog() {
+      const twips = fontDialog().spacingTwips(kit.val("slide-spacing-kind"), kit.val("slide-spacing-value"));
+      if (twips === null) return kit.note("slide-spacing-status", "값이 범위를 벗어났습니다");
+      kit.closeDialog(DIALOG);
+      setSpacing(twips * TWIPS_TO_CPT);
+    }
+
+    const ACTS = {
+      "font-dialog": openDialog,
+      "font-grow": () => stepFontSize(1),
+      "font-shrink": () => stepFontSize(-1),
+      "font-strike": toggleStrike,
+      "char-spacing-dialog": openSpacingDialog,
+    };
+
+    // `char-spacing:<preset>` sets one of the 문자 간격 presets (`slide-font-steps.js`).
+    const SPACING_PREFIX = "char-spacing:";
+
     function run(act) {
-      if (act !== "font-dialog") return false;
-      openDialog();
+      const presets = host.__EASYOFFICE_SLIDE_FONT_STEPS__.SPACING_PRESETS;
+      const preset = act.startsWith(SPACING_PREFIX) ? act.slice(SPACING_PREFIX.length) : "";
+      if (Object.hasOwn(ACTS, act)) ACTS[act]();
+      else if (Object.hasOwn(presets, preset)) setSpacing(presets[preset]);
+      else return false;
       return true;
     }
 
-    return { run, bind: () => {}, closeAll: () => document.getElementById("doc-font-dialog")?.close?.(), openDialog };
+    function bind() {
+      document.getElementById("btn-slide-spacing-ok")?.addEventListener("click", applySpacingDialog);
+      document.getElementById(DIALOG)?.querySelectorAll?.("[data-dialog-close]").forEach((btn) => btn.addEventListener("click", () => kit?.closeDialog(DIALOG)));
+    }
+
+    return {
+      run, bind, openDialog,
+      closeAll: () => { document.getElementById("doc-font-dialog")?.close?.(); kit?.closeDialog(DIALOG); },
+    };
   }
 
   host.__EASYOFFICE_CREATE_SLIDE_FONT__ = createSlideFont;

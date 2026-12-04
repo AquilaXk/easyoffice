@@ -18,8 +18,8 @@ use crate::pptx_master::{
 };
 use crate::pptx_media::{relate_clip, PLAY_ON_CLICK};
 use crate::pptx_parity_ext::{
-    char_attrs, media_nvpr_with_opts, run_fill_xml, write_body_placeholder_levels, write_element_fill,
-    write_rich_paragraphs,
+    char_attrs, media_nvpr_with_opts, run_fill_xml, write_body_placeholder_levels,
+    write_element_fill, write_rich_paragraphs,
 };
 pub use crate::pptx_rich_read::unpack_pptx_rich;
 use crate::pptx_transition::{sound_xml, transition_xml};
@@ -74,10 +74,7 @@ impl<'a> RunStyle<'a> {
             east: fx.and_then(|f| f.east_font.as_deref()),
             outline: run_outline(fx),
             effects: run_effects(fx),
-            chars: char_attrs(
-                fx.is_some_and(|f| f.strike),
-                fx.and_then(|f| f.spacing_cpt),
-            ),
+            chars: char_attrs(fx.is_some_and(|f| f.strike), fx.and_then(|f| f.spacing_cpt)),
         }
     }
 }

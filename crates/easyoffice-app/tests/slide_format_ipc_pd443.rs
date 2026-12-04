@@ -115,7 +115,10 @@ fn strike_and_spacing_of_a_text_object_round_trip() {
 #[test]
 fn a_run_keeps_its_own_strike_and_spacing_in_pptx() {
     let paragraphs = r#","paragraphs":[{"level":0,"runs":[{"text":"가"},{"text":"나","strike":true,"spc":450}]}]"#;
-    let el = element0(&decoded("pptx", &save_req("pptx", "", &text(paragraphs), "")));
+    let el = element0(&decoded(
+        "pptx",
+        &save_req("pptx", "", &text(paragraphs), ""),
+    ));
     let runs = field(
         field(&el, "paragraphs").as_array().unwrap()[0]
             .as_object()
@@ -138,9 +141,7 @@ fn hostile_spacing_refuses_the_save() {
         );
     }
     let run = |spc: &str| {
-        format!(
-            r#","paragraphs":[{{"level":0,"runs":[{{"text":"가","spc":{spc}}}]}}]"#
-        )
+        format!(r#","paragraphs":[{{"level":0,"runs":[{{"text":"가","spc":{spc}}}]}}]"#)
     };
     refused(
         &save_req("pptx", "", &text(&run("400001")), ""),
@@ -188,11 +189,24 @@ fn a_hostile_transition_duration_or_sound_refuses_the_save() {
             ms,
         );
     }
-    let with = |snd: &str| save_req("pptx", &ok_media, &text(""), &format!(r#","transitionSound":{snd}"#));
+    let with = |snd: &str| {
+        save_req(
+            "pptx",
+            &ok_media,
+            &text(""),
+            &format!(r#","transitionSound":{snd}"#),
+        )
+    };
     refused(&with(r#"{"name":"ding"}"#), "a sound without a clip");
     refused(&with(r#"{"mediaRef":"med-1"}"#), "a sound without a name");
-    refused(&with(r#"{"name":"ding","mediaRef":"nope"}"#), "a ref the table lacks");
-    refused(&with(r#"{"name":"<>/","mediaRef":"med-1"}"#), "a name of markup only");
+    refused(
+        &with(r#"{"name":"ding","mediaRef":"nope"}"#),
+        "a ref the table lacks",
+    );
+    refused(
+        &with(r#"{"name":"<>/","mediaRef":"med-1"}"#),
+        "a name of markup only",
+    );
     // Markup characters of a name are cut, not written.
     let cut = element_sound_name(&with(r#"{"name":"<b>d/ing","mediaRef":"med-1"}"#));
     assert_eq!(cut, "bding");

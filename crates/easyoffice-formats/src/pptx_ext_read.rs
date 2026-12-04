@@ -297,7 +297,9 @@ pub(crate) fn scan_fx(
                         out.fx.strike = attr(attrs, "strike").is_some_and(|v| v == "sngStrike");
                         out.fx.spacing_cpt = attr(attrs, "spc")
                             .and_then(|v| v.trim().parse::<i32>().ok())
-                            .filter(|v| *v != 0 && (-MAX_SPACING_CPT..=MAX_SPACING_CPT).contains(v));
+                            .filter(|v| {
+                                *v != 0 && (-MAX_SPACING_CPT..=MAX_SPACING_CPT).contains(v)
+                            });
                     }
                     // The typefaces of the first run; a theme reference (`+mn-lt`, `+mj-ea`) is no face of its own.
                     ("latin", "rPr") if out.fx.font.is_none() => {

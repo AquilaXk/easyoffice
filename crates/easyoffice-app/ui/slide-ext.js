@@ -45,6 +45,7 @@
   const DIRECTIONS = new Set(["left", "right", "top", "bottom"]);
   const MAX_ANIM_MS = 60000;
   const MAX_ADVANCE_MS = 86400000; // the file engine's limit: one day
+  const MAX_TRANSITION_MS = 60000; // the file engine's limit for the run time of a transition (PD-443)
   const DEFAULT_ANIM_MS = 500;
   const MAX_FOOTER_BYTES = 1024; // the file engine's limit, counted in UTF-8 bytes
   const MAX_GROUPS = 64;
@@ -122,6 +123,13 @@
     });
   }
 
+  // `{ name, mediaId }` of a transition sound: a name of at most 64 characters without markup, and an audio clip the registry has.
+  function normalizeTransitionSound(raw) {
+    const clip = host.__EASYOFFICE_SLIDE_MEDIA__?.clipOf(raw?.mediaId);
+    const name = [...String(raw?.name ?? "").replace(/[\u0000-\u001f\u007f-\u009f<>"&/\\]/g, "").trim()].slice(0, 64).join("");
+    return clip?.kind === "audio" && name ? { name, mediaId: clip.id } : null;
+  }
+
   function normalizeGroups(raw) {
     return (Array.isArray(raw) ? raw : []).slice(0, 64).flatMap((g) => {
       const members = Array.isArray(g?.members) ? g.members.filter((m) => typeof m === "string") : [];
@@ -196,6 +204,11 @@
     const wait = raw?.advanceAfterMs === null || raw?.advanceAfterMs === undefined || raw.advanceAfterMs === "" ? NaN : Number(raw.advanceAfterMs);
     if (Number.isFinite(wait) && wait >= 0) out.advanceAfterMs = Math.min(MAX_ADVANCE_MS, Math.round(wait));
     if (raw?.noClickAdvance === true) out.noClickAdvance = true;
+    // How long the transition runs (`p14:dur`) and the sound that starts with it (`p:sndAc`), PD-443. The sound is a clip of the
+    // media registry (`slide-media.js`), named by `mediaId`; the wire form (`mediaRef`) is made and read there.
+    if (Number.isInteger(raw?.transitionMs) && raw.transitionMs >= 0 && raw.transitionMs <= MAX_TRANSITION_MS) out.transitionMs = raw.transitionMs;
+    const sound = normalizeTransitionSound(raw?.transitionSound);
+    if (sound) out.transitionSound = sound;
     const lvls = host.__EASYOFFICE_SLIDE_PARITY__?.normalizeBulletLevels?.(raw?.bulletLevels);
     if (lvls) out.bulletLevels = lvls;
     return out;

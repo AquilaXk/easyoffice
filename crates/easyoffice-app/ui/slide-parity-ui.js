@@ -32,6 +32,7 @@
   const MAX_RUNS = 128;
   const MAX_LEVEL = 4;
   const MAX_TRIM_MS = 86400000;
+  const MAX_SPACING_CPT = 400000; // `spc` of `ST_TextPoint`
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const round2 = (v) => Math.round(v * 100) / 100;
   const hex6 = (raw, fb) => {
@@ -134,6 +135,10 @@
         if (Number.isFinite(Number(r.fontSizePt))) run.fontSizePt = round2(clamp(Number(r.fontSizePt), 6, 144));
         if (r.font) { const f = cleanFace(r.font); if (f) run.font = f; }
         if (r.eastFont) { const f = cleanFace(r.eastFont); if (f) run.eastFont = f; }
+        // Strikethrough and spacing (hundredths of a point) of a run, kept even when off or zero: they say the run has none
+        // where its box has some (PD-443).
+        if (typeof r.strike === "boolean") run.strike = r.strike;
+        if (Number.isInteger(r.spc) && Math.abs(r.spc) <= MAX_SPACING_CPT) run.spc = r.spc;
         runs.push(run);
       }
       const np = { level, runs: runs.length > 0 ? runs : [{ text: "" }] };
@@ -214,7 +219,11 @@
         if ("italic" in patch) mid.italic = patch.italic;
         if ("underline" in patch) mid.underline = patch.underline;
         if ("color" in patch && patch.color) mid.color = hex6(patch.color, "1F2937");
-        if ("fontSizePt" in patch && Number.isFinite(patch.fontSizePt)) mid.fontSizePt = patch.fontSizePt;
+        // A size patch is a number, or a function of the size the run has now (the box's size when it has none): 글꼴 크기 크게.
+        const size = typeof patch.fontSizePt === "function" ? patch.fontSizePt(mid.fontSizePt ?? el.fontSizePt ?? 18) : patch.fontSizePt;
+        if ("fontSizePt" in patch && Number.isFinite(size)) mid.fontSizePt = size;
+        if ("strike" in patch) mid.strike = patch.strike === true;
+        if ("spc" in patch && Number.isInteger(patch.spc) && Math.abs(patch.spc) <= MAX_SPACING_CPT) mid.spc = patch.spc;
         if ("font" in patch) mid.font = patch.font || undefined;
         if ("eastFont" in patch) mid.eastFont = patch.eastFont || undefined;
         nextRuns.push(mid);
@@ -224,6 +233,22 @@
       cursor += 1; // newline between paragraphs
     }
     return applied ? { paragraphs: paras, text: paras.map((p) => p.runs.map((r) => r.text).join("")).join("\n") } : null;
+  }
+
+  // The runs of `el` that overlap the text range `[startOff, endOff)`, or all its runs when `startOff` is null (a box without runs
+  // has one, with the box's own values).
+  function runsInRange(el, startOff, endOff) {
+    const out = [];
+    let cursor = 0;
+    for (const p of elementToParagraphs(el)) {
+      for (const r of p.runs) {
+        const rStart = cursor;
+        cursor += r.text.length;
+        if (startOff === null || (cursor > startOff && rStart < endOff && r.text.length > 0)) out.push(r);
+      }
+      cursor += 1;
+    }
+    return out;
   }
 
   function applyParaPatchToElement(el, paraIndex, patch) {
@@ -267,8 +292,12 @@
         else if (r.bold === false) sp.style.fontWeight = "400";
         if (r.italic === true) sp.style.fontStyle = "italic";
         else if (r.italic === false) sp.style.fontStyle = "normal";
-        if (r.underline === true) sp.style.textDecoration = "underline";
+        // The run's own line and strikethrough, else its box's (PD-443).
+        const strike = r.strike ?? el.strike === true;
+        if (r.underline === true || strike) sp.style.textDecoration = host.__EASYOFFICE_SLIDE_FX__.decorationOf(r.underline ?? el.underline, strike);
         else if (r.underline === false) sp.style.textDecoration = "none";
+        const spc = r.spc ?? el.spc ?? 0;
+        if (spc !== 0) sp.style.letterSpacing = round2(spc / 100 / (r.fontSizePt || baseSize)) + "em";
         if (r.color) sp.style.color = "#" + hex6(r.color, "1F2937");
         if (r.fontSizePt) sp.style.fontSize = round2((r.fontSizePt / baseSize) * 100) + "%";
         if (r.font || r.eastFont) sp.style.fontFamily = [r.font, r.eastFont].filter(Boolean).map((f) => `"${f}"`).join(", ");
@@ -621,7 +650,7 @@
     FONT_PRESETS, SOUND_LABELS, MAX_MASTER_ELEMENTS, MAX_LEVEL,
     normalizeFontScheme, normalizeMasterDefaults, normalizeFillExt, wireFillExt, fillExtCss,
     normalizeParagraphs, normalizeMediaOpts, normalizeSound, normalizeBulletLevels,
-    applyRunPatchToElement, applyParaPatchToElement, paintRichParagraphs, paintMasterLayer, playAnimSound,
+    applyRunPatchToElement, applyParaPatchToElement, runsInRange, paintRichParagraphs, paintMasterLayer, playAnimSound,
   };
   host.__EASYOFFICE_CREATE_SLIDE_PARITY__ = createSlideParity;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

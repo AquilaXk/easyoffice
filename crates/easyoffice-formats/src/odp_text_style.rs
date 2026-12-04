@@ -66,11 +66,17 @@ pub(crate) fn char_attrs(fx: Option<&ElementFx>) -> String {
     };
     let mut out = String::new();
     if fx.strike {
-        out.push_str(" style:text-line-through-style=\"solid\" style:text-line-through-type=\"single\"");
+        out.push_str(
+            " style:text-line-through-style=\"solid\" style:text-line-through-type=\"single\"",
+        );
     }
     if let Some(cpt) = fx.spacing_cpt.filter(|v| *v != 0) {
         let cpt = cpt.clamp(-MAX_SPACING_CPT, MAX_SPACING_CPT);
-        let _ = write!(out, " fo:letter-spacing=\"{:.2}pt\"", f64::from(cpt) / 100.0);
+        let _ = write!(
+            out,
+            " fo:letter-spacing=\"{:.2}pt\"",
+            f64::from(cpt) / 100.0
+        );
     }
     out
 }

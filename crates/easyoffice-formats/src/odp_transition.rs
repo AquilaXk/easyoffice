@@ -259,7 +259,10 @@ mod tests {
         assert!(xml.contains("presentation:transition-speed=\"slow\" smil:dur=\"PT00H00M02.500S\""));
         let over = transition_attrs(SlideTransition::Fade, None, None, Some(u32::MAX));
         assert!(over.contains("smil:dur=\"PT00H01M00S\""));
-        assert_eq!(parse_duration("PT00H01M00.001S").filter(|ms| *ms <= MAX_TRANSITION_MS), None);
+        assert_eq!(
+            parse_duration("PT00H01M00.001S").filter(|ms| *ms <= MAX_TRANSITION_MS),
+            None
+        );
         assert_eq!(parse_duration("PT00H00M02.500S"), Some(2500));
     }
 }

@@ -5,9 +5,7 @@
 
 use std::fmt::Write;
 
-use easyoffice_formats::{
-    EasyOfficeError, MediaKind, SlideAnimSound, SlideExt, MAX_TRANSITION_MS,
-};
+use easyoffice_formats::{EasyOfficeError, MediaKind, SlideAnimSound, SlideExt, MAX_TRANSITION_MS};
 
 use crate::convert_structured::{as_object, field, invalid, opt_str, JsonObject};
 use crate::slide_media_json::{MediaRefs, MediaTable};
@@ -37,13 +35,17 @@ pub(crate) fn parse_transition_timing(
     let name = opt_str(o, "name")?
         .and_then(SlideAnimSound::checked_name)
         .ok_or_else(|| invalid("전환 소리 이름이 올바르지 않습니다."))?;
-    let id = opt_str(o, "mediaRef")?
-        .ok_or_else(|| invalid("전환 소리에 'mediaRef'가 필요합니다."))?;
+    let id =
+        opt_str(o, "mediaRef")?.ok_or_else(|| invalid("전환 소리에 'mediaRef'가 필요합니다."))?;
     let clip = media
         .get(id)
         .filter(|c| c.kind() == MediaKind::Audio)
         .cloned()
-        .ok_or_else(|| invalid(format!("전환 소리가 가리키는 오디오가 미디어 표에 없습니다: {id}")))?;
+        .ok_or_else(|| {
+            invalid(format!(
+                "전환 소리가 가리키는 오디오가 미디어 표에 없습니다: {id}"
+            ))
+        })?;
     ext.transition_sound = Some(SlideAnimSound {
         name,
         audio: Some(clip),

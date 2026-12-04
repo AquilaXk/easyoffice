@@ -20,20 +20,20 @@ mod parity;
 mod text_fx;
 mod transition;
 pub use deck::{ColorScheme, DeckSettings, COLOR_SCHEME_SLOTS, MAX_SCHEME_NAME_CHARS};
-use transition::validate_transition_timing;
-pub use transition::MAX_TRANSITION_MS;
 pub use parity::{
-    check_spacing_cpt, validate_extrusion, MAX_SPACING_CPT, validate_master_elements, validate_rich_paragraphs, MasterTextDefaults,
-    MediaPlaybackOpts, SlideAnimSound, SlideElementFill, SlideRichParagraph, SlideTextRun,
-    ThemeFontScheme, ANIM_SOUND_PRESETS, DEFAULT_MASTER_BODY_PT, DEFAULT_MASTER_TITLE_PT,
-    MAX_MASTER_ELEMENTS, MAX_MEDIA_TRIM_MS, MAX_SLIDE_OUTLINE_LEVEL, MAX_SLIDE_RICH_PARAS,
-    MAX_SLIDE_RUNS_PER_PARA, MAX_TEXT_EXTRUSION_PT,
+    check_spacing_cpt, validate_extrusion, validate_master_elements, validate_rich_paragraphs,
+    MasterTextDefaults, MediaPlaybackOpts, SlideAnimSound, SlideElementFill, SlideRichParagraph,
+    SlideTextRun, ThemeFontScheme, ANIM_SOUND_PRESETS, DEFAULT_MASTER_BODY_PT,
+    DEFAULT_MASTER_TITLE_PT, MAX_MASTER_ELEMENTS, MAX_MEDIA_TRIM_MS, MAX_SLIDE_OUTLINE_LEVEL,
+    MAX_SLIDE_RICH_PARAS, MAX_SLIDE_RUNS_PER_PARA, MAX_SPACING_CPT, MAX_TEXT_EXTRUSION_PT,
 };
 pub use text_fx::{
     canonical_motion_path, odp_unsaved_extras_warnings, SlideMath, TextEffects, TextGlow,
     TextReflection, TextWarp, MAX_DECK_EQUATIONS, MAX_GLOW_PT, MAX_PATH_CHARS, MAX_PATH_COMMANDS,
     MAX_PATH_COORD, MAX_REFLECTION_DIST_PT, MAX_WARP_ADJ, MAX_WARP_ADJUSTS, TEXT_WARP_PRESETS,
 };
+use transition::validate_transition_timing;
+pub use transition::MAX_TRANSITION_MS;
 
 pub const MAX_SLIDE_GROUPS: usize = 64;
 pub const MAX_GROUP_NESTING: usize = 8;

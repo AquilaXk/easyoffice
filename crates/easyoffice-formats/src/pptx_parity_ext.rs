@@ -217,7 +217,11 @@ pub(crate) fn char_attrs(strike: bool, spacing_cpt: Option<i32>) -> String {
         attrs.push_str(" strike=\"sngStrike\"");
     }
     if let Some(v) = spacing_cpt.filter(|v| *v != 0) {
-        let _ = write!(attrs, " spc=\"{}\"", v.clamp(-MAX_SPACING_CPT, MAX_SPACING_CPT));
+        let _ = write!(
+            attrs,
+            " spc=\"{}\"",
+            v.clamp(-MAX_SPACING_CPT, MAX_SPACING_CPT)
+        );
     }
     attrs
 }
@@ -786,10 +790,7 @@ pub(crate) fn scan_rich_paragraphs(
     }
     // The element's own strikethrough and spacing are the first run's (`scan_fx`); a run that differs from it is rich text.
     let char_of = |r: &SlideTextRun| (r.strike.unwrap_or(false), r.spacing_cpt.unwrap_or(0));
-    let base_char = paras
-        .first()
-        .and_then(|p| p.runs.first())
-        .map(char_of);
+    let base_char = paras.first().and_then(|p| p.runs.first()).map(char_of);
     let has_rich_diff = paras.iter().any(|p| {
         p.runs.iter().any(|r| Some(char_of(r)) != base_char)
             || p.level > 0

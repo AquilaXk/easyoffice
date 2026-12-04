@@ -804,6 +804,7 @@
       "slide-ungroup": () => slideStudio.runAct("ungroup"), ...host.__EASYOFFICE_PAGES_COMMANDS__.shortcutActions(runNativeMenu), ...host.__EASYOFFICE_DOC_TEXT_CASE__.shortcutActions(), palette: () => togglePaletteModal(modal, cmdSearchInput),
       "slide-format-copy": () => slideStudio.runAct("format-copy"),
       "slide-format-paste": () => slideStudio.runAct("format-paste"),
+      "slide-font-grow": () => slideStudio.runAct("font-grow"), "slide-font-shrink": () => slideStudio.runAct("font-shrink"),
       "copilot-toggle": () => copilotUi.toggle(),
       "file-open": () => fileOpen.openFilePicker(),
       "recent-dialog": () => void windowBridge.chooseRecent().catch(() => {}),

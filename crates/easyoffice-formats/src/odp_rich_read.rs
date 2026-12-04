@@ -11,9 +11,7 @@ use crate::odp_ext_read::{
     OdpExtStyles,
 };
 use crate::odp_media::read_plugin;
-use crate::odp_parity_ext::{
-    parse_odp_crop, read_odp_settings_xml, read_presentation_settings,
-};
+use crate::odp_parity_ext::{parse_odp_crop, read_odp_settings_xml, read_presentation_settings};
 use crate::odp_text_style::OdfTextStyle;
 use crate::odp_transition::{read_sound, OdpTransition};
 use crate::pptx_ext_read::{finish_ext, ExtAccum, Member, PendingGroup};

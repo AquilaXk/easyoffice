@@ -397,6 +397,21 @@
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-paste" role="menuitem" tabindex="-1"><span class="md-label">서식 붙여넣기</span><span class="md-shortcut">Ctrl+Shift+V</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="format-clear" role="menuitem" tabindex="-1"><span class="md-label">모든 서식 지우기</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="font-dialog" role="menuitem" tabindex="-1"><span class="md-label">글꼴…</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="font-grow" role="menuitem" tabindex="-1"><span class="md-label">글꼴 크기 크게</span><span class="md-shortcut">Ctrl+Shift+&gt;</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="font-shrink" role="menuitem" tabindex="-1"><span class="md-label">글꼴 크기 작게</span><span class="md-shortcut">Ctrl+Shift+&lt;</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="font-strike" role="menuitem" tabindex="-1"><span class="md-label">취소선</span></div>
+              <div class="md-sub" data-kinds="SLIDE" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">문자 간격</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="문자 간격">
+                  <button type="button" class="md-item" data-slide-act="char-spacing:very-tight" role="menuitem" tabindex="-1"><span class="md-label">매우 좁게</span></button>
+                  <button type="button" class="md-item" data-slide-act="char-spacing:tight" role="menuitem" tabindex="-1"><span class="md-label">좁게</span></button>
+                  <button type="button" class="md-item" data-slide-act="char-spacing:normal" role="menuitem" tabindex="-1"><span class="md-label">표준</span></button>
+                  <button type="button" class="md-item" data-slide-act="char-spacing:loose" role="menuitem" tabindex="-1"><span class="md-label">넓게</span></button>
+                  <button type="button" class="md-item" data-slide-act="char-spacing:very-loose" role="menuitem" tabindex="-1"><span class="md-label">매우 넓게</span></button>
+                  <div class="md-sep"></div>
+                  <button type="button" class="md-item" data-slide-act="char-spacing-dialog" role="menuitem" tabindex="-1"><span class="md-label">기타 간격…</span></button>
+                </div>
+              </div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="format-painter" role="menuitem" tabindex="-1"><span class="md-label">서식 복사</span><span class="md-shortcut">Ctrl+Shift+C</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="format-paste" role="menuitem" tabindex="-1"><span class="md-label">서식 붙여넣기</span><span class="md-shortcut">Ctrl+Shift+V</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="image-crop" role="menuitem" tabindex="-1"><span class="md-label">자르기</span></div>
@@ -780,6 +795,7 @@
               <div class="md-item" data-slide-act="show-setup" role="menuitem" tabindex="-1"><span class="md-label">슬라이드 쇼 설정…</span></div>
               <div class="md-item" data-slide-act="rehearse" role="menuitem" tabindex="-1"><span class="md-label">예행 연습</span></div>
               <div class="md-item" data-slide-act="transition-dialog" role="menuitem" tabindex="-1"><span class="md-label">화면 전환…</span></div>
+              <div class="md-item" data-slide-act="transition-preview" role="menuitem" tabindex="-1"><span class="md-label">전환 미리 보기</span></div>
               <div class="md-item" data-slide-act="hide-slide" role="menuitem" tabindex="-1"><span class="md-label">슬라이드 숨기기</span></div>
               <div class="md-sep"></div>
               <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
@@ -825,6 +841,7 @@
               </div>
               <div class="md-sep"></div>
               <div class="md-item" data-slide-act="anim-pane" role="menuitem" tabindex="-1"><span class="md-label">애니메이션 창…</span></div>
+              <div class="md-item" data-slide-act="anim-preview" role="menuitem" tabindex="-1"><span class="md-label">애니메이션 미리 보기</span></div>
               <div class="md-sep"></div>
               <div class="md-item" data-studio-menu-cmd="slide-mod-transition" role="menuitem" tabindex="-1"><span class="md-label">전환 효과</span></div>
               <div class="md-item" data-studio-menu-cmd="slide-mod-presenter" role="menuitem" tabindex="-1"><span class="md-label">발표자 보기</span></div>
@@ -4737,6 +4754,12 @@
           <div class="dialog-row"><label class="dialog-label" for="slide-trans-effect">효과</label><select id="slide-trans-effect" class="sb-combo dialog-select"><option value="none">없음</option><option value="fade">페이드</option><option value="push">밀기</option><option value="wipe">닦아내기</option><option value="split">분할</option><option value="cover">덮기</option><option value="pull">벗기기</option><option value="zoom">확대/축소</option><option value="randomBar">무작위 선</option></select></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-trans-dir">효과 옵션</label><select id="slide-trans-dir" class="sb-combo dialog-select"><option value="left">오른쪽에서</option><option value="right">왼쪽에서</option><option value="top">아래에서</option><option value="bottom">위에서</option></select><select id="slide-trans-axis" class="sb-combo dialog-select" aria-label="효과 옵션" hidden><option value="left">세로</option><option value="top">가로</option></select></div>
           <fieldset class="dialog-group">
+            <legend>타이밍</legend>
+            <div class="dialog-row"><label class="dialog-label" for="slide-trans-sound">소리</label><select id="slide-trans-sound" class="sb-combo dialog-select"><option value="none">없음</option><option value="other">[다른 소리…]</option></select></div>
+            <div class="dialog-row"><label class="dialog-label" for="slide-trans-duration">기간</label><input id="slide-trans-duration" type="number" min="0" max="60" step="0.01" placeholder="자동" class="dialog-input" /><span class="dialog-unit">초</span></div>
+            <input id="slide-trans-sound-file" type="file" accept=".wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4" aria-label="전환 소리 파일" hidden />
+          </fieldset>
+          <fieldset class="dialog-group">
             <legend>다음 슬라이드로 넘기기</legend>
             <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-trans-click" type="checkbox" /><span>마우스를 클릭할 때</span></label></div>
             <div class="dialog-row"><label class="dialog-checkbox"><input id="slide-trans-timed" type="checkbox" /><span>다음 시간 후</span></label><input id="slide-trans-seconds" type="number" min="0" max="86400" step="0.5" value="5" class="dialog-input" aria-label="다음 시간 후" /><span class="dialog-unit">초</span></div>
@@ -4746,6 +4769,20 @@
         <div class="dialog-footer">
           <button id="btn-slide-trans-all" type="button" class="dialog-btn">모두 적용</button>
           <button id="btn-slide-trans-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="slide-spacing-dialog" class="tool-dialog" aria-labelledby="slide-spacing-dialog-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="slide-spacing-dialog-title">문자 간격</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="slide-spacing-kind">간격</label><select id="slide-spacing-kind" class="sb-combo dialog-select"><option value="normal">표준</option><option value="expanded">넓게</option><option value="condensed">좁게</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="slide-spacing-value">값</label><input id="slide-spacing-value" type="number" min="0.1" max="1584" step="0.1" class="dialog-input" /><span class="dialog-unit">pt</span></div>
+          <p id="slide-spacing-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-slide-spacing-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -5103,6 +5140,7 @@
     <script src="./slide-page.js"></script>
     <script src="./slide-anim.js"></script>
     <script src="./slide-painter.js"></script>
+    <script src="./slide-font-steps.js"></script>
     <script src="./slide-font.js"></script>
     <script src="./slide-overview.js"></script>
     <script src="./slide-show-setup.js"></script>
@@ -5123,6 +5161,7 @@
     <script src="./slide-handout.js"></script>
     <script src="./slide-table.js"></script>
     <script src="./slide-show-anim.js"></script>
+    <script src="./slide-preview.js"></script>
     <script src="./doc-symbol-dialog.js"></script>
     <script src="./doc-status-text.js"></script>
     <script src="./doc-word-count.js"></script>

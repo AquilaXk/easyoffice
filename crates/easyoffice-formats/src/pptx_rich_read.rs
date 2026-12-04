@@ -903,7 +903,11 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
             .sound
             .take()
             .and_then(|(name, rid)| parse_anim_sound(name.as_deref(), rid.as_deref(), &mut ctx))
-            .filter(|s| s.audio.as_ref().is_some_and(|c| c.kind() == MediaKind::Audio));
+            .filter(|s| {
+                s.audio
+                    .as_ref()
+                    .is_some_and(|c| c.kind() == MediaKind::Audio)
+            });
         charge_background(&ext, &mut seen_bg, &mut total_img_b)?;
         slides.push(RichSlide {
             title: s_title,

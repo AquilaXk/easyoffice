@@ -95,8 +95,11 @@ fn transition_element(
     extra_attrs: &str,
     sound_xml: &str,
 ) -> String {
-    let (dir, advance_after_ms, no_click_advance) =
-        (ext.transition_dir, ext.advance_after_ms, ext.no_click_advance);
+    let (dir, advance_after_ms, no_click_advance) = (
+        ext.transition_dir,
+        ext.advance_after_ms,
+        ext.no_click_advance,
+    );
     let mut out = String::with_capacity(96);
     out.push_str("<p:transition");
     out.push_str(extra_attrs);
@@ -262,7 +265,9 @@ mod tests {
         let mut e = ext(None, None, false);
         e.transition_ms = Some(2000);
         let xml = transition_xml(SlideTransition::Fade, &e, "");
-        assert!(xml.contains("Requires=\"p14\"><p:transition spd=\"slow\" p14:dur=\"2000\"><p:fade/>"));
+        assert!(
+            xml.contains("Requires=\"p14\"><p:transition spd=\"slow\" p14:dur=\"2000\"><p:fade/>")
+        );
         assert!(xml.contains("<mc:Fallback><p:transition spd=\"slow\"><p:fade/>"));
         e.transition_ms = Some(u32::MAX);
         assert!(transition_xml(SlideTransition::Fade, &e, "").contains("p14:dur=\"60000\""));

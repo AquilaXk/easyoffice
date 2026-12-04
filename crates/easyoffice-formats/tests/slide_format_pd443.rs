@@ -249,7 +249,10 @@ fn pptx_run_without_spacing_stays_without_it_beside_an_element_that_has_some() {
     let bytes = OoxmlCodec::pack_pptx_rich(&d, false).expect("pack");
     let once = OoxmlCodec::unpack_pptx_rich(&bytes).expect("unpack");
     let runs = &once.slides[0].ext.fx_of("t1").expect("fx").paragraphs[0].runs;
-    assert_eq!((runs[1].strike, runs[1].spacing_cpt), (Some(false), Some(0)));
+    assert_eq!(
+        (runs[1].strike, runs[1].spacing_cpt),
+        (Some(false), Some(0))
+    );
     let again = OoxmlCodec::pack_pptx_rich(&once, false).expect("pack again");
     let twice = OoxmlCodec::unpack_pptx_rich(&again).expect("unpack again");
     assert_eq!(
@@ -272,7 +275,9 @@ fn pptx_hostile_values_are_dropped_on_read() {
         ("spc=\"300\"", "spc=\"99999999999999999999\""),
         ("spc=\"300\"", "spc=\"abc\""),
     ] {
-        let evil = patched(&bytes, "ppt/slides/slide1.xml", |x| x.replace(needle, hostile));
+        let evil = patched(&bytes, "ppt/slides/slide1.xml", |x| {
+            x.replace(needle, hostile)
+        });
         let read = OoxmlCodec::unpack_pptx_rich(&evil).expect("still opens");
         assert_eq!(
             read.slides[0].ext.fx_of("t1").and_then(|f| f.spacing_cpt),
@@ -280,7 +285,12 @@ fn pptx_hostile_values_are_dropped_on_read() {
             "{hostile}"
         );
     }
-    for hostile in ["p14:dur=\"60001\"", "p14:dur=\"-1\"", "p14:dur=\"4294967296\"", "p14:dur=\"x\""] {
+    for hostile in [
+        "p14:dur=\"60001\"",
+        "p14:dur=\"-1\"",
+        "p14:dur=\"4294967296\"",
+        "p14:dur=\"x\"",
+    ] {
         let evil = patched(&bytes, "ppt/slides/slide1.xml", |x| {
             x.replace("p14:dur=\"1500\"", hostile)
         });
@@ -352,14 +362,20 @@ fn odp_hostile_values_are_dropped_on_read() {
     let bytes = OdfCodec::pack_odp_rich(&d).expect("pack");
     for hostile in ["PT99H00M00S", "PT00H01M00.001S", "garbage", "PT-1S"] {
         let evil = patched(&bytes, "content.xml", |x| {
-            x.replace("smil:dur=\"PT00H00M01.500S\"", &format!("smil:dur=\"{hostile}\""))
+            x.replace(
+                "smil:dur=\"PT00H00M01.500S\"",
+                &format!("smil:dur=\"{hostile}\""),
+            )
         });
         let read = OdfCodec::unpack_odp_rich(&evil).expect("opens");
         assert_eq!(read.slides[0].ext.transition_ms, None, "{hostile}");
     }
     for hostile in ["1e9pt", "4000.01pt", "-99999999cm", "NaNpt"] {
         let evil = patched(&bytes, "content.xml", |x| {
-            x.replace("fo:letter-spacing=\"-1.50pt\"", &format!("fo:letter-spacing=\"{hostile}\""))
+            x.replace(
+                "fo:letter-spacing=\"-1.50pt\"",
+                &format!("fo:letter-spacing=\"{hostile}\""),
+            )
         });
         let read = OdfCodec::unpack_odp_rich(&evil).expect("opens");
         assert_eq!(
@@ -369,9 +385,17 @@ fn odp_hostile_values_are_dropped_on_read() {
         );
     }
     // A sound that leaves the package, or names a part that is missing, is no sound and is counted as dropped.
-    for href in ["../../etc/passwd.wav", "http://example.invalid/a.wav", "/abs/a.wav", "Media/none.wav"] {
+    for href in [
+        "../../etc/passwd.wav",
+        "http://example.invalid/a.wav",
+        "/abs/a.wav",
+        "Media/none.wav",
+    ] {
         let evil = patched(&bytes, "content.xml", |x| {
-            x.replace("xlink:href=\"Media/media1.wav\"", &format!("xlink:href=\"{href}\""))
+            x.replace(
+                "xlink:href=\"Media/media1.wav\"",
+                &format!("xlink:href=\"{href}\""),
+            )
         });
         let read = OdfCodec::unpack_odp_rich(&evil).expect("opens");
         assert!(read.slides[0].ext.transition_sound.is_none(), "{href}");
@@ -409,8 +433,10 @@ fn odp_sound_that_is_a_video_is_dropped() {
 #[test]
 fn the_validator_refuses_values_outside_the_limits() {
     let spacing = |v: i32| {
-        let mut ext = SlideExt::default();
-        ext.fx = vec![fx_with("t1", false, Some(v))];
+        let ext = SlideExt {
+            fx: vec![fx_with("t1", false, Some(v))],
+            ..SlideExt::default()
+        };
         deck(vec![text_box("t1", "x")], ext).validate()
     };
     assert!(spacing(MAX_SPACING_CPT).is_ok());

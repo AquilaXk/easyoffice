@@ -209,13 +209,17 @@ select:focus-visible,
 @keyframes slide-show-bars { from { opacity: 0; } 20% { opacity: 1; } 35% { opacity: 0.2; } 55% { opacity: 1; } 70% { opacity: 0.4; } to { opacity: 1; } }
 /* Motion is opt-in: reduced-motion users get no transitions or hint fade. */
 @media (prefers-reduced-motion: no-preference) {
-  .slide-show-frame[data-transition="fade"] { animation: slide-show-fade 0.4s ease; }
-  .slide-show-frame[data-transition="push"], .slide-show-frame[data-transition="cover"] { animation: slide-show-push 0.4s ease; }
-  .slide-show-frame[data-transition="wipe"], .slide-show-frame[data-transition="pull"] { animation: slide-show-wipe 0.4s ease; }
-  .slide-show-frame[data-transition="split"] { animation: slide-show-split 0.4s ease; }
-  .slide-show-frame[data-transition="zoom"] { animation: slide-show-zoom 0.4s ease; }
-  .slide-show-frame[data-transition="randomBar"] { animation: slide-show-bars 0.4s steps(6, end); }
+  /* `--slide-trans-dur` is the run time the slide sets (`p14:dur`, PD-443); a slide without one runs 0.4 s. */
+  .slide-show-frame[data-transition="fade"] { animation: slide-show-fade var(--slide-trans-dur, 0.4s) ease; }
+  .slide-show-frame[data-transition="push"], .slide-show-frame[data-transition="cover"] { animation: slide-show-push var(--slide-trans-dur, 0.4s) ease; }
+  .slide-show-frame[data-transition="wipe"], .slide-show-frame[data-transition="pull"] { animation: slide-show-wipe var(--slide-trans-dur, 0.4s) ease; }
+  .slide-show-frame[data-transition="split"] { animation: slide-show-split var(--slide-trans-dur, 0.4s) ease; }
+  .slide-show-frame[data-transition="zoom"] { animation: slide-show-zoom var(--slide-trans-dur, 0.4s) ease; }
+  .slide-show-frame[data-transition="randomBar"] { animation: slide-show-bars var(--slide-trans-dur, 0.4s) steps(6, end); }
 }
+/* 전환·애니메이션 미리 보기 (PD-443): the slide of the show drawn over the stage, once. */
+.slide-preview-layer { position: absolute; inset: 0; z-index: 30; overflow: hidden; background: var(--doc-paper); cursor: default; }
+.slide-preview-layer > .slide-show-frame { position: absolute; inset: 0; background: var(--doc-paper); }
 .slide-thumb.active {
   border-left-color: var(--accent-strong);
   background: var(--ui-selected);

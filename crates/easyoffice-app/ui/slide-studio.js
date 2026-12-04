@@ -108,9 +108,9 @@
     // `run(act)` for its menu items, `bind()` and `closeAll()`. `ops` is what they take from the studio.
     const ops = {
       moveSlide: (from, to) => moveSlide(from, to), setDeckSize: (...a) => setDeckSize(...a), startShow: (...a) => startShow(...a),
-      buildFrame: (slide, idx) => buildSlideFrame(slide, idx), deckAspect: () => deckAspect(), deckOrientation: () => deckOrientation(),
+      buildFrame: (slide, idx) => buildSlideFrame(slide, idx), paintTransition: (frame, slide, options) => paintTransition(frame, slide, options), deckAspect: () => deckAspect(), deckOrientation: () => deckOrientation(),
     };
-    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
+    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
     const slideTools = [slideFormat, slidePage, slideAnim, ...extraTools];
     const showAnim = host.__EASYOFFICE_CREATE_SHOW_ANIM__?.();
     const timing = host.__EASYOFFICE_CREATE_SHOW_TIMING__?.();
@@ -575,6 +575,14 @@
       return frame;
     }
 
+    // The transition of `slide` on a show frame: its effect, the side and the run time (`--slide-trans-dur`, PD-443). `effect: false`
+    // is a frame that only appears (the animation preview).
+    function paintTransition(frame, slide, { effect = true } = {}) {
+      frame.dataset.transition = effect ? slide.transition || "none" : "none";
+      frame.dataset.dir = DIR_CODE[slide.transitionDir] || "l";
+      if (Number.isFinite(slide.transitionMs)) frame.style.setProperty("--slide-trans-dur", slide.transitionMs + "ms");
+    }
+
     function paintShowSlide() {
       const slide = deck[showIdx];
       const viewport = byId("slide-show-viewport");
@@ -584,8 +592,8 @@
       frame.id = "slide-show-frame";
       frame.querySelector("h2").id = "slide-show-title";
       frame.querySelector(".slide-show-body").id = "slide-show-body";
-      frame.dataset.transition = slide.transition || "none";
-      frame.dataset.dir = DIR_CODE[slide.transitionDir] || "l";
+      paintTransition(frame, slide);
+      host.__EASYOFFICE_SLIDE_MEDIA__?.playSound(slide.transitionSound);
       viewport.replaceChildren(frame);
       showAnim?.start(frame, slide, { complete: arrivedBack });
       arrivedBack = false;

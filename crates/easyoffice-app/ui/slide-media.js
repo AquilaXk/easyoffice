@@ -75,11 +75,44 @@
 
   const clipOf = (id) => (typeof id === "string" ? clips.get(id) || null : null);
 
-  // Bytes of the distinct clips the deck's pictures play.
+  // Bytes of the distinct clips the deck's pictures play and its transitions sound (PD-443).
   function deckBytes(deck) {
     const ids = new Set();
-    for (const slide of deck || []) for (const el of slide.elements || []) if (el.mediaId) ids.add(el.mediaId);
+    for (const slide of deck || []) {
+      for (const el of slide.elements || []) if (el.mediaId) ids.add(el.mediaId);
+      if (slide.transitionSound?.mediaId) ids.add(slide.transitionSound.mediaId);
+    }
     return [...ids].reduce((sum, id) => sum + (clipOf(id)?.bytes.length || 0), 0);
+  }
+
+  // A sound file for a transition (PD-443): the clip registered under `id` with the file name as the sound's name, or the reason it was
+  // not taken (an audio format, the clip limit and the deck total of the picture clips, and the header check are the same).
+  async function registerAudioFile(file, deck) {
+    const ext = extOf(file?.name);
+    if (!ext || FORMATS[ext].kind !== "audio") return { error: "소리를 넣지 못했습니다: " + KIND_EXTS.audio.join("·") + " 파일만 넣을 수 있습니다." };
+    const epoch = deckEpoch;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (epoch !== deckEpoch) return { error: "소리를 넣지 못했습니다." };
+    if (bytes.length === 0 || bytes.length > MAX_CLIP_BYTES) return { error: "소리를 넣지 못했습니다: 최대 " + MAX_CLIP_BYTES / 1048576 + " MiB까지 넣을 수 있습니다." };
+    if (!headerMatches(ext, bytes)) return { error: "소리를 넣지 못했습니다: 손상되었거나 " + ext + " 파일이 아닙니다." };
+    if (deckBytes(deck) + bytes.length > MAX_TOTAL_BYTES) return { error: "전체 미디어 용량 한도(" + MAX_TOTAL_BYTES / 1048576 + " MiB)를 초과했습니다." };
+    const id = register(bytes, ext);
+    const name = [...String(file.name).replace(/\.[^.]+$/, "").replace(/[\u0000-\u001f\u007f-\u009f<>"&/\\]/g, "").trim()].slice(0, 64).join("");
+    return id && name ? { id, name } : { error: "소리를 넣지 못했습니다." };
+  }
+
+  // Plays the sound of a transition (`{ name, mediaId }`) once. A page that cannot play audio, or a clip that is gone, is silent.
+  function playSound(sound) {
+    const clip = clipOf(sound?.mediaId);
+    const url = clip ? urlOf(clip) : "";
+    if (!url || typeof host.Audio !== "function") return false;
+    try {
+      const audio = new host.Audio(url);
+      void Promise.resolve(audio.play?.()).catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // The player of a clip picture: the poster stays the picture, a video plays in its place and an audio clip gets its bar under
@@ -140,15 +173,23 @@
   function wirePayload(payload, withBytes) {
     const utils = host.__EASYOFFICE_SHEET_UTILS__;
     const table = new Map();
+    const refOf = (clip) => {
+      if (!table.has(clip.id)) table.set(clip.id, { id: "med-" + (table.size + 1), ext: clip.ext, mime: clip.mime, kind: clip.kind, clip });
+      return table.get(clip.id).id;
+    };
     for (const slide of payload?.slides || []) {
       for (const wire of slide.elements || []) {
         const clip = wire?.kind === "image" ? clipOf(wire.mediaId) : null;
         delete wire?.mediaId;
         delete wire?.mediaKind;
         if (!clip || !withBytes) continue;
-        if (!table.has(clip.id)) table.set(clip.id, { id: "med-" + (table.size + 1), ext: clip.ext, mime: clip.mime, kind: clip.kind, clip });
-        wire.mediaRef = table.get(clip.id).id;
+        wire.mediaRef = refOf(clip);
       }
+      // The transition sound is named by `mediaRef` too (PD-443); a payload without the table has no sound.
+      const sound = slide.transitionSound;
+      const soundClip = sound ? clipOf(sound.mediaId) : null;
+      if (soundClip && withBytes) slide.transitionSound = { name: sound.name, mediaRef: refOf(soundClip) };
+      else delete slide.transitionSound;
     }
     if (table.size > 0 && utils) {
       const base64Of = (bytes) => Math.ceil(bytes / 3) * 4;
@@ -214,6 +255,13 @@
         const id = byRef.get(rawEl?.mediaRef);
         const el = id ? (slides[i]?.elements || []).find((x) => x.id === String(rawEl.id).trim().slice(0, 64)) : null;
         if (el) { el.mediaId = id; el.mediaKind = clipOf(id).kind; used.add(id); }
+      }
+      // The sound of the slide's transition (PD-443).
+      const sound = raw?.transitionSound;
+      const soundId = byRef.get(sound?.mediaRef);
+      if (soundId && slides[i] && clipOf(soundId)?.kind === "audio") {
+        slides[i].transitionSound = { name: String(sound.name ?? "").slice(0, 64), mediaId: soundId };
+        used.add(soundId);
       }
     });
     for (const id of byRef.values()) {
@@ -349,6 +397,6 @@
     return { bind, run, closeAll() {}, insertFile };
   }
 
-  host.__EASYOFFICE_SLIDE_MEDIA__ = { FORMATS, MAX_CLIP_BYTES, MAX_TOTAL_BYTES, headerMatches, extOf, register, clipOf, deckBytes, decorate, wirePayload, hydrate, reset };
+  host.__EASYOFFICE_SLIDE_MEDIA__ = { FORMATS, MAX_CLIP_BYTES, MAX_TOTAL_BYTES, headerMatches, extOf, register, clipOf, deckBytes, registerAudioFile, playSound, decorate, wirePayload, hydrate, reset };
   host.__EASYOFFICE_CREATE_SLIDE_MEDIA__ = createSlideMedia;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

@@ -8,6 +8,7 @@
   const AXIS_EFFECTS = new Set(["split", "randomBar"]);
   const NO_DIRECTION = new Set(["none", "fade", "zoom"]);
   const MAX_SECONDS = 86400;
+  const MAX_TRANSITION_MS = 60000; // the file engine's limit for the run time of a transition (PD-443)
   const SHOW_DIALOG = "slide-show-dialog";
   const TRANS_DIALOG = "slide-trans-dialog";
 
@@ -61,9 +62,58 @@
       show("slide-trans-axis", axis);
     }
 
+    // ---- 전환 ▸ 타이밍: 소리와 기간 (PD-443) -----------------------------------------------------------------------------------
+
+    // The sound the dialog will set: `{ name, mediaId }` (a clip of `slide-media.js`) or null for none.
+    let sound = null;
+    const media = () => host.__EASYOFFICE_SLIDE_MEDIA__;
+
+    // 소리 lists 없음, the sound the slide has (by its name) and [다른 소리...] (a file of the audio formats of the deck's clips).
+    function syncSoundList() {
+      const list = $("slide-trans-sound");
+      if (!list) return;
+      list.querySelector("option[data-current]")?.remove();
+      if (sound) {
+        const current = document.createElement("option");
+        current.value = "current";
+        current.dataset.current = "";
+        current.textContent = sound.name;
+        list.insertBefore(current, list.querySelector('option[value="other"]'));
+      }
+      kit.setSelect("slide-trans-sound", sound ? "current" : "none");
+    }
+
+    function onSoundChosen() {
+      const choice = kit.val("slide-trans-sound");
+      if (choice === "none") sound = null;
+      if (choice === "other") {
+        syncSoundList();
+        $("slide-trans-sound-file")?.click?.();
+      }
+    }
+
+    async function onSoundFile(file) {
+      const taken = await media()?.registerAudioFile(file, deck);
+      if (!taken || taken.error) return kit.note("slide-trans-status", taken?.error || "소리를 넣지 못했습니다.");
+      sound = { name: taken.name, mediaId: taken.id };
+      kit.note("slide-trans-status", "");
+      return syncSoundList();
+    }
+
+    // The run time in the box as milliseconds (blank is the show's own), or null for a value outside 0~60 seconds.
+    function durationMs() {
+      const text = String(kit.val("slide-trans-duration")).trim();
+      if (text === "") return undefined;
+      const ms = Math.round(Number(text) * 1000);
+      return Number.isFinite(ms) && ms >= 0 && ms <= MAX_TRANSITION_MS ? ms : null;
+    }
+
     function openTransition() {
       const s = slide();
       if (!s) return;
+      sound = s.transitionSound ? { ...s.transitionSound } : null;
+      syncSoundList();
+      kit.setVal("slide-trans-duration", Number.isFinite(s.transitionMs) ? String(s.transitionMs / 1000) : "");
       kit.note("slide-trans-status", "");
       kit.setSelect("slide-trans-effect", s.transition || "none");
       kit.setSelect("slide-trans-dir", s.transitionDir || "left");
@@ -86,14 +136,17 @@
         transitionDir: NO_DIRECTION.has(effect) ? undefined : dir,
         noClickAdvance: kit.checked("slide-trans-click") ? undefined : true,
         advanceAfterMs: kit.checked("slide-trans-timed") ? Math.round(seconds * 1000) : undefined,
+        transitionMs: durationMs(),
       };
     }
 
     function applyTransition(all) {
+      if (durationMs() === null) return kit.note("slide-trans-status", "기간은 0~" + MAX_TRANSITION_MS / 1000 + "초여야 합니다.");
       const fields = transitionFields();
       kit.closeDialog(TRANS_DIALOG);
       pushUndoSnapshot(false);
-      for (const s of all ? deck : [slide()]) if (s) Object.assign(s, fields);
+      // Every slide gets its own copy of the sound (a slide changed later must not change the others).
+      for (const s of all ? deck : [slide()]) if (s) Object.assign(s, fields, { transitionSound: sound ? { ...sound } : undefined });
       getPanels().renderSlideDeck(getActiveSlideIndex());
       noteActivity();
     }
@@ -111,6 +164,13 @@
       $("btn-slide-trans-ok")?.addEventListener("click", () => applyTransition(false));
       $("btn-slide-trans-all")?.addEventListener("click", () => applyTransition(true));
       $("slide-trans-effect")?.addEventListener("change", syncDirection);
+      $("slide-trans-sound")?.addEventListener("change", onSoundChosen);
+      const file = $("slide-trans-sound-file");
+      file?.addEventListener("change", () => {
+        const picked = file.files?.[0];
+        file.value = "";
+        if (picked) void Promise.resolve(onSoundFile(picked)).catch(() => kit.note("slide-trans-status", "소리를 넣지 못했습니다."));
+      });
       for (const id of [SHOW_DIALOG, TRANS_DIALOG]) {
         $(id)?.querySelectorAll?.("[data-dialog-close]").forEach((btn) => btn.addEventListener("click", () => kit.closeDialog(id)));
       }

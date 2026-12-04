@@ -178,6 +178,7 @@
         }
         start += maxSpan;
       }
+      return start;
     }
 
     // Bind object-click interactive trigger sequences without advancing the main click cursor.
@@ -210,7 +211,28 @@
       running = [];
     }
 
+    // 애니메이션 미리 보기 (PD-443): the clicks that are left play one after the other with no click, then `done` is called.
+    let previewTimer = null;
+    function playAll(done) {
+      const step = () => {
+        previewTimer = null;
+        if (index >= steps.length) return done();
+        const ms = play(steps[index]);
+        index += 1;
+        previewTimer = host.setTimeout(step, ms);
+      };
+      step();
+    }
+
+    function stopPreview() {
+      if (previewTimer !== null) host.clearTimeout(previewTimer);
+      previewTimer = null;
+      stopRunning();
+    }
+
     return {
+      playAll,
+      stopPreview,
       start(frame, shownSlide, { complete = false } = {}) {
         layer = frame.querySelector(".slide-canvas-layer--static");
         slide = shownSlide;
