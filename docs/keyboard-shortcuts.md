@@ -133,6 +133,7 @@ EasyOffice의 단축키 목록이다. macOS는 ⌘(Command), Windows와 Linux는
 | 슬라이드 지우기(썸네일 목록 안) | Delete |
 | 캔버스 개체 잘라내기 / 복사 / 붙여넣기 / 복제 | ⌘X / ⌘C / ⌘V / ⌘D (Ctrl+X / Ctrl+C / Ctrl+V / Ctrl+D) |
 | 개체 그룹 / 그룹 해제 | ⌥⌘G / ⇧⌥⌘G (Windows·Linux는 Ctrl+G / Ctrl+Shift+G, `PD-394`) |
+| 글꼴 크기 크게 / 작게(선택한 글자 또는 선택한 개체 전체, 인라인 편집 중에도 동작, `PD-443`) | ⇧⌘> / ⇧⌘< (Ctrl+Shift+> / Ctrl+Shift+<) |
 | 개체 서식 복사 / 서식 붙여넣기 | ⇧⌘C / ⇧⌘V (Ctrl+Shift+C / Ctrl+Shift+V, 복사는 데스크톱 앱만, `PD-398`) |
 
 ## 보드(BOARD)
