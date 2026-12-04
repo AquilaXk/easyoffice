@@ -60,7 +60,7 @@ export const docPd451Steps = [
     const entries = await page.$$eval(`${EDITOR} nav[data-eo-toc-source="captions:그림"] p`, (nodes) => nodes.map((p) => [p.textContent, p.dataset.eoTocPage, p.dataset.eoTocDots]));
     assert.deepEqual(entries, [["그림 1. 처음", "1", "true"], ["그림 2. 다음", "1", "true"]]);
     const { opened } = await throughEngine(page);
-    assert.equal(opened.split('"tocSource":{"kind":"captions","label":"그림"}').length - 1, 2, opened);
+    assert.equal(opened.split('"tocSource":{"kind":"captions","label":"그림","switches":"\\\\h \\\\z"}').length - 1, 2, opened);
     assert.match(opened, /"tocPage":1,"tocDots":true/);
     assert.equal((opened.match(/"caption":true,[^}]*"bookmark":\d+|"bookmark":\d+[^}]*"caption":true/g) ?? []).length, 2, opened);
   }],
@@ -97,7 +97,7 @@ export const docPd451Steps = [
     assert.deepEqual(lines, [["10", "ㄱ"], ["1", "가지→1"], ["10", "ㅂ"], ["1", "배→1"], ["10", "ㅅ"], ["1", "사과→1"]]);
     const { opened, blocks } = await throughEngine(page);
     assert.equal(blocks.flatMap((b) => b.runs ?? []).filter((r) => /^XE /.test(r.fieldCode ?? "")).length, 3);
-    assert.equal(opened.split('"tocSource":{"kind":"index","columns":1,"rightAlign":true}').length - 1, 6, opened);
+    assert.equal(opened.split('"tocSource":{"kind":"index","columns":1,"rightAlign":true,"switches":').length - 1, 6, opened);
     assert.equal(opened.split('"fieldCode":"XE ').length - 1, 3, opened);
     assert.match(opened, /"text":"가지\\t1"/);
   }],
