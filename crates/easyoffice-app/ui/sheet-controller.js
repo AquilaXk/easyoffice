@@ -710,6 +710,7 @@
       clearExtras: () => input.clearExtras(),
       runClipboardCommand: (cmd) => input.runClipboardCommand(cmd),
       openPasteSpecial: () => input.openPasteSpecial(),
+      fillActions: input.fillActions,
       format,
       copyFormats: (range) => input.copyFormats(range),
       pasteFormats: (snap, range) => input.pasteFormats(snap, range),
@@ -910,7 +911,11 @@
       switchSheetTab,
       clickSheetTab,
       captureView: viewLive.capture,
-      restoreView: viewLive.restore,
+      // A file that was just opened: its first sheet's view (the gridlines too, PD-444) and what the window shows of the sheet.
+      restoreView: (name) => {
+        viewLive.restore(name);
+        structure.refreshSheetChrome();
+      },
       captureSymbolTarget: () => input.captureSymbolTarget(),
       setSymbolDialogHold: (on) => input.setUiHold(on),
       restoreSymbolHoldFocus: (target) => input.restoreSymbolFocus(target),

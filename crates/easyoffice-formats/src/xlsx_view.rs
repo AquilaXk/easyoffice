@@ -46,6 +46,7 @@ pub(crate) struct ViewScan {
     in_view: bool,
     views_seen: u8,
     zoom: Option<u16>,
+    grid_hidden: bool,
     sheet_top_left: Option<(u32, u32)>,
     pane_top_left: Option<(u32, u32)>,
     active_pane: usize,
@@ -117,6 +118,7 @@ impl ViewScan {
             .get("zoomScale")
             .and_then(|v| v.trim().parse::<u32>().ok())
             .and_then(ViewState::zoom_of);
+        self.grid_hidden = off(attrs, "showGridLines");
         self.sheet_top_left = attrs
             .get("topLeftCell")
             .and_then(|v| parse_a1_zero_based(&v));
@@ -167,6 +169,7 @@ impl ViewScan {
         };
         ViewState {
             zoom: self.zoom,
+            grid_hidden: self.grid_hidden,
             top_left: top_left.unwrap_or_default(),
             ..selected
         }
@@ -392,7 +395,11 @@ pub(crate) fn sheet_views_xml(freeze: Option<Freeze>, view: &ViewState) -> Strin
     };
 
     let mut xml = String::with_capacity(256);
-    xml.push_str("<sheetViews><sheetView workbookViewId=\"0\"");
+    xml.push_str("<sheetViews><sheetView");
+    if view.grid_hidden {
+        xml.push_str(" showGridLines=\"0\"");
+    }
+    xml.push_str(" workbookViewId=\"0\"");
     if let Some(z) = view.zoom {
         let _ = write!(xml, " zoomScale=\"{z}\" zoomScaleNormal=\"{z}\"");
     }

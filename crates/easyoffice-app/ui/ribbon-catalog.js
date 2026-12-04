@@ -402,6 +402,9 @@
     // 서식 복사 and 서식 붙여넣기 of the sheet window (sheet-shortcuts.js, PD-400); Ctrl+Shift+C is a browser key, so the desktop shell only.
     { keys: "Ctrl+Shift+C", action: "sheet-format-painter", module: "SHEET", desktopOnly: true, external: true },
     { keys: "Ctrl+Shift+V", action: "sheet-format-paste", module: "SHEET", external: true },
+    // 편집 > 채우기 > 아래쪽 and 오른쪽 (PD-444): sheet-shortcuts.js takes the keys inside the sheet pane. Ctrl+D and Ctrl+R are browser keys, so the desktop shell only.
+    { keys: "Ctrl+D", action: "sheet-fill-down", module: "SHEET", desktopOnly: true, external: true },
+    { keys: "Ctrl+R", action: "sheet-fill-right", module: "SHEET", desktopOnly: true, external: true },
     // 수식 표시 is Ctrl+` (the Control key on a Mac); sheet-shortcuts.js handles it (PD-400).
     { keys: "Ctrl+`", action: "sheet-view-formulas", module: "SHEET", external: true },
     // Slide module only. `module` gates the binding to the active module (every other module keeps

@@ -138,6 +138,17 @@
               <div class="md-item" data-kinds="SHEET BASE" data-studio-menu-cmd="replace" role="menuitem" tabindex="-1"><span class="md-label">찾기 및 바꾸기</span><span class="md-shortcut">⌃H</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="goto" role="menuitem" tabindex="-1"><span class="md-label">이동…</span><span class="md-shortcut">⌃G</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">채우기</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="채우기">
+                  <div class="md-item" data-sheet-act="fill-down" role="menuitem" tabindex="-1"><span class="md-label">아래쪽</span><span class="md-shortcut">Ctrl+D</span></div>
+                  <div class="md-item" data-sheet-act="fill-right" role="menuitem" tabindex="-1"><span class="md-label">오른쪽</span><span class="md-shortcut">Ctrl+R</span></div>
+                  <div class="md-item" data-sheet-act="fill-up" role="menuitem" tabindex="-1"><span class="md-label">위쪽</span></div>
+                  <div class="md-item" data-sheet-act="fill-left" role="menuitem" tabindex="-1"><span class="md-label">왼쪽</span></div>
+                  <div class="md-sep"></div>
+                  <div class="md-item" data-sheet-act="fill-series" role="menuitem" tabindex="-1"><span class="md-label">계열…</span></div>
+                </div>
+              </div>
+              <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">지우기</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="지우기">
                   <div class="md-item" data-sheet-act="clear-all" role="menuitem" tabindex="-1"><span class="md-label">모두 지우기</span></div>
@@ -184,6 +195,7 @@
               <div class="md-sep" data-kinds="SHEET"></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-formula-bar" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">수식 입력줄</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-headings" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">머리글</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="view-gridlines" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">눈금선</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-page-break-preview" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">페이지 나누기 미리 보기</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">틀 고정</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
@@ -3271,6 +3283,24 @@
         </div>
       </div>
     </dialog>
+    <dialog id="sheet-series-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-series-dialog-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-series-dialog-title">계열</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><span class="dialog-label">계열 방향</span><label class="dialog-checkbox"><input id="sheet-series-axis-rows" type="radio" name="sheet-series-axis" value="rows" />행</label><label class="dialog-checkbox"><input id="sheet-series-axis-cols" type="radio" name="sheet-series-axis" value="cols" checked />열</label></div>
+          <div class="dialog-row"><span class="dialog-label">유형</span><label class="dialog-checkbox"><input id="sheet-series-type-linear" type="radio" name="sheet-series-type" value="linear" checked />선형</label><label class="dialog-checkbox"><input id="sheet-series-type-growth" type="radio" name="sheet-series-type" value="growth" />급수</label><label class="dialog-checkbox"><input id="sheet-series-type-date" type="radio" name="sheet-series-type" value="date" />날짜</label><label class="dialog-checkbox"><input id="sheet-series-type-auto" type="radio" name="sheet-series-type" value="auto" />자동 채우기</label></div>
+          <div class="dialog-row"><span class="dialog-label">날짜 단위</span><label class="dialog-checkbox"><input id="sheet-series-unit-day" type="radio" name="sheet-series-unit" value="day" checked disabled />일</label><label class="dialog-checkbox"><input id="sheet-series-unit-weekday" type="radio" name="sheet-series-unit" value="weekday" disabled />평일</label><label class="dialog-checkbox"><input id="sheet-series-unit-month" type="radio" name="sheet-series-unit" value="month" disabled />월</label><label class="dialog-checkbox"><input id="sheet-series-unit-year" type="radio" name="sheet-series-unit" value="year" disabled />년</label></div>
+          <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-series-trend" type="checkbox" />추세</label></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-series-step">단계 값</label><input id="sheet-series-step" type="text" class="dialog-input" value="1" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-series-stop">종료 값</label><input id="sheet-series-stop" type="text" class="dialog-input" autocomplete="off" /></div>
+          <p id="sheet-series-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-series-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="sheet-numfmt-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-numfmt-dialog-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="sheet-numfmt-dialog-title">셀 서식</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
@@ -5163,6 +5193,8 @@
     <script src="./sheet-col-fit.js"></script>
     <script src="./sheet-clipboard.js"></script>
     <script src="./sheet-fill-ui.js"></script>
+    <script src="./sheet-fill-series.js"></script>
+    <script src="./sheet-fill-menu.js"></script>
     <script src="./sheet-paste-ui.js"></script>
     <script src="./sheet-formula-point.js"></script>
     <script src="./sheet-point-ui.js"></script>

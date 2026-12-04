@@ -266,9 +266,14 @@ pub(crate) fn settings_xml(sheets: &[&str], stylings: &[SheetStyling]) -> Option
                 .iter()
                 .map(|&(key, value)| item(key, "int", value))
                 .collect();
+            let grid = if view.grid_hidden {
+                "<config:config-item config:name=\"ShowGrid\" config:type=\"boolean\">false</config:config-item>"
+            } else {
+                ""
+            };
             let _ = write!(
                 xml,
-                "<config:config-item-map-entry config:name=\"{}\">{}{}{}{}{}{}{}{}{}</config:config-item-map-entry>",
+                "<config:config-item-map-entry config:name=\"{}\">{}{}{}{}{}{}{}{}{}{grid}</config:config-item-map-entry>",
                 XmlSanitizer::escape(name),
                 item("CursorPositionX", "int", view.active.1),
                 item("CursorPositionY", "int", view.active.0),
@@ -334,6 +339,7 @@ fn table_view(values: &HashMap<String, i64>) -> TableView {
                 .get("ZoomValue")
                 .and_then(|&n| u32::try_from(n).ok())
                 .and_then(ViewState::zoom_of),
+            grid_hidden: values.get("ShowGrid") == Some(&0),
             top_left: (get("PositionBottom", ROWS).unwrap_or(0), scroll_col),
             ..ViewState::selecting(cursor, cursor, cursor)
         },
@@ -365,7 +371,13 @@ pub(crate) fn read_views(settings: &str) -> HashMap<String, TableView> {
             },
             XmlEvent::Text(text) => {
                 if let (Some(key), Some(_)) = (item.as_ref(), sheet.as_ref()) {
-                    if let Ok(value) = text.trim().parse::<i64>() {
+                    // A boolean is `true`/`false` or `1`/`0` (XML Schema); both kinds read as a number here.
+                    let value = match text.trim() {
+                        "true" => Some(1),
+                        "false" => Some(0),
+                        other => other.parse::<i64>().ok(),
+                    };
+                    if let Some(value) = value {
                         values.insert(key.clone(), value);
                     }
                 }

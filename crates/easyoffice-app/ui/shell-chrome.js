@@ -295,6 +295,9 @@
     "sheet:unmerge": "sheet-act:unmerge",
     "sheet:view-formula-bar": "sheet-act:view-formula-bar",
     "sheet:view-headings": "sheet-act:view-headings",
+    "sheet:view-gridlines": "sheet-act:view-gridlines",
+    // 편집 > 채우기 (PD-444, `items_sheet.rs`).
+    ...Object.fromEntries(["down", "right", "up", "left", "series"].map((kind) => ["sheet:fill-" + kind, "sheet-act:fill-" + kind])),
     // The spreadsheet items of PD-400 (`items_sheet.rs`).
     ...Object.fromEntries(["all", "formats", "contents", "notes", "links"].map((kind) => ["sheet:clear-" + kind, "sheet-act:clear-" + kind])),
     "sheet:format-painter": "sheet-act:format-painter",

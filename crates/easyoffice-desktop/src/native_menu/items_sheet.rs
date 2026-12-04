@@ -1,5 +1,5 @@
 //! The items of the spreadsheet window's menu bar that came with PD-400 (`items.rs` is at its line ceiling): the 지우기
-//! list, 서식 복사 and 서식 붙여넣기, 수식 표시. Each runs the page menu item `data-sheet-act="<act>"` of the same name, as
+//! list, 서식 복사 and 서식 붙여넣기, 수식 표시; and the 채우기 list and 눈금선 of PD-444. Each runs the page menu item `data-sheet-act="<act>"` of the same name, as
 //! the `sa!` items of `items.rs` do.
 
 use super::items::item;
@@ -12,6 +12,12 @@ macro_rules! sa {
 }
 
 pub const SHEET_ITEMS: &[MenuItemSpec] = &[
+    sa!("sheet:fill-down", "아래쪽", "fill-down"),
+    sa!("sheet:fill-right", "오른쪽", "fill-right"),
+    sa!("sheet:fill-up", "위쪽", "fill-up"),
+    sa!("sheet:fill-left", "왼쪽", "fill-left"),
+    sa!("sheet:fill-series", "계열…", "fill-series"),
+    sa!("sheet:view-gridlines", "눈금선", "view-gridlines"),
     sa!("sheet:clear-all", "모두 지우기", "clear-all"),
     sa!("sheet:clear-formats", "서식 지우기", "clear-formats"),
     sa!("sheet:clear-contents", "내용 지우기", "clear-contents"),

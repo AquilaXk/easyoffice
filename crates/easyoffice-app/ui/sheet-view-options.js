@@ -1,7 +1,7 @@
 (function (host) {
   "use strict";
 
-  // 보기 > 수식 입력줄 and 보기 > 머리글 of the sheet window (PD-391). The formula bar (name box and formula field) is a setting
+  // 보기 > 수식 입력줄, 보기 > 머리글 and 보기 > 눈금선 of the sheet window (PD-391, PD-444). The formula bar (name box and formula field) is a setting
   // of the window, like the spreadsheet program's: it comes back the next time a sheet window opens. The headings (the column
   // letters and row numbers) belong to a sheet, as there: each sheet keeps its own choice for as long as the window is open.
   const FORMULA_BAR_KEY = "easyoffice.sheet.formulaBarShown";
@@ -30,6 +30,8 @@
     // 보기 > 페이지 나누기 미리 보기 (PD-428): per-sheet view toggle showing manual + automatic page break lines.
     const breakPreviewShown = new Set();
     const gridText = host.__EASYOFFICE_SHEET_GRID_TEXT__;
+    // 보기 > 눈금선 (PD-444) is part of the sheet's view, which the file keeps (`sheetView@showGridLines`, ODS `ShowGrid`).
+    const viewState = host.__EASYOFFICE_SHEET_VIEW_STATE__;
 
     function say(text) {
       const fb = document.getElementById("status-command-feedback");
@@ -49,6 +51,10 @@
       grid.setHeadersShown(headings);
       setChecked("view-formula-bar", formulaBarShown);
       setChecked("view-headings", headings);
+      const gridlines = viewState ? viewState.gridShown(sheet) : true;
+      setChecked("view-gridlines", gridlines);
+      const table = document.getElementById("sheet-grid");
+      if (table) table.dataset.gridlines = gridlines ? "on" : "off";
       const formulas = formulasShown.has(sheet);
       setChecked("view-formulas", formulas);
       const breakPreview = breakPreviewShown.has(sheet);
@@ -98,10 +104,20 @@
       return Promise.resolve(true);
     }
 
+    function toggleGridlines() {
+      const name = getActiveSheetName();
+      const shown = !viewState.gridShown(name);
+      viewState.setGridShown(name, shown);
+      refresh();
+      say(shown ? "눈금선 표시" : "눈금선 숨김");
+      return Promise.resolve(true);
+    }
+
     return {
       actions: {
         "view-formula-bar": toggleFormulaBar,
         "view-headings": toggleHeadings,
+        "view-gridlines": toggleGridlines,
         "view-formulas": toggleFormulas,
         "view-page-break-preview": togglePageBreakPreview,
       },

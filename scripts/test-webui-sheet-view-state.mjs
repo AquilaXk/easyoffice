@@ -239,3 +239,66 @@ test("a renamed or deleted sheet leaves its view for the undo, and a new sheet t
   assert.equal(h.active(), "Sheet4");
   assert.equal(store.get("Sheet4"), null);
 });
+
+test("a view keeps hidden gridlines as `grid: false` and nothing else of that key (PD-444)", async () => {
+  const { host } = await createWorkspaceHarness({ transformHtml: demoHtml });
+  const store = host.__EASYOFFICE_SHEET_VIEW_STATE__;
+  store.set("g", { grid: false });
+  assert.deepEqual(store.get("g"), { grid: false });
+  for (const shown of [{ grid: true }, { grid: 0 }, { grid: "false" }, { grid: null }, { grid: [] }]) {
+    store.set("n", shown);
+    assert.equal(store.get("n"), null, JSON.stringify(shown));
+  }
+  assert.equal(store.gridShown("g"), false);
+  assert.equal(store.gridShown("never-seen"), true);
+  // The choice is set without touching the rest of the view, and the live view carries it along.
+  store.set("v", { active: [3, 4], range: [3, 4, 5, 6], zoom: 150, top: [10, 2] });
+  store.setGridShown("v", false);
+  assert.deepEqual(store.get("v"), { active: [3, 4], range: [3, 4, 5, 6], zoom: 150, top: [10, 2], grid: false });
+  store.setGridShown("v", true);
+  assert.deepEqual(store.get("v"), { active: [3, 4], range: [3, 4, 5, 6], zoom: 150, top: [10, 2] });
+  store.setGridShown("only", false);
+  store.setGridShown("only", true);
+  assert.equal(store.get("only"), null, "a view with nothing left is no view");
+  const live = { selection: { ar: 1, ac: 1, cr: 1, cc: 1 }, zoom: 100, top: { row: 1, col: 1 } };
+  assert.deepEqual(store.fromLive({ ...live, grid: false }).grid, false);
+  assert.equal("grid" in store.fromLive({ ...live, grid: true }), false);
+  store.copy("g", "g2");
+  assert.deepEqual(store.get("g2"), { grid: false });
+});
+
+test("보기 > 눈금선 hides the lines of one sheet, comes from the file and goes into the save request (PD-444)", async () => {
+  const h = await open();
+  await h.openBook([
+    { name: "A", cells: { A1: "1" }, view: { grid: false } },
+    { name: "B", cells: { A1: "2" } },
+  ]);
+  const table = () => h.document.getElementById("sheet-grid");
+  const item = () => h.document.querySelector('.md-item[data-sheet-act="view-gridlines"]');
+  const feedback = () => h.document.getElementById("status-command-feedback").textContent;
+  assert.equal(item().querySelector(".md-label").textContent, "눈금선");
+  assert.equal(table().dataset.gridlines, "off", "the file's sheet opens without lines");
+  assert.equal(item().getAttribute("aria-checked"), "false");
+  await h.go("B");
+  assert.equal(table().dataset.gridlines, "on", "another sheet keeps its own lines");
+  assert.equal(item().getAttribute("aria-checked"), "true");
+  h.userClick(item());
+  await flushAsyncTurns(10);
+  assert.equal(table().dataset.gridlines, "off");
+  assert.equal(item().getAttribute("aria-checked"), "false");
+  assert.equal(feedback(), "눈금선 숨김");
+  await h.go("A");
+  assert.equal(table().dataset.gridlines, "off");
+  await h.go("B");
+  assert.equal(table().dataset.gridlines, "off", "the choice stays with the sheet through a switch of tabs");
+  const both = await h.saved();
+  assert.equal(both.A.view.grid, false);
+  assert.equal(both.B.view.grid, false);
+  h.userClick(item());
+  await flushAsyncTurns(10);
+  assert.equal(table().dataset.gridlines, "on");
+  assert.equal(feedback(), "눈금선 표시");
+  const one = await h.saved();
+  assert.equal(one.A.view.grid, false);
+  assert.equal(one.B.view, undefined, "a sheet with its lines shown carries no view key");
+});

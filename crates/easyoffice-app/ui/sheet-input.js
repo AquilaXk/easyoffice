@@ -78,8 +78,23 @@
       shiftFormula: clip.shiftFormula,
       feedback,
     });
+    // 편집 > 채우기 (PD-444): 아래쪽, 오른쪽, 위쪽, 왼쪽 and 계열; Ctrl+D and Ctrl+R run the first two.
+    const fillMenu = host.__EASYOFFICE_CREATE_SHEET_FILL_MENU__({
+      document,
+      grid,
+      kit: host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document),
+      getRange: () => getRange(),
+      getRanges: () => getRanges(),
+      setRange: (rg) => setRange(rg),
+      getEntry: (ref) => visibleEntryOf(ref),
+      getSheetName: () => api.getSheetName(),
+      applyCellEdits: (edits, label) => api.applyCellEdits(edits, label),
+      shiftFormula: clip.shiftFormula,
+      commitIfEditing: () => commitIfEditing(),
+      feedback,
+    });
 
-    const point = host.__EASYOFFICE_CREATE_SHEET_POINT_UI__({
+    const point =host.__EASYOFFICE_CREATE_SHEET_POINT_UI__({
       document,
       grid,
       feedback,
@@ -639,7 +654,7 @@
       focusAnchor,
       discardInlineEdit: (td) => cancelEdit(td),
       clip,
-      visibleEntryOf,
+      fillDirection: fillMenu.fillDirection,
       openFormatDialog: () => document.querySelector('#menu-bar .md-item[data-sheet-numfmt="dialog"]')?.click(),
       runStructureAct: (act) => api.runStructure?.(act) ?? document.querySelector('#menu-bar .md-item[data-sheet-act="' + act + '"]')?.click(),
       triggerAutoSum: () => document.querySelector('#icon-toolbar [data-studio-cmd="data-autosum"], #menu-bar .md-item[data-studio-menu-cmd="data-autosum"]')?.click(),
@@ -945,7 +960,7 @@
     return {
       bindTd, bindSheetCellEvents, updateSelection, refreshChrome, paintSelection, focusAnchor, commitIfEditing, endEdit,
       getRange, getRanges, clearExtras, clearSelectionContents: () => (clip.clearRanges ? clip.clearRanges(getRanges()) : clip.clearRange(getRange())),
-      openPasteSpecial: () => pasteUi.open(),
+      openPasteSpecial: () => pasteUi.open(), fillActions: fillMenu.actions,
       copyFormats: (range) => clip.copyFormats(range),
       pasteFormats: (snap, range) => clip.pasteFormats(snap, range),
       selectAxis, selectRange, selectRanges, restoreSelection, runClipboardCommand, shiftFormula: clip.shiftFormula, getSelection: () => ({ ...sel }),

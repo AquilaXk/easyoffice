@@ -3,8 +3,8 @@
 
   // What each sheet remembers about how it was left (PD-208): the selected cells, the zoom and how far it
   // is scrolled. It is the `view` of a sheet in the open answer and the save request, `{ active: [row, col],
-  // range: [row1, col1, row2, col2], zoom, top: [row, col] }`, 1-based, a key left out at its default
-  // (A1, A1, 100, A1). The store is kept apart from the layout on purpose: a view is not an undo step and
+  // range: [row1, col1, row2, col2], zoom, top: [row, col], grid: false }`, 1-based, a key left out at its default
+  // (A1, A1, 100, A1, gridlines shown). The store is kept apart from the layout on purpose: a view is not an undo step and
   // does not make the document unsaved, as in the spreadsheet program, so no history snapshot holds it.
   // A sheet that is renamed or copied hands its view to the new name; the old name keeps its entry, so an undo that gives
   // the name back (or the sheet back, after a deletion or a copy that goes) finds the view where it was, and an insert
@@ -36,6 +36,8 @@
     if (out.active && !out.range && out.active[0] === 1 && out.active[1] === 1) delete out.active;
     if (Number.isInteger(json?.zoom) && json.zoom >= MIN_ZOOM && json.zoom <= MAX_ZOOM && json.zoom !== 100) out.zoom = json.zoom;
     if (isCell(json?.top, rows, cols) && (json.top[0] !== 1 || json.top[1] !== 1)) out.top = [...json.top];
+    // Gridlines are shown unless the sheet says `grid: false` (PD-444).
+    if (json?.grid === false) out.grid = false;
     return out;
   }
 
@@ -67,10 +69,19 @@
   const getAll = () => structuredClone({ ...bySheet });
 
   // The view of a sheet as the grid has it now: `selection` is the input's `{ ar, ac, cr, cc }`, `top` the first
-  // scrolled `{ row, col }` and `zoom` percent.
-  function fromLive({ selection, top, zoom }) {
+  // scrolled `{ row, col }`, `zoom` percent and `grid` false for a sheet shown without gridlines.
+  function fromLive({ selection, top, zoom, grid }) {
     const range = [Math.min(selection.ar, selection.cr), Math.min(selection.ac, selection.cc), Math.max(selection.ar, selection.cr), Math.max(selection.ac, selection.cc)];
-    return { active: [selection.ar, selection.ac], range, zoom, top: [top.row, top.col] };
+    return { active: [selection.ar, selection.ac], range, zoom, top: [top.row, top.col], ...(grid === false ? { grid } : {}) };
+  }
+
+  // The gridlines of a sheet: shown unless its view says otherwise. Setting touches no other part of the view.
+  const gridShown = (name) => bySheet[name]?.grid !== false;
+  function setGridShown(name, shown) {
+    const view = { ...bySheet[name] };
+    if (shown) delete view.grid;
+    else view.grid = false;
+    set(name, view);
   }
 
   // What the grid is given back: the anchor and the opposite corner of the range, the zoom and the scroll cell. A sheet
@@ -86,5 +97,5 @@
     };
   }
 
-  host.__EASYOFFICE_SHEET_VIEW_STATE__ = { MIN_ZOOM, MAX_ZOOM, get, set, remove, copy, replaceAll, getAll, fromLive, toLive };
+  host.__EASYOFFICE_SHEET_VIEW_STATE__ = { MIN_ZOOM, MAX_ZOOM, get, set, remove, copy, replaceAll, getAll, fromLive, toLive, gridShown, setGridShown };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

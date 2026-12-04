@@ -11088,6 +11088,20 @@ SOFTWARE.
 
 `crates/easyoffice-app/ui/sheet-adv-filter.js` is cleanroom code. The meaning of the criteria range (the first row names list columns, the rows below are alternatives, the cells of a row all hold) follows the standard spreadsheet criteria-range semantics; each criteria row is judged by the engine's own auto filter conditions (`crates/easyoffice-sheet/src/filter`).
 
+## Spreadsheet window: fill series and gridlines (`PD-444`)
+
+### Fill series dialog
+
+`crates/easyoffice-app/ui/sheet-fill-series.js` and `sheet-fill-menu.js` take no code from a spreadsheet library. The maintained open source spreadsheets looked at (Univer `packages/sheets/src/services/auto-fill`, Fortune-sheet, x-spreadsheet) have the drag-handle fill but no series dialog, and the one engine that has the dialog is under a file-level copyleft licence. The linear and growth steps, the least squares trend and the stop value are the textbook formulas; the options and their meaning (direction, type, date unit, step value, stop value, trend) are those of the spreadsheet program's help page for the 계열 dialog. The auto fill type calls the drag-handle planner of `sheet-fill-core.js`.
+
+### Civil date algorithms (public domain)
+
+The calendar functions `daysFromCivil` and `civilFromDays` of `sheet-fill-series.js` follow the algorithms of Howard Hinnant, "chrono-Compatible Low-Level Date Algorithms" (https://howardhinnant.github.io/date_algorithms.html), which the author places in the public domain. They are written out again here in JavaScript with the serial numbers of the 1900 and 1904 date systems on top.
+
+### Gridlines
+
+`sheetView@showGridLines` (ECMA-376 Part 1 18.3.1.88) and the `ShowGrid` view setting of a table in `settings.xml` (OASIS ODF 1.2 `config:config-item`) are written from the specifications; no code is taken.
+
 ## Spreadsheet window: data consolidation and sparklines (`PD-406`)
 
 ### Data consolidation

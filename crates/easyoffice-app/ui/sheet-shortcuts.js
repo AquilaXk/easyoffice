@@ -52,14 +52,13 @@
       focusAnchor,
       discardInlineEdit,
       clip,
-      visibleEntryOf,
+      fillDirection,
       openFormatDialog,
       runStructureAct,
       triggerAutoSum,
       feedback,
     } = deps;
     const multiApi = host.__EASYOFFICE_SHEET_MULTI_RANGE__;
-    const fillCore = host.__EASYOFFICE_SHEET_FILL_CORE__;
     const cellTypeApi = host.__EASYOFFICE_SHEET_CELL_TYPE__;
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
     const protectApi = host.__EASYOFFICE_SHEET_PROTECT__;
@@ -84,94 +83,6 @@
         return Promise.resolve(false);
       }
       return api.applyCellEdits([{ ref, value, formula: "" }], isTime ? "시간 삽입" : "날짜 삽입");
-    }
-
-    function fillDirection(direction) {
-      const ranges = getRanges();
-      const fillApi = host.__EASYOFFICE_SHEET_FILL_CORE__;
-      if (!fillApi) return Promise.resolve(false);
-      const sheet = api.getSheetName();
-      const isDown = direction === "down";
-      const allEdits = [];
-      const seenRefs = new Set();
-      const tables = layoutApi?.tablesOf(sheet) || [];
-      const tableFor = (_name, r, c) => tables.find((t) => {
-        const b = layoutApi.tableBox(t);
-        return r >= b.r1 && r <= b.r2 && c >= b.c1 && c <= b.c2;
-      }) || null;
-
-      for (let i = 0; i < ranges.length; i += 1) {
-        const rg = ranges[i];
-        let source, count;
-        if (isDown) {
-          if (rg.r2 > rg.r1) {
-            source = { r1: rg.r1, c1: rg.c1, r2: rg.r1, c2: rg.c2 };
-            count = rg.r2 - rg.r1;
-          } else if (rg.r1 > 1) {
-            source = { r1: rg.r1 - 1, c1: rg.c1, r2: rg.r1 - 1, c2: rg.c2 };
-            count = 1;
-          } else {
-            continue;
-          }
-        } else {
-          if (rg.c2 > rg.c1) {
-            source = { r1: rg.r1, c1: rg.c1, r2: rg.r2, c2: rg.c1 };
-            count = rg.c2 - rg.c1;
-          } else if (rg.c1 > 1) {
-            source = { r1: rg.r1, c1: rg.c1 - 1, r2: rg.r2, c2: rg.c1 - 1 };
-            count = 1;
-          } else {
-            continue;
-          }
-        }
-        const plan = fillCore.planFill({
-          source,
-          direction,
-          count,
-          mode: "copy",
-          cellAt: (r, c) => visibleEntryOf(grid.refOf(r, c)),
-          shiftFormula: clip.shiftFormula,
-          refOf: (r, c) => grid.refOf(r, c),
-          tableFor,
-        });
-        if (plan.refused) {
-          feedback("채우기 범위가 너무 큼");
-          return Promise.resolve(false);
-        }
-        for (let k = 0; k < plan.edits.length; k += 1) {
-          const ed = plan.edits[k];
-          if (seenRefs.has(ed.ref)) continue;
-          seenRefs.add(ed.ref);
-          allEdits.push(ed);
-          if (allEdits.length > MAX_BATCH_CELLS) {
-            feedback("채우기 범위가 너무 큼");
-            return Promise.resolve(false);
-          }
-        }
-      }
-      if (allEdits.length === 0) return Promise.resolve(false);
-      for (let i = 0; i < ranges.length; i += 1) {
-        const rg = ranges[i];
-        if (layoutApi?.mergesIn(sheet, rg.r1, rg.c1, rg.r2, rg.c2)?.length > 0) {
-          feedback?.("병합된 셀에는 채울 수 없습니다.");
-          return Promise.resolve(false);
-        }
-      }
-      for (let i = 0; i < allEdits.length; i += 1) {
-        const e = allEdits[i];
-        if (api.getEntry(e.ref)?.spillOf) {
-          feedback?.("배열 수식 결과 셀은 바꿀 수 없습니다.");
-          return Promise.resolve(false);
-        }
-        if (protectApi?.isOn(sheet)) {
-          const p = grid.parseRef(e.ref);
-          if (p && !protectApi.cellEditable(sheet, p.row, p.col, api.getEntry(e.ref)?.style)) {
-            protectApi.alertBlocked();
-            return Promise.resolve(false);
-          }
-        }
-      }
-      return api.applyCellEdits(allEdits, isDown ? "아래쪽 채우기" : "오른쪽 채우기");
     }
 
     function applyBatchEntry(rawText, nf, td) {
@@ -361,7 +272,7 @@
     document?.addEventListener?.("keydown", onGlobalKeydown);
     host.addEventListener?.("keydown", onGlobalKeydown);
 
-    return { handleKey, handleBarKey, fillDirection, insertCurrentStamp };
+    return { handleKey, handleBarKey, insertCurrentStamp };
   }
 
   host.__EASYOFFICE_CREATE_SHEET_SHORTCUTS__ = createSheetShortcuts;

@@ -868,4 +868,61 @@ export const sheetSteps = [
     assert.equal(svgAudit.bars, 2, "expected 2 rendered bars");
     assert.ok(svgAudit.ticks >= 2, "expected rendered Y-axis ticks");
   }],
+
+  ["편집 > 채우기: Ctrl+D, 위쪽 from the menu and the 계열 dialog with a growth series and one undo (PD-444)", async (page) => {
+    const column = async (from, to) => {
+      const out = [];
+      for (let row = from; row <= to; row += 1) out.push(await cellText(page, `A${row}`));
+      return out;
+    };
+    const menu = (act) => page.evaluate((name) => document.querySelector(`#menu-bar .md-item[data-sheet-act="${name}"]`).click(), act);
+    const select4 = async () => {
+      await page.click(td("A1"));
+      for (let i = 0; i < 3; i += 1) await page.keyboard.press("Shift+ArrowDown");
+    };
+    await page.click(td("A1"));
+    await page.keyboard.type("5");
+    await page.keyboard.press("Enter");
+    await select4();
+    await page.keyboard.press("Control+d");
+    await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="A4"]')?.textContent === "5");
+    assert.deepEqual(await column(1, 4), ["5", "5", "5", "5"], "Ctrl+D copies the first row down");
+    await menu("fill-series");
+    await page.waitForSelector("#sheet-series-dialog[open]");
+    assert.equal(await page.$eval("#sheet-series-unit-month", (el) => el.disabled), true, "the date units wait for the date type");
+    await page.check("#sheet-series-type-growth");
+    await page.fill("#sheet-series-step", "2");
+    await page.click("#btn-sheet-series-ok");
+    await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="A4"]')?.textContent === "40");
+    assert.deepEqual(await column(1, 4), ["5", "10", "20", "40"]);
+    assert.equal(await page.evaluate(() => document.getElementById("sheet-series-dialog").open), false);
+    await page.evaluate(() => document.querySelector('.md-item[data-studio-menu-cmd="studio-undo"]').click());
+    await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="A4"]')?.textContent === "5");
+    assert.deepEqual(await column(1, 4), ["5", "5", "5", "5"], "one undo step takes the series back");
+    await page.click(td("A4"));
+    await page.keyboard.type("9");
+    await page.keyboard.press("Enter");
+    await select4();
+    await menu("fill-up");
+    await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="A1"]')?.textContent === "9");
+    assert.deepEqual(await column(1, 4), ["9", "9", "9", "9"], "위쪽 copies the last row up");
+  }],
+
+  ["보기 > 눈금선 makes the lines between the cells transparent and brings them back (PD-444)", async (page) => {
+    const lineColor = () => page.$eval(td("B2"), (el) => getComputedStyle(el).borderRightColor);
+    const mode = () => page.$eval("#sheet-grid", (el) => el.dataset.gridlines || "on");
+    const toggle = () => page.evaluate(() => document.querySelector('#menu-bar .md-item[data-sheet-act="view-gridlines"]').click());
+    const shown = await lineColor();
+    assert.notEqual(shown, "rgba(0, 0, 0, 0)");
+    assert.equal(await page.$eval('#menu-bar .md-item[data-sheet-act="view-gridlines"]', (el) => el.getAttribute("aria-checked")), "true");
+    await toggle();
+    await page.waitForFunction(() => document.getElementById("sheet-grid").dataset.gridlines === "off");
+    assert.equal(await lineColor(), "rgba(0, 0, 0, 0)", "the line is transparent");
+    assert.equal(await page.$eval('#menu-bar .md-item[data-sheet-act="view-gridlines"]', (el) => el.getAttribute("aria-checked")), "false");
+    assert.ok(await page.$eval('#pane-sheet th[data-col="B"]', (el) => el.getBoundingClientRect().height > 0), "the headings stay");
+    await toggle();
+    await page.waitForFunction(() => document.getElementById("sheet-grid").dataset.gridlines === "on");
+    assert.equal(await lineColor(), shown, "the same line comes back");
+    assert.equal(await mode(), "on");
+  }],
 ];

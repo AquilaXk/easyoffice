@@ -83,7 +83,7 @@ pub const MAX_OUTLINE_RUNS: usize = 100_000;
 pub const MIN_ZOOM: u16 = 10;
 pub const MAX_ZOOM: u16 = 400;
 
-/// Per-worksheet active selection, zoom level, and scroll origin (`sheetView`, PD-208).
+/// Per-worksheet active selection, zoom level, scroll origin, and gridline display (`sheetView`, PD-208, PD-444).
 /// All bounds are validated fail-closed rather than clamped on load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewState {
@@ -91,6 +91,8 @@ pub struct ViewState {
     pub range: (u32, u32, u32, u32),
     pub zoom: Option<u16>,
     pub top_left: (u32, u32),
+    /// The sheet is shown without gridlines (`sheetView@showGridLines="0"`, ODS `ShowGrid` false; PD-444).
+    pub grid_hidden: bool,
 }
 
 impl ViewState {

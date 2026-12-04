@@ -165,6 +165,7 @@ const SHEET_DIALOGS = [
   ["통합 문서 보호", "sheet-wb-protect-dialog", [click('[data-sheet-act="workbook-protect"]')]],
   ["정렬", "sheet-sort-dialog", [typeColumn, click('[data-sheet-act="sort-dialog"]')]],
   ["선택하여 붙여넣기", "sheet-paste-dialog", [click('[data-sheet-paste="special"]')]],
+  ["계열", "sheet-series-dialog", [click('[data-sheet-act="fill-series"]')]],
   ["이름 관리자", "sheet-names-dialog", [click('[data-sheet-act="name-manage"]')]],
   ["이동", "sheet-goto-dialog", [click('[data-sheet-act="goto"]')]],
   ["이동 옵션", "sheet-special-dialog", [click('[data-sheet-act="goto"]'), click("#btn-sheet-goto-special")]],

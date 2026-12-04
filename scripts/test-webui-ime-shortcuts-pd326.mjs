@@ -188,6 +188,7 @@ test("host sheet-input fallback handles keyCode 229 with modifiers without works
     __EASYOFFICE_CREATE_SHEET_DIALOG_KIT__: () => ({}),
     __EASYOFFICE_CREATE_SHEET_PASTE_UI__: () => ({ open: () => { openedPaste += 1; } }),
     __EASYOFFICE_CREATE_SHEET_FILL_UI__: () => ({ updateHandle() {} }),
+    __EASYOFFICE_CREATE_SHEET_FILL_MENU__: () => ({ fillDirection: async () => false, actions: {} }),
     __EASYOFFICE_CREATE_SHEET_POINT_UI__: () => ({ bind() {}, key: () => false, barKey: () => false, refresh() {}, editEnded() {} }),
     __EASYOFFICE_SHEET_EDIT_BOX__: { createEditBox: () => ({ clear() {}, sync() {} }) },
     __EASYOFFICE_CREATE_SHEET_SELECTION_CHROME__: () => ({ paintSelection() {}, refreshChrome() {} }),

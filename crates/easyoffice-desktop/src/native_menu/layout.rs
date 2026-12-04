@@ -111,6 +111,8 @@ pub const SHEET_TAB: &str = "@sheet-tab";
 pub const SHEET_FREEZE: &str = "@sheet-freeze";
 /// The 지우기 submenu of the spreadsheet's 편집 menu (PD-400).
 pub const SHEET_CLEAR: &str = "@sheet-clear";
+/// The 채우기 submenu of the spreadsheet's 편집 menu (PD-444).
+pub const SHEET_FILL: &str = "@sheet-fill";
 /// The 가상 분석 submenu of the spreadsheet's 데이터 menu (PD-400).
 pub const SHEET_WHATIF: &str = "@sheet-whatif";
 /// The 스파크라인 submenu of the spreadsheet's 삽입 menu (PD-406).
@@ -384,7 +386,7 @@ pub fn cf_submenu(token: &str) -> Option<&'static TokenSubmenu> {
 
 /// The submenus of the spreadsheet's 서식 menu (행, 열, 시트) and 보기 menu (틀 고정), as in the spreadsheet
 /// program's menu bar: the row, column and sheet commands that the page's old 시트 menu held.
-pub const SHEET_SUBMENUS: [TokenSubmenu; 7] = [
+pub const SHEET_SUBMENUS: [TokenSubmenu; 8] = [
     TokenSubmenu {
         token: SHEET_WHATIF,
         title: "가상 분석",
@@ -437,6 +439,18 @@ pub const SHEET_SUBMENUS: [TokenSubmenu; 7] = [
             "sheet:tab-unhide",
             SEPARATOR,
             "sheet:tab-delete",
+        ],
+    },
+    TokenSubmenu {
+        token: SHEET_FILL,
+        title: "채우기",
+        lines: &[
+            "sheet:fill-down",
+            "sheet:fill-right",
+            "sheet:fill-up",
+            "sheet:fill-left",
+            SEPARATOR,
+            "sheet:fill-series",
         ],
     },
     TokenSubmenu {

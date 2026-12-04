@@ -612,6 +612,7 @@
       ...(gotoUi?.actions || {}),
       ...(subtotalUi?.actions || {}),
       ...(clearUi?.actions || {}),
+      ...(deps.fillActions || {}),
       ...(painter?.actions || {}),
       ...(advFilter?.actions || {}),
       ...(goalSeek?.actions || {}),

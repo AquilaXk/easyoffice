@@ -13,8 +13,8 @@ use super::{
 use super::{
     menu, MenuKind, MenuSpec, ALIGN, APP, BORDER, CALC_OPTIONS, CF, EXPORT_BASE, EXPORT_BOARD,
     EXPORT_PDF, EXPORT_SHEET, EXPORT_SLIDE, HELP, NEW_DOCS, NUMFMT, PASTE, S, SELECT_ALL,
-    SHEET_CLEAR, SHEET_COL, SHEET_FREEZE, SHEET_ROW, SHEET_SPARK, SHEET_TAB, SHEET_WHATIF,
-    SLIDE_ALIGN, THEME, USE_IN_FORMULA, WINDOW,
+    SHEET_CLEAR, SHEET_COL, SHEET_FILL, SHEET_FREEZE, SHEET_ROW, SHEET_SPARK, SHEET_TAB,
+    SHEET_WHATIF, SLIDE_ALIGN, THEME, USE_IN_FORMULA, WINDOW,
 };
 
 const FILE_WORKSPACE: MenuSpec = menu(
@@ -154,6 +154,7 @@ const EDIT_SHEET: MenuSpec = menu(
         "edit:find",
         "edit:replace",
         "edit:goto",
+        SHEET_FILL,
         SHEET_CLEAR,
     ],
 );
@@ -220,6 +221,7 @@ const VIEW_SHEET: MenuSpec = menu(
         S,
         "sheet:view-formula-bar",
         "sheet:view-headings",
+        "sheet:view-gridlines",
         SHEET_FREEZE,
         S,
         "view:split",
@@ -594,8 +596,8 @@ pub fn table_ids(kind: MenuKind) -> Vec<&'static str> {
                 }
                 BORDER => ids.extend(BORDER_LINES.iter().filter(|line| **line != SEPARATOR)),
                 CF => ids.extend(cf_ids()),
-                SHEET_ROW | SHEET_COL | SHEET_TAB | SHEET_FREEZE | SHEET_CLEAR | SHEET_WHATIF
-                | SHEET_SPARK => {
+                SHEET_ROW | SHEET_COL | SHEET_TAB | SHEET_FREEZE | SHEET_FILL | SHEET_CLEAR
+                | SHEET_WHATIF | SHEET_SPARK => {
                     let sub = sheet_submenu(line).expect("a sheet submenu token");
                     ids.extend(sub.lines.iter().filter(|id| **id != SEPARATOR));
                 }

@@ -228,6 +228,9 @@ pub(crate) fn parse_view_state(v: &StrictJsonValue) -> Result<ViewState, EasyOff
         let [row, col] = cell_list(v, [ROWS, COLS], "view.top")?;
         view.top_left = (row, col);
     }
+    if let Some(v) = field("grid") {
+        view.grid_hidden = !v.as_bool().ok_or_else(|| bad("view.grid"))?;
+    }
     Ok(view)
 }
 
@@ -372,6 +375,10 @@ pub(crate) fn view_json(view: &ViewState) -> String {
             view.top_left.0 + 1,
             view.top_left.1 + 1
         );
+        sep = ",";
+    }
+    if view.grid_hidden {
+        let _ = write!(out, "{sep}\"grid\":false");
     }
     out.push('}');
     out
@@ -432,6 +439,34 @@ mod tests {
             (styling.view.active, styling.view.range),
             ((1, 2), (1, 2, 4, 5))
         );
+    }
+
+    #[test]
+    fn hidden_gridlines_round_trip_through_json_and_only_false_is_written() {
+        for text in [
+            r#"{"view":{"grid":false}}"#,
+            r#"{"view":{"active":[2,2],"zoom":80,"grid":false}}"#,
+            r#"{"view":{"zoom":80,"top":[3,1],"grid":false}}"#,
+        ] {
+            let styling = read(text).unwrap();
+            assert!(styling.view.grid_hidden, "{text}");
+            let mut out = String::new();
+            write_view(&mut out, &styling);
+            assert_eq!(format!("{{{}}}", &out[1..]), text);
+        }
+        // Shown gridlines are the default and write nothing.
+        let shown = read(r#"{"view":{"grid":true}}"#).unwrap();
+        assert!(!shown.view.grid_hidden);
+        let mut out = String::new();
+        write_view(&mut out, &shown);
+        assert_eq!(out, "");
+        for bad in [
+            r#"{"view":{"grid":0}}"#,
+            r#"{"view":{"grid":"off"}}"#,
+            r#"{"view":{"grid":null}}"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
