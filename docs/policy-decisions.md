@@ -7672,3 +7672,28 @@
 - **Trade-offs** (a) `이 구역` 적용 대상이 없다: 쪽 설정은 문서 하나 값이다(PD-395). 적용 대상은 `문서 전체`로 적었다. (b) 그림 테두리와 `머리글·바닥글 둘러싸기`가 없다. 텍스트 기준 테두리의 PDF는 머리글·바닥글을 감싸지 않는다. (c) 3차원은 `w:frame` 속성으로 썼지만 참조 앱이 같은 요소를 쓰는지 대조하지 못했다. (d) 쪽 색은 인쇄·PDF에 들어가지 않고 켤 방법이 없다. 배경 이미지는 없다. 쪽 가장자리 기준 ODT 테두리는 여백이 작으면 텍스트 기준으로 읽힌다(자리는 같다). (e) 붙여넣기 `그림`은 글을 그림으로 바꾸지 않는다(웹뷰에서 HTML을 그림으로 만드는 길이 쪽을 오염시킨다). (f) `선택하여 붙여넣기`에 서식 있는 텍스트(RTF)와 연결하여 붙여넣기가 없다. (g) 목차 `텍스트 추가`가 `w:outlineLvl`이 아니라 제목 스타일을 쓴다.
 - **Verified by** `crates/easyoffice-formats/tests/doc_page_look_pd446.rs`(DOCX·ODT 왕복, 악의적 값, PDF 바이트), `crates/easyoffice-app/src/page_look_json.rs`와 `tests/doc_page_look_ipc_pd446.rs`(전송·거부), `scripts/test-webui-doc-page-look-pd446.mjs`, `scripts/test-webui-doc-notes-nav-pd446.mjs`, `scripts/test-webui-doc-paste-options-pd446.mjs`(XSS 벡터 목록을 모든 새 길로 통과시킴, 상한, 되돌리기 한 단계, 끝이 없는 `<img ` 4 MiB 입력의 선형 시간), WebKit DOM `doc.mjs`·`dialogs.mjs`.
 - **Revisit when** QA가 한국어판 화면으로 `텍스트 추가`·`메모 표시`·`3차원`의 동작을 확인할 때, 구역별 쪽 설정을 모델에 둘 때, `옵션` 대화상자(표시 탭)에 `배경색 및 이미지 인쇄`를 둘 때.
+
+## PD-447 — 한글 창: 날짜/시간 코드·문자열·형식, 표 나누기·붙이기, 정렬, 개요 번호 모양, 가로·세로 눈금자 (2026-12-04)
+- **Status** Implemented (`feat/hwp-batch`).
+- **Context** QA 요청(2026-12-04): 한글 대조표(`docs/parity/hwp.md`)의 `없음` 중 다섯 묶음을 공식 한국어 도움말(출처 53~55와 기존 39·42)의 자리와 구성대로 채운다. 기준은 공식 앱이고 기능 범위는 오픈소스 오피스 수준이다.
+- **Decision**
+  1. **날짜/시간/파일 이름**(`입력`): 하위 메뉴가 공식 구조다. `날짜/시간 문자열`(Ctrl+K,D)은 오늘 날짜를 일반 글로 넣는다. `날짜/시간 코드`(Ctrl+K,C)는 `%dte` 필드(내용은 오늘 날짜)를 넣고 문서를 열 때 글을 다시 쓴다. `날짜/시간 형식`(Ctrl+K,F)은 국가 선택(한국·미국·일본·중국·대만)과 기본 형식 목록, 두 실행 단추(날짜/시간 코드·날짜/시간 문자열)다. 고른 형식은 창 설정으로 기억한다. 형식 문자열은 필드의 command에 담긴다. rhwp 고정 판에는 공식 프로그램이 만든 날짜 코드 표본이 없어(rhwp 이슈도 같은 표본을 청한다) 문법은 우리 것(`yyyy MM dd dddd HH h mm tt` 등)이고, 열 때의 갱신은 우리 기본 형식 목록에 있는 command만 다시 쓴다. 공식 프로그램이 만든 코드는 손대지 않는다. 형식 문자열 64자, 글 128자 상한(엔진은 128·256자)과 제어 문자 거부를 둔다. `파일 이름 넣기`는 하지 않았다.
+  2. **표 나누기·표 붙이기**(`표`): rhwp 편집기의 `table:split`(엔진 `splitTable`)과 `table:attach`(엔진 `mergeTableWithNext`)가 이미 있어 메뉴·네이티브 막대와 키만 연결했다. 공식 자리는 `줄/칸 추가하기` 앞, 키는 Ctrl+N,A·Ctrl+N,Z다(업스트림의 Ctrl+M,A·Ctrl+M,Z는 그대로).
+  3. **정렬**(`도구`): 공식 자리는 `표`가 아니라 `도구 ▸ 정렬`이고 공식 쪽에 오름차순·내림차순이 없다. 정렬 기준(위치 문단·필드 n, 형식 글자(가나다)·코드) 3개, 필드 구분(빈칸·탭·쉼표·기호), 정렬 설정(뒤에서 앞으로 비교, 종성/중성/초성 순으로 비교), 실행이다. 정렬 단위는 블록의 문단이다. 표는 한 열의 두 줄 이상 셀 블록만 되고 그때 위치는 쓰지 않는다(공식 쪽 그대로). 순서는 TS에서 구하고(안정 정렬, 항목 2만~20000개, 키는 문단의 앞 512자) 엔진은 순서대로 문단을 옮긴다. 합쳐진 셀이나 구역·단 정의를 품은 문단은 거부한다.
+  4. **개요 번호 모양**(`서식`, Ctrl+K,O): 시작 번호 방식(앞 구역의 개요 번호에 이어·새 번호로 시작과 1수준 시작 번호), 적용 범위(새 구역으로·문서 전체·현재 구역), 모양 목록 6가지, 설정이다. 엔진은 rhwp의 `createNumbering`과 구역 정의의 `outlineNumberingId`다. `사용자 정의` 단추와 수준별 글자 모양은 하지 않았다. 공식 쪽대로 설정만으로 번호가 들어가지 않고 개요 문단(편집기에서는 스타일 `개요 1`~`개요 7`)에 보인다.
+  5. **가로 눈금자·세로 눈금자**(`보기 ▸ 문서 창`): 둘 다 켜진 채 시작하는 검사 항목이다. 끄면 눈금자의 20px 줄·열을 쪽 영역이 돌려받는다. 표시 여부는 창 설정(localStorage)이고 문서 필드가 아니라 HWP·HWPX에 저장하지 않는다.
+  6. **단축키**: Ctrl+K 접두어는 우리가 맡는다(업스트림의 Ctrl+K 처리는 우리가 가로챈 두 번째 키 뒤에도 켜져 있어 다음에 친 H·B·N이 명령이 된다). 업스트림에 있던 하이퍼링크(H)·책갈피(B)·문단 번호 모양(N)과 공식 쪽의 필드 입력(E)을 같은 표에 넣었다.
+  7. **rhwp 로컬 패치 4개**(`config/rhwp-local-patches.json`, `patches/rhwp/`): `insertDateField`·`insertDateFieldInCell`·`setDateFieldTextAtIndex`(필드 조회 순서로 날짜 코드 글 바꾸기), `permuteParagraphs`·`permuteCellParagraphs`(순열 검사, 20000개 상한), `setSectionDef`가 `outlineNumberingId`를 받으면 스타일을 다시 해소. 벤더 WASM을 wasm-pack 0.14.0·1.93.1로 다시 빌드해 `vendor/rhwp-core/PROVENANCE.json`을 갱신했다.
+- **재사용 판단 (구현 원칙 3단계)**
+  | 기능 | 출처 | 판단 |
+  | :--- | :--- | :--- |
+  | 날짜/시간 문자열 | rhwp 엔진 `insertText` | (1) 그대로 씀 |
+  | 날짜/시간 코드 | rhwp `FieldType::Date`(읽기·저장만 있고 넣는 API 없음) | (3) 로컬 패치. 필드 삽입은 rhwp 안의 `insert_field_in_para`와 `set_field_text_at`을 재사용 |
+  | 날짜/시간 형식 대화상자 | 편집기 대화상자 도구(`ModalDialog`, `.nd-radio-group`) | (1) 새 디자인 없음 |
+  | 표 나누기·붙이기 | rhwp 편집기 `table:split`·`table:attach` | (1) 메뉴만 연결 |
+  | 정렬 | rhwp에 정렬·문단 순서 바꾸기 API 없음. 이미 쓰는 의존성에도 없음 | (3) 순열 적용만 로컬 패치. 순서 계산은 우리 TS |
+  | 개요 번호 모양 | rhwp `createNumbering`·`setSectionDef` | (1) 그대로 씀. 스타일 다시 해소만 로컬 패치 |
+  | 눈금자 | rhwp 편집기 `Ruler` 캔버스 | (1) 표시만 켜고 끔. 도구 상자 라벨 표시와 같은 방식 |
+- **Trade-offs** (a) 날짜 코드의 형식 문법이 공식 프로그램과 같은지 확인하지 못했다. 그래서 공식 프로그램이 만든 코드는 열 때 갱신하지 않는다(내용은 저장된 대로). (b) 정렬 형식은 도움말에 있는 `글자(가나다)`·`코드`만 있고 숫자 형식은 확인하지 못해 뺐다. (c) 개요 번호 모양 목록은 공식 쪽에 예 하나뿐이라 6가지를 우리가 정했다. (d) 새 구역으로는 캐럿이 본문 문단일 때만 된다.
+- **Verified by** `scripts/test-hwp-batch-pd447.mjs`(모델, 악의적 입력, 엔진 호출, HWP·HWPX 저장 뒤 다시 열기), `scripts/webkit-dom/hwp-menu.mjs`의 눈금자·날짜·정렬·개요 번호 모양·표 메뉴 단계(실제 WebKit, 되돌리기 한 단계), 네이티브 막대 시험(`crates/easyoffice-desktop/src/native_menu/tests/`, `scripts/test-webui-native-menu.mjs`), `node scripts/verify-rhwp-core.mjs`·`verify-rhwp-upstream.mjs`.
+- **Revisit when** 공식 프로그램이 만든 날짜 코드 파일을 얻을 때, QA가 한국어판 화면으로 정렬 형식·개요 번호 모양 목록을 확인할 때, rhwp가 같은 API를 낼 때.

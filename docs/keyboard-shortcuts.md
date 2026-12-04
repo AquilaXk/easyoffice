@@ -187,6 +187,10 @@ HWP·HWPX 편집기(rhwp-studio)가 자체로 처리하는 키다. 편집기에 
 | 검색 | 다시 찾기 | Ctrl+L |
 | 검색 | 쪽 이동 | Alt+G |
 | 입력 | 문자표 | Alt+F10 |
+| 입력 | 날짜/시간 문자열 / 코드 / 형식 | Ctrl+K,D / Ctrl+K,C / Ctrl+K,F (PD-447) |
+| 입력 | 필드 입력 | Ctrl+K,E (PD-447) |
+| 서식 | 개요 번호 모양 | Ctrl+K,O (PD-447) |
+| 표 | 표 나누기 / 표 붙이기 | Ctrl+N,A / Ctrl+N,Z (Ctrl+M,A / Ctrl+M,Z도 된다, PD-447) |
 | 표 | 줄/칸 추가 | Alt+Enter |
 | 표 | 줄/칸 지우기 | Alt+Delete |
 | 표 | 왼쪽에 칸 추가하기 | Alt+Insert |
