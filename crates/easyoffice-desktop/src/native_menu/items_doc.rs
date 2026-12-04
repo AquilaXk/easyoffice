@@ -64,7 +64,7 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     sc!("format:doc-clear", "모든 서식 지우기", "format-clear"),
     sc!(
         "format:doc-case-sentence",
-        "문장의 첫 글자를 대문자로",
+        "문장 대/소문자",
         "text-case-sentence"
     ),
     sc!("format:doc-case-lower", "소문자로", "text-case-lower"),

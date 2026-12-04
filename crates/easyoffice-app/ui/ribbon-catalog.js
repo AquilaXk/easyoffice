@@ -67,7 +67,7 @@
       { suffix: "insert-table", title: "표 삽입", shortcut: "⌃⌘T" },
       { suffix: "insert-chart", title: "차트", shortcut: "⌃⌘C" },
       { suffix: "insert-shape", title: "도형·다이어그램", shortcut: "⌃⌘S" },
-      { suffix: "insert-link", title: "하이퍼링크", shortcut: "⌘K" },
+      { suffix: "insert-link", title: "링크", shortcut: "⌘K" },
     ],
     layout: [
       { suffix: "layout-paper", title: "용지 설정", shortcut: "⇧⌘P" },
@@ -97,8 +97,8 @@
 
   const MODULE_SPECIFIC_SPECS = {
     DOC: [
-      { id: "doc-mod-toc", title: "자동 목차 생성", shortcut: "⌃⌥T" },
-      { id: "doc-mod-footnote", title: "각주", shortcut: "⌥⌘F" },
+      { id: "doc-mod-toc", title: "목차", shortcut: "⌃⌥T" },
+      { id: "doc-mod-footnote", title: "각주 삽입", shortcut: "⌥⌘F" },
       { id: "doc-mod-mailmerge", title: "편지 병합", shortcut: "⌃⌘M" },
       { id: "doc-mod-tableformula", title: "표 셀 수식 계산", shortcut: "⌃⌘=" },
     ],

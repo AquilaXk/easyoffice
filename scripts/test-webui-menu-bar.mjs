@@ -321,7 +321,7 @@ test("menu and toolbar labels name what their command does", async () => {
   assert.deepEqual(labelsOf(document, "mod-footer"), ["바닥글"]);
   assert.deepEqual(buttonsOf(document, "mod-header").map((el) => [el.getAttribute("title"), el.querySelector(".tb-label").textContent.trim()]), [["머리글", "머리글"]]);
   assert.deepEqual(buttonsOf(document, "mod-footer").map((el) => [el.getAttribute("title"), el.querySelector(".tb-label").textContent.trim()]), [["바닥글", "바닥글"]]);
-  assert.deepEqual(buttonsOf(document, "mod-footnote").map((el) => el.getAttribute("title")), ["각주"]);
+  assert.deepEqual(buttonsOf(document, "mod-footnote").map((el) => el.getAttribute("title")), ["각주 삽입"]);
   assert.equal(buttonsOf(document, "insert-chart").length, 0, "no picture button for the chart command");
   assert.deepEqual(labelsOf(document, "insert-chart"), ["차트"]);
   assert.deepEqual(labelsOf(document, "doc-mod-mailmerge"), ["편지 병합"]);

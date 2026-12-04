@@ -108,7 +108,7 @@ test("the Word format menu has 대/소문자 바꾸기 with the five choices, an
     const sub = h.document.querySelectorAll(".md-sub").find((el) => el.querySelector(":scope > .md-label")?.textContent === title && !el.closest("[hidden]") && !el.hidden);
     return sub ? sub.querySelectorAll(".md-item").map((el) => el.querySelector(".md-label").textContent) : null;
   };
-  assert.deepEqual(labels(word, "대/소문자 바꾸기"), ["문장의 첫 글자를 대문자로", "소문자로", "대문자로", "각 단어의 첫 글자를 대문자로", "대/소문자 전환"]);
+  assert.deepEqual(labels(word, "대/소문자 바꾸기"), ["문장 대/소문자", "소문자로", "대문자로", "각 단어의 첫 글자를 대문자로", "대/소문자 전환"]);
   const pages = await openPages([p("가나")]);
   assert.deepEqual(labels(pages, "대문자"), ["없음", "모두 대문자", "작은 대문자", "첫 글자만 대문자"]);
   assert.equal(labels(pages, "대/소문자 바꾸기"), null);

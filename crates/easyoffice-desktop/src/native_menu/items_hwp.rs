@@ -16,7 +16,16 @@ const fn editor(id: &'static str, label: &'static str) -> MenuItemSpec {
 /// (the help pages of the menus), where the shared text is another program's word.
 pub fn label(id: &str) -> Option<&'static str> {
     Some(match id {
+        "file:new" => "새 문서",
+        "file:open" => "불러오기…",
+        "file:open-recent" => "최근 작업 문서…",
+        "file:save" => "저장하기",
+        "file:save-as" => "다른 이름으로 저장하기…",
+        "file:close" => "문서 닫기",
         "file:print-preview" => "미리 보기",
+        "insert:link" => "하이퍼링크",
+        "insert:footnote" => "각주",
+        "insert:endnote" => "미주",
         "edit:undo" => "되돌리기",
         "edit:cut" => "오려 두기",
         "edit:copy" => "복사하기",
@@ -37,7 +46,7 @@ pub fn label(id: &str) -> Option<&'static str> {
         "format:indent-out" => "한 수준 감소",
         "table:border-bg" => "각 셀마다 적용",
         "tool:scrub-pii" => "개인 정보 보호",
-        "tool:review-comment" => "메모 넣기",
+        "tool:review-comment" => "새 메모",
         "tool:palette" => "명령 검색",
         _ => return None,
     })

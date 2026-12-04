@@ -28,12 +28,13 @@ test("verbatim Korean labels, sprite cell, native menu parity, and zero fake pla
   const fnBtn = document.querySelector('#icon-toolbar .tb-btn[data-studio-cmd="mod-footnote"]');
   const enBtn = document.querySelector('#icon-toolbar .tb-btn[data-studio-cmd="mod-endnote"]');
   assert.ok(fnBtn && enBtn, "각주 and 미주 toolbar buttons exist");
-  assert.equal(fnBtn.getAttribute("title"), "각주");
-  assert.equal(fnBtn.querySelector(".tb-label")?.textContent.trim(), "각주");
+  // The word processor's 참조 tab names them 각주 삽입 and 미주 삽입 (PD-440).
+  assert.equal(fnBtn.getAttribute("title"), "각주 삽입");
+  assert.equal(fnBtn.querySelector(".tb-label")?.textContent.trim(), "각주\n삽입");
   assert.equal(enBtn.hidden, false);
-  assert.equal(enBtn.getAttribute("title"), "미주");
-  assert.equal(enBtn.getAttribute("aria-label"), "미주");
-  assert.equal(enBtn.querySelector(".tb-label")?.textContent.trim(), "미주");
+  assert.equal(enBtn.getAttribute("title"), "미주 삽입");
+  assert.equal(enBtn.getAttribute("aria-label"), "미주 삽입");
+  assert.equal(enBtn.querySelector(".tb-label")?.textContent.trim(), "미주\n삽입");
   assert.ok(enBtn.querySelector(".tb-sprite.icon-endnote"), "uses .icon-endnote sprite");
   const groupKids = fnBtn.parentElement.children;
   assert.ok(groupKids[groupKids.indexOf(fnBtn) + 1] === enBtn, "미주 sits right next to 각주 in #icon-toolbar");
@@ -41,10 +42,10 @@ test("verbatim Korean labels, sprite cell, native menu parity, and zero fake pla
   const toolbarCss = read("crates/easyoffice-app/ui/toolbar.css");
   assert.match(toolbarCss, /\.icon-endnote\s*\{\s*background-position:\s*calc\(-40px \* 5\)\s*calc\(-40px \* 4\);\s*\}/);
 
-  assert.equal(studioItem(document, "mod-footnote")?.querySelector(".md-label")?.textContent, "각주");
+  assert.equal(studioItem(document, "mod-footnote")?.querySelector(".md-label")?.textContent, "각주 삽입");
   const enMenu = studioItem(document, "mod-endnote");
-  assert.ok(enMenu && !enMenu.hidden, "입력 > 미주 visible in DOC");
-  assert.equal(enMenu.querySelector(".md-label")?.textContent, "미주");
+  assert.ok(enMenu && !enMenu.hidden, "입력 > 미주 삽입 visible in DOC");
+  assert.equal(enMenu.querySelector(".md-label")?.textContent, "미주 삽입");
 
   const trackMenu = studioItem(document, "review-track");
   assert.equal(trackMenu?.querySelector(".md-label")?.textContent, "변경 내용 추적");
@@ -86,7 +87,7 @@ test("verbatim Korean labels, sprite cell, native menu parity, and zero fake pla
       rust.get(id)?.action,
     ]),
     [
-      ["미주", "studio-cmd:mod-endnote"],
+      ["미주 삽입", "studio-cmd:mod-endnote"],
       ["새 메모", "studio-cmd:review-comment"],
       ["모든 변경 내용 수락", "studio-cmd:review-accept-all"],
       ["모든 변경 내용 거부", "studio-cmd:review-reject-all"],

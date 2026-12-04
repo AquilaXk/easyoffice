@@ -22,7 +22,7 @@ macOS는 ⌘(Command), Windows와 Linux는 Ctrl을 씁니다. 표의 "Windows / 
 | 다시 실행 | ⇧⌘Z | Ctrl+Y, Ctrl+Shift+Z | |
 | 오려 두기 / 복사 / 붙이기 | ⌘X / ⌘C / ⌘V | Ctrl+X / Ctrl+C / Ctrl+V | |
 | 명령 팔레트 | ⌘/ | Ctrl+/ | 입력란 밖에서는 `/`만 눌러도 열립니다 |
-| 하이퍼링크 | ⌘K | Ctrl+K | 문서, 시트, 슬라이드 창 |
+| 링크 | ⌘K | Ctrl+K | 문서, 시트, 슬라이드 창 |
 | 찾기 | ⌘F | Ctrl+F | |
 | 이동 | ⌃G | Ctrl+G | 시트 창. macOS는 Control 키 |
 | 바꾸기 | ⌃H | Ctrl+H | 문서, 시트, 슬라이드, BASE. macOS는 Control 키 |

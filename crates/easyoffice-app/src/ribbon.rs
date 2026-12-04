@@ -431,7 +431,15 @@ impl RibbonCommandRouter {
                         ("insert-table", "표 삽입", "Ctrl+Cmd+T"),
                         ("insert-chart", "차트", "Ctrl+Cmd+C"),
                         ("insert-shape", "도형·다이어그램", "Ctrl+Cmd+S"),
-                        ("insert-link", "하이퍼링크", "Cmd+K"),
+                        (
+                            "insert-link",
+                            if module == OfficeModuleKind::Hwp {
+                                "하이퍼링크"
+                            } else {
+                                "링크"
+                            },
+                            "Cmd+K",
+                        ),
                     ],
                     "layout" => [
                         (
@@ -455,8 +463,8 @@ impl RibbonCommandRouter {
                     ],
                     "moduleSpecific" => match module {
                         OfficeModuleKind::Document => [
-                            ("mod-toc", "자동 목차 생성", "Ctrl+Alt+T"),
-                            ("mod-footnote", "각주", "Alt+Cmd+F"),
+                            ("mod-toc", "목차", "Ctrl+Alt+T"),
+                            ("mod-footnote", "각주 삽입", "Alt+Cmd+F"),
                             ("mod-mailmerge", "편지 병합", "Ctrl+Cmd+M"),
                             ("mod-tableformula", "표 셀 수식 계산", "Ctrl+Cmd+="),
                         ],

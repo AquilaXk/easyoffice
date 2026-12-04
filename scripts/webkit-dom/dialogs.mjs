@@ -334,7 +334,7 @@ const SLIDE_DIALOGS = [
   ["머리글 및 바닥글", "slide-footer-dialog", [slideAct("header-footer")]],
   ["머리글 및 바닥글 메모 및 유인물", "slide-footer-dialog", [slideAct("header-footer"), click('[data-sf-tab="handout"]')]],
   ["애니메이션 창", "slide-anim-dialog", [slideAct("anim-pane", { withElement: true, before: ["anim:entrance:fade"] })]],
-  ["쇼 설정", "slide-show-dialog", [slideAct("show-setup")]],
+  ["슬라이드 쇼 설정", "slide-show-dialog", [slideAct("show-setup")]],
   // The question after a rehearsal opens only at the end of a show, so the step fills and opens it as the end does (`slide-rehearse.js`).
   ["예행 연습", "slide-rehearse-dialog", [(page) => page.evaluate(() => {
     document.getElementById("slide-rehearse-message").textContent = "슬라이드 쇼 총 시간은 0:01:23입니다. 새 슬라이드 시간을 저장하시겠습니까?";

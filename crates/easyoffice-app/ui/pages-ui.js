@@ -515,7 +515,19 @@
       btnText('#icon-toolbar #btn-toggle-doc-grid', hwp ? "격자\n보기" : "눈금선", hwp ? "격자 보기" : "눈금선 보기");
       btnText('#icon-toolbar [data-studio-cmd="insert-table"]', "표", hwp ? "표 만들기" : "표 삽입");
       btnText('#icon-toolbar [data-studio-cmd="insert-image"]', isPages ? "이미지" : "그림", isPages ? "이미지" : "그림");
-      btnText('#icon-toolbar [data-studio-cmd="insert-link"]', isPages ? "링크" : "하이퍼\n링크", isPages ? "링크" : "하이퍼링크");
+      btnText('#icon-toolbar [data-studio-cmd="insert-link"]', hwp ? "하이퍼\n링크" : "링크", hwp ? "하이퍼링크" : "링크");
+      // The word processor's 삽입 tab names the notes and the contents button 각주 삽입, 미주 삽입 and 목차 (the 참조 tab); the
+      // Pages window keeps its own 각주, 미주 and 자동 목차 생성.
+      const word = mod === "DOC" && !isPages;
+      btnText('#icon-toolbar [data-studio-cmd="mod-footnote"]', word ? "각주\n삽입" : "각주", word ? "각주 삽입" : "각주");
+      btnText('#icon-toolbar [data-studio-cmd="mod-endnote"]', word ? "미주\n삽입" : "미주", word ? "미주 삽입" : "미주");
+      for (const [cmd, wordText, baseText] of [
+        ["mod-footnote", "각주 삽입", "각주"],
+        ["mod-endnote", "미주 삽입", "미주"],
+        ["doc-mod-toc", "목차", "자동 목차 생성"],
+      ]) {
+        for (const label of doc.querySelectorAll(`.md-item[data-studio-menu-cmd="${cmd}"] .md-label`)) label.textContent = word ? wordText : baseText;
+      }
       syncPagesDialogTerms(isPages, hwp);
       const alignSuffix = hwp || isPages ? "정렬" : "맞춤";
       const justifyWord = hwp ? "양쪽 정렬" : isPages ? "좌우 정렬" : "양쪽 맞춤";
@@ -565,7 +577,7 @@
     function syncWordTerms(word, hwp, pages = false) {
       const colorWord = word ? "글꼴 색" : pages ? "텍스트 색상" : "글자 색";
       const highlightWord = word ? "텍스트 강조 색" : pages ? "하이라이트" : "형광펜";
-      const sizeWord = hwp ? "글꼴 크기" : pages ? "서체 크기" : "글자 크기";
+      const sizeWord = hwp || word ? "글꼴 크기" : pages ? "서체 크기" : "글자 크기";
       const labels = [
         ["#btn-stylebar-textcolor", `${colorWord} 적용`, colorWord],
         ["#doc-textcolor-host .sb-color-arrow", `${colorWord} 선택`],
@@ -573,6 +585,7 @@
         ["#btn-stylebar-highlight", `${highlightWord} 적용`, highlightWord],
         ["#doc-highlight-host .sb-color-arrow", `${highlightWord} 선택`],
         ["#doc-highlight-input", `${highlightWord} 선택`],
+        ["#doc-font-size-input", sizeWord],
         ["#btn-size-up", `${sizeWord} 크게`],
         ["#btn-size-down", `${sizeWord} 작게`],
         ["#btn-zoom-fit-width", word ? "페이지 너비" : "폭 맞춤"],

@@ -27,16 +27,16 @@
       <div class="menu-item" data-menu="file">
         <span class="menu-title" data-i18n="menu.file">파일</span>
         <div class="menu-dropdown">
-          <div class="md-item" data-shell-cmd="new"><span class="md-icon icon-new-doc"></span><span class="md-label">새로 만들기</span><span class="md-shortcut">Ctrl+N</span></div>
-          <div class="md-item" data-shell-cmd="open"><span class="md-icon"></span><span class="md-label">열기</span><span class="md-shortcut">Ctrl+O</span></div>
+          <div class="md-item" data-shell-cmd="new"><span class="md-icon icon-new-doc"></span><span class="md-label">새 문서</span><span class="md-shortcut">Ctrl+N</span></div>
+          <div class="md-item" data-shell-cmd="open"><span class="md-icon"></span><span class="md-label">불러오기</span><span class="md-shortcut">Ctrl+O</span></div>
           <div class="md-sub" data-shell-recent>
-            <span class="md-icon"></span><span class="md-label">최근 문서</span><span class="md-arrow">▶</span>
+            <span class="md-icon"></span><span class="md-label">최근 작업 문서</span><span class="md-arrow">▶</span>
             <div class="md-sub-panel" id="shell-recents-panel">
-              <div class="md-item disabled"><span class="md-icon"></span><span class="md-label">최근 문서가 없습니다</span></div>
+              <div class="md-item disabled"><span class="md-icon"></span><span class="md-label">최근 작업 문서가 없습니다</span></div>
             </div>
           </div>
           <div class="md-sep"></div>
-          <div class="md-item" data-shell-cmd="save"><span class="md-icon icon-save"></span><span class="md-label">저장</span><span class="md-shortcut">Ctrl+S</span></div>
+          <div class="md-item" data-shell-cmd="save"><span class="md-icon icon-save"></span><span class="md-label">저장하기</span><span class="md-shortcut">Ctrl+S</span></div>
           <div class="md-item" data-shell-cmd="save-as" data-shell-format="hwp"><span class="md-icon"></span><span class="md-label">다른 이름으로 저장 (HWP)…</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
           <div class="md-item" data-shell-cmd="save-as" data-shell-format="hwpx"><span class="md-icon"></span><span class="md-label">다른 이름으로 저장 (HWPX)…</span></div>
           <div class="md-item" data-shell-cmd="export-pdf" hidden><span class="md-icon"></span><span class="md-label">PDF로 저장하기</span></div>
@@ -44,7 +44,7 @@
           <div class="md-item" data-shell-cmd="print-preview"><span class="md-icon"></span><span class="md-label">미리 보기</span></div>
           <div class="md-item" data-shell-cmd="print"><span class="md-icon"></span><span class="md-label">인쇄…</span><span class="md-shortcut">Ctrl+P</span></div>
           <div class="md-sep"></div>
-          <div class="md-item" data-shell-cmd="close"><span class="md-icon"></span><span class="md-label">닫기</span><span class="md-shortcut">Ctrl+W</span></div>
+          <div class="md-item" data-shell-cmd="close"><span class="md-icon"></span><span class="md-label">문서 닫기</span><span class="md-shortcut">Ctrl+W</span></div>
         </div>
       </div>
       <!-- ── 편집 ── -->
@@ -139,7 +139,7 @@
           </div>
           <div class="md-item disabled" data-cmd="insert:para-band"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.paraBand.label">문단 띠</span></div>
           <div class="md-sep"></div>
-          <div class="md-item disabled" data-cmd="insert:comment"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="command.insert.comment.label">주석</span></div>
+          <div class="md-item disabled" data-cmd="insert:comment"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="command.insert.comment.label">새 메모</span></div>
           <div class="md-item" data-cmd="insert:footnote"><span class="md-icon icon-footnote"></span><span class="md-label" data-i18n="command.insert.footnote.label">각주</span></div>
           <div class="md-item" data-cmd="insert:endnote"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnote.label">미주</span></div>
           <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
@@ -442,7 +442,7 @@
       <div class="menu-item" data-menu="help">
         <span class="menu-title">도움말</span>
         <div class="menu-dropdown">
-          <div class="md-item" data-shell-cmd="about"><span class="md-icon icon-help"></span><span class="md-label">제품 정보</span></div>
+          <div class="md-item" data-shell-cmd="about"><span class="md-icon icon-help"></span><span class="md-label">한글 정보</span></div>
         </div>
       </div>
       <button type="button" id="toolbox-basic-toggle" class="menu-command menu-toolbox-toggle active" data-cmd="view:toolbox-basic" aria-controls="icon-toolbar" aria-expanded="true" aria-label="기본 도구 상자 접기" title="기본 도구 상자 접기 (Ctrl+F1)" data-i18n-aria-label="command.view.toolboxBasic.ariaLabel" data-i18n-title="command.view.toolboxBasic.tooltip"></button>

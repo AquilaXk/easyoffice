@@ -767,3 +767,37 @@ fn exactly_the_current_theme_is_checked_and_switches_follow_view_state() {
         Some((false, true))
     );
 }
+
+/// The names the help pages of each program give the shared items (PD-440): the word processor's 링크, 목차,
+/// 각주 삽입 and 미주 삽입, the spreadsheet's 셀 병합 해제, and the 한글 window's file menu; the Pages and 한글 windows
+/// keep their own words for the commands whose shared name changed.
+#[test]
+fn the_shared_items_take_the_official_names_of_each_program() {
+    for (id, doc, pages, hwp) in [
+        ("insert:link", "링크", "링크", "하이퍼링크"),
+        ("insert:footnote", "각주 삽입", "각주", "각주"),
+        ("insert:endnote", "미주 삽입", "미주", "미주"),
+    ] {
+        assert_eq!(label_for(MenuKind::Doc, spec(id)), doc, "{id} doc");
+        assert_eq!(label_for(MenuKind::Pages, spec(id)), pages, "{id} pages");
+        assert_eq!(label_for(MenuKind::Hwp, spec(id)), hwp, "{id} hwp");
+    }
+    assert_eq!(label_for(MenuKind::Doc, spec("insert:toc")), "목차");
+    assert_eq!(
+        label_for(MenuKind::Pages, spec("insert:toc")),
+        "자동 목차 생성"
+    );
+    assert_eq!(
+        label_for(MenuKind::Sheet, spec("sheet:unmerge")),
+        "셀 병합 해제"
+    );
+    for (id, hwp) in [
+        ("file:new", "새 문서"),
+        ("file:open", "불러오기…"),
+        ("file:save", "저장하기"),
+        ("file:close", "문서 닫기"),
+        ("tool:review-comment", "새 메모"),
+    ] {
+        assert_eq!(label_for(MenuKind::Hwp, spec(id)), hwp, "{id} hwp");
+    }
+}

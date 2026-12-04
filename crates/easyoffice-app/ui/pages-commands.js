@@ -29,6 +29,8 @@
     "home-underline": "밑줄체",
     "insert-shape": "도형",
     "insert-link": "링크",
+    "mod-toc": "자동 목차 생성",
+    "mod-footnote": "각주",
     "layout-paper": "페이지 설정",
     "review-comment": "주석 추가",
     "review-stats": "단어 수 보기",
