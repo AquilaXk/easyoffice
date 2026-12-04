@@ -101,6 +101,39 @@
     feedback(env, on ? "줄 번호 적용 완료" : "줄 번호를 껐습니다");
   }
 
+  // 현재 단락에서 사용 안 함 (`w:suppressLineNumbers`): the paragraphs of the selection get no line number; a second use gives it back.
+  function suppressLineNumbers(env) {
+    const range = env.runs.currentRange();
+    const blocks = range ? topBlocks(env, range) : [];
+    if (blocks.length === 0) return feedback(env, "줄 번호를 끌 문단 안에 커서를 놓으세요");
+    const off = blocks.some((b) => b.dataset.eoSuppressLn !== "1");
+    env.runs.withUndo(() => {
+      for (const block of blocks) {
+        if (off) block.dataset.eoSuppressLn = "1";
+        else delete block.dataset.eoSuppressLn;
+      }
+      return { changed: true };
+    });
+    feedback(env, off ? "현재 단락의 줄 번호를 껐습니다" : "현재 단락의 줄 번호를 다시 켰습니다");
+  }
+
+  // 텍스트 줄 바꿈 (`w:br w:type="textWrapping"`): a line break at the caret; the file keeps it as `w:br`, and text that wraps
+  // around a picture goes on below the picture only where the layout's own wrap says so (no clear-all switch is kept).
+  function textWrappingBreak(env) {
+    const fields = host.__EASYOFFICE_DOC_WORD_FIELDS__;
+    const point = fields.caretPoint(env);
+    if (!point) return;
+    const br = env.document.createElement("br");
+    env.runs.withUndo(() => {
+      fields.insertAt(env.document, point.container, point.offset, br);
+      // A break at the end of a paragraph needs the placeholder line after it, as the browser's own Shift+Enter makes.
+      if (!br.nextSibling) br.parentNode.appendChild(env.document.createElement("br"));
+      return { changed: true };
+    });
+    fields.placeCaretAfter(env.document, br);
+    feedback(env, "텍스트 줄 바꿈 삽입 완료");
+  }
+
   // ---- 워터마크
 
   function openWatermark(env, kit) {
@@ -248,6 +281,8 @@
     };
     commands.register("doc-properties", (e) => ((env = e), openProperties(e, kit)));
     commands.register("layout-linenumbers", (e) => ((env = e), openLineNumbers(e, kit)));
+    commands.register("layout-linenumbers-suppress", suppressLineNumbers);
+    commands.register("layout-text-wrap-break", textWrappingBreak);
     commands.register("layout-watermark", (e) => ((env = e), openWatermark(e, kit)));
     commands.register("table-header-repeat", toggleHeaderRows);
     commands.register("table-from-text", openConvert("text-to-table"));
@@ -255,7 +290,7 @@
   }
 
   const installed = { done: false };
-  const lazy = ["doc-properties", "layout-linenumbers", "layout-watermark", "table-header-repeat", "table-from-text", "table-to-text"];
+  const lazy = ["doc-properties", "layout-linenumbers", "layout-linenumbers-suppress", "layout-text-wrap-break", "layout-watermark", "table-header-repeat", "table-from-text", "table-to-text"];
   for (const cmd of lazy) {
     host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register(cmd, (env) => {
       if (!installed.done) {

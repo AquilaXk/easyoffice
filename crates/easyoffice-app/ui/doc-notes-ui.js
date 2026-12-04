@@ -6,7 +6,7 @@
   // MIT, Copyright (c) 2025-2026 Edward Kim, see THIRD_PARTY_NOTICES.md) and standard word processor Korean UI.
 
   const HANDLED_COMMANDS = new Set([
-    "mod-endnote", "review-accept-all", "review-reject-all",
+    "mod-endnote", "review-accept-all", "review-reject-all", "review-accept", "review-reject", "review-prev", "review-next",
     "note-next-footnote", "note-prev-footnote", "note-next-endnote", "note-prev-endnote", "note-show",
   ]);
 
@@ -317,6 +317,40 @@
       return res;
     }
 
+    // The caret goes to the start of a change (and the page scrolls to it).
+    function showRevision(el) {
+      const first = el.firstChild;
+      if (first?.nodeType === 3) setSelectionPoint(first, 0, true);
+      else setSelectionPoint(el, 0, true);
+      el.scrollIntoView?.({ block: "nearest" });
+    }
+
+    // 검토 ▸ 이전, 다음: from the caret to the change before or after it.
+    function goToRevision(dir) {
+      const target = host.__EASYOFFICE_DOC_REVIEW_NAV__.adjacent(editor(), activeRange(), dir);
+      if (!target) setFeedback?.(dir > 0 ? "다음 변경 내용이 없습니다" : "이전 변경 내용이 없습니다");
+      else showRevision(target);
+      return { changed: false };
+    }
+
+    // 검토 ▸ 수락, 거부: the changes of the selection, or the one the caret is in; then the caret goes on to the next change.
+    function resolveAtCaret(accept) {
+      const nav = host.__EASYOFFICE_DOC_REVIEW_NAV__;
+      const range = activeRange();
+      const ids = nav.idsAt(editor(), range);
+      if (ids.length === 0) {
+        setFeedback?.("수락하거나 거부할 변경 내용을 선택하세요");
+        return { changed: false };
+      }
+      const nextId = nav.adjacent(editor(), { startContainer: range.endContainer, startOffset: range.endOffset }, 1)?.dataset.eoRevId;
+      const res = runMutation((root) => ({ changed: ids.map((id) => N.resolveRevisionsDom(root, id, accept).changed).some(Boolean) }));
+      if (!res.changed) return res;
+      setFeedback?.(accept ? "변경 내용 수락" : "변경 내용 거부");
+      const next = Array.from(editor().querySelectorAll("ins[data-eo-rev-id], del[data-eo-rev-id]")).find((el) => el.dataset.eoRevId === nextId);
+      if (next) showRevision(next);
+      return res;
+    }
+
     function onBeforeInput(ev) {
       const root = editor();
       if (!root || !isDocOnly() || root.dataset.eoTrackChanges !== "true" || ev.isComposing) return;
@@ -458,6 +492,8 @@
       if (cmd === "mod-endnote") return insertNote("endnote");
       if (cmd === "review-accept-all") return acceptAllRevisions();
       if (cmd === "review-reject-all") return rejectAllRevisions();
+      if (cmd === "review-accept" || cmd === "review-reject") return resolveAtCaret(cmd === "review-accept");
+      if (cmd === "review-prev" || cmd === "review-next") return goToRevision(cmd === "review-next" ? 1 : -1);
       return { changed: false };
     }
 

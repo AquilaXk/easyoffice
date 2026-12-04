@@ -506,6 +506,14 @@
 #doc-editor .eo-doc-toc p[data-eo-toc="4"] { padding-left: 3.6em; }
 #doc-editor .eo-doc-toc p[data-eo-toc="5"] { padding-left: 4.8em; }
 #doc-editor .eo-doc-toc p[data-eo-toc="6"] { padding-left: 6em; }
+/* An index (doc-index.js): the letter line, the columns and the entry marks, which show only with the format marks on. */
+#doc-editor .eo-doc-toc p[data-eo-toc="10"] { font-weight: 700; }
+#doc-editor .eo-doc-toc[data-eo-toc-source^="index:2:"] { column-count: 2; }
+#doc-editor .eo-doc-toc[data-eo-toc-source^="index:3:"] { column-count: 3; }
+#doc-editor .eo-doc-toc[data-eo-toc-source^="index:4:"] { column-count: 4; }
+#doc-editor .eo-field-code[data-eo-field-code^="XE"] { display: none; }
+#doc-editor[data-show-ctrl-marks="true"] .eo-field-code[data-eo-field-code^="XE"] { display: inline; color: var(--accent-light); font-size: 0.75em; }
+#doc-editor[data-show-ctrl-marks="true"] .eo-field-code[data-eo-field-code^="XE"]::before { content: "{ " attr(data-eo-field-code) " }"; }
 
 /* Find matches (find-replace.js) and printed document / sheet text: fixed colours like the page itself. */
 ::highlight(eo-find-match) { background-color: #ffe38a; color: #111827; }

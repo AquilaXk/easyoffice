@@ -19,6 +19,10 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
         "doc-template-new"
     ),
     sc!("tool:doc-compare", "문서 비교…", "doc-compare"),
+    sc!("tool:doc-review-accept", "변경 내용 수락", "review-accept"),
+    sc!("tool:doc-review-reject", "변경 내용 거부", "review-reject"),
+    sc!("tool:doc-review-prev", "이전 변경 내용", "review-prev"),
+    sc!("tool:doc-review-next", "다음 변경 내용", "review-next"),
     // 편집
     sc!("edit:doc-paste-keep", "원본 서식 유지", "paste-keep-source"),
     sc!("edit:doc-paste-merge", "서식 병합", "paste-merge"),
@@ -69,6 +73,11 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     sc!("insert:doc-bookmark", "책갈피…", "insert-bookmark"),
     sc!("insert:doc-xref", "상호 참조…", "insert-xref"),
     sc!("insert:doc-caption", "캡션 삽입…", "insert-caption"),
+    sc!("insert:doc-figures", "그림 목차 삽입…", "insert-figures"),
+    sc!("insert:doc-figures-update", "표 업데이트", "update-figures"),
+    sc!("insert:doc-index-mark", "항목 표시…", "index-mark"),
+    sc!("insert:doc-index", "색인 삽입…", "index-insert"),
+    sc!("insert:doc-index-update", "색인 업데이트", "index-update"),
     sc!("insert:doc-datetime", "날짜 및 시간…", "insert-datetime"),
     sc!("insert:doc-field-update", "필드 업데이트", "field-update"),
     // 서식
@@ -137,6 +146,16 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     ),
     sc!("page:doc-sec-odd", "홀수 페이지", "section-break-odd-page"),
     sc!("page:doc-linenumbers", "줄 번호…", "layout-linenumbers"),
+    sc!(
+        "page:doc-linenumbers-off",
+        "현재 단락에서 사용 안 함",
+        "layout-linenumbers-suppress"
+    ),
+    sc!(
+        "page:doc-text-wrap",
+        "텍스트 줄 바꿈",
+        "layout-text-wrap-break"
+    ),
     sc!("page:doc-hyphen-none", "없음", "layout-hyphen-none"),
     sc!("page:doc-hyphen-auto", "자동", "layout-hyphen-auto"),
     sc!(

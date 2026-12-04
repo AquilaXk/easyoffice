@@ -170,6 +170,7 @@
       if (distance > 0) spec.style.marginRight = Math.round(distance / TWIPS_PER_PX) + "px";
     }
     if (block.columnBreak === true) spec.data.eoColBreak = "1";
+    if (block.suppressLineNumbers === true) spec.data.eoSuppressLn = "1";
     if (typeof block.styleName === "string" && block.styleName && block.styleName.length <= MAX_STYLE_NAME) spec.data.eoStyle = block.styleName;
     const look = block.columnLook;
     if (look && (look.separator === true || look.narrow === "first" || look.narrow === "last")) spec.data.eoColLook = (look.separator === true ? 1 : 0) + "," + (look.narrow ?? "none");
@@ -229,6 +230,7 @@
       if (Number(cap[3]) > 0 && Number(cap[3]) <= MAX_CAP_DISTANCE) out.dropCap.distance = Number(cap[3]);
     }
     if (d.eoColBreak === "1") out.columnBreak = true;
+    if (d.eoSuppressLn === "1") out.suppressLineNumbers = true;
     if (d.eoStyle && d.eoStyle.length <= MAX_STYLE_NAME) out.styleName = d.eoStyle;
     const look = /^([01]),(none|first|last)$/.exec(d.eoColLook ?? "");
     if (look && (look[1] === "1" || look[2] !== "none")) out.columnLook = { separator: look[1] === "1", narrow: look[2] };

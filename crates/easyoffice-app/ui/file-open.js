@@ -390,34 +390,24 @@
     return elSpec("table", [elSpec("tbody", trs)], {}, { class: "doc-inline-table" });
   }
 
-  // One entry or title paragraph of a table-of-contents block; entries are links to their headings (`doc-toc.js`).
-  const TOC_TARGET_RE = /^#_Toc([1-9]\d{0,9})$/;
-
-  function tocParagraphSpec(block) {
-    const inline = runSpecs(block.runs);
-    const target = TOC_TARGET_RE.exec(block.runs?.find((r) => TOC_TARGET_RE.test(r.link))?.link ?? "")?.[1];
-    const p = elSpec("p", block.toc === 0 ? inline : [elSpec("a", inline, {}, { href: target ? "#eo-h-" + target : "#" })]);
-    p.data.eoToc = String(block.toc);
-    if (Number.isInteger(block.tocPage) && block.tocPage > 0) {
-      p.data.eoTocPage = String(block.tocPage);
-      p.data.eoTocDots = String(block.tocDots === true);
-    }
-    return p;
-  }
-
+  // The blocks a field generates (the table of contents, a table of figures, an index) are `doc-gen-list.js`' container and
+  // paragraph specs; two blocks of different sources next to each other stay two containers.
   function buildEditorNodes(blocks) {
     const nodes = [];
     const noteSeq = { footnote: 0, endnote: 0 };
+    const gen = host.__EASYOFFICE_DOC_GEN_LIST__;
     let openList = null;
     let openToc = null;
+    let openKey = "";
     (blocks || []).forEach((block) => {
       if (block.type === "paragraph" && Number.isInteger(block.toc)) {
-        if (!openToc) {
-          openToc = elSpec("nav", [], {}, { class: "eo-doc-toc", "data-doc-toc": "true", contenteditable: "false" });
+        if (!openToc || openKey !== gen.sourceKey(block)) {
+          openToc = gen.navSpec(block, elSpec);
+          openKey = gen.sourceKey(block);
           nodes.push(openToc);
         }
         openList = null;
-        openToc.children.push(tocParagraphSpec(block));
+        openToc.children.push(gen.entrySpec(block, runSpecs(block.runs), elSpec));
         return;
       }
       openToc = null;

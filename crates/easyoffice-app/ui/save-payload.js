@@ -562,6 +562,7 @@
         if (cur.ctx.heading) block.heading = cur.ctx.heading;
         if (cur.ctx.toc !== undefined) block.toc = cur.ctx.toc;
         if (cur.ctx.bookmark !== undefined) block.bookmark = cur.ctx.bookmark;
+        if (cur.ctx.tocSource && cur.ctx.toc !== undefined) block.tocSource = cur.ctx.tocSource;
         if (cur.ctx.tocPage !== undefined) Object.assign(block, { tocPage: cur.ctx.tocPage, tocDots: cur.ctx.tocDots });
         if (cur.ctx.pageBreak) block.pageBreakBefore = true;
         if (cur.ctx.frameCopy) block.frameCopy = cur.ctx.frameCopy;
@@ -620,6 +621,14 @@
       cur.runs.push(run);
     }
 
+    // An index entry mark has no text: it is an empty run that holds its instruction (`doc-gen-list.js`).
+    function walkIndexMark(node, ctx) {
+      const run = host.__EASYOFFICE_DOC_GEN_LIST__?.markRun(node);
+      if (!run) return;
+      if (!cur) cur = { ctx, runs: [] };
+      cur.runs.push(run);
+    }
+
     // An equation is a run that holds its OMML (`doc-word-blocks.js`).
     function walkMath(node, ctx) {
       const run = host.__EASYOFFICE_DOC_WORD_BLOCKS__?.mathRun(node);
@@ -663,7 +672,8 @@
 
     function walkTextNode(node, ctx, fmt) {
       const prev = cur?.runs[cur.runs.length - 1]?.text || "";
-      let text = String(node.nodeValue || "").replaceAll(/\s+/g, " ");
+      // A tab character is text of the paragraph (an index entry's page numbers sit after one); other white space collapses.
+      let text = String(node.nodeValue || "").replaceAll(/[^\S\t]+/g, " ");
       if ((!cur || /[ \n]$/.test(prev)) && text.startsWith(" ")) text = text.slice(1);
       appendText(text, ctx, fmt);
     }
@@ -723,7 +733,8 @@
         align: normalizeAlign(node.style?.textAlign) || normalizeAlign(node.dataset?.eoZone) || ctx.align,
         heading: headingMatch ? Number(headingMatch[1]) : ctx.heading,
         toc: tocRole(node) ?? ctx.toc,
-        bookmark: headingMatch ? bookmarkNumber(node.id) : undefined,
+        bookmark: headingMatch || node.dataset?.eoCaption === "1" ? bookmarkNumber(node.id) : undefined,
+        tocSource: host.__EASYOFFICE_DOC_GEN_LIST__?.sourceOf(node.dataset?.eoTocSource ?? node.parentElement?.dataset?.eoTocSource) ?? ctx.tocSource,
         tocPage: tocPage(node),
         tocDots: node.dataset?.eoTocDots === "true",
         pageBreak: node.dataset?.eoBreak === "page",
@@ -770,6 +781,7 @@
       if (tag === "IMG" && node.dataset?.eoImageId) return pushImage(node);
       if (FIELD_KEYS[node.dataset?.eoField]) return walkField(node, ctx, fmt);
       if (tag === "SPAN" && (node.dataset?.eoBookmarkStart !== undefined || node.dataset?.eoBookmarkEnd !== undefined)) return walkBookmarkMarker(node, ctx);
+      if (tag === "SPAN" && node.dataset?.eoFieldCode?.startsWith("XE")) return walkIndexMark(node, ctx);
       if (tag === "SPAN" && node.dataset?.eoOmml !== undefined) return walkMath(node, ctx);
       if (tag === "SPAN" && node.dataset?.eoForm !== undefined) return walkFormControl(node, ctx);
       if (tag === "FIGURE" && node.dataset?.eoShape !== undefined) return walkDocShape(node);

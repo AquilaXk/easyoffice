@@ -5,7 +5,10 @@
   "use strict";
 
   const TOC_CLASS = "eo-doc-toc";
-  const TOC_SELECTOR = "nav." + TOC_CLASS;
+  // The headings' block only: a table of figures or an index has the container class too and names its source (`doc-gen-list.js`).
+  const TOC_SELECTOR = "nav." + TOC_CLASS + ":not([data-eo-toc-source])";
+  const GENERATED_SELECTOR = "nav." + TOC_CLASS + "[data-eo-toc-source]";
+  const LINK_TARGET_RE = /^#(eo-h-\d{1,10})$/;
   const HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6";
   const HEADING_ID_PREFIX = "eo-h-";
   const HEADING_ID_RE = /^eo-h-\d+$/;
@@ -291,12 +294,26 @@
       return true;
     }
 
+    // An entry of a table of figures: the caption its link names (`eo-h-<number>`).
+    function goToCaption(entry) {
+      const id = LINK_TARGET_RE.exec(String(entry.querySelector("a")?.getAttribute("href") || ""))?.[1];
+      const target = id ? Array.from(byId("doc-editor").querySelectorAll("[id^='eo-h-']")).find((el) => el.id === id) : null;
+      target?.scrollIntoView?.({ block: "start" });
+      return Boolean(target);
+    }
+
     function bind() {
       const els = ui();
       if (!els.dialog) return;
       els.apply.addEventListener("click", apply);
       els.pages.addEventListener("change", syncFill);
       byId("doc-editor")?.addEventListener("click", (ev) => {
+        const generated = ev.target.closest?.(GENERATED_SELECTOR) ? ev.target.closest("p[data-eo-toc]") : null;
+        if (generated?.querySelector("a")) {
+          ev.preventDefault?.();
+          goToCaption(generated);
+          return;
+        }
         const entry = ev.target.closest?.(TOC_SELECTOR) ? ev.target.closest("p[data-eo-toc]") : null;
         if (!entry || Number(entry.dataset.eoToc) === TITLE_ROLE) return;
         ev.preventDefault?.();

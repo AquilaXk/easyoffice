@@ -17,12 +17,14 @@
   // The same names as `safe_bookmark_name` in the engine (Rust `char::is_alphabetic` and `is_alphanumeric`: the Alphabetic
   // property, which holds the combining marks that are part of a letter, and the numbers), so a name the page accepts is saved.
   const NAME_RE = /^[\p{Alphabetic}_][\p{Alphabetic}\p{N}_]{0,39}$/u;
+  // The engine keeps an instruction of at most 256 bytes (`MAX_FIELD_CODE_BYTES`), so the page counts bytes too.
   const MAX_FIELD_CODE = 256;
+  const utf8Bytes = (text) => new TextEncoder().encode(text).length;
 
   const el = (tag, attrs, data, children) => ({ t: "el", tag, attrs: attrs || {}, data: data || {}, style: {}, children: children || [] });
 
   const isBookmarkName = (name) => NAME_RE.test(String(name ?? "")) && !String(name).startsWith("_Toc") && name !== "_GoBack";
-  const isFieldCode = (code) => typeof code === "string" && code.length > 0 && code.length <= MAX_FIELD_CODE && /^(DATE|TIME|REF|SEQ|PAGEREF)\b/i.test(code.trim()) && (!/^PAGEREF\b/i.test(code.trim()) || isBookmarkName(code.trim().split(/\s+/)[1]));
+  const isFieldCode = (code) => typeof code === "string" && code.length > 0 && code.length <= MAX_FIELD_CODE && utf8Bytes(code) <= MAX_FIELD_CODE && /^(DATE|TIME|REF|SEQ|PAGEREF|XE)\b/i.test(code.trim()) && (!/^PAGEREF\b/i.test(code.trim()) || isBookmarkName(code.trim().split(/\s+/)[1]));
 
   // ---- open: the decoded document to editor specs
 
@@ -70,6 +72,8 @@
     if (block.caption === true) {
       spec.attrs.class = [spec.attrs.class, "eo-caption"].filter(Boolean).join(" ");
       spec.data.eoCaption = "1";
+      // The link target a table of figures points at (`doc-figures.js`).
+      if (Number.isInteger(block.bookmark) && block.bookmark > 0) spec.attrs.id = "eo-h-" + block.bookmark;
     }
     if (SECTION_BREAKS.includes(block.sectionBreak)) spec.data.eoSectionBreak = block.sectionBreak;
     return host.__EASYOFFICE_DOC_WORD_BLOCKS__.paragraph(spec, block, buildNodes);

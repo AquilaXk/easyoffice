@@ -588,5 +588,5 @@
     });
   }
 
-  host.__EASYOFFICE_DOC_WORD_FIELDS__ = { DATE_PICTURES, formatPicture, updateFields, bookmarkText, visibleBookmarks, addBookmark, removeBookmark, insertCaption, install };
+  host.__EASYOFFICE_DOC_WORD_FIELDS__ = { DATE_PICTURES, formatPicture, updateFields, bookmarkText, visibleBookmarks, addBookmark, removeBookmark, insertCaption, insertField, insertAt, placeCaretAfter, caretPoint, install };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
