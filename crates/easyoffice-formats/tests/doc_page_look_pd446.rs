@@ -356,13 +356,14 @@ fn a_hostile_odt_page_layout_is_bounded_and_never_panics() {
         let bytes = odt_with_edits(look(), &[(from, to)]);
         let back = decode(&bytes, "h.odt").page_frame;
         if let Some(border) = back.page_border {
-            for side in [&border.borders.top, &border.borders.left] {
-                if let Some(line) = side {
-                    assert!(
-                        (2..=96).contains(&line.eighths) && line.space_pt <= 31,
-                        "{to}"
-                    );
-                }
+            for line in [&border.borders.top, &border.borders.left]
+                .into_iter()
+                .flatten()
+            {
+                assert!(
+                    (2..=96).contains(&line.eighths) && line.space_pt <= 31,
+                    "{to}"
+                );
             }
         }
         if let Some(m) = back.margins {

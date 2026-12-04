@@ -33,14 +33,14 @@ test("페이지 색 picks a color, shows it, saves it and goes back with one und
   click(h, "btn-doc-pc-ok");
   await flushAsyncTurns(6);
   assert.equal(payload(h).pageColor, "FFF2CC");
-  assert.equal(h.editor.style.getPropertyValue("--eo-page-color"), "#FFF2CC");
+  assert.equal(h.editor.style.getPropertyValue("--doc-page-color"), "#FFF2CC");
   await run(h, "layout-page-color");
   assert.equal(byId(h, "doc-pc-color").value, "#fff2cc", "the dialog shows what the document has");
   h.userClick(byId(h, "doc-page-color-dialog").querySelector("[data-dialog-close]"));
   h.userClick(studioItem(h.document, "studio-undo"));
   await flushAsyncTurns(8);
   assert.equal(payload(h).pageColor, undefined);
-  assert.equal(h.editor.style.getPropertyValue("--eo-page-color"), "");
+  assert.equal(h.editor.style.getPropertyValue("--doc-page-color"), "");
 });
 
 test("페이지 색 with 색 없음 removes the color", async () => {

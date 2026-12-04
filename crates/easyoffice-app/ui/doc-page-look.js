@@ -7,7 +7,7 @@
   // Reuse (구현 원칙 3단계): (1) the paragraph border's styles, widths, validation and CSS (`doc-word-blocks.js`), its dialog and
   // tabs (`doc-para-border.js`), the shared palette (`color-picker.js`) and the settings edit with undo (`doc-word-layout.js`);
   // (2) no library holds a page border; (3) the rest is plain DOM work. The border's room is a box on each page
-  // (`doc-page-overlays.js` calls `showOn`), the color the editor's `--eo-page-color` that the page sheets inherit.
+  // (`doc-page-overlays.js` calls `showOn`), the color the editor's `--doc-page-color` that the page sheets inherit.
   // Not carried: the art borders, `이 구역` (the page setup is one value for the document, PD-395) and the options that
   // surround the header and footer.
 
@@ -34,8 +34,8 @@
   function syncColor(editor) {
     const color = meta().readWordMeta(editor?.dataset?.eoWordMeta).pageColor;
     if (!editor?.style) return;
-    if (color) editor.style.setProperty("--eo-page-color", "#" + color);
-    else editor.style.removeProperty("--eo-page-color");
+    if (color) editor.style.setProperty("--doc-page-color", "#" + color);
+    else editor.style.removeProperty("--doc-page-color");
   }
 
   // The box of the page border on `page`; `geo` is the page layout's (`pad*` are the margins in px), needed for the border
