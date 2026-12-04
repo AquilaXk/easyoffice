@@ -321,3 +321,17 @@ test("a clipboard that cannot be read gives the message of the plain paste", asy
   }
   assert.equal(t.feedback(), "그림으로 붙여넣을 내용이 없습니다");
 });
+
+test("the list of formats looks at a hostile HTML of the size limit in linear time (tags with no end, repeated starts)", async () => {
+  const t = await openWith({});
+  const special = t.host.__EASYOFFICE_DOC_PASTE_SPECIAL__;
+  const limit = t.host.__EASYOFFICE_DOC_PASTE_MODEL__.LIMITS.MAX_HTML_CHARS;
+  const api = { htmlUsable: (found) => Boolean(found.html) && found.html.length <= limit };
+  for (const piece of ["<img ", "<img src=", "<img src= ", "src ", "<img " + " ".repeat(64) + "src", "<img src=data:image/png ", "<img>"]) {
+    const html = piece.repeat(Math.floor(limit / piece.length));
+    const start = performance.now();
+    special.availableFormats({ html, text: "", rtf: "", image: null }, api);
+    const ms = performance.now() - start;
+    assert.ok(ms < 500, `${JSON.stringify(piece)} took ${ms.toFixed(0)} ms`);
+  }
+});

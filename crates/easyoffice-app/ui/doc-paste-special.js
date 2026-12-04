@@ -18,7 +18,8 @@
   function availableFormats(found, api) {
     const html = api.htmlUsable(found);
     // A picture of the HTML is one the model takes: a PNG or JPEG `data:` address, or one that is filled in from the RTF or converted.
-    const inHtml = html && (/<img\b[^>]*\bsrc\s*=\s*["']?\s*data:image\//i.test(found.html) || host.__EASYOFFICE_DOC_CLIPBOARD_IMAGES__.needsAsyncImagePrep(found.html, found.rtf));
+    const images = host.__EASYOFFICE_DOC_CLIPBOARD_IMAGES__;
+    const inHtml = html && (images.hasDataPicture(found.html) || images.needsAsyncImagePrep(found.html, found.rtf));
     const has = { html, text: Boolean(found.text), picture: Boolean(found.image) || Boolean(inHtml) };
     return FORMATS.filter((format) => has[format.id]);
   }

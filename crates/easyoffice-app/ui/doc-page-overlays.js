@@ -185,8 +185,9 @@
         }
       }
       clearOverlays(page);
-      // The printed page is a box of its own, outside the editor the sheets inherit the color from.
-      if (pageColor) page.style.backgroundColor = "#" + pageColor;
+      // The printed page is a box of its own, outside the editor the sheets inherit the color from; the color is printed only when
+      // the app's `배경색 및 이미지 인쇄` is on (`doc-page-look.js`).
+      if (pageColor && host.__EASYOFFICE_DOC_PAGE_LOOK__?.printsBackground()) page.style.backgroundColor = "#" + pageColor;
       appendOverlaysToPage(document, page, watermark, lnByPage?.[k] || null, gapPx, pageBorder, plan?.geo);
     }
   }

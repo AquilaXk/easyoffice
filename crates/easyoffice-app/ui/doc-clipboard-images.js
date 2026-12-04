@@ -495,6 +495,13 @@
     });
   }
 
+  // Whether one of the `<img>` tags has a PNG or JPEG `data:` address (the pictures the paste model takes): the tags are cut out
+  // by one linear scan first, so the test is on the short pieces and never on the whole text.
+  const DATA_RASTER_IMG = /src\s*=\s*["']?\s*data:image\/(?:png|jpe?g)\b/i;
+  function hasDataPicture(html) {
+    return Boolean(html) && imgTagRanges(html).some(([from, to]) => DATA_RASTER_IMG.test(html.slice(from, to)));
+  }
+
   function needsAsyncImagePrep(html, rtf) {
     if (needsRtfImageInlining(html, rtf)) return true;
     return Boolean(html && imgTagRanges(html).some(([from, to]) => DATA_GIF_OR_SVG_IMG.test(html.slice(from, to))));
@@ -617,6 +624,7 @@
 
   host.__EASYOFFICE_DOC_CLIPBOARD_IMAGES__ = {
     LIMITS,
+    hasDataPicture,
     extractEmfDibs,
     pieceBmp,
     extractRtfPictures,

@@ -90,10 +90,20 @@
     select.value = handout.layout();
   }
 
+  // 배경색 및 이미지 인쇄 (PD-446): the document window's switch for the page color of a print or an exported PDF.
+  function syncBackgroundSwitch() {
+    const group = $("pp-background-group");
+    const look = host.__EASYOFFICE_DOC_PAGE_LOOK__;
+    if (!group || !look) return;
+    group.hidden = activeModuleCode() !== "DOC";
+    $("btn-pp-background")?.setAttribute("aria-pressed", look.printsBackground() ? "true" : "false");
+  }
+
   function applyToolbarAndSheetState() {
     const stage = $("print-preview-stage");
     if (!stage) return;
     syncLayoutPicker();
+    syncBackgroundSwitch();
     stage.dataset.arrangement = arrangement;
     const singleBtn = $("btn-pp-single");
     const spreadBtn = $("btn-pp-spread");
@@ -310,6 +320,11 @@
     $("pp-layout")?.addEventListener("change", () => {
       host.__EASYOFFICE_SLIDE_HANDOUT__?.setLayout($("pp-layout").value);
       currentPage = 1;
+      void refreshNow();
+    });
+    $("btn-pp-background")?.addEventListener("click", () => {
+      const look = host.__EASYOFFICE_DOC_PAGE_LOOK__;
+      look?.setPrintBackground(!look.printsBackground());
       void refreshNow();
     });
     $("btn-pp-single")?.addEventListener("click", () => setArrangement("single"));
