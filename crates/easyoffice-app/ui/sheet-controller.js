@@ -736,6 +736,7 @@
       getExtent: () => getSheetExtent(getActiveSheetName()),
       sortRange: (target) => ops.sortActiveSheetRange(target),
       viewLive,
+      getWorkbookName: deps.getWorkbookName,
       enqueueWorkspaceHistoryOp,
       drainInFlightSheetWork,
       sheetHistory,

@@ -125,6 +125,7 @@
     setActiveSheetName: (next) => { activeSheetName = next; },
     getActiveSheetCellRef: () => activeSheetCellRef,
     setActiveSheetCellRef: (next) => { activeSheetCellRef = next; },
+    getWorkbookName: () => windowBridge?.getDocumentName("SHEET"),
     enqueueWorkspaceHistoryOp,
     restoreWorkspaceSnapshot: ribbonHistory.restoreWorkspaceSnapshot,
     sheetHistory: ribbonHistory.sheetHistory,

@@ -324,6 +324,11 @@ fn a_kind_does_not_hold_the_items_of_other_kinds() {
         "sheet:protect-ranges",
         "sheet:merge",
         "sheet:unmerge",
+        "sheet:merge-center",
+        "sheet:merge-across",
+        "sheet:error-check",
+        "sheet:formula-eval",
+        "sheet:watch-window",
     ];
     let slide_only = [
         "page:slide-master",

@@ -16,6 +16,7 @@ const read = (rel) => readText(fileURLToPath(new URL(rel, REPO)));
 const CHROME_JS = new URL("crates/easyoffice-app/ui/shell-chrome.js", REPO);
 const HWP_MENU_JS = new URL("crates/easyoffice-app/ui/native-menu-hwp.js", REPO);
 const DOC_MENU_JS = new URL("crates/easyoffice-app/ui/native-menu-doc.js", REPO);
+const SHEET_MENU_JS = new URL("crates/easyoffice-app/ui/native-menu-sheet.js", REPO);
 
 function rustItems() {
   const source = read("crates/easyoffice-desktop/src/native_menu/items.rs");
@@ -28,6 +29,7 @@ function chromeTable() {
   const env = { setTimeout, clearTimeout };
   loadUiModule(HWP_MENU_JS, env);
   loadUiModule(DOC_MENU_JS, env);
+  loadUiModule(SHEET_MENU_JS, env);
   loadUiModule(CHROME_JS, env);
   return env.__EASYOFFICE_NATIVE_MENU_TABLE__;
 }

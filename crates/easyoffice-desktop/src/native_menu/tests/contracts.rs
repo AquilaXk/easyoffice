@@ -15,6 +15,8 @@ fn the_spreadsheet_bar_has_the_number_format_and_row_column_items_in_the_page_or
             layout::NUMFMT,
             layout::ALIGN,
             "format:wrap",
+            "sheet:merge-center",
+            "sheet:merge-across",
             "sheet:merge",
             "sheet:unmerge",
             layout::BORDER,

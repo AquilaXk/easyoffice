@@ -132,6 +132,10 @@
     const sparkUi = host.__EASYOFFICE_CREATE_SHEET_SPARK_UI__?.({ ...deps, kit, say }) ?? null;
     // 서식 > 셀 스타일 (PD-400).
     const cellStyles = host.__EASYOFFICE_CREATE_SHEET_CELL_STYLES__?.({ ...deps, kit, say }) ?? null;
+    // 수식 > 수식 분석 > 수식 계산, 오류 검사 and 조사식 창 (PD-454).
+    const formulaEvalUi = host.__EASYOFFICE_CREATE_SHEET_FORMULA_EVAL_UI__?.({ ...deps, kit, say }) ?? null;
+    const errorCheck = host.__EASYOFFICE_CREATE_SHEET_ERROR_CHECK__?.({ ...deps, kit, say, openFormulaEval: () => formulaEvalUi?.open() }) ?? null;
+    const watchUi = host.__EASYOFFICE_CREATE_SHEET_WATCH__?.({ ...deps, kit, say }) ?? null;
     // 편집 > 지우기 (PD-400).
     const clearUi = host.__EASYOFFICE_CREATE_SHEET_CLEAR_UI__?.({ ...deps, say, getNoteUi: () => noteUi }) ?? null;
     const pickList = host.__EASYOFFICE_CREATE_SHEET_PICK_LIST__?.({ ...deps, say }) ?? null;
@@ -458,10 +462,19 @@
       });
     }
 
+    // The merges of 병합하고 가운데 맞춤 ▸ 병합하고 가운데 맞춤·전체 병합·셀 병합 (PD-454): "all" is one merged cell, "across" one
+    // merged cell per row, "center" is "all" with the anchor centered (a merged range is split again, as the button toggles).
+    const MERGE_SAY = { all: "병합", across: "전체 병합", center: "병합하고 가운데 맞춤" };
+    // The boxes `{ r1, c1, r2, c2 }` that become one cell each.
+    const mergeBoxes = (rg, mode) => (mode === "across"
+      ? Array.from({ length: rg.r2 - rg.r1 + 1 }, (_, k) => ({ ...rg, r1: rg.r1 + k, r2: rg.r1 + k }))
+      : [rg]);
+
     // Merging keeps the anchor cell's content and clears the other cells of the range.
-    function merge() {
+    function merge(mode = "all") {
       const rg = getRange();
-      if (rg.r1 === rg.r2 && rg.c1 === rg.c2) {
+      if (mode === "center" && layoutApi.mergesIn(getActiveSheetName(), rg.r1, rg.c1, rg.r2, rg.c2).length > 0) return unmerge();
+      if (mode === "across" ? rg.c1 === rg.c2 : rg.r1 === rg.r2 && rg.c1 === rg.c2) {
         say("병합할 범위를 선택");
         return Promise.resolve(false);
       }
@@ -483,19 +496,24 @@
         if (protectApi && !(protectApi.guardAction(name, "formatCells") && protectApi.guardCells(name, rg, (r, c) => map[grid.refOf(r, c)]?.style))) return false;
         const change = sheetHistory.begin({ range: rg, parts: ["sheetLayout"] });
         const parse = grid.parseRef;
+        const boxes = mergeBoxes(rg, mode);
         for (const ref of Object.keys(map)) {
           const p = parse(ref);
-          if (p && p.row >= rg.r1 && p.row <= rg.r2 && p.col >= rg.c1 && p.col <= rg.c2 && !(p.row === rg.r1 && p.col === rg.c1)) {
+          if (p && boxes.some((b) => p.row >= b.r1 && p.row <= b.r2 && p.col >= b.c1 && p.col <= b.c2 && !(p.row === b.r1 && p.col === b.c1))) {
             delete map[ref];
           }
         }
-        layoutApi.addMerge(name, rg.r1, rg.c1, rg.r2, rg.c2);
+        for (const b of boxes) layoutApi.addMerge(name, b.r1, b.c1, b.r2, b.c2);
+        if (mode === "center") {
+          const anchor = grid.refOf(rg.r1, rg.c1);
+          map[anchor] = { value: "", formula: "", ...map[anchor], style: { ...map[anchor]?.style, textAlign: "center" } };
+        }
         sheetHistory.commit(change);
         grid.layoutChanged();
         refreshWindowFromModel();
         await recalculateActiveSheetFormulas({ updateFocusedDisplay: true });
         refreshChrome();
-        say("병합");
+        say(MERGE_SAY[mode]);
         return true;
       });
     }
@@ -605,7 +623,9 @@
       "row-unhide": () => hideSelection("row", false),
       "col-hide": () => hideSelection("col", true),
       "col-unhide": () => hideSelection("col", false),
-      merge,
+      merge: () => merge("all"),
+      "merge-across": () => merge("across"),
+      "merge-center": () => merge("center"),
       unmerge,
       ...view.actions,
       ...pageUi.actions,
@@ -630,6 +650,9 @@
       ...(consolidateUi?.actions || {}),
       ...(sparkUi?.actions || {}),
       ...(cellStyles?.actions || {}),
+      ...(formulaEvalUi?.actions || {}),
+      ...(errorCheck?.actions || {}),
+      ...(watchUi?.actions || {}),
       "tab-add": () => tabs.insert(null),
       "tab-color": () => Promise.resolve(tabMenu.openColor(getActiveSheetName())),
       ...tabs.actions,

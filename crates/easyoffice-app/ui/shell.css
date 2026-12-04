@@ -322,6 +322,16 @@
 #sheet-names-list li > span, #sheet-name-paste-list li > span, #sheet-ranges-list li > span { overflow: hidden; text-overflow: ellipsis; }
 #sheet-name-paste-dialog .sheet-names-head, #sheet-name-paste-list li { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, 1.5fr); }
 #sheet-ranges-dialog .sheet-names-head, #sheet-ranges-list li { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+/* 조사식 창 (sheet-watch.js): the list of the 이름 관리 dialog with six columns, in the find dialog's floating place (PD-454). */
+#sheet-watch-dialog { width: min(640px, calc(100vw - 32px)); }
+#sheet-watch-dialog .sheet-names-head, #sheet-watch-list li { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-4); }
+#sheet-watch-list { max-height: 200px; }
+#sheet-watch-list li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sheet-watch-dialog .dialog-footer { display: flex; gap: var(--dialog-button-gap); justify-content: flex-end; }
+/* 수식 계산 (sheet-formula-eval-ui.js): the formula box wraps and the part to calculate is underlined (PD-454). */
+#sheet-evalformula-dialog { width: min(520px, calc(100vw - 32px)); }
+#sheet-evalformula-box { flex: 1; min-width: 0; min-height: 3em; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
+#sheet-errcheck-dialog { width: min(560px, calc(100vw - 32px)); }
 #sheet-name-use-menu { max-height: min(440px, calc(100vh - 24px)); overflow-y: auto; }
 /* The preview of a conditional formatting rule (sheet-cf-preview.js): a data bar, the colors of a scale, the icons of a set, or "123" in the look of the rule. Colors come from custom properties. */
 .cfp { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 72px; height: 20px; font-size: var(--font-size-sm); pointer-events: none; }

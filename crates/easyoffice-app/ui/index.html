@@ -619,6 +619,8 @@
                 </div>
               </div>
               <div class="md-item" data-kinds="SHEET" data-sheet-look="wrap" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-label">텍스트 줄 바꿈</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="merge-center" role="menuitem" tabindex="-1"><span class="md-label">병합하고 가운데 맞춤</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="merge-across" role="menuitem" tabindex="-1"><span class="md-label">전체 병합</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="merge" role="menuitem" tabindex="-1"><span class="md-label">셀 병합</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="unmerge" role="menuitem" tabindex="-1"><span class="md-label">셀 병합 해제</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
@@ -997,6 +999,9 @@
               <div class="md-item" data-sheet-act="trace-precedents" role="menuitem" tabindex="-1"><span class="md-label">참조되는 셀 추적</span></div>
               <div class="md-item" data-sheet-act="trace-dependents" role="menuitem" tabindex="-1"><span class="md-label">참조하는 셀 추적</span></div>
               <div class="md-item" data-sheet-act="trace-clear" role="menuitem" tabindex="-1"><span class="md-label">연결선 제거</span></div>
+              <div class="md-item" data-sheet-act="error-check" role="menuitem" tabindex="-1"><span class="md-label">오류 검사…</span></div>
+              <div class="md-item" data-sheet-act="formula-eval" role="menuitem" tabindex="-1"><span class="md-label">수식 계산…</span></div>
+              <div class="md-item" data-sheet-act="watch-window" role="menuitem" tabindex="-1"><span class="md-label">조사식 창</span></div>
               <div class="md-sep"></div>
               <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">계산 옵션</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
@@ -3859,6 +3864,71 @@
       </div>
     </dialog>
 
+    <dialog id="sheet-evalformula-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-evalformula-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-evalformula-title">수식 계산</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><span class="dialog-label">참조:</span><span id="sheet-evalformula-ref"></span></div>
+          <div class="dialog-row"><span id="sheet-evalformula-label" class="dialog-label">계산:</span><div id="sheet-evalformula-box" class="dialog-text-input" role="textbox" aria-readonly="true" aria-labelledby="sheet-evalformula-label"></div></div>
+          <p id="sheet-evalformula-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-evalformula-step" type="button" class="dialog-btn dialog-btn-primary">계산</button>
+          <button id="btn-sheet-evalformula-in" type="button" class="dialog-btn">한 단계씩 실행</button>
+          <button id="btn-sheet-evalformula-out" type="button" class="dialog-btn">나가기</button>
+          <button type="button" class="dialog-btn" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-errcheck-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-errcheck-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-errcheck-title">오류 검사</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <p id="sheet-errcheck-cell" class="dialog-pdf-note" role="status"></p>
+          <p id="sheet-errcheck-kind" class="dialog-pdf-note"></p>
+          <p id="sheet-errcheck-explain" class="dialog-pdf-note"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-errcheck-steps" type="button" class="dialog-btn">계산 단계 표시</button>
+          <button id="btn-sheet-errcheck-ignore" type="button" class="dialog-btn">오류 무시</button>
+          <button id="btn-sheet-errcheck-edit" type="button" class="dialog-btn">수식 입력줄에서 편집</button>
+          <button id="btn-sheet-errcheck-prev" type="button" class="dialog-btn">이전</button>
+          <button id="btn-sheet-errcheck-next" type="button" class="dialog-btn dialog-btn-primary">다음</button>
+          <button type="button" class="dialog-btn" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-watch-dialog" class="tool-dialog sheet-rule-dialog find-dialog" aria-labelledby="sheet-watch-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-watch-title">조사식 창</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="sheet-names-head" aria-hidden="true"><span>통합 문서</span><span>시트</span><span>이름</span><span>셀</span><span>값</span><span>수식</span></div>
+          <ul id="sheet-watch-list" class="dialog-list" role="listbox" aria-label="조사식 목록" aria-multiselectable="true"></ul>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-watch-add" type="button" class="dialog-btn">조사식 추가…</button>
+          <button id="btn-sheet-watch-delete" type="button" class="dialog-btn">조사식 삭제</button>
+          <button type="button" class="dialog-btn" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-watch-add-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-watch-add-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-watch-add-title">조사식 추가</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-watch-add-ref">조사할 셀:</label><input id="sheet-watch-add-ref" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <p id="sheet-watch-add-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-watch-add-ok" type="button" class="dialog-btn dialog-btn-primary">추가</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="sheet-goto-dialog" class="tool-dialog" aria-labelledby="sheet-goto-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="sheet-goto-title">이동</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
@@ -5550,6 +5620,10 @@
     <script src="./sheet-zoom-selection.js"></script>
     <script src="./sheet-trace.js"></script>
     <script src="./sheet-trace-ui.js"></script>
+    <script src="./sheet-formula-steps.js"></script>
+    <script src="./sheet-formula-eval-ui.js"></script>
+    <script src="./sheet-error-check.js"></script>
+    <script src="./sheet-watch.js"></script>
     <script src="./sheet-page.js"></script>
     <script src="./sheet-page-print.js"></script>
     <script src="./sheet-names-ui.js"></script>
@@ -5605,6 +5679,7 @@
     <script src="./hwp-session.js"></script>
     <script src="./native-menu-hwp.js"></script>
     <script src="./native-menu-doc.js"></script>
+    <script src="./native-menu-sheet.js"></script>
     <script src="./shell-chrome.js"></script>
     <script src="./copilot-catalog.js"></script>
     <script src="./copilot-text.js"></script>
