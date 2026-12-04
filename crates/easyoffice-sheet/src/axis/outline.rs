@@ -33,7 +33,7 @@ fn coalesce_level_runs(runs: &mut Vec<LevelRun>) {
 
 /// Shifts outline [`LevelRun`]s (`(start, end, level)`) across `edit`.
 pub fn shift_levels(runs: &[LevelRun], edit: &AxisEdit) -> Vec<LevelRun> {
-    if edit.cols.is_some() {
+    if edit.cross.is_some() {
         return runs.to_vec();
     }
     let mut shifted: Vec<LevelRun> = runs
@@ -68,7 +68,7 @@ pub fn shift_levels(runs: &[LevelRun], edit: &AxisEdit) -> Vec<LevelRun> {
 /// Shifts row/column outline levels, collapsed group intervals, and nested open intervals across
 /// `edit`.
 pub fn shift_outline(outline: &Outline, edit: &AxisEdit) -> Outline {
-    if edit.cols.is_some() {
+    if edit.cross.is_some() {
         return outline.clone();
     }
     let mut out = outline.clone();

@@ -3,7 +3,9 @@
 //!
 //! Request: `{session, sheet, axis: "row"|"col", op: "insert"|"delete", at, count}` (`at` is the
 //! 1-based row or column the insertion goes before, or the first one deleted) plus the position
-//! bound parts of the page's model, which the engine moves with the cells so the page keeps no
+//! bound parts of the page's model (a cell shift of PD-448 adds `cols` `[first, last]` to a row edit, so the cells of those columns move
+//! down or up, or `rows` `[first, last]` to a column edit, so the cells of those rows move right or left; 1-based, and a merge, table or
+//! filter torn by the block is refused), which the engine moves with the cells so the page keeps no
 //! second copy of the rule (`defaultFont` is the workbook's default font when it is not the standard one, PD-306, the unit
 //! of `defaultColWidth`): `merges`, `hiddenRows`, `hiddenCols`, `rowHeights`, `defaultRowHeight` and `defaultColWidth` (see `sheet_layout_json`;
 //! with `outline`, `filter` and `tables` they place the `images` and `charts` on the rows the edit leaves, PD-299),
@@ -74,21 +76,30 @@ fn parse_edit(entries: &Entries) -> Result<AxisEdit, EasyOfficeError> {
     };
     let at = number("at")?.checked_sub(1).ok_or_else(|| invalid("at"))?;
     let mut edit = AxisEdit::new(axis, kind, at, number("count")?)?;
-    if let Some(cols) =
-        StrictJsonValue::get_field(entries, "cols").filter(|v| !matches!(v, StrictJsonValue::Null))
+    // A cell shift names the block it moves: `cols` for a row edit (cells move down or up), `rows` for a column edit.
+    let scope_key = match axis {
+        Axis::Row => "cols",
+        Axis::Col => "rows",
+    };
+    if let Some(scope) = StrictJsonValue::get_field(entries, scope_key)
+        .filter(|v| !matches!(v, StrictJsonValue::Null))
     {
-        let pair = cols
+        let pair = scope
             .as_array()
             .filter(|a| a.len() == 2)
-            .ok_or_else(|| invalid("cols"))?;
-        let col_at = |i: usize| {
+            .ok_or_else(|| invalid(scope_key))?;
+        let index_at = |i: usize| {
             pair[i]
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .and_then(|n| n.checked_sub(1))
-                .ok_or_else(|| invalid("cols"))
+                .ok_or_else(|| invalid(scope_key))
         };
-        edit = edit.with_cols(col_at(0)?, col_at(1)?)?;
+        let (first, last) = (index_at(0)?, index_at(1)?);
+        edit = match axis {
+            Axis::Row => edit.with_cols(first, last)?,
+            Axis::Col => edit.with_rows(first, last)?,
+        };
     }
     Ok(edit)
 }
@@ -168,7 +179,7 @@ fn moved_layout_json(
     if let Some(v) = field("defaultRowHeight") {
         after_rows.default_row_height = Some(parse_default_row_height(v)?);
     }
-    let straddles = |b: &CellBox| b.row1 >= edit.at && edit.straddles_cols(b.col0, b.col1);
+    let straddles = |b: &CellBox| edit.straddles_box(b);
     if let Some(v) = field("merges") {
         let parsed = parse_merges(v)?;
         if parsed.iter().any(&straddles) {

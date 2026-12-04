@@ -334,13 +334,15 @@ enum ShiftOutcome {
 }
 
 fn shift_ref_unit(unit: &mut RefUnit, edit: &AxisEdit, collapse: bool) -> ShiftOutcome {
-    if edit.axis == Axis::Row && edit.cols.is_some() {
-        let c0 = unit.first.col;
-        let c1 = unit.second.as_ref().map_or(c0, |s| s.col);
+    if edit.cross.is_some() {
+        // A scoped edit moves a reference only when the whole reference lies in its block.
+        let across = edit.axis.other();
+        let c0 = unit.first.on(across);
+        let c1 = unit.second.as_ref().map_or(c0, |s| s.on(across));
         let (Some((u0, _)), Some((u1, _))) = (c0, c1) else {
             return ShiftOutcome::Unchanged;
         };
-        if !edit.covers_cols(u0.min(u1), u0.max(u1)) {
+        if !edit.covers_cross(u0.min(u1), u0.max(u1)) {
             return ShiftOutcome::Unchanged;
         }
     }

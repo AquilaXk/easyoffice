@@ -555,6 +555,112 @@ fn column_bounded_row_insert_shifts_only_covered_columns_and_refuses_straddling_
 }
 
 #[test]
+fn row_bounded_column_edit_moves_only_covered_rows_and_their_references() {
+    use crate::{shift_boxes, shift_widths, AxisBudget, WorkbookEngine};
+    use easyoffice_formats::{CellBox, SheetTable};
+    fn cell_of<'a>(s: &'a crate::SheetEngine, a1: &str) -> Option<&'a str> {
+        s.raw_cells()
+            .get(&crate::PackedCellCoordinate::parse_a1(a1).unwrap())
+            .map(String::as_str)
+    }
+
+    // Row 2 only (0-based 1..=1), at column C (0-based 2).
+    let insert = AxisEdit::new(Axis::Col, EditKind::Insert, 2, 1)
+        .unwrap()
+        .with_rows(1, 1)
+        .unwrap();
+    assert!(AxisEdit::new(Axis::Row, EditKind::Insert, 0, 1)
+        .unwrap()
+        .with_rows(0, 1)
+        .is_err());
+    assert!(AxisEdit::new(Axis::Col, EditKind::Insert, 0, 1)
+        .unwrap()
+        .with_rows(3, 2)
+        .is_err());
+
+    let mut wb = WorkbookEngine::new();
+    {
+        let s = wb.add_sheet("S");
+        s.set_cell("B2", "10").unwrap();
+        s.set_cell("C2", "20").unwrap();
+        s.set_cell("D2", "=B2+C2").unwrap();
+        s.set_cell("C1", "=C2*2").unwrap();
+        s.set_cell("C3", "stay").unwrap();
+        s.set_cell("E4", "=C2+C3+SUM(B2:D2)+SUM(B1:D3)").unwrap();
+    }
+    let report = wb
+        .apply_axis_edit("S", insert, AxisBudget::default())
+        .unwrap();
+    let s = wb.sheet("S").unwrap();
+    assert_eq!(cell_of(s, "B2"), Some("10"), "left of the insertion");
+    assert_eq!(cell_of(s, "C2"), None, "the inserted cell is empty");
+    assert_eq!(cell_of(s, "D2"), Some("20"), "C2 moved right to D2");
+    assert_eq!(
+        cell_of(s, "E2"),
+        Some("=B2+D2"),
+        "the formula moved and follows its reference"
+    );
+    assert_eq!(cell_of(s, "C3"), Some("stay"), "another row does not move");
+    assert_eq!(
+        cell_of(s, "C1"),
+        Some("=D2*2"),
+        "a formula of another row follows the moved cell"
+    );
+    // C2 and B2:D2 lie inside row 2 and move; C3 stays; B1:D3 spans rows outside the block and stays.
+    assert_eq!(cell_of(s, "E4"), Some("=D2+C3+SUM(B2:E2)+SUM(B1:D3)"));
+    assert_eq!(report.removed_cells, 0);
+
+    // A deletion pulls the cells of that row left and drops the deleted one.
+    let delete = AxisEdit::new(Axis::Col, EditKind::Delete, 2, 1)
+        .unwrap()
+        .with_rows(1, 1)
+        .unwrap();
+    let report = wb
+        .apply_axis_edit("S", delete, AxisBudget::default())
+        .unwrap();
+    let s = wb.sheet("S").unwrap();
+    assert_eq!(report.removed_cells, 0, "the empty cell C2 was deleted");
+    assert_eq!(cell_of(s, "C2"), Some("20"));
+    assert_eq!(cell_of(s, "D2"), Some("=B2+C2"));
+
+    // Merges inside the block move, others stay; widths are not touched; a merge or table torn by the block is a straddle.
+    let merge_in = CellBox::parse("D2:E2").unwrap();
+    let merge_out = CellBox::parse("D3:E3").unwrap();
+    let moved: Vec<String> = shift_boxes(&[merge_in, merge_out], &insert, true)
+        .into_iter()
+        .map(|m| m.to_a1())
+        .collect();
+    assert_eq!(moved, vec!["E2:F2", "D3:E3"]);
+    let widths = BTreeMap::from([(2, 90), (5, 120)]);
+    assert_eq!(shift_widths(&widths, &insert), widths);
+    assert!(insert.straddles_box(&CellBox::parse("D2:E3").unwrap()));
+    assert!(
+        !insert.straddles_box(&CellBox::parse("A1:B3").unwrap()),
+        "left of the insertion point"
+    );
+    assert!(!insert.straddles_box(&merge_in));
+
+    // A table that a column-scoped shift tears is refused with nothing changed.
+    let mut torn = WorkbookEngine::new();
+    torn.add_sheet("S").set_cell("D2", "keep").unwrap();
+    let mut table = SheetTable::new("Wide", CellBox::parse("D2:E4").unwrap());
+    table.columns = vec!["a".into(), "b".into()];
+    torn.set_tables("S", vec![table]).unwrap();
+    assert!(torn
+        .apply_axis_edit("S", insert, AxisBudget::default())
+        .is_err());
+    assert_eq!(cell_of(torn.sheet("S").unwrap(), "D2"), Some("keep"));
+
+    // A shift that pushes a cell off the sheet is refused with nothing changed.
+    let mut edge = WorkbookEngine::new();
+    edge.add_sheet("S").set_cell("XFD2", "x").unwrap();
+    assert!(edge
+        .apply_axis_edit("S", insert, AxisBudget::default())
+        .is_err());
+    assert_eq!(cell_of(edge.sheet("S").unwrap(), "XFD2"), Some("x"));
+}
+
+#[test]
 fn absolute_row_spans_quoted_colon_names_and_unicode_prefixes_behave_cleanly() {
     let ins_row = edit(Axis::Row, EditKind::Insert, 2, 1);
     assert_eq!(same("=SUM($1:$5)", ins_row), "=SUM($1:$6)");

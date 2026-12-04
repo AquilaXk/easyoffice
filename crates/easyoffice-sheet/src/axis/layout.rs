@@ -23,7 +23,7 @@ pub fn shift_boxes(boxes: &[CellBox], edit: &AxisEdit, drop_single: bool) -> Vec
     boxes
         .iter()
         .filter_map(|&b| {
-            if edit.axis == Axis::Row && !edit.covers_cols(b.col0, b.col1) {
+            if !edit.covers_box(&b) {
                 return (!drop_single || b.area() > 1).then_some(b);
             }
             let (s, e) = box_axis_span(&b, edit.axis);
@@ -44,9 +44,9 @@ pub fn shift_boxes(boxes: &[CellBox], edit: &AxisEdit, drop_single: bool) -> Vec
         .collect()
 }
 
-/// Shifts sorted inclusive index runs unless restricted by a column-bounded row edit.
+/// Shifts sorted inclusive index runs unless the edit is scoped to a block of cells.
 pub fn shift_runs(runs: &[(u32, u32)], edit: &AxisEdit) -> Vec<(u32, u32)> {
-    if edit.cols.is_some() {
+    if edit.cross.is_some() {
         return runs.to_vec();
     }
     shift_runs_on_axis(runs, edit)
@@ -54,7 +54,7 @@ pub fn shift_runs(runs: &[(u32, u32)], edit: &AxisEdit) -> Vec<(u32, u32)> {
 
 /// Shifts sorted inclusive index runs directly along `edit`'s axis, splitting intervals pierced by
 /// newly inserted non-hidden slots and merging adjacent surviving runs.
-pub(super) fn shift_runs_on_axis(runs: &[(u32, u32)], edit: &AxisEdit) -> Vec<(u32, u32)> {
+pub(crate) fn shift_runs_on_axis(runs: &[(u32, u32)], edit: &AxisEdit) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::with_capacity(runs.len() + 1);
     let mut append = |lo: u32, hi: u32| match out.last_mut() {
         Some(prev) if prev.1 + 1 >= lo => prev.1 = prev.1.max(hi),
@@ -82,7 +82,7 @@ pub(super) fn shift_runs_on_axis(runs: &[(u32, u32)], edit: &AxisEdit) -> Vec<(u
 
 /// Shifts explicit column width overrides (`zero_col -> px`) across column edits.
 pub fn shift_widths(widths: &BTreeMap<u32, u32>, edit: &AxisEdit) -> BTreeMap<u32, u32> {
-    if edit.axis == Axis::Row {
+    if edit.axis == Axis::Row || edit.cross.is_some() {
         return widths.clone();
     }
     widths
@@ -94,7 +94,7 @@ pub fn shift_widths(widths: &BTreeMap<u32, u32>, edit: &AxisEdit) -> BTreeMap<u3
 /// Shifts custom row heights across whole-row edits; newly inserted rows inherit the height of the
 /// row immediately above `edit.at` when present.
 pub fn shift_row_heights(heights: &RowHeights, edit: &AxisEdit) -> RowHeights {
-    if edit.axis == Axis::Col || edit.cols.is_some() {
+    if edit.axis == Axis::Col || edit.cross.is_some() {
         return heights.clone();
     }
     let mut out: RowHeights = heights

@@ -30,7 +30,7 @@ pub fn shift_filter(filter: &SheetFilter, edit: &AxisEdit) -> FilterShift {
 
     match edit.axis {
         Axis::Row => {
-            if !edit.covers_cols(box_ref.col0, box_ref.col1) {
+            if !edit.covers_box(&box_ref) {
                 return FilterShift {
                     filter: Some(updated),
                     reapply: false,
@@ -52,6 +52,12 @@ pub fn shift_filter(filter: &SheetFilter, edit: &AxisEdit) -> FilterShift {
             updated.hidden = shift_runs_on_axis(&filter.hidden, edit);
         }
         Axis::Col => {
+            if !edit.covers_box(&box_ref) {
+                return FilterShift {
+                    filter: Some(updated),
+                    reapply: false,
+                };
+            }
             let Some((new_c0, new_c1)) = edit.shift_span(box_ref.col0, box_ref.col1) else {
                 return removed;
             };

@@ -172,6 +172,16 @@ mod tests {
     }
 
     #[test]
+    fn the_comma_style_code_groups_digits_and_pads_negatives_and_zero() {
+        let comma = r#"_(* #,##0.00_);_(* \(#,##0.00\);_(* "-"??_);_(@_)"#;
+        let flat = |raw: &str| format_for_page(comma, raw).unwrap().flat();
+        assert!(flat("1234.5").contains("1,234.50"));
+        assert!(flat("-1234.5").contains("(1,234.50)"));
+        assert!(flat("0").contains('-') && !flat("0").contains("0.00"));
+        assert!(!flat("1234.5").contains('$') && !flat("1234.5").contains('₩'));
+    }
+
+    #[test]
     fn a_number_in_a_text_format_cell_shows_as_text_does() {
         use easyoffice_formats::CellValueKind::Number;
         for raw in [

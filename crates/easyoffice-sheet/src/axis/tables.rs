@@ -25,7 +25,7 @@ pub fn shift_table(table: &SheetTable, edit: &AxisEdit) -> Option<SheetTable> {
     match edit.axis {
         Axis::Row => {
             let box_ref = table.range;
-            if !edit.covers_cols(box_ref.col0, box_ref.col1) {
+            if !edit.covers_box(&box_ref) {
                 return Some(updated);
             }
             let row_deleted = |r: u32| {
@@ -41,6 +41,9 @@ pub fn shift_table(table: &SheetTable, edit: &AxisEdit) -> Option<SheetTable> {
         }
         Axis::Col => {
             let box_ref = table.range;
+            if !edit.covers_box(&box_ref) {
+                return Some(updated);
+            }
             let (new_c0, new_c1) = edit.shift_span(box_ref.col0, box_ref.col1)?;
             updated.range.col0 = new_c0;
             updated.range.col1 = new_c1;

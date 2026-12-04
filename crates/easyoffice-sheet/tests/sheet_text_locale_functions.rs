@@ -264,7 +264,7 @@ fn phonetic_extracts_ruby_falls_back_to_cell_and_tracks_edits() {
             kind: EditKind::Insert,
             at: 0,
             count: 1,
-            cols: None,
+            cross: None,
         },
         AxisBudget::default(),
     )

@@ -14,7 +14,7 @@
 //! order of evaluation has to be known in advance.
 
 use crate::array::Grid;
-use crate::axis::{shift_runs, Axis, AxisEdit};
+use crate::axis::{shift_runs, shift_runs_on_axis, Axis, AxisEdit};
 use crate::memo::CellMap;
 use crate::{
     EvalContext, EvaluatedCellValue as V, FormulaError, MemoTable, PackedCellCoordinate,
@@ -182,7 +182,7 @@ impl SheetLock {
             let mut out = Vec::with_capacity(list.len());
             for &(row, first, last) in list {
                 if by_rows {
-                    if let Some((lo, hi)) = edit.cols {
+                    if let Some((lo, hi)) = edit.cross {
                         if first < lo {
                             out.push((row, first, last.min(lo - 1)));
                         }
@@ -197,15 +197,17 @@ impl SheetLock {
                     } else {
                         out.extend(edit.map_index(row).map(|moved| (moved, first, last)));
                     }
-                } else {
+                } else if edit.covers_cross(row, row) {
                     out.extend(
-                        shift_runs(&[(first, last)], edit)
+                        shift_runs_on_axis(&[(first, last)], edit)
                             .into_iter()
                             .map(|(a, b)| (row, a, b)),
                     );
+                } else {
+                    out.push((row, first, last));
                 }
             }
-            if by_rows && edit.cols.is_some() {
+            if by_rows && edit.cross.is_some() {
                 out.sort_unstable();
             }
             out

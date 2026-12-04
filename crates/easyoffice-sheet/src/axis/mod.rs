@@ -17,6 +17,7 @@ mod tables;
 pub use apply::{AxisBudget, AxisEditReport};
 pub use filter::{shift_filter, FilterShift};
 pub use formula::rewrite_formula_refs;
+pub(crate) use layout::shift_runs_on_axis;
 pub use layout::{shift_boxes, shift_row_heights, shift_runs, shift_widths};
 pub use links::{follow_sheet_change_links, shift_link_targets};
 pub use names::{follow_sheet_change_names, shift_names};
@@ -25,7 +26,7 @@ pub use sheet_ref::{quote_sheet_name, rewrite_sheet_names, SheetChange};
 pub use tables::{shift_table, shift_tables};
 
 use crate::PackedCellCoordinate;
-use easyoffice_formats::EasyOfficeError;
+use easyoffice_formats::{CellBox, EasyOfficeError};
 
 /// Maximum rows permitted in a single row insert/delete operation.
 pub const MAX_ROWS_PER_EDIT: u32 = 10_000;
@@ -48,15 +49,26 @@ pub enum EditKind {
 
 /// Validated structural insertion or deletion at zero-based index `at` of length `count`.
 ///
-/// Row edits may optionally carry an inclusive zero-based column range `cols` to support
-/// range-scoped row insertions/deletions.
+/// An edit may carry an inclusive zero-based `cross` range on the other axis to scope it to a block of
+/// cells: a row edit to some columns (cells shift down or up) and a column edit to some rows (cells shift
+/// right or left).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AxisEdit {
     pub axis: Axis,
     pub kind: EditKind,
     pub at: u32,
     pub count: u32,
-    pub cols: Option<(u32, u32)>,
+    pub cross: Option<(u32, u32)>,
+}
+
+impl Axis {
+    /// The other axis.
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Row => Self::Col,
+            Self::Col => Self::Row,
+        }
+    }
 }
 
 impl AxisEdit {
@@ -81,38 +93,73 @@ impl AxisEdit {
             kind,
             at,
             count,
-            cols: None,
+            cross: None,
         })
     }
 
     /// Scopes a row edit to inclusive zero-based columns `first..=last`.
-    pub fn with_cols(mut self, first: u32, last: u32) -> Result<Self, EasyOfficeError> {
-        if self.axis != Axis::Row || first > last || last >= PackedCellCoordinate::MAX_COLS {
+    pub fn with_cols(self, first: u32, last: u32) -> Result<Self, EasyOfficeError> {
+        self.scoped(Axis::Row, first, last, PackedCellCoordinate::MAX_COLS)
+    }
+
+    /// Scopes a column edit to inclusive zero-based rows `first..=last`.
+    pub fn with_rows(self, first: u32, last: u32) -> Result<Self, EasyOfficeError> {
+        self.scoped(Axis::Col, first, last, PackedCellCoordinate::MAX_ROWS)
+    }
+
+    fn scoped(
+        mut self,
+        axis: Axis,
+        first: u32,
+        last: u32,
+        cross_extent: u32,
+    ) -> Result<Self, EasyOfficeError> {
+        if self.axis != axis || first > last || last >= cross_extent {
             return Err(EasyOfficeError::InvalidArgument(
-                "열 범위 지정 행 편집이 올바르지 않습니다.".to_string(),
+                "범위를 지정한 행·열 편집이 올바르지 않습니다.".to_string(),
             ));
         }
-        self.cols =
-            (!(first == 0 && last + 1 == PackedCellCoordinate::MAX_COLS)).then_some((first, last));
+        self.cross = (!(first == 0 && last + 1 == cross_extent)).then_some((first, last));
         Ok(self)
     }
 
-    /// Returns `true` when `c0..=c1` falls completely inside the edit's column scope.
+    /// The `cross` index range of `b`: its columns for a row edit, its rows for a column edit.
     #[inline]
-    pub const fn covers_cols(&self, c0: u32, c1: u32) -> bool {
-        match self.cols {
-            None => true,
-            Some((lo, hi)) => c0 >= lo && c1 <= hi,
+    const fn cross_of(&self, b: &CellBox) -> (u32, u32) {
+        match self.axis {
+            Axis::Row => (b.col0, b.col1),
+            Axis::Col => (b.row0, b.row1),
         }
     }
 
-    /// Returns `true` when `c0..=c1` partially intersects the edit's column scope.
+    /// Returns `true` when `lo..=hi` on the cross axis falls completely inside the edit's scope.
     #[inline]
-    pub const fn straddles_cols(&self, c0: u32, c1: u32) -> bool {
-        match self.cols {
-            None => false,
-            Some((lo, hi)) => c0 <= hi && c1 >= lo && !(c0 >= lo && c1 <= hi),
+    pub const fn covers_cross(&self, lo: u32, hi: u32) -> bool {
+        match self.cross {
+            None => true,
+            Some((from, to)) => lo >= from && hi <= to,
         }
+    }
+
+    /// Returns `true` when `b` lies completely inside the edit's scope.
+    #[inline]
+    pub const fn covers_box(&self, b: &CellBox) -> bool {
+        let (lo, hi) = self.cross_of(b);
+        self.covers_cross(lo, hi)
+    }
+
+    /// Returns `true` when `b` reaches the edit and only partly overlaps its scope, so the edit would tear it.
+    #[inline]
+    pub const fn straddles_box(&self, b: &CellBox) -> bool {
+        let Some((from, to)) = self.cross else {
+            return false;
+        };
+        let (lo, hi) = self.cross_of(b);
+        let along_end = match self.axis {
+            Axis::Row => b.row1,
+            Axis::Col => b.col1,
+        };
+        along_end >= self.at && lo <= to && hi >= from && !(lo >= from && hi <= to)
     }
 
     /// Exclusive upper index limit along `self.axis`.
@@ -156,10 +203,20 @@ impl AxisEdit {
         }
     }
 
+    /// Whether the cell at `row`, `col` lies outside the block a scoped edit moves.
+    #[inline]
+    const fn outside_scope(&self, row: u32, col: u32) -> bool {
+        let across = match self.axis {
+            Axis::Row => col,
+            Axis::Col => row,
+        };
+        !self.covers_cross(across, across)
+    }
+
     /// Forward-maps a packed cell coordinate (`None` if removed or pushed beyond grid bounds).
     pub fn map_coord(&self, coord: PackedCellCoordinate) -> Option<PackedCellCoordinate> {
         let (row, col) = (coord.row(), coord.col());
-        if self.axis == Axis::Row && !self.covers_cols(col, col) {
+        if self.outside_scope(row, col) {
             return Some(coord);
         }
         let (next_r, next_c) = match self.axis {
@@ -172,7 +229,7 @@ impl AxisEdit {
     /// Reverse-maps a packed cell coordinate back to its pre-edit slot (`None` if newly inserted).
     pub fn unmap_coord(&self, coord: PackedCellCoordinate) -> Option<PackedCellCoordinate> {
         let (row, col) = (coord.row(), coord.col());
-        if self.axis == Axis::Row && !self.covers_cols(col, col) {
+        if self.outside_scope(row, col) {
             return Some(coord);
         }
         let (prev_r, prev_c) = match self.axis {

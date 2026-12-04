@@ -71,7 +71,7 @@ fn anchor_cell_deleted(rule: &CfRule, edit: &AxisEdit) -> bool {
     let Some(first) = rule.ranges.first() else {
         return false;
     };
-    if edit.axis == Axis::Row && !edit.covers_cols(first.col0, first.col1) {
+    if !edit.covers_box(first) {
         return false;
     }
     let anchor_idx = match edit.axis {
@@ -162,6 +162,28 @@ mod tests {
         assert_eq!(rules.cf[0].ranges[0], rows(1, 7));
         assert!(matches!(&rules.cf[0].kind, CfKind::CellIs { a, .. } if a == "=$A$11"));
         assert_eq!(rules.cf[1].ranges[0], rows(12, 14));
+    }
+
+    #[test]
+    fn a_row_bounded_column_insert_moves_the_ranges_inside_its_rows_only() {
+        let at = |r: u32, c0: u32, c1: u32| CellBox {
+            row0: r,
+            col0: c0,
+            row1: r,
+            col1: c1,
+        };
+        let mut rules = SheetRules {
+            cf: vec![cell_is(at(1, 3, 4), "=C2"), cell_is(at(2, 3, 4), "5")],
+            ..SheetRules::default()
+        };
+        let edit = AxisEdit::new(Axis::Col, EditKind::Insert, 2, 1)
+            .unwrap()
+            .with_rows(1, 1)
+            .unwrap();
+        assert!(shift_rules(&mut rules, "S", "S", &edit));
+        assert_eq!(rules.cf[0].ranges[0], at(1, 4, 5), "row 2 moves right");
+        assert!(matches!(&rules.cf[0].kind, CfKind::CellIs { a, .. } if a == "=D2"));
+        assert_eq!(rules.cf[1].ranges[0], at(2, 3, 4), "row 3 stays");
     }
 
     #[test]

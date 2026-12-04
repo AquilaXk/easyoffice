@@ -114,14 +114,11 @@ impl WorkbookEngine {
         })?;
         let started = Instant::now();
         let target_name = self.sheets()[target].name.clone();
-        if edit.cols.is_some() {
+        if edit.cross.is_some() {
             let tables = self.tables.tables_of(&target_name);
-            if tables
-                .iter()
-                .any(|t| t.range.row1 >= edit.at && edit.straddles_cols(t.range.col0, t.range.col1))
-            {
+            if tables.iter().any(|t| edit.straddles_box(&t.range)) {
                 return Err(EasyOfficeError::InvalidArgument(
-                    "표 범위를 가로질러 셀을 내릴 수 없습니다.".to_string(),
+                    "표 범위를 가로질러 셀을 밀 수 없습니다.".to_string(),
                 ));
             }
         }

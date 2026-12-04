@@ -303,6 +303,65 @@ fn a_row_edit_answers_the_in_workbook_link_targets_it_moves() {
     assert!(StrictJsonValue::get_field(plain.as_object().unwrap(), "linkTargets").is_none());
 }
 
+/// 셀을 오른쪽으로 밀기 (PD-448): a column insert scoped to `rows` moves the cells of those rows, their references and merges.
+#[test]
+fn a_column_edit_scoped_to_rows_shifts_cells_right_and_left_with_their_references() {
+    let id = open_with(&[
+        ("S!B2", "10"),
+        ("S!C2", "20"),
+        ("S!D2", "=B2+C2"),
+        ("S!C3", "5"),
+        ("T!A1", "=S!C2"),
+    ]);
+    let edit = |op: &str, extra: &str| {
+        format!(
+            r#"{{"sessionAction":"structure","session":"{id}","sheet":"S","axis":"col","op":"{op}","at":3,"count":1,"rows":[2,2]{extra}}}"#
+        )
+    };
+    let res = call(&edit(
+        "insert",
+        r#","merges":["D2:E2","D3:E3"],"widths":[[3,90]]"#,
+    ));
+    let formulas = field(&res, "formulas").to_json_string();
+    assert!(
+        formulas.contains(r#""cell":"E2","value":"=B2+D2""#),
+        "{formulas}"
+    );
+    assert!(
+        formulas.contains(r#""sheet":"T","cell":"A1","value":"=S!D2""#),
+        "{formulas}"
+    );
+    assert_eq!(
+        field(&res, "merges").to_json_string(),
+        "[\"E2:F2\",\"D3:E3\"]"
+    );
+    assert_eq!(
+        field(&res, "widths").to_json_string(),
+        "[[3,90]]",
+        "a cell shift leaves the widths"
+    );
+    // C3 of another row did not move, so a formula that reads it keeps its text.
+    let back = call(&edit("delete", ""));
+    let formulas = field(&back, "formulas").to_json_string();
+    assert!(
+        formulas.contains(r#""cell":"D2","value":"=B2+C2""#),
+        "{formulas}"
+    );
+
+    // A merge that the block tears and a bad scope change nothing.
+    let torn = edit("insert", r#","merges":["C2:C3"]"#);
+    assert!(EasyOfficeIpcRouter::dispatch("evaluate_sheet", &torn).is_err());
+    for rows in ["[3,2]", "[0,1]", "[1]", "[2,1048577]", r#"["a","b"]"#] {
+        let body = format!(
+            r#"{{"sessionAction":"structure","session":"{id}","sheet":"S","axis":"col","op":"insert","at":3,"count":1,"rows":{rows}}}"#
+        );
+        assert!(
+            EasyOfficeIpcRouter::dispatch("evaluate_sheet", &body).is_err(),
+            "{rows}"
+        );
+    }
+}
+
 #[test]
 fn hostile_link_targets_are_refused_before_the_session_changes() {
     let id = open_with(&[("S!A1", "1")]);
