@@ -26,6 +26,8 @@ fn docx_field_begin(shape: &TocShape) -> String {
         .source
         .instruction(shape.dots.is_none())
         .unwrap_or_else(|| format!(" TOC \\o \"1-{levels}\" \\h{no_pages} "));
+    // The label and the kept switches are text of the file or of the page: they are escaped like every other text.
+    let instruction = crate::XmlSanitizer::escape(&instruction);
     format!(
         "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{instruction}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>"
     )

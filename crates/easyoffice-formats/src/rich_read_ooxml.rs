@@ -971,12 +971,7 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
             warnings.push(note);
         }
     }
-    if walker.dropped_merges > 0 {
-        warnings.push(format!(
-            "표의 병합 {}곳은 범위를 벗어나거나 겹쳐 가져오지 않았습니다.",
-            walker.dropped_merges
-        ));
-    }
+    generated::push_drop_warnings(walker.dropped_merges, &walker.generated, &mut warnings);
     Ok((
         RichDocument {
             title,

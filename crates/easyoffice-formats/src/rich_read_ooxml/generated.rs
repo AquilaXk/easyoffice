@@ -16,6 +16,27 @@ pub(super) struct GeneratedFields {
     depth: usize,
     block: Option<(usize, RichTocSource)>,
     marks: usize,
+    dropped_marks: usize,
+}
+
+/// What the reader left out of the body, as the warnings of the open (a bound was met): merged table regions that were
+/// invalid (`dropped_merges`), and the index entry marks past [`MAX_INDEX_MARKS`].
+pub(super) fn push_drop_warnings(
+    dropped_merges: usize,
+    generated: &GeneratedFields,
+    warnings: &mut Vec<String>,
+) {
+    if dropped_merges > 0 {
+        warnings.push(format!(
+            "표의 병합 {dropped_merges}곳은 범위를 벗어나거나 겹쳐 가져오지 않았습니다."
+        ));
+    }
+    if generated.dropped_marks > 0 {
+        warnings.push(format!(
+            "색인 항목 {}개는 한도({MAX_INDEX_MARKS}개)를 넘어 불러오지 않았고 저장하면 사라집니다.",
+            generated.dropped_marks
+        ));
+    }
 }
 
 impl DocxWalker {
@@ -76,6 +97,7 @@ impl DocxWalker {
 
     fn push_index_mark(&mut self, code: String) -> Result<(), EasyOfficeError> {
         if self.generated.marks >= MAX_INDEX_MARKS {
+            self.generated.dropped_marks += 1;
             return Ok(());
         }
         self.generated.marks += 1;

@@ -116,10 +116,12 @@ pub(crate) fn parse_toc(
             match opt_str(source, "kind")? {
                 Some("captions") => RichTocSource::Captions {
                     label: opt_str(source, "label")?.unwrap_or_default().to_string(),
+                    switches: opt_str(source, "switches")?.map(str::to_string),
                 },
                 Some("index") => RichTocSource::Index {
                     columns: opt_bounded(source, "columns", 1, 255)?.unwrap_or(1) as u8,
                     right_align: opt_bool(source, "rightAlign")?,
+                    switches: opt_str(source, "switches")?.map(str::to_string),
                 },
                 _ => return Err(invalid("구조화 저장: 'tocSource.kind'를 알 수 없습니다.")),
             }
@@ -145,21 +147,32 @@ pub(crate) fn write_toc(out: &mut String, p: &RichParagraph) {
     }
     match p.block_source() {
         RichTocSource::Headings => {}
-        RichTocSource::Captions { label } => {
+        RichTocSource::Captions { label, switches } => {
             out.push_str(",\"tocSource\":{\"kind\":\"captions\",\"label\":");
             push_json_str(out, label);
-            out.push('}');
+            write_switches(out, switches.as_deref());
         }
         RichTocSource::Index {
             columns,
             right_align,
+            switches,
         } => {
             let _ = write!(
                 out,
-                ",\"tocSource\":{{\"kind\":\"index\",\"columns\":{columns},\"rightAlign\":{right_align}}}"
+                ",\"tocSource\":{{\"kind\":\"index\",\"columns\":{columns},\"rightAlign\":{right_align}"
             );
+            write_switches(out, switches.as_deref());
         }
     }
+}
+
+/// The kept switches of a block's instruction and the end of its `tocSource` object.
+fn write_switches(out: &mut String, switches: Option<&str>) {
+    if let Some(text) = switches {
+        out.push_str(",\"switches\":");
+        push_json_str(out, text);
+    }
+    out.push('}');
 }
 
 /// The paragraph flags of the open JSON: `pageBreakBefore`, `caption` and `sectionBreak`.

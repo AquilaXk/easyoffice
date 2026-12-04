@@ -1,8 +1,9 @@
 //! What a generated block of a document lists (ECMA-376-1 §17.16.5.68 `TOC`, §17.16.5.30 `INDEX`): the headings of
 //! the outline (the table of contents), the captions of one label (`TOC \c "그림"`, a table of figures) or the
 //! entries marked with `XE` fields (an index). The instruction of the field around the block is read and written
-//! as this value, never kept as text: a file's instruction is untrusted, so only the switches below are taken
-//! and every bound is checked (a value past one reads as no block, fail-closed).
+//! as this value. The switches the editor does not set (`\b \f \p \r \s \t`, the language of `\z`, ...) are kept as
+//! checked text in `switches` and written back as they were. A file's instruction is untrusted: only the shapes below
+//! are taken and every bound is checked (a value past one reads as no block, fail-closed).
 
 /// Longest caption label of a table of figures, in characters.
 pub const MAX_CAPTION_LABEL_CHARS: usize = 40;
@@ -10,19 +11,31 @@ pub const MAX_CAPTION_LABEL_CHARS: usize = 40;
 pub const MAX_INDEX_COLUMNS: u8 = 4;
 /// Longest block instruction taken from a file, in bytes (the same bound as other kept fields).
 const MAX_BLOCK_INSTRUCTION_BYTES: usize = 256;
+/// Longest text of kept switches, in bytes.
+pub const MAX_SWITCHES_BYTES: usize = 200;
+/// The switches a new table of figures and a new index get (the lists link to their entries; Korean, heading letters).
+const DEFAULT_CAPTION_SWITCHES: &str = "\\h \\z";
 /// Language id of Korean (`\z`), written so the reference sorts the index by Korean rules.
-const INDEX_LANGUAGE_KOREAN: u16 = 1042;
+const DEFAULT_INDEX_SWITCHES: &str = "\\h \"A\" \\z \"1042\"";
 
-/// The source a generated block is made from.
+/// The source a generated block is made from. `switches` is the instruction's other switches as the file had them
+/// (`None`: the defaults of a block made in the editor).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum RichTocSource {
     /// The headings of the outline (`TOC \o "1-3" \h`).
     #[default]
     Headings,
     /// The captions of one label (`TOC \h \z \c "그림"`).
-    Captions { label: String },
+    Captions {
+        label: String,
+        switches: Option<String>,
+    },
     /// The marked entries (`INDEX \e "<tab>" \c "2"`); `right_align` puts the page numbers at the right margin.
-    Index { columns: u8, right_align: bool },
+    Index {
+        columns: u8,
+        right_align: bool,
+        switches: Option<String>,
+    },
 }
 
 /// A caption label as the block keeps it: 1 to [`MAX_CAPTION_LABEL_CHARS`] characters without a quote or a control
@@ -34,13 +47,35 @@ pub fn safe_caption_label(label: &str) -> Option<&str> {
     valid.then_some(label)
 }
 
+/// Kept switches as the block keeps them: at most [`MAX_SWITCHES_BYTES`], no control character but a tab, quotes in pairs.
+pub fn safe_switches(switches: &str) -> Option<&str> {
+    let valid = switches.len() <= MAX_SWITCHES_BYTES
+        && !switches.chars().any(|c| c.is_control() && c != '\t')
+        && switches.matches('"').count().is_multiple_of(2)
+        && instruction_words(switches).is_some();
+    valid.then_some(switches)
+}
+
 impl RichTocSource {
-    /// The source checked against its bounds: a label of [`safe_caption_label`] and 1 to [`MAX_INDEX_COLUMNS`] columns.
+    /// The source checked against its bounds: a label of [`safe_caption_label`], 1 to [`MAX_INDEX_COLUMNS`] columns and
+    /// switches of [`safe_switches`].
     pub fn checked(self) -> Option<Self> {
         let valid = match &self {
             Self::Headings => true,
-            Self::Captions { label } => safe_caption_label(label).is_some(),
-            Self::Index { columns, .. } => (1..=MAX_INDEX_COLUMNS).contains(columns),
+            Self::Captions { label, switches } => {
+                safe_caption_label(label).is_some()
+                    && switches
+                        .as_deref()
+                        .is_none_or(|s| safe_switches(s).is_some())
+            }
+            Self::Index {
+                columns, switches, ..
+            } => {
+                (1..=MAX_INDEX_COLUMNS).contains(columns)
+                    && switches
+                        .as_deref()
+                        .is_none_or(|s| safe_switches(s).is_some())
+            }
         };
         valid.then_some(self)
     }
@@ -50,17 +85,20 @@ impl RichTocSource {
     pub(crate) fn instruction(&self, no_pages: bool) -> Option<String> {
         match self {
             Self::Headings => None,
-            Self::Captions { label } => Some(format!(
-                " TOC \\h \\z{} \\c \"{label}\" ",
+            Self::Captions { label, switches } => Some(format!(
+                " TOC {}{} \\c \"{label}\" ",
+                switches.as_deref().unwrap_or(DEFAULT_CAPTION_SWITCHES),
                 if no_pages { " \\n" } else { "" }
             )),
             Self::Index {
                 columns,
                 right_align,
+                switches,
             } => {
                 let separator = if *right_align { "\t" } else { ", " };
                 Some(format!(
-                    " INDEX \\e \"{separator}\" \\h \"A\" \\c \"{columns}\" \\z \"{INDEX_LANGUAGE_KOREAN}\" "
+                    " INDEX \\e \"{separator}\" {} \\c \"{columns}\" ",
+                    switches.as_deref().unwrap_or(DEFAULT_INDEX_SWITCHES)
                 ))
             }
         }
@@ -104,6 +142,27 @@ fn instruction_words(instruction: &str) -> Option<Vec<(bool, String)>> {
     Some(words)
 }
 
+/// The words after the verb that are not one of `own` (a switch the editor sets, with its quoted argument when it has one),
+/// as text again.
+fn other_switches(words: &[(bool, String)], own: &[(&str, bool)]) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    let mut at = 1;
+    while at < words.len() {
+        let (quoted, word) = &words[at];
+        let own_switch = own
+            .iter()
+            .find(|(name, _)| !quoted && word.eq_ignore_ascii_case(name));
+        at += 1;
+        match own_switch {
+            Some((_, true)) if words.get(at).is_some_and(|(q, _)| *q) => at += 1,
+            Some(_) => {}
+            None if *quoted => kept.push(format!("\"{word}\"")),
+            None => kept.push(word.clone()),
+        }
+    }
+    kept.join(" ")
+}
+
 /// The source an instruction names: `TOC` with `\c "label"` (a table of figures) or `INDEX`. `None` for the headings
 /// (that is `TOC \o`), for an unknown instruction, one past the bounds or one with a control character other than the
 /// tab of `\e`.
@@ -132,9 +191,11 @@ pub fn parse_block_instruction(instruction: &str) -> Option<RichTocSource> {
     match verb.as_str() {
         "TOC" => {
             let label = safe_caption_label(argument("\\c")?)?;
-            Some(RichTocSource::Captions {
+            RichTocSource::Captions {
                 label: label.to_string(),
-            })
+                switches: Some(other_switches(&words, &[("\\c", true), ("\\n", false)])),
+            }
+            .checked()
         }
         "INDEX" => {
             let columns = match argument("\\c") {
@@ -145,6 +206,7 @@ pub fn parse_block_instruction(instruction: &str) -> Option<RichTocSource> {
             RichTocSource::Index {
                 columns,
                 right_align,
+                switches: Some(other_switches(&words, &[("\\c", true), ("\\e", true)])),
             }
             .checked()
         }
@@ -156,13 +218,25 @@ pub fn parse_block_instruction(instruction: &str) -> Option<RichTocSource> {
 mod tests {
     use super::*;
 
+    fn captions(label: &str) -> RichTocSource {
+        RichTocSource::Captions {
+            label: label.to_string(),
+            switches: None,
+        }
+    }
+
     #[test]
-    fn caption_instruction_round_trips() {
-        let source = RichTocSource::Captions {
-            label: "그림".to_string(),
+    fn caption_instruction_round_trips_through_its_defaults() {
+        let text = captions("그림").instruction(false).unwrap();
+        assert!(text.contains("\\h \\z"), "{text}");
+        let Some(RichTocSource::Captions { label, switches }) = parse_block_instruction(&text)
+        else {
+            panic!("captions expected");
         };
-        let text = source.instruction(false).unwrap();
-        assert_eq!(parse_block_instruction(&text), Some(source));
+        assert_eq!(
+            (label.as_str(), switches.as_deref()),
+            ("그림", Some("\\h \\z"))
+        );
     }
 
     #[test]
@@ -171,10 +245,47 @@ mod tests {
             let source = RichTocSource::Index {
                 columns: 2,
                 right_align,
+                switches: None,
             };
             let text = source.instruction(false).unwrap();
-            assert_eq!(parse_block_instruction(&text), Some(source));
+            let Some(RichTocSource::Index {
+                columns,
+                right_align: back,
+                switches,
+            }) = parse_block_instruction(&text)
+            else {
+                panic!("index expected");
+            };
+            assert_eq!((columns, back), (2, right_align));
+            assert_eq!(switches.as_deref(), Some("\\h \"A\" \\z \"1042\""));
         }
+    }
+
+    #[test]
+    fn switches_of_a_file_are_written_back_as_they_were() {
+        let file = "INDEX \\b \"부록\" \\f \"x\" \\h \"가\" \\z \"1033\" \\r \\e \"\t\" \\c \"3\"";
+        let source = parse_block_instruction(file).unwrap();
+        let again = source.instruction(false).unwrap();
+        for kept in [
+            "\\b \"부록\"",
+            "\\f \"x\"",
+            "\\h \"가\"",
+            "\\z \"1033\"",
+            "\\r",
+        ] {
+            assert!(again.contains(kept), "{kept}: {again}");
+        }
+        assert_eq!(parse_block_instruction(&again), Some(source));
+        let figures = parse_block_instruction("TOC \\c \"표\" \\p \" \" \\t \"A,1\" \\n").unwrap();
+        let text = figures.instruction(false).unwrap();
+        assert!(
+            text.contains("\\p \" \"") && text.contains("\\t \"A,1\""),
+            "{text}"
+        );
+        assert!(
+            !text.contains("\\n"),
+            "the page switch follows the entries, not the file: {text}"
+        );
     }
 
     #[test]
@@ -195,5 +306,20 @@ mod tests {
         let huge = format!("INDEX \\z \"{}\"", "1".repeat(400));
         assert_eq!(parse_block_instruction(&huge), None);
         assert_eq!(parse_block_instruction("TOC \\c \"unterminated"), None);
+        let long_switches = format!("TOC \\c \"x\" \\t \"{}\"", "a".repeat(220));
+        assert_eq!(parse_block_instruction(&long_switches), None);
+    }
+
+    #[test]
+    fn a_label_with_markup_characters_stays_a_label() {
+        for label in ["A&B", "<", ">", "</w:instrText></w:r>"] {
+            assert_eq!(
+                parse_block_instruction(&captions(label).instruction(false).unwrap()),
+                Some(RichTocSource::Captions {
+                    label: label.to_string(),
+                    switches: Some("\\h \\z".to_string())
+                })
+            );
+        }
     }
 }
