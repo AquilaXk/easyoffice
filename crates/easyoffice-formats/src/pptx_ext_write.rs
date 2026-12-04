@@ -17,6 +17,7 @@ use crate::rich_slide::{pt_to_emu, SlideTextAlign};
 use crate::rich_slide_ext::{
     hex6, AnimClass, AnimDir, AnimEffect, AnimStart, ElementFx, MediaPlaybackOpts, SlideAnim,
     SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideParaFmt, SlideShadow,
+    SHAPE_FILTERS, SPLIT_FILTERS,
 };
 
 mod text_fx;
@@ -367,6 +368,17 @@ pub(crate) fn preset_of(a: &SlideAnim) -> (u8, u8) {
         AnimEffect::Zoom => (53, 16),
         AnimEffect::Spin => (8, 0),
         AnimEffect::GrowShrink => (6, 0),
+        // Box, circle, diamond and plus are the shape presets; the second digit of the subtype is 1 in, 2 out.
+        AnimEffect::Shape => (
+            [6, 4, 8, 13][usize::from(a.option & 3)],
+            if a.class == AnimClass::Exit { 32 } else { 16 },
+        ),
+        AnimEffect::Wheel => (21, a.option),
+        AnimEffect::Split => (16, [26, 42, 21, 37][usize::from(a.option & 3)]),
+        AnimEffect::Float => (42, 0),
+        AnimEffect::Pulse => (26, 0),
+        AnimEffect::LineColor => (7, 2),
+        AnimEffect::Teeter => (32, 0),
         // The preset id 0 is the custom path, whose path travels in `p:animMotion`.
         AnimEffect::MotionPath => (0, 0),
     }
@@ -413,6 +425,58 @@ fn behaviors(out: &mut String, ids: &mut Ids, a: &SlideAnim, spid: usize) {
             let _ = write!(
                 out,
                 "<p:animScale><p:cBhvr><p:cTn id=\"{}\" dur=\"{dur}\" fill=\"hold\"/><p:tgtEl><p:spTgt spid=\"{spid}\"/></p:tgtEl></p:cBhvr><p:by x=\"150000\" y=\"150000\"/></p:animScale>",
+                ids.next()
+            );
+        }
+        AnimEffect::Shape => {
+            let name = SHAPE_FILTERS[usize::from(a.option & 3)];
+            let way = if entering { "in" } else { "out" };
+            anim_effect(out, ids, spid, entering, &format!("{name}({way})"), dur);
+        }
+        AnimEffect::Wheel => anim_effect(
+            out,
+            ids,
+            spid,
+            entering,
+            &format!("wheel({})", a.option),
+            dur,
+        ),
+        AnimEffect::Split => anim_effect(
+            out,
+            ids,
+            spid,
+            entering,
+            SPLIT_FILTERS[usize::from(a.option & 3)],
+            dur,
+        ),
+        AnimEffect::Float => {
+            let (from, to) = if entering {
+                ("#ppt_y+.1", "#ppt_y")
+            } else {
+                ("#ppt_y", "#ppt_y+.1")
+            };
+            anim_num(out, ids, spid, "ppt_y", (from, to), dur);
+            anim_effect(out, ids, spid, entering, "fade", dur);
+        }
+        // A pulse grows a little and comes back, a teeter turns a few degrees and comes back (`autoRev`).
+        AnimEffect::Pulse => {
+            let _ = write!(
+                out,
+                "<p:animScale><p:cBhvr><p:cTn id=\"{}\" dur=\"{dur}\" autoRev=\"1\" fill=\"hold\"/><p:tgtEl><p:spTgt spid=\"{spid}\"/></p:tgtEl></p:cBhvr><p:by x=\"105000\" y=\"105000\"/></p:animScale>",
+                ids.next()
+            );
+        }
+        AnimEffect::Teeter => {
+            let _ = write!(
+                out,
+                "<p:animRot by=\"180000\"><p:cBhvr><p:cTn id=\"{}\" dur=\"{dur}\" autoRev=\"1\" fill=\"hold\"/><p:tgtEl><p:spTgt spid=\"{spid}\"/></p:tgtEl><p:attrNameLst><p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>",
+                ids.next()
+            );
+        }
+        AnimEffect::LineColor => {
+            let _ = write!(
+                out,
+                "<p:animClr clrSpc=\"rgb\" dir=\"cw\"><p:cBhvr><p:cTn id=\"{}\" dur=\"{dur}\" autoRev=\"1\" fill=\"hold\"/><p:tgtEl><p:spTgt spid=\"{spid}\"/></p:tgtEl><p:attrNameLst><p:attrName>stroke.color</p:attrName></p:attrNameLst></p:cBhvr><p:to><a:schemeClr val=\"accent2\"/></p:to></p:animClr>",
                 ids.next()
             );
         }

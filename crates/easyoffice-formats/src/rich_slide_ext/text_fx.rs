@@ -228,6 +228,18 @@ pub fn odp_unsaved_extras_warnings(deck: &crate::RichSlideDeck) -> Vec<String> {
         equations += slide.ext.fx.iter().filter(|f| f.math.is_some()).count();
     }
     let sections = deck.settings.sections.len();
+    let new_effects = deck
+        .slides
+        .iter()
+        .flat_map(|s| &s.ext.anims)
+        .filter(|a| !a.effect.in_odp())
+        .count();
+    let actions = deck
+        .slides
+        .iter()
+        .flat_map(|s| &s.ext.fx)
+        .filter(|f| !f.action.is_none())
+        .count();
     let comments: usize = deck.slides.iter().map(|s| s.ext.comments.len()).sum();
     let text_body = deck
         .slides
@@ -236,6 +248,8 @@ pub fn odp_unsaved_extras_warnings(deck: &crate::RichSlideDeck) -> Vec<String> {
         .filter(|f| f.text_dir.is_some() || f.text_anchor.is_some())
         .count();
     [
+        (new_effects, "도형·바퀴·분할·올라오기·펄스·색 윤곽선·흔들기 애니메이션 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
+        (actions, "동작 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
         (comments, "메모 {}개는 ODP에 저장하지 않아 뺐습니다. PPTX로 저장하면 남습니다."),
         (text_body, "글 방향·세로 맞춤 {}개는 ODP에 저장하지 않아 뺐습니다. PPTX로 저장하면 남습니다."),
         (sections, "구역 {}개는 ODP에 저장하는 표준 방법이 없어 뺐습니다. PPTX로 저장하면 남습니다."),

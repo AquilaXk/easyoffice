@@ -127,6 +127,7 @@ fn pptx_roundtrip_master_theme_fills_wordart_rich_text_media_and_sound() {
                     duration_ms: 600,
                     delay_ms: 0,
                     direction: AnimDir::Bottom,
+                    option: 0,
                     path: None,
                     trigger: None,
                     sound: Some(SlideAnimSound {
@@ -142,6 +143,7 @@ fn pptx_roundtrip_master_theme_fills_wordart_rich_text_media_and_sound() {
                     duration_ms: 500,
                     delay_ms: 100,
                     direction: AnimDir::Bottom,
+                    option: 0,
                     path: None,
                     trigger: None,
                     sound: Some(SlideAnimSound {

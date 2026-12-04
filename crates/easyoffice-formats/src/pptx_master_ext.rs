@@ -369,6 +369,7 @@ pub(crate) fn read_master_elements(
                     sx,
                     sy,
                     rels: master_rels,
+                    slides: &[],
                     map,
                     cache,
                     clips: &mut clips,

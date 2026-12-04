@@ -71,6 +71,7 @@ pub mod pdf_slide;
 mod pdf_stream_parser;
 mod pdf_text_wrap;
 mod pdf_writer;
+mod pptx_action;
 mod pptx_comments;
 mod pptx_deck_settings;
 mod pptx_ext_read;

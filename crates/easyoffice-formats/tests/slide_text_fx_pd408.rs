@@ -110,6 +110,7 @@ fn anim(target: &str, class: AnimClass, effect: AnimEffect) -> SlideAnim {
         duration_ms: 1500,
         delay_ms: 0,
         direction: AnimDir::default(),
+        option: 0,
         path: None,
         trigger: None,
         sound: None,

@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::pptx_action::jump_of;
 use crate::pptx_parity_ext::parse_anim_sound;
 use crate::pptx_rich_read::{loc, resolve_rel_entry, SlideCtx};
 use crate::pptx_theme_color::{ColorSpecBuilder, PptxClrMap, PptxThemePalette};
@@ -17,7 +18,7 @@ use crate::rich_slide_ext::{
     SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow, SlideTextAnchor, SlideTextDir,
     DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT,
     MAX_SHADOW_PT, MAX_SHAPE_NAME_CHARS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SPACING_CPT,
-    MIN_LINE_SPACING_PCT,
+    MIN_LINE_SPACING_PCT, WHEEL_SPOKES,
 };
 use crate::xml_stream::{attr, XmlEvent};
 use crate::EasyOfficeError;
@@ -46,6 +47,7 @@ pub(crate) struct RawAnim {
     pub effect: AnimEffect,
     pub start: AnimStart,
     pub direction: AnimDir,
+    pub option: u8,
     pub duration_ms: u32,
     pub delay_ms: u32,
     /// `path` of the `p:animMotion` of a motion path effect, in its canonical text.
@@ -171,6 +173,7 @@ pub(crate) fn scan_fx(
     events: &[XmlEvent<'_>],
     palette: &PptxThemePalette,
     clr_map: &PptxClrMap,
+    (rels, slides): (&HashMap<String, String>, &[String]),
 ) -> FxScan {
     let mut out = FxScan {
         spid: None,
@@ -201,6 +204,13 @@ pub(crate) fn scan_fx(
                         out.spid = attr(attrs, "id").map(|s| s.into_owned());
                         out.fx.hidden =
                             attr(attrs, "hidden").is_some_and(|v| v == "1" || v == "true");
+                    }
+                    // The jump of a click or of the pointer coming over the shape (only the listed jumps, `pptx_action.rs`).
+                    ("hlinkClick", "cNvPr") if out.fx.action.click.is_none() => {
+                        out.fx.action.click = jump_of(attrs, rels, slides);
+                    }
+                    ("hlinkHover", "cNvPr") if out.fx.action.hover.is_none() => {
+                        out.fx.action.hover = jump_of(attrs, rels, slides);
                     }
                     ("xfrm", "spPr") => {
                         let rot = fnum(attrs, "rot").unwrap_or(0.0) / ANGLE_UNIT;
@@ -435,18 +445,45 @@ pub(crate) fn apply_footer_ph(
     }
 }
 
-fn effect_of(preset: u32, class: AnimClass) -> Option<AnimEffect> {
+/// The effect and its option for a preset of the file (`presetID`, `presetSubtype`); a preset the editor does not play, or a
+/// subtype an effect with an option does not know, gives the default option of the effect.
+fn effect_of(preset: u32, class: AnimClass, subtype: u32) -> Option<(AnimEffect, u8)> {
+    let plain = |e: AnimEffect| Some((e, 0));
     match (class, preset) {
-        (AnimClass::Emphasis, 8) => Some(AnimEffect::Spin),
-        (AnimClass::Emphasis, 6) => Some(AnimEffect::GrowShrink),
+        (AnimClass::Emphasis, 8) => plain(AnimEffect::Spin),
+        (AnimClass::Emphasis, 6) => plain(AnimEffect::GrowShrink),
+        (AnimClass::Emphasis, 26) => plain(AnimEffect::Pulse),
+        (AnimClass::Emphasis, 7) => plain(AnimEffect::LineColor),
+        (AnimClass::Emphasis, 32) => plain(AnimEffect::Teeter),
         (AnimClass::Emphasis, _) => None,
         // Every preset of the path class (lines, shapes, the custom path) carries its path in `p:animMotion`.
-        (AnimClass::Path, _) => Some(AnimEffect::MotionPath),
-        (_, 1) => Some(AnimEffect::Appear),
-        (_, 10) => Some(AnimEffect::Fade),
-        (_, 2) => Some(AnimEffect::Fly),
-        (_, 22) => Some(AnimEffect::Wipe),
-        (_, 53) => Some(AnimEffect::Zoom),
+        (AnimClass::Path, _) => plain(AnimEffect::MotionPath),
+        (_, 1) => plain(AnimEffect::Appear),
+        (_, 10) => plain(AnimEffect::Fade),
+        (_, 2) => plain(AnimEffect::Fly),
+        (_, 22) => plain(AnimEffect::Wipe),
+        (_, 53) => plain(AnimEffect::Zoom),
+        (_, 42) => plain(AnimEffect::Float),
+        (_, 6) => Some((AnimEffect::Shape, 0)),
+        (_, 4) => Some((AnimEffect::Shape, 1)),
+        (_, 8) => Some((AnimEffect::Shape, 2)),
+        (_, 13) => Some((AnimEffect::Shape, 3)),
+        (_, 21) => {
+            let spokes = u8::try_from(subtype)
+                .ok()
+                .filter(|s| WHEEL_SPOKES.contains(s));
+            Some((AnimEffect::Wheel, spokes.unwrap_or(4)))
+        }
+        (_, 16) => {
+            let way = match subtype {
+                26 => 0,
+                42 => 1,
+                21 => 2,
+                37 => 3,
+                _ => AnimEffect::Split.default_option(class),
+            };
+            Some((AnimEffect::Split, way))
+        }
         _ => None,
     }
 }
@@ -497,16 +534,18 @@ pub(crate) fn parse_timing(
                             Some("afterEffect") => Some(AnimStart::AfterPrevious),
                             _ => None,
                         };
-                        let effect =
-                            num::<u32>(attrs, "presetID").and_then(|p| effect_of(p, class));
-                        if let (Some(start), Some(effect)) = (start, effect) {
-                            let direction = dir_of(num::<u32>(attrs, "presetSubtype").unwrap_or(4));
+                        let subtype = num::<u32>(attrs, "presetSubtype").unwrap_or(4);
+                        let effect = num::<u32>(attrs, "presetID")
+                            .and_then(|p| effect_of(p, class, subtype));
+                        if let (Some(start), Some((effect, option))) = (start, effect) {
+                            let direction = dir_of(subtype);
                             let raw = RawAnim {
                                 spid: String::new(),
                                 class,
                                 effect,
                                 start,
                                 direction,
+                                option,
                                 duration_ms: 0,
                                 delay_ms: 0,
                                 path: None,
@@ -817,6 +856,7 @@ pub(crate) fn finish_ext(
             duration_ms: raw.duration_ms,
             delay_ms: raw.delay_ms,
             direction: raw.direction,
+            option: raw.option,
             path: raw.path,
             trigger,
             sound: raw.sound,

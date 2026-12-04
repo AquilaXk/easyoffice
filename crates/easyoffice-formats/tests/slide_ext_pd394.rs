@@ -104,6 +104,7 @@ fn anim(target: &str, class: AnimClass, effect: AnimEffect, start: AnimStart) ->
         } else {
             AnimDir::default()
         },
+        option: effect.default_option(class),
         path: None,
         trigger: None,
         sound: None,

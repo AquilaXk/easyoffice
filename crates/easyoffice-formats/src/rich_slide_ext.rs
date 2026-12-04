@@ -15,6 +15,8 @@ use crate::rich_slide_media::MediaClip;
 pub use crate::rich_slide_table::TableSpan;
 use crate::{EasyOfficeError, RichImage};
 
+mod action;
+mod anim_ext;
 mod comments;
 mod deck;
 mod parity;
@@ -22,6 +24,9 @@ mod shows;
 mod text_body;
 mod text_fx;
 mod transition;
+pub(crate) use action::check_actions;
+pub use action::{SlideAction, SlideJump};
+pub use anim_ext::{SHAPE_FILTERS, SPLIT_FILTERS, WHEEL_SPOKES};
 pub use comments::{
     clean_comment_author, clean_comment_date, CommentLoss, SlideComment, MAX_COMMENT_AUTHOR_CHARS,
     MAX_COMMENT_TEXT_BYTES, MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,
@@ -108,6 +113,8 @@ str_enum! {
         Spin => "spin",
         GrowShrink => "growShrink",
         MotionPath => "motionPath",
+        Shape => "shape", Wheel => "wheel", Split => "split", Float => "float",
+        Pulse => "pulse", LineColor => "lineColor", Teeter => "teeter",
     }
 }
 
@@ -139,21 +146,6 @@ impl Default for SlideDash {
 impl Default for AnimDir {
     fn default() -> Self {
         Self::Bottom
-    }
-}
-
-impl AnimClass {
-    /// Effects the standard presentation menus offer for the class: appear, fade, fly, wipe, zoom for entrance and exit;
-    /// spin and grow/shrink for emphasis.
-    pub fn allows(self, effect: AnimEffect) -> bool {
-        match self {
-            Self::Emphasis => matches!(effect, AnimEffect::Spin | AnimEffect::GrowShrink),
-            Self::Path => effect == AnimEffect::MotionPath,
-            _ => !matches!(
-                effect,
-                AnimEffect::Spin | AnimEffect::GrowShrink | AnimEffect::MotionPath
-            ),
-        }
     }
 }
 
@@ -271,6 +263,8 @@ pub struct ElementFx {
     /// Vertical place of the text in its box (`a:bodyPr@anchor`); `None` is the default of the kind (top for a text box,
     /// middle for a shape), PD-449.
     pub text_anchor: Option<SlideTextAnchor>,
+    /// What a click on the object and the pointer over it do in the show (`a:hlinkClick`, `a:hlinkHover`), PD-455.
+    pub action: SlideAction,
 }
 
 /// Furthest a padded `a:srcRect` side may reach out of the picture, in thousandths of a percent.
@@ -336,6 +330,7 @@ impl ElementFx {
             && !self.hidden
             && self.text_dir.is_none()
             && self.text_anchor.is_none()
+            && self.action.is_none()
     }
 
     fn validate(&self) -> Result<(), EasyOfficeError> {
@@ -461,6 +456,8 @@ pub struct SlideAnim {
     pub duration_ms: u32,
     pub delay_ms: u32,
     pub direction: AnimDir,
+    /// The effect option (shape, spokes, split way), 0 for an effect that has none, PD-455 (see `anim_ext.rs`).
+    pub option: u8,
     /// The path of a motion path effect in its canonical text ([`canonical_motion_path`]), PD-408.
     pub path: Option<String>,
     /// The element or group whose click starts this effect (a trigger, `interactiveSeq`) instead of the slide's click
@@ -666,8 +663,8 @@ impl SlideExt {
                     a.target
                 )));
             }
-            if !a.class.allows(a.effect) || a.duration_ms > MAX_ANIM_MS || a.delay_ms > MAX_ANIM_MS
-            {
+            let (kind_ok, option_ok) = (a.class.allows(a.effect), a.effect.option_ok(a.option));
+            if !kind_ok || !option_ok || a.duration_ms > MAX_ANIM_MS || a.delay_ms > MAX_ANIM_MS {
                 return Err(EasyOfficeError::InvalidArgument(
                     "애니메이션 효과 종류나 시간이 올바르지 않습니다.".to_string(),
                 ));

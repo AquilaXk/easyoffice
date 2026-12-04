@@ -8,6 +8,7 @@ use crate::ooxml_presentation::{
     build_slide_chart_xml, finish_pptx_package, notes_slide_xml, rels_xml, PML_NS,
 };
 use crate::ooxml_shared_parts::PML_SP_TREE_HEADER;
+use crate::pptx_action::action_children;
 use crate::pptx_ext_write::{
     alternate_open, body_pr, math_run, ppr_xml, push_bg, push_effects, push_footer, push_ln,
     push_timing, run_effects, run_outline, xfrm_attrs,
@@ -161,11 +162,33 @@ impl SlideShapeEmitter<'_> {
         format!("name=\"{name}\"{hidden}")
     }
 
+    /// The end of the `p:cNvPr` of element `id`: `/>`, or the jumps of its action (`a:hlinkClick`, `a:hlinkHover`) and the close
+    /// tag; a jump to a slide adds a relationship to that slide's part, PD-455.
+    fn cnv_end(&mut self, id: &str) -> String {
+        let action = self.ext.fx_of(id).map(|f| f.action).unwrap_or_default();
+        if action.is_none() {
+            return "/>".to_string();
+        }
+        let (rels, next_rel) = (&mut *self.rels, &mut self.next_rel);
+        let children = action_children(&action, |place| {
+            let rid = format!("rId{next_rel}");
+            *next_rel += 1;
+            rels.push((
+                rid.clone(),
+                "slide",
+                format!("slide{}.xml", usize::from(place) + 1),
+            ));
+            rid
+        });
+        format!(">{children}</p:cNvPr>")
+    }
+
     fn open_graphic_frame(&mut self, sid: usize, id: &str, rect: SlideBox, uri: &str) {
         let attrs = self.cnv_attrs(id);
+        let end = self.cnv_end(id);
         let _ = write!(
             self.xml,
-            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" {attrs}/>\
+            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" {attrs}{end}\
              <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>"
         );
         write_xfrm(&mut self.xml, "p:xfrm", rect, None);
@@ -175,9 +198,10 @@ impl SlideShapeEmitter<'_> {
     fn open_shape(&mut self, sid: usize, id: &str, extra: &str, tx_box: &str, rect: SlideBox) {
         let fx = self.ext.fx_of(id);
         let attrs = self.cnv_attrs(id);
+        let end = self.cnv_end(id);
         let _ = write!(
             self.xml,
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" {attrs}{extra}/><p:cNvSpPr{tx_box}/><p:nvPr/></p:nvSpPr><p:spPr>"
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" {attrs}{extra}{end}<p:cNvSpPr{tx_box}/><p:nvPr/></p:nvSpPr><p:spPr>"
         );
         write_xfrm(&mut self.xml, "a:xfrm", rect, fx);
     }
@@ -437,12 +461,16 @@ impl SlideShapeEmitter<'_> {
                     }
                     None => ("", "<p:nvPr/>".to_string()),
                 };
-                let cnv_end = if click.is_empty() { "/>" } else { ">" };
-                let cnv_close = if click.is_empty() { "" } else { "</p:cNvPr>" };
+                // A picture that plays a clip keeps its play-on-click; any other picture takes the jumps of its action.
+                let end = if click.is_empty() {
+                    self.cnv_end(id)
+                } else {
+                    format!(">{click}</p:cNvPr>")
+                };
                 let attrs = self.cnv_attrs(id);
                 let _ = write!(
                     self.xml,
-                    "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" {attrs} descr=\"{}\"{cnv_end}{click}{cnv_close}\
+                    "<p:pic><p:nvPicPr><p:cNvPr id=\"{sid}\" {attrs} descr=\"{}\"{end}\
                      <p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr>{nvpr}</p:nvPicPr>\
                      <p:blipFill><a:blip r:embed=\"{rid}\"/>{}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>",
                     XmlSanitizer::escape(descr),

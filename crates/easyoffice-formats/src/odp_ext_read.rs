@@ -490,6 +490,7 @@ pub(crate) fn parse_timeline(
                             effect,
                             start,
                             direction,
+                            option: 0,
                             duration_ms: 0,
                             delay_ms: delay,
                             path: None,

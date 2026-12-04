@@ -8,9 +8,7 @@ use crate::ooxml_presentation::{
     extract_notes_xml_text, parse_slide_chart_xml, parse_slide_size_aspect, read_ppt_rels,
     resolve_ppt, utf8_entry, SLIDESHOW_MAIN_CT,
 };
-use crate::pptx_comments::{
-    comment_loss_of_package, read_authors as read_comment_authors, read_comments,
-};
+use crate::pptx_comments as pcom;
 use crate::pptx_deck_settings::{read_deck_settings, read_handout_footer, HANDOUT_MASTER_PATH};
 use crate::pptx_ext_read::{
     apply_footer_ph, finish_ext, parse_bg, parse_timing, scan_fx, scan_text_fx, transform_group,
@@ -128,6 +126,7 @@ pub(crate) struct SlideCtx<'a> {
     pub(crate) sx: f64,
     pub(crate) sy: f64,
     pub(crate) rels: &'a HashMap<String, String>,
+    pub(crate) slides: &'a [String],
     pub(crate) map: &'a HashMap<&'a str, &'a ZipArchiveEntry>,
     pub(crate) cache: &'a mut HashMap<String, RichImage>,
     pub(crate) clips: &'a mut ClipReads,
@@ -509,7 +508,7 @@ fn dispatch_shape_subtree(
         let kind = el_fx_kind(&el);
         push_checked_slide_element(el, &mut acc.els, &mut acc.total_el, &mut acc.total_img_b)?;
         let idx = acc.els.len() - 1;
-        let scan = scan_fx(fx_events, ctx.palette, ctx.clr_map);
+        let scan = scan_fx(fx_events, ctx.palette, ctx.clr_map, (ctx.rels, ctx.slides));
         let mut fx = scan.fx;
         let hidden = fx.hidden;
         if matches!(kind, FxKind::Overlay | FxKind::Shape) {
@@ -751,8 +750,8 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
     let mut slides = Vec::with_capacity(ordered_slides.len());
 
     let slide_paths: Vec<String> = ordered_slides.iter().map(|e| e.path.clone()).collect();
-    let comment_authors = read_comment_authors(&entry_map, &mut budget)?;
-    let mut comment_loss = comment_loss_of_package(&entry_map);
+    let comment_authors = pcom::read_authors(&entry_map, &mut budget)?;
+    let mut comment_loss = pcom::comment_loss_of_package(&entry_map);
     for s_entry in ordered_slides {
         let s_xml = utf8_entry(s_entry, &s_entry.path)?;
         budget.charge(s_xml.len(), "PPTX 슬라이드 XML")?;
@@ -786,7 +785,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
                     }
                 }
                 if rt.ends_with("/comments") && comments.is_empty() {
-                    comments = read_comments(
+                    comments = pcom::read_comments(
                         &entry_map,
                         &tp,
                         &comment_authors,
@@ -821,6 +820,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
             sx,
             sy,
             rels: &slide_rels,
+            slides: &slide_paths,
             map: &entry_map,
             cache: &mut media_cache,
             clips: &mut clips,

@@ -235,6 +235,7 @@ fn slide(index: usize, pictures: &[RichImage]) -> RichSlide {
             duration_ms: 500,
             delay_ms: 0,
             direction: AnimDir::Bottom,
+            option: 0,
             path: None,
             trigger: None,
             sound: None,

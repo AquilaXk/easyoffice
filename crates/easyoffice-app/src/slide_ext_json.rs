@@ -17,6 +17,7 @@ use easyoffice_formats::{
 };
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, Budget, JsonObject};
+use crate::slide_action_json::{parse_action, write_action};
 use crate::slide_comments_json::{parse_comments, write_comments};
 use crate::slide_image_table::{image_by_ref, ImageRefs, ImageTable};
 use crate::slide_parity_json as parity;
@@ -263,6 +264,7 @@ pub(crate) fn parse_element_fx(
     fx.spacing_cpt = parity::parse_spc(obj)?.filter(|v| *v != 0);
     fx.text_dir = named(obj, "textDir", SlideTextDir::parse)?;
     fx.text_anchor = named(obj, "textAnchor", SlideTextAnchor::parse)?;
+    fx.action = parse_action(obj)?;
     fx.src_pad = field(obj, "srcPad").map(parse_src_pad).transpose()?;
     fx.crop = field(obj, "crop")
         .map(parse_crop)
@@ -495,18 +497,21 @@ fn parse_anims(
     arr.iter()
         .map(|a| {
             let o = as_object(a, "anims[]")?;
+            let class = named(o, "class", AnimClass::parse)?
+                .ok_or_else(|| invalid("애니메이션에 'class'가 필요합니다."))?;
+            let effect = named(o, "effect", AnimEffect::parse)?
+                .ok_or_else(|| invalid("애니메이션에 'effect'가 필요합니다."))?;
             Ok(SlideAnim {
                 target: opt_str(o, "target")?
                     .ok_or_else(|| invalid("애니메이션에 'target'이 필요합니다."))?
                     .to_string(),
-                class: named(o, "class", AnimClass::parse)?
-                    .ok_or_else(|| invalid("애니메이션에 'class'가 필요합니다."))?,
-                effect: named(o, "effect", AnimEffect::parse)?
-                    .ok_or_else(|| invalid("애니메이션에 'effect'가 필요합니다."))?,
+                class,
+                effect,
                 start: named(o, "start", AnimStart::parse)?.unwrap_or(AnimStart::OnClick),
                 duration_ms: ms(o, "durationMs", DEFAULT_ANIM_MS)?,
                 delay_ms: ms(o, "delayMs", 0)?,
                 direction: named(o, "direction", AnimDir::parse)?.unwrap_or_default(),
+                option: anim_option(o, class, effect)?,
                 // The path has to be the canonical text; the editor writes it so, anything else refuses the save.
                 path: opt_str(o, "path")?
                     .map(|raw| {
@@ -522,6 +527,20 @@ fn parse_anims(
             })
         })
         .collect()
+}
+
+/// `option` of an animation (the shape, the spokes, the way a split opens): the default of the effect when it is missing; a number
+/// that is not a whole byte is refused, and the engine's validator refuses one the effect does not take.
+fn anim_option(
+    o: &JsonObject,
+    class: AnimClass,
+    effect: AnimEffect,
+) -> Result<u8, EasyOfficeError> {
+    match num(o, "option")? {
+        None => Ok(effect.default_option(class)),
+        Some(v) if v.fract() == 0.0 && (0.0..=255.0).contains(&v) => Ok(v as u8),
+        Some(_) => Err(invalid("애니메이션 'option'은 0~255의 정수여야 합니다.")),
+    }
 }
 
 /// Slide-level extensions of one slide object plus the element effects gathered while its elements
@@ -791,6 +810,7 @@ pub(crate) fn write_element_fx(
         fx.strike.then_some(true),
         fx.spacing_cpt.filter(|v| *v != 0),
     );
+    write_action(out, &fx.action);
     if let Some(dir) = fx.text_dir {
         let _ = write!(out, ",\"textDir\":\"{}\"", dir.as_str());
     }
@@ -938,13 +958,14 @@ pub(crate) fn write_slide_ext(
             push_str(out, &a.target);
             let _ = write!(
                 out,
-                ",\"class\":\"{}\",\"effect\":\"{}\",\"start\":\"{}\",\"durationMs\":{},\"delayMs\":{},\"direction\":\"{}\"",
+                ",\"class\":\"{}\",\"effect\":\"{}\",\"start\":\"{}\",\"durationMs\":{},\"delayMs\":{},\"direction\":\"{}\",\"option\":{}",
                 a.class.as_str(),
                 a.effect.as_str(),
                 a.start.as_str(),
                 a.duration_ms,
                 a.delay_ms,
-                a.direction.as_str()
+                a.direction.as_str(),
+                a.option
             );
             // The canonical path holds only digits, signs, dots, spaces and command letters: no escaping.
             if let Some(path) = &a.path {

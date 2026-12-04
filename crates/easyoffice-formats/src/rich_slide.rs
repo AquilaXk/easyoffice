@@ -730,6 +730,7 @@ impl RichSlideDeck {
             }
             let ids: HashSet<&str> = slide.elements.iter().map(SlideElement::id).collect();
             slide.ext.validate(&ids)?;
+            crate::rich_slide_ext::check_actions(&slide.ext.fx, self.slides.len())?;
             total_comments += slide.ext.comments.len();
             if total_comments > crate::rich_slide_ext::MAX_DECK_COMMENTS {
                 return Err(EasyOfficeError::ResourceBudgetExceeded(format!(

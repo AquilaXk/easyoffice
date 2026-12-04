@@ -341,6 +341,14 @@ fn behaviors(out: &mut String, t: &str, a: &SlideAnim) {
     match a.effect {
         // Never reaches here: `push_timeline` leaves the motion paths out.
         AnimEffect::Appear | AnimEffect::MotionPath => {}
+        // Never reaches here either: `push_timeline` leaves the effects `in_odp` says no to out.
+        AnimEffect::Shape
+        | AnimEffect::Wheel
+        | AnimEffect::Split
+        | AnimEffect::Float
+        | AnimEffect::Pulse
+        | AnimEffect::LineColor
+        | AnimEffect::Teeter => {}
         AnimEffect::Fade => filter(out, "fade", "crossfade"),
         AnimEffect::Wipe => filter(out, "barWipe", wipe_subtype(a.direction)),
         AnimEffect::Fly => {
@@ -385,7 +393,7 @@ pub(crate) fn push_timeline(out: &mut String, anims: &[SlideAnim], ids: &HashMap
     // The motion paths and the triggers of PD-408 are written to PPTX only: this timeline has no counterpart for either.
     let steps: Vec<(&SlideAnim, &String)> = anims
         .iter()
-        .filter(|a| a.trigger.is_none() && a.effect != AnimEffect::MotionPath)
+        .filter(|a| a.trigger.is_none() && a.effect != AnimEffect::MotionPath && a.effect.in_odp())
         .filter_map(|a| ids.get(&a.target).map(|i| (a, i)))
         .collect();
     if steps.is_empty() {
