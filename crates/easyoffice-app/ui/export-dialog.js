@@ -8,7 +8,6 @@
   const EXPORT_SPECS = Object.freeze({
     DOC: [
       { ext: "docx", label: "DOCX 문서 (.docx)" },
-      { ext: "dotx", label: "DOCX 서식 파일 (.dotx)" },
       { ext: "odt", label: "ODF 텍스트 (.odt)" },
       { ext: "rtf", label: "RTF 문서 (.rtf)" },
       { ext: "pages", label: "Pages 문서 (.pages)" },
@@ -52,6 +51,8 @@
 
   const KNOWN_EXT_RE = /\.(?:docx|dotx|doc|odt|rtf|pages|md|markdown|txt|xlsx|xls|ods|csv|tsv|pptx|ppsx|ppt|odp|pdf|eobase|eoboard|hwpx|hwp)$/i;
   const WINDOWS_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+
+  const TEMPLATE_EXT = "dotx";
 
   function formatsForModule(mod) {
     return EXPORT_SPECS[mod] || EXPORT_SPECS.DOC;
@@ -131,8 +132,9 @@
         return { ok: false, error: msg };
       }
       const ext = String(targetExt || "").trim().toLowerCase();
-      const allowed = formatsForModule(curMod);
-      if (!allowed.some((item) => item.ext === ext)) {
+      // 템플릿으로 별도 저장 (`pages-templates.js`) is the one way to `.dotx`; the list of the export dialog does not have it.
+      const isTemplateSave = curMod === "DOC" && ext === TEMPLATE_EXT;
+      if (!isTemplateSave && !formatsForModule(curMod).some((item) => item.ext === ext)) {
         const msg = "현재 창(" + curMod + ")에서는 ." + ext + " 내보내기를 지원하지 않습니다.";
         setStatusFeedback(msg);
         return { ok: false, error: msg };

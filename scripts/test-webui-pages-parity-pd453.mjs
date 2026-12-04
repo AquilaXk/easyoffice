@@ -208,10 +208,10 @@ test("템플릿으로 별도 저장 asks for a name and saves the whole document
   assert.deepEqual(stored, [], "nothing of the document goes to the browser storage");
 });
 
-test("the .dotx export is in the document export list and cleans a hostile file name", async () => {
+test("the .dotx save is not in the export dialog's list, and a hostile file name is cleaned", async () => {
   const h = await openPages();
   const ui = h.host.__EASYOFFICE_EXPORT_UI__;
-  assert.ok(ui.formatsForModule("DOC").some((item) => item.ext === "dotx"));
+  assert.ok(!ui.formatsForModule("DOC").some((item) => item.ext === "dotx"), "the export dialog's list is unchanged");
   const clean = (raw) => ui.sanitizeBaseName(raw, "EasyOffice_문서");
   assert.equal(clean("../../etc/passwd"), "passwd");
   assert.equal(clean("a\\b\\서식.dotx"), "서식");
