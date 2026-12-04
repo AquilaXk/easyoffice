@@ -734,7 +734,7 @@
         heading: headingMatch ? Number(headingMatch[1]) : ctx.heading,
         toc: tocRole(node) ?? ctx.toc,
         bookmark: headingMatch || node.dataset?.eoCaption === "1" ? bookmarkNumber(node.id) : undefined,
-        tocSource: host.__EASYOFFICE_DOC_GEN_LIST__?.sourceOf(node.dataset?.eoTocSource ?? node.parentElement?.dataset?.eoTocSource) ?? ctx.tocSource,
+        tocSource: host.__EASYOFFICE_DOC_GEN_LIST__?.sourceOfNode(node.dataset?.eoTocSource !== undefined ? node : node.parentElement) ?? ctx.tocSource,
         tocPage: tocPage(node),
         tocDots: node.dataset?.eoTocDots === "true",
         pageBreak: node.dataset?.eoBreak === "page",

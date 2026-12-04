@@ -49,7 +49,8 @@
     const current = all.find((el) => el.contains(range.startContainer));
     const point = pathOf(range.startContainer, range.startOffset);
     const paths = new Map(all.map((el) => [el, pathOf(el)]));
-    const after = (el) => (current ? comparePaths(paths.get(el), paths.get(current)) > 0 && el.dataset.eoRevId !== current.dataset.eoRevId : comparePaths(paths.get(el), point) > 0);
+    // A caret at (parent, i) is just before the child i: when that child is a change, it is the next one (equal paths).
+    const after = (el) => (current ? comparePaths(paths.get(el), paths.get(current)) > 0 && el.dataset.eoRevId !== current.dataset.eoRevId : comparePaths(paths.get(el), point) >= 0);
     const before = (el) => (current ? comparePaths(paths.get(el), paths.get(current)) < 0 && el.dataset.eoRevId !== current.dataset.eoRevId : comparePaths(paths.get(el), point) < 0);
     const target = dir > 0 ? all.find(after) : all.findLast(before);
     return target ? all.find((el) => el.dataset.eoRevId === target.dataset.eoRevId) : null;

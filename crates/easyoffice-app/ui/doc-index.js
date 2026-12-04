@@ -13,7 +13,6 @@
   const G = () => host.__EASYOFFICE_DOC_GEN_LIST__;
   const F = () => host.__EASYOFFICE_DOC_WORD_FIELDS__;
   const MARK_SELECTOR = '[data-eo-field-code^="XE"]';
-  const MARK_RE = /^XE\s+"([^"]*)"$/;
   const LEVEL_SEPARATOR = ":";
   // The engine keeps an instruction of at most 256 bytes: `XE ""` and the text.
   const MAX_TEXT_BYTES = 240;
@@ -64,7 +63,8 @@
     const second = clean(sub);
     if (!first) return { error: MSG_EMPTY };
     if (first.includes(LEVEL_SEPARATOR) || second.includes(LEVEL_SEPARATOR)) return { error: MSG_COLON };
-    const text = second ? first + LEVEL_SEPARATOR + second : first;
+    // A backslash is the escape of the instruction (`\\` is one), so it is doubled to come back as typed.
+    const text = (second ? first + LEVEL_SEPARATOR + second : first).replaceAll("\\", "\\\\");
     return bytes(text) > MAX_TEXT_BYTES ? { error: MSG_LONG } : { code: `XE "${text}"` };
   }
 
@@ -72,8 +72,8 @@
   function collectMarks(root) {
     const marks = [];
     for (const span of root.querySelectorAll(MARK_SELECTOR)) {
-      const text = MARK_RE.exec(String(span.dataset.eoFieldCode).trim())?.[1];
-      if (text === undefined || !inBody(span)) continue;
+      const text = G().markText(span.dataset.eoFieldCode);
+      if (text === null || !inBody(span)) continue;
       if (marks.length >= G().MAX_ENTRIES) return { error: MSG_TOO_MANY };
       const [main, sub] = text.split(LEVEL_SEPARATOR, 2);
       if (main.trim()) marks.push({ span, main: main.trim(), sub: (sub ?? "").trim() });
@@ -138,7 +138,7 @@
   function applyIndex(root, options, { old = null, range = null } = {}) {
     const collected = collectMarks(root);
     if (collected.error) return { error: collected.error };
-    const nav = G().createBlock(root.ownerDocument, G().encodeIndex(options.columns, options.rightAlign));
+    const nav = G().createBlock(root.ownerDocument, G().encodeIndex(options.columns, options.rightAlign), old);
     render(nav, collected.marks, options);
     G().place(root, nav, old, range);
     G().settle(

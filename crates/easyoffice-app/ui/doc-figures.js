@@ -68,8 +68,8 @@
     p.dataset.eoTocDots = String(dots);
   }
 
-  function buildList(document, label, captions, options) {
-    const nav = G().createBlock(document, G().encodeCaptions(label));
+  function buildList(document, label, captions, options, old) {
+    const nav = G().createBlock(document, G().encodeCaptions(label), old);
     nav.dataset.tocPages = String(options.pages);
     nav.dataset.tocDots = String(options.dots);
     for (const c of captions) {
@@ -98,7 +98,7 @@
     const collected = collectCaptions(root, label);
     if (collected.error) return { error: collected.error };
     assignIds(root, collected.captions);
-    const nav = buildList(root.ownerDocument, label, collected.captions, options);
+    const nav = buildList(root.ownerDocument, label, collected.captions, options, old);
     G().place(root, nav, old, range);
     if (options.pages) {
       const entries = Array.from(nav.querySelectorAll("p[data-eo-toc]"));

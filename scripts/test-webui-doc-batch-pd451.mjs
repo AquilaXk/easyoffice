@@ -315,3 +315,62 @@ test("이전 and 다음 move the caret from change to change and stop at the end
   await run(h, "review-prev");
   assert.equal(feedback(h), "이전 변경 내용이 없습니다");
 });
+
+test("이전 and 다음 from a caret that is an element offset do not skip the change at that offset", async () => {
+  const h = await createRunHarness([p("x")]);
+  const { para, one, two } = revisionParagraph(h);
+  const index = (el) => Array.prototype.indexOf.call(para.childNodes, el);
+  const where = () => h.selection.getRangeAt().startContainer;
+  // The caret is (paragraph, i) and the child i is the insertion: it is the next change.
+  await select(h, rangeOf(para, index(one), para, index(one)));
+  await run(h, "review-next");
+  assert.equal(where(), one.firstChild);
+  // The caret is just after the deletion: it is the previous change.
+  await select(h, rangeOf(para, index(two) + 1, para, index(two) + 1));
+  await run(h, "review-prev");
+  assert.equal(where(), two.firstChild);
+  // The caret is just before the deletion: the insertion before it is the previous change.
+  await select(h, rangeOf(para, index(two), para, index(two)));
+  await run(h, "review-prev");
+  assert.equal(where(), one.firstChild);
+});
+
+test("an entry mark with switches or an escaped quote is an entry and is saved as it is", async () => {
+  const h = await createRunHarness([p("가")]);
+  const gen = h.host.__EASYOFFICE_DOC_GEN_LIST__;
+  assert.equal(gen.markText('XE "사과" \\b \\i'), "사과");
+  assert.equal(gen.markText('XE "a\\"b" \\f "x" \\r "책갈피"'), 'a"b');
+  assert.equal(gen.markText('XE "a" garbage'), null);
+  assert.equal(gen.markText("INDEX"), null);
+  for (const code of ['XE "사과" \\b \\i', 'XE "a\\"b" \\f "x"']) {
+    const span = h.document.createElement("span");
+    span.dataset.eoFieldCode = code;
+    h.editor.firstChild.appendChild(span);
+  }
+  const marks = h.host.__EASYOFFICE_DOC_INDEX__.collectMarks(h.editor).marks;
+  assert.deepEqual(marks.map((m) => m.main), ["사과", 'a"b']);
+  const runs = saved(h)[0].runs.filter((r) => r.fieldCode);
+  assert.deepEqual(runs.map((r) => r.fieldCode), ['XE "사과" \\b \\i', 'XE "a\\"b" \\f "x"']);
+  assert.equal(h.host.__EASYOFFICE_DOC_INDEX__.markCode("a\\b", "").code, 'XE "a\\\\b"');
+  assert.equal(gen.markText(h.host.__EASYOFFICE_DOC_INDEX__.markCode("a\\b", "").code), "a\\b");
+});
+
+test("the other switches of a block's field stay on its block through open, update and save", async () => {
+  const h = await createRunHarness([p("그림"), p("끝")]);
+  await addCaption(h, 0, "그림 1. 처음");
+  const gen = h.host.__EASYOFFICE_DOC_GEN_LIST__;
+  const spec = (tag, children, style, attrs) => ({ t: "el", tag, attrs: attrs || {}, data: {}, style: style || {}, children });
+  const nav = gen.navSpec({ toc: 1, tocSource: { kind: "captions", label: "그림", switches: '\\h \\z \\p " "' }, runs: [] }, spec);
+  assert.equal(nav.attrs["data-eo-toc-switches"], '\\h \\z \\p " "');
+  // A list made from a file keeps them: the update makes it again with the same switches.
+  await caretAt(h, h.editor.lastChild.firstChild, 0);
+  await run(h, "insert-figures");
+  await click(h, "btn-doc-fig-ok");
+  const made = h.editor.querySelector('nav[data-eo-toc-source^="captions:"]');
+  made.dataset.eoTocSwitches = '\\h \\z \\p " "';
+  await run(h, "update-figures");
+  const again = h.editor.querySelector('nav[data-eo-toc-source^="captions:"]');
+  assert.equal(again.dataset.eoTocSwitches, '\\h \\z \\p " "');
+  const entry = saved(h).find((b) => b.toc === 1);
+  assert.deepEqual(entry.tocSource, { kind: "captions", label: "그림", switches: '\\h \\z \\p " "' });
+});

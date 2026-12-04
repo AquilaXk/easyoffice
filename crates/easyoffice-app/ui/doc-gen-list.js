@@ -24,16 +24,26 @@
     return m[1] === undefined ? { kind: "index", columns: Number(m[2]), rightAlign: m[3] === "1" } : { kind: "captions", label: m[1] };
   }
 
+  // The source of a block element with the other switches of its field instruction that the file had (`data-eo-toc-switches`,
+  // kept as they were so a save writes them back; the page never reads them).
+  function sourceOfNode(el) {
+    const source = sourceOf(el?.dataset?.eoTocSource);
+    if (source && typeof el.dataset.eoTocSwitches === "string") source.switches = el.dataset.eoTocSwitches;
+    return source;
+  }
+
   const encodeCaptions = (label) => "captions:" + label;
   const encodeIndex = (columns, rightAlign) => "index:" + columns + ":" + (rightAlign ? 1 : 0);
 
   const blocksOf = (root, prefix) => Array.from(root.querySelectorAll("nav.eo-doc-toc[" + SOURCE_ATTR + "^='" + prefix + ":']"));
 
-  function createBlock(document, encoded) {
+  // `old` is the block this one replaces: its kept switches go on to the new one.
+  function createBlock(document, encoded, old = null) {
     const nav = document.createElement("nav");
     nav.className = "eo-doc-toc";
     nav.dataset.docToc = "true";
     nav.dataset.eoTocSource = encoded;
+    if (typeof old?.dataset?.eoTocSwitches === "string") nav.dataset.eoTocSwitches = old.dataset.eoTocSwitches;
     nav.setAttribute("contenteditable", "false");
     return nav;
   }
@@ -93,6 +103,7 @@
   function navSpec(block, elSpec) {
     const attrs = { class: "eo-doc-toc", "data-doc-toc": "true", contenteditable: "false" };
     if (sourceKey(block)) attrs["data-eo-toc-source"] = sourceKey(block);
+    if (typeof block.tocSource?.switches === "string") attrs["data-eo-toc-switches"] = block.tocSource.switches;
     return elSpec("nav", [], {}, attrs);
   }
 
@@ -114,14 +125,24 @@
 
   // ---- save: the editor's block to the payload (`save-payload.js`)
 
+  // An entry mark `XE "text" \b \i \f "x" ...`: the text is the first quoted argument (`\"` and `\\` inside it are escapes);
+  // the switches after it are checked in shape and left as they are.
+  const MARK_RE = /^XE\s+"((?:[^"\\]|\\.)*)"(?:\s+\\[a-z]\b(?:\s+"(?:[^"\\]|\\.)*")?)*$/i;
+
+  // The entry text of a mark instruction, or null for an instruction that is not one.
+  function markText(code) {
+    const text = MARK_RE.exec(String(code ?? "").trim())?.[1];
+    return text === undefined ? null : text.replaceAll(/\\(.)/g, "$1");
+  }
+
   // The empty run an entry mark (`XE`) stands for, or null for a field that is not one.
   function markRun(node) {
     const code = node.dataset?.eoFieldCode;
-    return typeof code === "string" && /^XE\s+"[^"]*"$/.test(code.trim()) && host.__EASYOFFICE_DOC_WORD_MODEL__?.isFieldCode(code) ? { text: "", fieldCode: code.trim(), _keepEmpty: true } : null;
+    return markText(code) !== null && host.__EASYOFFICE_DOC_WORD_MODEL__?.isFieldCode(code) ? { text: "", fieldCode: code.trim(), _keepEmpty: true } : null;
   }
 
   host.__EASYOFFICE_DOC_GEN_LIST__ = {
     MAX_ENTRIES, SOURCE_ATTR, sourceOf, encodeCaptions, encodeIndex, blocksOf, createBlock, pageOf, insertionPoint, place, settle, rightTabStop,
-    sourceKey, navSpec, entrySpec, markRun,
+    sourceKey, sourceOfNode, navSpec, entrySpec, markText, markRun,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
