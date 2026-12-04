@@ -371,6 +371,8 @@ export const hwpdocument_insertClickHereFieldEx: (a: number, b: number, c: numbe
 export const hwpdocument_insertClickHereFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number, number];
 export const hwpdocument_insertClickHereFieldInCellEx: (a: number, b: number, c: number) => [number, number, number, number];
 export const hwpdocument_insertColumnBreak: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const hwpdocument_insertDateField: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+export const hwpdocument_insertDateFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
 export const hwpdocument_insertEndnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_insertEquation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
 export const hwpdocument_insertFieldInHf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
@@ -440,6 +442,8 @@ export const hwpdocument_pasteInternalInCellByPath: (a: number, b: number, c: nu
 export const hwpdocument_pasteInternalTextLogical: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_pasteTableCellsTransposed: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const hwpdocument_pasteTableCellsTransposedAsTable: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const hwpdocument_permuteCellParagraphs: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+export const hwpdocument_permuteParagraphs: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const hwpdocument_prepareNativeOtfFontFaces: (a: number, b: any) => [number, number, number];
 export const hwpdocument_promoteOleEquation: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_recalculateTableFormulas: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
@@ -524,6 +528,7 @@ export const hwpdocument_setComposeControlInFootnote: (a: number, b: number, c: 
 export const hwpdocument_setControlFlipAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const hwpdocument_setControlLock: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_setControlZOrderAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+export const hwpdocument_setDateFieldTextAtIndex: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_setDimMasterPages: (a: number, b: number) => void;
 export const hwpdocument_setDpi: (a: number, b: number) => void;
 export const hwpdocument_setEquationProperties: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];

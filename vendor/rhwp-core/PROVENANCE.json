@@ -10,30 +10,58 @@
   "buildCommand": "CARGO_PROFILE_RELEASE_OPT_LEVEL=s RUSTFLAGS=<rustflags> wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp)",
   "localPatches": [
     {
+      "file": "src/document_core/commands/text_editing.rs",
+      "patched": "ea935bdd8d194121bb46d35c559176b4b0d825a9",
+      "patches": [
+        "PD-447"
+      ]
+    },
+    {
+      "file": "src/document_core/queries/field_query.rs",
+      "patched": "a69c360882e829e92f0696a7b4fca87e28d7abc4",
+      "patches": [
+        "PD-447"
+      ]
+    },
+    {
+      "file": "src/document_core/queries/rendering.rs",
+      "patched": "bfefffd1df333c5ce7fc4cf748c0273a66df7281",
+      "patches": [
+        "PD-447"
+      ]
+    },
+    {
       "file": "src/renderer/svg.rs",
       "patched": "5025fe9083782e704bed2e66d90443355aeb9177",
       "patches": [
         "PD-403"
+      ]
+    },
+    {
+      "file": "src/wasm_api.rs",
+      "patched": "475e33a0033f3bd601e5dc8648f0596e3f65db4d",
+      "patches": [
+        "PD-447"
       ]
     }
   ],
   "buildHost": "macOS 26 arm64 (host toolchain 1.93.1-aarch64-apple-darwin)",
   "artifacts": {
     "rhwp_bg.wasm": {
-      "bytes": 15684734,
-      "sha256": "2b0c5166ee9f2509445151350c133dc6445ef2f08801ecf76367160fe04b3607"
+      "bytes": 15697937,
+      "sha256": "d32a6e35ee8dd5f0580df47b8825f4b26fcb5ea7b7ba6b99339b1c91608148af"
     },
     "rhwp.js": {
-      "bytes": 577464,
-      "sha256": "63cf2611d98e25247da7acb62b5806d9e1b892aa910618d37f3a0b5823c11b62"
+      "bytes": 584207,
+      "sha256": "c6ab4d9c92a6808f2fe2499fbae159bc129a30e61b88f72b7e880db3a4f3a6e7"
     },
     "rhwp.d.ts": {
-      "bytes": 232915,
-      "sha256": "b704f4a1fdfb5218c186f6e2751f2c6b8d9f0a5c42e3ca47ff2a7a997f88117c"
+      "bytes": 235533,
+      "sha256": "455c284c0ef0b48f2a2710fc2e4139f85bdcdac0a8a270705fbc2e1eeba3e759"
     },
     "rhwp_bg.wasm.d.ts": {
-      "bytes": 78536,
-      "sha256": "ee8902c0a569757ed47f96c9b4690f1b20fb4ccc7818490e3eec3ae7c366178b"
+      "bytes": 79354,
+      "sha256": "636407f397e4029aa85582a70d98faaf63c18ae648d57345d272f87d9bf9eb33"
     },
     "package.json": {
       "bytes": 428,

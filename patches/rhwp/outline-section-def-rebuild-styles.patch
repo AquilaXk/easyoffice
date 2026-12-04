@@ -1,0 +1,16 @@
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index 9328c58c..bfefffd1 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -3536,6 +3536,11 @@ impl DocumentCore {
+             .get(section_idx)
+             .and_then(|section| section.section_def.cell_grid());
+         self.apply_section_def_json(section_idx, json)?;
++        // 개요 번호 정의는 `createNumbering`으로 막 만들었을 수 있다. 번호 정의 해소본과 번호 글자는 스타일을 다시
++        // 해소할 때 이 구역의 개요 번호 정의로 다시 정해지므로, 바뀐 모양이 그대로 화면에 나오도록 여기서 다시 해소한다.
++        if json.contains("\"outlineNumberingId\"") {
++            self.rebuild_resolved_styles();
++        }
+         // 구역 기본 탭은 composition/측정/배치가 현재 SectionDef에서 읽는다.
+         // 공통 문단·글꼴 스타일을 다시 해소할 필요가 없다.
+         self.refit_cell_grid(section_idx, grid_before);

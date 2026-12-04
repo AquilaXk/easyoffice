@@ -1860,6 +1860,16 @@ export class HwpDocument {
      */
     insertColumnBreak(section_idx: number, para_idx: number, char_offset: number): string;
     /**
+     * 본문 위치에 날짜/시간 코드(`%dte`) 필드를 넣고 `text`로 채운다. `command`는 날짜 형식 문자열이다.
+     *
+     * 반환: `{"ok":true,"fieldId":N,"charOffset":N}` (`charOffset`은 넣은 글 바로 뒤)
+     */
+    insertDateField(section_idx: number, para_idx: number, char_offset: number, command: string, text: string): string;
+    /**
+     * 표 셀/글상자 위치에 날짜/시간 코드 필드를 넣는다. `insertDateField`와 같다.
+     */
+    insertDateFieldInCell(section_idx: number, parent_para_idx: number, control_idx: number, cell_idx: number, cell_para_idx: number, char_offset: number, command: string, text: string): string;
+    /**
      * 미주를 삽입한다.
      */
     insertEndnote(section_idx: number, para_idx: number, char_offset: number): string;
@@ -2256,6 +2266,19 @@ export class HwpDocument {
      */
     pasteTableCellsTransposedAsTable(section_idx: number, para_idx: number, char_offset: number): string;
     /**
+     * 표의 한 열 셀 `cells`(위에서 아래)의 문단 묶음을 `order` 순서로 다시 놓는다(셀 블록 정렬).
+     *
+     * 셀의 너비·테두리·병합은 그대로이고 문단만 옮긴다. 반환: `{"ok":true,"count":N}`
+     */
+    permuteCellParagraphs(section_idx: number, parent_para_idx: number, control_idx: number, cells: Uint32Array, order: Uint32Array): string;
+    /**
+     * 한 구역의 이어진 본문 문단 `start..start+order.length`를 `order` 순서로 다시 놓는다(블록 정렬).
+     *
+     * `order[i]`는 새 `i`번째 자리에 올 문단의 옛 자리(범위 안 0 기준)다. 순열이 아니거나
+     * 구역·단 정의를 품은 문단이 있으면 거부한다. 반환: `{"ok":true,"count":N}`
+     */
+    permuteParagraphs(section_idx: number, start: number, order: Uint32Array): string;
+    /**
      * 원본 SFNT/TTC 바이트와 선택 face를 함께 받는 공급 계약의 기능 탐지 경계.
      */
     prepareNativeOtfFontFaces(provider: Function): boolean;
@@ -2632,6 +2655,12 @@ export class HwpDocument {
      * `mode` 는 `front`·`back`·`forward`·`backward`·`inFrontOfText`·`behindText`.
      */
     setControlZOrderAt(para_in_list: number, control_index: number, mode: string): string;
+    /**
+     * `getFieldList`의 `index`번째 필드가 날짜/시간 코드이면 그 내용 글을 `text`로 바꾼다.
+     *
+     * 반환: `{"ok":true,"changed":bool}`
+     */
+    setDateFieldTextAtIndex(index: number, text: string): string;
     /**
      * 편집 화면(`renderPageToCanvas`)에서 바탕쪽을 흐리게 그릴지 설정한다. 한컴은 편집 화면의
      * 바탕쪽을 본문보다 흐리게 보이고 미리 보기·인쇄에서는 본래 모양으로 그린다.
@@ -3470,6 +3499,8 @@ export interface InitOutput {
     readonly hwpdocument_insertClickHereFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number, number];
     readonly hwpdocument_insertClickHereFieldInCellEx: (a: number, b: number, c: number) => [number, number, number, number];
     readonly hwpdocument_insertColumnBreak: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly hwpdocument_insertDateField: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly hwpdocument_insertDateFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
     readonly hwpdocument_insertEndnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_insertEquation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly hwpdocument_insertFieldInHf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
@@ -3539,6 +3570,8 @@ export interface InitOutput {
     readonly hwpdocument_pasteInternalTextLogical: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_pasteTableCellsTransposed: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly hwpdocument_pasteTableCellsTransposedAsTable: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly hwpdocument_permuteCellParagraphs: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly hwpdocument_permuteParagraphs: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly hwpdocument_prepareNativeOtfFontFaces: (a: number, b: any) => [number, number, number];
     readonly hwpdocument_promoteOleEquation: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_recalculateTableFormulas: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
@@ -3623,6 +3656,7 @@ export interface InitOutput {
     readonly hwpdocument_setControlFlipAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly hwpdocument_setControlLock: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_setControlZOrderAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly hwpdocument_setDateFieldTextAtIndex: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_setDimMasterPages: (a: number, b: number) => void;
     readonly hwpdocument_setDpi: (a: number, b: number) => void;
     readonly hwpdocument_setEquationProperties: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];

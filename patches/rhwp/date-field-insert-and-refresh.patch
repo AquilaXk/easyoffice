@@ -1,0 +1,156 @@
+diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
+index 65cc7efb..a69c3608 100644
+--- a/src/document_core/queries/field_query.rs
++++ b/src/document_core/queries/field_query.rs
+@@ -337,6 +337,131 @@ impl DocumentCore {
+         ))
+     }
+ 
++    /// 날짜/시간 코드(`%dte`) 필드를 넣고 내용을 `text`(그 형식으로 쓴 지금 시각)로 채운다.
++    ///
++    /// `command`는 날짜 형식 문자열이다. `cell`이 있으면 `para_idx`는 표를 품은 본문 문단이고
++    /// `(컨트롤, 셀, 셀 문단)` 자리에 넣는다. 반환값의 `charOffset`은 넣은 글 바로 뒤다.
++    pub fn insert_date_field_at(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        char_offset: usize,
++        cell: Option<(usize, usize, usize)>,
++        command: &str,
++        text: &str,
++    ) -> Result<String, HwpError> {
++        check_date_field_strings(command, text)?;
++        let field_id = self.next_click_here_field_id();
++        let field = Field {
++            field_type: FieldType::Date,
++            ctrl_id: tags::FIELD_DATE,
++            command: command.to_string(),
++            field_id,
++            ..Default::default()
++        };
++        let (nested_path, start, control_idx) = match cell {
++            None => {
++                let para = self
++                    .document
++                    .sections
++                    .get_mut(section_idx)
++                    .and_then(|section| section.paragraphs.get_mut(para_idx))
++                    .ok_or_else(|| HwpError::InvalidField("문단 인덱스 초과".into()))?;
++                let (start, control) = insert_field_in_para(para, char_offset, field)?;
++                (Vec::new(), start, control)
++            }
++            Some((control_index, cell_index, cell_para)) => {
++                let para = self.get_cell_paragraph_mut(
++                    section_idx,
++                    para_idx,
++                    control_index,
++                    cell_index,
++                    cell_para,
++                )?;
++                let (start, control) = insert_field_in_para(para, char_offset, field)?;
++                let entry = NestedEntry::TableCell {
++                    control_index,
++                    cell_index,
++                    para_index: cell_para,
++                };
++                (vec![entry], start, control)
++            }
++        };
++        let location = FieldLocation {
++            section_index: section_idx,
++            para_index: para_idx,
++            nested_path,
++        };
++        let range_idx = self
++            .get_para_mut_at_location(&location)?
++            .field_ranges
++            .iter()
++            .position(|range| range.control_idx == control_idx)
++            .ok_or_else(|| HwpError::InvalidField("새 날짜 필드 범위 없음".into()))?;
++        let stored_end_for_reset = self.field_body_flow_end(&location);
++        self.set_field_text_at(&location, range_idx, text)?;
++        self.reflow_field_location_after_edit(&location, stored_end_for_reset)?;
++        self.mark_section_dirty(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        let inserted = text.chars().count();
++        match cell {
++            None => self.event_log.push(DocumentEvent::TextInserted {
++                section: section_idx,
++                para: para_idx,
++                offset: start,
++                len: inserted,
++            }),
++            Some((control_index, cell_index, _)) => {
++                self.event_log.push(DocumentEvent::CellTextChanged {
++                    section: section_idx,
++                    para: para_idx,
++                    ctrl: control_index,
++                    cell: cell_index,
++                })
++            }
++        }
++        Ok(format!(
++            "{{\"ok\":true,\"fieldId\":{},\"charOffset\":{}}}",
++            field_id,
++            start + inserted
++        ))
++    }
++
++    /// 문서 순서로 센 `index`번째 필드(`getFieldList`의 같은 번호)가 날짜/시간 코드일 때 그 내용 글을 바꾼다.
++    ///
++    /// 한/글은 날짜/시간 코드의 글을 문서를 열 때 지금 시각으로 다시 쓴다. 필드 번호는 문서에서
++    /// 겹칠 수 있어 번호로 찾지 않고 순서로 찾는다. 날짜가 아닌 필드는 거부한다.
++    pub fn set_date_field_text_at_index(
++        &mut self,
++        index: usize,
++        text: &str,
++    ) -> Result<String, HwpError> {
++        check_date_field_strings("", text)?;
++        let fields = self.collect_all_fields();
++        let fi = fields
++            .get(index)
++            .ok_or_else(|| HwpError::InvalidField(format!("필드 순서 {} 없음", index)))?;
++        if fi.field.field_type != FieldType::Date || fi.field.ctrl_id == 0 {
++            return Err(HwpError::InvalidField(format!(
++                "필드 순서 {}는 날짜/시간 코드가 아님",
++                index
++            )));
++        }
++        if fi.value == text {
++            return Ok("{\"ok\":true,\"changed\":false}".to_string());
++        }
++        let location = fi.location.clone();
++        let fri = fi.field_range_index;
++        let section_index = location.section_index;
++        let stored_end_for_reset = self.field_body_flow_end(&location);
++        self.validate_field_reflow_location(&location)?;
++        self.set_field_text_at(&location, fri, text)?;
++        self.reflow_field_location_after_edit(&location, stored_end_for_reset)?;
++        self.recompose_section(section_index);
++        Ok("{\"ok\":true,\"changed\":true}".to_string())
++    }
++
+     /// getFieldList: 모든 필드를 JSON 배열로 반환
+     pub fn get_field_list_json(&self) -> String {
+         let fields = self.collect_all_fields();
+@@ -2364,6 +2489,19 @@ impl DocumentCore {
+     }
+ }
+ 
++/// 날짜 형식 문자열(`command`)과 필드 내용 글이 문서에 넣을 만한지 본다. 상한을 넘거나 제어 문자가 있으면 거부한다.
++fn check_date_field_strings(command: &str, text: &str) -> Result<(), HwpError> {
++    const MAX_COMMAND_CHARS: usize = 128;
++    const MAX_TEXT_CHARS: usize = 256;
++    let bad = |s: &str, max: usize| s.chars().count() > max || s.chars().any(char::is_control);
++    if bad(command, MAX_COMMAND_CHARS) || bad(text, MAX_TEXT_CHARS) {
++        return Err(HwpError::InvalidField(
++            "날짜 형식 또는 날짜 글이 너무 길거나 제어 문자를 품음".into(),
++        ));
++    }
++    Ok(())
++}
++
+ pub(crate) fn collect_max_field_id(para: &Paragraph, max_id: &mut u32) {
+     for end in &para.orphan_field_ends {
+         *max_id = (*max_id).max(end.begin_id_ref).max(end.field_id);

@@ -1,0 +1,203 @@
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index a11a5300..ea935bdd 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -27,6 +27,31 @@ use crate::renderer::style_resolver::ResolvedStyleSet;
+ mod stored_vertical_frame;
+ use stored_vertical_frame::StoredVerticalFrame;
+ 
++/// 블록 정렬이 한 번에 다시 놓는 문단·셀 수의 상한. 이 수를 넘는 순서는 거부한다.
++const MAX_PERMUTED_ITEMS: usize = 20_000;
++
++/// `order`가 0부터 `order.len()-1`까지를 한 번씩 담은 순열이고 길이가 2 이상 `max` 이하인지 본다.
++fn check_permutation(order: &[u32], max: usize) -> Result<(), HwpError> {
++    if order.len() < 2 || order.len() > max {
++        return Err(HwpError::RenderError(format!(
++            "정렬 항목 수가 범위를 벗어났습니다 (2~{}개)",
++            max
++        )));
++    }
++    let mut seen = vec![false; order.len()];
++    for &from in order {
++        match seen.get_mut(from as usize) {
++            Some(slot) if !*slot => *slot = true,
++            _ => {
++                return Err(HwpError::RenderError(
++                    "정렬 순서가 순열이 아닙니다".to_string(),
++                ))
++            }
++        }
++    }
++    Ok(())
++}
++
+ /// 복사와 같은 경계로 지울 개체를 먼저 검증하여 실패 시 원문을 지킨다.
+ fn boundary_controls_to_delete(
+     para: &Paragraph,
+@@ -5092,6 +5117,166 @@ impl DocumentCore {
+         )))
+     }
+ 
++    /// 한 구역의 이어진 본문 문단 `start..start+order.len()`을 `order` 순서로 다시 놓는다(블록 정렬).
++    ///
++    /// `order[i]`는 새 `i`번째 자리에 오는 문단의 옛 자리(범위 안 0 기준)다. `order`는 0부터 n-1까지를
++    /// 한 번씩 담아야 한다. 구역·단 정의를 품은 문단은 옮기면 쪽 모양이 바뀌므로 거부한다.
++    pub fn permute_paragraphs_native(
++        &mut self,
++        section_idx: usize,
++        start: usize,
++        order: &[u32],
++    ) -> Result<String, HwpError> {
++        let count = order.len();
++        let section = self
++            .document
++            .sections
++            .get(section_idx)
++            .ok_or_else(|| HwpError::RenderError(format!("구역 인덱스 {} 범위 초과", section_idx)))?;
++        let end = start
++            .checked_add(count)
++            .filter(|&end| end <= section.paragraphs.len())
++            .ok_or_else(|| HwpError::RenderError("정렬할 문단 범위 초과".to_string()))?;
++        check_permutation(order, MAX_PERMUTED_ITEMS)?;
++        if section.paragraphs[start..end].iter().any(|para| {
++            para.controls
++                .iter()
++                .any(|ctrl| matches!(ctrl, Control::SectionDef(_) | Control::ColumnDef(_)))
++        }) {
++            return Err(HwpError::RenderError(
++                "구역·단 정의를 품은 문단은 정렬할 수 없습니다".to_string(),
++            ));
++        }
++
++        self.document.sections[section_idx].raw_stream = None;
++        for para_idx in start..end {
++            self.forget_text_reflowed_tables_in_paragraph_at(section_idx, para_idx);
++        }
++        let mut old: Vec<Option<Paragraph>> = self.document.sections[section_idx]
++            .paragraphs
++            .drain(start..end)
++            .map(Some)
++            .collect();
++        let moved: Vec<Paragraph> = order
++            .iter()
++            .filter_map(|&from| old[from as usize].take())
++            .collect();
++        self.document.sections[section_idx]
++            .paragraphs
++            .splice(start..start, moved);
++
++        for para_idx in start..end {
++            self.mark_paragraph_dirty(section_idx, para_idx);
++            self.reflow_paragraph(section_idx, para_idx);
++        }
++        let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
++        crate::renderer::composer::recalculate_section_vpos(
++            &mut self.document.sections[section_idx].paragraphs,
++            start,
++            None,
++            None,
++            &self.styles,
++            self.dpi,
++            doc_hwp3_layout,
++        );
++        self.recompose_section(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(super::super::helpers::json_ok_with(&format!(
++            "\"count\":{}",
++            count
++        )))
++    }
++
++    /// 표의 한 줄 열(셀 `cells`, 위에서 아래 차례)의 문단 묶음을 `order` 순서로 다시 놓는다(셀 블록 정렬).
++    ///
++    /// `order[i]`는 `cells[i]` 셀이 새로 받는 문단 묶음이 옛 `cells[order[i]]`에 있었음을 뜻한다.
++    /// 셀의 모양(너비·테두리·병합)은 그대로 두고 문단만 옮긴다. 병합된 셀이나 열이 다른 셀은 거부한다.
++    pub fn permute_cell_paragraphs_native(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        control_idx: usize,
++        cells: &[u32],
++        order: &[u32],
++    ) -> Result<String, HwpError> {
++        if cells.len() != order.len() {
++            return Err(HwpError::RenderError(
++                "셀 목록과 순서의 길이가 다릅니다".to_string(),
++            ));
++        }
++        check_permutation(order, MAX_PERMUTED_ITEMS)?;
++        let table = match self
++            .document
++            .sections
++            .get_mut(section_idx)
++            .and_then(|section| section.paragraphs.get_mut(parent_para_idx))
++            .and_then(|para| para.controls.get_mut(control_idx))
++        {
++            Some(Control::Table(table)) => table,
++            _ => return Err(HwpError::RenderError("표 컨트롤이 아닙니다".to_string())),
++        };
++        let mut seen = vec![false; table.cells.len()];
++        let mut column: Option<u16> = None;
++        for &cell_idx in cells {
++            let cell = table
++                .cells
++                .get(cell_idx as usize)
++                .ok_or_else(|| HwpError::RenderError("셀 인덱스 범위 초과".to_string()))?;
++            if std::mem::replace(&mut seen[cell_idx as usize], true)
++                || cell.col_span != 1
++                || cell.row_span != 1
++                || *column.get_or_insert(cell.col) != cell.col
++            {
++                return Err(HwpError::RenderError(
++                    "정렬할 셀은 병합되지 않은 한 열의 서로 다른 셀이어야 합니다".to_string(),
++                ));
++            }
++        }
++        let mut old: Vec<Option<Vec<Paragraph>>> = cells
++            .iter()
++            .map(|&cell_idx| Some(std::mem::take(&mut table.cells[cell_idx as usize].paragraphs)))
++            .collect();
++        for (&cell_idx, &from) in cells.iter().zip(order) {
++            table.cells[cell_idx as usize].paragraphs = old[from as usize].take().unwrap_or_default();
++        }
++        // 표 모양이 그대로여도 셀 안 글이 바뀌므로 저장은 모델에서 다시 쓴다.
++        self.document.sections[section_idx].raw_stream = None;
++        self.mark_cell_control_dirty(section_idx, parent_para_idx, control_idx);
++        for &cell_idx in cells {
++            let para_count = match &self.document.sections[section_idx].paragraphs[parent_para_idx]
++                .controls[control_idx]
++            {
++                Control::Table(table) => table.cells[cell_idx as usize].paragraphs.len(),
++                _ => 0,
++            };
++            for cell_para in 0..para_count {
++                self.reflow_cell_paragraph(
++                    section_idx,
++                    parent_para_idx,
++                    control_idx,
++                    cell_idx as usize,
++                    cell_para,
++                );
++            }
++        }
++        self.mark_section_dirty(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        for &cell_idx in cells {
++            self.event_log.push(DocumentEvent::CellTextChanged {
++                section: section_idx,
++                para: parent_para_idx,
++                ctrl: control_idx,
++                cell: cell_idx as usize,
++            });
++        }
++        Ok(super::super::helpers::json_ok_with(&format!(
++            "\"count\":{}",
++            cells.len()
++        )))
++    }
++
+     /// 빈 문단 삽입 (네이티브 에러 타입)
+     ///
+     /// `para_idx == paragraphs.len()` 이면 구역 끝에 추가(append).

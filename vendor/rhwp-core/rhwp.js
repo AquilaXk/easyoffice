@@ -8479,6 +8479,73 @@ export class HwpDocument {
         }
     }
     /**
+     * 본문 위치에 날짜/시간 코드(`%dte`) 필드를 넣고 `text`로 채운다. `command`는 날짜 형식 문자열이다.
+     *
+     * 반환: `{"ok":true,"fieldId":N,"charOffset":N}` (`charOffset`은 넣은 글 바로 뒤)
+     * @param {number} section_idx
+     * @param {number} para_idx
+     * @param {number} char_offset
+     * @param {string} command
+     * @param {string} text
+     * @returns {string}
+     */
+    insertDateField(section_idx, para_idx, char_offset, command, text) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            const ptr0 = passStringToWasm0(command, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_insertDateField(this.__wbg_ptr, section_idx, para_idx, char_offset, ptr0, len0, ptr1, len1);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
+     * 표 셀/글상자 위치에 날짜/시간 코드 필드를 넣는다. `insertDateField`와 같다.
+     * @param {number} section_idx
+     * @param {number} parent_para_idx
+     * @param {number} control_idx
+     * @param {number} cell_idx
+     * @param {number} cell_para_idx
+     * @param {number} char_offset
+     * @param {string} command
+     * @param {string} text
+     * @returns {string}
+     */
+    insertDateFieldInCell(section_idx, parent_para_idx, control_idx, cell_idx, cell_para_idx, char_offset, command, text) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            const ptr0 = passStringToWasm0(command, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_insertDateFieldInCell(this.__wbg_ptr, section_idx, parent_para_idx, control_idx, cell_idx, cell_para_idx, char_offset, ptr0, len0, ptr1, len1);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
      * 미주를 삽입한다.
      * @param {number} section_idx
      * @param {number} para_idx
@@ -10396,6 +10463,69 @@ export class HwpDocument {
             return getStringFromWasm0(ptr1, len1);
         } finally {
             wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * 표의 한 열 셀 `cells`(위에서 아래)의 문단 묶음을 `order` 순서로 다시 놓는다(셀 블록 정렬).
+     *
+     * 셀의 너비·테두리·병합은 그대로이고 문단만 옮긴다. 반환: `{"ok":true,"count":N}`
+     * @param {number} section_idx
+     * @param {number} parent_para_idx
+     * @param {number} control_idx
+     * @param {Uint32Array} cells
+     * @param {Uint32Array} order
+     * @returns {string}
+     */
+    permuteCellParagraphs(section_idx, parent_para_idx, control_idx, cells, order) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            const ptr0 = passArray32ToWasm0(cells, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray32ToWasm0(order, wasm.__wbindgen_malloc);
+            const len1 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_permuteCellParagraphs(this.__wbg_ptr, section_idx, parent_para_idx, control_idx, ptr0, len0, ptr1, len1);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
+     * 한 구역의 이어진 본문 문단 `start..start+order.length`를 `order` 순서로 다시 놓는다(블록 정렬).
+     *
+     * `order[i]`는 새 `i`번째 자리에 올 문단의 옛 자리(범위 안 0 기준)다. 순열이 아니거나
+     * 구역·단 정의를 품은 문단이 있으면 거부한다. 반환: `{"ok":true,"count":N}`
+     * @param {number} section_idx
+     * @param {number} start
+     * @param {Uint32Array} order
+     * @returns {string}
+     */
+    permuteParagraphs(section_idx, start, order) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passArray32ToWasm0(order, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_permuteParagraphs(this.__wbg_ptr, section_idx, start, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
         }
     }
     /**
@@ -12340,6 +12470,34 @@ export class HwpDocument {
             const ptr0 = passStringToWasm0(mode, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             const ret = wasm.hwpdocument_setControlZOrderAt(this.__wbg_ptr, para_in_list, control_index, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * `getFieldList`의 `index`번째 필드가 날짜/시간 코드이면 그 내용 글을 `text`로 바꾼다.
+     *
+     * 반환: `{"ok":true,"changed":bool}`
+     * @param {number} index
+     * @param {string} text
+     * @returns {string}
+     */
+    setDateFieldTextAtIndex(index, text) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_setDateFieldTextAtIndex(this.__wbg_ptr, index, ptr0, len0);
             var ptr2 = ret[0];
             var len2 = ret[1];
             if (ret[3]) {
@@ -15019,6 +15177,13 @@ function handleError(f, args) {
 
 function isLikeNone(x) {
     return x === undefined || x === null;
+}
+
+function passArray32ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 4, 4) >>> 0;
+    getUint32ArrayMemory0().set(arg, ptr / 4);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passArray8ToWasm0(arg, malloc) {
