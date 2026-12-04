@@ -314,7 +314,7 @@ test("SHEET supports keyboard arrow/Tab/Delete cell navigation, inline editing k
 
 test("SLIDE object insertion, non-duplicating lower-zone typing, inserted-node PII scrub, presenter mode, and PDF badges work end-to-end", async () => {
   const docSelection = { _range: null, get rangeCount() { return this._range ? 1 : 0; }, getRangeAt() { return this._range; }, removeAllRanges() { this._range = null; }, addRange(r) { this._range = r; } };
-  const { document, sandbox, userClick } = await createWorkspaceHarness({ selection: docSelection, transformHtml: demoHtml });
+  const { document, sandbox, userClick, host } = await createWorkspaceHarness({ selection: docSelection, transformHtml: demoHtml });
 
   await openDemoDeck(document);
   switchModule(document, "SLIDE");
@@ -390,7 +390,8 @@ test("SLIDE object insertion, non-duplicating lower-zone typing, inserted-node P
   userClick(document.getElementById("btn-doc-comment-ok"));
   await flushAsyncTurns();
   assert.doesNotMatch(lowerZone.textContent, /\[.*\]/, "slide link and comment never append command bracket stubs");
-  assert.match(document.getElementById("slide-presenter-notes").value, /발표 순서 확인/);
+  assert.doesNotMatch(document.getElementById("slide-presenter-notes").value, /발표 순서 확인/, "a comment is not a speaker note (PD-449)");
+  assert.equal(host.__EASYOFFICE_OFFICE_PRINT__.slideDeckState[0].comments?.[0]?.text, "발표 순서 확인");
 
   userClick(commandItem(document, "slide-layout-orientation"));
   await flushAsyncTurns();

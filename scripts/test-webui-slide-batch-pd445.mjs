@@ -159,7 +159,7 @@ test("the placeholder boxes are the file engine's: 16:9 reference numbers scaled
   const { placeholderRect, LAYOUT_BOXES } = h.host.__EASYOFFICE_SLIDE_RESET_RULES__;
   const r = placeholderRect("titleAndContent", "title", 0, { w: 960, h: 540 });
   assert.deepEqual(r, { x: 66, y: 28.75, w: 828, h: 104.38 });
-  assert.deepEqual(Object.keys(LAYOUT_BOXES).sort((a, b) => a.localeCompare(b)), ["blank", "sectionHeader", "titleAndContent", "titleSlide", "twoColumn"]);
+  assert.deepEqual(Object.keys(LAYOUT_BOXES).sort((a, b) => a.localeCompare(b)), ["blank", "comparison", "contentWithCaption", "pictureWithCaption", "sectionHeader", "titleAndContent", "titleOnly", "titleSlide", "twoColumn"]);
   const second = placeholderRect("twoColumn", "body", 1, { w: 960, h: 540 });
   assert.ok(second.x > 400);
 });
