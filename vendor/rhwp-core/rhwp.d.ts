@@ -1883,6 +1883,17 @@ export class HwpDocument {
      */
     insertFieldInHf(section_idx: number, is_header: boolean, apply_to: number, hf_para_idx: number, char_offset: number, field_type: number): string;
     /**
+     * 본문 위치에 파일 이름 코드(`%pat`, 명령 `$F`) 필드를 넣고 `text`(지금 파일 이름)로 채운다.
+     * `editable`은 양식 모드에서 고칠 수 있는지다.
+     *
+     * 반환: `{"ok":true,"fieldId":N,"charOffset":N}` (`charOffset`은 넣은 글 바로 뒤)
+     */
+    insertFileNameField(section_idx: number, para_idx: number, char_offset: number, editable: boolean, text: string): string;
+    /**
+     * 표 셀/글상자 위치에 파일 이름 코드 필드를 넣는다. `insertFileNameField`와 같다.
+     */
+    insertFileNameFieldInCell(section_idx: number, parent_para_idx: number, control_idx: number, cell_idx: number, cell_para_idx: number, char_offset: number, is_textbox: boolean, editable: boolean, text: string): string;
+    /**
      * 각주를 삽입한다.
      */
     insertFootnote(section_idx: number, para_idx: number, char_offset: number): string;
@@ -2623,6 +2634,13 @@ export class HwpDocument {
     setChartDataByIndex(index: number, edits_json: string): string;
     setClipEnabled(enabled: boolean): void;
     /**
+     * `getFieldList`의 번호로 가리킨 날짜/시간 코드·파일 이름 코드들의 내용 글을 한꺼번에 바꾼다.
+     * `pairsJson`은 `[[번호,"글"],…]`다.
+     *
+     * 그 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
+     */
+    setCodeFieldTexts(pairs_json: string): string;
+    /**
      * 다단 설정 변경
      * column_type: 0=일반, 1=배분, 2=평행
      * same_width: 0=다른 너비, 1=같은 너비
@@ -2656,12 +2674,6 @@ export class HwpDocument {
      * `mode` 는 `front`·`back`·`forward`·`backward`·`inFrontOfText`·`behindText`.
      */
     setControlZOrderAt(para_in_list: number, control_index: number, mode: string): string;
-    /**
-     * `getFieldList`의 번호로 가리킨 날짜/시간 코드들의 내용 글을 한꺼번에 바꾼다. `pairsJson`은 `[[번호,"글"],…]`다.
-     *
-     * 날짜 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
-     */
-    setDateFieldTexts(pairs_json: string): string;
     /**
      * 편집 화면(`renderPageToCanvas`)에서 바탕쪽을 흐리게 그릴지 설정한다. 한컴은 편집 화면의
      * 바탕쪽을 본문보다 흐리게 보이고 미리 보기·인쇄에서는 본래 모양으로 그린다.
@@ -3505,6 +3517,8 @@ export interface InitOutput {
     readonly hwpdocument_insertEndnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_insertEquation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly hwpdocument_insertFieldInHf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly hwpdocument_insertFileNameField: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly hwpdocument_insertFileNameFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
     readonly hwpdocument_insertFootnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_insertHyperlinkEx: (a: number, b: number, c: number) => [number, number, number];
     readonly hwpdocument_insertMemo: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
@@ -3650,6 +3664,7 @@ export interface InitOutput {
     readonly hwpdocument_setChartData: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly hwpdocument_setChartDataByIndex: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_setClipEnabled: (a: number, b: number) => void;
+    readonly hwpdocument_setCodeFieldTexts: (a: number, b: number, c: number) => [number, number, number, number];
     readonly hwpdocument_setColumnDef: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly hwpdocument_setComposeControl: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly hwpdocument_setComposeControlByPath: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
@@ -3657,7 +3672,6 @@ export interface InitOutput {
     readonly hwpdocument_setControlFlipAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly hwpdocument_setControlLock: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_setControlZOrderAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-    readonly hwpdocument_setDateFieldTexts: (a: number, b: number, c: number) => [number, number, number, number];
     readonly hwpdocument_setDimMasterPages: (a: number, b: number) => void;
     readonly hwpdocument_setDpi: (a: number, b: number) => void;
     readonly hwpdocument_setEquationProperties: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];

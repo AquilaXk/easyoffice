@@ -1,24 +1,27 @@
 diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
-index 65cc7efb1..1b2f0097e 100644
+index 65cc7efb..931043b1 100644
 --- a/src/document_core/queries/field_query.rs
 +++ b/src/document_core/queries/field_query.rs
-@@ -337,6 +337,175 @@ impl DocumentCore {
+@@ -337,6 +337,190 @@ impl DocumentCore {
          ))
      }
  
-+    /// 날짜/시간 코드(`%dte`) 필드를 넣고 내용을 `text`(그 형식으로 쓴 지금 시각)로 채운다.
++    /// 날짜/시간 코드(`%dte`)나 파일 이름 코드(`%pat`) 필드를 넣고 내용을 `text`로 채운다.
 +    ///
-+    /// `command`는 날짜 형식 문자열이다. `cell`이 있으면 `para_idx`는 표나 글상자를 품은 본문 문단이고
-+    /// `(컨트롤, 셀, 셀 문단)` 자리에 넣는다. `is_textbox`이면 컨트롤은 첫 글상자를 가진 개체이고
++    /// 날짜 코드의 `command`는 날짜 형식 문자열이고, 파일 이름 코드의 `command`는 `$F`(파일 이름만)뿐이다.
++    /// `editable`은 양식 모드에서 고칠 수 있는지다. `cell`이 있으면 `para_idx`는 표나 글상자를 품은 본문
++    /// 문단이고 `(컨트롤, 셀, 셀 문단)` 자리에 넣는다. `is_textbox`이면 컨트롤은 첫 글상자를 가진 개체이고
 +    /// 셀 번호는 0이어야 한다(묶음 안 글상자는 필드 위치로 가리킬 수 없어 거부한다).
 +    /// 반환값의 `charOffset`은 넣은 글 바로 뒤다.
-+    pub fn insert_date_field_at(
++    pub fn insert_code_field_at(
 +        &mut self,
 +        section_idx: usize,
 +        para_idx: usize,
 +        char_offset: usize,
 +        cell: Option<(usize, usize, usize)>,
 +        is_textbox: bool,
++        field_type: FieldType,
++        editable: bool,
 +        command: &str,
 +        text: &str,
 +    ) -> Result<String, HwpError> {
@@ -28,11 +31,21 @@ index 65cc7efb1..1b2f0097e 100644
 +            ));
 +        }
 +        check_date_field_strings(command, text)?;
++        let ctrl_id = match field_type {
++            FieldType::Date => tags::FIELD_DATE,
++            FieldType::Path if command == "$F" => tags::FIELD_PATH,
++            _ => {
++                return Err(HwpError::InvalidField(
++                    "날짜 코드나 파일 이름 코드(`$F`)가 아님".into(),
++                ))
++            }
++        };
 +        let field_id = self.next_click_here_field_id();
 +        let field = Field {
-+            field_type: FieldType::Date,
-+            ctrl_id: tags::FIELD_DATE,
++            field_type,
++            ctrl_id,
 +            command: command.to_string(),
++            properties: u32::from(editable),
 +            field_id,
 +            ..Default::default()
 +        };
@@ -112,13 +125,13 @@ index 65cc7efb1..1b2f0097e 100644
 +        ))
 +    }
 +
-+    /// 문서 순서로 센 필드(`getFieldList`의 같은 번호)가 날짜/시간 코드일 때 그 내용 글을 한꺼번에 바꾼다.
++    /// 문서 순서로 센 필드(`getFieldList`의 같은 번호)가 날짜/시간 코드나 파일 이름 코드일 때 그 내용 글을 한꺼번에 바꾼다.
 +    ///
-+    /// `pairs_json`은 `[[번호, "글"], …]`이다. 한/글은 날짜/시간 코드의 글을 문서를 열 때 지금 시각으로 다시 쓴다.
++    /// `pairs_json`은 `[[번호, "글"], …]`이다. 한/글은 이 코드들의 글을 문서를 열 때 다시 쓴다.
 +    /// 필드 번호는 문서에서 겹칠 수 있어 번호로 찾지 않고 순서로 찾는다. 필드는 한 번만 모으고, 같은 문단은 한 번만
-+    /// 다시 조판하며 구역은 한 번만 다시 구성한다. 날짜가 아닌 필드나 겹친 번호가 하나라도 있으면 아무것도 바꾸지 않는다.
++    /// 다시 조판하며 구역은 한 번만 다시 구성한다. 그 코드가 아닌 필드나 겹친 번호가 하나라도 있으면 아무것도 바꾸지 않는다.
 +    /// 반환: `{"ok":true,"changed":N}` (`changed`는 글이 실제로 달라진 필드 수)
-+    pub fn set_date_field_texts(&mut self, pairs_json: &str) -> Result<String, HwpError> {
++    pub fn set_code_field_texts(&mut self, pairs_json: &str) -> Result<String, HwpError> {
 +        const MAX_PAIRS: usize = 1024;
 +        let pairs: Vec<(usize, String)> = serde_json::from_str(pairs_json)
 +            .map_err(|error| HwpError::InvalidField(format!("날짜 글 목록 JSON 오류: {error}")))?;
@@ -138,9 +151,11 @@ index 65cc7efb1..1b2f0097e 100644
 +            let fi = fields
 +                .get(*index)
 +                .ok_or_else(|| HwpError::InvalidField(format!("필드 순서 {} 없음", index)))?;
-+            if fi.field.field_type != FieldType::Date || fi.field.ctrl_id == 0 {
++            if !matches!(fi.field.field_type, FieldType::Date | FieldType::Path)
++                || fi.field.ctrl_id == 0
++            {
 +                return Err(HwpError::InvalidField(format!(
-+                    "필드 순서 {}는 날짜/시간 코드가 아님",
++                    "필드 순서 {}는 날짜/시간 코드나 파일 이름 코드가 아님",
 +                    index
 +                )));
 +            }
@@ -178,7 +193,7 @@ index 65cc7efb1..1b2f0097e 100644
      /// getFieldList: 모든 필드를 JSON 배열로 반환
      pub fn get_field_list_json(&self) -> String {
          let fields = self.collect_all_fields();
-@@ -2364,6 +2533,37 @@ impl DocumentCore {
+@@ -2364,6 +2548,37 @@ impl DocumentCore {
      }
  }
  

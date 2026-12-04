@@ -376,6 +376,8 @@ export const hwpdocument_insertDateFieldInCell: (a: number, b: number, c: number
 export const hwpdocument_insertEndnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_insertEquation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
 export const hwpdocument_insertFieldInHf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+export const hwpdocument_insertFileNameField: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+export const hwpdocument_insertFileNameFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
 export const hwpdocument_insertFootnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_insertHyperlinkEx: (a: number, b: number, c: number) => [number, number, number];
 export const hwpdocument_insertMemo: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
@@ -521,6 +523,7 @@ export const hwpdocument_setCharShapeRunsInCellByPath: (a: number, b: number, c:
 export const hwpdocument_setChartData: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const hwpdocument_setChartDataByIndex: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_setClipEnabled: (a: number, b: number) => void;
+export const hwpdocument_setCodeFieldTexts: (a: number, b: number, c: number) => [number, number, number, number];
 export const hwpdocument_setColumnDef: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const hwpdocument_setComposeControl: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const hwpdocument_setComposeControlByPath: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
@@ -528,7 +531,6 @@ export const hwpdocument_setComposeControlInFootnote: (a: number, b: number, c: 
 export const hwpdocument_setControlFlipAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const hwpdocument_setControlLock: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_setControlZOrderAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-export const hwpdocument_setDateFieldTexts: (a: number, b: number, c: number) => [number, number, number, number];
 export const hwpdocument_setDimMasterPages: (a: number, b: number) => void;
 export const hwpdocument_setDpi: (a: number, b: number) => void;
 export const hwpdocument_setEquationProperties: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];

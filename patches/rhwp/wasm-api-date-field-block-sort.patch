@@ -1,8 +1,8 @@
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 80882ecd1..24f31b782 100644
+index 80882ecd..65304e1f 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6166,6 +6166,102 @@ impl HwpDocument {
+@@ -6166,6 +6166,162 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  
@@ -18,13 +18,70 @@ index 80882ecd1..24f31b782 100644
 +        command: &str,
 +        text: &str,
 +    ) -> Result<String, JsValue> {
-+        self.insert_date_field_at(
++        self.insert_code_field_at(
 +            section_idx as usize,
 +            para_idx as usize,
 +            char_offset as usize,
 +            None,
 +            false,
++            crate::model::control::FieldType::Date,
++            false,
 +            command,
++            text,
++        )
++        .map_err(|e| e.into())
++    }
++
++    /// 본문 위치에 파일 이름 코드(`%pat`, 명령 `$F`) 필드를 넣고 `text`(지금 파일 이름)로 채운다.
++    /// `editable`은 양식 모드에서 고칠 수 있는지다.
++    ///
++    /// 반환: `{"ok":true,"fieldId":N,"charOffset":N}` (`charOffset`은 넣은 글 바로 뒤)
++    #[wasm_bindgen(js_name = insertFileNameField)]
++    pub fn insert_file_name_field_api(
++        &mut self,
++        section_idx: u32,
++        para_idx: u32,
++        char_offset: u32,
++        editable: bool,
++        text: &str,
++    ) -> Result<String, JsValue> {
++        self.insert_code_field_at(
++            section_idx as usize,
++            para_idx as usize,
++            char_offset as usize,
++            None,
++            false,
++            crate::model::control::FieldType::Path,
++            editable,
++            "$F",
++            text,
++        )
++        .map_err(|e| e.into())
++    }
++
++    /// 표 셀/글상자 위치에 파일 이름 코드 필드를 넣는다. `insertFileNameField`와 같다.
++    #[wasm_bindgen(js_name = insertFileNameFieldInCell)]
++    pub fn insert_file_name_field_in_cell_api(
++        &mut self,
++        section_idx: u32,
++        parent_para_idx: u32,
++        control_idx: u32,
++        cell_idx: u32,
++        cell_para_idx: u32,
++        char_offset: u32,
++        is_textbox: bool,
++        editable: bool,
++        text: &str,
++    ) -> Result<String, JsValue> {
++        self.insert_code_field_at(
++            section_idx as usize,
++            parent_para_idx as usize,
++            char_offset as usize,
++            Some((control_idx as usize, cell_idx as usize, cell_para_idx as usize)),
++            is_textbox,
++            crate::model::control::FieldType::Path,
++            editable,
++            "$F",
 +            text,
 +        )
 +        .map_err(|e| e.into())
@@ -45,24 +102,27 @@ index 80882ecd1..24f31b782 100644
 +        command: &str,
 +        text: &str,
 +    ) -> Result<String, JsValue> {
-+        self.insert_date_field_at(
++        self.insert_code_field_at(
 +            section_idx as usize,
 +            parent_para_idx as usize,
 +            char_offset as usize,
 +            Some((control_idx as usize, cell_idx as usize, cell_para_idx as usize)),
 +            is_textbox,
++            crate::model::control::FieldType::Date,
++            false,
 +            command,
 +            text,
 +        )
 +        .map_err(|e| e.into())
 +    }
 +
-+    /// `getFieldList`의 번호로 가리킨 날짜/시간 코드들의 내용 글을 한꺼번에 바꾼다. `pairsJson`은 `[[번호,"글"],…]`다.
++    /// `getFieldList`의 번호로 가리킨 날짜/시간 코드·파일 이름 코드들의 내용 글을 한꺼번에 바꾼다.
++    /// `pairsJson`은 `[[번호,"글"],…]`다.
 +    ///
-+    /// 날짜 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
-+    #[wasm_bindgen(js_name = setDateFieldTexts)]
-+    pub fn set_date_field_texts_api(&mut self, pairs_json: &str) -> Result<String, JsValue> {
-+        self.set_date_field_texts(pairs_json).map_err(|e| e.into())
++    /// 그 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
++    #[wasm_bindgen(js_name = setCodeFieldTexts)]
++    pub fn set_code_field_texts_api(&mut self, pairs_json: &str) -> Result<String, JsValue> {
++        self.set_code_field_texts(pairs_json).map_err(|e| e.into())
 +    }
 +
 +    /// 한 구역의 이어진 본문 문단 `start..start+order.length`를 `order` 순서로 다시 놓는다(블록 정렬).

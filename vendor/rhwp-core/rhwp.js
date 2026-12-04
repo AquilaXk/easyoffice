@@ -8631,6 +8631,71 @@ export class HwpDocument {
         }
     }
     /**
+     * 본문 위치에 파일 이름 코드(`%pat`, 명령 `$F`) 필드를 넣고 `text`(지금 파일 이름)로 채운다.
+     * `editable`은 양식 모드에서 고칠 수 있는지다.
+     *
+     * 반환: `{"ok":true,"fieldId":N,"charOffset":N}` (`charOffset`은 넣은 글 바로 뒤)
+     * @param {number} section_idx
+     * @param {number} para_idx
+     * @param {number} char_offset
+     * @param {boolean} editable
+     * @param {string} text
+     * @returns {string}
+     */
+    insertFileNameField(section_idx, para_idx, char_offset, editable, text) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_insertFileNameField(this.__wbg_ptr, section_idx, para_idx, char_offset, editable, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * 표 셀/글상자 위치에 파일 이름 코드 필드를 넣는다. `insertFileNameField`와 같다.
+     * @param {number} section_idx
+     * @param {number} parent_para_idx
+     * @param {number} control_idx
+     * @param {number} cell_idx
+     * @param {number} cell_para_idx
+     * @param {number} char_offset
+     * @param {boolean} is_textbox
+     * @param {boolean} editable
+     * @param {string} text
+     * @returns {string}
+     */
+    insertFileNameFieldInCell(section_idx, parent_para_idx, control_idx, cell_idx, cell_para_idx, char_offset, is_textbox, editable, text) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_insertFileNameFieldInCell(this.__wbg_ptr, section_idx, parent_para_idx, control_idx, cell_idx, cell_para_idx, char_offset, is_textbox, editable, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
      * 각주를 삽입한다.
      * @param {number} section_idx
      * @param {number} para_idx
@@ -12286,6 +12351,34 @@ export class HwpDocument {
         wasm.hwpdocument_setClipEnabled(this.__wbg_ptr, enabled);
     }
     /**
+     * `getFieldList`의 번호로 가리킨 날짜/시간 코드·파일 이름 코드들의 내용 글을 한꺼번에 바꾼다.
+     * `pairsJson`은 `[[번호,"글"],…]`다.
+     *
+     * 그 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
+     * @param {string} pairs_json
+     * @returns {string}
+     */
+    setCodeFieldTexts(pairs_json) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(pairs_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_setCodeFieldTexts(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
      * 다단 설정 변경
      * column_type: 0=일반, 1=배분, 2=평행
      * same_width: 0=다른 너비, 1=같은 너비
@@ -12472,33 +12565,6 @@ export class HwpDocument {
             const ptr0 = passStringToWasm0(mode, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             const ret = wasm.hwpdocument_setControlZOrderAt(this.__wbg_ptr, para_in_list, control_index, ptr0, len0);
-            var ptr2 = ret[0];
-            var len2 = ret[1];
-            if (ret[3]) {
-                ptr2 = 0; len2 = 0;
-                throw takeFromExternrefTable0(ret[2]);
-            }
-            deferred3_0 = ptr2;
-            deferred3_1 = len2;
-            return getStringFromWasm0(ptr2, len2);
-        } finally {
-            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
-        }
-    }
-    /**
-     * `getFieldList`의 번호로 가리킨 날짜/시간 코드들의 내용 글을 한꺼번에 바꾼다. `pairsJson`은 `[[번호,"글"],…]`다.
-     *
-     * 날짜 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
-     * @param {string} pairs_json
-     * @returns {string}
-     */
-    setDateFieldTexts(pairs_json) {
-        let deferred3_0;
-        let deferred3_1;
-        try {
-            const ptr0 = passStringToWasm0(pairs_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.hwpdocument_setDateFieldTexts(this.__wbg_ptr, ptr0, len0);
             var ptr2 = ret[0];
             var len2 = ret[1];
             if (ret[3]) {

@@ -14,12 +14,12 @@
     },
     "src/document_core/queries/field_query.rs": {
       "base": "65cc7efb105a889c362d87c97566aeb32efb9d89",
-      "patched": "1b2f0097e4f12a993cce5d3fb2dce4174daf119d",
+      "patched": "931043b1d211aef857b4e7db54c4db4382333f84",
       "patches": [
         {
           "id": "PD-447",
           "file": "patches/rhwp/date-field-insert-and-refresh.patch",
-          "summary": "date/time code: insert_date_field_at puts a %dte field with its format string and text in a body, table cell or text box paragraph (a text box of a group, a place inside a field and the place where a field starts are refused), set_date_field_texts rewrites the text of the listed date fields in one pass (at most 1024, the fields are collected once, a paragraph is drawn once, nothing changes when one is no date code; format at most 128 chars, text at most 256, no control characters)"
+          "summary": "date/time code and file name code (PD-447, PD-452): insert_code_field_at puts a %dte field with its format string, or a %pat field with the command $F (editable in form mode or not), and its text in a body, table cell or text box paragraph (a text box of a group, a place inside a field and the place where a field starts are refused), set_code_field_texts rewrites the text of the listed date and file name fields in one pass (at most 1024, the fields are collected once, a paragraph is drawn once, nothing changes when one is no such code; format at most 128 chars, text at most 256, no control characters)"
         }
       ]
     },
@@ -47,12 +47,12 @@
     },
     "src/wasm_api.rs": {
       "base": "80882ecd1d5a18b244298ada1a545298689d43da",
-      "patched": "24f31b782fb65752975a1ed8f2cfbb59c1aeca67",
+      "patched": "65304e1f1e8dbd1de6d7ed362cb267a7b3802a09",
       "patches": [
         {
           "id": "PD-447",
           "file": "patches/rhwp/wasm-api-date-field-block-sort.patch",
-          "summary": "WebAssembly exports insertDateField, insertDateFieldInCell, setDateFieldTexts, permuteParagraphs and permuteCellParagraphs over the PD-447 engine functions"
+          "summary": "WebAssembly exports insertDateField, insertDateFieldInCell, insertFileNameField, insertFileNameFieldInCell, setCodeFieldTexts, permuteParagraphs and permuteCellParagraphs over the PD-447 and PD-452 engine functions"
         }
       ]
     }
