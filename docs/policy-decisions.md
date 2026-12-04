@@ -7719,6 +7719,28 @@
 - **Verified by** `crates/easyoffice-sheet/src/axis/tests.rs`·`rules/axis_shift.rs`(열 편집 범위, 시트 끝, 표 가로지름), `crates/easyoffice-app/src/sheet_structure_ipc_tests.rs`(IPC, 악의적 범위), `cell_display.rs`(쉼표 코드), `scripts/test-webui-sheet-trace-pd448.mjs`(추적·상한·확대/축소 계산), `test-webui-sheet-look.mjs`·`test-webui-sheet-numfmt.mjs`·`test-webui-sheet-slice4-pd356.mjs`, 네이티브 막대 시험, `scripts/webkit-dom/sheet-pd448.mjs`(실제 WebKit, 실제 엔진).
 - **Revisit when** QA가 한국어판 화면으로 대화상자·메뉴 이름을 확인할 때, 추적에 다른 시트·오류 선이 필요할 때, 떠 있는 개체의 셀 밀기 동작을 공식과 대조할 때.
 
+## PD-449 — 슬라이드 레이아웃 4종·다시 그룹·텍스트 방향·텍스트 맞춤·메모 삭제/이전/다음/표시·컬러/회색조 (2026-12-05)
+- **Status** Implemented (`feat/slide-batch`).
+- **Context** QA 요청: 슬라이드 대조표(`docs/parity/slide.md`)의 없음·일부 다섯 묶음을 공식 한국어 도움말(출처 56~58)의 자리와 구성으로 채운다. 문구는 도움말을 찾아 정했고 찾지 못한 이름은 QA 지정 이름을 쓰고 TODO에 대조 줄을 뒀다.
+- **Decision**
+  1. **레이아웃 4종**: `비교`(`twoTxTwoObj`), `제목만`(`titleOnly`), `캡션 있는 콘텐츠`(`objTx`), `캡션 있는 그림`(`picTx`)을 `SlideMasterLayout`에 더했다. 레이아웃 파트 번호는 기존 1~5를 그대로 두고 6~9로 이었고, 마스터가 테마에 거는 관계 번호는 `rId6`에서 `rId10`(`THEME_REL_INDEX`)으로 옮겼다. 자리 표시자는 16:9 표준 자리를 슬라이드 크기에 비례해 쓴다. `비교`는 `콘텐츠 2개`처럼 본문을 반으로 나눠 양쪽 내용(`idx` 2·4)에 쓰고 `제목만`은 `빈 화면`처럼 본문이 있을 때만 쓴다. ODP는 `presentation-page-layout-name`(`eo_<이름>`)으로 저장하고 읽는다. `twoTxTwoObj`는 전엔 `콘텐츠 2개`로 읽었으나 이제 `비교`다. 모르는 레이아웃 종류는 `제목 및 내용`으로 읽는다. 메뉴 순서는 공식 순서이고 파일 번호 순서와 다르다.
+  2. **다시 그룹**: 마지막 그룹 해제로 풀린 그룹의 구성원을 같은 슬라이드(위치)에서 다시 묶는다. 그 그룹의 개체가 선택돼 있고 구성원이 아직 다른 그룹에 들지 않았을 때만이다. 기록은 창 안에만 있다. 되돌리기 한 단계.
+  3. **텍스트 방향·텍스트 맞춤**: 개체 효과(`ElementFx`)에 `text_dir`(`vert`·`vert270`·`wordArtVert`, 가로는 없음)와 `text_anchor`(`t`·`ctr`·`b`)를 더했다. PPTX `a:bodyPr`에 쓰고 읽는다. 읽을 때 `eaVert`·`mongolianVert`·`just`·`dist` 같은 값과 모르는 값은 가로·기본 자리로 읽는다. 도형은 맞춤이 없으면 가운데(`ctr`)로 쓰므로 읽을 때 도형의 가운데는 기본으로 보고 두지 않는다. 그리기는 CSS 쓰기 방향과 `align-content`다(방향이 바뀌어도 `위쪽`은 줄이 시작하는 쪽). ODP는 저장하지 않고 알린다. 서식 메뉴의 `단락…` 다음에 둔다.
+  4. **메모**: 슬라이드에 메모 목록(`SlideExt.comments`: 작성자·내용·날짜)을 더했다. PPTX `ppt/comments/comment<N>.xml`(`p:cmLst`)와 `ppt/commentAuthors.xml`(`p:cmAuthorLst`)로 쓰고 읽는다. 작성자 번호와 `idx`는 덱 전체에서 매기고 `lastIdx`는 작성자별 개수다. **`새 메모`가 전에는 발표자 노트에 덧붙였으나 이제 이 목록에 쓴다**(공식 앱도 같다). `삭제`는 선택한 메모, `이전`·`다음`은 덱 전체를 슬라이드 순서로 돌고 끝에서 멈추며, `메모 표시`는 옆 창이 없어 선택 창처럼 대화상자다. 도구 메뉴의 `새 메모` 옆에 뒀다. ODP는 저장하지 않고 알린다.
+  5. **컬러/회색조**: `컬러`·`회색조`·`흑백`은 슬라이드와 슬라이드 정렬 화면에 CSS 필터(`grayscale(1)`, 흑백은 `contrast(1000%)` 더)만 씌운다. 파일·인쇄·쇼는 그대로이고 새 창은 컬러로 시작한다.
+  6. **한도(Fail-Closed)**: 메모는 슬라이드당 64개·덱 2,048개·내용 4,096바이트(제어 문자는 줄바꿈 말고 거부)·작성자 64자(한 줄)·날짜 `YYYY-MM-DDTHH:MM:SS(.fff)`. 전송·저장에서 어기면 거부하고, 파일을 읽을 때는 목록이 넘으면 거부하며 작성자를 모르는 메모·빈 내용·긴 내용은 그 메모만 뺀다(날짜 꼴이 틀리면 날짜만 뺀다). `textDir`·`textAnchor`·레이아웃은 목록 밖 이름이면 저장을 거부한다.
+- **재사용 판단 (구현 원칙 3단계)**
+  | 기능 | 출처 | 판단 |
+  | :--- | :--- | :--- |
+  | 레이아웃 4종 | 기존 `SlideMasterLayout` 5종 경로(PD-422). 자리는 ECMA-376 Part 1 `ST_SlideLayoutType`의 표준 레이아웃 이름 | (2) 기존 코드 확장. (3) 이식 코드 없음 |
+  | 다시 그룹 | 기존 `slide-group.js` 그룹·해제 | (2) 기존 코드 확장 |
+  | 텍스트 방향·맞춤 | 기존 `a:bodyPr` 쓰기·읽기(`body_pr`, 워드아트 변환)와 `ElementFx` | (2) 기존 코드 확장. ECMA-376 Part 1 20.1.10.83·20.1.10.59의 값 이름 |
+  | 메모 | 허용 라이선스 유지 크레이트에 PresentationML 메모 읽기·쓰기 없음. 기존 XML 스캐너·살균기·관계 쓰기 | (3) 명세(ECMA-376 Part 1 19.4 구형 메모 형식)로 직접 썼다. 가져온 코드 없음 |
+  | 컬러/회색조 | CSS `filter` | (1) 브라우저 기능 그대로 |
+- **Trade-offs** (a) 메모 위치는 모두 `p:pos 10,10`이고 읽을 때 버린다. (b) 현대식(스레드) 메모 파트는 읽지 않는다. 구형 메모만 읽는다. (c) `새 메모`의 이전 동작(발표자 노트에 덧붙임)은 없어졌고 이미 노트에 덧붙은 글은 그대로 노트에 남는다. (d) 맞춤이 세로 쓰기에서 공식 앱과 같은 쪽인지 확인하지 못했다. (e) 레이아웃 새 4종 이름·텍스트 방향 항목 이름·`메모 표시`의 모양은 도움말에서 다 확인하지 못했다(TODO). (f) 회색조·흑백은 화면 표시만이고 인쇄·PDF에는 반영하지 않는다. (g) 공식 앱의 `다시 그룹`이 쓰는 기록 범위(여러 번 해제 이력)는 확인하지 못해 마지막 해제 한 번만 둔다.
+- **Verified by** `crates/easyoffice-formats/tests/slide_layouts_pd449.rs`·`slide_text_body_pd449.rs`·`slide_comments_pd449.rs`(왕복·악의적 값), `crates/easyoffice-app/tests/slide_batch_ipc_pd449.rs`(전송·거부), `scripts/test-webui-slide-batch-pd449.mjs`, WebKit DOM `scripts/webkit-dom/slide-pd449.mjs`(글 자리·쓰기 방향·필터·메모 대화상자).
+- **Revisit when** QA가 한국어판 화면에서 이름·`메모 표시` 모양을 확인할 때, ODF 주석·`style:writing-mode`를 ODP에 잇기로 할 때, 메모를 PDF·인쇄에 싣기로 할 때.
+
 ## PD-450 — Node 시험 CI 샤드를 3개에서 8개로 늘림 (2026-12-05)
 - **Status** Implemented (`fix/ci-shards`).
 - **Context** `node-tests (1/3)`가 20분 한도에 걸려 취소됐다. 가장 느린 샤드의 시간은 8→10→14→12→20(취소)→16→19분으로 늘었고, 같은 커밋에서도 샤드 사이가 최대 8분 벌어졌다(예: 11.6·16.4·19.1분). PD-370 때 샤드당 예상은 8분이었다.
