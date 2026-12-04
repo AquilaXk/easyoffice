@@ -69,8 +69,9 @@ test("DOC save sends ordered formatted blocks with in-place tables and computed 
   ]);
   assert.deepEqual(table.rows[3], [{ text: "합계" }, { text: "=SUM(ABOVE)", value: "1020" }]);
   assert.deepEqual(table.rows[1], [{ text: "기획" }, { text: "1,000" }]);
-  assert.equal(slideLike.runs[0].text, "[[SLIDE]] 가짜 슬라이드");
-  assert.equal(rowLike.runs[0].text, "[[TABLE_ROW]] 주입");
+  // A tab character is text of the paragraph and stays (PD-451); the marker words are plain text, never markup.
+  assert.equal(slideLike.runs[0].text, "[[SLIDE]]\t가짜 슬라이드");
+  assert.equal(rowLike.runs[0].text, "[[TABLE_ROW]]\t주입");
   assert.equal(listItem.list, "bullet");
   assert.equal(tail.align, "right");
 
