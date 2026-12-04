@@ -1867,8 +1867,9 @@ export class HwpDocument {
     insertDateField(section_idx: number, para_idx: number, char_offset: number, command: string, text: string): string;
     /**
      * 표 셀/글상자 위치에 날짜/시간 코드 필드를 넣는다. `insertDateField`와 같다.
+     * `isTextbox`이면 컨트롤은 글상자를 가진 개체이고 셀 번호는 0이다.
      */
-    insertDateFieldInCell(section_idx: number, parent_para_idx: number, control_idx: number, cell_idx: number, cell_para_idx: number, char_offset: number, command: string, text: string): string;
+    insertDateFieldInCell(section_idx: number, parent_para_idx: number, control_idx: number, cell_idx: number, cell_para_idx: number, char_offset: number, is_textbox: boolean, command: string, text: string): string;
     /**
      * 미주를 삽입한다.
      */
@@ -2656,11 +2657,11 @@ export class HwpDocument {
      */
     setControlZOrderAt(para_in_list: number, control_index: number, mode: string): string;
     /**
-     * `getFieldList`의 `index`번째 필드가 날짜/시간 코드이면 그 내용 글을 `text`로 바꾼다.
+     * `getFieldList`의 번호로 가리킨 날짜/시간 코드들의 내용 글을 한꺼번에 바꾼다. `pairsJson`은 `[[번호,"글"],…]`다.
      *
-     * 반환: `{"ok":true,"changed":bool}`
+     * 날짜 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
      */
-    setDateFieldTextAtIndex(index: number, text: string): string;
+    setDateFieldTexts(pairs_json: string): string;
     /**
      * 편집 화면(`renderPageToCanvas`)에서 바탕쪽을 흐리게 그릴지 설정한다. 한컴은 편집 화면의
      * 바탕쪽을 본문보다 흐리게 보이고 미리 보기·인쇄에서는 본래 모양으로 그린다.
@@ -3500,7 +3501,7 @@ export interface InitOutput {
     readonly hwpdocument_insertClickHereFieldInCellEx: (a: number, b: number, c: number) => [number, number, number, number];
     readonly hwpdocument_insertColumnBreak: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_insertDateField: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
-    readonly hwpdocument_insertDateFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
+    readonly hwpdocument_insertDateFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
     readonly hwpdocument_insertEndnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_insertEquation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly hwpdocument_insertFieldInHf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
@@ -3656,7 +3657,7 @@ export interface InitOutput {
     readonly hwpdocument_setControlFlipAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly hwpdocument_setControlLock: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_setControlZOrderAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-    readonly hwpdocument_setDateFieldTextAtIndex: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly hwpdocument_setDateFieldTexts: (a: number, b: number, c: number) => [number, number, number, number];
     readonly hwpdocument_setDimMasterPages: (a: number, b: number) => void;
     readonly hwpdocument_setDpi: (a: number, b: number) => void;
     readonly hwpdocument_setEquationProperties: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];

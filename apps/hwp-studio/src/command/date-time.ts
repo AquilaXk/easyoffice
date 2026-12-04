@@ -27,7 +27,7 @@ interface DateFieldEngine {
   insertDateField(section: number, paragraph: number, charOffset: number, command: string, text: string): string;
   insertDateFieldInCell(
     section: number, parentParagraph: number, control: number, cell: number, cellParagraph: number,
-    charOffset: number, command: string, text: string,
+    charOffset: number, isTextbox: boolean, command: string, text: string,
   ): string;
 }
 
@@ -48,10 +48,17 @@ const isFirstLevelCell = (pos: DocumentPosition): boolean =>
 
 const isNestedCell = (pos: DocumentPosition): boolean => (pos.cellPath?.length ?? 0) > 1;
 
+const SEPARATE_SPACE_MESSAGE = '머리말·꼬리말·각주 안에는 날짜/시간을 넣을 수 없습니다.';
+
 /** Writes today as plain text at the caret, one undo step. */
 export function insertDateString(services: CommandServices, choice: DateFormatChoice = readDateChoice(), now: Date = new Date()): boolean {
   const ih = services.getInputHandler();
   if (!ih) return false;
+  // In a header, footer or footnote the caret is in a space of its own: the position below would be a stale place of the body.
+  if (ih.isInSeparateCaretSpace()) {
+    showToast({ message: SEPARATE_SPACE_MESSAGE });
+    return false;
+  }
   const text = formatDateTime(choice.format, now, findCountry(choice.country));
   const pos = ih.getCursorPosition();
   ih.executeOperation({
@@ -70,25 +77,41 @@ export function insertDateString(services: CommandServices, choice: DateFormatCh
 export function insertDateCode(services: CommandServices, choice: DateFormatChoice = readDateChoice(), now: Date = new Date()): boolean {
   const ih = services.getInputHandler();
   if (!ih) return false;
+  if (ih.isInSeparateCaretSpace()) {
+    showToast({ message: SEPARATE_SPACE_MESSAGE });
+    return false;
+  }
   const pos = ih.getCursorPosition();
   if (isNestedCell(pos)) {
     showToast({ message: '표 안의 표에는 날짜/시간 코드를 넣을 수 없습니다.' });
     return false;
   }
+  // A text box caret without the cell fields has no place the engine can name: refuse it rather than write into the body.
+  if (pos.isTextBox === true && !isFirstLevelCell(pos)) {
+    showToast({ message: '이 글상자에는 날짜/시간 코드를 넣을 수 없습니다.' });
+    return false;
+  }
   const text = formatDateTime(choice.format, now, findCountry(choice.country));
   const engine = engineOf(services);
-  ih.executeOperation({
-    kind: 'snapshot',
-    operationType: 'insertDateCode',
-    operation: () => {
-      const raw = isFirstLevelCell(pos)
-        ? engine.insertDateFieldInCell(pos.sectionIndex, pos.parentParaIndex!, pos.controlIndex!, pos.cellIndex!, pos.cellParaIndex!, pos.charOffset, choice.format, text)
-        : engine.insertDateField(pos.sectionIndex, pos.paragraphIndex, pos.charOffset, choice.format, text);
-      const result = JSON.parse(raw) as { ok?: boolean; charOffset?: number };
-      if (result.ok !== true) throw new Error('insertDateField not ok');
-      return { ...pos, charOffset: result.charOffset ?? pos.charOffset };
-    },
-  });
+  try {
+    ih.executeOperation({
+      kind: 'snapshot',
+      operationType: 'insertDateCode',
+      operation: () => {
+        const raw = isFirstLevelCell(pos)
+          ? engine.insertDateFieldInCell(pos.sectionIndex, pos.parentParaIndex!, pos.controlIndex!, pos.cellIndex!, pos.cellParaIndex!, pos.charOffset, pos.isTextBox === true, choice.format, text)
+          : engine.insertDateField(pos.sectionIndex, pos.paragraphIndex, pos.charOffset, choice.format, text);
+        const result = JSON.parse(raw) as { ok?: boolean; charOffset?: number };
+        if (result.ok !== true) throw new Error('insertDateField not ok');
+        return { ...pos, charOffset: result.charOffset ?? pos.charOffset };
+      },
+    });
+  } catch (err) {
+    // The engine refuses a place inside another field or where one starts; the failed step leaves no undo entry and no change.
+    console.warn('[insert:date-code] 날짜/시간 코드를 넣지 못했습니다:', err);
+    showToast({ message: '이 자리에는 날짜/시간 코드를 넣을 수 없습니다.' });
+    return false;
+  }
   ih.focus();
   return true;
 }

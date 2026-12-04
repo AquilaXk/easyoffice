@@ -4,6 +4,7 @@
 // The model and the engine calls are outline-model.ts.
 import { ModalDialog } from '@/ui/dialog';
 import { applyThroughRouter } from '@/ui/dialog-apply';
+import { showToast } from '@/ui/toast';
 import type { CommandDef, CommandServices } from '@/command/types';
 import type { WasmBridge } from '@/core/wasm-bridge';
 import {
@@ -133,8 +134,13 @@ export class OutlineShapeDialog extends ModalDialog {
   protected onConfirm(): boolean {
     const choice = this.readChoice();
     const ih = this.services.getInputHandler();
-    const caret = ih?.getCursorPosition();
-    if (!caret) return false;
+    // The caret of a header, footer or footnote is not a place of the body: the section it names could be another one.
+    if (!ih) return false;
+    if (ih.isInSeparateCaretSpace()) {
+      showToast({ message: '머리말·꼬리말·각주 안에서는 개요 번호 모양을 바꿀 수 없습니다. 본문으로 나온 뒤 고르세요.' });
+      return false;
+    }
+    const caret = ih.getCursorPosition();
     const apply = () => { applyOutlineShape(engineOf(this.services.wasm), caret, choice); };
     return applyThroughRouter({
       services: this.services,

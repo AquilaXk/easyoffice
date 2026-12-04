@@ -8513,17 +8513,19 @@ export class HwpDocument {
     }
     /**
      * 표 셀/글상자 위치에 날짜/시간 코드 필드를 넣는다. `insertDateField`와 같다.
+     * `isTextbox`이면 컨트롤은 글상자를 가진 개체이고 셀 번호는 0이다.
      * @param {number} section_idx
      * @param {number} parent_para_idx
      * @param {number} control_idx
      * @param {number} cell_idx
      * @param {number} cell_para_idx
      * @param {number} char_offset
+     * @param {boolean} is_textbox
      * @param {string} command
      * @param {string} text
      * @returns {string}
      */
-    insertDateFieldInCell(section_idx, parent_para_idx, control_idx, cell_idx, cell_para_idx, char_offset, command, text) {
+    insertDateFieldInCell(section_idx, parent_para_idx, control_idx, cell_idx, cell_para_idx, char_offset, is_textbox, command, text) {
         let deferred4_0;
         let deferred4_1;
         try {
@@ -8531,7 +8533,7 @@ export class HwpDocument {
             const len0 = WASM_VECTOR_LEN;
             const ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
-            const ret = wasm.hwpdocument_insertDateFieldInCell(this.__wbg_ptr, section_idx, parent_para_idx, control_idx, cell_idx, cell_para_idx, char_offset, ptr0, len0, ptr1, len1);
+            const ret = wasm.hwpdocument_insertDateFieldInCell(this.__wbg_ptr, section_idx, parent_para_idx, control_idx, cell_idx, cell_para_idx, char_offset, is_textbox, ptr0, len0, ptr1, len1);
             var ptr3 = ret[0];
             var len3 = ret[1];
             if (ret[3]) {
@@ -12484,20 +12486,19 @@ export class HwpDocument {
         }
     }
     /**
-     * `getFieldList`의 `index`번째 필드가 날짜/시간 코드이면 그 내용 글을 `text`로 바꾼다.
+     * `getFieldList`의 번호로 가리킨 날짜/시간 코드들의 내용 글을 한꺼번에 바꾼다. `pairsJson`은 `[[번호,"글"],…]`다.
      *
-     * 반환: `{"ok":true,"changed":bool}`
-     * @param {number} index
-     * @param {string} text
+     * 날짜 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
+     * @param {string} pairs_json
      * @returns {string}
      */
-    setDateFieldTextAtIndex(index, text) {
+    setDateFieldTexts(pairs_json) {
         let deferred3_0;
         let deferred3_1;
         try {
-            const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const ptr0 = passStringToWasm0(pairs_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.hwpdocument_setDateFieldTextAtIndex(this.__wbg_ptr, index, ptr0, len0);
+            const ret = wasm.hwpdocument_setDateFieldTexts(this.__wbg_ptr, ptr0, len0);
             var ptr2 = ret[0];
             var len2 = ret[1];
             if (ret[3]) {

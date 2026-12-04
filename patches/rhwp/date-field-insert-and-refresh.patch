@@ -1,24 +1,32 @@
 diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
-index 65cc7efb..a69c3608 100644
+index 65cc7efb1..1b2f0097e 100644
 --- a/src/document_core/queries/field_query.rs
 +++ b/src/document_core/queries/field_query.rs
-@@ -337,6 +337,131 @@ impl DocumentCore {
+@@ -337,6 +337,175 @@ impl DocumentCore {
          ))
      }
  
 +    /// 날짜/시간 코드(`%dte`) 필드를 넣고 내용을 `text`(그 형식으로 쓴 지금 시각)로 채운다.
 +    ///
-+    /// `command`는 날짜 형식 문자열이다. `cell`이 있으면 `para_idx`는 표를 품은 본문 문단이고
-+    /// `(컨트롤, 셀, 셀 문단)` 자리에 넣는다. 반환값의 `charOffset`은 넣은 글 바로 뒤다.
++    /// `command`는 날짜 형식 문자열이다. `cell`이 있으면 `para_idx`는 표나 글상자를 품은 본문 문단이고
++    /// `(컨트롤, 셀, 셀 문단)` 자리에 넣는다. `is_textbox`이면 컨트롤은 첫 글상자를 가진 개체이고
++    /// 셀 번호는 0이어야 한다(묶음 안 글상자는 필드 위치로 가리킬 수 없어 거부한다).
++    /// 반환값의 `charOffset`은 넣은 글 바로 뒤다.
 +    pub fn insert_date_field_at(
 +        &mut self,
 +        section_idx: usize,
 +        para_idx: usize,
 +        char_offset: usize,
 +        cell: Option<(usize, usize, usize)>,
++        is_textbox: bool,
 +        command: &str,
 +        text: &str,
 +    ) -> Result<String, HwpError> {
++        if is_textbox && matches!(cell, Some((_, cell_index, _)) if cell_index != 0) {
++            return Err(HwpError::InvalidField(
++                "묶음 안 글상자에는 날짜 코드를 넣을 수 없음".into(),
++            ));
++        }
 +        check_date_field_strings(command, text)?;
 +        let field_id = self.next_click_here_field_id();
 +        let field = Field {
@@ -36,7 +44,7 @@ index 65cc7efb..a69c3608 100644
 +                    .get_mut(section_idx)
 +                    .and_then(|section| section.paragraphs.get_mut(para_idx))
 +                    .ok_or_else(|| HwpError::InvalidField("문단 인덱스 초과".into()))?;
-+                let (start, control) = insert_field_in_para(para, char_offset, field)?;
++                let (start, control) = insert_date_field_in_para(para, char_offset, field)?;
 +                (Vec::new(), start, control)
 +            }
 +            Some((control_index, cell_index, cell_para)) => {
@@ -47,11 +55,18 @@ index 65cc7efb..a69c3608 100644
 +                    cell_index,
 +                    cell_para,
 +                )?;
-+                let (start, control) = insert_field_in_para(para, char_offset, field)?;
-+                let entry = NestedEntry::TableCell {
-+                    control_index,
-+                    cell_index,
-+                    para_index: cell_para,
++                let (start, control) = insert_date_field_in_para(para, char_offset, field)?;
++                let entry = if is_textbox {
++                    NestedEntry::TextBox {
++                        control_index,
++                        para_index: cell_para,
++                    }
++                } else {
++                    NestedEntry::TableCell {
++                        control_index,
++                        cell_index,
++                        para_index: cell_para,
++                    }
 +                };
 +                (vec![entry], start, control)
 +            }
@@ -97,47 +112,94 @@ index 65cc7efb..a69c3608 100644
 +        ))
 +    }
 +
-+    /// 문서 순서로 센 `index`번째 필드(`getFieldList`의 같은 번호)가 날짜/시간 코드일 때 그 내용 글을 바꾼다.
++    /// 문서 순서로 센 필드(`getFieldList`의 같은 번호)가 날짜/시간 코드일 때 그 내용 글을 한꺼번에 바꾼다.
 +    ///
-+    /// 한/글은 날짜/시간 코드의 글을 문서를 열 때 지금 시각으로 다시 쓴다. 필드 번호는 문서에서
-+    /// 겹칠 수 있어 번호로 찾지 않고 순서로 찾는다. 날짜가 아닌 필드는 거부한다.
-+    pub fn set_date_field_text_at_index(
-+        &mut self,
-+        index: usize,
-+        text: &str,
-+    ) -> Result<String, HwpError> {
-+        check_date_field_strings("", text)?;
-+        let fields = self.collect_all_fields();
-+        let fi = fields
-+            .get(index)
-+            .ok_or_else(|| HwpError::InvalidField(format!("필드 순서 {} 없음", index)))?;
-+        if fi.field.field_type != FieldType::Date || fi.field.ctrl_id == 0 {
++    /// `pairs_json`은 `[[번호, "글"], …]`이다. 한/글은 날짜/시간 코드의 글을 문서를 열 때 지금 시각으로 다시 쓴다.
++    /// 필드 번호는 문서에서 겹칠 수 있어 번호로 찾지 않고 순서로 찾는다. 필드는 한 번만 모으고, 같은 문단은 한 번만
++    /// 다시 조판하며 구역은 한 번만 다시 구성한다. 날짜가 아닌 필드나 겹친 번호가 하나라도 있으면 아무것도 바꾸지 않는다.
++    /// 반환: `{"ok":true,"changed":N}` (`changed`는 글이 실제로 달라진 필드 수)
++    pub fn set_date_field_texts(&mut self, pairs_json: &str) -> Result<String, HwpError> {
++        const MAX_PAIRS: usize = 1024;
++        let pairs: Vec<(usize, String)> = serde_json::from_str(pairs_json)
++            .map_err(|error| HwpError::InvalidField(format!("날짜 글 목록 JSON 오류: {error}")))?;
++        if pairs.len() > MAX_PAIRS {
 +            return Err(HwpError::InvalidField(format!(
-+                "필드 순서 {}는 날짜/시간 코드가 아님",
-+                index
++                "날짜 글은 한 번에 {}개까지 바꿀 수 있음",
++                MAX_PAIRS
 +            )));
 +        }
-+        if fi.value == text {
-+            return Ok("{\"ok\":true,\"changed\":false}".to_string());
++        for (_, text) in &pairs {
++            check_date_field_strings("", text)?;
 +        }
-+        let location = fi.location.clone();
-+        let fri = fi.field_range_index;
-+        let section_index = location.section_index;
-+        let stored_end_for_reset = self.field_body_flow_end(&location);
-+        self.validate_field_reflow_location(&location)?;
-+        self.set_field_text_at(&location, fri, text)?;
-+        self.reflow_field_location_after_edit(&location, stored_end_for_reset)?;
-+        self.recompose_section(section_index);
-+        Ok("{\"ok\":true,\"changed\":true}".to_string())
++        let fields = self.collect_all_fields();
++        let mut seen = std::collections::HashSet::new();
++        let mut edits: Vec<(FieldLocation, usize, &str)> = Vec::new();
++        for (index, text) in &pairs {
++            let fi = fields
++                .get(*index)
++                .ok_or_else(|| HwpError::InvalidField(format!("필드 순서 {} 없음", index)))?;
++            if fi.field.field_type != FieldType::Date || fi.field.ctrl_id == 0 {
++                return Err(HwpError::InvalidField(format!(
++                    "필드 순서 {}는 날짜/시간 코드가 아님",
++                    index
++                )));
++            }
++            if !seen.insert(*index) {
++                return Err(HwpError::InvalidField(format!("필드 순서 {} 겹침", index)));
++            }
++            if fi.value != *text {
++                edits.push((fi.location.clone(), fi.field_range_index, text));
++            }
++        }
++        // 소유 문단마다 한 번: 고치기 전에 문단이 있는지 보고 저장된 흐름 끝을 잡아 둔다.
++        let mut owners: Vec<(FieldLocation, Option<i32>)> = Vec::new();
++        let mut owner_keys = std::collections::HashSet::new();
++        for (location, _, _) in &edits {
++            if owner_keys.insert(format!("{:?}", location)) {
++                self.validate_field_reflow_location(location)?;
++                let stored_end = self.field_body_flow_end(location);
++                owners.push((location.clone(), stored_end));
++            }
++        }
++        for (location, range_index, text) in &edits {
++            self.set_field_text_at(location, *range_index, text)?;
++        }
++        let mut sections = std::collections::BTreeSet::new();
++        for (location, stored_end) in &owners {
++            self.reflow_field_location_after_edit(location, *stored_end)?;
++            sections.insert(location.section_index);
++        }
++        for section_index in sections {
++            self.recompose_section(section_index);
++        }
++        Ok(format!("{{\"ok\":true,\"changed\":{}}}", edits.len()))
 +    }
 +
      /// getFieldList: 모든 필드를 JSON 배열로 반환
      pub fn get_field_list_json(&self) -> String {
          let fields = self.collect_all_fields();
-@@ -2364,6 +2489,19 @@ impl DocumentCore {
+@@ -2364,6 +2533,37 @@ impl DocumentCore {
      }
  }
  
++/// 날짜 코드를 문단에 넣는다. 다른 필드가 그 글자에서 시작하거나 그 필드 가운데이면 새 필드가 그 필드 안에
++/// 겹쳐 들어가 두 필드의 글이 섞이므로 거부한다(필드의 끝 바로 뒤는 받는다).
++fn insert_date_field_in_para(
++    para: &mut Paragraph,
++    char_offset: usize,
++    field: Field,
++) -> Result<(usize, usize), HwpError> {
++    if para.field_ranges.iter().any(|range| {
++        range.start_char_idx == char_offset
++            || (range.start_char_idx < char_offset && char_offset < range.end_char_idx)
++    }) {
++        return Err(HwpError::InvalidField(
++            "다른 필드 안이나 필드가 시작하는 자리에는 날짜 코드를 넣을 수 없음".into(),
++        ));
++    }
++    insert_field_in_para(para, char_offset, field)
++}
++
 +/// 날짜 형식 문자열(`command`)과 필드 내용 글이 문서에 넣을 만한지 본다. 상한을 넘거나 제어 문자가 있으면 거부한다.
 +fn check_date_field_strings(command: &str, text: &str) -> Result<(), HwpError> {
 +    const MAX_COMMAND_CHARS: usize = 128;

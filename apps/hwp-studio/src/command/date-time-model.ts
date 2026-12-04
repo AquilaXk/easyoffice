@@ -2,7 +2,7 @@
 // 날짜/시간 코드 (Ctrl+K,C) and 날짜/시간 형식 (Ctrl+K,F): the country list and the base formats of the 날짜/시간 형식
 // dialog (국가 선택 한국·미국·일본·중국·대만, 기본 형식), the writer of a format string for a date, and the refresh of the
 // date codes when a document is opened (the engine keeps the text of a `%dte` field as it was saved; the official 한글 writes
-// it again at open). The engine side is the local rhwp patch `insertDateField` / `setDateFieldTextAtIndex` (PD-447).
+// it again at open). The engine side is the local rhwp patch `insertDateField` / `setDateFieldTexts` (PD-447).
 //
 // The format string is the field's command. The pinned rhwp checkout has no date field made by the official program, so
 // the grammar below is ours (yyyy yy MMMM MM M dddd ddd dd d HH H hh h mm m ss s tt, 'quoted text', anything else literal).
@@ -138,6 +138,9 @@ export function formatDateTime(format: string, date: Date, country: DateCountry 
   return text;
 }
 
+/** The most date codes the refresh at open rewrites; the ones after them are left as saved. */
+export const DATE_REFRESH_MAX = 256;
+
 /** What the engine's `getFieldList` says of a field that the refresh reads. */
 interface FieldListEntry {
   readonly fieldType?: unknown;
@@ -149,7 +152,7 @@ interface FieldListEntry {
 /** The two engine calls the refresh uses (the vendored rhwp WebAssembly document). */
 export interface DateFieldEngine {
   getFieldList(): string;
-  setDateFieldTextAtIndex(index: number, text: string): string;
+  setDateFieldTexts(pairsJson: string): string;
 }
 
 /**
@@ -163,18 +166,22 @@ export function refreshDateCodes(engine: DateFieldEngine, now: Date = new Date()
   } catch {
     return 0;
   }
-  let changed = 0;
+  const rewrites: [number, string][] = [];
   fields.forEach((field, index) => {
+    if (rewrites.length >= DATE_REFRESH_MAX) return;
     if (field.fieldType !== 'date' || field.cellField === true || !isBaseDateFormat(field.command)) return;
     const text = formatDateTime(field.command, now);
-    if (text === field.value) return;
-    try {
-      if ((JSON.parse(engine.setDateFieldTextAtIndex(index, text)) as { changed?: boolean }).changed === true) changed += 1;
-    } catch (err) {
-      console.warn('[date-time] 날짜/시간 코드 갱신 실패:', err);
-    }
+    // The codes after the bound keep the text they were saved with: a document made of thousands of them must not slow the open.
+    if (text !== field.value) rewrites.push([index, text]);
   });
-  return changed;
+  if (rewrites.length === 0) return 0;
+  try {
+    // One engine call for all of them: the engine reads the fields once and draws each paragraph and section once.
+    return (JSON.parse(engine.setDateFieldTexts(JSON.stringify(rewrites))) as { changed?: number }).changed ?? 0;
+  } catch (err) {
+    console.warn('[date-time] 날짜/시간 코드 갱신 실패:', err);
+    return 0;
+  }
 }
 
 /** The choice of the 날짜/시간 형식 dialog: the country and the base format that 날짜/시간 문자열 and 날짜/시간 코드 write. */

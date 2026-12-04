@@ -41,6 +41,8 @@ const NEED_BLOCK = '정렬할 범위를 블록으로 지정하세요. 문단 두
 
 /** The block of the caret's selection, or the reason there is none. */
 export function readSortBlock(ih: InputHandler, wasm: WasmBridge): SortBlock | string {
+  // A header, footer or footnote has a caret space of its own; its selection is not a run of body paragraphs.
+  if (ih.isInSeparateCaretSpace()) return NEED_BLOCK;
   if (ih.isInCellSelectionMode()) return readCellBlock(ih, wasm);
   const selection = ih.getSelection();
   if (!selection) return NEED_BLOCK;

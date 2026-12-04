@@ -1,8 +1,8 @@
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 80882ecd..475e33a0 100644
+index 80882ecd1..24f31b782 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6166,6 +6166,103 @@ impl HwpDocument {
+@@ -6166,6 +6166,102 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  
@@ -23,6 +23,7 @@ index 80882ecd..475e33a0 100644
 +            para_idx as usize,
 +            char_offset as usize,
 +            None,
++            false,
 +            command,
 +            text,
 +        )
@@ -30,6 +31,7 @@ index 80882ecd..475e33a0 100644
 +    }
 +
 +    /// 표 셀/글상자 위치에 날짜/시간 코드 필드를 넣는다. `insertDateField`와 같다.
++    /// `isTextbox`이면 컨트롤은 글상자를 가진 개체이고 셀 번호는 0이다.
 +    #[wasm_bindgen(js_name = insertDateFieldInCell)]
 +    pub fn insert_date_field_in_cell_api(
 +        &mut self,
@@ -39,6 +41,7 @@ index 80882ecd..475e33a0 100644
 +        cell_idx: u32,
 +        cell_para_idx: u32,
 +        char_offset: u32,
++        is_textbox: bool,
 +        command: &str,
 +        text: &str,
 +    ) -> Result<String, JsValue> {
@@ -47,23 +50,19 @@ index 80882ecd..475e33a0 100644
 +            parent_para_idx as usize,
 +            char_offset as usize,
 +            Some((control_idx as usize, cell_idx as usize, cell_para_idx as usize)),
++            is_textbox,
 +            command,
 +            text,
 +        )
 +        .map_err(|e| e.into())
 +    }
 +
-+    /// `getFieldList`의 `index`번째 필드가 날짜/시간 코드이면 그 내용 글을 `text`로 바꾼다.
++    /// `getFieldList`의 번호로 가리킨 날짜/시간 코드들의 내용 글을 한꺼번에 바꾼다. `pairsJson`은 `[[번호,"글"],…]`다.
 +    ///
-+    /// 반환: `{"ok":true,"changed":bool}`
-+    #[wasm_bindgen(js_name = setDateFieldTextAtIndex)]
-+    pub fn set_date_field_text_at_index_api(
-+        &mut self,
-+        index: u32,
-+        text: &str,
-+    ) -> Result<String, JsValue> {
-+        self.set_date_field_text_at_index(index as usize, text)
-+            .map_err(|e| e.into())
++    /// 날짜 코드가 아닌 번호나 겹친 번호가 있으면 아무것도 바꾸지 않는다. 반환: `{"ok":true,"changed":N}`
++    #[wasm_bindgen(js_name = setDateFieldTexts)]
++    pub fn set_date_field_texts_api(&mut self, pairs_json: &str) -> Result<String, JsValue> {
++        self.set_date_field_texts(pairs_json).map_err(|e| e.into())
 +    }
 +
 +    /// 한 구역의 이어진 본문 문단 `start..start+order.length`를 `order` 순서로 다시 놓는다(블록 정렬).
