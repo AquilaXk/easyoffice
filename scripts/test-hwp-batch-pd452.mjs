@@ -199,7 +199,7 @@ test("the engine writes the texts of $F codes only: a path code of another progr
   const hwpx = doc.exportHwpx();
   const foreign = rewriteZipEntry(hwpx, "Contents/section0.xml", (xml) => {
     assert.ok(xml.includes('name="Command">$F<'), "the command is in the section XML");
-    return xml.replace('name="Command">$F<', 'name="Command">$P<');
+    return xml.replace(/name="Command">\$F</, 'name="Command">$P<');
   });
   const other = new engine.HwpDocument(foreign);
   assert.deepEqual(codeFields(other, "path").map((f) => [f.command, f.value]), [["$P", "x.hwp"]], "the code of another program reads back with its command");
@@ -490,9 +490,9 @@ test("글자 바꾸기 engine call is all or nothing and refuses what it cannot 
   };
   fail([convertOne(0, text.toUpperCase().slice(1))], "one character short");
   fail([convertOne(0, `${text.toUpperCase()}Z`)], "one character more");
-  fail([convertOne(0, text.replace("\t", " "))], "a tab changed");
-  fail([convertOne(0, text.replace("b", "\n"))], "a letter into a control character");
-  fail([convertOne(0, text.replace("b", "😀"))], "a letter into an astral character (UTF-16 length 2)");
+  fail([convertOne(0, text.replace(/\t/, " "))], "a tab changed");
+  fail([convertOne(0, text.replace(/b/, "\n"))], "a letter into a control character");
+  fail([convertOne(0, text.replace(/b/, "😀"))], "a letter into an astral character (UTF-16 length 2)");
   fail([convertOne(0, text.toUpperCase()), convertOne(0, text.toUpperCase())], "the same paragraph twice");
   fail([convertOne(0, text.toUpperCase()), convertOne(9, "x")], "a valid change and a paragraph that does not exist");
   fail([convertOne(0, text.toUpperCase(), { section: 7 })], "no such section");
@@ -509,7 +509,7 @@ test("글자 바꾸기 engine call is all or nothing and refuses what it cannot 
   // a character of an astral width may be changed into another one of the same width
   doc.insertText(0, 0, 18, "😀");
   const emoji = doc.getTextRange(0, 0, 0, 60);
-  assert.equal(JSON.parse(doc.convertParagraphChars(JSON.stringify([convertOne(0, emoji.replace("😀", "😁"))]))).changed, 1);
+  assert.equal(JSON.parse(doc.convertParagraphChars(JSON.stringify([convertOne(0, emoji.replace(/😀/u, "😁"))]))).changed, 1);
   doc.free();
 });
 
