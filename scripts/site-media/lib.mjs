@@ -108,9 +108,10 @@ export async function press(page, target, { pause = 220, ...options } = {}) {
 
 /** Opens a menu of the menu bar and presses one of its entries by label. */
 export async function chooseMenu(page, menu, entry) {
-  await press(page, page.locator(".studio-menubar .menu-title:visible", { hasText: new RegExp(`^${menu}$`) }));
+  // `:text-is()` matches the whole text exactly, so no pattern is built from the label.
+  await press(page, page.locator(`.studio-menubar .menu-title:visible:text-is(${JSON.stringify(menu)})`));
   await sleep(250);
-  await press(page, page.locator(".menu-dropdown .md-label:visible", { hasText: new RegExp(`^${entry}$`) }));
+  await press(page, page.locator(`.menu-dropdown .md-label:visible:text-is(${JSON.stringify(entry)})`));
 }
 
 /** Types `text` one key at a time. */
