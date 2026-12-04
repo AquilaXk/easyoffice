@@ -16,10 +16,13 @@
     let layer = null;
     let timer = null;
     let anim = null;
+    let sound = null;
 
     function stop() {
       if (timer !== null) host.clearTimeout(timer);
       timer = null;
+      host.__EASYOFFICE_SLIDE_MEDIA__?.stopSound(sound);
+      sound = null;
       anim?.stopPreview();
       anim = null;
       layer?.remove();
@@ -55,7 +58,7 @@
     function previewTransition() {
       const shown = open(true);
       if (!shown) return;
-      host.__EASYOFFICE_SLIDE_MEDIA__?.playSound(shown.slide.transitionSound);
+      sound = host.__EASYOFFICE_SLIDE_MEDIA__?.playSound(shown.slide.transitionSound) ?? null;
       finishAfter(Number.isFinite(shown.slide.transitionMs) ? shown.slide.transitionMs : DEFAULT_TRANSITION_MS);
     }
 

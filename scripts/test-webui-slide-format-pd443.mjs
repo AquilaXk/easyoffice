@@ -323,6 +323,31 @@ test("전환 미리 보기 draws the slide over the stage once with its effect, 
   assert.equal($(h.document, "slide-stage-box").querySelector(".slide-preview-layer"), null, "a click ends it");
 });
 
+test("a click that ends 전환 미리 보기 also stops its sound and lets go of the source", async () => {
+  const h = await openSlide();
+  const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
+  const media = h.host.__EASYOFFICE_SLIDE_MEDIA__;
+  const got = await media.registerAudioFile(file("종.wav", wavBytes()), []);
+  canvas.currentSlide().transitionSound = { name: "종", mediaId: got.id };
+  const players = [];
+  h.host.Audio = class {
+    constructor(src) { this.attrs = { src }; this.paused = false; this.loaded = 0; players.push(this); }
+    play() { return Promise.resolve(); }
+    pause() { this.paused = true; }
+    removeAttribute(name) { delete this.attrs[name]; }
+    load() { this.loaded += 1; }
+  };
+  h.host.URL = h.host.URL ?? {};
+  h.host.URL.createObjectURL = h.host.URL.createObjectURL ?? (() => "blob:eo-test");
+  h.userClick(act(h.document, "transition-preview"));
+  assert.equal(players.length, 1, "the preview plays the slide's sound");
+  const layer = $(h.document, "slide-stage-box").querySelector(".slide-preview-layer");
+  layer.dispatchEvent({ type: "click", target: layer });
+  assert.equal(players[0].paused, true, "a click on the preview stops the sound");
+  assert.equal(players[0].attrs.src, undefined, "and lets go of its source");
+  assert.equal(players[0].loaded, 1);
+});
+
 test("애니메이션 미리 보기 plays the click steps one after the other with no click, and a slide without any says so", async () => {
   const h = await openSlide();
   const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;

@@ -101,18 +101,30 @@
     return id && name ? { id, name } : { error: "소리를 넣지 못했습니다." };
   }
 
-  // Plays the sound of a transition (`{ name, mediaId }`) once. A page that cannot play audio, or a clip that is gone, is silent.
+  // Plays the sound of a transition (`{ name, mediaId }`) once and returns its player (`stopSound` ends it), or null. A page that
+  // cannot play audio, or a clip that is gone, is silent.
   function playSound(sound) {
     const clip = clipOf(sound?.mediaId);
     const url = clip ? urlOf(clip) : "";
-    if (!url || typeof host.Audio !== "function") return false;
+    if (!url || typeof host.Audio !== "function") return null;
     try {
       const audio = new host.Audio(url);
       void Promise.resolve(audio.play?.()).catch(() => {});
-      return true;
+      return audio;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  // Ends a sound `playSound` started: it stops and lets go of its source. The blob URL belongs to the clip (the registry revokes it
+  // when the clip is released or the page leaves), so it stays for the next play.
+  function stopSound(audio) {
+    if (!audio) return;
+    try {
+      audio.pause?.();
+      audio.removeAttribute?.("src");
+      audio.load?.();
+    } catch { /* an audio element that is already gone */ }
   }
 
   // The player of a clip picture: the poster stays the picture, a video plays in its place and an audio clip gets its bar under
@@ -397,6 +409,6 @@
     return { bind, run, closeAll() {}, insertFile };
   }
 
-  host.__EASYOFFICE_SLIDE_MEDIA__ = { FORMATS, MAX_CLIP_BYTES, MAX_TOTAL_BYTES, headerMatches, extOf, register, clipOf, deckBytes, registerAudioFile, playSound, decorate, wirePayload, hydrate, reset };
+  host.__EASYOFFICE_SLIDE_MEDIA__ = { FORMATS, MAX_CLIP_BYTES, MAX_TOTAL_BYTES, headerMatches, extOf, register, clipOf, deckBytes, registerAudioFile, playSound, stopSound, decorate, wirePayload, hydrate, reset };
   host.__EASYOFFICE_CREATE_SLIDE_MEDIA__ = createSlideMedia;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
