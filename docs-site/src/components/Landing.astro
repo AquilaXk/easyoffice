@@ -7,7 +7,7 @@ import SiteJsonLd from './SiteJsonLd.astro';
 import Clip from './Clip.astro';
 import PerfBars from './PerfBars.astro';
 import '../styles/landing.css';
-import { DOWNLOADS, GITHUB_URL, RELEASES_URL, SPONSOR_URL } from '../data/site';
+import { DISCUSSIONS_URL, DOWNLOADS, GITHUB_URL, RELEASES_URL, SPONSOR_URL } from '../data/site';
 import { NAV, langOf } from '../data/nav';
 
 interface Props {
@@ -152,6 +152,7 @@ const docsMap = NAV.map((group, i) => ({
 		...(i === NAV.length - 1
 			? [
 					{ label: 'GitHub', href: GITHUB_URL },
+					{ label: 'Discussions', href: DISCUSSIONS_URL },
 					{ label: t('후원하기', 'Sponsor'), href: SPONSOR_URL },
 				]
 			: []),

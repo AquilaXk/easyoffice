@@ -7585,3 +7585,11 @@
 - **Decision** (1) `.github/ISSUE_TEMPLATE/`에 `bug_report.yml`과 `feature_request.yml` 두 양식만 둔다. 기능 요청 양식은 모듈·문제·원하는 동작·대안·추가 맥락·중복 확인으로 이루어지고 제목 접두는 `[기능] `이며 라벨 필드는 없다. (2) 빈 이슈는 계속 끄고(`blank_issues_enabled: false`) PR은 받지 않으며 보안은 비공개 신고(Security Advisories)만 쓴다. (3) 기능 요청은 PD-438 완성도 기준 안에서 판단하고 범위 밖은 이유를 달아 닫는다. (4) 위생 가드(`scripts/intake-rules.mjs`)는 두 양식이 모두 있어야 통과하고 다른 양식·PR 템플릿·라벨 설정은 계속 막는다.
 - **재사용 판단 (구현 원칙 3단계)** (1)(2) 해당 없음(양식은 설정 파일). (3) 필드 구성은 별 많은 데스크톱 앱 저장소의 기능 요청 양식(문제·해결·대안·추가 맥락)을 따랐고 모듈 선택과 중복 확인을 더했다.
 - **Verified by** `scripts/test-intake-rules.mjs`, `scripts/check-repo-hygiene.mjs`, `npm run build`(내부 링크 검사).
+
+
+## PD-442 — Discussions는 질문·토론용, 이슈는 그대로 둔다 (2026-12-04)
+- **Status** Implemented (`chore/discussions`).
+- **Context** QA 요청(2026-12-04): GitHub Discussions를 별 많은 저장소 사례를 참고해 연다.
+- **Decision** (1) 기본 카테고리를 그대로 쓴다. Q&A는 질문·사용법(답변 채택형), Announcements는 공지, Ideas는 아이디어 토론(구체적인 요청이 되면 기능 요청 이슈로 옮김), Show and tell은 활용 사례, General은 그 밖의 이야기다. (2) 이슈 정책(PD-441)은 그대로다. 이슈는 버그 신고·기능 요청 양식만, PR 불가, 보안은 비공개 신고다. (3) 이슈 선택 화면의 contact link로 Q&A를 안내하고(`config.yml`), Q&A 양식(`.github/DISCUSSION_TEMPLATE/q-a.yml`: 모듈·운영체제·앱 버전·질문)만 둔다. 다른 카테고리 양식은 만들지 않는다. (4) README, CONTRIBUTING, 사이트 문제 신고 문서(ko·en)와 사이트 푸터·랜딩 링크 목록에 Discussions를 더한다. (5) 위생 가드(`scripts/intake-rules.mjs`)는 `q-a.yml`이 있어야 통과하고 `DISCUSSION_TEMPLATE/`의 다른 파일은 막는다.
+- **재사용 판단 (구현 원칙 3단계)** (1)(2) 해당 없음(설정 파일). (3) 별 많은 저장소 사례를 따랐다. 데스크톱 앱 저장소 다수가 기본 여섯 카테고리(또는 그 부분집합)를 쓰고 양식은 두지 않으며, 한 저장소는 이슈 선택 화면의 contact link로 질문을 Discussions에 보낸다. 다른 한 저장소는 기능 요청 카테고리에 양식을 둔다(필드 구성 참고). 우리는 이슈 선택 화면 안내와 Q&A 양식 한 개만 취했다.
+- **Verified by** `scripts/test-intake-rules.mjs`, `scripts/check-repo-hygiene.mjs`, `npm run build`(내부 링크 검사), YAML 로드.

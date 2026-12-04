@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: 질문·사용법은 Discussions에 / Ask questions in Discussions
+    url: https://github.com/AquilaXk/easyoffice/discussions/categories/q-a
+    about: 질문과 사용법은 이슈 대신 GitHub Discussions의 Q&A에 올려 주세요. / Please ask questions and usage help in the Q&A category of GitHub Discussions instead of opening an issue.
   - name: 보안 문제 신고 / Report a security vulnerability
     url: https://github.com/AquilaXk/easyoffice/security/advisories/new
     about: 보안 문제는 이슈로 올리지 말고 GitHub Security Advisories로 비공개 신고해 주세요. / Report vulnerabilities privately through GitHub Security Advisories, not as a public issue.

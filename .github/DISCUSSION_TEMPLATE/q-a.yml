@@ -1,0 +1,56 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        질문과 사용법은 여기에 올려 주세요. 버그는 [이슈 양식](https://github.com/AquilaXk/easyoffice/issues/new/choose)의 버그 신고로, 기능 요청은 같은 양식의 기능 요청으로 올려 주세요. 보안 문제는 공개로 올리지 말고 [SECURITY.md](https://github.com/AquilaXk/easyoffice/blob/main/SECURITY.md)의 비공개 신고를 이용해 주세요.
+
+        Ask questions and usage help here. Report bugs and request features with the [issue forms](https://github.com/AquilaXk/easyoffice/issues/new/choose). Do not post security problems publicly; use the private report described in [SECURITY.md](https://github.com/AquilaXk/easyoffice/blob/main/SECURITY.md).
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 모듈 / Module
+      options:
+        - 문서 / Document
+        - 시트 / Sheet
+        - 슬라이드 / Slides
+        - PDF
+        - 한글 (HWP/HWPX) / HWP
+        - BASE
+        - BOARD
+        - 코파일럿 / Copilot
+        - 변환 / Conversion
+        - 기타 / Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 운영체제 / Operating system
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows
+        - Linux (Ubuntu/Debian 계열)
+        - Linux (Fedora/RHEL 계열)
+        - Linux (기타 / other)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 앱 버전 / App version
+      description: 앱의 도움말 메뉴에서 제품 정보를 열면 버전이 보입니다. / Open About from the Help menu to see the version.
+      placeholder: "예: 0.2.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 질문 / Question
+      description: 하려는 작업과 막힌 부분을 적어 주세요. 개인정보와 기밀은 지워 주세요. / Describe what you are trying to do and where you are stuck. Remove personal or confidential data.
+    validations:
+      required: true

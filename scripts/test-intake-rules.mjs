@@ -8,17 +8,18 @@ const FORMS = [
   ".github/ISSUE_TEMPLATE/bug_report.yml",
   ".github/ISSUE_TEMPLATE/feature_request.yml",
   ".github/ISSUE_TEMPLATE/config.yml",
+  ".github/DISCUSSION_TEMPLATE/q-a.yml",
 ];
 
 test("allows the two issue forms, the config and CONTRIBUTING", () => {
   assert.deepEqual(findIntakeViolations([...FORMS, "CONTRIBUTING.md"]), []);
 });
 
-test("requires both the bug report and the feature request form", () => {
-  for (const missing of [FORMS[0], FORMS[1]]) {
+test("requires the bug report, feature request and Q&A discussion forms", () => {
+  for (const missing of [FORMS[0], FORMS[1], FORMS[3]]) {
     const problems = findIntakeViolations(FORMS.filter((path) => path !== missing));
     assert.equal(problems.length, 1);
-    assert.match(problems[0], /required issue form is missing/);
+    assert.match(problems[0], /required (issue|discussion) form is missing/);
   }
 });
 
@@ -31,6 +32,7 @@ test("rejects other issue forms, pull request templates and label configuration"
     ".github/labels.yml",
     ".github/labeler.yaml",
     ".github/ISSUE_TEMPLATE.md",
+    ".github/DISCUSSION_TEMPLATE/ideas.yml",
   ];
   assert.equal(findIntakeViolations([...FORMS, ...bad]).length, bad.length);
 });
@@ -52,6 +54,15 @@ test("the bug report form keeps the module and required checks, and blank issues
   const config = readText(new URL("../.github/ISSUE_TEMPLATE/config.yml", import.meta.url));
   assert.match(config, /^blank_issues_enabled: false$/m);
   assert.match(config, /security\/advisories\/new/);
+});
+
+test("the Q&A discussion form asks module, OS, version and question, and config links to the Q&A category", () => {
+  const form = readText(new URL("../.github/DISCUSSION_TEMPLATE/q-a.yml", import.meta.url));
+  const ids = [...form.matchAll(/^ {4}id: (\S+)$/gm)].map((match) => match[1]);
+  assert.deepEqual(ids, ["module", "os", "version", "question"]);
+  assert.equal((form.match(/required: true/g) ?? []).length, 4);
+  const config = readText(new URL("../.github/ISSUE_TEMPLATE/config.yml", import.meta.url));
+  assert.match(config, /discussions\/categories\/q-a/);
 });
 
 test("the tracked tree follows the intake rules", () => {

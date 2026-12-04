@@ -2,6 +2,7 @@
 export const GITHUB_URL = 'https://github.com/AquilaXk/easyoffice';
 export const SPONSOR_URL = 'https://github.com/sponsors/AquilaXk';
 export const RELEASES_URL = `${GITHUB_URL}/releases`;
+export const DISCUSSIONS_URL = `${GITHUB_URL}/discussions`;
 
 const LATEST = `${RELEASES_URL}/latest/download`;
 
