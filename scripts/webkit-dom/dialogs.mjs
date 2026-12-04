@@ -26,6 +26,17 @@ async function typeColumn(page) {
   await page.click('#pane-sheet td[data-cell="A1"]');
 }
 
+/** A formula in B1 over A1, selected, and the same with A1 at 0 so the formula is an error. */
+const typeFormulaCell = (first) => async (page) => {
+  await page.click('#pane-sheet td[data-cell="A1"]');
+  await page.keyboard.type(first);
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("=1/A1");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction((text) => document.querySelector('#pane-sheet td[data-cell="B1"]').textContent === text, first === "0" ? "#DIV/0!" : "0.5");
+  await page.click(first === "0" ? '#pane-sheet td[data-cell="A1"]' : '#pane-sheet td[data-cell="B1"]');
+};
+
 const wait = (selector) => (page) => page.waitForSelector(selector);
 /** A line sparkline in F1 over A1:A3, selected, so the 스파크라인 bar and its 표식 색 dialog exist. */
 async function makeSparkline(page) {
@@ -181,6 +192,10 @@ const SHEET_DIALOGS = [
   ["새 셀 스타일", "sheet-newcellstyle-dialog", [click('[data-sheet-act="cell-styles"]'), click("#btn-sheet-cellstyle-new")]],
   ["목표값 찾기", "sheet-goalseek-dialog", [typeColumn, click('[data-sheet-act="goal-seek"]')]],
   ["목표값 찾기 상태", "sheet-goalseek-result-dialog", [openGoalSeekResult]],
+  ["수식 계산", "sheet-evalformula-dialog", [typeFormulaCell("2"), click('[data-sheet-act="formula-eval"]')]],
+  ["오류 검사", "sheet-errcheck-dialog", [typeFormulaCell("0"), click('[data-sheet-act="error-check"]')]],
+  ["조사식 창", "sheet-watch-dialog", [click('[data-sheet-act="watch-window"]')]],
+  ["조사식 추가", "sheet-watch-add-dialog", [click('[data-sheet-act="watch-window"]'), click("#btn-sheet-watch-add")]],
   ["범위 편집 허용", "sheet-ranges-dialog", [click('[data-sheet-act="range-allow"]')]],
   ["새 범위 편집 허용", "sheet-range-edit-dialog", [click('[data-sheet-act="range-allow"]'), click("#btn-sheet-ranges-new")]],
   ["셀 삽입", "sheet-cell-shift-dialog", [click('[data-sheet-ctx="cell-insert"]')]],
