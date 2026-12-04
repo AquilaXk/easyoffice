@@ -54,11 +54,41 @@ pub fn clean_comment_date(raw: &str) -> String {
 }
 
 /// An author name a file can carry: one line, no control characters, within [`MAX_COMMENT_AUTHOR_CHARS`]; `None` when
-/// nothing is left.
+/// nothing is left. The cut at the limit is trimmed again, so a name that ends in a space after the cut is still a fixed
+/// point of this function (the validator compares a name with its own cleaned form).
 pub fn clean_comment_author(raw: &str) -> Option<String> {
     let name: String = raw.chars().filter(|c| !c.is_control()).collect();
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.chars().take(MAX_COMMENT_AUTHOR_CHARS).collect())
+    let cut: String = name.trim().chars().take(MAX_COMMENT_AUTHOR_CHARS).collect();
+    let cut = cut.trim_end();
+    (!cut.is_empty()).then(|| cut.to_string())
+}
+
+/// What a PPTX comment read left out, shown as warnings when the file is opened (they are lost when it is saved).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CommentLoss {
+    /// Comments kept so far in the deck (the deck limit counts these).
+    pub kept: u32,
+    /// Comments past the limit of a slide or of the deck.
+    pub over_limit: u32,
+    /// Comments without a known author, without a text, or with a text over the limit.
+    pub unreadable: u32,
+    /// Slides that carry modern (threaded) comments, which the editor does not read.
+    pub modern_slides: u32,
+}
+
+impl CommentLoss {
+    /// One warning for each kind of loss; empty when nothing was left out.
+    pub fn warnings(&self) -> Vec<String> {
+        [
+            (self.over_limit, format!("메모 {{}}개는 한도(슬라이드당 {MAX_SLIDE_COMMENTS}개, 덱 {MAX_DECK_COMMENTS}개)를 넘어 불러오지 않았고 저장하면 사라집니다.")),
+            (self.unreadable, format!("메모 {{}}개는 작성자를 찾지 못했거나 내용이 비었거나 {MAX_COMMENT_TEXT_BYTES}바이트를 넘어 불러오지 않았고 저장하면 사라집니다.")),
+            (self.modern_slides, "스레드 메모가 있는 슬라이드 {}장의 메모는 불러오지 못했고 저장하면 사라집니다.".to_string()),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, text)| text.replace("{}", &n.to_string()))
+        .collect()
+    }
 }
 
 impl SlideComment {

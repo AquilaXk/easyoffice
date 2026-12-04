@@ -14,10 +14,11 @@ use crate::decode_budget::DecodeBudget;
 use crate::ooxml_presentation::{utf8_entry, PML_NS};
 use crate::rich_slide::RichSlideDeck;
 use crate::rich_slide_ext::{
-    clean_comment_author, clean_comment_date, SlideComment, MAX_COMMENT_TEXT_BYTES,
+    clean_comment_author, clean_comment_date, CommentLoss, SlideComment, MAX_COMMENT_TEXT_BYTES,
     MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,
 };
 use crate::rtf_xml_helpers::{extract_attr_from_fragment, extract_balanced_elements};
+use crate::xml_stream::{attr, local_name, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, XmlSanitizer, ZipArchiveEntry};
 
 pub(crate) const COMMENT_AUTHORS_PATH: &str = "ppt/commentAuthors.xml";
@@ -174,13 +175,72 @@ fn authors_of(xml: &str) -> HashMap<u32, String> {
         .collect()
 }
 
-/// The comments of the part at `path` (a slide's comment relationship); `deck_total` counts the comments read so far and is
-/// checked against the deck limit. A part the package does not hold gives none.
+/// The starting loss of a package: one for each slide that carries modern (threaded) comments (`ppt/comments/modernComment*`),
+/// which the editor does not read.
+pub(crate) fn comment_loss_of_package(entries: &HashMap<&str, &ZipArchiveEntry>) -> CommentLoss {
+    let modern = entries
+        .keys()
+        .filter(|path| path.starts_with("ppt/comments/modernComment"))
+        .count();
+    CommentLoss {
+        modern_slides: u32::try_from(modern).unwrap_or(u32::MAX),
+        ..CommentLoss::default()
+    }
+}
+
+/// The comment being read: its author and date from `p:cm`, and the text of its `p:text`, kept only up to the limit.
+#[derive(Default)]
+struct OpenComment {
+    author: Option<u32>,
+    date: String,
+    text: String,
+    too_long: bool,
+}
+
+impl OpenComment {
+    fn push_text(&mut self, piece: &str) {
+        for c in piece.chars().filter(|c| !c.is_control() || *c == '\n') {
+            if self.text.len() + c.len_utf8() > MAX_COMMENT_TEXT_BYTES {
+                self.too_long = true;
+                return;
+            }
+            self.text.push(c);
+        }
+    }
+}
+
+/// Counts a finished comment: kept while the slide and the deck have room, else counted as over the limit (and not stored);
+/// one that cannot be shown whole (no known author, no text, a text over the limit) is counted as unreadable.
+fn finish_comment(
+    open: OpenComment,
+    authors: &HashMap<u32, String>,
+    out: &mut Vec<SlideComment>,
+    loss: &mut CommentLoss,
+) {
+    if out.len() >= MAX_SLIDE_COMMENTS || loss.kept as usize >= MAX_DECK_COMMENTS {
+        loss.over_limit += 1;
+        return;
+    }
+    match open.author.and_then(|id| authors.get(&id)) {
+        Some(author) if !open.too_long && !open.text.trim().is_empty() => {
+            loss.kept += 1;
+            out.push(SlideComment {
+                author: author.clone(),
+                text: open.text,
+                date: clean_comment_date(&open.date),
+            });
+        }
+        _ => loss.unreadable += 1,
+    }
+}
+
+/// The comments of the part at `path` (a slide's comment relationship), read as a stream so a list of any length costs constant
+/// memory: what does not fit the limits is counted in `loss`, not kept. A part the package does not hold gives none.
 pub(crate) fn read_comments(
     entries: &HashMap<&str, &ZipArchiveEntry>,
     path: &str,
     authors: &HashMap<u32, String>,
-    deck_total: &mut usize,
+    loss: &mut CommentLoss,
     budget: &mut DecodeBudget,
 ) -> Result<Vec<SlideComment>, EasyOfficeError> {
     let Some(entry) = entries.get(path) else {
@@ -188,34 +248,43 @@ pub(crate) fn read_comments(
     };
     let xml = utf8_entry(entry, path)?;
     budget.charge(xml.len(), "PPTX 메모 XML")?;
-    let mut out = Vec::new();
-    for (attrs, inner) in extract_balanced_elements(xml, "p:cm") {
-        *deck_total += 1;
-        if out.len() >= MAX_SLIDE_COMMENTS || *deck_total > MAX_DECK_COMMENTS {
-            return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
-                "PPTX 메모 수가 상한(슬라이드당 {MAX_SLIDE_COMMENTS}, 덱 {MAX_DECK_COMMENTS})을 초과했습니다."
-            )));
-        }
-        let author = extract_attr_from_fragment(attrs, "authorId")
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .and_then(|id| authors.get(&id));
-        let text = extract_balanced_elements(inner, "p:text")
-            .first()
-            .map(|(_, t)| XmlSanitizer::unescape(t))
-            .map(|t| {
-                t.chars()
-                    .filter(|c| !c.is_control() || *c == '\n')
-                    .collect::<String>()
-            })
-            .filter(|t| !t.trim().is_empty() && t.len() <= MAX_COMMENT_TEXT_BYTES);
-        if let (Some(author), Some(text)) = (author, text) {
-            out.push(SlideComment {
-                author: author.clone(),
-                text,
-                date: extract_attr_from_fragment(attrs, "dt")
-                    .map(clean_comment_date)
-                    .unwrap_or_default(),
-            });
+    let mut reader = XmlReader::unbounded(xml);
+    let (mut out, mut open, mut in_text) = (Vec::new(), None::<OpenComment>, false);
+    while let Some(event) = reader.next_event()? {
+        match event {
+            XmlEvent::Start { name, attrs } => match (local_name(name), open.as_mut()) {
+                ("cm", None) => {
+                    let current = OpenComment {
+                        author: attr(&attrs, "authorId").and_then(|v| v.trim().parse().ok()),
+                        date: attr(&attrs, "dt")
+                            .map(|d| d.into_owned())
+                            .unwrap_or_default(),
+                        ..OpenComment::default()
+                    };
+                    if reader.last_start_was_empty() {
+                        finish_comment(current, authors, &mut out, loss);
+                    } else {
+                        open = Some(current);
+                    }
+                }
+                ("text", Some(_)) => in_text = !reader.last_start_was_empty(),
+                _ => {}
+            },
+            XmlEvent::Text(piece) if in_text => {
+                if let Some(c) = open.as_mut() {
+                    c.push_text(&piece);
+                }
+            }
+            XmlEvent::End(name) => match local_name(name) {
+                "text" => in_text = false,
+                "cm" => {
+                    if let Some(c) = open.take() {
+                        finish_comment(c, authors, &mut out, loss);
+                    }
+                }
+                _ => {}
+            },
+            XmlEvent::Text(_) => {}
         }
     }
     Ok(out)

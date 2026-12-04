@@ -641,6 +641,7 @@ pub(crate) fn parse_deck_settings(obj: &JsonObject) -> Result<DeckSettings, Easy
             })
             .transpose()?,
         media_dropped: 0,
+        comment_loss: Default::default(),
         properties: crate::convert_structured::convert_structured_word::parse_properties(obj)?,
         font_scheme: parity::parse_font_scheme(obj)?,
         master_defaults: parity::parse_master_defaults(obj)?,

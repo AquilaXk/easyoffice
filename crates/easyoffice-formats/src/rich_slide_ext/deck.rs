@@ -36,6 +36,8 @@ pub struct DeckSettings {
     pub custom_shows: Vec<CustomShow>,
     /// Sections (`p14:sectionLst`; not saved to ODP), PD-445.
     pub sections: Vec<DeckSection>,
+    /// Comments a PPTX read left out (over the limits, unreadable, or modern ones), warned about when it is opened. Not written, PD-449.
+    pub comment_loss: super::CommentLoss,
 }
 
 /// Number of colors in a DrawingML color scheme: dk1, lt1, dk2, lt2, accent1 to accent6, hlink, folHlink.

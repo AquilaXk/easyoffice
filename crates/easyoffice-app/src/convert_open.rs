@@ -599,7 +599,12 @@ fn decode_response_with_deck(
             }
             ("workbook", sheets.len())
         }
-        DecodedContent::Slides(slides) => ("slides", slides.len()),
+        DecodedContent::Slides(slides) => {
+            if let Some(deck) = slide_deck {
+                warnings.extend(deck.settings.comment_loss.warnings());
+            }
+            ("slides", slides.len())
+        }
     };
     let mut out = String::with_capacity(estimated_len(&decoded.content));
     out.push_str("{\"status\":\"OK\",\"action\":\"decode\",\"fileName\":");

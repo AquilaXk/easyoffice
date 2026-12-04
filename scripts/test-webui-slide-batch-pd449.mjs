@@ -251,6 +251,10 @@ test("the comments of a slide are what the file engine takes: bounded, well form
   assert.deepEqual(normalize([{ ...ok, author: "" }, { ...ok, text: "   " }, { ...ok, text: "가".repeat(MAX_TEXT_BYTES / 3 + 1) }, null, 7, "x", {}]), []);
   assert.equal(normalize([{ ...ok, author: "김\n하나\u0000" }])[0].author, "김하나");
   assert.equal([...normalize([{ ...ok, author: "김".repeat(100) }])[0].author].length, 64);
+  // A name whose cut at 64 ends in a space is trimmed again, so the engine takes it as it is.
+  const cut = normalize([{ ...ok, author: "A".repeat(63) + " " + "B".repeat(6) }])[0].author;
+  assert.equal(cut, "A".repeat(63));
+  assert.equal(normalize([{ ...ok, author: cut }])[0].author, cut);
   assert.equal(normalize([{ ...ok, text: "a\u0007b\nc" }])[0].text, "ab\nc");
   assert.equal(normalize(Array.from({ length: MAX_SLIDE_COMMENTS + 20 }, () => ok)).length, MAX_SLIDE_COMMENTS);
   for (const hostile of [undefined, null, 7, "x", {}, { length: 3 }]) assert.deepEqual(normalize(hostile), []);

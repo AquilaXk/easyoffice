@@ -23,7 +23,7 @@ mod text_body;
 mod text_fx;
 mod transition;
 pub use comments::{
-    clean_comment_author, clean_comment_date, SlideComment, MAX_COMMENT_AUTHOR_CHARS,
+    clean_comment_author, clean_comment_date, CommentLoss, SlideComment, MAX_COMMENT_AUTHOR_CHARS,
     MAX_COMMENT_TEXT_BYTES, MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,
 };
 pub use deck::{ColorScheme, DeckSettings, COLOR_SCHEME_SLOTS, MAX_SCHEME_NAME_CHARS};

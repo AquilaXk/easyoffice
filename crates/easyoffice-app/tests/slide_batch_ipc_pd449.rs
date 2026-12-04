@@ -3,7 +3,7 @@
 //! a hostile comment or an oversized list refuses the save.
 
 use easyoffice_app::EasyOfficeIpcRouter;
-use easyoffice_formats::StrictJsonValue;
+use easyoffice_formats::{StrictJsonValue, ZipArchiveCodec, ZipSecurityPolicy};
 
 type Obj = Vec<(String, StrictJsonValue)>;
 
@@ -165,4 +165,48 @@ fn hostile_comments_refuse_the_save() {
             "{extra:.80}"
         );
     }
+}
+
+#[test]
+fn opening_a_deck_with_too_many_comments_keeps_the_limit_and_warns() {
+    let comments = r#","comments":[{"author":"김하나","text":"하나","date":""}]"#;
+    let b64 = field(
+        &saved(&save_req("pptx", "blank", "", comments)),
+        "convertedBase64",
+    )
+    .as_str()
+    .unwrap()
+    .to_string();
+    let bytes = EasyOfficeIpcRouter::decode_base64(&b64).unwrap();
+    let one = r#"<p:cm authorId="0" idx="1"><p:text>x</p:text></p:cm>"#;
+    let pairs: Vec<(String, Vec<u8>)> =
+        ZipArchiveCodec::unpack(&bytes, &ZipSecurityPolicy::default())
+            .unwrap()
+            .into_iter()
+            .map(|e| {
+                if e.path == "ppt/comments/comment1.xml" {
+                    let xml = String::from_utf8(e.data)
+                        .unwrap()
+                        .replace("</p:cmLst>", &format!("{}</p:cmLst>", one.repeat(20_000)));
+                    (e.path, xml.into_bytes())
+                } else {
+                    (e.path, e.data)
+                }
+            })
+            .collect();
+    let flooded = EasyOfficeIpcRouter::encode_base64(&ZipArchiveCodec::pack(&pairs).unwrap());
+    let dec = EasyOfficeIpcRouter::dispatch(
+        "convert_document_format",
+        &format!(r#"{{"action":"decode","fileName":"m.pptx","sourceBase64":"{flooded}"}}"#),
+    )
+    .unwrap();
+    let deck = StrictJsonValue::parse(&dec)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .to_vec();
+    let kept = field(&slide0(&deck), "comments").as_array().unwrap().len();
+    assert_eq!(kept, 64);
+    let warnings = format!("{:?}", field(&deck, "warnings"));
+    assert!(warnings.contains("저장하면 사라집니다"), "{warnings}");
 }

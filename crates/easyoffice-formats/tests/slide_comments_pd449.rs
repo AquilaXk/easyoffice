@@ -237,10 +237,148 @@ fn the_reader_leaves_out_what_it_cannot_hold_and_refuses_oversized_lists() {
             &format!("{}</p:cmLst>", one.repeat(MAX_SLIDE_COMMENTS)),
         )
     });
-    assert!(matches!(
-        OoxmlCodec::unpack_pptx_rich(&flood),
-        Err(EasyOfficeError::ResourceBudgetExceeded(_))
-    ));
+    // A list over the limit does not refuse the file: the first comments are kept and the rest is counted.
+    let read = OoxmlCodec::unpack_pptx_rich(&flood).expect("opens");
+    assert_eq!(read.slides[0].ext.comments.len(), MAX_SLIDE_COMMENTS);
+    let loss = &read.settings.comment_loss;
+    assert_eq!(
+        loss.over_limit, 3,
+        "the slide had 3 comments and 64 were added"
+    );
+    assert!(loss
+        .warnings()
+        .iter()
+        .any(|w| w.contains("한도") && w.contains("저장하면 사라집니다")));
+}
+
+#[test]
+fn tens_of_thousands_of_comments_open_with_the_limit_kept_and_the_rest_counted() {
+    let bytes = OoxmlCodec::pack_pptx_rich(&sample(), false).expect("pack");
+    let valid = "<p:cm authorId=\"0\" idx=\"1\"><p:text>x</p:text></p:cm>";
+    for (what, one) in [("empty elements", "<p:cm/>"), ("valid comments", valid)] {
+        let flood = repacked(&bytes, "ppt/comments/comment1.xml", |x| {
+            x.replace("</p:cmLst>", &format!("{}</p:cmLst>", one.repeat(50_000)))
+        });
+        let read = OoxmlCodec::unpack_pptx_rich(&flood).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(
+            read.slides[0].ext.comments.len() <= MAX_SLIDE_COMMENTS,
+            "{what}"
+        );
+        let loss = &read.settings.comment_loss;
+        assert!(
+            loss.over_limit + loss.unreadable >= 50_000 - MAX_SLIDE_COMMENTS as u32,
+            "{what}: {loss:?}"
+        );
+        assert!(
+            read.slides[2].ext.comments.len() <= MAX_SLIDE_COMMENTS,
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn the_deck_limit_stops_the_kept_comments_and_counts_the_rest() {
+    let mut deck = deck(Vec::new());
+    for i in 0..(MAX_DECK_COMMENTS / MAX_SLIDE_COMMENTS) {
+        deck.slides.push(slide(
+            &format!("s{i}"),
+            "",
+            (0..MAX_SLIDE_COMMENTS)
+                .map(|n| comment("김", &format!("{n}"), ""))
+                .collect(),
+        ));
+    }
+    let bytes = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack at the limit");
+    let evil = repacked(&bytes, "ppt/comments/comment1.xml", |x| {
+        x.replace(
+            "</p:cmLst>",
+            "<p:cm authorId=\"0\" idx=\"1\"><p:text>y</p:text></p:cm></p:cmLst>",
+        )
+    });
+    let read = OoxmlCodec::unpack_pptx_rich(&evil).expect("opens");
+    let kept: usize = read.slides.iter().map(|s| s.ext.comments.len()).sum();
+    assert_eq!(kept, MAX_DECK_COMMENTS);
+    assert_eq!(read.settings.comment_loss.over_limit, 1);
+}
+
+#[test]
+fn comments_that_cannot_be_shown_whole_and_modern_comments_are_warned_about() {
+    let bytes = OoxmlCodec::pack_pptx_rich(&sample(), false).expect("pack");
+    let evil = repacked(&bytes, "ppt/comments/comment1.xml", |x| {
+        x.replace(
+            "authorId=\"0\" dt=\"2026-12-04T10:30:00\"",
+            "authorId=\"9\" dt=\"2026-12-04T10:30:00\"",
+        )
+        .replace("또 한 장", &"x".repeat(MAX_COMMENT_TEXT_BYTES + 1))
+    });
+    let read = OoxmlCodec::unpack_pptx_rich(&evil).expect("opens");
+    assert_eq!(read.settings.comment_loss.unreadable, 2);
+    let warnings = read.settings.comment_loss.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("메모 2개") && warnings[0].contains("저장하면 사라집니다"),
+        "{warnings:?}"
+    );
+
+    let pairs: Vec<(String, Vec<u8>)> = ZipArchiveCodec::unpack(
+        &bytes,
+        &ZipSecurityPolicy::default(),
+    )
+    .expect("unpack")
+    .into_iter()
+    .map(|e| (e.path, e.data))
+    .chain([(
+        "ppt/comments/modernComment_100_0.xml".to_string(),
+        b"<p188:cmLst xmlns:p188=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\"/>"
+            .to_vec(),
+    )])
+    .collect();
+    let modern = ZipArchiveCodec::pack(&pairs).expect("repack");
+    let read = OoxmlCodec::unpack_pptx_rich(&modern).expect("opens");
+    assert_eq!(read.settings.comment_loss.modern_slides, 1);
+    assert!(read
+        .settings
+        .comment_loss
+        .warnings()
+        .iter()
+        .any(|w| w.contains("스레드 메모") && w.contains("저장하면 사라집니다")));
+    assert!(OoxmlCodec::unpack_pptx_rich(&bytes)
+        .expect("opens")
+        .settings
+        .comment_loss
+        .warnings()
+        .is_empty());
+}
+
+#[test]
+fn an_author_name_cut_at_the_limit_keeps_its_comment_through_open_and_save() {
+    // 63 letters, a space and six more: the cut at 64 ends in the space, which the cleaned name does not keep.
+    let raw = format!("{} {}", "A".repeat(63), "B".repeat(6));
+    let cleaned = easyoffice_formats::clean_comment_author(&raw).expect("a name");
+    assert_eq!(cleaned, "A".repeat(63));
+    assert_eq!(
+        easyoffice_formats::clean_comment_author(&cleaned).as_deref(),
+        Some(cleaned.as_str()),
+        "a fixed point"
+    );
+    let first = OoxmlCodec::pack_pptx_rich(
+        &deck(vec![slide("a", "", vec![comment(&cleaned, "내용", "")])]),
+        false,
+    )
+    .expect("pack");
+    let authors = part(&first, "ppt/commentAuthors.xml")
+        .expect("authors")
+        .replace(&cleaned, &raw);
+    let long_named = repacked(&first, "ppt/commentAuthors.xml", |_| authors.clone());
+    let opened = OoxmlCodec::unpack_pptx_rich(&long_named).expect("opens");
+    assert_eq!(opened.slides[0].ext.comments[0].author, cleaned);
+    let saved = OoxmlCodec::pack_pptx_rich(&opened, false).expect("the opened deck saves again");
+    assert_eq!(
+        OoxmlCodec::unpack_pptx_rich(&saved).expect("opens").slides[0]
+            .ext
+            .comments,
+        opened.slides[0].ext.comments
+    );
 }
 
 #[test]

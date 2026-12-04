@@ -20,7 +20,8 @@
   const SUMMARY_CHARS = 30;
 
   const utf8Bytes = (text) => new TextEncoder().encode(text).length;
-  const cleanAuthor = (raw) => [...String(raw ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim()].slice(0, MAX_AUTHOR_CHARS).join("");
+  // As the file engine's `clean_comment_author`: the cut at the limit is trimmed again, so the name is the same after another pass.
+  const cleanAuthor = (raw) => [...String(raw ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim()].slice(0, MAX_AUTHOR_CHARS).join("").trimEnd();
 
   // The comments of a slide as a list the save and the engine take: one that is not well formed is left out, the list is cut at the limit.
   function normalize(raw) {

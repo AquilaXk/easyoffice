@@ -8,7 +8,9 @@ use crate::ooxml_presentation::{
     extract_notes_xml_text, parse_slide_chart_xml, parse_slide_size_aspect, read_ppt_rels,
     resolve_ppt, utf8_entry, SLIDESHOW_MAIN_CT,
 };
-use crate::pptx_comments::{read_authors as read_comment_authors, read_comments};
+use crate::pptx_comments::{
+    comment_loss_of_package, read_authors as read_comment_authors, read_comments,
+};
 use crate::pptx_deck_settings::{read_deck_settings, read_handout_footer, HANDOUT_MASTER_PATH};
 use crate::pptx_ext_read::{
     apply_footer_ph, finish_ext, parse_bg, parse_timing, scan_fx, scan_text_fx, transform_group,
@@ -750,7 +752,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
 
     let slide_paths: Vec<String> = ordered_slides.iter().map(|e| e.path.clone()).collect();
     let comment_authors = read_comment_authors(&entry_map, &mut budget)?;
-    let mut total_comments = 0usize;
+    let mut comment_loss = comment_loss_of_package(&entry_map);
     for s_entry in ordered_slides {
         let s_xml = utf8_entry(s_entry, &s_entry.path)?;
         budget.charge(s_xml.len(), "PPTX 슬라이드 XML")?;
@@ -788,7 +790,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
                         &entry_map,
                         &tp,
                         &comment_authors,
-                        &mut total_comments,
+                        &mut comment_loss,
                         &mut budget,
                     )?;
                 }
@@ -980,6 +982,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
     (settings.custom_shows, settings.sections) =
         crate::pptx_show_lists::read_show_lists(pres_xml, &paths, &pres_rels)?;
     settings.media_dropped = clips.dropped;
+    settings.comment_loss = comment_loss;
     settings.properties =
         crate::ooxml_shared_parts::read_core_properties(text_of("docProps/core.xml"), true);
     let deck = RichSlideDeck {
