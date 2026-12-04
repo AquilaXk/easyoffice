@@ -1,8 +1,8 @@
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 80882ecd..65304e1f 100644
+index 80882ecd..91962f15 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6166,6 +6166,162 @@ impl HwpDocument {
+@@ -6166,6 +6166,173 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  
@@ -123,6 +123,17 @@ index 80882ecd..65304e1f 100644
 +    #[wasm_bindgen(js_name = setCodeFieldTexts)]
 +    pub fn set_code_field_texts_api(&mut self, pairs_json: &str) -> Result<String, JsValue> {
 +        self.set_code_field_texts(pairs_json).map_err(|e| e.into())
++    }
++
++    /// 문단의 글자를 같은 자리의 다른 글자로 바꾼다(글자 바꾸기). 컨트롤·필드·탭·글자 모양 위치는 그대로다.
++    ///
++    /// `requestsJson`은 `[{"section":0,"para":3,"cell":[컨트롤,셀,셀 문단]|null,"textbox":false,"text":"새 글"},…]`다.
++    /// 새 글은 옛 글과 글자 수·글자 길이가 같아야 하고 하나라도 어긋나면 아무것도 바꾸지 않는다.
++    /// 반환: `{"ok":true,"changed":N}`
++    #[wasm_bindgen(js_name = convertParagraphChars)]
++    pub fn convert_paragraph_chars_api(&mut self, requests_json: &str) -> Result<String, JsValue> {
++        self.convert_paragraph_chars(requests_json)
++            .map_err(|e| e.into())
 +    }
 +
 +    /// 한 구역의 이어진 본문 문단 `start..start+order.length`를 `order` 순서로 다시 놓는다(블록 정렬).

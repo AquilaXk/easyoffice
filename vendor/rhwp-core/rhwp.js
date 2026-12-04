@@ -1113,6 +1113,35 @@ export class HwpDocument {
         }
     }
     /**
+     * 문단의 글자를 같은 자리의 다른 글자로 바꾼다(글자 바꾸기). 컨트롤·필드·탭·글자 모양 위치는 그대로다.
+     *
+     * `requestsJson`은 `[{"section":0,"para":3,"cell":[컨트롤,셀,셀 문단]|null,"textbox":false,"text":"새 글"},…]`다.
+     * 새 글은 옛 글과 글자 수·글자 길이가 같아야 하고 하나라도 어긋나면 아무것도 바꾸지 않는다.
+     * 반환: `{"ok":true,"changed":N}`
+     * @param {string} requests_json
+     * @returns {string}
+     */
+    convertParagraphChars(requests_json) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(requests_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.hwpdocument_convertParagraphChars(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
      * 배포용(읽기전용) 문서를 편집 가능한 일반 문서로 변환한다.
      *
      * 반환값: JSON `{"ok":true,"converted":true}` 또는 `{"ok":true,"converted":false}`

@@ -1,8 +1,8 @@
 diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
-index 65cc7efb..931043b1 100644
+index 65cc7efb..a217bba5 100644
 --- a/src/document_core/queries/field_query.rs
 +++ b/src/document_core/queries/field_query.rs
-@@ -337,6 +337,190 @@ impl DocumentCore {
+@@ -337,6 +337,293 @@ impl DocumentCore {
          ))
      }
  
@@ -159,6 +159,13 @@ index 65cc7efb..931043b1 100644
 +                    index
 +                )));
 +            }
++            // 파일 이름 코드는 command `$F`뿐이다. 다른 프로그램이 만든 경로 코드(`$P` 등)는 그 글이 우리 것이 아니다.
++            if fi.field.field_type == FieldType::Path && fi.field.command != "$F" {
++                return Err(HwpError::InvalidField(format!(
++                    "필드 순서 {}는 파일 이름 코드(`$F`)가 아님",
++                    index
++                )));
++            }
 +            if !seen.insert(*index) {
 +                return Err(HwpError::InvalidField(format!("필드 순서 {} 겹침", index)));
 +            }
@@ -190,10 +197,106 @@ index 65cc7efb..931043b1 100644
 +        Ok(format!("{{\"ok\":true,\"changed\":{}}}", edits.len()))
 +    }
 +
++    /// 문단의 글자를 같은 자리의 다른 글자로 바꾼다(편집 ▸ 글자 바꾸기).
++    ///
++    /// `requests_json`은 `[{"section":0,"para":3,"cell":[컨트롤,셀,셀 문단]|null,"textbox":false,"text":"새 글"},…]`다.
++    /// 컨트롤·필드·탭·제목 표시와 글자 모양은 글자 번호에 붙은 채 그대로이고 글자만 바뀐다. 그래서 새 글은 옛 글과 글자 수가
++    /// 같아야 하고 글자마다 UTF-16 길이가 같아야 한다. 바뀌는 글자는 제어 문자가 아니어야 하고 묶음 빈칸·고정폭 빈칸
++    /// 자리는 바꿀 수 없다. 하나라도 어긋나면 아무것도 바꾸지 않는다. 문단은 5000개, 글은 모두 200만 자까지다.
++    /// 반환: `{"ok":true,"changed":N}` (`changed`는 글이 실제로 달라진 문단 수)
++    pub fn convert_paragraph_chars(&mut self, requests_json: &str) -> Result<String, HwpError> {
++        const MAX_PARAGRAPHS: usize = 5000;
++        const MAX_TOTAL_CHARS: usize = 2_000_000;
++        #[derive(serde::Deserialize)]
++        struct Request {
++            section: usize,
++            para: usize,
++            cell: Option<(usize, usize, usize)>,
++            #[serde(default)]
++            textbox: bool,
++            text: String,
++        }
++        let requests: Vec<Request> = serde_json::from_str(requests_json)
++            .map_err(|error| HwpError::InvalidField(format!("글자 바꾸기 JSON 오류: {error}")))?;
++        if requests.len() > MAX_PARAGRAPHS {
++            return Err(HwpError::InvalidField(format!(
++                "글자 바꾸기는 한 번에 {}문단까지 할 수 있음",
++                MAX_PARAGRAPHS
++            )));
++        }
++        let mut total = 0usize;
++        let mut seen = std::collections::HashSet::new();
++        let mut edits: Vec<(FieldLocation, String)> = Vec::new();
++        for request in requests {
++            total = total.saturating_add(request.text.chars().count());
++            if total > MAX_TOTAL_CHARS {
++                return Err(HwpError::InvalidField("글자 바꾸기 글이 너무 김".into()));
++            }
++            let nested_path = match request.cell {
++                None => Vec::new(),
++                Some((control_index, cell_index, para_index)) if request.textbox => {
++                    if cell_index != 0 {
++                        return Err(HwpError::InvalidField(
++                            "묶음 안 글상자는 글자 바꾸기로 가리킬 수 없음".into(),
++                        ));
++                    }
++                    vec![NestedEntry::TextBox {
++                        control_index,
++                        para_index,
++                    }]
++                }
++                Some((control_index, cell_index, para_index)) => vec![NestedEntry::TableCell {
++                    control_index,
++                    cell_index,
++                    para_index,
++                }],
++            };
++            let location = FieldLocation {
++                section_index: request.section,
++                para_index: request.para,
++                nested_path,
++            };
++            if !seen.insert(format!("{:?}", location)) {
++                return Err(HwpError::InvalidField("같은 문단을 두 번 바꿀 수 없음".into()));
++            }
++            // 바꾸기 전에 문단이 있는지, 바뀌는 글자가 안전한지 모두 본다.
++            let para = self.get_para_mut_at_location(&location)?;
++            if convert_chars_check(para, &request.text)? {
++                edits.push((location, request.text));
++            }
++        }
++        let mut owners: Vec<(FieldLocation, Option<i32>)> = Vec::new();
++        for (location, _) in &edits {
++            self.validate_field_reflow_location(location)?;
++            let stored_end = self.field_body_flow_end(location);
++            owners.push((location.clone(), stored_end));
++        }
++        for (location, text) in &edits {
++            if let Some(sec) = self.document.sections.get_mut(location.section_index) {
++                sec.raw_stream = None;
++            }
++            let para = self.get_para_mut_at_location(location)?;
++            para.text = text.clone();
++            para.replace_line_segs(Vec::new());
++        }
++        let mut sections = std::collections::BTreeSet::new();
++        for (location, stored_end) in &owners {
++            self.reflow_field_location_after_edit(location, *stored_end)?;
++            sections.insert(location.section_index);
++        }
++        for section_index in sections {
++            self.recompose_section(section_index);
++            self.mark_section_dirty(section_index);
++        }
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(format!("{{\"ok\":true,\"changed\":{}}}", edits.len()))
++    }
++
      /// getFieldList: 모든 필드를 JSON 배열로 반환
      pub fn get_field_list_json(&self) -> String {
          let fields = self.collect_all_fields();
-@@ -2364,6 +2548,37 @@ impl DocumentCore {
+@@ -2364,6 +2651,72 @@ impl DocumentCore {
      }
  }
  
@@ -216,6 +319,41 @@ index 65cc7efb..931043b1 100644
 +}
 +
 +/// 날짜 형식 문자열(`command`)과 필드 내용 글이 문서에 넣을 만한지 본다. 상한을 넘거나 제어 문자가 있으면 거부한다.
++/// 글자 바꾸기의 새 글이 문단 글자를 같은 자리에서 바꿀 수 있는지 본다. 글이 달라지면 true.
++///
++/// 글자 수와 글자마다 UTF-16 길이가 같아야 `char_offsets`·글자 모양·컨트롤·필드 위치가 그대로 맞는다.
++/// 바뀌는 글자(옛 글자도 새 글자도)는 제어 문자(탭·줄바꿈 포함)가 아니어야 하고, 묶음 빈칸이나 U+2007로
++/// 저장된 자리는 바꾸지 않는다.
++fn convert_chars_check(para: &Paragraph, new_text: &str) -> Result<bool, HwpError> {
++    let mismatch = || HwpError::InvalidField("글자 바꾸기 글이 문단의 글자 수·글자 길이와 다름".into());
++    let mut old = para.text.chars();
++    let mut new = new_text.chars();
++    let mut changed = false;
++    let mut index = 0usize;
++    loop {
++        match (old.next(), new.next()) {
++            (None, None) => break,
++            (Some(a), Some(b)) => {
++                if a != b {
++                    let pinned = para.literal_figure_spaces.contains(&index)
++                        || para
++                            .nb_space_control_indices
++                            .as_ref()
++                            .is_some_and(|spaces| spaces.contains(&index));
++                    if a.len_utf16() != b.len_utf16() || a.is_control() || b.is_control() || pinned
++                    {
++                        return Err(mismatch());
++                    }
++                    changed = true;
++                }
++            }
++            _ => return Err(mismatch()),
++        }
++        index += 1;
++    }
++    Ok(changed)
++}
++
 +fn check_date_field_strings(command: &str, text: &str) -> Result<(), HwpError> {
 +    const MAX_COMMAND_CHARS: usize = 128;
 +    const MAX_TEXT_CHARS: usize = 256;

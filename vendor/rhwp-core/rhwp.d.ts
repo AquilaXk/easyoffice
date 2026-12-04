@@ -232,6 +232,14 @@ export class HwpDocument {
     clipboardIsSingleText(): boolean;
     collectCanvasMetricRequests(document: number, fonts: number): string;
     /**
+     * 문단의 글자를 같은 자리의 다른 글자로 바꾼다(글자 바꾸기). 컨트롤·필드·탭·글자 모양 위치는 그대로다.
+     *
+     * `requestsJson`은 `[{"section":0,"para":3,"cell":[컨트롤,셀,셀 문단]|null,"textbox":false,"text":"새 글"},…]`다.
+     * 새 글은 옛 글과 글자 수·글자 길이가 같아야 하고 하나라도 어긋나면 아무것도 바꾸지 않는다.
+     * 반환: `{"ok":true,"changed":N}`
+     */
+    convertParagraphChars(requests_json: string): string;
+    /**
      * 배포용(읽기전용) 문서를 편집 가능한 일반 문서로 변환한다.
      *
      * 반환값: JSON `{"ok":true,"converted":true}` 또는 `{"ok":true,"converted":false}`
@@ -3197,6 +3205,7 @@ export interface InitOutput {
     readonly hwpdocument_clipboardHasControl: (a: number) => number;
     readonly hwpdocument_clipboardIsSingleText: (a: number) => number;
     readonly hwpdocument_collectCanvasMetricRequests: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly hwpdocument_convertParagraphChars: (a: number, b: number, c: number) => [number, number, number, number];
     readonly hwpdocument_convertToEditable: (a: number) => [number, number, number, number];
     readonly hwpdocument_copyControl: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly hwpdocument_copySelection: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

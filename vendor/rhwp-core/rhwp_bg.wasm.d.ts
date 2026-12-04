@@ -56,6 +56,7 @@ export const hwpdocument_clearTextFontOutline: (a: number, b: number, c: number)
 export const hwpdocument_clipboardHasControl: (a: number) => number;
 export const hwpdocument_clipboardIsSingleText: (a: number) => number;
 export const hwpdocument_collectCanvasMetricRequests: (a: number, b: number, c: number) => [number, number, number, number];
+export const hwpdocument_convertParagraphChars: (a: number, b: number, c: number) => [number, number, number, number];
 export const hwpdocument_convertToEditable: (a: number) => [number, number, number, number];
 export const hwpdocument_copyControl: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const hwpdocument_copySelection: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

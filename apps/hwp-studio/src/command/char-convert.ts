@@ -1,7 +1,8 @@
 // EasyOffice: 편집 > 글자 바꾸기 (PD-452): 대문자/소문자 바꾸기, 전각/반각 바꾸기, 일어 바꾸기. The three official dialogs (help pages of 글자 바꾸기)
 // each have their options and the button 바꾸기, and work on a block (without one the command is off, as the help page says). The
 // conversions are char-convert-model.ts; here the block is read from the editor's selection, the new text is written back over the
-// same characters with the engine's `replaceText` (the character shapes stay where they are) and the whole is one undo step.
+// same characters with the engine's `convertParagraphChars` (local rhwp patch: the characters change in place, so controls, fields,
+// tabs and character shapes stay where they are) and the whole is one undo step.
 // The block is the text of one or more body paragraphs, or of one table cell or text box. Not in a header, footer or footnote.
 import { ModalDialog } from '@/ui/dialog';
 import { showToast } from '@/ui/toast';
@@ -33,10 +34,10 @@ const NEED_BLOCK = '바꿀 대상을 블록으로 지정하세요.';
 /** The block: paragraphs of the body, or of one table cell or text box (the cell is named by its control and index). */
 export type ConvertBlock =
   | { readonly kind: 'body'; readonly section: number; readonly slices: readonly BlockSlice[] }
-  | { readonly kind: 'cell'; readonly section: number; readonly parentPara: number; readonly control: number; readonly cell: number; readonly slices: readonly BlockSlice[] };
+  | { readonly kind: 'cell'; readonly section: number; readonly parentPara: number; readonly control: number; readonly cell: number; readonly textbox: boolean; readonly slices: readonly BlockSlice[] };
 
-interface ReplaceEngine {
-  replaceText(section: number, paragraph: number, charOffset: number, length: number, text: string): string;
+interface ConvertEngine {
+  convertParagraphChars(requestsJson: string): string;
 }
 
 /** The block of the editor's selection with the text of each paragraph's part, or the reason there is none. */
@@ -71,33 +72,61 @@ export function readConvertBlock(ih: InputHandler, wasm: WasmBridge): ConvertBlo
   if (slices.length === 0) return NEED_BLOCK;
   return bodyBlock
     ? { kind: 'body', section: start.sectionIndex, slices }
-    : { kind: 'cell', section: start.sectionIndex, parentPara: start.parentParaIndex!, control: start.controlIndex!, cell: start.cellIndex!, slices };
+    : { kind: 'cell', section: start.sectionIndex, parentPara: start.parentParaIndex!, control: start.controlIndex!, cell: start.cellIndex!, textbox: start.isTextBox === true, slices };
 }
 
-/** Writes the converted text over the block, one undo step. Returns how many paragraphs changed; throws when the engine refuses. */
+/** One request of the engine's `convertParagraphChars`: the whole new text of one paragraph. */
+interface ConvertRequest {
+  readonly section: number;
+  readonly para: number;
+  readonly cell: readonly [number, number, number] | null;
+  readonly textbox: boolean;
+  readonly text: string;
+}
+
+/** The whole text of a paragraph of the block (the slices hold only the selected part of it). */
+function paragraphText(wasm: WasmBridge, block: ConvertBlock, paragraph: number): string {
+  if (block.kind === 'body') return wasm.getTextRange(block.section, paragraph, 0, wasm.getParagraphLength(block.section, paragraph));
+  const length = wasm.getCellParagraphLength(block.section, block.parentPara, block.control, block.cell, paragraph);
+  return wasm.getTextInCell(block.section, block.parentPara, block.control, block.cell, paragraph, 0, length);
+}
+
+/** The engine request of each changed slice: the paragraph's text with the converted part put back in its place. */
+export function buildConvertRequests(wasm: WasmBridge, block: ConvertBlock, changed: readonly { slice: BlockSlice; text: string }[]): ConvertRequest[] {
+  return changed.map(({ slice, text }) => {
+    const chars = [...paragraphText(wasm, block, slice.paragraph)];
+    chars.splice(slice.start, [...slice.text].length, ...text);
+    return {
+      section: block.section,
+      para: block.kind === 'body' ? slice.paragraph : block.parentPara,
+      cell: block.kind === 'body' ? null : [block.control, block.cell, slice.paragraph],
+      textbox: block.kind === 'cell' && block.textbox,
+      text: chars.join(''),
+    };
+  });
+}
+
+/**
+ * Writes the converted text over the block, one undo step. Returns how many paragraphs changed; throws when the engine refuses.
+ *
+ * The engine changes the characters in place (`convertParagraphChars`): a footnote, a picture anchor, a hyperlink or a click-here
+ * field, a tab and the character shapes stay at the character numbers they had. Writing the block with `replaceText` instead
+ * moves every control and field boundary inside it to the end of the new text. The engine takes all paragraphs in one call, checks
+ * them all first and pages the document once, so a refusal changes nothing.
+ */
 export function applyConversion(services: CommandServices, block: ConvertBlock, convert: (text: string) => string): number {
   const ih = services.getInputHandler();
   if (!ih) return 0;
   const changed = convertSlices(block.slices, convert);
   if (changed.length === 0) return 0;
+  const requests = JSON.stringify(buildConvertRequests(services.wasm, block, changed));
   const before = ih.getCursorPosition();
   ih.executeOperation({
     kind: 'snapshot',
     operationType: 'convertChars',
     operation: (wasm) => {
-      // One batch: the engine pages the document once at the end, not once per paragraph (1000 paragraphs: 23 s -> 67 ms).
-      wasm.runInBatch(() => {
-        for (const { slice, text } of changed) {
-          const length = [...slice.text].length;
-          if (block.kind === 'body') {
-            const result = JSON.parse((wasm as unknown as { doc: ReplaceEngine }).doc.replaceText(block.section, slice.paragraph, slice.start, length, text)) as { ok?: boolean };
-            if (result.ok !== true) throw new Error('replaceText not ok');
-          } else {
-            wasm.replaceTextInCellDeferredPagination(block.section, block.parentPara, block.control, block.cell, slice.paragraph, slice.start, length, text);
-          }
-        }
-      });
-      if (block.kind === 'cell') wasm.flushDeferredPagination();
+      const result = JSON.parse((wasm as unknown as { doc: ConvertEngine }).doc.convertParagraphChars(requests)) as { ok?: boolean };
+      if (result.ok !== true) throw new Error('convertParagraphChars not ok');
       return before;
     },
   });

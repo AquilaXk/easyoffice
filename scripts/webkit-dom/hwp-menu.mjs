@@ -579,6 +579,50 @@ export const hwpMenuSteps = [
     assert.equal(await shown(), "abcde", "one undo takes it back");
   }],
 
+  ["편집 ▸ 글자 바꾸기 over a footnote: the footnote stays between the same two letters, and so it does in the saved HWP (PD-452)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["abcdefgh"] }] });
+    const index = (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.findIndex((p) => p.text === "abcdefgh");
+    assert.ok(index >= 0);
+    const select = (length) => editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length } });
+    await select(8);
+    await page.keyboard.press("Home");
+    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+    await editorCall(page, "automation.execute", { id: "insert:footnote" });
+    await editorCall(page, "automation.execute", { id: "insert:note-close" });
+    const savedControls = async () => {
+      const [{ default: fs }, { default: path }, { pathToFileURL, fileURLToPath }] = await Promise.all([import("node:fs"), import("node:path"), import("node:url")]);
+      const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+      globalThis.measureTextWidth = (font, text) => text.length * 10;
+      const engine = await import(pathToFileURL(path.join(repo, "vendor/rhwp-core/rhwp.js")).href);
+      engine.initSync({ module: fs.readFileSync(path.join(repo, "vendor/rhwp-core/rhwp_bg.wasm")) });
+      const bytes = new Uint8Array(await page.evaluate(async () => Array.from(new Uint8Array(await window.__eoCall("exportHwp", {})))));
+      const doc = new engine.HwpDocument(bytes);
+      try {
+        const para = Array.from({ length: doc.getParagraphCount(0) }, (_, p) => p).find((p) => doc.getTextRange(0, p, 0, 20).toLowerCase() === "abcdefgh");
+        return { text: doc.getTextRange(0, para, 0, 20), controls: JSON.parse(doc.getControlTextPositions(0, para)) };
+      } finally {
+        doc.free();
+      }
+    };
+    const before = await savedControls();
+    assert.equal(before.text, "abcdefgh");
+    assert.ok(before.controls.includes(4), `the footnote is between d and e: ${JSON.stringify(before)}`);
+    await select(8);
+    void editorCall(page, "automation.execute", { id: "edit:change-case", allowDialog: true }).catch(() => {});
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: "대문자/소문자 바꾸기" }) });
+    await dialog.waitFor();
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    const after = await savedControls();
+    assert.equal(after.text, "ABCDEFGH", "the letters are in capitals");
+    assert.deepEqual(after.controls, before.controls, "the footnote is still between D and E");
+    await editorCall(page, "automation.execute", { id: "edit:undo" });
+    assert.deepEqual(await savedControls(), before, "one undo gives back the letters and the footnote");
+  }],
+
   ["the editor hides its own menu row when the shell says the native menu bar is drawn (nativeMenu=1) and keeps the toolbar", async (page) => {
     await page.goto(`${page.url().split("/?")[0]}${STUDIO_URL}?nativeMenu=1`);
     await page.waitForSelector("#icon-toolbar");
