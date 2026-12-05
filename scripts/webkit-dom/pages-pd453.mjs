@@ -169,4 +169,44 @@ export const pagesPd453Steps = [
     assert.match(opened, /"bold":\s*true/, "the run format is kept");
     assert.match(opened, /나/, "the table is kept");
   }],
+
+  ["Pages 페이지 썸네일 waits for the typing to stop: no redraw while keys come, one after (300 pages)", async (page) => {
+    await asPagesWindow(page);
+    await fill(page, Array.from({ length: 300 }, (_, i) => `쪽 ${i + 1} 본문 ${"가나다라 마바사 ".repeat(150)}`));
+    await page.evaluate(() => window.__EASYOFFICE_DOC_PAGES__.layoutNow());
+    await menu(page, "view-page-thumbnails");
+    await page.waitForFunction(() => document.querySelectorAll("#pages-thumbs-list .pages-thumb").length === 300, null, { timeout: 60000 });
+    // Counts the redraws and the time they take from here on.
+    await page.evaluate(() => {
+      const print = window.__EASYOFFICE_OFFICE_PRINT__;
+      const build = print.buildPreview.bind(print);
+      window.__thumbBuilds = { count: 0, ms: 0 };
+      print.buildPreview = async () => {
+        const started = performance.now();
+        const built = await build();
+        window.__thumbBuilds.count += 1;
+        window.__thumbBuilds.ms += performance.now() - started;
+        return built;
+      };
+    });
+    await page.click(`${EDITOR} p`);
+    const presses = [];
+    for (let i = 0; i < 30; i += 1) {
+      const started = Date.now();
+      await page.keyboard.press("a");
+      presses.push(Date.now() - started);
+      await page.waitForTimeout(100);
+    }
+    const during = await page.evaluate(() => ({ ...window.__thumbBuilds }));
+    await page.waitForFunction(() => window.__thumbBuilds.count >= 1, null, { timeout: 20000 });
+    await page.waitForTimeout(1500);
+    const after = await page.evaluate(() => ({ ...window.__thumbBuilds }));
+    const sorted = [...presses].sort((a, b) => a - b);
+    console.log(
+      `     썸네일 갱신(300쪽, 30자를 100ms 간격으로 입력): 입력 중 다시 그린 횟수 ${during.count}, 다 친 뒤 합계 ${after.count}회 ${Math.round(after.ms)} ms, ` +
+        `키 하나 처리 중앙값 ${sorted[15]} ms, 최대 ${sorted[29]} ms`
+    );
+    assert.equal(during.count, 0, "no redraw while the keys come");
+    assert.equal(after.count, 1, "one redraw after the typing stopped");
+  }],
 ];

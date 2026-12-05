@@ -46,6 +46,8 @@
   let kit = null;
   host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("pages-template-save", (env) => {
     const document = env.document;
+    // The document window has its own save as a template (`파일 ▸ 서식 파일로 저장`); this one is the Pages window's.
+    if (env.editor?.dataset?.eoDocFlavor !== "pages") return feedback(document, "템플릿으로 별도 저장은 이 창에서 쓸 수 없습니다");
     kit ??= bind(document);
     const name = document.getElementById("pages-template-name");
     if (name) name.value = "";

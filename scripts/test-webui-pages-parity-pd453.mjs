@@ -100,6 +100,57 @@ test("원본 크기 gives the picture the pixel size of its file, and refuses a 
   assert.match(feedback(wide), /적용하지 않았습니다/);
 });
 
+test("원본 크기 keeps the mask as the part of the picture it hides", async () => {
+  const h = await openPages(120, 60);
+  click(h.img);
+  setCrop(h, h.img, { left: 10000, top: 0, right: 20000, bottom: 5000 });
+  h.img.dataset.eoImageWidthEmu = String(10 * EMU_PER_PX);
+  await run(h, "image-original-size");
+  assert.equal(h.img.dataset.eoImageWidthEmu, String(120 * EMU_PER_PX));
+  assert.equal(h.img.dataset.eoImageCrop, "10000,0,20000,5000", "the same part stays hidden");
+  assert.equal(feedback(h), "원본 크기 (마스크 비율 유지)");
+});
+
+test("페이지 썸네일 and 템플릿으로 별도 저장 do nothing outside the Pages window (the command search reaches them)", async () => {
+  const h = await openPages();
+  h.editor.dataset.eoDocFlavor = "";
+  let builds = 0;
+  h.host.__EASYOFFICE_OFFICE_PRINT__.buildPreview = async () => {
+    builds += 1;
+    return { pages: [], pageSizesMm: [], paperMm: { width: 210, height: 297 } };
+  };
+  const commands = h.host.__EASYOFFICE_DOC_WORD_COMMANDS__;
+  const env = { editor: h.editor, document: h.document, runs: h.runs, module: "DOC" };
+  for (const cmd of ["view-page-thumbnails", "pages-template-save"]) {
+    assert.equal(commands.run(cmd, env), true, cmd + " is a known command");
+    await flushAsyncTurns(6);
+    assert.match(feedback(h), /이 창에서 쓸 수 없습니다/, cmd);
+  }
+  assert.equal(builds, 0, "no page node is built");
+  assert.equal(byId(h, "pages-thumbs").hidden, true);
+  assert.notEqual(byId(h, "pages-template-dialog").open, true);
+});
+
+test("페이지 썸네일 redraws once after the last edit: every edit restarts the wait", async () => {
+  const h = await openPages();
+  const { calls } = stubPreview(h, ["본문 글"]);
+  Object.assign(h.host.__EASYOFFICE_DOC_PAGES__, { pageCount: () => 1, currentPage: () => 1, blockPages: () => [] });
+  await run(h, "view-page-thumbnails");
+  assert.equal(calls.builds, 1, "opening draws at once");
+  const timers = [];
+  h.host.setTimeout = (fn, ms) => (timers.push({ fn, ms, live: true }), timers.length);
+  h.host.clearTimeout = (id) => {
+    if (timers[id - 1]) timers[id - 1].live = false;
+  };
+  for (let i = 0; i < 5; i += 1) h.editor.dispatchEvent({ type: "input" });
+  const waits = timers.filter((t) => t.ms === 400);
+  assert.equal(waits.length, 5, "each edit sets the wait again");
+  assert.deepEqual(waits.map((t) => t.live), [false, false, false, false, true], "only the last wait is left");
+  waits[4].fn();
+  await flushAsyncTurns(6);
+  assert.equal(calls.builds, 2, "one redraw for five edits");
+});
+
 test("섹션 나누기 ends the section at the caret and starts a new one", async () => {
   const h = await openPages();
   const asked = [];

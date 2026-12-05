@@ -172,8 +172,11 @@
   commands?.register("image-original-size", (env) => {
     const img = selectedPicture(env);
     if (!img) return;
+    // The mask is kept as the part of the picture it hides (its sides are fractions of the picture), so the picture takes the
+    // pixel size of its file and the same part stays hidden; the manual does not say what 원본 크기 does to a mask (TODO).
+    const { left, top, right, bottom } = M().imageLayoutOf(img).crop;
     const done = api().restoreOriginalSize(img);
-    feedback(env.document, done.error ?? "원본 크기");
+    feedback(env.document, done.error ?? (left || top || right || bottom ? "원본 크기 (마스크 비율 유지)" : "원본 크기"));
   });
 
   host.__EASYOFFICE_DOC_WORD_IMAGE__ = { applyLayout, setPosition, onHandleDown, WRAP_LABELS };

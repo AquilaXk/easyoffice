@@ -98,8 +98,11 @@
       markCurrent(layout.currentPage());
     }
 
+    // Every call starts the wait again, so the pages are drawn once, `REFRESH_MS` after the last edit.
     const schedule = () => {
-      if (timer === null && !pane.hidden) timer = host.setTimeout(refresh, REFRESH_MS);
+      if (pane.hidden) return;
+      if (timer !== null) host.clearTimeout(timer);
+      timer = host.setTimeout(refresh, REFRESH_MS);
     };
 
     const goTo = (card) => firsts[Number(card?.dataset.page) - 1]?.scrollIntoView?.({ block: "start" });
@@ -137,6 +140,8 @@
 
   let view = null;
   host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("view-page-thumbnails", async (env) => {
+    // The command search reaches every command of the document window; the column is the Pages window's (no page nodes are built elsewhere).
+    if (env.editor?.dataset?.eoDocFlavor !== "pages") return feedback(env.document, "페이지 썸네일은 이 창에서 쓸 수 없습니다");
     view ??= bind(env.document);
     if (!view) return feedback(env.document, "페이지 썸네일을 쓸 수 없습니다");
     feedback(env.document, (await view.toggle()) ? "페이지 썸네일 보기" : "페이지 썸네일을 닫았습니다");
