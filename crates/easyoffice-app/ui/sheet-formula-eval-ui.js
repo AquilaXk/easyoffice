@@ -2,7 +2,7 @@
   "use strict";
 
   // 수식 > 수식 분석 > 수식 계산 (PD-454): the dialog of the formula of the selected cell. 계산 replaces the underlined part by its
-  // value, 한 단계씩 실행 opens the formula of a cell the underlined reference names and 나가기 gives back to the reference what
+  // value, 들어가기 opens the formula of a cell the underlined reference names and 나가기 gives back to the reference what
   // that formula comes to. The steps are the model of `sheet-formula-steps.js`; the engine calculates each part in a scratch
   // cell of a copy of the sheet, so the cells of the sheet are not touched and nothing is saved or undone.
 

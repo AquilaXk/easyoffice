@@ -94,7 +94,7 @@ test("an empty reference stays as written for the call that reads it", async () 
   assert.deepEqual(lines.slice(0, 3), ["[A1]&B1", '"x"&[B1]', '["x"&B1]'], "B1 is blank, so it is read as written by the &");
 });
 
-test("한 단계씩 실행 opens the formula of a cell and 나가기 gives its value back", async () => {
+test("들어가기 opens the formula of a cell and 나가기 gives its value back", async () => {
   const h = await open();
   const cells = { A1: 2, A2: 3, B1: "=A1*A2", C1: "=B1+1" };
   const ev = fakeEvaluation(h, "C1*10", cells);
