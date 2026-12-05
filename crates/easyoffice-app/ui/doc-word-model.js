@@ -24,7 +24,12 @@
   const el = (tag, attrs, data, children) => ({ t: "el", tag, attrs: attrs || {}, data: data || {}, style: {}, children: children || [] });
 
   const isBookmarkName = (name) => NAME_RE.test(String(name ?? "")) && !String(name).startsWith("_Toc") && name !== "_GoBack";
-  const isFieldCode = (code) => typeof code === "string" && code.length > 0 && code.length <= MAX_FIELD_CODE && utf8Bytes(code) <= MAX_FIELD_CODE && /^(DATE|TIME|REF|SEQ|PAGEREF|XE)\b/i.test(code.trim()) && (!/^PAGEREF\b/i.test(code.trim()) || isBookmarkName(code.trim().split(/\s+/)[1]));
+  // A citation (`CITATION tag \l 1042`, PD-457) names a source by its tag: a word of 1 to 40 letters, digits, underscores and hyphens.
+  const CITATION_TAG_RE = /^[\p{L}\p{N}_-]{1,40}$/u;
+  const isFieldCode = (code) =>
+    typeof code === "string" && code.length > 0 && code.length <= MAX_FIELD_CODE && utf8Bytes(code) <= MAX_FIELD_CODE && /^(DATE|TIME|REF|SEQ|PAGEREF|XE|CITATION)\b/i.test(code.trim())
+    && (!/^PAGEREF\b/i.test(code.trim()) || isBookmarkName(code.trim().split(/\s+/)[1]))
+    && (!/^CITATION\b/i.test(code.trim()) || CITATION_TAG_RE.test(code.trim().split(/\s+/)[1] ?? ""));
 
   // ---- open: the decoded document to editor specs
 

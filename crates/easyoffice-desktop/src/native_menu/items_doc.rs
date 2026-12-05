@@ -39,6 +39,7 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     sc!("view:doc-fullscreen", "전체 화면", "view-fullscreen"),
     // 삽입
     sc!("insert:doc-textbox", "텍스트 상자", "insert-textbox"),
+    sc!("insert:doc-wordart", "WordArt…", "insert-wordart"),
     sc!(
         "insert:doc-form-control",
         "양식 컨트롤…",
@@ -78,6 +79,26 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     sc!("insert:doc-index-mark", "항목 표시…", "index-mark"),
     sc!("insert:doc-index", "색인 삽입…", "index-insert"),
     sc!("insert:doc-index-update", "색인 업데이트", "index-update"),
+    sc!("insert:doc-citation", "인용 삽입…", "insert-citation"),
+    sc!("insert:doc-cite-manage", "원본 관리…", "cite-manage"),
+    sc!("insert:doc-cite-style-apa", "APA", "cite-style-apa"),
+    sc!("insert:doc-cite-style-mla", "MLA", "cite-style-mla"),
+    sc!(
+        "insert:doc-cite-style-chicago",
+        "Chicago",
+        "cite-style-chicago"
+    ),
+    sc!("insert:doc-cite-style-ieee", "IEEE", "cite-style-ieee"),
+    sc!(
+        "insert:doc-bibliography",
+        "참고 문헌 삽입",
+        "bibliography-insert"
+    ),
+    sc!(
+        "insert:doc-bibliography-update",
+        "참고 문헌 업데이트",
+        "bibliography-update"
+    ),
     sc!("insert:doc-datetime", "날짜 및 시간…", "insert-datetime"),
     sc!("insert:doc-field-update", "필드 업데이트", "field-update"),
     // 서식

@@ -286,6 +286,7 @@
               </div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="mod-symbol" role="menuitem" tabindex="-1"><span class="md-label">문자표</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-textbox" role="menuitem" tabindex="-1"><span class="md-label">텍스트 상자</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-wordart" role="menuitem" tabindex="-1"><span class="md-label">WordArt…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-form-control" role="menuitem" tabindex="-1"><span class="md-label">양식 컨트롤…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-equation" role="menuitem" tabindex="-1"><span class="md-label">수식</span></div>
               <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
@@ -307,6 +308,19 @@
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="index-mark" role="menuitem" tabindex="-1"><span class="md-label">항목 표시…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="index-insert" role="menuitem" tabindex="-1"><span class="md-label">색인 삽입…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="index-update" role="menuitem" tabindex="-1"><span class="md-label">색인 업데이트</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-citation" role="menuitem" tabindex="-1"><span class="md-label">인용 삽입…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="cite-manage" role="menuitem" tabindex="-1"><span class="md-label">원본 관리…</span></div>
+              <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">인용 스타일</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="인용 스타일">
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="cite-style-apa" role="menuitem" tabindex="-1"><span class="md-label">APA</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="cite-style-mla" role="menuitem" tabindex="-1"><span class="md-label">MLA</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="cite-style-chicago" role="menuitem" tabindex="-1"><span class="md-label">Chicago</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="cite-style-ieee" role="menuitem" tabindex="-1"><span class="md-label">IEEE</span></div>
+                </div>
+              </div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="bibliography-insert" role="menuitem" tabindex="-1"><span class="md-label">참고 문헌 삽입</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="bibliography-update" role="menuitem" tabindex="-1"><span class="md-label">참고 문헌 업데이트</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="insert-datetime" role="menuitem" tabindex="-1"><span class="md-label">날짜 및 시간…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="field-update" role="menuitem" tabindex="-1"><span class="md-label">필드 업데이트</span><span class="md-shortcut">F9</span></div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="insert-link" role="menuitem" tabindex="-1"><span class="md-label">하이퍼링크</span></div>
@@ -2476,6 +2490,66 @@
         </div>
         <div class="dialog-footer">
           <button id="btn-doc-idx-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-cite-dialog" class="tool-dialog" aria-labelledby="doc-cite-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-cite-title">인용 삽입</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <ul id="doc-cite-list" class="dialog-list" role="listbox" aria-label="원본 목록"></ul>
+          <div class="dialog-status-row"><span id="doc-cite-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-cite-ok" type="button" class="dialog-btn dialog-btn-primary">삽입(I)</button>
+          <button id="btn-doc-cite-new" type="button" class="dialog-btn">새 원본 추가(N)…</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-source-dialog" class="tool-dialog" aria-labelledby="doc-src-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-src-title">원본 만들기</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="doc-src-type">원본 유형(S)</label><select id="doc-src-type" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-src-authors">저자(A)</label><input id="doc-src-authors" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" placeholder="성, 이름; 성, 이름" /></div>
+          <div id="doc-src-fields"></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-src-tag">태그 이름(G)</label><input id="doc-src-tag" class="dialog-text-input" type="text" maxlength="40" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-status-row"><span id="doc-src-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-src-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-sources-dialog" class="tool-dialog" aria-labelledby="doc-sources-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-sources-title">원본 관리자</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <ul id="doc-sources-list" class="dialog-list" role="listbox" aria-label="현재 목록"></ul>
+          <div class="dialog-status-row"><span id="doc-sources-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-sources-new" type="button" class="dialog-btn">새로 만들기(N)…</button>
+          <button id="btn-doc-sources-edit" type="button" class="dialog-btn">편집(E)…</button>
+          <button id="btn-doc-sources-delete" type="button" class="dialog-btn">삭제(D)</button>
+          <button type="button" class="dialog-btn" data-dialog-close>닫기(C)</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-wa-gallery" class="tool-dialog" aria-labelledby="doc-wa-gallery-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-wa-gallery-title">WordArt</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div id="doc-wa-grid" class="slide-wa-grid" role="group" aria-label="WordArt 스타일"></div>
+        </div>
+        <div class="dialog-footer">
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -5583,6 +5657,10 @@
     <script src="./doc-gen-list.js"></script>
     <script src="./doc-figures.js"></script>
     <script src="./doc-index.js"></script>
+    <script src="./doc-cite-model.js"></script>
+    <script src="./doc-cite-format.js"></script>
+    <script src="./doc-cite.js"></script>
+    <script src="./doc-cite-ui.js"></script>
     <script src="./doc-word-layout.js"></script>
     <script src="./doc-page-look.js"></script>
     <script src="./doc-hyphenation.js"></script>
@@ -5596,6 +5674,7 @@
     <script src="./doc-para-border.js"></script>
     <script src="./doc-drop-cap.js"></script>
     <script src="./doc-text-box.js"></script>
+    <script src="./doc-wordart.js"></script>
     <script src="./doc-text-box-format.js"></script>
     <script src="./doc-word-math.js"></script>
     <script src="./doc-math-convert.js"></script>

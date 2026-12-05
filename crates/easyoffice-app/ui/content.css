@@ -492,6 +492,8 @@
 #doc-editor .eo-doc-toc { margin: 0 0 1em; color: inherit; font-size: inherit; }
 #doc-editor .eo-doc-toc p { margin: 0; }
 #doc-editor .eo-doc-toc p[data-eo-toc="0"] { font-weight: 700; }
+/* The entries of a bibliography hang: the first line at the margin, the rest 0.5 in in (the style `Bibliography`). */
+#doc-editor .eo-doc-toc[data-eo-toc-source="bibliography"] p { margin: 0 0 0.6em; padding-left: 48px; text-indent: -48px; }
 #doc-editor .eo-doc-toc a { color: inherit; text-decoration: none; cursor: pointer; }
 #doc-editor .eo-doc-toc a:hover { text-decoration: underline; }
 #doc-editor .eo-doc-toc a:focus-visible { outline: 2px solid #0563c1; outline-offset: 2px; }

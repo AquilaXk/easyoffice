@@ -26,8 +26,12 @@
     return box && env.editor.contains(box) ? box : null;
   };
 
-  function insertBox(env) {
-    const range = env.runs.currentRange();
+  // `options` (WordArt, PD-457): `widthEmu` and `heightEmu` (the size), `border` (false: no outline), `fill(paragraph)`, which puts
+  // the text in the box's first paragraph inside the same undo step, and `range`, the place to insert at when a dialog came between
+  // the command and the insertion (a closed dialog can leave the caret elsewhere).
+  function insertBox(env, options = {}) {
+    const { widthEmu = DEFAULT_WIDTH_EMU, heightEmu = DEFAULT_HEIGHT_EMU, border = true, fill = null, range: savedRange = null } = options;
+    const range = savedRange ?? env.runs.currentRange();
     const block = range && host.__EASYOFFICE_DOC_RUNS__.blocksInRange(env.editor, range)[0];
     if (!block || !/^(P|H[1-6])$/.test(block.tagName) || block.parentNode !== env.editor) return feedback(env, "텍스트 상자를 넣을 문단 안에 커서를 놓으세요");
     if (env.editor.querySelectorAll(".eo-textbox").length >= MAX_BOXES) return feedback(env, "텍스트 상자는 문서에 " + MAX_BOXES + "개까지 넣을 수 있습니다");
@@ -35,9 +39,10 @@
     const box = doc.createElement("div");
     box.className = "eo-textbox";
     box.setAttribute("contenteditable", "true");
-    Object.assign(box.dataset, { eoTextbox: "1", eoTbWrap: "square", eoTbW: String(DEFAULT_WIDTH_EMU), eoTbH: String(DEFAULT_HEIGHT_EMU), eoTbBorder: "1" });
-    box.style.width = DEFAULT_WIDTH_EMU / EMU_PER_PX + "px";
-    box.style.height = DEFAULT_HEIGHT_EMU / EMU_PER_PX + "px";
+    Object.assign(box.dataset, { eoTextbox: "1", eoTbWrap: "square", eoTbW: String(widthEmu), eoTbH: String(heightEmu) });
+    if (border) box.dataset.eoTbBorder = "1";
+    box.style.width = widthEmu / EMU_PER_PX + "px";
+    box.style.height = heightEmu / EMU_PER_PX + "px";
     const inner = doc.createElement("p");
     inner.appendChild(doc.createElement("br"));
     box.appendChild(inner);
@@ -46,6 +51,7 @@
       const { startContainer: at, startOffset: offset } = range;
       if (at.nodeType === 3) at.parentNode.insertBefore(box, offset > 0 ? at.splitText(offset) : at);
       else at.insertBefore(box, at.childNodes[offset] ?? null);
+      fill?.(inner);
       return { changed: true };
     });
     const caret = doc.createRange();
@@ -55,10 +61,11 @@
     sel?.removeAllRanges();
     sel?.addRange(caret);
     feedback(env, "텍스트 상자 삽입 완료");
+    return true;
   }
 
   const commands = host.__EASYOFFICE_DOC_WORD_COMMANDS__;
-  commands?.register("insert-textbox", insertBox);
+  commands?.register("insert-textbox", (env) => insertBox(env));
 
   // The wrap commands: a text box that holds the caret takes the wrap, any other caret leaves it to the picture.
   for (const wrap of ["inline", "square", "topBottom", "behind", "front"]) {
@@ -72,5 +79,5 @@
       feedback(env, "텍스트 줄 바꿈: " + WRAP_LABELS[wrap]);
     });
   }
-  host.__EASYOFFICE_DOC_TEXT_BOX__ = { boxAtCaret, DEFAULT_WIDTH_EMU, DEFAULT_HEIGHT_EMU };
+  host.__EASYOFFICE_DOC_TEXT_BOX__ = { boxAtCaret, insertBox, DEFAULT_WIDTH_EMU, DEFAULT_HEIGHT_EMU, EMU_PER_PX };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

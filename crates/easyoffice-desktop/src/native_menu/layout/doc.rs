@@ -17,9 +17,20 @@ pub const DOC_SECTION_BREAK: &str = "@doc-section-break";
 pub const DOC_HYPHENATION: &str = "@doc-hyphenation";
 pub const DOC_NOTE_NAV: &str = "@doc-note-nav";
 pub const DOC_TOC_ADD: &str = "@doc-toc-add";
+pub const DOC_CITE_STYLE: &str = "@doc-cite-style";
 
 /// Submenus belonging to the word-processor (`DOC`) native menu bar.
-pub const DOC_SUBMENUS: [TokenSubmenu; 9] = [
+pub const DOC_SUBMENUS: [TokenSubmenu; 10] = [
+    TokenSubmenu {
+        token: DOC_CITE_STYLE,
+        title: "인용 스타일",
+        lines: &[
+            "insert:doc-cite-style-apa",
+            "insert:doc-cite-style-mla",
+            "insert:doc-cite-style-chicago",
+            "insert:doc-cite-style-ieee",
+        ],
+    },
     TokenSubmenu {
         token: DOC_PASTE_OPTS,
         title: "붙여넣기 옵션",
@@ -204,6 +215,7 @@ const INSERT_DOC: MenuSpec = menu(
         "insert:doc-note-show",
         "insert:symbol",
         "insert:doc-textbox",
+        "insert:doc-wordart",
         "insert:doc-form-control",
         "insert:doc-equation",
         DOC_DROPCAP,
@@ -216,6 +228,11 @@ const INSERT_DOC: MenuSpec = menu(
         "insert:doc-index-mark",
         "insert:doc-index",
         "insert:doc-index-update",
+        "insert:doc-citation",
+        "insert:doc-cite-manage",
+        DOC_CITE_STYLE,
+        "insert:doc-bibliography",
+        "insert:doc-bibliography-update",
         "insert:doc-datetime",
         "insert:doc-field-update",
         S,

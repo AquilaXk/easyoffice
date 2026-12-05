@@ -1,7 +1,7 @@
 (function (host) {
   "use strict";
 
-  // What the 그림 목차 (`doc-figures.js`) and the 색인 (`doc-index.js`) share: the block a field of the file generates is a
+  // What the 그림 목차 (`doc-figures.js`), the 색인 (`doc-index.js`) and the 참고 문헌 (`doc-cite.js`, source `bibliography`) share: the block a field of the file generates is a
   // `nav.eo-doc-toc` of the table of contents' container class (so the page layer, the print and the copilot treat it the
   // same) that names its source in `data-eo-toc-source` (`captions:그림` or `index:2:1`, the engine's `tocSource`), the page
   // of an element from the page layout, where a block goes, and the passes that settle the page numbers after the block has
@@ -9,7 +9,8 @@
   // heading list, so the three generated blocks share this part and not that file.
 
   const SOURCE_ATTR = "data-eo-toc-source";
-  const SOURCE_RE = /^(?:captions:([^"\p{Cc}]{1,40})|index:([1-4]):([01]))$/u;
+  const SOURCE_RE = /^(?:captions:([^"\p{Cc}]{1,40})|index:([1-4]):([01])|(bibliography))$/u;
+  const BIBLIOGRAPHY_SOURCE = "bibliography";
   // Most entries one generated block holds (fail-closed: a document over it keeps its block as it was).
   const MAX_ENTRIES = 5000;
   const MAX_PAGE_PASSES = 3;
@@ -21,6 +22,7 @@
   function sourceOf(attr) {
     const m = SOURCE_RE.exec(String(attr ?? ""));
     if (!m) return null;
+    if (m[4] !== undefined) return { kind: "bibliography" };
     return m[1] === undefined ? { kind: "index", columns: Number(m[2]), rightAlign: m[3] === "1" } : { kind: "captions", label: m[1] };
   }
 
@@ -94,7 +96,11 @@
   // ---- open: the decoded blocks of a generated block as editor specs (`file-open.js`)
 
   const TOC_TARGET_RE = /^#_Toc([1-9]\d{0,9})$/;
-  const encodeSource = (source) => (source?.kind === "captions" ? encodeCaptions(source.label) : source?.kind === "index" ? encodeIndex(source.columns, source.rightAlign) : "");
+  const encodeSource = (source) => {
+    if (source?.kind === "captions") return encodeCaptions(source.label);
+    if (source?.kind === "index") return encodeIndex(source.columns, source.rightAlign);
+    return source?.kind === "bibliography" ? BIBLIOGRAPHY_SOURCE : "";
+  };
 
   // The block a paragraph belongs to, so a table of figures right after an index stays two blocks.
   const sourceKey = (block) => encodeSource(block.tocSource);
@@ -111,7 +117,8 @@
   // headings' and the captions') or, in an index, as plain text with the right tab stop when its pages sit at the margin.
   function entrySpec(block, inline, elSpec) {
     const isIndex = block.tocSource?.kind === "index";
-    const linked = block.toc >= 1 && block.toc <= 9 && !isIndex;
+    // The entries of an index and of a bibliography are plain text (no link to a heading or a caption).
+    const linked = block.toc >= 1 && block.toc <= 9 && !isIndex && block.tocSource?.kind !== "bibliography";
     const target = TOC_TARGET_RE.exec(block.runs?.find((r) => TOC_TARGET_RE.test(r.link))?.link ?? "")?.[1];
     const p = elSpec("p", linked ? [elSpec("a", inline, {}, { href: target ? "#eo-h-" + target : "#" })] : inline);
     p.data.eoToc = String(block.toc);
@@ -142,7 +149,7 @@
   }
 
   host.__EASYOFFICE_DOC_GEN_LIST__ = {
-    MAX_ENTRIES, SOURCE_ATTR, sourceOf, encodeCaptions, encodeIndex, blocksOf, createBlock, pageOf, insertionPoint, place, settle, rightTabStop,
+    MAX_ENTRIES, SOURCE_ATTR, BIBLIOGRAPHY_SOURCE, sourceOf, encodeCaptions, encodeIndex, blocksOf, createBlock, pageOf, insertionPoint, place, settle, rightTabStop,
     sourceKey, sourceOfNode, navSpec, entrySpec, markText, markRun,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
