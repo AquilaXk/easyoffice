@@ -5,7 +5,9 @@ use easyoffice_formats::{
     SheetWhatIf, ZipArchiveCodec, ZipSecurityPolicy, MAX_SCENARIOS,
 };
 
-fn sheets() -> Vec<(String, Vec<(u32, u32, String)>)> {
+type Sheet = (String, Vec<(u32, u32, String)>);
+
+fn sheets() -> Vec<Sheet> {
     let cells = vec![
         (0, 0, "1".to_string()),
         (0, 1, "=A1*2".to_string()),
