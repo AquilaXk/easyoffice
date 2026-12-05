@@ -7879,3 +7879,25 @@
 - **Trade-offs** (1) `screenRect`의 곱셈은 `getBoundingClientRect` 하나를 더 부르는 비용만 든다(포인터 이벤트 때만 쓴다). (2) Linux job은 Playwright의 Ubuntu WebKit 빌드이고 Tauri 셸이 쓰는 배포판의 WebKitGTK(배포판마다 버전이 다르다)와 같지 않다. 같은 엔진 계열에서 `zoom`의 동작 두 가지가 모두 재현된다는 근거까지다.
 - **Verified by** `node scripts/check-repo-hygiene.mjs`, `scripts/webkit-dom/run.mjs`(WebKit 26.4, `EO_ONLY=zoom`), 같은 단계를 WebKit 26.0 빌드·Chromium에서 실행.
 - **Revisit when** 팝업 앵커(위 "남은 것")를 고칠 때, Playwright 고정 버전을 WebKit 26.4 이상으로 올릴 때(CI의 macOS 결과가 `getBoundingClientRect` 측정을 허용하는지 다시 본다), `webkit-dom-linux` job의 첫 결과가 나올 때.
+
+## PD-457 — 문서 창: 인용 삽입·원본 관리·인용 스타일·참고 문헌, WordArt (2026-12-05)
+- **Status** Implemented (`feat/doc-batch2`).
+- **Context** QA 요청(2026-12-05): 문서 대조표의 `없음` 둘(`인용 및 참고 문헌`, `WordArt`)을 공식 구조로 채운다. 공식 한국어 도움말에서 `인용 삽입`·`원본 관리`·`스타일`·`참고 문헌`·`새 원본 추가`·`원본 유형`·`자리 표시자`만 확인했다(출처 72). WordArt의 한국어 쪽은 검색으로 찾지 못했다(출처 73). 나머지 이름은 `TODO.md`의 `브리프 이름, 공식 문구 미확인` 줄에 있다.
+- **Decision**
+  1. **인용 삽입…·원본 관리…·인용 스타일·참고 문헌 삽입·참고 문헌 업데이트**(`삽입` 메뉴, 색인 옆): 문서가 원본 목록 하나와 스타일 하나를 가진다(`eoWordMeta.bibliography`). 인용은 필드 `CITATION <태그> \l 1042`이고 결과는 스타일의 글이다. 참고 문헌은 문서에서 인용한 원본만 스타일 순서(IEEE는 인용 순서)로 나열한 블록(`nav.eo-doc-toc[data-eo-toc-source="bibliography"]`)이고 `참고 문헌` 제목 문단이 앞에 붙는다. 원본·스타일을 바꾸면 모든 인용과 참고 문헌 블록을 한 번의 되돌리기 단계로 다시 쓴다.
+  2. **저장 형식**: `RichDocument.bibliography`(`rich_bibliography.rs`)가 `customXml/item1.xml`(`b:Sources`, 스키마 ECMA-376-1 22.6)과 `itemProps1.xml`·관계·콘텐츠 형식을 쓰고 읽는다. 참고 문헌 블록은 `RichTocSource::Bibliography`로 `BIBLIOGRAPHY \l 1042` 필드가 문단을 감싸고 항목은 `Bibliography` 스타일(내어쓰기)이다. `CITATION`은 필드 목록에 더했고 첫 낱말은 태그다. ODT·HWPX는 인용을 결과 글로 쓰고 원본 목록은 버리며 저장 손실 경고에 `인용 원본 n곳`이 들어간다.
+  3. **상한과 신뢰할 수 없는 입력**(Fail-Closed): 원본 500, 저자 20, 항목 512자(이름 조각 128자), 태그 40자(글자·숫자·`_`·`-`), 제어 문자 없음, 태그 중복 없음, 목록에 없는 원본 유형은 `Misc`, 목록에 없는 요소는 버린다. 파일은 앞의 원본부터 읽고 넘친 원본·항목 수를 열 때 경고한다(`인용 원본 n개와 항목 m개는 …저장하면 사라집니다`). 편집기가 보내는 목록은 같은 규칙으로 검사해 어긋나면 저장을 거부한다. 쓰는 모든 글은 XML 이스케이프(원본 글과 필드 지시문)이고, 필드 지시문은 `CITATION` 뒤 태그가 규칙을 넘으면 필드로 읽지 않는다. 편집기는 붙여넣은 탭·줄바꿈을 공백 하나로 바꿔 거부를 막는다.
+  4. **서식 규칙**(`doc-cite-format.js`): APA 7판, MLA 9판, Chicago 17판(저자-연도), IEEE. 원본 유형 11종마다 항목 틀이 있고 나머지 6종은 일반 틀이다. 한글 이름은 성+이름을 붙여 쓴다.
+  5. **WordArt…**(`삽입` 메뉴, `텍스트 상자` 옆): 슬라이드 갤러리의 스타일 15종(채움·윤곽선·그림자·반사·네온 값)을 윤곽선 없는 텍스트 상자 한 줄의 글자 효과(PD-430의 `w14:textFill`·`textOutline`·그림자·반사·네온)로 입혀 넣는다. 갤러리 대화상자는 슬라이드 갤러리와 같은 부품(`slide-wa-grid`)이고 미리 보기는 같은 함수(`cssOf`)가 그린다. 저장은 기존 텍스트 상자 쓰기(`w:pict`+`v:textbox`)와 글자 효과 쓰기를 그대로 쓴다.
+  6. **캐럿 보관**: 대화상자를 거치는 삽입(인용, WordArt)은 명령을 받은 때의 범위를 복제해 두었다가 거기에 넣는다. 실제 WebKit 시험에서 두 번째 대화상자를 닫은 뒤 캐럿이 문서 앞으로 돌아가 두 번째 인용이 첫 인용 앞에 들어갔다.
+- **재사용 판단 (구현 원칙 3단계)**
+  | 기능 | 판단 |
+  | :--- | :--- |
+  | 인용 서식 엔진·CSL 스타일 | (1) 쓸 수 없음. citeproc-js는 CPAL 또는 AGPL(저장소 `LICENSE`, `COPYLEFT_PREFIX_RE`가 둘 다 막음), citeproc-rs는 MPL-2.0(`verify-licenses.mjs`는 데스크톱 셸의 변경 없는 MPL만 허용), CSL 스타일은 CC BY-SA 3.0(스타일 저장소 README). `Intl.Collator("ko")`로 정렬만 (1)에 해당. 서식 규칙은 (3) 직접 작성: 출판 지침의 규칙(구두점·순서)이고 이식한 코드가 없어 머리 주석과 `THIRD_PARTY_NOTICES.md` 항목이 없다 |
+  | 원본 목록 저장 | (3) 새 모듈. `b:Sources`를 읽는 허용 라이선스 라이브러리를 찾지 못했다. XML은 이미 쓰는 `quick-xml` 어댑터(`xml_stream.rs`) |
+  | 인용·참고 문헌 필드 | (2) 기존 필드 상태 기계와 생성 블록(PD-451)에 `CITATION`·`BIBLIOGRAPHY`만 더함 |
+  | WordArt | (2) 기존 텍스트 상자·글자 효과·슬라이드 갤러리 값. 새 디자인 없음 |
+- **측정** 원본 500개·인용 5,000개·참고 문헌 1개에서 인용과 블록을 모두 다시 쓰는 데 13.8ms(중앙값 7회, 12.1~18.7ms, Node의 시험 DOM). 인용 필드마다 서식 호출 한 번, 문서 훑기 3번 이하, 원본은 태그 `Map` 조회다(시험이 호출 횟수로 확인하고 벽시계는 단언하지 않는다).
+- **Trade-offs** (a) 스타일 4종만(공식은 GOST·ISO 690 등 더 있음). (b) 원본 관리자에 마스터 목록·공유 목록이 없다. (c) 인용 편집(쪽·저자 숨기기)과 자리 표시자 없음. (d) 참고 문헌은 인용한 원본만 나열한다(공식은 현재 목록 전체일 수 있음, 확인 못함). (e) 읽을 때 `b:Sources`의 목록에 없는 요소(`Guid`, `LCID`, 편집자·번역자)는 버려 저장하면 사라진다. (f) 원본 유형 이름은 도움말에서 확인하지 못했다.
+- **Verified by** `tests/doc_bibliography_pd457.rs`(쓰기·읽기·이스케이프·500개 넘침·악의적 지시문·WordArt 효과), `rich_bibliography.rs` 단위 시험, `convert_open/bibliography_tests.rs`와 `convert_structured_bibliography.rs`(저장 거부), `scripts/test-doc-cite-format-pd457.mjs`, `scripts/test-webui-doc-cite-pd457.mjs`, `scripts/webkit-dom/doc-pd457.mjs`(실제 WebKit·엔진 왕복·네 대화상자 배치), 네이티브 메뉴 시험.
+- **Revisit when** QA가 한국어판 화면으로 이름을 확인할 때, 마스터 목록이나 다른 스타일이 필요할 때, 참고 문헌 갤러리를 구분해야 할 때.
