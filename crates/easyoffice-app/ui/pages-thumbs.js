@@ -2,7 +2,7 @@
   "use strict";
 
   // 보기 > 페이지 썸네일 of the Pages window: a column at the left of the page with the real render of every page of the layout,
-  // shrunk (CSS `zoom`), the page the caret is on marked, and a click that scrolls to the page. The pages are the ones the print
+  // shrunk (`transform: scale()` into a box of the thumbnail's size), the page the caret is on marked, and a click that scrolls to the page. The pages are the ones the print
   // preview draws (`office-print.js` `buildPreview`: the paper, the units on the page at the tops the layout gave them, the header
   // and footer and the page number), so a thumbnail is what the printed page looks like. A page node is made inert (no caret, no
   // link, no control). At most `MAX_THUMBS` pages are drawn, and the note under them says when pages are left out.
@@ -36,13 +36,22 @@
     card.setAttribute("aria-label", number + "쪽");
     const sheet = document.createElement("div");
     sheet.className = "pages-thumb-sheet";
+    // The box is the size of the thumbnail; the page, at the size of the paper, is scaled into it from its top left corner
+    // (`transform`, which every engine applies; CSS `zoom` is not applied by the Linux WebKit build).
     const width = Math.round(sizeMm.width * PX_PER_MM);
-    sheet.style.width = width + "px";
-    sheet.style.height = Math.round(sizeMm.height * PX_PER_MM) + "px";
-    sheet.style.zoom = String(THUMB_WIDTH_PX / width);
+    const height = Math.round(sizeMm.height * PX_PER_MM);
+    const scale = THUMB_WIDTH_PX / width;
+    sheet.style.width = THUMB_WIDTH_PX + "px";
+    sheet.style.height = Math.round(height * scale) + "px";
+    const paper = document.createElement("div");
+    paper.className = "pages-thumb-page";
+    paper.style.width = width + "px";
+    paper.style.height = height + "px";
+    paper.style.transform = "scale(" + scale + ")";
     pageNode.setAttribute("inert", "");
     pageNode.setAttribute("aria-hidden", "true");
-    sheet.appendChild(pageNode);
+    paper.appendChild(pageNode);
+    sheet.appendChild(paper);
     const num = document.createElement("span");
     num.className = "pages-thumb-num";
     num.textContent = String(number);

@@ -921,10 +921,16 @@
   outline: 2px solid var(--accent-strong);
   outline-offset: -2px;
 }
+.pages-thumb-page {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
 .pages-thumb-sheet {
   position: relative;
   flex: none;
-  box-sizing: border-box;
+  box-sizing: content-box;
   overflow: hidden;
   background: var(--doc-paper);
   color: var(--caret-color);

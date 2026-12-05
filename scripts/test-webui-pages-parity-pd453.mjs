@@ -203,10 +203,13 @@ test("페이지 썸네일 shows the render of every page, shrunk, marks the care
   const cards = [...byId(h, "pages-thumbs-list").children];
   assert.deepEqual(cards.map((card) => card.dataset.page), ["1", "2"]);
   const sheet = cards[0].querySelector(".pages-thumb-sheet");
-  assert.equal(sheet.firstChild, nodes[0], "the card holds the page node of the print preview itself");
+  const paper = sheet.firstChild;
+  assert.equal(paper.firstChild, nodes[0], "the card holds the page node of the print preview itself");
   assert.ok(nodes[0].hasAttribute("inert"), "a page node takes no caret, no link and no control");
-  assert.equal(Math.round(Number.parseFloat(sheet.style.width)), 794, "the paper at its own size, then zoomed");
-  assert.ok(Number(sheet.style.zoom) < 0.2, "shrunk to the column: " + sheet.style.zoom);
+  assert.equal(Math.round(Number.parseFloat(paper.style.width)), 794, "the paper at its own size");
+  assert.match(paper.style.transform, /^scale\(0\.14/, "scaled into the box: " + paper.style.transform);
+  assert.equal(Number.parseFloat(sheet.style.width), 112, "the box is the thumbnail's size");
+  assert.equal(sheet.style.zoom, "", "no CSS zoom (the Linux WebKit build does not apply it)");
   assert.equal(cards[1].getAttribute("aria-current"), "page", "the page the caret is on");
   assert.equal(cards[0].getAttribute("aria-current"), null);
   h.userClick(cards[1]);

@@ -64,8 +64,16 @@ export const pagesPd453Steps = [
     await page.waitForFunction(() => document.querySelectorAll("#pages-thumbs-list .pages-thumb").length === 3);
     const texts = await page.$$eval("#pages-thumbs-list .pages-thumb-sheet .eo-print-doc-page .eo-print-unit", (nodes) => nodes.map((n) => n.textContent));
     assert.deepEqual(texts, ["첫 쪽 글", "둘째 쪽 글", "셋째 쪽 글"], "each card holds the render of its page");
-    const sheet = await page.$eval("#pages-thumbs-list .pages-thumb-sheet", (el) => el.getBoundingClientRect().toJSON());
+    // The box and the page inside it, as the browser laid them out (the wait is for that layout, not for the cards).
+    const measure = () =>
+      page.evaluate(() => {
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+        return { sheet: rect("#pages-thumbs-list .pages-thumb-sheet"), paper: rect("#pages-thumbs-list .eo-print-doc-page") };
+      });
+    await page.waitForFunction(() => document.querySelector("#pages-thumbs-list .eo-print-doc-page").getBoundingClientRect().width < 200, null, { timeout: 10000 });
+    const { sheet, paper } = await measure();
     assert.ok(sheet.width > 90 && sheet.width < 130 && sheet.height > sheet.width, `a page shrunk to the column, taller than wide (${sheet.width}x${sheet.height})`);
+    assert.ok(Math.abs(paper.width - 112) < 2 && Math.abs(paper.height - 112 * (1123 / 794)) < 3, `the render itself is scaled to the box (${paper.width}x${paper.height})`);
     assert.equal(await page.$eval("#pages-thumbs-list .eo-print-doc-page", (el) => el.hasAttribute("inert")), true);
     const boxes = await page.evaluate(() => {
       const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
