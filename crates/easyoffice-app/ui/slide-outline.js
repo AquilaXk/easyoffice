@@ -122,7 +122,9 @@
         else delete slide.bulletLevels;
         return slide;
       });
+      const before = [...deck];
       deck.splice(0, deck.length, ...slides);
+      host.__EASYOFFICE_SLIDE_ACTIONS__.remapActions(before, deck);
       // A row of a slide made here now names it, so the next change finds the same slide and does not make another.
       entries.forEach((e, i) => { if (e.row) e.row.dataset.src = String(i); });
       origin = [...deck];

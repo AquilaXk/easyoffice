@@ -210,3 +210,83 @@ test("노트 마스터 opens the 메모 및 유인물 tab of the 머리글 및 �
   assert.equal($(h.document, "slide-footer-pane-handout").hidden, false);
   assert.equal($(h.document, "slide-footer-pane-slide").hidden, true);
 });
+
+// The jumps to a slide follow it (`slide:N` counts from 1): the deck has `count` slides, the first holds one object per jump in `wires`.
+async function deckWithJumps(count, wires) {
+  const h = await openSlide();
+  for (let i = deckOf(h).length; i < count; i += 1) await addSlide(h);
+  const thumb = (i) => h.document.querySelector(`#slide-thumb-list .slide-thumb[data-slide-idx="${i}"]`);
+  h.userClick(thumb(0));
+  await flushAsyncTurns(3);
+  const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
+  for (const id of canvas.getElements().map((e) => e.id)) canvas.deleteElement(id);
+  wires.forEach((wire, i) => add(canvas, { y: 40 + i * 70, actionClick: wire }));
+  deckOf(h).forEach((s, i) => { s.title = `슬라이드 ${i + 1}`; });
+  const onSlide = (op, idx) => {
+    thumb(idx).dispatchEvent({ type: "contextmenu", bubbles: true, cancelable: true, target: thumb(idx), clientX: 10, clientY: 10, preventDefault() {} });
+    h.document.querySelector(`#slide-context-menu [data-slide-action="${op}"]`).click();
+  };
+  const jumps = () => deckOf(h)[0].elements.map((e) => e.actionClick);
+  return { h, onSlide, jumps, deck: deckOf(h) };
+}
+
+test("동작: a jump to a slide follows the slide when slides are moved, copied and deleted, and goes with a deleted slide", async () => {
+  const { h, onSlide, jumps, deck } = await deckWithJumps(5, ["slide:2", "slide:3", "slide:5", "next"]);
+  assert.deepEqual(jumps(), ["slide:2", "slide:3", "slide:5", "next"]);
+  onSlide("up", 2); // slide 3 moves up before slide 2
+  assert.deepEqual(jumps(), ["slide:3", "slide:2", "slide:5", "next"], "move up");
+  onSlide("down", 1); // and back
+  assert.deepEqual(jumps(), ["slide:2", "slide:3", "slide:5", "next"], "move down");
+  onSlide("duplicate", 1); // a copy of slide 2 comes after it: slide 3 and 5 are one later
+  assert.deepEqual(jumps(), ["slide:2", "slide:4", "slide:6", "next"], "copy");
+  onSlide("delete", 1); // the middle slide 2 goes, the jump to it goes with it
+  assert.deepEqual(jumps(), [undefined, "slide:3", "slide:5", "next"], "middle delete");
+  assert.equal(deck.length, 5);
+  assert.equal(deck[2].title, "슬라이드 3", "slide:3 names the old slide 3");
+  assert.equal(deck[4].title, "슬라이드 5", "slide:5 still names the old slide 5");
+  await undo(h);
+  assert.deepEqual(jumps(), ["slide:2", "slide:4", "slide:6", "next"], "one undo step brings the jumps back with the slide");
+});
+
+test("동작: deleting the slides a jump names, one after the other, leaves a deck that can be saved", async () => {
+  const { onSlide, jumps, deck } =await deckWithJumps(5, ["slide:5", "slide:4"]);
+  onSlide("delete", 4);
+  assert.deepEqual(jumps(), [undefined, "slide:4"]);
+  onSlide("delete", 3);
+  assert.deepEqual(jumps(), [undefined, undefined]);
+  assert.ok(deck.every((s) => (s.elements || []).every((e) => e.actionClick === undefined || Number(e.actionClick.slice(6)) <= deck.length)), "no jump past the last slide, which the file check refuses");
+  assert.equal(deck.length, 3);
+});
+
+test("동작: in a custom show a jump to a slide outside it keeps the place in the show", async () => {
+  const { h, deck } = await deckWithJumps(4, ["slide:4"]);
+  const lists = h.host.__EASYOFFICE_SLIDE_LISTS__;
+  deck.forEach((s) => { s.uid = lists.newUid(); });
+  deck[0].shows = [{ name: "둘만", uids: [deck[1].uid, deck[0].uid] }];
+  const d = (id) => $(h.document, id);
+  run(h, "custom-shows");
+  h.userClick(d("slide-shows-list").children[0]);
+  h.userClick(d("btn-slide-shows-play"));
+  assert.equal(d("slide-show-counter").textContent, "1 / 2");
+  h.sandbox.dispatchWindowKeydown({ key: "ArrowRight" });
+  assert.equal(d("slide-show-counter").textContent, "2 / 2");
+  const card = d("slide-show-frame").querySelector(`[data-element-id="${deck[0].elements[0].id}"]`);
+  card.dispatchEvent({ type: "click", bubbles: true, target: card, stopPropagation() {} });
+  assert.match(d("slide-show-title").textContent, /슬라이드 4/);
+  assert.equal(d("slide-show-counter").textContent, "2 / 2", "the place in the show is not set back to the start by the jump");
+  h.sandbox.dispatchWindowKeydown({ key: "Escape" });
+});
+
+test("동작: the remap finds each slide again by the slide itself, not by a number", async () => {
+  const actions = (await openSlide()).host.__EASYOFFICE_SLIDE_ACTIONS__;
+  const a = { elements: [{ id: "x", actionClick: "slide:3", actionHover: "slide:1" }] };
+  const [b, c] = [{ elements: [] }, { elements: [] }];
+  const before = [a, b, c];
+  const deck = [c, a];
+  actions.remapActions(before, deck);
+  assert.equal(a.elements[0].actionClick, "slide:1", "slide 3 is first now");
+  assert.equal(a.elements[0].actionHover, "slide:2", "slide 1 is `a`: it is slide 2 now");
+  actions.remapActions([c, a], [a]);
+  assert.equal(a.elements[0].actionClick, undefined, "a jump to a slide that is gone goes");
+  assert.equal(a.elements[0].actionHover, "slide:1");
+});

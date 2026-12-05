@@ -152,7 +152,10 @@
     function applyDeckChange(change) {
       const hadListFocus = Boolean(byId("slide-thumb-list")?.contains(document.activeElement));
       pushUndoSnapshot(false);
+      const before = deck.slice();
       const nextIdx = change();
+      // The jumps to a slide (`slide:N`) follow their slide to its new place, in the same undo step.
+      host.__EASYOFFICE_SLIDE_ACTIONS__.remapActions(before, deck);
       getPanels().renderSlideDeck(nextIdx);
       noteActivity();
       if (hadListFocus) focusThumb(nextIdx);
@@ -714,7 +717,8 @@
     function goTo(idx, pos) {
       if (idx >= deck.length) return endShow();
       showIdx = Math.max(0, idx);
-      if (showSeq) showPos = pos ?? Math.max(0, showSeq.indexOf(showIdx));
+      // A jump of an action to a slide outside the custom show leaves the place in the show where it was.
+      if (showSeq) showPos = pos ?? (showSeq.includes(showIdx) ? showSeq.indexOf(showIdx) : showPos);
       delete byId("slide-show-overlay").dataset.screen;
       paintShowSlide();
     }

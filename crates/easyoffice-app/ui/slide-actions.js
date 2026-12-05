@@ -20,6 +20,31 @@
     return Number.isInteger(place) && place >= 0 && place < count ? place : -1;
   }
 
+  // Whether `point` ({x, y} in the window) lies in the box of `card`.
+  function overPoint(card, point) {
+    if (!point || typeof card.getBoundingClientRect !== "function") return false;
+    const r = card.getBoundingClientRect();
+    return point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom;
+  }
+
+  // After the slides changed their order or number: every `slide:N` of every object names the slide it named before. `before` is the
+  // slide list as it was; the slide a jump named is found in `deck` again, or the jump goes when that slide is gone (as a link to a
+  // deleted slide does in the presentation program). A jump of the same wire stays as the same string, so nothing else changes.
+  function remapActions(before, deck) {
+    const place = new Map(deck.map((slide, i) => [slide, i]));
+    for (const slide of deck) {
+      for (const el of slide.elements || []) {
+        for (const key of ["actionClick", "actionHover"]) {
+          const wire = el[key];
+          if (typeof wire !== "string" || !wire.startsWith("slide:")) continue;
+          const now = place.get(before[Number(wire.slice(6)) - 1]);
+          if (now === undefined) delete el[key];
+          else el[key] = `slide:${now + 1}`;
+        }
+      }
+    }
+  }
+
   function createSlideActions(deps, canvas, ops) {
     const { document, slideDeckState: deck, pushUndoSnapshot } = deps;
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
@@ -30,6 +55,8 @@
     };
     // The choice of each tab while the dialog is open: a wire name or null (없음).
     let working = { click: null, hover: null };
+    // Where the pointer was when an action took the show to another slide, or null (see `bindShow`).
+    let jumpedAt = null;
     let tab = "click";
 
     const selected = () => canvas.getElements().filter((e) => canvas.getSelectedIds().includes(e.id));
@@ -107,12 +134,21 @@
           if (!card) continue;
           if (event === "click") card.style.cursor = "pointer";
           card.style.pointerEvents = "auto";
-          card.addEventListener(event, (ev) => {
+          // The pointer that was over this place when the show jumped here is over the object already: the browser reports an enter at
+          // its next move, which must not take the show on again. The object counts again once the pointer has left it.
+          let held = event === "mouseenter" && overPoint(card, jumpedAt);
+          const fire = (ev) => {
+            if (held) return;
+            jumpedAt = { x: ev.clientX, y: ev.clientY };
+            card.removeEventListener(event, fire);
             ev.stopPropagation?.();
             ops.goToSlide(place);
-          }, { once: true });
+          };
+          card.addEventListener(event, fire);
+          if (held) card.addEventListener("mouseleave", () => { held = false; });
         }
       }
+      jumpedAt = null;
     }
 
     function run(act) {
@@ -135,11 +171,12 @@
 
     function onShow(event, index) {
       if (event === "slide") bindShow(index);
+      if (event === "end") jumpedAt = null;
     }
 
     return { run, bind, onShow, closeAll: () => kit.closeDialog(DIALOG) };
   }
 
-  host.__EASYOFFICE_SLIDE_ACTIONS__ = { jumpTarget };
+  host.__EASYOFFICE_SLIDE_ACTIONS__ = { jumpTarget, remapActions };
   host.__EASYOFFICE_CREATE_SLIDE_ACTIONS__ = createSlideActions;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

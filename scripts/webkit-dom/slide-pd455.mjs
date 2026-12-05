@@ -117,6 +117,26 @@ export const slidePd455Steps = [
     await endShow(page);
   }],
 
+  ["a pointer that stays over an object after a hover jump does not take the show on again until it has come over an object anew", async (page) => {
+    const id = await startShowWith(page, { actionHover: "next" }, []);
+    await endShow(page);
+    // The second slide has an object in the same place with the same hover jump: the stationary pointer is over it as the slide comes.
+    await page.evaluate((i) => {
+      const slides = window.__EASYOFFICE_OFFICE_PRINT__.slideDeckState;
+      const first = slides[0].elements.find((e) => e.id === i);
+      slides[1].elements = [{ ...structuredClone(first), id: "chain-b" }];
+    }, id);
+    await page.evaluate(() => document.getElementById("btn-slide-show").click());
+    await page.waitForSelector("#slide-show-overlay:not([hidden]) #slide-show-frame");
+    const box = await page.locator(`#slide-show-frame [data-element-id="${id}"]`).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    assert.equal(await counter(page), "2 / 3");
+    await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2 + 3);
+    await page.waitForTimeout(300);
+    assert.equal(await counter(page), "2 / 3", "the pointer was over the object already: no second jump");
+    await endShow(page);
+  }],
+
   ["동작 and 노트 마스터 open dialogs that have the room of their tabs", async (page) => {
     await page.evaluate(() => document.querySelector('#slide-thumb-list .slide-thumb[data-slide-idx="0"]').click());
     const id = await page.evaluate(() => window.__EASYOFFICE_SLIDE_CANVAS__.addElement({ kind: "textbox", x: 100, y: 100, w: 300, h: 80, text: "동작" })?.id);
