@@ -105,8 +105,13 @@ export const slidePd455Steps = [
     assert.equal(await counter(page), "3 / 3", "a click takes the show to the last slide");
     await endShow(page);
     const hover = await startShowWith(page, { actionHover: "slide:2" }, []);
+    // The pointer is still where the click was, over the new object: the browser reports its enter some time after the show opened (the
+    // older WebKit of the macOS runners within a few hundred ms), and that is no reason to jump. A quiet period is the thing to check.
+    await page.waitForTimeout(600);
     assert.equal(await counter(page), "1 / 3");
     const box = await page.locator(`#slide-show-frame [data-element-id="${hover}"]`).boundingBox();
+    // The pointer is over the object from the click before: it has to leave it and come over it again.
+    await page.mouse.move(2, 2);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     assert.equal(await counter(page), "2 / 3", "the pointer coming over takes the show to slide 2");
     await endShow(page);

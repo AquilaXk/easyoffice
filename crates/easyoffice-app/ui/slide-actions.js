@@ -55,8 +55,8 @@
     };
     // The choice of each tab while the dialog is open: a wire name or null (없음).
     let working = { click: null, hover: null };
-    // Where the pointer was when an action took the show to another slide, or null (see `bindShow`).
-    let jumpedAt = null;
+    // Where the pointer was last seen in the window ({x, y}), or null (see `bindShow`).
+    let pointerAt = null;
     let tab = "click";
 
     const selected = () => canvas.getElements().filter((e) => canvas.getSelectedIds().includes(e.id));
@@ -134,21 +134,20 @@
           if (!card) continue;
           if (event === "click") card.style.cursor = "pointer";
           card.style.pointerEvents = "auto";
-          // The pointer that was over this place when the show jumped here is over the object already: the browser reports an enter at
-          // its next move, which must not take the show on again. The object counts again once the pointer has left it.
-          let held = event === "mouseenter" && overPoint(card, jumpedAt);
           const fire = (ev) => {
-            if (held) return;
-            jumpedAt = { x: ev.clientX, y: ev.clientY };
+            // An enter comes before the move event that tells where the pointer is, so `pointerAt` is where it was before. A pointer that
+            // was over the object already (the show began or jumped here with the pointer on it, and the browser reports the enter a
+            // moment later) is no pointer coming over it.
+            if (event === "mouseenter" && overPoint(card, pointerAt)) return;
+            // The enter knows where the pointer is now, and the slide it takes the show to has its objects checked against that.
+            if (Number.isFinite(ev.clientX)) pointerAt = { x: ev.clientX, y: ev.clientY };
             card.removeEventListener(event, fire);
             ev.stopPropagation?.();
             ops.goToSlide(place);
           };
           card.addEventListener(event, fire);
-          if (held) card.addEventListener("mouseleave", () => { held = false; });
         }
       }
-      jumpedAt = null;
     }
 
     function run(act) {
@@ -158,6 +157,11 @@
     }
 
     function bind() {
+      for (const type of ["mousemove", "mousedown"]) {
+        document.addEventListener(type, (ev) => {
+          pointerAt = { x: ev.clientX, y: ev.clientY };
+        }, true);
+      }
       for (const btn of document.querySelectorAll("#slide-action-dialog [data-sa-tab]")) {
         btn.addEventListener("click", () => {
           if (TABS.includes(btn.dataset.saTab)) tab = btn.dataset.saTab;
@@ -171,7 +175,6 @@
 
     function onShow(event, index) {
       if (event === "slide") bindShow(index);
-      if (event === "end") jumpedAt = null;
     }
 
     return { run, bind, onShow, closeAll: () => kit.closeDialog(DIALOG) };
