@@ -44,7 +44,9 @@
     let bound = false;
 
     // ---- 설정 <-> 이름 ----
-    const isOwn = (def, sheet) => /^solver_/i.test(def.name) && def.scope && names.fold(def.scope) === names.fold(sheet);
+    // 우리가 읽고 쓰는 이름만 내 것이다. 다른 프로그램이 남긴 `solver_cvg`·`solver_pre`·`solver_ver` 같은 이름은 저장할 때 건드리지 않는다.
+    const KNOWN = /^solver_(?:opt|typ|val|adj|num|eng|neg|(?:lhs|rel|rhs)\d+)$/i;
+    const isOwn = (def, sheet) => KNOWN.test(def.name) && def.scope && names.fold(def.scope) === names.fold(sheet);
 
     function loadModel(sheet) {
       const byName = new Map(names.getAll().filter((d) => isOwn(d, sheet)).map((d) => [d.name.toLowerCase(), plain(d.refersTo)]));
@@ -199,18 +201,21 @@
       note("sheet-solver-status", "계산 중…");
       $("btn-sheet-solver-ok").disabled = true;
       $("btn-sheet-solver-stop").hidden = false;
+      // 요청 때의 시트에만 쓴다. 계산하는 동안 대화상자가 닫히거나 시트가 바뀌면 답을 버린다(`null`).
+      const sheet = getActiveSheetName();
       let answer;
       try {
-        answer = await engine.run(built.body);
+        answer = await engine.run(built.body, { dialogId: "sheet-solver-dialog" });
       } catch (err) {
         return finish(String(err.message || err));
       } finally {
         job = null;
       }
+      if (answer === null) return finish(OUTCOMES.cancelled);
       finish("");
-      saveModel(getActiveSheetName(), model);
+      saveModel(sheet, model);
       if (!["optimal", "converged", "limit"].includes(answer.status)) return note("sheet-solver-status", OUTCOMES[answer.status] ?? "");
-      pending = { cells: answer.cells, values: answer.values };
+      pending = { sheet, cells: answer.cells, values: answer.values };
       $("sheet-solver-result-text").textContent = OUTCOMES[answer.status];
       kit.setChecked("sheet-solver-keep", true);
       kit.setChecked("sheet-solver-restore", false);
@@ -230,7 +235,7 @@
       const answer = pending;
       pending = null;
       kit.closeDialog("sheet-solver-result-dialog");
-      if (!answer || !kit.checked("sheet-solver-keep")) return say("해 찾기: 원래 값을 유지했습니다");
+      if (!answer || !kit.checked("sheet-solver-keep") || answer.sheet !== getActiveSheetName()) return say("해 찾기: 원래 값을 유지했습니다");
       const edits = answer.cells.map((ref, i) => ({ ref, value: String(answer.values[i]), formula: "" }));
       const done = await applyCellEdits(edits, "해 찾기");
       say(done ? "해 찾기: 해를 보존했습니다" : MESSAGES.protectedCell);

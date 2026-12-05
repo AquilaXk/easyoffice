@@ -5,11 +5,13 @@
   // 이어진 입력 자료 줄에서 이미 값이 적힌 줄이 예시, 빈 줄이 채울 자리다. 규칙은 엔진이 예시에서 찾고(분리·결합·대소문자·앞뒤 글자),
   // 찾지 못하면 아무것도 쓰지 않는다. 이미 값이 있는 칸은 건드리지 않는다.
   const MAX_INPUT_COLUMNS = 8;
+  const MAX_EXAMPLES = 100;
   const MESSAGES = {
     example: "빠른 채우기: 예시를 한 줄 이상 먼저 입력하세요",
     inputs: "빠른 채우기: 입력으로 쓸 이웃 열이 없습니다",
     noRule: "빠른 채우기: 예시에서 규칙을 찾지 못했습니다",
     nothing: "빠른 채우기: 채울 빈 칸이 없습니다",
+    changed: "빠른 채우기: 계산하는 동안 시트가 바뀌어 쓰지 않았습니다",
     protectedCell: "보호된 칸은 바꿀 수 없습니다",
   };
 
@@ -59,17 +61,22 @@
         if (inputs.every((t) => t === "")) continue;
         const own = map[refsApi.refOf(row, col)];
         if (own?.formula) continue;
-        if (textAt(map, row, col) !== "") examples.push({ inputs, output: textAt(map, row, col) });
+        if (textAt(map, row, col) !== "") examples.push({ row, inputs, output: textAt(map, row, col) });
         else targets.push({ row, inputs });
       }
       if (examples.length === 0) return say(MESSAGES.example);
       if (targets.length === 0) return say(MESSAGES.nothing);
+      const before = engine.stamp();
       let answer;
       try {
-        answer = await engine.direct({ op: "flashFill", examples, rows: targets.map((t) => t.inputs) });
+        // 예시는 100줄까지 읽는다(엔진의 상한과 같다). 활성 줄에서 가까운 예시부터 본다.
+        const nearest = examples.slice().sort((a, b) => Math.abs(a.row - at.r1) - Math.abs(b.row - at.r1)).slice(0, MAX_EXAMPLES);
+        answer = await engine.direct({ op: "flashFill", examples: nearest.map(({ inputs, output }) => ({ inputs, output })), rows: targets.map((t) => t.inputs) });
       } catch (err) {
         return say(String(err.message || err));
       }
+      // 계산하는 동안 시트가 바뀌었으면 쓰지 않는다.
+      if (engine.stamp() !== before) return say(MESSAGES.changed);
       const edits = [];
       answer.values.forEach((value, i) => {
         if (value !== null) edits.push({ ref: refsApi.refOf(targets[i].row, col), value, formula: "" });

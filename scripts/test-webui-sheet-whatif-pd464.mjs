@@ -222,3 +222,74 @@ test("빠른 채우기 sends the examples and the empty rows with the neighbour 
   assert.equal(cellAt(h, "B3").textContent, "", "a row the engine has no rule for stays empty");
   assert.equal(cellAt(h, "B1").textContent, "Minsu", "an example is never overwritten");
 });
+
+// The harness dialog does not tell its listeners that it closed; a browser's does.
+function closeDialog(h, id) {
+  const dialog = get(h, id);
+  dialog.close();
+  dialog.dispatchEvent({ type: "close", target: dialog });
+}
+
+// A solve whose answer the test releases by hand, to close the dialog or edit the sheet while the engine works.
+async function openHeldSolver() {
+  const holder = { release: null };
+  const h = await openSheet((body) => {
+    if (body.op === "cancel") return { cancelled: true };
+    return new Promise((resolve) => {
+      holder.release = () => resolve({ status: "optimal", values: [3], cells: ["A1"], objective: 3, points: 3 });
+    });
+  });
+  h.holder = holder;
+  await clearDemo(h);
+  await select(h, "B1");
+  await act(h, "solver");
+  get(h, "sheet-solver-vars").value = "A1";
+  h.userClick(get(h, "btn-sheet-solver-ok"));
+  await flushAsyncTurns(20);
+  return h;
+}
+
+test("해 찾기 closing the dialog while the engine works cancels the job and drops the answer", async () => {
+  const h = await openHeldSolver();
+  closeDialog(h, "sheet-solver-dialog");
+  await flushAsyncTurns(20);
+  const solve = h.requests.find((r) => r.op === "solve");
+  const cancel = h.requests.find((r) => r.op === "cancel");
+  assert.equal(cancel?.job, solve.job, "the close sent a cancel for the running job");
+  h.holder.release();
+  await flushAsyncTurns(40);
+  assert.equal(get(h, "sheet-solver-result-dialog").open, false, "no result dialog for a closed solver");
+  assert.equal(cellAt(h, "A1").textContent, "");
+  assert.equal(h.host.__EASYOFFICE_SHEET_NAMES__.getAll().some((d) => d.name === "solver_opt"), false, "nothing is saved either");
+});
+
+test("해 찾기 drops the answer when the sheet changed while the engine worked", async () => {
+  const h = await openHeldSolver();
+  await type(h, "C5", "9");
+  h.holder.release();
+  await flushAsyncTurns(40);
+  assert.equal(get(h, "sheet-solver-result-dialog").open, false);
+  assert.equal(cellAt(h, "A1").textContent, "");
+});
+
+test("해 찾기 saves only the names it knows and leaves the solver names another program wrote", async () => {
+  const h = await openSheet(() => ({ status: "optimal", values: [3], cells: ["A1"], objective: 3, points: 3 }));
+  await clearDemo(h);
+  const names = h.host.__EASYOFFICE_SHEET_NAMES__;
+  await select(h, "B1");
+  await act(h, "solver");
+  get(h, "sheet-solver-vars").value = "A1";
+  h.userClick(get(h, "btn-sheet-solver-ok"));
+  await flushAsyncTurns(40);
+  const own = names.getAll().find((d) => d.name === "solver_opt");
+  assert.ok(own?.scope, "the solver saved its names with the sheet as scope");
+  names.replaceAll([...names.getAll(), { name: "solver_cvg", scope: own.scope, refersTo: "=0.0001" }, { name: "solver_ver", scope: own.scope, refersTo: "=3" }], true);
+  h.userClick(get(h, "btn-sheet-solver-result-ok"));
+  await flushAsyncTurns(20);
+  await act(h, "solver");
+  h.userClick(get(h, "btn-sheet-solver-ok"));
+  await flushAsyncTurns(40);
+  const after = names.getAll().map((d) => d.name);
+  assert.ok(after.includes("solver_cvg") && after.includes("solver_ver"), "unknown solver names stay: " + after.join(","));
+  assert.ok(after.includes("solver_opt"));
+});

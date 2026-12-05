@@ -255,6 +255,7 @@
         shapes: json.shapes || [],
         notes: json.notes || [],
         sparklines: json.sparklines || null,
+        whatIf: json.whatIf || null,
         sparklineRefs: otherSparklineRefs(name),
         widths: pairsOf(grid.getAllWidths()[name]),
         rules,

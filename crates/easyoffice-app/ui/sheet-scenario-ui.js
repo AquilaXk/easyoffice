@@ -18,6 +18,7 @@
     pick: "시나리오를 고르세요",
     locked: "변경 금지인 시나리오는 보호된 시트에서 바꿀 수 없습니다",
     protectedCell: "보호된 칸은 바꿀 수 없습니다",
+    dropped: "계산하는 동안 시트가 바뀌어 요약을 만들지 않았습니다",
   };
 
   function createSheetScenarioUi(deps) {
@@ -183,14 +184,19 @@
       note("sheet-scenario-summary-status", "계산 중…");
       let answer;
       try {
-        answer = await engine.run({
-          op: "scenarioSummary",
-          results: parsed.refs,
-          scenarios: scenarios.map((s) => ({ name: s.name, changes: s.cells.map((c) => ({ cell: c.ref, value: c.value })) })),
-        });
+        answer = await engine.run(
+          {
+            op: "scenarioSummary",
+            results: parsed.refs,
+            scenarios: scenarios.map((s) => ({ name: s.name, changes: s.cells.map((c) => ({ cell: c.ref, value: c.value })) })),
+          },
+          { dialogId: "sheet-scenario-summary-dialog" }
+        );
       } catch (err) {
         return note("sheet-scenario-summary-status", String(err.message || err));
       }
+      // 계산하는 동안 대화상자를 닫았거나 시트가 바뀌었으면 요약 시트를 만들지 않는다.
+      if (answer === null) return note("sheet-scenario-summary-status", MESSAGES.dropped);
       const map = snapshotDomSheetCells();
       const changing = [...new Set(scenarios.flatMap((s) => s.cells.map((c) => c.ref)))];
       const edits = summaryEdits(scenarios, changing, parsed.refs, answer, map);

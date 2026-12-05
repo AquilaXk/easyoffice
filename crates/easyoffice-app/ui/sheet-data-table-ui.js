@@ -9,10 +9,14 @@
     range: "머리글과 결과 칸을 담을 범위(2행 2열 이상)를 먼저 선택하세요",
     input: "행 입력 셀이나 열 입력 셀을 입력하세요",
     protectedCell: "보호된 칸은 바꿀 수 없습니다",
+    total: "한 시트의 데이터 테이블 결과 칸은 모두 2만 개까지입니다",
+    dropped: "계산하는 동안 시트가 바뀌어 결과를 쓰지 않았습니다",
   };
+  // 한 시트의 모든 데이터 테이블 결과 칸 합계(F9 한 번이 모두 계산한다). 엔진과 파일의 상한과 같다.
+  const MAX_SHEET_CELLS = 20000;
 
   function createSheetDataTableUi(deps) {
-    const { document, kit, say, getRange, getActiveSheetName, commitIfEditing, applyCellEdits, engine } = deps;
+    const { document, kit, say, getRange, getActiveSheetName, commitIfEditing, snapshotDomSheetCells, applyCellEdits, engine } = deps;
     const refsApi = host.__EASYOFFICE_SHEET_REFS__;
     const $ = (id) => document.getElementById(id);
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
@@ -23,8 +27,17 @@
     const storeTables = (sheet, list) => layoutApi.setWhatIf(sheet, { scenarios: [], ...layoutApi.whatIfOf(sheet), dataTables: list });
     const overlaps = (a, b) => a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right;
 
-    async function compute(def) {
-      const answer = await engine.run({ op: "dataTable", ...def });
+    const cellsOf = (def) => (def.bottom - def.top) * (def.right - def.left);
+
+    // 칸마다 값과 수식이 같은 표의 첫 결과 칸을 사람이 수식으로 바꿨는지(그러면 그 표는 더 이어 가지 않는다).
+    function firstCellIsFormula(def, cells) {
+      return Boolean(cells[refsApi.refOf(def.top + 2, def.left + 2)]?.formula);
+    }
+
+    // 결과 칸의 값. 대화상자가 닫혔거나 시트가 바뀌어 답을 버렸으면 `null`.
+    async function compute(def, options) {
+      const answer = await engine.run({ op: "dataTable", ...def }, options);
+      if (answer === null) return null;
       const edits = [];
       let at = 0;
       for (let r = 0; r < answer.rows; r += 1) {
@@ -48,18 +61,22 @@
       };
       if (def.bottom <= def.top || def.right <= def.left) return kit.note("sheet-datatable-status", MESSAGES.range);
       if (!def.rowInput && !def.colInput) return kit.note("sheet-datatable-status", MESSAGES.input);
+      const sheet = getActiveSheetName();
+      const kept = tablesOf(sheet).filter((t) => !overlaps(t, def));
+      if (kept.reduce((sum, t) => sum + cellsOf(t), cellsOf(def)) > MAX_SHEET_CELLS) return kit.note("sheet-datatable-status", MESSAGES.total);
       kit.note("sheet-datatable-status", "계산 중…");
       let edits;
       try {
-        edits = await compute(def);
+        edits = await compute(def, { dialogId: "sheet-datatable-dialog" });
       } catch (err) {
         return kit.note("sheet-datatable-status", String(err.message || err));
       }
+      // 계산하는 동안 대화상자를 닫았거나 시트가 바뀌었으면 아무것도 쓰지 않는다.
+      if (edits === null) return kit.note("sheet-datatable-status", MESSAGES.dropped);
       kit.closeDialog("sheet-datatable-dialog");
       const done = await applyCellEdits(edits, "데이터 테이블");
       if (!done) return say(MESSAGES.protectedCell);
-      const sheet = getActiveSheetName();
-      storeTables(sheet, [...tablesOf(sheet).filter((t) => !overlaps(t, def)), def]);
+      storeTables(sheet, [...kept, def]);
       say("데이터 테이블: " + edits.length + "칸");
       return true;
     }
@@ -67,9 +84,20 @@
     // 만든 표를 모두 다시 계산한다(F9).
     async function recalculate() {
       const sheet = getActiveSheetName();
+      const before = engine.stamp();
+      const cells = snapshotDomSheetCells();
+      // 첫 결과 칸이 수식이 된 표는 더 이어 가지 않는다(수식을 지우지 않는다). 시트 합계 상한 안에서만 계산한다.
+      const live = tablesOf(sheet).filter((def) => !firstCellIsFormula(def, cells));
+      if (live.length !== tablesOf(sheet).length) storeTables(sheet, live);
+      if (live.reduce((sum, def) => sum + cellsOf(def), 0) > MAX_SHEET_CELLS) return say(MESSAGES.total);
       const edits = [];
-      for (const def of tablesOf(sheet)) edits.push(...(await compute(def)));
-      if (edits.length === 0) return false;
+      for (const def of live) {
+        const part = await compute(def, {});
+        if (part === null) return false;
+        edits.push(...part);
+      }
+      // 표마다 계산하는 사이에 시트가 바뀌었으면 쓰지 않는다.
+      if (edits.length === 0 || engine.stamp() !== before) return false;
       return applyCellEdits(edits, "데이터 테이블 다시 계산");
     }
 
