@@ -84,6 +84,58 @@ export const hwpMenuSteps = [
     await assert.rejects(editorCall(page, "exportHwpProtected", {}), /암호가 설정되어 있지 않습니다/);
   }],
 
+  ["보안 ▸ 문서 암호 변경 및 해제: the dialog has the official parts, a wrong current password keeps it open, 변경 writes with the new password and 해제 drops it (PD-461)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    const security = studio.locator('#menu-bar .menu-item[data-menu="security"]');
+    assert.deepEqual((await security.locator(".md-item .md-label").allTextContents()).slice(0, 3), ["문서 암호 설정…", "문서 암호 변경 및 해제…", "배포용 문서 편집"]);
+    assert.equal(await security.locator('.md-item[data-cmd="file:clear-password"]').count(), 0, "the one item replaces 문서 암호 해제");
+    void editorCall(page, "automation.execute", { id: "file:set-password", allowDialog: true }).catch(() => {});
+    await studio.locator("#hwp-save-password-input").fill("12345");
+    await studio.locator("#hwp-save-password-confirmation").fill("12345");
+    await studio.locator(".dialog-btn-primary").last().click();
+    await page.waitForFunction(async () => (await window.__eoCall("getSaveProtection", {})).passwordSet === true, undefined, { timeout: 10000 });
+    const dialog = studio.locator(".dialog-wrap").filter({ has: studio.locator(".dialog-title", { hasText: "문서 암호 변경 및 해제" }) });
+    const field = (label) => dialog.locator(`input[aria-label="${label}"]`);
+    const open = () => void editorCall(page, "automation.execute", { id: "file:change-password", allowDialog: true }).catch(() => {});
+    open();
+    await dialog.waitFor();
+    assert.deepEqual(await dialog.locator('input[name="password-action"]').evaluateAll((radios) => radios.map((radio) => radio.parentElement.textContent.trim())), ["암호 변경", "암호 해제"]);
+    assert.deepEqual(await dialog.locator('input[type="password"]').evaluateAll((inputs) => inputs.map((input) => input.getAttribute("aria-label"))), ["현재 암호", "새 암호", "암호 확인"]);
+    assert.equal((await dialog.locator(".dialog-btn-primary").textContent()).trim(), "변경", "the official button of 암호 변경");
+    await field("현재 암호").fill("wrong");
+    await field("새 암호").fill("abcde");
+    await field("암호 확인").fill("abcde");
+    await dialog.locator(".dialog-btn-primary").click();
+    assert.match(await dialog.locator('[role="alert"]').textContent(), /현재 암호가 맞지 않습니다/);
+    await field("현재 암호").fill("12345");
+    await field("새 암호").fill("abcd");
+    await field("암호 확인").fill("abcd");
+    await dialog.locator(".dialog-btn-primary").click();
+    assert.match(await dialog.locator('[role="alert"]').textContent(), /5자 이상/);
+    await field("새 암호").fill("abcde");
+    await field("암호 확인").fill("abcde");
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    const verdict = await page.evaluate(async () => {
+      const bytes = new Uint8Array(await window.__eoCall("exportHwpProtected", {}));
+      const checked = await window.__eoCall("verifyProtectedBytes", { data: bytes.slice() });
+      const seen = JSON.stringify([await window.__eoCall("getSaveProtection", {}), checked]);
+      return { ok: checked.ok, leaked: ["12345", "abcde", "wrong"].some((secret) => seen.includes(secret)) };
+    });
+    assert.equal(verdict.ok, true, "the bytes open with the new password");
+    assert.equal(verdict.leaked, false, "no password is in what the shell can read");
+    open();
+    await dialog.waitFor();
+    await dialog.locator('input[name="password-action"]').nth(1).check();
+    assert.equal((await dialog.locator(".dialog-btn-primary").textContent()).trim(), "해제", "the official button of 암호 해제");
+    assert.equal(await field("새 암호").isDisabled(), true);
+    await field("현재 암호").fill("abcde");
+    await dialog.locator(".dialog-btn-primary").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual(await editorCall(page, "getSaveProtection", {}), { passwordProtected: false, passwordSet: false });
+  }],
+
   ["쪽 ▸ 쪽 번호 매기기: the dialog has the ten positions, the formats, 줄표 and 시작 번호, and reads its state back from the engine (PD-403)", async (page) => {
     await openSampleWithPanel(page);
     const studio = page.frameLocator("#hwp-frame");
@@ -222,7 +274,9 @@ export const hwpMenuSteps = [
     void editorCall(page, "automation.execute", { id: "insert:date-format", allowDialog: true }).catch(() => {});
     await dialog.waitFor();
     assert.deepEqual(await dialog.locator("select.dialog-select option").allTextContents(), ["한국", "미국", "일본", "중국", "대만"]);
-    assert.equal(await dialog.locator('input[type="radio"][name="date-time-format"]').count(), 10, "the Korean list");
+    assert.equal(await dialog.locator('input[type="radio"][name="date-time-format"]').count(), 15, "the Korean list is the 15 base formats of the official page (PD-461)");
+    assert.match((await dialog.locator("label.nd-radio-label").first().textContent()).trim(), /^\d{4}년 \d{2}월 \d{2}일$/, "the first one: 0 filled day and month");
+    assert.match((await dialog.locator("label.nd-radio-label").nth(6).textContent()).trim(), /^\d{2}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]\.M$/, "the seventh: the P.M form");
     assert.deepEqual(await dialog.locator("button.dialog-btn").filter({ hasText: /날짜\/시간/ }).allTextContents(), ["날짜/시간 코드", "날짜/시간 문자열"]);
     await dialog.locator("select.dialog-select").selectOption("en");
     assert.equal(await dialog.locator('input[type="radio"][name="date-time-format"]').count(), 6, "the list follows the country");
@@ -441,6 +495,56 @@ export const hwpMenuSteps = [
     assert.equal((await format.locator('.md-item[data-cmd="format:outline-toggle"] .md-label').textContent()).trim(), "개요 적용/해제");
   }],
 
+  ["서식 ▸ 글머리표 적용/해제 (Shift+Ctrl+Delete): the default bullet shows and goes, one undo each, by the menu command and by the key; 글머리표 모양 stays (PD-461)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["첫째"] }] });
+    const index = (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.findIndex((p) => p.text === "첫째");
+    const jump = () => editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: 2 } });
+    const shown = async () => {
+      const batch = await editorCall(page, "getPrintPages", { from: 0, count: 1 });
+      return [...batch.pages[0].svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join("");
+    };
+    assert.equal(await shown(), "첫째");
+    await jump();
+    assert.equal((await editorCall(page, "automation.execute", { id: "format:toggle-bullet" })).ok, true);
+    assert.ok((await shown()).includes("●"), "적용: the bullet is drawn");
+    await editorCall(page, "automation.execute", { id: "format:toggle-bullet" });
+    assert.equal(await shown(), "첫째", "해제: the bullet is gone");
+    await jump();
+    await page.keyboard.press("Control+Shift+Delete");
+    assert.ok((await shown()).includes("●"), "Shift+Ctrl+Delete runs the same command");
+    await page.keyboard.press("Control+Shift+Delete");
+    assert.equal(await shown(), "첫째");
+    const format = studio.locator('#menu-bar .menu-item[data-menu="format"]');
+    assert.deepEqual(await format.locator('.md-item[data-cmd="format:toggle-bullet"] .md-label').allTextContents(), ["글머리표 적용/해제"]);
+    assert.equal(keyText((await format.locator('.md-item[data-cmd="format:toggle-bullet"] .md-shortcut').textContent()) ?? ""), "Shift+Ctrl+Delete");
+    assert.equal(await format.locator('.md-item[data-cmd="format:bullet-shape"]').count(), 1, "글머리표 모양 is still there");
+  }],
+
+  ["쪽 ▸ 다단 설정 나누기 (Ctrl+Alt+Enter): the command runs at the start of a paragraph and one undo takes it back; the key is no longer 다단 설정's (PD-461)", async (page) => {
+    await openSampleWithPanel(page);
+    const studio = page.frameLocator("#hwp-frame");
+    await editorCall(page, "createBlankDocument", { skipUnsavedGuard: true });
+    await editorCall(page, "applyCopilotEdits", { steps: [{ kind: "append", texts: ["가", "나"] }] });
+    const index = (await editorCall(page, "readParagraphRange", { startIndex: 0, count: 20 })).paragraphs.findIndex((p) => p.text === "나");
+    // The saved bytes are read back by the engine: a page count above zero means the file with the break opens.
+    const savedPages = () => page.evaluate(async () => {
+      const bytes = new Uint8Array(await window.__eoCall("exportHwp", {}));
+      return window.__eoCall("verifyBytes", { data: bytes.slice() }).then((verdict) => verdict.pageCount, () => -1);
+    });
+    assert.ok((await savedPages()) > 0);
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: 0 } });
+    assert.equal((await editorCall(page, "automation.execute", { id: "page:column-def-break" })).ok, true);
+    assert.ok((await savedPages()) > 0, "the document with the break is a valid file");
+    assert.equal((await editorCall(page, "automation.execute", { id: "edit:undo" })).ok, true, "one undo takes the break back");
+    const pageMenu = studio.locator('#menu-bar .menu-item[data-menu="page"]');
+    assert.deepEqual(await pageMenu.locator('.md-item[data-cmd="page:column-def-break"] .md-label').allTextContents(), ["다단 설정 나누기"]);
+    assert.equal(keyText((await pageMenu.locator('.md-item[data-cmd="page:column-def-break"] .md-shortcut').textContent()) ?? ""), "Ctrl+Alt+Enter");
+    assert.equal(await pageMenu.locator('.md-item[data-cmd="page:col-settings"] .md-shortcut').count(), 0, "다단 설정 has no key of its own");
+  }],
+
   ["입력 ▸ 글자 겹치기: the dialog has the official parts and 넣기 puts the overlapped characters at the caret, one undo takes them back; in a header it is refused (PD-452)", async (page) => {
     await openSampleWithPanel(page);
     const studio = page.frameLocator("#hwp-frame");
@@ -460,7 +564,7 @@ export const hwpMenuSteps = [
     assert.equal((await dialog.locator(".dialog-label").first().textContent()).trim(), "겹쳐 쓸 글자");
     assert.deepEqual(await dialog.locator('input[name="overlap-kind"]').evaluateAll((radios) => radios.map((radio) => radio.parentElement.textContent.trim())), ["글자끼리 겹치기", "원 문자", "반전된 원 문자", "사각형 문자", "반전된 사각형 문자", "기타 문자"]);
     assert.equal(await dialog.locator("label.dialog-checkbox").textContent().then((t) => t.trim()), "모양 안에 글자 겹치기");
-    assert.deepEqual(await dialog.locator("select.dialog-select").nth(1).locator("option").allTextContents(), ["50%", "60%", "70%", "80%", "90%", "100%", "110%", "120%"]);
+    assert.deepEqual(await dialog.locator("select.dialog-select").nth(1).locator("option").allTextContents(), ["50%", "60%", "70%", "80%", "90%", "100%", "110%", "120%", "130%", "140%", "150%"], "the official 50% to 150% (PD-461)");
     assert.equal((await dialog.locator(".dialog-btn-primary").textContent()).trim(), "넣기", "the official button");
     const text = dialog.locator('input.dialog-input[type="text"]');
     await text.fill("1 2");
