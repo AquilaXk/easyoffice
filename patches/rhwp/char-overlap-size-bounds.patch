@@ -1,0 +1,14 @@
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 1adeae1a..8211ec1a 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -89,7 +89,8 @@ pub(crate) fn try_resolve_styles_for_document<S: storage::Storage>(
+         styles.page_number_font_is_hft = false;
+     }
+     if document.provenance.format == crate::model::provenance::SourceFormat::Hwp5 {
+-        styles.char_overlap_size_bounds = Some((-8, 2));
++        // 로컬 패치(PD-459): 위쪽 +2를 +5로 넓힌다. 글자 겹치기 대화상자가 150%까지 넣는다.
++        styles.char_overlap_size_bounds = Some((-8, 5));
+     }
+     super::legacy_font_advances::select_native_programs(document, &mut styles);
+     original_font_slots::refresh(&lookup, &mut styles, storage)?;

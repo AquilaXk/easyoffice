@@ -8508,6 +8508,31 @@ export class HwpDocument {
         }
     }
     /**
+     * 다단 설정 나누기 삽입 (쪽 > 다단 설정 나누기, Ctrl+Alt+Enter). 반환: `{"ok":true,"para":표식 문단,"charOffset":0}`
+     * @param {number} section_idx
+     * @param {number} para_idx
+     * @param {number} char_offset
+     * @returns {string}
+     */
+    insertColumnDefBreak(section_idx, para_idx, char_offset) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ret = wasm.hwpdocument_insertColumnDefBreak(this.__wbg_ptr, section_idx, para_idx, char_offset);
+            var ptr1 = ret[0];
+            var len1 = ret[1];
+            if (ret[3]) {
+                ptr1 = 0; len1 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
      * 본문 위치에 날짜/시간 코드(`%dte`) 필드를 넣고 `text`로 채운다. `command`는 날짜 형식 문자열이다.
      *
      * 반환: `{"ok":true,"fieldId":N,"charOffset":N}` (`charOffset`은 넣은 글 바로 뒤)

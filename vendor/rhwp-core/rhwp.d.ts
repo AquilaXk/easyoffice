@@ -1868,6 +1868,10 @@ export class HwpDocument {
      */
     insertColumnBreak(section_idx: number, para_idx: number, char_offset: number): string;
     /**
+     * 다단 설정 나누기 삽입 (쪽 > 다단 설정 나누기, Ctrl+Alt+Enter). 반환: `{"ok":true,"para":표식 문단,"charOffset":0}`
+     */
+    insertColumnDefBreak(section_idx: number, para_idx: number, char_offset: number): string;
+    /**
      * 본문 위치에 날짜/시간 코드(`%dte`) 필드를 넣고 `text`로 채운다. `command`는 날짜 형식 문자열이다.
      *
      * 반환: `{"ok":true,"fieldId":N,"charOffset":N}` (`charOffset`은 넣은 글 바로 뒤)
@@ -3521,6 +3525,7 @@ export interface InitOutput {
     readonly hwpdocument_insertClickHereFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number, number];
     readonly hwpdocument_insertClickHereFieldInCellEx: (a: number, b: number, c: number) => [number, number, number, number];
     readonly hwpdocument_insertColumnBreak: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly hwpdocument_insertColumnDefBreak: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly hwpdocument_insertDateField: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly hwpdocument_insertDateFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
     readonly hwpdocument_insertEndnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];

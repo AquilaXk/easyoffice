@@ -1,0 +1,107 @@
+diff --git a/src/document_core/commands/section_ops.rs b/src/document_core/commands/section_ops.rs
+index 67445b31..f080bfc8 100644
+--- a/src/document_core/commands/section_ops.rs
++++ b/src/document_core/commands/section_ops.rs
+@@ -21,6 +21,8 @@ const SECTION_START_BREAK: u8 = 0x03;
+ /// `SectionDef`·`ColumnDef` 제어 문자(코드 2)의 control mask 비트.
+ const SECTION_COLUMN_DEF_MASK: u32 = 1 << 0x0002;
+ const EXTENDED_CONTROL_UNITS: u32 = 8;
++/// 다단 설정 나누기 문단의 문단 머리 나누기 바이트(표 61의 다단 나누기 비트).
++const MULTI_COLUMN_BREAK: u8 = 0x02;
+ 
+ impl DocumentCore {
+     /// 본문 캐럿 자리에서 구역을 나눈다. 돌려주는 `section`·`para`는 새 구역의 첫 문단이다.
+@@ -173,6 +175,77 @@ impl DocumentCore {
+         )))
+     }
+ 
++    /// 본문 캐럿 자리에서 다단 설정 나누기를 넣는다 (한/글 [쪽-다단 설정 나누기], Ctrl+Alt+Enter).
++    ///
++    /// 표식은 문단 처음에서는 그 문단에, 문단 끝에서는 다음 문단에 앉고 문단 가운데에서는 문단을
++    /// 나눠 뒤쪽 문단에 앉는다. 표식 문단은 앞 문단에서 쓰이던 단 정의를 그대로 이어받아 새
++    /// 단 정의로 시작한다(단 정의가 없으면 한 단). 이미 나누기나 구역·단 정의를 지닌 문단에는
++    /// 겹쳐 얹지 않고 거부한다. 돌려주는 `para`는 표식 문단이다.
++    pub fn insert_column_def_break_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        char_offset: usize,
++    ) -> Result<String, HwpError> {
++        let section = self.document.sections.get(section_idx).ok_or_else(|| {
++            HwpError::RenderError(format!(
++                "구역 인덱스 {} 범위 초과 (총 {}개)",
++                section_idx,
++                self.document.sections.len()
++            ))
++        })?;
++        let para = section.paragraphs.get(para_idx).ok_or_else(|| {
++            HwpError::RenderError(format!(
++                "문단 인덱스 {} 범위 초과 (총 {}개)",
++                para_idx,
++                section.paragraphs.len()
++            ))
++        })?;
++        let length = logical_paragraph_length(para);
++        let char_offset = char_offset.min(length);
++        let last = para_idx + 1 == section.paragraphs.len();
++        let target_idx = if char_offset == 0 { para_idx } else { para_idx + 1 };
++        // 문단 가운데와 마지막 문단의 끝에서는 문단을 나눈다. 나눠 생긴 문단은 비어 있거나 표식이
++        // 없으므로 문단 처음과 중간 문단 끝(이미 있는 문단)만 겹쳐 얹지 않는지 본다.
++        let splits = char_offset != 0 && !(char_offset == length && !last);
++        if !splits && carries_break_or_definition(&section.paragraphs[target_idx]) {
++            return Err(HwpError::RenderError(
++                "이미 나누기나 구역·단 정의가 있는 문단에는 다단 설정 나누기를 넣을 수 없습니다".to_string(),
++            ));
++        }
++        if splits {
++            self.split_paragraph_native(section_idx, para_idx, char_offset, None)?;
++        }
++
++        self.flush_cell_format_vpos();
++        let section = &mut self.document.sections[section_idx];
++        let inherited =
++            Self::find_column_def_for_paragraph(&section.paragraphs, target_idx.saturating_sub(1));
++        let column_def = if inherited.column_count == 0 {
++            // 단 정의가 없는 구역은 한 단이다.
++            ColumnDef {
++                column_count: 1,
++                same_width: true,
++                ..ColumnDef::default()
++            }
++        } else {
++            inherited
++        };
++        let target = &mut section.paragraphs[target_idx];
++        insert_leading_control_at(target, 0, Control::ColumnDef(column_def));
++        target.column_type = ColumnBreakType::MultiColumn;
++        target.raw_break_type = MULTI_COLUMN_BREAK;
++        target.page_break_synthesized = false;
++        target.invalidate_layout_inputs();
++        section.raw_stream = None;
++        section.raw_provenance = None;
++        self.rebuild_after_section_change();
++        Ok(json_ok_with(&format!(
++            "\"para\":{},\"charOffset\":0",
++            target_idx
++        )))
++    }
++
+     /// `section_idx` 구역을 앞 구역에 합친다. 합친 문단은 앞 구역의 모양을 따른다.
+     /// 돌려주는 `para`는 앞 구역에서 옮겨 온 첫 문단의 번호다.
+     pub fn merge_section_native(&mut self, section_idx: usize) -> Result<String, HwpError> {
+@@ -311,6 +384,15 @@ fn unsupported_tail() -> HwpError {
+     )
+ }
+ 
++/// 쪽·단·구역 나누기가 걸렸거나 구역·단 정의로 시작하는 문단이다.
++fn carries_break_or_definition(para: &Paragraph) -> bool {
++    para.column_type != ColumnBreakType::None
++        || matches!(
++            para.controls.first(),
++            Some(Control::SectionDef(_) | Control::ColumnDef(_))
++        )
++}
++
+ /// 문단 맨 앞 `at`번째 컨트롤 자리(앞의 선행 정의 뒤)에 확장 제어 문자 하나를 넣고 그 8유닛만큼
+ /// 문단 좌표를 민다. 선행 정의는 글자보다 앞이므로 넣는 자리는 언제나 첫 글자 앞이다.
+ fn insert_leading_control_at(para: &mut Paragraph, at: usize, control: Control) {

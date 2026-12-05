@@ -372,6 +372,7 @@ export const hwpdocument_insertClickHereFieldEx: (a: number, b: number, c: numbe
 export const hwpdocument_insertClickHereFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number, number];
 export const hwpdocument_insertClickHereFieldInCellEx: (a: number, b: number, c: number) => [number, number, number, number];
 export const hwpdocument_insertColumnBreak: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const hwpdocument_insertColumnDefBreak: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const hwpdocument_insertDateField: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
 export const hwpdocument_insertDateFieldInCell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
 export const hwpdocument_insertEndnote: (a: number, b: number, c: number, d: number) => [number, number, number, number];

@@ -1,6 +1,28 @@
 {
   "schemaVersion": 1,
   "files": {
+    "src/document_core/commands/compose_controls.rs": {
+      "base": "7262bf15fe0c24e8cd7aeb81c0ed420bd4b5d516",
+      "patched": "30612e874e859243010652d4e387c127b86543e6",
+      "patches": [
+        {
+          "id": "PD-459",
+          "file": "patches/rhwp/char-overlap-size-steps.patch",
+          "summary": "char overlap size: insert and set take the inner size from -8 to +5 steps of 10% (was +2), so the official 50% to 150% of 글자 겹치기 can be put in; anything else is still refused"
+        }
+      ]
+    },
+    "src/document_core/commands/section_ops.rs": {
+      "base": "67445b319958a457a773c74b901cca353292db37",
+      "patched": "f080bfc860ef9c9da8991b1c05710d74dfe8ddbf",
+      "patches": [
+        {
+          "id": "PD-459",
+          "file": "patches/rhwp/column-def-break.patch",
+          "summary": "insert_column_def_break_native puts the official 다단 설정 나누기 at a body caret: the paragraph after the caret (split in the middle of a paragraph and after the end of the last one) gets the multi-column break bit and a leading column definition copied from the one in use (one column when none); a paragraph that has a break or starts with a section or column definition is refused, nothing changes on a refusal"
+        }
+      ]
+    },
     "src/document_core/commands/text_editing.rs": {
       "base": "a11a5300c59e14eac0739e119200eb00cb17a701",
       "patched": "ea935bdd8d194121bb46d35c559176b4b0d825a9",
@@ -34,6 +56,17 @@
         }
       ]
     },
+    "src/renderer/style_resolver.rs": {
+      "base": "1adeae1a9eaf05ff0090c9312d325dbb7cf8926a",
+      "patched": "8211ec1a756dbfa1365f40ceb0f4fb6435029a57",
+      "patches": [
+        {
+          "id": "PD-459",
+          "file": "patches/rhwp/char-overlap-size-bounds.patch",
+          "summary": "char overlap size: a HWP 5.0 file is drawn with the saved inner size clamped to -8..+5 steps (was +2), so a 130% to 150% overlap is not drawn smaller when the file is opened again"
+        }
+      ]
+    },
     "src/renderer/svg.rs": {
       "base": "f2d75f21dc3e87e35596bc8c25923e2795e87e0e",
       "patched": "5025fe9083782e704bed2e66d90443355aeb9177",
@@ -47,12 +80,12 @@
     },
     "src/wasm_api.rs": {
       "base": "80882ecd1d5a18b244298ada1a545298689d43da",
-      "patched": "91962f1527cfa564f9c2560743926752397f1941",
+      "patched": "e121a3a90bb81314bd83f4a68b1fccb810146e63",
       "patches": [
         {
           "id": "PD-447",
           "file": "patches/rhwp/wasm-api-date-field-block-sort.patch",
-          "summary": "WebAssembly exports insertDateField, insertDateFieldInCell, insertFileNameField, insertFileNameFieldInCell, setCodeFieldTexts, convertParagraphChars, permuteParagraphs and permuteCellParagraphs over the PD-447 and PD-452 engine functions"
+          "summary": "WebAssembly exports insertDateField, insertDateFieldInCell, insertFileNameField, insertFileNameFieldInCell, setCodeFieldTexts, convertParagraphChars, permuteParagraphs and permuteCellParagraphs over the PD-447 and PD-452 engine functions, and insertColumnDefBreak over the PD-459 engine function"
         }
       ]
     }

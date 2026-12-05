@@ -10,6 +10,20 @@
   "buildCommand": "CARGO_PROFILE_RELEASE_OPT_LEVEL=s RUSTFLAGS=<rustflags> wasm-pack build --target web --release -- --no-default-features --features console_error_panic_hook,wasm-api (cwd: third_party/rhwp)",
   "localPatches": [
     {
+      "file": "src/document_core/commands/compose_controls.rs",
+      "patched": "30612e874e859243010652d4e387c127b86543e6",
+      "patches": [
+        "PD-459"
+      ]
+    },
+    {
+      "file": "src/document_core/commands/section_ops.rs",
+      "patched": "f080bfc860ef9c9da8991b1c05710d74dfe8ddbf",
+      "patches": [
+        "PD-459"
+      ]
+    },
+    {
       "file": "src/document_core/commands/text_editing.rs",
       "patched": "ea935bdd8d194121bb46d35c559176b4b0d825a9",
       "patches": [
@@ -31,6 +45,13 @@
       ]
     },
     {
+      "file": "src/renderer/style_resolver.rs",
+      "patched": "8211ec1a756dbfa1365f40ceb0f4fb6435029a57",
+      "patches": [
+        "PD-459"
+      ]
+    },
+    {
       "file": "src/renderer/svg.rs",
       "patched": "5025fe9083782e704bed2e66d90443355aeb9177",
       "patches": [
@@ -39,7 +60,7 @@
     },
     {
       "file": "src/wasm_api.rs",
-      "patched": "91962f1527cfa564f9c2560743926752397f1941",
+      "patched": "e121a3a90bb81314bd83f4a68b1fccb810146e63",
       "patches": [
         "PD-447"
       ]
@@ -48,20 +69,20 @@
   "buildHost": "macOS 26 arm64 (host toolchain 1.93.1-aarch64-apple-darwin)",
   "artifacts": {
     "rhwp_bg.wasm": {
-      "bytes": 15716827,
-      "sha256": "c4df18df12bcd3f84bb4b7795c4db87110a4d649566ca0df9ee7a9e07164ed34"
+      "bytes": 15718883,
+      "sha256": "4af99394d2904ae0aae24739f812433ab5e851d3bd4629d9406a3566bc2f6110"
     },
     "rhwp.js": {
-      "bytes": 588516,
-      "sha256": "2ff02284a006db5ae79832bcf969f34be18001b294b7d75e58ffb449b18614bc"
+      "bytes": 589453,
+      "sha256": "988e67f70d13bec30850f003ae0b9b74df8b8d56ea85ee94305b21c2023bf08d"
     },
     "rhwp.d.ts": {
-      "bytes": 237599,
-      "sha256": "e82926f6000fa2f74f09a5009face83d6fba9e1d7096785586ed2689cc3a3982"
+      "bytes": 237983,
+      "sha256": "0e78aac81306fda4f49ed8cc97a1a28c6f42aee7e80a1c0dbee32e3215265106"
     },
     "rhwp_bg.wasm.d.ts": {
-      "bytes": 79839,
-      "sha256": "38ff79b5f94822e4ef535e2f030e70f7c59d5a5750b7676dcdcd9589aae157d4"
+      "bytes": 79968,
+      "sha256": "958f7deda016029b6ae9f5063119bf502e67cc4e8c59f6c4d7f93b86ffdc52a7"
     },
     "package.json": {
       "bytes": 428,

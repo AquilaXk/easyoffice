@@ -1,0 +1,32 @@
+diff --git a/src/document_core/commands/compose_controls.rs b/src/document_core/commands/compose_controls.rs
+index 7262bf15..30612e87 100644
+--- a/src/document_core/commands/compose_controls.rs
++++ b/src/document_core/commands/compose_controls.rs
+@@ -11,6 +11,9 @@ use crate::model::paragraph::Paragraph;
+ 
+ /// 한컴 12.30 글자 겹치기 창이 받는 글자 수.
+ const MAX_OVERLAP_CHARS: usize = 9;
++/// 글자 크기 조절 단계(부호 있는 10%). 한컴 도움말은 50%~150%(100% 위아래 각 5단계)를 적고,
++/// 아래쪽은 -8단계까지 받는다. 로컬 패치(PD-459)로 위쪽을 +2에서 +5로 넓혔다.
++const OVERLAP_INNER_SIZE_STEPS: std::ops::RangeInclusive<i8> = -8..=5;
+ 
+ #[derive(serde::Deserialize)]
+ #[serde(rename_all = "camelCase")]
+@@ -75,7 +78,7 @@ fn overlap_from(input: OverlapInput, host: u32) -> Result<CharOverlap, HwpError>
+     if chars.is_empty() || chars.len() > MAX_OVERLAP_CHARS {
+         return Err(invalid("겹쳐 쓸 글자는 한 글자에서 아홉 글자까지입니다."));
+     }
+-    if input.shape > 13 || !(-8..=2).contains(&input.inner_size) {
++    if input.shape > 13 || !OVERLAP_INNER_SIZE_STEPS.contains(&input.inner_size) {
+         return Err(invalid("글자 겹치기 모양이나 크기가 범위를 벗어났습니다."));
+     }
+     Ok(CharOverlap {
+@@ -253,7 +256,7 @@ impl DocumentCore {
+ 
+     /// 그 문단 글자 자리(원문 축)에 글자 겹침을 넣는다. 글자는 그 자리의 글자 모양을 따른다.
+     ///
+-    /// `json`: `{"text","shape":0~13,"innerSize":-8~2,"overlap":bool}`.
++    /// `json`: `{"text","shape":0~13,"innerSize":-8~5,"overlap":bool}`.
+     /// 반환: `{"ok":true,"controlIdx":n}`.
+     pub fn insert_char_overlap_at(
+         &mut self,

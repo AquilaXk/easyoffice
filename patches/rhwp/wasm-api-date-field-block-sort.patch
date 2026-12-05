@@ -1,8 +1,31 @@
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 80882ecd..91962f15 100644
+index 80882ecd..e121a3a9 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6166,6 +6166,173 @@ impl HwpDocument {
+@@ -3123,6 +3123,22 @@ impl HwpDocument {
+         .map_err(|e| e.into())
+     }
+ 
++    /// 다단 설정 나누기 삽입 (쪽 > 다단 설정 나누기, Ctrl+Alt+Enter). 반환: `{"ok":true,"para":표식 문단,"charOffset":0}`
++    #[wasm_bindgen(js_name = insertColumnDefBreak)]
++    pub fn insert_column_def_break(
++        &mut self,
++        section_idx: u32,
++        para_idx: u32,
++        char_offset: u32,
++    ) -> Result<String, JsValue> {
++        self.insert_column_def_break_native(
++            section_idx as usize,
++            para_idx as usize,
++            char_offset as usize,
++        )
++        .map_err(|e| e.into())
++    }
++
+     /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)
+     #[wasm_bindgen(js_name = insertNewNumber)]
+     pub fn insert_new_number(
+@@ -6166,6 +6182,173 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  
