@@ -535,7 +535,8 @@ export const hwpMenuSteps = [
       return window.__eoCall("verifyBytes", { data: bytes.slice() }).then((verdict) => verdict.pageCount, () => -1);
     });
     assert.ok((await savedPages()) > 0);
-    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: 0 } });
+    await editorCall(page, "focusTarget", { target: { kind: "body_paragraph", section: 0, paragraph: index, charOffset: 0, length: 1 } });
+    await page.keyboard.press("Home");
     assert.equal((await editorCall(page, "automation.execute", { id: "page:column-def-break" })).ok, true);
     assert.ok((await savedPages()) > 0, "the document with the break is a valid file");
     assert.equal((await editorCall(page, "automation.execute", { id: "edit:undo" })).ok, true, "one undo takes the break back");
