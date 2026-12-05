@@ -298,9 +298,13 @@ export const LICENSE_FILE_PINS = new Map([
   ["cobyla@1.0.4", { spdx: "MIT", sha256: "cab077c8561623ca149f192ec003476a2a86f7833f1de1cd880c5e63cb9ece27" }],
 ]);
 
-function pinnedLicense(pkg) {
-  if (pkg.license || typeof pkg.license_file !== "string") return pkg.license;
-  const pin = LICENSE_FILE_PINS.get(`${pkg.name}@${pkg.version}`);
+/**
+ * The SPDX id of a crate that has none, when a pin names its exact version, it comes from crates.io and its license file has the pinned
+ * hash. Anything else keeps `pkg.license` (so a missing license stays rejected).
+ */
+export function pinnedLicense(pkg, pins = LICENSE_FILE_PINS) {
+  if (pkg.license || typeof pkg.license_file !== "string" || pkg.source !== CRATES_IO_SOURCE) return pkg.license;
+  const pin = pins.get(`${pkg.name}@${pkg.version}`);
   if (!pin) return pkg.license;
   const manifestDir = path.dirname(pkg.manifest_path ?? "");
   const file = path.resolve(manifestDir, pkg.license_file);

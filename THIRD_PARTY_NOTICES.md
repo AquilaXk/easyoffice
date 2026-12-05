@@ -11069,10 +11069,10 @@ SOFTWARE.
 `crates/easyoffice-sheet` links two crates for the sheet solver (`crates/easyoffice-sheet/src/whatif/solver/`). No code of either is copied.
 
 - `microlp` 0.9.0 (Apache-2.0, https://github.com/Specy/microlp, a maintained fork of `minilp` by Alexey Zatelepin): simplex and branch-and-bound for the linear solver method. It pulls in `sprs` (MIT OR Apache-2.0), `ndarray`, `matrixmultiply`, `num-complex`, `num-integer` and `rawpointer` (all MIT OR Apache-2.0).
-- `cobyla` 1.0.4 (MIT, https://github.com/relf/cobyla, Copyright (c) 2020-2023 Remi Lafage): a Rust translation of the COBYLA code of NLopt 2.7.1 (M. J. D. Powell's algorithm, MIT licence of NLopt, Copyright (c) 2007-2024 Massachusetts Institute of Technology and others). It publishes `LICENSE.md` without an SPDX field, so `scripts/verify-licenses.mjs` pins the crate version and the SHA-256 of that file (`LICENSE_FILE_PINS`). License text (the file of the crate):
+- `cobyla` 1.0.4 (MIT, https://github.com/relf/cobyla, Copyright (c) 2020-2023 Rémi Lafage): a Rust translation of the COBYLA code of NLopt 2.7.1 (M. J. D. Powell's algorithm). The crate ships `LICENSE.md` as its only notice and no SPDX field, so `scripts/verify-licenses.mjs` pins the crate version, the crates.io source and the SHA-256 of that file (`LICENSE_FILE_PINS`). License text (the file of the crate, byte for byte):
 
 ```
-Copyright (c) 2020-2023 Remi Lafage
+Copyright (c) 2020-2023 Rémi Lafage
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the

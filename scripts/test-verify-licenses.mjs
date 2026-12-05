@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   classifySpdx,
   parseMplNotices,
+  pinnedLicense,
   verifyCargoMetadata,
   verifyNpmLockfile,
   verifyRepositoryLicenses,
@@ -240,6 +242,20 @@ test("a crate with only a license file passes only when its version and file has
     const check = (extraPkg) => verifyCargoMetadata(makeMetadata({ extraPkg }), notices, { repoRoot: "/ws", label: "Cargo.toml", allowDesktopMpl: true });
     assert.match(check(pkg("cobyla", "1.0.4")).join("\n"), /rejected license 'NONE'/);
     assert.match(check(pkg("other-crate", "1.0.0")).join("\n"), /rejected license 'NONE'/);
+
+    // A pin that names this version and the hash of the file lets the crate pass, from crates.io only.
+    const text = "MIT license text of the test crate";
+    fs.writeFileSync(path.join(dir, "LICENSE.md"), text);
+    const sha256 = createHash("sha256").update(text).digest("hex");
+    const pins = new Map([["pinned-crate@1.0.0", { spdx: "MIT", sha256 }]]);
+    const pinned = pkg("pinned-crate", "1.0.0");
+    assert.equal(pinnedLicense(pinned, pins), "MIT");
+    assert.equal(classifySpdx(pinnedLicense(pinned, pins)).kind, "permissive");
+    assert.equal(pinnedLicense({ ...pinned, version: "1.0.1" }, pins), null, "another version is not pinned");
+    assert.equal(pinnedLicense({ ...pinned, source: null }, pins), null, "a path crate is not pinned");
+    assert.equal(pinnedLicense({ ...pinned, source: "git+https://example.invalid/x" }, pins), null, "a crate from elsewhere is not pinned");
+    fs.writeFileSync(path.join(dir, "LICENSE.md"), text + " changed");
+    assert.equal(pinnedLicense(pinned, pins), null, "a changed file is not pinned");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
