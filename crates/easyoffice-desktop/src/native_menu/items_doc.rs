@@ -13,6 +13,7 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
     // 파일 / 도구
     sc!("file:doc-properties", "문서 속성…", "doc-properties"),
     sc!("file:doc-encrypt", "암호로 암호화…", "doc-encrypt"),
+    sc!("file:doc-options", "옵션", "doc-options"),
     sc!(
         "file:doc-template-new",
         "서식 파일로 새로 만들기…",

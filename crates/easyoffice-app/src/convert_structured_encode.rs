@@ -661,6 +661,13 @@ fn host_draws_pdf(
     format == DocumentFormat::Pdf && source != DocumentFormat::Pdf && options.highlight.is_none()
 }
 
+/// Whether the request asks for the page color to be printed (`pdf.printBackground`, 옵션 ▸ 표시 ▸ 배경색 및 이미지 인쇄)
+/// and the document has one. The host's page layout draws from HWPX, which has no page color, so the engine's PDF
+/// (`pdf_laid_doc.rs`) draws such a document.
+fn prints_page_color(doc: &RichDocument, options: &PdfWriteOptions) -> bool {
+    options.print_background && doc.page_frame.page_color.is_some()
+}
+
 /// [`encode_structured`], except that a document converted to PDF is drawn by `renderer` when
 /// there is one (see [`host_draws_pdf`]), and a document converted to HWP 5.0 is written by
 /// `writers.hwp` (PD-178). When the renderer fails the engine PDF is written and
@@ -678,7 +685,7 @@ pub(crate) fn encode_target(
         return write_hwp(&hwpx, writers.hwp, writers.thumbnail);
     }
     if let (Some(render), StructuredContent::Document(doc, options)) = (writers.pdf, content) {
-        if host_draws_pdf(format, source, options) {
+        if host_draws_pdf(format, source, options) && !prints_page_color(doc, options) {
             match render_document(doc, title, options, render) {
                 Ok(pdf) => {
                     warnings.extend(doc_save_loss(doc, DocumentFormat::Hwpx).warnings("PDF"));

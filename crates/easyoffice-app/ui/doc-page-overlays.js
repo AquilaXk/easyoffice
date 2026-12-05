@@ -152,7 +152,7 @@
     const gapPx = lineNumbers && lineNumbers.distance > 0
       ? Math.round((lineNumbers.distance / TWIPS_PER_PX) * 100) / 100
       : DEFAULT_LINE_GAP_PX;
-    return { watermark, lineNumbers, gapPx, pageBorder: settings.pageBorder || null };
+    return { watermark, lineNumbers, gapPx, pageBorder: settings.pageBorder || null, pageColor: settings.pageColor || "" };
   }
 
   function renderSheetOverlays(editor, layer, plan) {
@@ -175,8 +175,11 @@
     const lnByPage = lineNumbers && plan ? computeLineNumbers(plan, lineNumbers) : null;
     const hyp = editor.dataset?.eoHyphenation || "";
     const hypLimit = editor.style?.getPropertyValue?.("hyphenate-limit-lines") || "";
+    // 옵션 ▸ 표시 ▸ 인쇄 옵션 ▸ 배경색 및 이미지 인쇄: the printed page is a box outside the editor, so it gets the color itself.
+    const pageColor = host.__EASYOFFICE_DOC_OPTIONS__?.printBackground() ? overlaySettings(editor).pageColor : "";
     for (let k = 0; k < pages.length; k += 1) {
       const page = pages[k];
+      if (pageColor) page.style.backgroundColor = "#" + pageColor;
       if (hyp) {
         page.dataset.eoHyphenation = hyp;
         if (hypLimit) {
@@ -185,8 +188,6 @@
         }
       }
       clearOverlays(page);
-      // The page color is not printed (`doc-page-look.js`): the printed page is a box outside the editor, so it does not
-      // inherit the color the sheets on the screen show.
       appendOverlaysToPage(document, page, watermark, lnByPage?.[k] || null, gapPx, pageBorder, plan?.geo);
     }
   }

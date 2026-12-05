@@ -25,9 +25,8 @@
     if (el) el.textContent = text;
   };
 
-  // The page color is never printed and never put in an exported PDF: the reference app's `배경색 및 이미지 인쇄` is off by
-  // default and we have no options window to turn it on (QA 2026-12-04). The page border is printed. The engine's PDF still
-  // has the option (`PdfWriteOptions.print_background`), which no window sets.
+  // The page color is printed and put in an exported PDF only when `파일 ▸ 옵션 ▸ 표시 ▸ 인쇄 옵션 ▸ 배경색 및 이미지 인쇄`
+  // is on (`doc-options.js`, off by default; PD-462). The page border is always printed.
 
   // ---- on the page
 

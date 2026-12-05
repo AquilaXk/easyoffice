@@ -108,6 +108,7 @@
               <div class="md-item" data-kinds="DOC SHEET SLIDE BASE BOARD PDF" data-studio-menu-cmd="print" role="menuitem" tabindex="-1"><span class="md-label">인쇄…</span><span class="md-shortcut">Ctrl+P</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="print" role="menuitem" tabindex="-1"><span class="md-label">프린트…</span><span class="md-shortcut">Ctrl+P</span></div>
               <div class="md-sep"></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-options" role="menuitem" tabindex="-1"><span class="md-label">옵션</span></div>
               <div class="md-item" data-window-close="true" role="menuitem" tabindex="-1"><span class="md-label">닫기</span><span class="md-shortcut">Ctrl+W</span></div>
             </div>
           </div>
@@ -2835,6 +2836,31 @@
         </div>
         <div class="dialog-footer">
           <button id="btn-doc-pc-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-options-dialog" class="tool-dialog" aria-labelledby="doc-opt-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-opt-title">옵션</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-tabs" role="tablist" aria-label="옵션">
+          <button type="button" class="dialog-tab active" role="tab" aria-selected="true">표시</button>
+        </div>
+        <div class="dialog-body" role="tabpanel">
+          <fieldset class="dialog-group">
+            <legend>항상 화면에 이러한 서식 표시</legend>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-tab-marks" type="checkbox" /><span>탭 문자</span></label></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-para-marks" type="checkbox" /><span>단락 표시</span></label></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-ctrl-marks" type="checkbox" /><span>모든 서식 표시</span></label></div>
+          </fieldset>
+          <fieldset class="dialog-group">
+            <legend>인쇄 옵션</legend>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-print-background" type="checkbox" /><span>배경색 및 이미지 인쇄</span></label></div>
+          </fieldset>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-opt-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -5663,6 +5689,7 @@
     <script src="./doc-cite-ui.js"></script>
     <script src="./doc-word-layout.js"></script>
     <script src="./doc-page-look.js"></script>
+    <script src="./doc-options.js"></script>
     <script src="./doc-hyphenation.js"></script>
     <script src="./office-props.js"></script>
     <script src="./office-password.js"></script>

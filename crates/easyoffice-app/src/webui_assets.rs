@@ -143,6 +143,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "doc-notes-ui.js",
     "doc-notes.js",
     "doc-open-type.js",
+    "doc-options.js",
     "doc-page-frame.js",
     "doc-page-look.js",
     "doc-page-overlays.js",

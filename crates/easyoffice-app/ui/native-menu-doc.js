@@ -6,6 +6,7 @@
   const ACTIONS = Object.freeze({
     "file:doc-properties": "studio-cmd:doc-properties",
     "file:doc-encrypt": "studio-cmd:doc-encrypt",
+    "file:doc-options": "studio-cmd:doc-options",
     "file:doc-template-new": "studio-cmd:doc-template-new",
     "tool:doc-compare": "studio-cmd:doc-compare",
     "edit:doc-paste-keep": "studio-cmd:paste-keep-source",

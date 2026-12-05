@@ -98,6 +98,7 @@ const PROD_APP_SCRIPTS = [
   "../crates/easyoffice-app/ui/doc-cite-ui.js",
   "../crates/easyoffice-app/ui/doc-word-layout.js",
   "../crates/easyoffice-app/ui/doc-page-look.js",
+  "../crates/easyoffice-app/ui/doc-options.js",
   "../crates/easyoffice-app/ui/doc-hyphenation.js",
   "../crates/easyoffice-app/ui/doc-word-image.js",
   "../crates/easyoffice-app/ui/doc-word-blocks.js",

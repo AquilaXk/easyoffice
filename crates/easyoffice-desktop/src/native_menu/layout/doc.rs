@@ -156,6 +156,8 @@ const FILE_DOC: MenuSpec = menu(
         "file:doc-encrypt",
         "file:print-preview",
         "file:print",
+        S,
+        "file:doc-options",
     ],
 );
 

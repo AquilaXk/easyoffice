@@ -157,6 +157,8 @@
 /* PD-401: column break, tab stops, drop cap, text box and equation (doc-word-columns.js, doc-word-tabs.js, doc-drop-cap.js, doc-text-box.js, doc-word-math.js) */
 #doc-editor [data-eo-col-break] { break-before: column; }
 #doc-editor .eo-tab { display: inline-block; white-space: pre; }
+/* 옵션 ▸ 표시 ▸ 탭 문자 (doc-options.js): a thin line across the width of each tab. */
+html[data-eo-show-tab-marks="true"] #doc-editor .eo-tab:not([data-eo-leader]) { background: linear-gradient(var(--accent-light), var(--accent-light)) 0 60% / 100% 1px no-repeat; }
 #doc-editor .eo-tab[data-eo-leader="dot"] { background: radial-gradient(circle at 50% 50%, currentColor 0.7px, transparent 0.9px) 0 88% / 4px 4px repeat-x; }
 #doc-editor .eo-tab[data-eo-leader="hyphen"] { background: linear-gradient(90deg, currentColor 4px, transparent 4px) 0 82% / 7px 1px repeat-x; }
 #doc-editor .eo-tab[data-eo-leader="underscore"] { background: linear-gradient(currentColor, currentColor) 0 88% / 100% 1px no-repeat; }

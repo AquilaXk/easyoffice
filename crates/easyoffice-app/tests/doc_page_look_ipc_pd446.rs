@@ -1,8 +1,12 @@
 //! IPC round trip and hostile values of the page color and the page border (PD-446): the editor's save payload
 //! (`pageColor`, `pageBorder`) to DOCX and ODT, the opened file's JSON back, and the PDF of the same payload.
 
-use easyoffice_app::EasyOfficeIpcRouter;
-use easyoffice_formats::StrictJsonValue;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use easyoffice_app::{EasyOfficeIpcRouter, ShellWriters};
+use easyoffice_formats::{
+    PdfWriteOptions, RichDocument, StrictJsonValue, UniversalFormatConverter,
+};
 
 fn dispatch(payload: &str) -> StrictJsonValue {
     let raw =
@@ -105,6 +109,45 @@ fn the_pdf_option_to_print_the_background_takes_a_bool_only() {
             "{bad}"
         );
     }
+}
+
+/// A save to PDF with a host that draws pages (the desktop shell) and how many times that host was asked.
+fn host_drawn_pdf_calls(print_background: &str) -> usize {
+    let calls = AtomicUsize::new(0);
+    let host = |_: &[u8], options: &PdfWriteOptions| -> Result<Vec<u8>, String> {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Ok(UniversalFormatConverter::encode_rich_pdf(&RichDocument::default(), options).0)
+    };
+    let writers = ShellWriters {
+        pdf: Some(&host),
+        ..ShellWriters::default()
+    };
+    let payload = format!(
+        "{{\"sourceFormat\":\"docx\",\"targetFormat\":\"pdf\",\"title\":\"x\",{LOOK}{print_background}\
+         \"blocks\":[{{\"type\":\"paragraph\",\"runs\":[{{\"text\":\"a\"}}]}}]}}"
+    );
+    EasyOfficeIpcRouter::dispatch_for_owner_with_shell_writers(
+        "convert_document_format",
+        &payload,
+        "",
+        writers,
+    )
+    .expect("save ok");
+    calls.load(Ordering::SeqCst)
+}
+
+#[test]
+fn a_host_that_draws_pages_leaves_a_printed_page_color_to_the_engine() {
+    assert_eq!(host_drawn_pdf_calls(""), 1, "no option: the host draws");
+    assert_eq!(
+        host_drawn_pdf_calls("\"pdf\":{\"printBackground\":false},"),
+        1
+    );
+    assert_eq!(
+        host_drawn_pdf_calls("\"pdf\":{\"printBackground\":true},"),
+        0,
+        "the host's layout has no page color, the engine's PDF draws it"
+    );
 }
 
 #[test]

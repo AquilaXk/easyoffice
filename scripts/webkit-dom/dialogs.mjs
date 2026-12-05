@@ -311,6 +311,7 @@ const DOC_DIALOGS = [
   ["테두리 및 음영 음영 탭", "doc-para-border-dialog", [selectDocText, DOC_MENU("format-borders"), click('[data-pb-tab="shade"]')]],
   ["테두리 및 음영 페이지 테두리 탭", "doc-para-border-dialog", [DOC_MENU("layout-page-border")]],
   ["페이지 색", "doc-page-color-dialog", [DOC_MENU("layout-page-color")]],
+  ["옵션 표시 탭", "doc-options-dialog", [DOC_MENU("doc-options")]],
   ["선택하여 붙여넣기", "doc-paste-special-dialog", [stubClipboard, DOC_MENU("paste-special")]],
   ["드롭 캡", "doc-dropcap-dialog", [selectDocText, DOC_MENU("insert-dropcap-options")]],
   ["스타일", "doc-styles-dialog", [selectDocText, DOC_MENU("format-styles")]],
