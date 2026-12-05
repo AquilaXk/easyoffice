@@ -74,6 +74,10 @@ const OVERLAY_NON_OVERRIDE = new Set([
   "src/ui/rulers.ts",
   // EasyOffice-only module (the reference editor's save-password dialog and WASM export): 보안 ▸ 문서 암호 설정 (PD-396).
   "src/embed/save-password.ts",
+  // EasyOffice-only modules (PD-459): 보안 ▸ 문서 암호 변경 및 해제 (the dialog over the password the editor holds) and 쪽 ▸ 다단 설정 나누기
+  // (the local rhwp patch insertColumnDefBreak).
+  "src/embed/password-change-dialog.ts",
+  "src/command/column-break.ts",
   // EasyOffice-only module: the shell's edit commands go to a focused dialog text field, never the document.
   "src/embed/text-field-edit.ts",
   // EasyOffice-only module (참조 앱 port): macOS shortcut labels and the chrome context-menu guard.

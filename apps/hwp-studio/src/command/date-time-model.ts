@@ -13,6 +13,8 @@ export interface DateCountry {
   readonly id: string;
   readonly label: string;
   readonly formats: readonly string[];
+  /** Formats of an older list: still recognised (refresh at open), no longer offered. */
+  readonly legacyFormats?: readonly string[];
   readonly weekdays: readonly string[];
   readonly weekdaysShort: readonly string[];
   readonly months?: readonly string[];
@@ -23,13 +25,30 @@ export const DATE_COUNTRIES: readonly DateCountry[] = [
   {
     id: 'ko',
     label: '한국',
+    // The 15 base formats of the official help page 날짜/시간 형식 (PD-459, 2026-12-05), in its order.
     formats: [
-      'yyyy년 M월 d일',
       'yyyy년 MM월 dd일',
+      'yyyy년 MM월 dd일 (ddd)',
+      'yy년 MM월 dd일',
+      'yyyy. MM. dd.',
+      'yy/MM/dd',
+      'yy-MM-dd tt h:mm',
+      'yy-MM-dd h:mm P.M',
+      'yyyy年 MM月 dd日',
+      'yyyy年 MM月 dd日 (dddZ)',
+      'yyyy年 MM月 dd日 (dddJ)',
+      'yy年 MM月 dd日',
+      'yyyy년 MM월 dd일 dddd',
+      'yyyy-MM-dd',
+      'HH:mm',
+      'tt h:mm',
+    ],
+    // The list before PD-459. A code saved with one of these keeps being refreshed when the document is opened.
+    legacyFormats: [
+      'yyyy년 M월 d일',
       'yyyy년 M월 d일 dddd',
       'yy년 M월 d일',
       'yyyy. M. d.',
-      'yyyy-MM-dd',
       'yyyy/MM/dd',
       'yyyy-MM-dd HH:mm',
       'yyyy년 M월 d일 tt h시 m분',
@@ -78,23 +97,27 @@ export const DATE_COUNTRIES: readonly DateCountry[] = [
 ];
 
 export const DEFAULT_COUNTRY_ID = 'ko';
-export const DEFAULT_DATE_FORMAT = 'yyyy년 M월 d일 dddd';
+export const DEFAULT_DATE_FORMAT = 'yyyy년 MM월 dd일 dddd';
 
 /** The longest format string, in characters. The engine refuses a longer command too (128). */
 export const DATE_FORMAT_MAX_CHARS = 64;
 /** The longest text one format can write, in characters. The engine refuses a longer field text (256). */
 export const DATE_TEXT_MAX_CHARS = 128;
 
-const TOKEN = /yyyy|yy|MMMM|MM|M|dddd|ddd|dd|d|HH|H|hh|h|mm|m|ss|s|tt|'[^']*'|[\s\S]/gu;
+// `dddZ` and `dddJ` write the short weekday in Chinese and Japanese characters whatever the country is (the official 한국
+// list has both); `P.M` writes A.M or P.M.
+const TOKEN = /yyyy|yy|MMMM|MM|M|dddd|dddZ|dddJ|ddd|dd|d|HH|H|hh|h|mm|m|ss|s|tt|P\.M|'[^']*'|[\s\S]/gu;
+const WEEKDAYS_SHORT_ZH = ['日', '一', '二', '三', '四', '五', '六'];
+const WEEKDAYS_SHORT_JA = ['日', '月', '火', '水', '木', '金', '土'];
 const hasControlCharacter = (text: string): boolean => /\p{Cc}/u.test(text);
 
 export function findCountry(id: string): DateCountry {
   return DATE_COUNTRIES.find((country) => country.id === id) ?? DATE_COUNTRIES[0];
 }
 
-/** The country whose list holds the format (the first one), or null when no list does. */
+/** The country whose list holds the format (the first one; an older list counts too), or null when no list does. */
 export function countryOfFormat(format: string): DateCountry | null {
-  return DATE_COUNTRIES.find((country) => country.formats.includes(format)) ?? null;
+  return DATE_COUNTRIES.find((country) => country.formats.includes(format) || country.legacyFormats?.includes(format)) ?? null;
 }
 
 /** A format string the dialog or a stored choice may hand over: a base format of one of the lists. */
@@ -118,6 +141,8 @@ export function formatDateTime(format: string, date: Date, country: DateCountry 
     M: String(date.getMonth() + 1),
     dddd: country.weekdays[date.getDay()],
     ddd: country.weekdaysShort[date.getDay()],
+    dddZ: WEEKDAYS_SHORT_ZH[date.getDay()],
+    dddJ: WEEKDAYS_SHORT_JA[date.getDay()],
     dd: pad(date.getDate(), 2),
     d: String(date.getDate()),
     HH: pad(date.getHours(), 2),
@@ -129,6 +154,7 @@ export function formatDateTime(format: string, date: Date, country: DateCountry 
     ss: pad(date.getSeconds(), 2),
     s: String(date.getSeconds()),
     tt: country.meridiem[date.getHours() < 12 ? 0 : 1],
+    'P.M': date.getHours() < 12 ? 'A.M' : 'P.M',
   };
   let text = '';
   for (const token of format.match(TOKEN) ?? []) {

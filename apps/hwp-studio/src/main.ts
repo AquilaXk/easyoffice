@@ -80,9 +80,11 @@ import { createShellFontBridge } from './embed/host-fonts.ts';
 import { initToolbarLabels, onToolbarLabelsToggle, setToolbarLabels, toolbarLabelsCommand } from './ui/toolbar-labels.ts';
 import { cellSelectionEnterCommand } from './command/cell-selection.ts';
 import { createSavePassword } from './embed/save-password.ts';
+import { showChangePasswordDialog } from './embed/password-change-dialog.ts';
 import { convertEditableCommand } from './command/convert-editable.ts';
 import { pageNumberCommand } from './command/page-number.ts';
 import { sectionBreakCommand } from './command/section-break.ts';
+import { columnDefBreakCommand } from './command/column-break.ts';
 import { dateCodeCommand, dateFormatCommand, dateStringCommand } from './command/date-time.ts';
 import { outlineShapeCommand } from './command/outline.ts';
 import { outlineToggleCommand } from './command/outline-toggle.ts';
@@ -296,13 +298,16 @@ registry.registerAll(insertCommands);
 registry.registerAll(tableCommands);
 registry.register(cellSelectionEnterCommand);
 // 보안 ▸ 문서 암호 설정·해제·배포용 문서 편집: the password stays in this closure; a replaced document drops it (PD-396, PD-431).
-const savePassword = createSavePassword(showHwpSavePasswordDialog, () => { eventBus.emit('document-password-set'); eventBus.emit('command-state-changed'); }, () => eventBus.emit('command-state-changed'), () => wasm.requiresPasswordForSave, () => wasm.documentGeneration);
+const savePassword = createSavePassword(showHwpSavePasswordDialog, () => { eventBus.emit('document-password-set'); eventBus.emit('command-state-changed'); }, () => eventBus.emit('command-state-changed'), () => wasm.requiresPasswordForSave, () => wasm.documentGeneration, showChangePasswordDialog);
 registry.register(savePassword.command);
 registry.register(savePassword.clearCommand);
+registry.register(savePassword.changeCommand);
 registry.register(convertEditableCommand);
 registry.registerAll(pageCommands);
 registry.register(pageNumberCommand);
 registry.register(sectionBreakCommand);
+// 쪽 > 다단 설정 나누기 (PD-459).
+registry.register(columnDefBreakCommand);
 // 입력 > 날짜/시간/파일 이름, 서식 > 개요 번호 모양, 도구 > 정렬, 보기 > 문서 창 > 가로·세로 눈금자 (PD-447).
 registry.registerAll([dateStringCommand, dateCodeCommand, dateFormatCommand, outlineShapeCommand, sortCommand]);
 registry.registerAll([horizontalRulerCommand, verticalRulerCommand]);

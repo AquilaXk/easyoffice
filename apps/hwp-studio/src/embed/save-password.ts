@@ -13,6 +13,43 @@ import type { WasmBridge } from '@/core/wasm-bridge';
 
 export const SET_DOCUMENT_PASSWORD_COMMAND_ID = 'file:set-password';
 export const CLEAR_DOCUMENT_PASSWORD_COMMAND_ID = 'file:clear-password';
+export const CHANGE_DOCUMENT_PASSWORD_COMMAND_ID = 'file:change-password';
+
+/** The official bounds of a new password (help page 문서 암호 변경 및 해제): at least 5 and at most 44 characters. */
+export const PASSWORD_MIN_CHARS = 5;
+export const PASSWORD_MAX_CHARS = 44;
+
+/**
+ * What the 문서 암호 변경 및 해제 dialog hands over: 암호 변경 (현재 암호, 새 암호, 암호 확인) or 암호 해제 (현재 암호).
+ * `current` is null when the dialog did not ask for it (see `PasswordChangeOptions.askCurrent`).
+ */
+export type PasswordChange =
+  | { readonly kind: 'change'; readonly current: string | null; readonly next: string; readonly confirm: string }
+  | { readonly kind: 'clear'; readonly current: string | null };
+
+export interface PasswordChangeOptions {
+  /**
+   * True when this frame knows the document's password (it was set here, so the current one can be checked). A document that was
+   * opened with its password does not keep it (password-open.ts), and the open already proved it, so the dialog does not ask again.
+   */
+  readonly askCurrent: boolean;
+  /** The message to show and keep the dialog open for, or null when the request is acceptable. Never repeats a password. */
+  readonly validate: (request: PasswordChange) => string | null;
+}
+
+const WRONG_CURRENT_MESSAGE = '현재 암호가 맞지 않습니다.';
+const TOO_SHORT_MESSAGE = `새 암호는 ${PASSWORD_MIN_CHARS}자 이상이어야 합니다.`;
+const TOO_LONG_MESSAGE = `새 암호는 ${PASSWORD_MAX_CHARS}자까지입니다.`;
+const MISMATCH_MESSAGE = '새 암호와 암호 확인이 같지 않습니다.';
+
+/** The check of a request against the password this frame holds (null when it holds none). */
+export function checkPasswordChange(request: PasswordChange, held: string | null): string | null {
+  if (held !== null && request.current !== held) return WRONG_CURRENT_MESSAGE;
+  if (request.kind === 'clear') return null;
+  if (request.next.length < PASSWORD_MIN_CHARS) return TOO_SHORT_MESSAGE;
+  if (request.next.length > PASSWORD_MAX_CHARS) return TOO_LONG_MESSAGE;
+  return request.next === request.confirm ? null : MISMATCH_MESSAGE;
+}
 
 const NOT_SET_MESSAGE = '문서 암호가 설정되어 있지 않습니다.';
 // The engine's own message may repeat what it was given, so the real one is never passed on.
@@ -35,6 +72,7 @@ type DocumentBridge = Pick<WasmBridge, 'documentGeneration'>;
 export interface SavePassword {
   readonly command: CommandDef;
   readonly clearCommand: CommandDef;
+  readonly changeCommand: CommandDef;
   isSet(wasm: DocumentBridge): boolean;
   clear(): void;
   exportBytes(wasm: WasmBridge, format: ProtectedFormat): Uint8Array;
@@ -61,6 +99,7 @@ export function createSavePassword(
   onClear: () => void = () => {},
   hasOpenedProtection: () => boolean = () => false,
   getGeneration?: () => number,
+  askChange: (options: PasswordChangeOptions) => Promise<PasswordChange | null> = () => Promise.resolve(null),
 ): SavePassword {
   let held: { password: string; generation: number } | null = null;
 
@@ -113,9 +152,33 @@ export function createSavePassword(
     },
   };
 
+  // 보안 ▸ 문서 암호 변경 및 해제: 암호 변경 keeps the new password the way 문서 암호 설정 does, 암호 해제 is the clear command.
+  const changeCommand: CommandDef = {
+    id: CHANGE_DOCUMENT_PASSWORD_COMMAND_ID,
+    label: '문서 암호 변경 및 해제…',
+    opensDialog: true,
+    canExecute: clearCommand.canExecute,
+    async execute(services) {
+      const request = await askChange({
+        askCurrent: hasCurrentHeld(),
+        validate: (candidate) => checkPasswordChange(candidate, passwordOf(services.wasm)),
+      });
+      // The dialog checks before it closes; this is the check of whatever answered, so a request that skipped it changes nothing.
+      if (request === null || checkPasswordChange(request, passwordOf(services.wasm)) !== null) return;
+      if (request.kind === 'clear') {
+        clearCommand.execute(services);
+        return;
+      }
+      held = { password: request.next, generation: services.wasm.documentGeneration };
+      services.documentState.markDirty('document-password');
+      onSet();
+    },
+  };
+
   return {
     command,
     clearCommand,
+    changeCommand,
     isSet: (wasm) => passwordOf(wasm) !== null,
     clear() {
       held = null;

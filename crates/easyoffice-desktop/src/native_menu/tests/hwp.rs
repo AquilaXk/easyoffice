@@ -75,6 +75,7 @@ fn the_hangul_bar_follows_the_official_menu_order_and_names() {
         "page:new-number",
         "page:break",
         "page:column-break",
+        "page:column-def-break",
         "page:section-break",
         "page:columns",
         "page:section-settings",
@@ -87,7 +88,7 @@ fn the_hangul_bar_follows_the_official_menu_order_and_names() {
         hwp_ids("보안"),
         [
             "file:set-password",
-            "file:clear-password",
+            "file:change-password",
             "file:convert-editable",
             "tool:scrub-pii",
             "tool:review-verify"
@@ -98,8 +99,8 @@ fn the_hangul_bar_follows_the_official_menu_order_and_names() {
         "문서 암호 설정…"
     );
     assert_eq!(
-        label_for(MenuKind::Hwp, spec("file:clear-password")),
-        "문서 암호 해제"
+        label_for(MenuKind::Hwp, spec("file:change-password")),
+        "문서 암호 변경 및 해제…"
     );
     assert_eq!(
         label_for(MenuKind::Hwp, spec("file:convert-editable")),

@@ -46,7 +46,7 @@
     "page:paper": "page:setup", "page:page-border": "page:page-border", "page:header": "page:header-create", "page:footer": "page:footer-create",
     "page:new-number": "page:new-page-num", "page:hide-current": "page:hide-current", "page:break": "page:break",
     "page:column-break": "page:column-break", "page:columns": "page:col-settings", "page:section-settings": "page:section-settings",
-    "page:page-number": "page:page-number", "page:section-break": "page:section-break",
+    "page:page-number": "page:page-number", "page:section-break": "page:section-break", "page:column-def-break": "page:column-def-break",
     "table:insert": "table:create", "table:cell-props": "table:cell-props",
     "table:border-bg": "table:border-each", "table:border-one": "table:border-one", "table:hwp-border": "table:border-each",
     "table:insert-row-col": "table:insert-row-col", "table:delete-row-col": "table:delete-row-col",
@@ -58,7 +58,7 @@
     "table:decimal-add": "table:decimal-add", "table:decimal-remove": "table:decimal-remove",
     "tool:options": "tool:options", "tool:review-history": "edit:document-history",
     "file:set-password": "file:set-password",
-    "file:clear-password": "file:clear-password",
+    "file:change-password": "file:change-password",
     "file:convert-editable": "file:convert-editable",
   });
 
@@ -77,11 +77,11 @@
     "format:hwp-object-props", "format:hwp-font-up", "format:hwp-font-down", "format:hwp-align-left", "format:hwp-align-center",
     "format:hwp-align-right", "format:hwp-align-distribute", "format:hwp-line-up", "format:hwp-line-down",
     "page:page-border", "page:new-number", "page:hide-current", "page:column-break", "page:section-settings",
-    "page:page-number", "page:section-break",
+    "page:page-number", "page:section-break", "page:column-def-break",
     "table:insert-row-col", "table:delete-row-col", "table:border-one", "table:row-equal", "table:transpose-copy",
     "table:transpose-paste", "table:block-formula", "table:block-avg", "table:block-product", "table:thousand-sep",
     "table:decimal-add", "table:decimal-remove", "tool:options", "tool:review-history",
-    "file:set-password", "file:clear-password", "file:convert-editable",
+    "file:set-password", "file:change-password", "file:convert-editable",
   ]);
 
   host.__EASYOFFICE_NATIVE_MENU_HWP__ = Object.freeze({

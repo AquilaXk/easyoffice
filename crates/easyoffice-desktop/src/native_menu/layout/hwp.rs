@@ -243,6 +243,7 @@ const PAGE_HWP: MenuSpec = menu(
         S,
         "page:break",
         "page:column-break",
+        "page:column-def-break",
         "page:section-break",
         "page:columns",
         S,
@@ -254,7 +255,7 @@ const SECURITY_HWP: MenuSpec = menu(
     "보안",
     &[
         "file:set-password",
-        "file:clear-password",
+        "file:change-password",
         S,
         "file:convert-editable",
         S,

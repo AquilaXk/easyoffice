@@ -2,7 +2,7 @@
 // 겹쳐 쓸 글자 (up to nine, no blank), 겹치기 종류 (글자끼리 겹치기, or 모양과 겹치기 with 원 문자, 반전된 원 문자, 사각형 문자,
 // 반전된 사각형 문자 and 기타 문자), 모양 안에 글자 겹치기 and 글자 크기 조절. The engine call is the reference editor's own WASM
 // `insertCharOverlap` (rhwp 0.9, MIT; the control is `tcps` of the HWP format and `compose` of HWPX): its `shape` is the border
-// type of the control, `innerSize` the signed steps of 10% (the engine takes -8..2), `overlap` the 'characters on top of each other'
+// type of the control, `innerSize` the signed steps of 10% (the engine takes -8..5 with the local patch of PD-459), `overlap` the 'characters on top of each other'
 // flag of the control.
 
 export const OVERLAP_MAX_CHARS = 9;
@@ -27,8 +27,8 @@ export const OVERLAP_OTHER_SHAPES: readonly { readonly code: number; readonly la
   { code: 10, label: '둥근 사각형' },
 ];
 
-/** The sizes of 글자 크기 조절 the engine takes: 100% is the size of the text, a step is 10%. */
-export const OVERLAP_SIZE_PERCENTS: readonly number[] = [50, 60, 70, 80, 90, 100, 110, 120];
+/** The sizes of 글자 크기 조절 (the official 50%~150%, five steps each way): 100% is the size of the text, a step is 10%. */
+export const OVERLAP_SIZE_PERCENTS: readonly number[] = [50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150];
 
 export interface OverlapChoice {
   readonly text: string;

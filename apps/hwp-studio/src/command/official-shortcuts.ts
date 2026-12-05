@@ -23,7 +23,12 @@ const REBINDINGS: readonly Rebinding[] = [
 const ADDITIONS: readonly [ShortcutDef, string][] = [
   [{ key: 'enter', alt: true, shift: true }, 'page:section-break'],
   [{ key: 'insert', ctrl: true }, 'format:outline-toggle'],
+  [{ key: 'enter', ctrl: true, alt: true }, 'page:column-def-break'],
+  [{ key: 'delete', ctrl: true, shift: true }, 'format:toggle-bullet'],
 ];
+
+/** Upstream binds Ctrl+Alt+Enter to 다단 설정; the official key of that chord is 다단 설정 나누기 (PD-459) and 다단 설정 has none. */
+const REMOVALS: readonly [ShortcutDef, string][] = [[{ key: 'enter', ctrl: true, alt: true }, 'page:col-settings']];
 
 /** Official two-key chords added by EasyOffice (PD-431): Ctrl+N,P (and browser-safe Ctrl+M,P) -> page:page-number. */
 export const OFFICIAL_CHORD_MAP: Readonly<Record<string, string>> = {
@@ -71,6 +76,9 @@ export const OFFICIAL_SHORTCUT_LABELS: Readonly<Record<string, string>> = {
   'table:attach': 'Ctrl+N,Z',
   'page:page-number': 'Ctrl+N,P',
   'page:section-break': 'Alt+Shift+Enter',
+  'page:column-def-break': 'Ctrl+Alt+Enter',
+  'page:col-settings': '',
+  'format:toggle-bullet': 'Shift+Ctrl+Delete',
 };
 
 const sameKey = (a: ShortcutDef, b: ShortcutDef): boolean =>
@@ -82,6 +90,10 @@ export function applyOfficialShortcuts(shortcuts: ShortcutTable, registry: Comma
     const at = shortcuts.findIndex(([def, id]) => id === command && sameKey(def, from));
     if (at >= 0) shortcuts.splice(at, 1);
     shortcuts.push([to, command]);
+  }
+  for (const [def, command] of REMOVALS) {
+    const at = shortcuts.findIndex(([existing, id]) => id === command && sameKey(existing, def));
+    if (at >= 0) shortcuts.splice(at, 1);
   }
   for (const [def, command] of ADDITIONS) {
     if (!shortcuts.some(([existing, id]) => id === command && sameKey(existing, def))) {
