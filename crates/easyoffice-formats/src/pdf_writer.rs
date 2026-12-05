@@ -292,6 +292,9 @@ pub struct PdfWriteOptions {
     pub highlight: Option<PdfHighlight>,
     /// Whether the page color of a document is drawn (the reference app's `배경색 및 이미지 인쇄`, off by default, PD-446).
     pub print_background: bool,
+    /// `0xRRGGBB` painted under every page by a host that lays the pages out itself (its layout has no page
+    /// color). The caller sets it from the document when `print_background` is on; the engine's own writer ignores it.
+    pub page_color: Option<u32>,
 }
 
 impl PdfWriteOptions {

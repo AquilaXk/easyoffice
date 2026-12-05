@@ -24,10 +24,16 @@ const FONT: &str = "sans-serif";
 /// Draws the marks `options` asks for into `svg`, the page with index `page` (0 is the first).
 pub fn mark_page(svg: &mut String, page: usize, options: &PdfWriteOptions) -> Result<(), String> {
     let stamp = options.approval_stamp.as_deref().filter(|_| page == 0);
-    if options.watermark.is_none() && stamp.is_none() {
+    if options.watermark.is_none() && stamp.is_none() && options.page_color.is_none() {
         return Ok(());
     }
     let (width, height) = root_size(svg).ok_or("쪽 크기를 읽지 못했습니다.")?;
+    if let Some(color) = options.page_color {
+        paint_page(svg, color, width, height)?;
+    }
+    if options.watermark.is_none() && stamp.is_none() {
+        return Ok(());
+    }
     let end = svg
         .rfind("</svg>")
         .ok_or("쪽 SVG의 끝을 찾지 못했습니다.")?;
@@ -42,17 +48,56 @@ pub fn mark_page(svg: &mut String, page: usize, options: &PdfWriteOptions) -> Re
     Ok(())
 }
 
+/// Paints the page color (`0xRRGGBB`, `배경색 및 이미지 인쇄`) under the page's content: a full-page rectangle right
+/// after the white page rectangle the layout draws before the content (a white one would hide the color), or right
+/// after the root tag when there is none.
+fn paint_page(svg: &mut String, color: u32, width: f32, height: f32) -> Result<(), String> {
+    let root = svg.find("<svg").ok_or("쪽 SVG의 시작을 찾지 못했습니다.")?;
+    let tag_end = root
+        + svg[root..]
+            .find('>')
+            .ok_or("쪽 SVG의 시작 태그가 닫히지 않았습니다.")?
+        + 1;
+    let at = svg[tag_end..]
+        .match_indices("<rect")
+        .find_map(|(start, _)| {
+            let len = svg[tag_end + start..].find("/>")?;
+            let tag = &svg[tag_end + start..tag_end + start + len];
+            let page_sized = number_attr(tag, "x").unwrap_or(0.0) == 0.0
+                && number_attr(tag, "y").unwrap_or(0.0) == 0.0
+                && number_attr(tag, "width").is_some_and(|w| (w - width).abs() < 0.01)
+                && number_attr(tag, "height").is_some_and(|h| (h - height).abs() < 0.01);
+            (page_sized && is_white_fill(tag)).then_some(tag_end + start + len + "/>".len())
+        })
+        .unwrap_or(tag_end);
+    let rect = format!(
+        "<rect x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\" fill=\"#{:06X}\"/>",
+        color & 0x00FF_FFFF
+    );
+    svg.insert_str(at, &rect);
+    Ok(())
+}
+
+fn is_white_fill(rect_attributes: &str) -> bool {
+    ["#fff\"", "#ffffff\"", "#FFFFFF\"", "white\""]
+        .iter()
+        .any(|white| rect_attributes.contains(&format!("fill=\"{white}")))
+}
+
 /// `(width, height)` in user units from the root `<svg>` tag.
 fn root_size(svg: &str) -> Option<(f32, f32)> {
     let start = svg.find("<svg")?;
     let tag = &svg[start..start + svg[start..].find('>')?];
-    let size = |name: &str| -> Option<f32> {
-        let key = format!(" {name}=\"");
-        let from = tag.find(&key)? + key.len();
-        let value: f32 = tag[from..from + tag[from..].find('"')?].parse().ok()?;
-        (value.is_finite() && value > 0.0).then_some(value)
-    };
+    let size = |name: &str| number_attr(tag, name).filter(|value| *value > 0.0);
     Some((size("width")?, size("height")?))
+}
+
+/// The finite number in `name="…"` of a tag.
+fn number_attr(tag: &str, name: &str) -> Option<f32> {
+    let key = format!(" {name}=\"");
+    let from = tag.find(&key)? + key.len();
+    let value: f32 = tag[from..from + tag[from..].find('"')?].parse().ok()?;
+    value.is_finite().then_some(value)
 }
 
 /// Width of `text` in em, counting a Latin character as [`LATIN_EM`] and any other as one.
@@ -194,6 +239,40 @@ mod tests {
         assert!(svg.contains(">기밀문서</text>"));
         assert!(svg.contains(">승인필</text>"));
         assert!(usvg::Tree::from_str(&svg, &usvg::Options::default()).is_ok());
+    }
+
+    fn colored(svg: &str) -> String {
+        let mut svg = svg.to_string();
+        let options = PdfWriteOptions {
+            page_color: Some(0xFFF2CC),
+            ..PdfWriteOptions::default()
+        };
+        mark_page(&mut svg, 2, &options).unwrap();
+        svg
+    }
+
+    #[test]
+    fn the_page_color_goes_right_after_the_white_background_and_before_the_content() {
+        let svg = colored(PAGE);
+        let white = svg.find("fill=\"#fff\"/>").unwrap();
+        let color = svg.find("fill=\"#FFF2CC\"/>").unwrap();
+        assert!(white < color && svg.ends_with("</svg>\n"), "{svg}");
+        usvg::Tree::from_str(&svg, &usvg::Options::default()).expect("a valid SVG");
+    }
+
+    #[test]
+    fn a_page_without_a_background_rectangle_gets_the_color_first() {
+        let page = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"20\">\n<text>가</text>\n</svg>\n";
+        let svg = colored(page);
+        assert!(
+            svg.find("#FFF2CC").unwrap() < svg.find("<text>").unwrap(),
+            "{svg}"
+        );
+    }
+
+    #[test]
+    fn a_page_without_a_page_color_is_not_painted() {
+        assert_eq!(marked(0, &options(None, None)), PAGE);
     }
 
     #[test]

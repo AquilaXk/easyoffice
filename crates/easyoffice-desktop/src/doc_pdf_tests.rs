@@ -433,3 +433,68 @@ fn the_page_number_and_page_count_fields_are_drawn_on_every_page() {
         );
     }
 }
+
+/// Every content stream of the PDF inflated and joined, so the drawing operators can be read.
+fn content_text(pdf: &[u8]) -> String {
+    use std::io::Read;
+    let mut out = String::new();
+    let mut rest = pdf;
+    while let Some(start) = rest
+        .windows(8)
+        .position(|w| w[..6] == *b"stream" && w[6..] == *b"\r\n" || w[..7] == *b"stream\n")
+    {
+        let skip = if rest[start + 6] == b'\r' { 8 } else { 7 };
+        if start >= 3 && rest[start - 3..start] == *b"end" {
+            rest = &rest[start + skip..];
+            continue;
+        }
+        let body = &rest[start + skip..];
+        let Some(end) = body.windows(9).position(|w| w == b"endstream") else {
+            break;
+        };
+        let mut inflated = Vec::new();
+        // A stream that does not inflate is kept as it is (an uncompressed content stream).
+        let text = match flate2::read::ZlibDecoder::new(&body[..end]).read_to_end(&mut inflated) {
+            Ok(_) => &inflated[..],
+            Err(_) => &body[..end],
+        };
+        out.push_str(&String::from_utf8_lossy(text));
+        out.push('\n');
+        rest = &body[end..];
+    }
+    out
+}
+
+/// The fill operator of the page color 0xFFF2CC (`배경색 및 이미지 인쇄`), as the PDF writer prints it.
+const PAGE_COLOR_FILL: &str = "1 0.9490196 0.8 scn";
+
+#[test]
+fn a_page_color_is_painted_under_every_laid_out_page_only_when_asked() {
+    let Some(fonts) = fonts() else { return };
+    let doc = document(120);
+    let plain = hwpx_to_pdf(&hwpx(&doc), &PdfWriteOptions::default(), &fonts).expect("pdf");
+    let painted_options = PdfWriteOptions {
+        print_background: true,
+        page_color: Some(0xFFF2CC),
+        ..PdfWriteOptions::default()
+    };
+    let painted = hwpx_to_pdf(&hwpx(&doc), &painted_options, &fonts).expect("pdf");
+    let pages = page_count(&painted);
+    assert!(pages >= 2, "{pages} pages");
+    assert_eq!(page_count(&plain), pages, "the layout is the same");
+    let off = content_text(&plain);
+    let on = content_text(&painted);
+    assert!(!off.contains(PAGE_COLOR_FILL), "no page color by default");
+    assert_eq!(on.matches(PAGE_COLOR_FILL).count(), pages);
+    let core = DocumentCore::from_bytes(&hwpx(&doc)).expect("layout");
+    let svg = core.render_page_svg_native(0).expect("page");
+    // The layout draws a white page rectangle before the content: the color has to come after it.
+    let mut svg = svg;
+    crate::doc_pdf_marks::mark_page(&mut svg, 0, &painted_options).expect("marks");
+    let white = svg.find("fill=\"#ffffff\"").expect("white page rectangle");
+    let color = svg.find("fill=\"#FFF2CC\"").expect("page color");
+    assert!(white < color, "the page color is hidden by the white page");
+    assert!(color < svg.find("<g clip-path").expect("content"));
+    // The laid-out text is still the text of the pages.
+    assert_searchable(&painted, "본문");
+}

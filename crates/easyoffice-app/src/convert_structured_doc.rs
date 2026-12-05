@@ -48,6 +48,7 @@ pub(crate) fn parse_pdf_options(entries: &JsonObject) -> Result<PdfWriteOptions,
             })
             .transpose()?,
         print_background: opt_bool(obj, "printBackground")?,
+        page_color: None,
     })
 }
 

@@ -1,7 +1,7 @@
 //! IPC round trip and hostile values of the page color and the page border (PD-446): the editor's save payload
 //! (`pageColor`, `pageBorder`) to DOCX and ODT, the opened file's JSON back, and the PDF of the same payload.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use easyoffice_app::{EasyOfficeIpcRouter, ShellWriters};
 use easyoffice_formats::{
@@ -111,11 +111,11 @@ fn the_pdf_option_to_print_the_background_takes_a_bool_only() {
     }
 }
 
-/// A save to PDF with a host that draws pages (the desktop shell) and how many times that host was asked.
-fn host_drawn_pdf_calls(print_background: &str) -> usize {
-    let calls = AtomicUsize::new(0);
+/// A save to PDF with a host that draws pages (the desktop shell): the page color each request asked it to paint.
+fn host_page_colors(print_background: &str) -> Vec<Option<u32>> {
+    let seen = Mutex::new(Vec::new());
     let host = |_: &[u8], options: &PdfWriteOptions| -> Result<Vec<u8>, String> {
-        calls.fetch_add(1, Ordering::SeqCst);
+        seen.lock().unwrap().push(options.page_color);
         Ok(UniversalFormatConverter::encode_rich_pdf(&RichDocument::default(), options).0)
     };
     let writers = ShellWriters {
@@ -133,20 +133,24 @@ fn host_drawn_pdf_calls(print_background: &str) -> usize {
         writers,
     )
     .expect("save ok");
-    calls.load(Ordering::SeqCst)
+    seen.into_inner().unwrap()
 }
 
 #[test]
-fn a_host_that_draws_pages_leaves_a_printed_page_color_to_the_engine() {
-    assert_eq!(host_drawn_pdf_calls(""), 1, "no option: the host draws");
+fn a_host_that_draws_pages_is_asked_for_the_page_color_only_when_the_background_is_printed() {
     assert_eq!(
-        host_drawn_pdf_calls("\"pdf\":{\"printBackground\":false},"),
-        1
+        host_page_colors(""),
+        [None],
+        "no option: the host draws plain"
     );
     assert_eq!(
-        host_drawn_pdf_calls("\"pdf\":{\"printBackground\":true},"),
-        0,
-        "the host's layout has no page color, the engine's PDF draws it"
+        host_page_colors("\"pdf\":{\"printBackground\":false},"),
+        [None]
+    );
+    assert_eq!(
+        host_page_colors("\"pdf\":{\"printBackground\":true},"),
+        [Some(0xE2EFDA)],
+        "the laid-out pages stay the host's and it paints the page color under them"
     );
 }
 
