@@ -6,6 +6,10 @@
   // reference editor (`셀 테두리/배경`, `표/셀 속성`, `셀 너비를 같게`; MIT, Copyright (c) 2025-2026
   // Edward Kim, see THIRD_PARTY_NOTICES.md) and mirror `#sheet-numfmt-dialog` (`sheet-look-ui.js`).
 
+  // The pointer is in screen px, the table in the px of the zoomed page (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
+
   const TWIPS_PER_PX = 15;
   const TWIPS_PER_MM = 1440 / 25.4;
   const MIN_DRAG_PX = 24;
@@ -311,7 +315,7 @@
       if (!table || !root.contains(table)) return null;
       const layout = grid.layoutOf(table);
       const pos = layout.at.get(cell);
-      const rect = cell.getBoundingClientRect?.();
+      const rect = cell.getBoundingClientRect ? screenRect(cell) : undefined;
       const x = Number(ev.clientX);
       if (!pos || !rect || !(rect.width > 0) || !Number.isFinite(x)) return null;
       const rightEdge = rect.right !== undefined ? rect.right : rect.left + rect.width;
@@ -336,7 +340,7 @@
       let nextTwips = startTwips;
 
       const onMove = (moveEv) => {
-        nextTwips = Math.max(MIN_DRAG_PX, Math.round(startPx + ((Number(moveEv.clientX) || 0) - startX))) * TWIPS_PER_PX;
+        nextTwips = Math.max(MIN_DRAG_PX, Math.round(startPx + layoutPx((Number(moveEv.clientX) || 0) - startX))) * TWIPS_PER_PX;
         targetCol.dataset.eoColTwips = String(nextTwips);
         grid.syncTableWidthFromCols(hit.table);
       };

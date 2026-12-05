@@ -4,6 +4,8 @@
   // In-cell data validation widgets (PD-204): drop-down combo arrow/menu for list and comma-delimited
   // multi-select lists, plus interactive toggle checkboxes matching `td[data-dv-box]`.
 
+  // The box of an element in the screen px of the pointer (PD-456).
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
   const BOX_HIT_PX = 10; // half the clickable box, around the cell's center
   const MENU_WIDTH_PX = 96;
 const ARROW_WIDTH_PX = 15; // the combo box arrow cell
@@ -196,7 +198,7 @@ const ARROW_WIDTH_PX = 15; // the combo box arrow cell
     function onClick(ev) {
       const td = ev.target?.closest?.("td[data-dv-box]");
       if (!td || td.classList.contains("editing")) return;
-      const box = td.getBoundingClientRect();
+      const box = screenRect(td);
       const dx = ev.clientX - (box.left + box.right) / 2;
       const dy = ev.clientY - (box.top + box.bottom) / 2;
       if (Math.abs(dx) <= BOX_HIT_PX && Math.abs(dy) <= BOX_HIT_PX) toggleBox(td);

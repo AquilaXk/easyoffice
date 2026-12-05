@@ -74,7 +74,8 @@
       ev.stopPropagation?.();
       const gesture = canvas.beginGesture();
       const x0 = Number(ev.clientX) || 0, y0 = Number(ev.clientY) || 0;
-      const rect = ev.target?.closest?.(".slide-el")?.getBoundingClientRect?.();
+      const card = ev.target?.closest?.(".slide-el");
+      const rect = card?.getBoundingClientRect ? (host.__EASYOFFICE_ZOOM__?.screenRect(card) ?? card.getBoundingClientRect()) : undefined;
       // Screen pixels to stage points: the card is `el.w` points wide.
       const scale = rect && rect.width > 0 ? el.w / rect.width : 1;
       const base = { ...el, crop: el.crop ? { ...el.crop } : undefined };

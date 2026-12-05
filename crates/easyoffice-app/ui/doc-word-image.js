@@ -9,6 +9,10 @@
   // `transform: rotate`, which is what the visual below does; its code is not taken (it renders files, the editor edits a DOM);
   // (2) the selection frame, the undo wrapper and the dialog-free commands of the editor are used; (3) the handle drags are new.
 
+  // The pointer is in screen px, the picture in the px of the zoomed page (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
+
   const M = () => host.__EASYOFFICE_DOC_WORD_MODEL__;
   const api = () => host.__EASYOFFICE_DOC_IMAGE_API__;
   const ROTATE_SNAP_DEGREES = 15;
@@ -71,7 +75,7 @@
 
   function dragRotation(document, img, startEvent) {
     const before = M().imageLayoutOf(img);
-    const rect = img.getBoundingClientRect?.() ?? { left: 0, top: 0, width: 0, height: 0 };
+    const rect = img.getBoundingClientRect ? screenRect(img) : { left: 0, top: 0, width: 0, height: 0 };
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     let latest = before;
@@ -94,8 +98,8 @@
     const limit = M().MAX_CROP_SIDE;
     let latest = before;
     const onMove = (ev) => {
-      const dx = ((Number(ev.clientX) - x0) / width) * 100000;
-      const dy = ((Number(ev.clientY) - y0) / height) * 100000;
+      const dx = (layoutPx(Number(ev.clientX) - x0) / width) * 100000;
+      const dy = (layoutPx(Number(ev.clientY) - y0) / height) * 100000;
       const crop = { ...before.crop };
       if (dir === "w") crop.left = before.crop.left + dx;
       if (dir === "e") crop.right = before.crop.right - dx;

@@ -5,6 +5,9 @@
 (function (host) {
   "use strict";
 
+  // A distance the pointer moved on the screen, in the px of the zoomed sheet (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+
   const MIN_DRAG_PX = 16;
   const MIN_DIALOG_PX = 1;
   const MAX_SIZE_PX = 4096;
@@ -310,8 +313,8 @@
 
     function onDragMove(ev) {
       if (!activeDrag) return;
-      const dx = (Number(ev.clientX) || 0) - activeDrag.startX;
-      const dy = (Number(ev.clientY) || 0) - activeDrag.startY;
+      const dx = layoutPx((Number(ev.clientX) || 0) - activeDrag.startX);
+      const dy = layoutPx((Number(ev.clientY) || 0) - activeDrag.startY);
       if (dx === 0 && dy === 0 && !activeDrag.moved) return;
       activeDrag.moved = true;
       if (activeDrag.kind === "move") {

@@ -669,7 +669,7 @@
     function startPointerDrag(mode, dir, ev, el, card) {
       const stageBox = $("slide-stage-box");
       if (!stageBox) return;
-      const rect = stageBox.getBoundingClientRect(), stage = stageSizeOf(currentAspect(), currentOrientation());
+      const rect = host.__EASYOFFICE_ZOOM__?.screenRect(stageBox) ?? stageBox.getBoundingClientRect(), stage = stageSizeOf(currentAspect(), currentOrientation());
       const preSnap = captureWorkspaceSnapshot(false);
       preSnap.slides = structuredClone(deck);
       const layer = $("slide-canvas-layer");
@@ -696,7 +696,7 @@
       const gesture = beginGesture();
       let moved = false;
       const snaps = groups.snapshot(members), center = groups.centerOf(members);
-      const stageRect = $("slide-stage-box").getBoundingClientRect(), stage = stageSizeOf(currentAspect(), currentOrientation());
+      const stageBox = $("slide-stage-box"), stageRect = host.__EASYOFFICE_ZOOM__?.screenRect(stageBox) ?? stageBox.getBoundingClientRect(), stage = stageSizeOf(currentAspect(), currentOrientation());
       const origin = { x: stageRect.left + (center.x / stage.w) * stageRect.width, y: stageRect.top + (center.y / stage.h) * stageRect.height };
       const angleAt = (e) => (Math.atan2((e.clientY || 0) - origin.y, (e.clientX || 0) - origin.x) * 180) / Math.PI;
       const start = angleAt(ev);

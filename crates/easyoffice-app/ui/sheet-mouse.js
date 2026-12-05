@@ -1,6 +1,11 @@
 (function (host) {
   "use strict";
 
+  // A distance the pointer moved on the screen in the px of the zoomed grid, and the box of an element in the screen px of the
+  // pointer (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
+
   // The mouse of the sheet grid: a press selects a cell or a whole row or column, a drag extends the range (or the point of a
   // formula, or a fill), the edge of a column header resizes it and a double click edits the cell. `sheet-input.js` owns the selection
   // and the edit modes; this module only reads the events and calls them.
@@ -66,7 +71,7 @@
       if (!vp || typeof vp.getBoundingClientRect !== "function") return;
       const viewportHeight = vp.clientHeight;
       if (typeof viewportHeight !== "number" || Number.isNaN(viewportHeight) || viewportHeight <= 0) return;
-      const rect = vp.getBoundingClientRect();
+      const rect = screenRect(vp);
       if (ev.clientY > rect.bottom - 10) vp.scrollTop += 48;
       else if (ev.clientY < rect.top + 36) vp.scrollTop -= 48;
       if (ev.clientX > rect.right - 10) vp.scrollLeft += 96;
@@ -75,7 +80,7 @@
 
     function onMouseMove(ev) {
       if (resize) {
-        grid.applyColWidth(resize.col, resize.startW + (ev.clientX - resize.startX));
+        grid.applyColWidth(resize.col, resize.startW + layoutPx(ev.clientX - resize.startX));
         return;
       }
       if (drag && !drag.moved && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY) && (ev.clientX !== drag.startX || ev.clientY !== drag.startY)) {

@@ -5,6 +5,8 @@
 
   const RH = host.__EASYOFFICE_SHEET_ROW_HEIGHT__;
   const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
+  // A distance the pointer moved on the screen, in the px of the zoomed grid (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
 
   function createRowResize(deps) {
     const { document, grid, getActiveSheetName, getRange, getSelection, commitIfEditing, snapshotDomSheetCells, sheetDataStore, sheetHistory, enqueueWorkspaceHistoryOp, drainInFlightSheetWork } = deps;
@@ -58,12 +60,13 @@
 
     function onMouseMove(ev) {
       if (!drag) return;
+      const height = drag.startH + layoutPx(ev.clientY - drag.startY);
       if (drag.all) {
         drag.moved = true;
-        applyAll(drag.name, RH.defaultPtOf(drag.startH + ev.clientY - drag.startY), new Map());
+        applyAll(drag.name, RH.defaultPtOf(height), new Map());
         return;
       }
-      const next = RH.withHeight(drag.before, drag.first, drag.last, drag.startH + ev.clientY - drag.startY);
+      const next = RH.withHeight(drag.before, drag.first, drag.last, height);
       if (next === null) {
         say("행 높이를 지정한 행이 너무 많음");
         return;

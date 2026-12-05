@@ -4,6 +4,9 @@
 (function (host) {
   "use strict";
 
+  // The boxes of the grid are read in screen px and the cell grows in the px of the zoomed grid (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
   const GAP = 5;
   const BORDER = 2;
 
@@ -41,7 +44,7 @@
       const vp = viewport();
       if (!vp || typeof vp.getBoundingClientRect !== "function") return NaN;
       const scrollbarW = (vp.offsetWidth || 0) - (vp.clientWidth || 0);
-      return vp.getBoundingClientRect().right - scrollbarW - td.getBoundingClientRect().left;
+      return layoutPx(screenRect(vp).right - screenRect(td).left) - scrollbarW;
     }
 
     function probeHeight(td, w, wrap) {

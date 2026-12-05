@@ -4,6 +4,8 @@
 (function (host) {
   "use strict";
 
+  // The box of an element in the screen px of the pointer (PD-456).
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
   const CELL = "td.base-grid-cell", COL_TH = "th.base-grid-th", ROW_IDX = "td.base-row-index";
   const ROW_CONTROLS = "td.base-grid-cell input, td.base-grid-cell select, td.base-grid-cell button, td.base-grid-cell a, button.base-row-delete-btn";
   const ACTIVE_ID = "base-active-cell";
@@ -496,13 +498,13 @@
       if (drag.kind === "row") {
         const tr = ev.target?.closest?.("tr.base-grid-row"), item = tr ? ctx.win.itemOf(tr) : undefined;
         if (item !== undefined && !ctx.win.isGroup(item) && item + 1 !== sel.cr) { setSel({ ...sel, span: null, cr: item + 1 }, false); return; }
-        const box = ctx.wrap.getBoundingClientRect(), dr = ev.clientY < box.top ? -1 : ev.clientY > box.bottom ? 1 : 0;
+        const box = screenRect(ctx.wrap), dr = ev.clientY < box.top ? -1 : ev.clientY > box.bottom ? 1 : 0;
         if (dr !== 0) setSel({ ...N.selectionAfter(ctx.view, sel, { t: "move", dr, dc: 0, extend: true }, 1), cc: ctx.fields.length }, true);
         return;
       }
       const td = ev.target?.closest?.(CELL), at = td && coordsOf(td);
       if (at) { if (at.r !== sel.cr || at.c !== sel.cc) setSel({ ...sel, span: null, cr: at.r, cc: at.c }, false); return; }
-      const box = ctx.wrap.getBoundingClientRect(), dr = ev.clientY < box.top ? -1 : ev.clientY > box.bottom ? 1 : 0;
+      const box = screenRect(ctx.wrap), dr = ev.clientY < box.top ? -1 : ev.clientY > box.bottom ? 1 : 0;
       if (dr !== 0) setSel(N.selectionAfter(ctx.view, sel, { t: "move", dr, dc: 0, extend: true }, 1), true);
     }
 

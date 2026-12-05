@@ -6,6 +6,8 @@
   // the rules, merges, hidden rows and widths (`structure` session action); this module sends the
   // request, applies the answer to the model as ONE undoable step and redraws.
 
+  // The box of an element in the screen px of the pointer (PD-456).
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
   const MAX_ROWS_PER_EDIT = 10000;
   const MAX_COLS_PER_EDIT = 256;
   const MAX_HIDDEN_ROWS = 100000;
@@ -796,7 +798,7 @@
       if (fitFromEdge(ev)) return;
       const th = ev.target?.closest?.("#pane-sheet th[data-hidden-run]");
       if (!th) return;
-      const box = th.getBoundingClientRect();
+      const box = screenRect(th);
       const axis = th.dataset.col ? "col" : "row";
       const offset = axis === "col" ? ev.clientX - box.left : ev.clientY - box.top;
       if (offset > EDGE_HIT_PX) return;

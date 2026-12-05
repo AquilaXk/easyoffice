@@ -7,6 +7,8 @@
   // held, a line moved by dragging it and dropped off the stage to delete it. They belong to the deck (`guides`, `showGuides` on
   // the first slide like the other deck settings of `slide-ext.js`) and are saved as `p:guideLst` of `ppt/viewProps.xml`
   // (`rich_slide_guides.rs`). The snap itself is `slide-snap.js`: the guides are extra targets of its smart guides.
+  // The box of an element in the screen px of the pointer (PD-456).
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
   const MAX_GUIDES = 64;
   const MAX_POS_PT = 4000;
   const PT_PER_CM = 72 / 2.54;
@@ -116,7 +118,7 @@
     // Dragging a guide line: it follows the pointer, Ctrl leaves a copy behind, and a line dropped off the stage is deleted.
     function dragGuide(ev, idx) {
       const box = $("slide-stage-box");
-      const rect = box?.getBoundingClientRect?.();
+      const rect = box?.getBoundingClientRect ? screenRect(box) : undefined;
       if (!rect || rect.width <= 0 || rect.height <= 0) return;
       ev.preventDefault?.();
       ev.stopPropagation?.();

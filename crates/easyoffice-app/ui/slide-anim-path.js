@@ -133,7 +133,7 @@
       overlay.focus();
       overlay.addEventListener("click", (ev) => {
         if (ev.detail > 1 || drawing.points.length > MAX_DRAWN_POINTS) return;
-        const r = overlay.getBoundingClientRect();
+        const r = host.__EASYOFFICE_ZOOM__?.screenRect(overlay) ?? overlay.getBoundingClientRect();
         drawing.points.push([((ev.clientX - r.left) / (r.width || 1)) * size.w, ((ev.clientY - r.top) / (r.height || 1)) * size.h]);
         paintDrawing();
       });

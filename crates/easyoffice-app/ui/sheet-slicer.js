@@ -5,6 +5,9 @@
 (function (host) {
   "use strict";
 
+  // A distance the pointer moved on the screen, in the px of the zoomed sheet (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+
   const MAX_SLICERS_PER_TABLE = 64;
   const MAX_SLICERS_PER_PIVOT = 32;
   const MAX_SLICERS_TOTAL = 256;
@@ -453,8 +456,8 @@
         let curLeft = initialLeft;
         let curTop = initialTop;
         const onMove = (mv) => {
-          curLeft = Math.max(0, Math.min(MAX_POS, Math.round(initialLeft + Number(mv.clientX || 0) - startX)));
-          curTop = Math.max(0, Math.min(MAX_POS, Math.round(initialTop + Number(mv.clientY || 0) - startY)));
+          curLeft = Math.max(0, Math.min(MAX_POS, Math.round(initialLeft + layoutPx(Number(mv.clientX || 0) - startX))));
+          curTop = Math.max(0, Math.min(MAX_POS, Math.round(initialTop + layoutPx(Number(mv.clientY || 0) - startY))));
           cardEl.style.left = curLeft + "px";
           cardEl.style.top = curTop + "px";
         };

@@ -14,6 +14,8 @@
   // selected totals-row cell (`td.totals-cell.selected-cell::after`) and with Alt+Down.
 
   // [id (`totalsRowFunction`), label, `SUBTOTAL` code]: the 101-111 codes skip the rows a filter hides.
+  // The box of an element in the screen px of the pointer (PD-456).
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
   const FUNCTIONS = [
     ["none", "없음", 0],
     ["average", "평균", 101],
@@ -154,7 +156,7 @@
     function onMouseDown(ev) {
       const td = ev.target?.closest?.("td.totals-cell.selected-cell");
       if (!td || (ev.button ?? 0) !== 0) return;
-      const box = td.getBoundingClientRect();
+      const box = screenRect(td);
       if (ev.clientX < box.right - HIT_PX) return;
       ev.preventDefault();
       ev.stopPropagation();

@@ -2,15 +2,12 @@ import assert from "node:assert/strict";
 
 // The screen zoom (`stage.style.zoom` of the canvas, `card.style.zoom` of the print preview) in a real browser engine.
 //
-// CSS `zoom` has two behaviors in the wild. Before its standardization (WebKit before Safari 26.4, the build the macOS CI runner
+// CSS `zoom` has two behaviors in the wild. Before its standardization (WebKit before 26.4: the build the macOS CI runner
 // downloads is WebKit 26.0, and the WebKitGTK of older distributions) `getBoundingClientRect` of a zoomed element answers in the
 // unzoomed units of the element; after it (Chromium 128+, WebKit 26.4+) in screen units. Both draw the same pixels and hit-test
 // alike. A step here therefore measures what the engine drew and hit-tested: the box of the protocol (`locator.boundingBox`, the
 // place a click aims at on both behaviors), the element under a point and what a click or a drag changes. Nothing is read from
-// `getBoundingClientRect` of a zoomed element, so a step gives one verdict for either behavior.
-//
-// `zoomSteps` hold what works on every engine and gate the run. `zoomDefects` hold what is known to be wrong: a step there
-// prints what is wrong and passes, and says so when the defect is gone (then it moves to `zoomSteps`).
+// `getBoundingClientRect` of a zoomed element in a check, so a step gives one verdict for either behavior (PD-456).
 
 const EDITOR = "#doc-editor";
 const SLIDE = "#slide-stage-box";
@@ -21,7 +18,12 @@ const setZoom = async (page, percent) => {
   await page.waitForFunction((p) => document.querySelector(".canvas-stage").style.zoom === `${p}%`, percent);
 };
 const near = (actual, expected, tolerance, what) => assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual} is not within ${tolerance} of ${expected}`);
-const boxOf = (page, selector) => page.locator(selector).first().boundingBox();
+// The box on the screen of the first match, once it is there (a zoom change redraws the grid).
+const boxOf = async (page, selector) => {
+  const target = page.locator(selector).first();
+  await target.waitFor({ state: "visible" });
+  return target.boundingBox();
+};
 const center = (box) => [box.x + box.width / 2, box.y + box.height / 2];
 
 // For the log of the run: what `getBoundingClientRect` says of a zoomed element next to what the protocol says it is.
@@ -30,11 +32,26 @@ const said = async (page, selector) => {
   return `getBoundingClientRect says ${Math.round(rect)} of ${Math.round((await boxOf(page, selector)).width)} px`;
 };
 
-async function dragBy(page, from, dx) {
+async function dragBy(page, from, dx, dy = 0) {
   await page.mouse.move(from[0], from[1]);
   await page.mouse.down();
-  await page.mouse.move(from[0] + dx, from[1], { steps: 6 });
+  await page.mouse.move(from[0] + dx, from[1] + dy, { steps: 6 });
   await page.mouse.up();
+}
+
+// A real PNG of the given size, made by the page's own canvas, inserted as a picture and selected.
+async function insertPicture(page, width, height) {
+  await page.click(`${EDITOR} p`);
+  await page.evaluate(async ([w, h]) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d").fillRect(0, 0, w, h);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    window.__EASYOFFICE_DOC_IMAGE_API__.insertImageBytes(new Uint8Array(await blob.arrayBuffer()), "표본.png");
+  }, [width, height]);
+  await page.waitForSelector(`${EDITOR} img.doc-inline-image`);
+  await page.click(`${EDITOR} img.doc-inline-image`);
 }
 
 export const zoomSteps = {
@@ -77,6 +94,24 @@ export const zoomSteps = {
       near(grown.width / base.width, 150 / first, 0.03, "the width of the card follows the zoom");
       near(grown.height / base.height, 150 / first, 0.03, "the height of the card follows the zoom");
     }],
+
+    ["screen zoom 150%: the frame of a selected picture sits on it, and its east handle grows it by what the pointer moved", async (page) => {
+      await insertPicture(page, 120, 80);
+      await setZoom(page, 150);
+      const frame = "#doc-image-resizer";
+      const picture = `${EDITOR} img.doc-inline-image`;
+      await page.click(picture);
+      await page.waitForSelector(`${frame}:not([hidden])`);
+      const on = await boxOf(page, picture);
+      const around = await boxOf(page, frame);
+      near(around.x, on.x, 3, "the frame starts where the picture starts");
+      near(around.y, on.y, 3, "the frame starts at the top of the picture");
+      near(around.width, on.width, 3, "the frame is as wide as the picture");
+      const handle = await boxOf(page, `${frame} [data-resize-dir="e"]`);
+      await dragBy(page, center(handle), 30);
+      const after = await boxOf(page, picture);
+      near(after.width - on.width, 30, 3, "the picture grew by the 30 screen px the pointer moved");
+    }],
   ],
 
   sheet: [
@@ -99,38 +134,28 @@ export const zoomSteps = {
       const picked = await page.$$eval("#pane-sheet td.in-range, #pane-sheet td.selected-cell", (cells) => cells.map((c) => c.dataset.cell).sort((a, b) => a.localeCompare(b)));
       assert.deepEqual(picked, ["B3", "B4", "C3", "C4"], "the drag from B3 to C4 selects the four cells it crossed");
     }],
-  ],
-};
 
-// A defect step runs the body of a check that fails today. It passes either way and prints which.
-const knownDefect = (why, [name, body]) => [
-  `known defect, ${name}`,
-  async (page) => {
-    try {
-      await body(page);
-    } catch (err) {
-      console.log(`     known defect (${why}): ${String(err.message).split("\n")[0]}`);
-      return;
-    }
-    console.log("     the defect is gone on this engine");
-  },
-];
-
-export const zoomDefects = {
-  sheet: [
-    knownDefect("the pointer deltas of the canvas are taken as layout px on every engine", ["screen zoom 150%: a drag of a column header edge widens the column by what the pointer moved on the screen", async (page) => {
+    ["screen zoom 150%: a drag of a column header edge widens the column by what the pointer moved on the screen", async (page) => {
       await setZoom(page, 150);
       await page.waitForSelector(th("B"), { state: "visible" });
       const header = await boxOf(page, th("B"));
-      const y = header.y + header.height / 2;
-      await dragBy(page, [header.x + header.width - 2, y], 30);
-      const after = (await boxOf(page, th("B"))).width;
-      near(after - header.width, 30, 3, "the column grew by the 30 screen px the pointer moved");
-    }]),
+      await dragBy(page, [header.x + header.width - 2, header.y + header.height / 2], 30);
+      near((await boxOf(page, th("B"))).width - header.width, 30, 3, "the column grew by the 30 screen px the pointer moved");
+    }],
+
+    ["screen zoom 150%: a drag of a row header edge makes the row taller by what the pointer moved on the screen", async (page) => {
+      await setZoom(page, 150);
+      const row = '#pane-sheet th[data-row="3"]';
+      await page.waitForSelector(row, { state: "visible" });
+      const header = await boxOf(page, row);
+      const edge = await boxOf(page, `${row} .row-resizer`);
+      await dragBy(page, center(edge), 0, 30);
+      near((await boxOf(page, row)).height - header.height, 30, 4, "the row grew by the 30 screen px the pointer moved");
+    }],
   ],
 
   slide: [
-    knownDefect("`vh` in the stage width is not zoomed the same way on the engines before the standardization", ["screen zoom 100% to 150%: the slide is not drawn smaller and keeps its ratio", async (page) => {
+    ["screen zoom 100% to 150%: the slide is not drawn smaller and keeps its ratio", async (page) => {
       const before = await boxOf(page, SLIDE);
       await setZoom(page, 150);
       await page.waitForTimeout(200);
@@ -138,9 +163,9 @@ export const zoomDefects = {
       console.log(`     engine: slide ${Math.round(before.width)}x${Math.round(before.height)} at 100%, ${Math.round(after.width)}x${Math.round(after.height)} at 150%, ${await said(page, SLIDE)}`);
       assert.ok(after.width >= before.width - 1, `the slide at 150% (${Math.round(after.width)}) is narrower than at 100% (${Math.round(before.width)})`);
       near(after.width / after.height, before.width / before.height, 0.02, "the ratio of the slide");
-    }]),
+    }],
 
-    knownDefect("the drag scale divides screen px by `getBoundingClientRect`, which is unzoomed on the engines before the standardization", ["screen zoom 150%: an object follows a drag of the pointer by the same screen distance", async (page) => {
+    ["screen zoom 150%: an object follows a drag of the pointer by the same screen distance", async (page) => {
       await setZoom(page, 150);
       await page.waitForTimeout(200);
       const id = await page.evaluate(() => window.__EASYOFFICE_SLIDE_CANVAS__.addElement({ kind: "textbox", x: 100, y: 100, w: 400, h: 120, text: "끌기" })?.id);
@@ -154,6 +179,24 @@ export const zoomDefects = {
       const expected = 100 + 60 * (slideWidth / stage.width);
       near(moved, expected, 4, `the object moved by 60 screen px: x = ${moved}, expected ${expected.toFixed(1)}`);
       near((await boxOf(page, card)).x - box.x, 60, 3, "and it is drawn 60 screen px further");
-    }]),
+    }],
+
+    ["screen zoom 150%: the rotate handle turns an object to the side the pointer went", async (page) => {
+      await setZoom(page, 150);
+      await page.waitForTimeout(200);
+      const id = await page.evaluate(() => window.__EASYOFFICE_SLIDE_CANVAS__.addElement({ kind: "textbox", x: 100, y: 100, w: 400, h: 120, text: "돌리기" })?.id);
+      const card = `#slide-canvas-layer [data-element-id="${id}"]`;
+      await page.waitForSelector(card);
+      await page.evaluate((i) => window.__EASYOFFICE_SLIDE_CANVAS__.selectElement(i), id);
+      await page.waitForSelector(`${card} .slide-el-rotate`);
+      const [cx, cy] = center(await boxOf(page, card));
+      const grip = center(await boxOf(page, `${card} .slide-el-rotate`));
+      await page.mouse.move(grip[0], grip[1]);
+      await page.mouse.down();
+      await page.mouse.move(cx + 200, cy, { steps: 6 });
+      await page.mouse.up();
+      const turned = await page.evaluate((i) => window.__EASYOFFICE_SLIDE_CANVAS__.getElements().find((e) => e.id === i).rot, id);
+      near(turned, 90, 12, "the handle went from above the center to its right");
+    }],
   ],
 };

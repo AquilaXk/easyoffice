@@ -247,12 +247,14 @@ select:focus-visible,
   gap: 14px;
 }
 /* The stage letterboxes inside the available column: its width is capped by the viewport height
-   so the deck ratio (16:9 / 4:3 / A4 landscape) holds from 1024x680 up; text uses container units. */
+   so the deck ratio (16:9 / 4:3 / A4 landscape) holds from 1024x680 up; text uses container units.
+   The stage sits in the zoomed canvas: `100vh` is zoomed there by the engines that follow the standardized `zoom` and not by the
+   ones before it, while a px length is zoomed by both. `--window-height` (`zoom-range.js`) is the height of the window in px (PD-456). */
 .slide-stage {
   --slide-ratio: 1.7778;
   position: relative;
   container-type: inline-size;
-  width: min(100%, max(320px, calc((100vh - var(--slide-chrome-height, 330px)) * var(--slide-ratio))));
+  width: min(100%, max(320px, calc((var(--window-height, 100vh) - var(--slide-chrome-height, 330px)) * var(--slide-ratio))));
   aspect-ratio: 16 / 9;
   margin-inline: auto;
   padding: 0;

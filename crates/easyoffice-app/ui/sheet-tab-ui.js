@@ -6,6 +6,9 @@
   // midpoint detection (`drop-before` / `drop-end`).
 
   const names = host.__EASYOFFICE_SHEET_TAB_NAMES__;
+  // The pointer is in screen px; the tab buttons move in the px of the zoomed bar (PD-456).
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
   const DRAG_START_PX = 4;
 
   function dropSlot(items, x) {
@@ -246,7 +249,7 @@
         index: buttons.indexOf(tab),
         startX: ev.clientX,
         items: buttons.map((b) => {
-          const box = b.getBoundingClientRect();
+          const box = screenRect(b);
           return { left: box.left, width: box.width };
         }),
         moved: false,
@@ -275,7 +278,7 @@
       const { target, offsets } = dragTarget(drag.items, drag.index, dx);
       drag.target = target;
       tabButtons().forEach((btn, i) => {
-        btn.style.transform = offsets[i] ? "translateX(" + offsets[i] + "px)" : "";
+        btn.style.transform = offsets[i] ? "translateX(" + layoutPx(offsets[i]) + "px)" : "";
         btn.classList.toggle("dragging", i === drag.index);
       });
     }

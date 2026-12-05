@@ -445,8 +445,8 @@
   function applyZoomStepDelta(delta) {
     applyZoomPercent(host.__EASYOFFICE_ZOOM_RANGE__.step(activeModule, Number(localRibbonState.zoomPercent || 100), delta));
   }
-  // The sheet's view restores a sheet's own zoom through this (`sheet-view-live.js`) and BOARD shares it too.
-  host.__EASYOFFICE_ZOOM__ = { apply: applyZoomPercent, syncExternal: syncExternalZoom, current: () => Number(localRibbonState.zoomPercent || 100) };
+  // The sheet's view restores a sheet's own zoom through this (`sheet-view-live.js`) and BOARD shares it too; `zoom-range.js` adds `scale`, `toLayout`, `screenRect`.
+  host.__EASYOFFICE_ZOOM__ = Object.assign(host.__EASYOFFICE_ZOOM__ || {}, { apply: applyZoomPercent, syncExternal: syncExternalZoom, current: () => Number(localRibbonState.zoomPercent || 100) });
 
   function setupStaticNavigationHandlers() {
     const zoomOutBtn = document.getElementById("btn-zoom-out");
@@ -664,9 +664,9 @@
         if (!slideLaserActive) return;
         const dot = document.getElementById("slide-laser-dot");
         if (!dot) return;
-        const rect = slideStageBox.getBoundingClientRect();
-        const x = Math.max(8, Math.min(rect.width - 8, ev.clientX - rect.left));
-        const y = Math.max(8, Math.min(rect.height - 8, ev.clientY - rect.top));
+        const zoom = host.__EASYOFFICE_ZOOM__, rect = zoom.screenRect(slideStageBox);
+        const x = Math.max(8, Math.min(zoom.toLayout(rect.width) - 8, zoom.toLayout(ev.clientX - rect.left)));
+        const y = Math.max(8, Math.min(zoom.toLayout(rect.height) - 8, zoom.toLayout(ev.clientY - rect.top)));
         dot.style.left = x + "px";
         dot.style.top = y + "px";
       });

@@ -3,6 +3,9 @@
 (function (host) {
   "use strict";
 
+  // A distance the pointer moved on the screen, in the px of the zoomed datasheet (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+
   const HEADER_EXTRA_PX = 82, CELL_EXTRA_PX = 24, GLYPH_MAX_PX = 16, MAX_FIT_MEASURES = 50000;
   const CORNER_PX = 56, DEFAULT_COL_PX = 144, SAMPLE_ROWS = 40;
   const AUTO_GROW_TYPES = new Set(["relation", "multiSelect", "formula", "select"]);
@@ -111,7 +114,7 @@
     function onDocMouseMove(ev) {
       if (!drag) return;
       if (drag.kind === "col") {
-        const next = clamp(drag.startW + (ev.clientX - drag.startX), MIN_COL_PX, MAX_COL_PX);
+        const next = clamp(drag.startW + layoutPx(ev.clientX - drag.startX), MIN_COL_PX, MAX_COL_PX);
         if (next === drag.curW) return;
         drag.moved = true; drag.curW = next;
         drag.col.style.width = next + "px";
@@ -120,7 +123,7 @@
         for (const c of drag.colgroup.childNodes) sum += Number.parseFloat(c.style.width) || DEFAULT_COL_PX;
         drag.tbl.style.width = sum + "px";
       } else {
-        const next = clamp(drag.startH + (ev.clientY - drag.startY), MIN_ROW_PX, MAX_ROW_PX);
+        const next = clamp(drag.startH + layoutPx(ev.clientY - drag.startY), MIN_ROW_PX, MAX_ROW_PX);
         if (next === drag.curH) return;
         drag.moved = true; drag.curH = next;
         ctx?.win?.previewRowHeight?.(next);

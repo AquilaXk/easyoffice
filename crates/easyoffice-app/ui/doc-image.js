@@ -1,6 +1,10 @@
 (function (host) {
   "use strict";
 
+  // The pointer and the box of an element are in screen px, the picture and its frame in the px of the zoomed page (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
+
   // Document inline picture insertion, selection, handle resize, size dialog and deletion.
   // UI labels follow the reference editor's Korean locale (`그림`, `크기`, `너비`, `높이`, `비율 유지`,
   // `원래 크기로`, `개체 지우기`; MIT, Copyright (c) 2025-2026 Edward Kim, see THIRD_PARTY_NOTICES.md).
@@ -178,17 +182,17 @@
         return;
       }
       const container = box.parentElement;
-      const imgRect = selectedImg.getBoundingClientRect?.() || { left: 0, top: 0 };
-      const conRect = container?.getBoundingClientRect?.() || { left: 0, top: 0 };
+      const imgRect = selectedImg.getBoundingClientRect ? screenRect(selectedImg) : { left: 0, top: 0 };
+      const conRect = container?.getBoundingClientRect ? screenRect(container) : { left: 0, top: 0 };
       const turned = selectedImg.style.transform || "";
       const wPx = Number.parseFloat(selectedImg.style.width) || Math.max(MIN_RESIZE_PX, Math.round((Number(selectedImg.dataset.eoImageWidthEmu) || 952500) / EMU_PER_PX));
       const hPx = Number.parseFloat(selectedImg.style.height) || Math.max(MIN_RESIZE_PX, Math.round((Number(selectedImg.dataset.eoImageHeightEmu) || 952500) / EMU_PER_PX));
       box.hidden = false;
       // A turned picture's rectangle is its bounding box: the frame is centred on it and turned the same way.
-      const insetX = turned ? ((imgRect.width || wPx) - wPx) / 2 : 0;
-      const insetY = turned ? ((imgRect.height || hPx) - hPx) / 2 : 0;
-      box.style.left = Math.round(imgRect.left - conRect.left + (container?.scrollLeft || 0) + insetX) + "px";
-      box.style.top = Math.round(imgRect.top - conRect.top + (container?.scrollTop || 0) + insetY) + "px";
+      const insetX = turned ? ((layoutPx(imgRect.width || 0) || wPx) - wPx) / 2 : 0;
+      const insetY = turned ? ((layoutPx(imgRect.height || 0) || hPx) - hPx) / 2 : 0;
+      box.style.left = Math.round(layoutPx(imgRect.left - conRect.left) + (container?.scrollLeft || 0) + insetX) + "px";
+      box.style.top = Math.round(layoutPx(imgRect.top - conRect.top) + (container?.scrollTop || 0) + insetY) + "px";
       box.style.transform = turned;
       box.style.width = Math.round(wPx) + "px";
       box.style.height = Math.round(hPx) + "px";
@@ -347,8 +351,8 @@
       let nextH = startH;
 
       const onMove = (moveEv) => {
-        const dx = (Number(moveEv.clientX) || 0) - startX;
-        const dy = (Number(moveEv.clientY) || 0) - startY;
+        const dx = layoutPx((Number(moveEv.clientX) || 0) - startX);
+        const dy = layoutPx((Number(moveEv.clientY) || 0) - startY);
         if (dir === "e") {
           nextW = clamp(Math.round(startW + dx), MIN_RESIZE_PX, MAX_RESIZE_PX);
           nextH = startH;

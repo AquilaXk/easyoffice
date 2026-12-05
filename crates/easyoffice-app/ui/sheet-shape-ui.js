@@ -4,6 +4,8 @@
   // Worksheet floating vector shapes and text boxes (ECMA-376 §20.5.2.29 <xdr:sp>, PD-425).
   // Mirrors `sheet-media-ui.js` anchoring, drag/resize, protection guard, and 1-step sheetHistory undo/redo.
   const SVG_NS = "http://www.w3.org/2000/svg";
+  // A distance the pointer moved on the screen, in the px of the zoomed sheet (PD-456).
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
   const MIN_DRAG_PX = 24;
   const MAX_SIZE_PX = 4096;
   const MAX_POS_PX = 50000000;
@@ -342,8 +344,8 @@
 
     function handlePointerMove(ev) {
       if (!activeDrag) return;
-      const dx = (Number(ev.clientX) || 0) - activeDrag.startX;
-      const dy = (Number(ev.clientY) || 0) - activeDrag.startY;
+      const dx = layoutPx((Number(ev.clientX) || 0) - activeDrag.startX);
+      const dy = layoutPx((Number(ev.clientY) || 0) - activeDrag.startY);
       if (dx !== 0 || dy !== 0) activeDrag.moved = true;
       if (activeDrag.mode === "move") {
         activeDrag.curGx = clamp(Math.round(activeDrag.origGx + dx), 0, MAX_POS_PX);

@@ -13,6 +13,8 @@
   // `.sb-hl-swatch` swatches (the style bar's highlight palette); it lists the colours the conditional formats give the
   // column and is off when the column has fewer than two kinds.
 
+  // The box of an element in the screen px of the pointer (PD-456).
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
   const ROW_H = 22; // the height of a field in a dialog (`.dialog-input`)
   const LIST_ROWS = 10;
   const BUFFER_ROWS = 3;
@@ -48,7 +50,7 @@
     function onMouseDown(ev) {
       const td = ev.target?.closest?.("td.filter-head");
       if (!td || (ev.button ?? 0) !== 0) return;
-      const box = td.getBoundingClientRect();
+      const box = screenRect(td);
       if (ev.clientX < box.right - HIT_PX || ev.clientY < box.bottom - HIT_PX) return;
       const owner = ownerAt(td._row, td._col);
       if (owner === undefined) return;

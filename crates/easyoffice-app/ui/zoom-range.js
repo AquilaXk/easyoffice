@@ -39,5 +39,51 @@
     slider.max = String(range.max);
   }
 
+  // What the zoom of the canvas stage (`.canvas-stage` takes CSS `zoom`) does to the numbers the page reads. The pointer
+  // (`clientX`) is in screen px and so is the box of a zoomed element in an engine that follows the standardized `zoom`
+  // (Chromium 128+, WebKit 26.4+). Before it, WebKit answers `getBoundingClientRect` in the unzoomed units of the element
+  // (PD-456). `screenRect` is the box in screen px on both; `toLayout` turns a distance the pointer moved into the px of the
+  // layout the stage holds (a column width, a position of an object).
+  const STAGE = ".canvas-stage";
+  let rectInScreenUnits = null;
+
+  // True when `getBoundingClientRect` of a zoomed element answers in screen px; asked once with a 10px box at `zoom: 2`.
+  function reportsScreenUnits() {
+    if (rectInScreenUnits !== null) return rectInScreenUnits;
+    const probe = host.document.createElement("div");
+    Object.assign(probe.style, { position: "absolute", left: "-100px", top: "0", width: "10px", height: "10px", zoom: "2", visibility: "hidden" });
+    host.document.body.appendChild(probe);
+    const width = probe.getBoundingClientRect().width;
+    probe.remove();
+    rectInScreenUnits = width !== 10;
+    return rectInScreenUnits;
+  }
+
+  // The zoom of the stage as a factor (150% is 1.5); 1 without a stage or a zoom.
+  function scale() {
+    const percent = Number.parseFloat(host.document?.querySelector(STAGE)?.style?.zoom);
+    return percent > 0 ? percent / 100 : 1;
+  }
+
+  const toLayout = (screenPx) => screenPx / scale();
+
+  // The box of `el` in screen px, like the pointer: what `getBoundingClientRect` says where the engine follows the standard,
+  // that box times the zoom of the stage where it does not.
+  function screenRect(el) {
+    const rect = el.getBoundingClientRect();
+    const k = el.closest?.(STAGE) && !reportsScreenUnits() ? scale() : 1;
+    if (k === 1) return rect;
+    const [left, top, width, height] = [rect.left * k, rect.top * k, rect.width * k, rect.height * k];
+    return { left, top, width, height, x: left, y: top, right: left + width, bottom: top + height };
+  }
+
+  // `100vh` in px, for a length inside the stage that must not depend on how the engine zooms `vh` (`.slide-stage`).
+  const syncViewportHeight = () => host.document?.documentElement?.style?.setProperty("--window-height", (host.innerHeight || 0) + "px");
+  if (host.innerHeight > 0) {
+    syncViewportHeight();
+    host.addEventListener?.("resize", syncViewportHeight);
+  }
+
+  host.__EASYOFFICE_ZOOM__ = Object.assign(host.__EASYOFFICE_ZOOM__ || {}, { scale, toLayout, screenRect });
   host.__EASYOFFICE_ZOOM_RANGE__ = { rangeOf, step, syncSlider, SHEET_MIN: SHEET.min, SHEET_MAX: SHEET.max };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);
