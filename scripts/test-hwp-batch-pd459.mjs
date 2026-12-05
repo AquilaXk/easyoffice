@@ -370,6 +370,35 @@ test("문서 암호 변경 및 해제 of a document that was opened with its pas
   doc.free();
 });
 
+test("a document replaced while a password dialog is open is left alone by 문서 암호 설정 and 문서 암호 변경 및 해제", async () => {
+  const { createSavePassword } = await loadTs("apps/hwp-studio/src/embed/save-password.ts");
+  const wasm = { fileName: "c.hwp", documentGeneration: 1, requiresPasswordForSave: true };
+  const dirty = [];
+  const services = { wasm, documentState: { markDirty: (reason) => dirty.push(reason) } };
+  let events = 0;
+  const replaceDocument = () => { wasm.documentGeneration += 1; };
+  let change = null;
+  const sp = createSavePassword(
+    async () => { replaceDocument(); return "set-pass-1"; },
+    () => { events += 1; }, () => { events += 1; }, () => wasm.requiresPasswordForSave, () => wasm.documentGeneration,
+    async () => { replaceDocument(); return change; },
+  );
+  await sp.command.execute(services);
+  assert.deepEqual([sp.isSet(wasm), dirty.length, events], [false, 0, 0], "문서 암호 설정: the new document gets no password");
+  // a password set for the document that stays, then the change dialog is open while the document is replaced
+  const sp2 = createSavePassword(async () => "first-pass", () => { events += 1; }, () => { events += 1; }, () => wasm.requiresPasswordForSave, () => wasm.documentGeneration, async () => { replaceDocument(); return change; });
+  await sp2.command.execute(services);
+  assert.equal(sp2.isSet(wasm), true);
+  const before = [dirty.length, events];
+  change = { kind: "change", current: "first-pass", next: "second-pass", confirm: "second-pass" };
+  await sp2.changeCommand.execute(services);
+  assert.deepEqual([dirty.length, events], before, "변경: nothing is marked or announced for the new document");
+  assert.equal(sp2.isSet(wasm), false);
+  change = { kind: "clear", current: null };
+  await sp2.changeCommand.execute(services);
+  assert.deepEqual([wasm.requiresPasswordForSave, dirty.length, events], [true, before[0], before[1]], "해제: the new document's protection flag is not cleared");
+});
+
 // ─── 메뉴·단축키 연결 ───────────────────────────────────────────────────────────────────────
 
 test("the editor menu, the registry, the keys and the native bar carry 글머리표 적용/해제, 다단 설정 나누기 and 문서 암호 변경 및 해제 in the official places", async () => {

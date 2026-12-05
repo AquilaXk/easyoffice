@@ -128,9 +128,11 @@ export function createSavePassword(
     opensDialog: true,
     canExecute: (ctx) => ctx.hasDocument,
     async execute(services) {
+      const generation = services.wasm.documentGeneration;
       const next = await ask(services.wasm.fileName);
-      if (next === null) return;
-      held = { password: next, generation: services.wasm.documentGeneration };
+      // A document opened or created while the dialog was up is not the one the password was typed for.
+      if (next === null || services.wasm.documentGeneration !== generation) return;
+      held = { password: next, generation };
       // The file written next differs from the one on disk, so the document counts as changed.
       services.documentState.markDirty('document-password');
       onSet();
@@ -159,17 +161,20 @@ export function createSavePassword(
     opensDialog: true,
     canExecute: clearCommand.canExecute,
     async execute(services) {
+      const generation = services.wasm.documentGeneration;
       const request = await askChange({
         askCurrent: hasCurrentHeld(),
         validate: (candidate) => checkPasswordChange(candidate, passwordOf(services.wasm)),
       });
       // The dialog checks before it closes; this is the check of whatever answered, so a request that skipped it changes nothing.
-      if (request === null || checkPasswordChange(request, passwordOf(services.wasm)) !== null) return;
+      // A document replaced while the dialog was up is left alone too.
+      if (request === null || services.wasm.documentGeneration !== generation) return;
+      if (checkPasswordChange(request, passwordOf(services.wasm)) !== null) return;
       if (request.kind === 'clear') {
         clearCommand.execute(services);
         return;
       }
-      held = { password: request.next, generation: services.wasm.documentGeneration };
+      held = { password: request.next, generation };
       services.documentState.markDirty('document-password');
       onSet();
     },
