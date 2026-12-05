@@ -14,6 +14,7 @@ async function startShowWith(page, element, anims) {
     for (let i = (await deck(page)); i < 3; i += 1) await page.evaluate(() => document.getElementById("btn-add-slide")?.click());
   }
   await page.evaluate(() => document.querySelector('#slide-thumb-list .slide-thumb[data-slide-idx="0"]').click());
+  await page.waitForFunction(() => document.querySelector('#slide-thumb-list .slide-thumb[data-slide-idx="0"]').classList.contains("active"));
   const id = await page.evaluate((spec) => {
     const canvas = window.__EASYOFFICE_SLIDE_CANVAS__;
     for (const el of canvas.getElements().map((e) => e.id)) canvas.deleteElement(el);
@@ -27,7 +28,10 @@ async function startShowWith(page, element, anims) {
   return id;
 }
 
-const endShow = (page) => page.keyboard.press("Escape");
+async function endShow(page) {
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.getElementById("slide-show-overlay").hidden);
+}
 
 /** The running animation of the card, held half way: what the browser computes for the mask and the clip, and the card's visibility. */
 const midWay = (page, id) => page.evaluate((i) => {
@@ -102,11 +106,13 @@ export const slidePd455Steps = [
     await endShow(page);
     const hover = await startShowWith(page, { actionHover: "slide:2" }, []);
     assert.equal(await counter(page), "1 / 3");
-    await page.hover(`#slide-show-frame [data-element-id="${hover}"]`);
+    const box = await page.locator(`#slide-show-frame [data-element-id="${hover}"]`).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     assert.equal(await counter(page), "2 / 3", "the pointer coming over takes the show to slide 2");
     await endShow(page);
     const plain = await startShowWith(page, {}, []);
-    await page.click(`#slide-show-frame [data-element-id="${plain}"]`);
+    const spot = await page.locator(`#slide-show-frame [data-element-id="${plain}"]`).boundingBox();
+    await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
     assert.equal(await counter(page), "2 / 3", "an object without action leaves the click to the show, which moves on");
     await endShow(page);
   }],

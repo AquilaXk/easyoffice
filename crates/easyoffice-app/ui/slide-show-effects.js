@@ -59,8 +59,11 @@
       visibility: "visible",
       offset: i / STEPS,
     }));
-    return entering ? frames : frames.reverse().map((f, i) => ({ ...f, offset: i / STEPS }));
+    return entering ? frames : leaving(frames.reverse().map((f, i) => ({ ...f, offset: i / STEPS })));
   }
+
+  // The last keyframe of an exit hides the object: a keyframe that said `visible` would hold it shown after the effect has played.
+  const leaving = (frames) => [...frames.slice(0, -1), { ...frames.at(-1), visibility: "hidden" }];
 
   // The keyframes of the effect of `a` on a card whose base transform is `base` and whose box is `cr`; null for an effect this
   // module does not play.
@@ -79,7 +82,7 @@
         const rise = `translateY(${Math.round(cr.height * 0.25)}px)`;
         const hidden = { transform: `${rise} ${base}`, opacity: 0, visibility: "visible" };
         const shown = { transform: base, opacity: 1, visibility: "visible" };
-        return entering ? [hidden, shown] : [shown, hidden];
+        return entering ? [hidden, shown] : leaving([shown, hidden]);
       }
       case "pulse":
         return [{ transform: base }, { transform: `${base} scale(1.05)` }, { transform: base }];
