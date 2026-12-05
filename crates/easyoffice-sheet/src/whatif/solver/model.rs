@@ -24,7 +24,7 @@ pub(super) struct Row {
 }
 
 pub(super) struct Model<'a> {
-    probe: Probe,
+    probe: Probe<'a>,
     cancel: &'a AtomicBool,
     pub vars: Vec<CellAddr>,
     outputs: Vec<CellAddr>,
@@ -185,6 +185,11 @@ impl<'a> Model<'a> {
             out.push(value.as_number().unwrap_or(f64::NAN));
         }
         Ok(out)
+    }
+
+    /// 취소 표지가 켜졌는지(계산 사이사이에 묻는다).
+    pub(super) fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
     }
 
     pub(super) fn side(out: &[f64], side: Side) -> f64 {

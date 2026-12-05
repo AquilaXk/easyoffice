@@ -32,6 +32,8 @@ type Entries = [(String, StrictJsonValue)];
 /// 동시에 도는 해 찾기 작업 수.
 const MAX_JOBS: usize = 4;
 const MAX_JOB_NAME_BYTES: usize = 64;
+/// The answer of a data table or a scenario summary that a `cancel` stopped.
+const CANCELLED: &str = "{\"cancelled\":true}";
 const MAX_REF_BYTES: usize = 256;
 
 fn bad(what: &str) -> EasyOfficeError {
@@ -245,7 +247,11 @@ fn data_table_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyO
         row_input: input("rowInput")?,
         col_input: input("colInput")?,
     };
-    let result = data_table::compute(wb, &spec).map_err(from_engine)?;
+    let (_guard, cancel) = JobGuard::start(str_field(entries, "job")?)?;
+    let result = match data_table::compute(wb, &spec, &cancel) {
+        Err(WhatIfError::Cancelled) => return Ok(CANCELLED.to_string()),
+        other => other.map_err(from_engine)?,
+    };
     let mut out = format!(
         "{{\"top\":{},\"left\":{},\"rows\":{},\"cols\":{},\"evaluations\":{},\"values\":",
         result.top, result.left, result.rows, result.cols, result.evaluations
@@ -287,7 +293,11 @@ fn scenario_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOff
             changes,
         });
     }
-    let values = scenario::summarize(wb, &scenarios, &results).map_err(from_engine)?;
+    let (_guard, cancel) = JobGuard::start(str_field(entries, "job")?)?;
+    let values = match scenario::summarize(wb, &scenarios, &results, &cancel) {
+        Err(WhatIfError::Cancelled) => return Ok(CANCELLED.to_string()),
+        other => other.map_err(from_engine)?,
+    };
     let mut out = String::from("{\"current\":");
     push_values(&mut out, &values.current);
     out.push_str(",\"scenarios\":[");

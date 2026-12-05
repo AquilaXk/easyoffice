@@ -103,10 +103,9 @@ fn run(model: &mut Model<'_>, problem: &SolverProblem) -> Result<SolveOutcome, W
     if infeasible {
         return Ok(finish(model, SolveStatus::Infeasible, model.start.clone()));
     }
-    let mut options = SolveOptions::default();
-    options.node_limit = Some(MAX_NODES);
-    let (status, values) = match lp.solve_with(options) {
-        Ok(LpOutcome::Solution(sol)) => {
+    let (status, values) = match drive(lp, |_| model.cancelled()) {
+        Ok((_, true)) => return Ok(finish(model, SolveStatus::Cancelled, model.start.clone())),
+        Ok((LpOutcome::Solution(sol), false)) => {
             let values = vars
                 .iter()
                 .enumerate()
@@ -119,7 +118,7 @@ fn run(model: &mut Model<'_>, problem: &SolverProblem) -> Result<SolveOutcome, W
             };
             (status, values)
         }
-        Ok(LpOutcome::Interrupted(_)) => (SolveStatus::LimitReached, model.start.clone()),
+        Ok((LpOutcome::Interrupted(_), false)) => (SolveStatus::LimitReached, model.start.clone()),
         Err(LpError::Infeasible) => (SolveStatus::Infeasible, model.start.clone()),
         Err(LpError::Unbounded) => (SolveStatus::Unbounded, model.start.clone()),
         Err(err) => return Err(WhatIfError::Invalid(format!("해 찾기: {err}"))),
@@ -134,6 +133,29 @@ fn run(model: &mut Model<'_>, problem: &SolverProblem) -> Result<SolveOutcome, W
         }
     }
     Ok(outcome)
+}
+
+/// 분기 한정 마디를 한 번에 풀 개수. 한 덩어리가 끝날 때마다 중지 요청을 묻는다.
+const NODE_CHUNK: u64 = 2_000;
+
+/// 문제를 마디 [`NODE_CHUNK`]개씩 풀고, 덩어리가 끝날 때마다 `should_stop(덩어리 번호)`를 묻는다. 마디 합계는 [`MAX_NODES`]까지다.
+/// 돌려주는 참은 중지 요청으로 멈췄다는 뜻이다. 첫 단체법 풀이(변수 200·행 1000 이하)는 끊을 수 없다.
+fn drive(
+    lp: Problem,
+    mut should_stop: impl FnMut(u32) -> bool,
+) -> Result<(LpOutcome, bool), LpError> {
+    let mut options = SolveOptions::default();
+    options.node_limit = Some(NODE_CHUNK);
+    let mut outcome = lp.solve_with(options)?;
+    let mut chunk = 1u32;
+    while !outcome.is_optimal() && u64::from(chunk) * NODE_CHUNK < MAX_NODES {
+        if should_stop(chunk) {
+            return Ok((outcome, true));
+        }
+        outcome = outcome.resume()?;
+        chunk += 1;
+    }
+    Ok((outcome, false))
 }
 
 /// 정수·이진 변수는 가까운 정수로 맞추고 아주 작은 값은 0으로 둔다.
@@ -226,4 +248,54 @@ fn linearize(model: &mut Model<'_>) -> Result<Option<Linear>, WhatIfError> {
         }
     }
     Ok(Some(lin))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A subset-sum with no solution that the branch and bound can only prove by trying a great many nodes.
+    fn hard_problem() -> Problem {
+        let mut p = Problem::new(OptimizationDirection::Maximize);
+        let weights = [
+            1_131.0, 2_347.0, 3_571.0, 4_793.0, 5_927.0, 7_177.0, 8_233.0, 9_461.0, 10_657.0,
+            11_867.0, 13_037.0, 14_243.0, 15_427.0, 16_661.0, 17_839.0, 19_031.0, 20_233.0,
+            21_419.0, 22_651.0, 23_857.0,
+        ];
+        let vars: Vec<Variable> = weights.iter().map(|&w| p.add_binary_var(w)).collect();
+        let mut expr = LinearExpr::empty();
+        for (&v, &w) in vars.iter().zip(&weights) {
+            expr.add(v, 2.0 * w);
+        }
+        p.add_constraint(expr, ComparisonOp::Eq, 123_457.0);
+        p
+    }
+
+    #[test]
+    fn the_branch_and_bound_runs_in_chunks_and_stops_between_them_when_asked() {
+        let mut seen = Vec::new();
+        let (outcome, stopped) = drive(hard_problem(), |chunk| {
+            seen.push(chunk);
+            chunk >= 3
+        })
+        .unwrap();
+        assert!(
+            stopped,
+            "the stop request is honoured after the third chunk"
+        );
+        assert_eq!(seen, [1, 2, 3], "one question per finished chunk, no more");
+        assert!(!outcome.is_optimal());
+    }
+
+    #[test]
+    fn without_a_stop_request_the_search_ends_at_the_node_budget() {
+        let mut chunks = 0;
+        let result = drive(hard_problem(), |chunk| {
+            chunks = chunk;
+            false
+        });
+        assert!(chunks <= (MAX_NODES / NODE_CHUNK) as u32, "{chunks}");
+        // Either the problem is proved infeasible inside the budget or the budget ends it: never a hang.
+        assert!(result.is_err() || matches!(result, Ok((_, false))));
+    }
 }

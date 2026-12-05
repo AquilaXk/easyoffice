@@ -1,9 +1,53 @@
 //! 데이터 테이블과 시나리오 요약의 엔진 계산(PD-464).
 
-use easyoffice_sheet::whatif::data_table::{compute, DataTableSpec, MAX_TABLE_CELLS};
-use easyoffice_sheet::whatif::scenario::{summarize, ScenarioInput, MAX_CHANGING_CELLS};
+use easyoffice_sheet::whatif::data_table::{
+    compute as compute_with, DataTableResult, DataTableSpec, MAX_TABLE_CELLS,
+};
+use easyoffice_sheet::whatif::scenario::{
+    summarize as summarize_with, ScenarioInput, SummaryValues, MAX_CHANGING_CELLS,
+};
 use easyoffice_sheet::whatif::{CellAddr, WhatIfError};
 use easyoffice_sheet::{EvaluatedCellValue, WorkbookEngine};
+use std::sync::atomic::AtomicBool;
+
+fn compute(wb: &WorkbookEngine, spec: &DataTableSpec) -> Result<DataTableResult, WhatIfError> {
+    compute_with(wb, spec, &AtomicBool::new(false))
+}
+
+fn summarize(
+    wb: &WorkbookEngine,
+    scenarios: &[ScenarioInput],
+    results: &[CellAddr],
+) -> Result<SummaryValues, WhatIfError> {
+    summarize_with(wb, scenarios, results, &AtomicBool::new(false))
+}
+
+#[test]
+fn a_cancel_request_stops_a_data_table_and_a_scenario_summary_before_the_next_evaluation() {
+    let wb = book(&[("A1", "1"), ("B1", "=A1*2"), ("A2", "5"), ("A3", "7")]);
+    let spec = DataTableSpec {
+        sheet: "S".into(),
+        top: 0,
+        left: 0,
+        bottom: 2,
+        right: 1,
+        row_input: None,
+        col_input: Some(cell("A1")),
+    };
+    let cancelled = AtomicBool::new(true);
+    assert_eq!(
+        compute_with(&wb, &spec, &cancelled).unwrap_err(),
+        WhatIfError::Cancelled
+    );
+    let scenarios = [ScenarioInput {
+        name: "x".into(),
+        changes: vec![(cell("A1"), "3".into())],
+    }];
+    assert_eq!(
+        summarize_with(&wb, &scenarios, &[cell("B1")], &cancelled).unwrap_err(),
+        WhatIfError::Cancelled
+    );
+}
 
 fn cell(a1: &str) -> CellAddr {
     let at = easyoffice_sheet::PackedCellCoordinate::parse_a1(a1).unwrap();

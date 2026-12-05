@@ -335,7 +335,11 @@ pub(crate) fn build_sheet_xml(
                 },
                 sst_map,
             );
-            if let Some(f) = data_tables.get(&(row, col)) {
+            // A cell the person turned into a formula keeps its own `<f>`: a second one would drop it.
+            if let Some(f) = data_tables
+                .get(&(row, col))
+                .filter(|_| kind != crate::CellValueKind::Formula)
+            {
                 crate::sheet_styling::sheet_whatif::insert_into_last_cell(&mut sheet_xml, f);
             }
         }

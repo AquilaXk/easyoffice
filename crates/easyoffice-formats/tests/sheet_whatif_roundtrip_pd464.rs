@@ -123,6 +123,24 @@ fn scenarios_data_tables_and_solver_names_round_trip_through_xlsx() {
 }
 
 #[test]
+fn a_master_cell_that_became_a_formula_keeps_its_own_formula_and_gets_no_data_table_tag() {
+    let mut cells = sheets()[0].1.clone();
+    // B2 is the first result cell of the table in `what_if()`.
+    cells[3].2 = "=A1+100".to_string();
+    let styling = SheetStyling {
+        what_if: what_if(),
+        ..SheetStyling::default()
+    };
+    let bytes =
+        OoxmlCodec::pack_xlsx_multi_styled(&[("Sheet1".to_string(), cells)], &[], &[styling])
+            .unwrap();
+    let sheet = part(&bytes, "xl/worksheets/sheet1.xml");
+    assert!(!sheet.contains("dataTable"), "{sheet}");
+    assert!(sheet.contains("<f>A1+100</f>"), "{sheet}");
+    assert_eq!(sheet.matches("<f").count(), 2, "B1 and B2 only: {sheet}");
+}
+
+#[test]
 fn a_sheet_without_what_if_data_writes_neither_element() {
     let bytes = pack(SheetWhatIf::default(), Vec::new());
     let sheet = part(&bytes, "xl/worksheets/sheet1.xml");

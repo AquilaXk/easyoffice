@@ -5,6 +5,7 @@
 
 use super::{CellAddr, Probe, WhatIfError};
 use crate::{EvaluatedCellValue, WorkbookEngine};
+use std::sync::atomic::AtomicBool;
 
 pub const MAX_SCENARIOS: usize = 256;
 pub const MAX_CHANGING_CELLS: usize = 32;
@@ -29,6 +30,7 @@ pub fn summarize(
     wb: &WorkbookEngine,
     scenarios: &[ScenarioInput],
     results: &[CellAddr],
+    cancel: &AtomicBool,
 ) -> Result<SummaryValues, WhatIfError> {
     if scenarios.len() > MAX_SCENARIOS || results.len() > MAX_RESULT_CELLS {
         return Err(WhatIfError::Limit(format!(
@@ -43,7 +45,8 @@ pub fn summarize(
             "시나리오 하나의 변경 셀은 {MAX_CHANGING_CELLS}개까지입니다."
         )));
     }
-    let mut probe = Probe::new(wb, ((scenarios.len() + 1) * results.len()) as u64);
+    let mut probe =
+        Probe::new(wb, ((scenarios.len() + 1) * results.len()) as u64).with_cancel(cancel);
     for cell in results.iter().chain(
         scenarios
             .iter()

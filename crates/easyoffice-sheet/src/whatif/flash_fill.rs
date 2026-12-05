@@ -8,6 +8,7 @@
 use super::WhatIfError;
 
 pub const MAX_ROWS: usize = 10_000;
+pub const MAX_EXAMPLES: usize = 100;
 pub const MAX_INPUT_COLUMNS: usize = 8;
 pub const MAX_CELL_CHARS: usize = 256;
 pub const MAX_NODES: u64 = 200_000;
@@ -291,6 +292,11 @@ pub fn learn(examples: &[Example]) -> Result<Option<Program>, WhatIfError> {
     let Some(first) = examples.first() else {
         return Ok(None);
     };
+    if examples.len() > MAX_EXAMPLES {
+        return Err(WhatIfError::Limit(format!(
+            "빠른 채우기: 예시는 {MAX_EXAMPLES}줄까지 읽습니다."
+        )));
+    }
     let columns = first.inputs.len();
     if columns == 0
         || columns > MAX_INPUT_COLUMNS

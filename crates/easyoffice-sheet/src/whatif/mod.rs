@@ -15,6 +15,7 @@ pub mod solver;
 
 use crate::{CellValueKind, EvaluatedCellValue, PackedCellCoordinate, WorkbookEngine};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 시트 이름과 셀 위치.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,19 +62,27 @@ impl fmt::Display for WhatIfError {
 impl std::error::Error for WhatIfError {}
 
 /// 통합 문서 복사본 하나와 평가 횟수. 입력 셀을 바꾸고 다른 셀을 읽는 데 쓴다.
-pub(crate) struct Probe {
+pub(crate) struct Probe<'a> {
     wb: WorkbookEngine,
     evaluations: u64,
     budget: u64,
+    cancel: Option<&'a AtomicBool>,
 }
 
-impl Probe {
+impl<'a> Probe<'a> {
     pub(crate) fn new(wb: &WorkbookEngine, budget: u64) -> Self {
         Self {
             wb: wb.clone(),
             evaluations: 0,
             budget,
+            cancel: None,
         }
+    }
+
+    /// 평가 하나마다 `cancel`을 보게 한다(켜져 있으면 [`WhatIfError::Cancelled`]).
+    pub(crate) fn with_cancel(mut self, cancel: &'a AtomicBool) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
 
     pub(crate) fn evaluations(&self) -> u64 {
@@ -86,6 +95,9 @@ impl Probe {
 
     /// 평가 횟수를 한 번 쓴다. 예산이 없으면 거부한다.
     fn charge(&mut self) -> Result<(), WhatIfError> {
+        if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(WhatIfError::Cancelled);
+        }
         if self.evaluations >= self.budget {
             return Err(WhatIfError::Limit(format!(
                 "계산 횟수가 {}번을 넘었습니다.",

@@ -197,7 +197,8 @@ pub use sheet_table::{
 pub use sheet_view::*;
 pub use sheet_whatif::{
     ScenarioCell, SheetDataTable, SheetScenario, SheetWhatIf, MAX_DATA_TABLES,
-    MAX_DATA_TABLE_CELLS, MAX_SCENARIOS, MAX_SCENARIO_CELLS, MAX_WHATIF_TEXT_CHARS,
+    MAX_DATA_TABLE_CELLS, MAX_SCENARIOS, MAX_SCENARIO_CELLS, MAX_SHEET_DATA_TABLE_CELLS,
+    MAX_WHATIF_TEXT_CHARS,
 };
 pub use structured_edit::{convert_table_refs, rename_table_refs, rename_tables_refs};
 pub use structured_ref::*;

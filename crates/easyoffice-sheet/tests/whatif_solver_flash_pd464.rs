@@ -409,6 +409,12 @@ fn flash_fill_gives_up_without_a_rule_and_rejects_hostile_input() {
         learn(&[ex(&[&long], "x")]),
         Err(WhatIfError::Limit(_))
     ));
+    let examples: Vec<Example> = (0..=100).map(|_| ex(&["a"], "a")).collect();
+    assert!(
+        matches!(learn(&examples), Err(WhatIfError::Limit(_))),
+        "101 examples are past the limit"
+    );
+    assert!(learn(&examples[..100]).is_ok());
     let many: Vec<Vec<String>> = vec![vec!["a".into()]; 10_001];
     assert!(matches!(
         fill(&[ex(&["a"], "a")], &many),

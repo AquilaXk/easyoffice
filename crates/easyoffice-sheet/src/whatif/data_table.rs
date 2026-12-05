@@ -10,6 +10,7 @@
 
 use super::{CellAddr, Probe, WhatIfError};
 use crate::{EvaluatedCellValue, WorkbookEngine};
+use std::sync::atomic::AtomicBool;
 
 /// 한 데이터 테이블의 결과 칸 상한.
 pub const MAX_TABLE_CELLS: usize = 20_000;
@@ -59,7 +60,11 @@ fn check_input(spec: &DataTableSpec, input: &CellAddr) -> Result<(), WhatIfError
 }
 
 /// 데이터 테이블 결과 칸을 계산한다.
-pub fn compute(wb: &WorkbookEngine, spec: &DataTableSpec) -> Result<DataTableResult, WhatIfError> {
+pub fn compute(
+    wb: &WorkbookEngine,
+    spec: &DataTableSpec,
+    cancel: &AtomicBool,
+) -> Result<DataTableResult, WhatIfError> {
     if spec.row_input.is_none() && spec.col_input.is_none() {
         return Err(invalid("행 입력 셀이나 열 입력 셀이 필요합니다."));
     }
@@ -77,7 +82,7 @@ pub fn compute(wb: &WorkbookEngine, spec: &DataTableSpec) -> Result<DataTableRes
             "데이터 테이블은 결과 칸 {MAX_TABLE_CELLS}개까지 계산합니다."
         )));
     }
-    let mut probe = Probe::new(wb, total as u64);
+    let mut probe = Probe::new(wb, total as u64).with_cancel(cancel);
     if !probe.has_sheet(&spec.sheet) {
         return Err(invalid("시트를 찾을 수 없습니다."));
     }

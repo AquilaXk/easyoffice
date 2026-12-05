@@ -376,6 +376,18 @@ fn moved_layout_json(
             crate::sheet_sparkline_json::sparklines_json(&moved)
         );
     }
+    // The scenarios and data tables follow their cells; what the edit breaks goes, and an emptied `whatIf` is told as null (PD-464).
+    if let Some(v) = present("whatIf") {
+        let mut holder = SheetStyling::default();
+        crate::sheet_whatif_json::parse_what_if(v, &mut holder)?;
+        let moved = crate::sheet_whatif_json::shift_what_if(&holder.what_if, edit);
+        if moved.is_empty() {
+            out.push_str(",\"whatIf\":null");
+        } else {
+            out.push_str(",\"whatIf\":");
+            crate::sheet_whatif_json::write_what_if_json(out, &moved);
+        }
+    }
     if let Some(v) = present("sparklineRefs") {
         let moved = crate::sheet_sparkline_json::shift_other_refs(v, sheet, edit)?;
         let _ = write!(out, ",\"sparklineRefs\":{moved}");

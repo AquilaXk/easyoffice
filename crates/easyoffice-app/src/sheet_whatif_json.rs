@@ -8,11 +8,11 @@
 use std::fmt::Write;
 
 use easyoffice_formats::{
-    EasyOfficeError, ScenarioCell, SheetDataTable, SheetScenario, SheetStyling, SheetWhatIf,
-    StrictJsonValue, MAX_DATA_TABLES, MAX_DATA_TABLE_CELLS, MAX_SCENARIOS, MAX_SCENARIO_CELLS,
-    MAX_WHATIF_TEXT_CHARS,
+    CellBox, EasyOfficeError, ScenarioCell, SheetDataTable, SheetScenario, SheetStyling,
+    SheetWhatIf, StrictJsonValue, MAX_DATA_TABLES, MAX_DATA_TABLE_CELLS, MAX_SCENARIOS,
+    MAX_SCENARIO_CELLS, MAX_SHEET_DATA_TABLE_CELLS, MAX_WHATIF_TEXT_CHARS,
 };
-use easyoffice_sheet::PackedCellCoordinate;
+use easyoffice_sheet::{shift_boxes, AxisEdit, PackedCellCoordinate};
 
 type Entries = [(String, StrictJsonValue)];
 
@@ -146,7 +146,87 @@ pub(crate) fn parse_what_if(
             .collect::<Result<_, _>>()?,
         rejected: 0,
     };
+    // One F9 computes every table of the sheet, so the sheet has one total, as a file does.
+    let total: u64 = styling
+        .what_if
+        .data_tables
+        .iter()
+        .map(SheetDataTable::cells)
+        .sum();
+    if total > MAX_SHEET_DATA_TABLE_CELLS {
+        return Err(bad("dataTables"));
+    }
     Ok(())
+}
+
+/// The place a cell reads after `edit`; `None` when the edit deletes it.
+fn shifted_cell(row: u32, col: u32, edit: &AxisEdit) -> Option<(u32, u32)> {
+    let moved = shift_boxes(&[CellBox::cell(row, col)], edit, false);
+    moved.first().map(|b| (b.row0, b.col0))
+}
+
+fn shifted_input(a1: &Option<String>, edit: &AxisEdit) -> Result<Option<String>, ()> {
+    let Some(text) = a1 else { return Ok(None) };
+    let (row, col) = cell(text).map_err(|_| ())?;
+    let (row, col) = shifted_cell(row, col, edit).ok_or(())?;
+    Ok(Some(CellBox::cell(row, col).to_a1()))
+}
+
+fn shifted_table(t: &SheetDataTable, edit: &AxisEdit) -> Option<SheetDataTable> {
+    // The box the person selected, headers included, moves as one range; an input cell or the box itself that the edit deletes
+    // takes the table with it.
+    let whole = CellBox {
+        row0: t.first_row.checked_sub(1)?,
+        col0: t.first_col.checked_sub(1)?,
+        row1: t.last_row,
+        col1: t.last_col,
+    };
+    let moved = *shift_boxes(&[whole], edit, false).first()?;
+    if moved.row1 <= moved.row0 || moved.col1 <= moved.col0 {
+        return None;
+    }
+    Some(SheetDataTable {
+        first_row: moved.row0 + 1,
+        first_col: moved.col0 + 1,
+        last_row: moved.row1,
+        last_col: moved.col1,
+        row_input: shifted_input(&t.row_input, edit).ok()?,
+        col_input: shifted_input(&t.col_input, edit).ok()?,
+    })
+}
+
+fn shifted_scenario(s: &SheetScenario, edit: &AxisEdit) -> Option<SheetScenario> {
+    // A scenario with a changing cell that the edit deletes is dropped whole: it would no longer describe the same values.
+    let cells = s
+        .cells
+        .iter()
+        .map(|c| {
+            shifted_cell(c.row, c.col, edit).map(|(row, col)| ScenarioCell {
+                row,
+                col,
+                value: c.value.clone(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(SheetScenario { cells, ..s.clone() })
+}
+
+/// The scenarios and data tables of a sheet after a row or column edit of that sheet: positions follow the cells, and what the edit
+/// breaks (a deleted changing cell, input cell or table box) is dropped.
+pub(crate) fn shift_what_if(w: &SheetWhatIf, edit: &AxisEdit) -> SheetWhatIf {
+    SheetWhatIf {
+        scenarios: w
+            .scenarios
+            .iter()
+            .filter_map(|s| shifted_scenario(s, edit))
+            .collect(),
+        data_tables: w
+            .data_tables
+            .iter()
+            .filter_map(|t| shifted_table(t, edit))
+            .collect(),
+        rejected: 0,
+    }
 }
 
 fn push_str(out: &mut String, s: &str) {
@@ -233,6 +313,83 @@ mod tests {
         assert!(
             out.contains("\"top\":0,\"left\":0,\"bottom\":2,\"right\":1,\"colInput\":\"A1\""),
             "{out}"
+        );
+    }
+
+    fn edit(
+        axis: easyoffice_sheet::Axis,
+        kind: easyoffice_sheet::EditKind,
+        at: u32,
+        count: u32,
+    ) -> AxisEdit {
+        AxisEdit::new(axis, kind, at, count).unwrap()
+    }
+
+    #[test]
+    fn a_row_or_column_edit_moves_tables_and_scenarios_and_drops_what_it_breaks() {
+        use easyoffice_sheet::{Axis, EditKind};
+        let model = parse(
+            r#"{"scenarios":[{"name":"a","cells":[{"ref":"B5","value":"1"}]},{"name":"b","cells":[{"ref":"B2","value":"1"}]}],
+                "dataTables":[{"top":3,"left":0,"bottom":6,"right":2,"rowInput":"H1","colInput":"H2"}]}"#,
+        )
+        .unwrap();
+        // Two rows inserted above row 3 (zero-based 2): everything below moves down by two.
+        let moved = shift_what_if(&model, &edit(Axis::Row, EditKind::Insert, 2, 2));
+        assert_eq!(moved.scenarios[0].cells[0].row, 6);
+        assert_eq!(moved.scenarios[1].cells[0].row, 1, "above the edit stays");
+        let t = &moved.data_tables[0];
+        assert_eq!((t.first_row, t.last_row), (6, 8));
+        assert_eq!(
+            (t.row_input.as_deref(), t.col_input.as_deref()),
+            (Some("H1"), Some("H2")),
+            "inputs above the edit stay"
+        );
+        // Deleting row 5 (zero-based 4) removes scenario a (its changing cell), the table box shrinks by one row.
+        let shrunk = shift_what_if(&model, &edit(Axis::Row, EditKind::Delete, 4, 1));
+        assert_eq!(
+            shrunk
+                .scenarios
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
+        assert_eq!(
+            (
+                shrunk.data_tables[0].first_row,
+                shrunk.data_tables[0].last_row
+            ),
+            (4, 5)
+        );
+        // Deleting the input cell's column or the table's whole header row drops the table.
+        assert!(
+            shift_what_if(&model, &edit(Axis::Col, EditKind::Delete, 7, 1))
+                .data_tables
+                .is_empty()
+        );
+        assert!(
+            shift_what_if(&model, &edit(Axis::Row, EditKind::Delete, 3, 4))
+                .data_tables
+                .is_empty()
+        );
+        // A column insert before column B moves the box and the inputs.
+        let right = shift_what_if(&model, &edit(Axis::Col, EditKind::Insert, 1, 1));
+        assert_eq!(right.data_tables[0].col_input.as_deref(), Some("I2"));
+        assert_eq!(right.scenarios[0].cells[0].col, 2);
+    }
+
+    #[test]
+    fn the_result_cells_of_all_tables_of_a_sheet_have_one_limit() {
+        let one = |top: u32| {
+            format!(
+                "{{\"top\":{top},\"left\":0,\"bottom\":{},\"right\":1,\"colInput\":\"Z1\"}}",
+                top + 12_000
+            )
+        };
+        assert!(parse(&format!("{{\"dataTables\":[{}]}}", one(0))).is_ok());
+        assert!(
+            parse(&format!("{{\"dataTables\":[{},{}]}}", one(0), one(20_000))).is_err(),
+            "two tables of 12,000 cells pass one table's limit but not the sheet's"
         );
     }
 

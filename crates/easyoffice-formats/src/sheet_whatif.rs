@@ -20,6 +20,8 @@ pub const MAX_SCENARIOS: usize = 256;
 pub const MAX_SCENARIO_CELLS: usize = 32;
 pub const MAX_DATA_TABLES: usize = 256;
 pub const MAX_DATA_TABLE_CELLS: u64 = 20_000;
+/// Result cells of all the data tables of one sheet (a recalculation with F9 computes them all).
+pub const MAX_SHEET_DATA_TABLE_CELLS: u64 = 20_000;
 pub const MAX_WHATIF_TEXT_CHARS: usize = 1_024;
 
 /// 시나리오가 바꾸는 셀 하나와 넣을 값(0부터 센 행·열).
@@ -150,6 +152,10 @@ fn read_input(attrs: &str, name: &str) -> Option<String> {
 /// `<f t="dataTable" .../>`의 속성에서 데이터 테이블 하나를 만든다.
 fn read_data_table(attrs: &str) -> Option<SheetDataTable> {
     let (first_row, first_col, last_row, last_col) = read_ref(&text(attrs, "ref"))?;
+    // The inputs and headers lie above and left of the result cells, so a table on the first row or column has no room for them.
+    if first_row == 0 || first_col == 0 {
+        return None;
+    }
     let r1 = read_input(attrs, "r1")?;
     let (row_input, col_input) = if flag(attrs, "dt2D") {
         (Some(r1), Some(read_input(attrs, "r2")?))
@@ -180,19 +186,55 @@ pub(crate) fn read_whatif(sheet_xml: &str) -> SheetWhatIf {
             }
         }
     }
-    for (at, _) in sheet_xml.match_indices("t=\"dataTable\"") {
-        let Some(open) = sheet_xml[..at].rfind("<f ") else {
+    let mut steps = 0;
+    scan_data_tables(sheet_xml, &mut out, &mut steps);
+    out
+}
+
+/// Longest `<f ...>` start tag a data table is read from.
+const MAX_F_TAG_BYTES: usize = 1_024;
+
+/// Reads the `<f t="dataTable" .../>` start tags in one pass from the front. `steps` counts the bytes the scan moves over (the
+/// deterministic cost: at most twice the input, whatever it repeats). The scan stops at the first tag past [`MAX_DATA_TABLES`] and
+/// keeps the result cells of one sheet within [`MAX_SHEET_DATA_TABLE_CELLS`].
+pub(crate) fn scan_data_tables(sheet_xml: &str, out: &mut SheetWhatIf, steps: &mut u64) {
+    let mut cursor = 0;
+    // The next `>` at or after `cursor`, searched for again only once the scan has passed it.
+    let mut next_gt = 0;
+    let mut cells = 0u64;
+    let mut tags = 0usize;
+    while let Some(found) = sheet_xml[cursor..].find("<f ") {
+        let open = cursor + found;
+        *steps += (found + 3) as u64;
+        cursor = open + 3;
+        if next_gt < cursor {
+            let Some(gt) = sheet_xml[cursor..].find('>') else {
+                *steps += (sheet_xml.len() - cursor) as u64;
+                break;
+            };
+            *steps += gt as u64;
+            next_gt = cursor + gt;
+        }
+        if next_gt - open > MAX_F_TAG_BYTES {
             continue;
-        };
-        let Some(close) = sheet_xml[at..].find('>') else {
+        }
+        let attrs = &sheet_xml[open + 2..next_gt];
+        if extract_attr_from_fragment(attrs, "t") != Some("dataTable") {
             continue;
-        };
-        match read_data_table(&sheet_xml[open + 2..at + close]) {
-            Some(t) if out.data_tables.len() < MAX_DATA_TABLES => out.data_tables.push(t),
+        }
+        tags += 1;
+        if tags > MAX_DATA_TABLES {
+            out.rejected = out.rejected.saturating_add(1);
+            break;
+        }
+        match read_data_table(attrs) {
+            Some(t) if cells + t.cells() <= MAX_SHEET_DATA_TABLE_CELLS => {
+                cells += t.cells();
+                out.data_tables.push(t);
+            }
             _ => out.rejected = out.rejected.saturating_add(1),
         }
     }
-    out
 }
 
 /// `<scenarios>` 요소(없으면 빈 글자).
@@ -349,6 +391,65 @@ mod tests {
         let mut read = read_whatif(&xml);
         read.data_tables.sort_by_key(|t| (t.first_row, t.first_col));
         assert_eq!(read, model);
+    }
+
+    fn steps_of(xml: &str) -> (u64, SheetWhatIf) {
+        let mut out = SheetWhatIf::default();
+        let mut steps = 0;
+        scan_data_tables(xml, &mut out, &mut steps);
+        (steps, out)
+    }
+
+    #[test]
+    fn the_data_table_scan_costs_a_bounded_multiple_of_the_input_whatever_it_repeats() {
+        for unit in [
+            "<f t=\"dataTable\" ",
+            "<f <f <f ",
+            "t=\"dataTable\" ",
+            "<f t=\"dataTable\" ref=\"B2\" r1=\"A1\"/>",
+        ] {
+            let small = unit.repeat(4_000);
+            let large = unit.repeat(40_000);
+            let (a, _) = steps_of(&small);
+            let (b, _) = steps_of(&large);
+            assert!(
+                b <= 2 * large.len() as u64,
+                "{unit}: {b} steps over {} bytes",
+                large.len()
+            );
+            assert!(b <= 11 * a, "{unit}: ten times the input, {a} -> {b} steps");
+        }
+    }
+
+    #[test]
+    fn the_scan_stops_at_the_table_limit_and_a_sheet_total_of_result_cells() {
+        let tag = "<f t=\"dataTable\" ref=\"B2:B3\" dt2D=\"0\" dtr=\"0\" r1=\"A1\"/>";
+        let (_, many) = steps_of(&tag.repeat(MAX_DATA_TABLES + 50));
+        assert_eq!(many.data_tables.len(), MAX_DATA_TABLES);
+        assert_eq!(
+            many.rejected, 1,
+            "the scan stopped at the first tag past the limit"
+        );
+        let big = "<f t=\"dataTable\" ref=\"B2:B15001\" dt2D=\"0\" dtr=\"0\" r1=\"A1\"/>";
+        let (_, sheet) = steps_of(&big.repeat(3));
+        assert_eq!(
+            sheet.data_tables.len(),
+            1,
+            "15,000 + 15,000 result cells pass the 20,000 of a sheet"
+        );
+        assert_eq!(sheet.rejected, 2);
+    }
+
+    #[test]
+    fn a_table_that_starts_on_the_first_row_or_column_is_refused() {
+        for r#ref in ["A2:A5", "B1:B5"] {
+            let xml = format!(
+                "<f t=\"dataTable\" ref=\"{}\" dt2D=\"0\" dtr=\"0\" r1=\"D1\"/>",
+                r#ref
+            );
+            let (_, out) = steps_of(&xml);
+            assert!(out.data_tables.is_empty() && out.rejected == 1, "{}", r#ref);
+        }
     }
 
     #[test]

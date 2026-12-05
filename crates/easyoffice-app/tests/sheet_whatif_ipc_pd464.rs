@@ -40,7 +40,7 @@ fn data_table_reads_the_session_workbook() {
     let id = open(&cells);
     let answer = what_if(
         &id,
-        r#""op":"dataTable","sheet":"S","top":0,"left":0,"bottom":2,"right":1,"colInput":"A1""#,
+        r#""op":"dataTable","job":"d1","sheet":"S","top":0,"left":0,"bottom":2,"right":1,"colInput":"A1""#,
     )
     .unwrap();
     assert!(answer.contains(r#""values":["10","14"]"#), "{answer}");
@@ -61,7 +61,7 @@ fn scenario_summary_and_solver_answer_through_the_session() {
     let id = open(&cells);
     let summary = what_if(
         &id,
-        r#""op":"scenarioSummary","sheet":"S","results":["B1"],"scenarios":[{"name":"높음","changes":[{"cell":"A1","value":"4"}]}]"#,
+        r#""op":"scenarioSummary","job":"s1","sheet":"S","results":["B1"],"scenarios":[{"name":"높음","changes":[{"cell":"A1","value":"4"}]}]"#,
     )
     .unwrap();
     assert!(
@@ -102,14 +102,22 @@ fn hostile_requests_are_refused_and_a_lost_session_answers_expired() {
     assert!(huge.is_err(), "{huge:?}");
     let wide = what_if(
         &id,
-        r#""op":"dataTable","sheet":"S","top":0,"left":0,"bottom":5000,"right":5000,"colInput":"Z1""#,
+        r#""op":"dataTable","job":"d2","sheet":"S","top":0,"left":0,"bottom":5000,"right":5000,"colInput":"Z1""#,
     );
     assert!(wide.is_err(), "{wide:?}");
+    let no_job = what_if(
+        &id,
+        r#""op":"dataTable","sheet":"S","top":0,"left":0,"bottom":1,"right":1,"colInput":"Z1""#,
+    );
+    assert!(
+        no_job.is_err(),
+        "a data table without a job name cannot be cancelled and is refused"
+    );
     assert!(what_if(&id, r#""op":"nope""#).is_err());
     assert!(what_if(&id, r#""op":"solve","sheet":"S","job":"","objective":"A1","goal":"max","variables":["A1"],"method":"lp","constraints":[]"#).is_err());
     let gone = what_if(
         "no-such-session",
-        r#""op":"dataTable","sheet":"S","top":0,"left":0,"bottom":1,"right":1,"colInput":"Z1""#,
+        r#""op":"dataTable","job":"d3","sheet":"S","top":0,"left":0,"bottom":1,"right":1,"colInput":"Z1""#,
     )
     .unwrap();
     assert_eq!(gone, r#"{"expired":true}"#);
