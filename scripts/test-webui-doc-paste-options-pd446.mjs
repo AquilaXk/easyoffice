@@ -322,6 +322,39 @@ test("a clipboard that cannot be read gives the message of the plain paste", asy
   assert.equal(t.feedback(), "그림으로 붙여넣을 내용이 없습니다");
 });
 
+// The characters the page's text scans read while `run` works: a regex `exec` counts from its start (the `lastIndex` of a global one)
+// to where it stopped, `indexOf` from its start to the hit, and `slice` the characters it copies. Not a clock, so a loaded runner
+// does not move it; a rescan of the whole text for every tag shows up as a count many times the text.
+function scannedCharacters(run) {
+  const { exec } = RegExp.prototype;
+  const { indexOf, slice } = String.prototype;
+  let total = 0;
+  RegExp.prototype.exec = function (input) {
+    const from = this.global || this.sticky ? this.lastIndex : 0;
+    const found = exec.call(this, input);
+    total += (found ? found.index + found[0].length : String(input).length) - from;
+    return found;
+  };
+  String.prototype.indexOf = function (needle, from = 0) {
+    const at = indexOf.call(this, needle, from);
+    total += (at < 0 ? this.length : at) - from;
+    return at;
+  };
+  String.prototype.slice = function (from, to) {
+    const out = slice.call(this, from, to);
+    total += out.length;
+    return out;
+  };
+  try {
+    run();
+  } finally {
+    RegExp.prototype.exec = exec;
+    String.prototype.indexOf = indexOf;
+    String.prototype.slice = slice;
+  }
+  return total;
+}
+
 test("the list of formats looks at a hostile HTML of the size limit in linear time (tags with no end, repeated starts)", async () => {
   const t = await openWith({});
   const special = t.host.__EASYOFFICE_DOC_PASTE_SPECIAL__;
@@ -329,9 +362,9 @@ test("the list of formats looks at a hostile HTML of the size limit in linear ti
   const api = { htmlUsable: (found) => Boolean(found.html) && found.html.length <= limit };
   for (const piece of ["<img ", "<img src=", "<img src= ", "src ", "<img " + " ".repeat(64) + "src", "<img src=data:image/png ", "<img>"]) {
     const html = piece.repeat(Math.floor(limit / piece.length));
-    const start = performance.now();
-    special.availableFormats({ html, text: "", rtf: "", image: null }, api);
-    const ms = performance.now() - start;
-    assert.ok(ms < 500, `${JSON.stringify(piece)} took ${ms.toFixed(0)} ms`);
+    const scanned = scannedCharacters(() => special.availableFormats({ html, text: "", rtf: "", image: null }, api));
+    // Two tag lists (`hasDataPicture`, `needsAsyncImagePrep`), each a pass over the text plus a few reads of every short tag: the worst
+    // piece (`<img>`) measures about 7 times the text, a rescan of the text for each tag would be thousands of times.
+    assert.ok(scanned <= 16 * html.length,`${JSON.stringify(piece)} scanned ${scanned} characters of ${html.length}`);
   }
 });
