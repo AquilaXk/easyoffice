@@ -227,3 +227,20 @@ test("Repository lockfiles, vendored crates, MPL-2.0 notices, and WASM notices p
   assert.ok(summary.wasmRows > 0);
   assert.equal(summary.mplNotices, 5);
 });
+
+test("a crate with only a license file passes only when its version and file hash are pinned (PD-464)", () => {
+  const notices = parseMplNotices(validNoticeDoc());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "license-pin-"));
+  try {
+    fs.writeFileSync(path.join(dir, "LICENSE.md"), "not the pinned text");
+    const pkg = (name, version) => ({
+      id: `${name} ${version}`, name, version, license: null, license_file: "LICENSE.md", source: CRATES_IO,
+      manifest_path: path.join(dir, "Cargo.toml"),
+    });
+    const check = (extraPkg) => verifyCargoMetadata(makeMetadata({ extraPkg }), notices, { repoRoot: "/ws", label: "Cargo.toml", allowDesktopMpl: true });
+    assert.match(check(pkg("cobyla", "1.0.4")).join("\n"), /rejected license 'NONE'/);
+    assert.match(check(pkg("other-crate", "1.0.0")).join("\n"), /rejected license 'NONE'/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

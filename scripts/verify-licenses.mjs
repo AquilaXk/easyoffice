@@ -16,6 +16,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -289,6 +290,29 @@ function normalDepClosure(metadata, rootIds) {
 }
 
 /**
+ * Crates that publish a license text file but no SPDX `license` field (PD-464). Each entry pins the exact
+ * crate version and the SHA-256 of the license file, so a new version or a changed text fails closed.
+ * `cobyla` 1.0.4 (NLopt COBYLA port) ships `LICENSE.md` with the MIT text.
+ */
+export const LICENSE_FILE_PINS = new Map([
+  ["cobyla@1.0.4", { spdx: "MIT", sha256: "cab077c8561623ca149f192ec003476a2a86f7833f1de1cd880c5e63cb9ece27" }],
+]);
+
+function pinnedLicense(pkg) {
+  if (pkg.license || typeof pkg.license_file !== "string") return pkg.license;
+  const pin = LICENSE_FILE_PINS.get(`${pkg.name}@${pkg.version}`);
+  if (!pin) return pkg.license;
+  const manifestDir = path.dirname(pkg.manifest_path ?? "");
+  const file = path.resolve(manifestDir, pkg.license_file);
+  try {
+    const digest = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    return digest === pin.sha256 ? pin.spdx : pkg.license;
+  } catch {
+    return pkg.license;
+  }
+}
+
+/**
  * Verifies one Cargo workspace's resolved metadata against license policy and MPL-2.0 notice duties.
  */
 export function verifyCargoMetadata(metadata, notices, { repoRoot, label, allowDesktopMpl }) {
@@ -304,7 +328,8 @@ export function verifyCargoMetadata(metadata, notices, { repoRoot, label, allowD
   const nonDesktopDeps = normalDepClosure(metadata, nonDesktopRoots);
   const seenMpl = new Set();
 
-  for (const pkg of packages) {
+  for (const rawPkg of packages) {
+    const pkg = { ...rawPkg, license: pinnedLicense(rawPkg) };
     const verdict = classifySpdx(pkg.license);
     const idLabel = `${pkg.name}@${pkg.version}`;
     if (verdict.kind === "rejected") {

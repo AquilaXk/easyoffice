@@ -11064,6 +11064,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### microlp and cobyla (what-if solver, PD-464)
+
+`crates/easyoffice-sheet` links two crates for the sheet solver (`crates/easyoffice-sheet/src/whatif/solver/`). No code of either is copied.
+
+- `microlp` 0.9.0 (Apache-2.0, https://github.com/Specy/microlp, a maintained fork of `minilp` by Alexey Zatelepin): simplex and branch-and-bound for the linear solver method. It pulls in `sprs` (MIT OR Apache-2.0), `ndarray`, `matrixmultiply`, `num-complex`, `num-integer` and `rawpointer` (all MIT OR Apache-2.0).
+- `cobyla` 1.0.4 (MIT, https://github.com/relf/cobyla, Copyright (c) 2020-2023 Remi Lafage): a Rust translation of the COBYLA code of NLopt 2.7.1 (M. J. D. Powell's algorithm, MIT licence of NLopt, Copyright (c) 2007-2024 Massachusetts Institute of Technology and others). It publishes `LICENSE.md` without an SPDX field, so `scripts/verify-licenses.mjs` pins the crate version and the SHA-256 of that file (`LICENSE_FILE_PINS`). License text (the file of the crate):
+
+```
+Copyright (c) 2020-2023 Remi Lafage
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## FORECAST.ETS clean-room implementation (Apache-2.0)
 
 `crates/easyoffice-sheet/src/functions_forecast_ets_cr.rs`, `functions_forecast_ets_opt.rs` and `functions_forecast_ets_args.rs` (Apache-2.0, PD-273) implement `FORECAST.ETS`, `FORECAST.ETS.CONFINT`, `FORECAST.ETS.SEASONALITY` and `FORECAST.ETS.STAT` cleanly without any third-party optimization library or copyleft code. Every model rule and choice is recorded in `docs/forecast-ets-cleanroom.md`.
