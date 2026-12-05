@@ -1,6 +1,5 @@
 name: 버그 신고 / Bug report
 description: 앱에서 생긴 문제를 알려 주세요. / Report a problem in the app.
-labels: ["bug"]
 body:
   - type: markdown
     attributes:

@@ -46,10 +46,10 @@ test("the feature request form has the module, problem and duplicate check, and 
   assert.equal((form.match(/required: true/g) ?? []).length, 4);
 });
 
-test("the bug report form keeps the module and required checks, and blank issues stay off", () => {
+test("the bug report form keeps the module and required checks, has no labels, and blank issues stay off", () => {
   const form = readText(new URL("../.github/ISSUE_TEMPLATE/bug_report.yml", import.meta.url));
   assert.match(form, /^ {4}id: module$/m);
-  assert.match(form, /labels: \["bug"\]/);
+  assert.doesNotMatch(form, /^labels:/m);
   assert.equal((form.match(/required: true/g) ?? []).length >= 9, true);
   const config = readText(new URL("../.github/ISSUE_TEMPLATE/config.yml", import.meta.url));
   assert.match(config, /^blank_issues_enabled: false$/m);

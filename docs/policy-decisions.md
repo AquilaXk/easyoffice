@@ -7532,11 +7532,11 @@
   3. **억제 규칙**: Semgrep은 저장소 루트 `.semgrepignore`(경로)와 줄 단위 `nosemgrep: <규칙 id> <사유>` 주석(사유 필수, 맨몸 `nosemgrep` 금지)만 쓴다. SonarCloud는 코드 주석 `NOSONAR` 대신 `sonar-project.properties`의 `sonar.issue.ignore.multicriteria`로 규칙·경로 단위에 근거 주석을 달아 끈다. 새 항목은 먼저 고치고 못 고칠 때만 한 줄씩 더한다.
   4. **CI(`.github/workflows/security.yml`)**: push(main)와 pull_request에서 돈다. 권한은 `contents: read`, 시크릿은 쓰지 않는다. 보고서(SARIF)는 아티팩트로만 올리고 코드 스캔 게시는 하지 않는다. (a) Trivy `fs`(`aquasecurity/trivy-action`을 커밋 SHA로 고정, CLI는 `v0.76.2`): `vuln,secret,misconfig`, CRITICAL·HIGH에서 실패, `ignore-unfixed`(패치 릴리스가 없는 항목은 조치할 수 없으므로 게이트에서 뺀다. 주간 `Dependency Audit`이 계속 보여 준다), `**/target`·`**/node_modules`와 서브모듈의 lock 두 개(`third_party/rhwp/Cargo.lock`, `third_party/rhwp/vendor/rhwp-pdf-import-backend/Cargo.lock`: 우리가 끈 PDF 가져오기 기능 전용 `zip` 8.6.0·`rustls`라 빌드에 들어가지 않는다, PD-435)만 제외, 취약점 DB 캐시. `glib` 0.18.5(MEDIUM, tauri→gtk3 경로)는 실패 기준 밖이라 그대로 둔다. (b) Semgrep `1.187.0`(`pip` 고정): `p/default`·`p/rust`·`p/javascript`·`p/secrets`·`p/github-actions`, WARNING 이상에서 실패(INFO는 감사용이라 이 문서에서 판정한다), `--timeout 30 --timeout-threshold 0`으로 분석 누락을 막고 Express 규칙은 Express 서버가 없어 뺀다.
   5. **남은 분석 공백**: 규칙 파싱 오류 13건이 남는다. `yaml.github-actions` 규칙 2개가 PowerShell `run:` 블록을 Bash로 읽지 못해 `ci.yml`·`release.yml`에서는 실행되지 않는다(두 파일에 `curl`·`wget`·`| sh`가 없음을 직접 확인했다). JS 파서가 `String.raw` 태그 템플릿과 정규식 안의 `<!--`를 읽지 못한 부분 파싱 5건은 시험 파일의 몇 줄이다.
-  6. **SonarCloud 게이트**: 품질 게이트를 CI 실패로 잇지 않고 지금처럼 둔다(QA 결정 대기).
+  6. **SonarCloud 게이트**: 품질 게이트를 CI 실패로 잇지 않고 지금처럼 둔다(PD-459에서 확정).
 - **재사용 판단 (구현 원칙 3단계)** (1) 스캐너는 유지되는 공개 도구를 CI에서 실행만 하고 소스를 가져오지 않는다; (2) 기존 `upload-artifact` 고정 SHA와 `Dependency Audit` 구성을 따랐다; (3) 이식한 코드는 없다.
 - **Trade-offs** 레지스트리 규칙은 버전 고정이 없어 규칙이 갱신되면 새 WARNING이 CI를 막을 수 있다. 그때는 고치거나 사유를 붙여 한 줄 억제한다. Semgrep은 약 2분(로컬)에서 수 분 걸린다.
 - **Verified by** `scripts/check-repo-hygiene.mjs`, `scripts/test-*.mjs`, `cargo fmt --all -- --check`, `cargo clippy`, `cargo test --workspace`, `actionlint`, 로컬 `trivy fs`·`semgrep scan`(CI와 같은 명령, Semgrep 0건).
-- **Revisit when** tauri가 gtk4로 옮겨 `glib`을 올릴 수 있을 때, QA가 SonarCloud 게이트를 CI에 잇기로 할 때, 레지스트리 규칙 변화로 CI가 흔들릴 때.
+- **Revisit when** tauri가 gtk4로 옮겨 `glib`을 올릴 수 있을 때, 레지스트리 규칙 변화로 CI가 흔들릴 때.
 
 ## PD-437 — 소개·문서 사이트 `docs-site/`와 GitHub Pages 배포 (2026-12-04)
 - **Status** Implemented (`feat/docs-site`).
@@ -7915,3 +7915,18 @@
 - **Trade-offs** 공식 용어집은 오피스 리본 문구 대부분을 싣지 않고, 공식 한국어 도움말은 쪽마다 번역 품질이 달라(`그림 표 삽입`·`선례 추적`·`감시`) 용어집·쪽 제목·다른 쪽과 어긋나는 이름은 확정하지 않았다. 사용자 글 검색은 UI 문구를 거의 싣지 않아 확정 근거가 되지 못했다.
 - **Verified by** `scripts/test-webui-sheet-batch2-pd454.mjs`(단추 이름은 id로 찾으므로 문구 변경에 영향 없음), `docs/office-parity.md` 요약표(상태 열을 바꾸지 않아 수치 동기).
 - **Revisit when** QA가 한국어판 화면으로 `근거 없음` 항목을 확인할 때, 공식 프로그램이 만든 PPTX 표본이 생길 때, 옵션 대화상자·제자리 수식을 구현할 때.
+
+## PD-459 — QA 확인·결정 줄 일괄 결정: 한글·Pages 문구, SonarCloud 게이트, 버그 양식 라벨, Discussions 분류 (2026-12-05)
+- **Status** Implemented (`docs/hwp-pages-decide`).
+- **Context** QA 지시(2026-12-05): 공식 앱(한글·Pages) 기준으로 정하고, 거기에 없으면 최대한 검색하고, 그래도 없으면 별 많은 저장소 사례를 따른다. `TODO.md`의 QA 확인·결정 줄을 QA에게 묻지 않고 정한다.
+- **Decision**
+  1. **한글 `≠?` 3행**: 공식 도움말로 확정했다. `다단 설정`은 공식 쪽 제목과 실행 경로(`쪽 ▸ 다단 설정`)와 같아 `≠?`를 뗐고, 공식에만 있는 `다단 설정 나누기`를 없음 행으로 더했다. `글머리표 모양`(공식 `글머리표 적용/해제` 전환)과 `문서 암호 해제`(공식 `문서 암호 변경 및 해제`는 변경·해제를 고르는 한 대화상자)는 동작이 달라 이름만 바꾸면 오해를 부르므로 이름을 두고 구성 차이로 센다.
+  2. **한글 대화상자 값**: `글자 겹치기` 크기는 공식 50%~150%(100% 위아래 각 5단계)가 맞다(구현은 rhwp 패치로 남김). 날짜/시간 형식 문법은 공식 쪽에 없어 표본 없이 확정하지 않고 우리 문법을 둔다. 공식 한국 기본 형식 15개 예는 얻었으므로 목록 교체를 남긴다. `파일 이름 넣기`(저장 전 문서), `기타 문자` 모양 이름, `정렬` 형식 목록, `개요 번호 모양` 기본 목록은 검색 근거가 없어 지금 값을 둔다. `개요 적용/해제`는 공식도 `개요 1`과 이전 스타일을 오가므로 현재 동작이 맞다.
+  3. **Pages `≠?` 4행**: 공식 설명서로 확정했다. 새 섹션은 새 페이지 상단에서 시작한다(현재 동작과 같음). 템플릿 `저장`의 공식 형식은 `.template`이다(우리 `.dotx`는 대체, 쓰기는 남김). `마스크 편집`은 구판 한국어 도움말로 확인했고, 공식에 없는 `마스크 해제`는 마스크 제어기 `재설정`의 별칭으로 구성 차이에 둔다. `원본 크기`는 커뮤니티 글 한 곳(근거 1곳)이고 마스크가 있을 때의 동작은 어디에도 없어 가린 비율 유지를 둔다. `열기…·최근 문서`는 다섯 창 공용 메뉴라 이름을 맞추지 않고(공식 `최근 사용 열기`), `표 삽입`은 같음으로 확정했다.
+  4. **SonarCloud 품질 게이트**: CI 실패로 잇지 않는다(PD-436 6번 그대로). 분석을 실행하는 오픈소스 저장소 8곳을 읽었더니 게이트 결과를 기다려 CI를 실패시키는 곳이 0곳이다(스캔 단계만 두고 `qualitygate.wait` 같은 대기 옵션이 없다). 우리 `sonar` 작업도 분석 실패는 실행 실패로 보고 게이트 등급은 SonarCloud에서 본다.
+  5. **버그 양식 라벨**: `bug_report.yml`의 `labels: ["bug"]`를 뺀다. 별 많은 데스크톱·오피스 계열 저장소 12곳 중 6곳이 라벨을 달고 6곳(그중 2곳은 GitHub 이슈 유형 필드)이 달지 않아 사례가 갈린다. 기능 요청 양식이 이미 라벨 없이 쓰이고 우리 규칙이 라벨을 쓰지 않으므로 규칙을 따른다(개인 저장소는 이슈 유형 필드도 못 쓴다). `scripts/test-intake-rules.mjs`가 두 양식 모두 `labels:`가 없음을 확인한다.
+  6. **Discussions 분류**: 저장소 분류는 Announcements·General·Ideas·Polls·Q&A·Show and tell이고 PD-442 기준과 `Polls`만 다르다. GraphQL에는 분류를 만들거나 바꾸거나 지우는 변이가 없고 REST에도 없어 API로 정리할 수 없다. 설정 화면에서 QA가 지운다(`TODO.md`).
+- **재사용 판단 (구현 원칙 3단계)** 문구·정책 결정이라 코드 반입이 없다. 한글·Pages는 공식 도움말·설명서를 읽었고, 운영 항목은 별 많은 저장소의 이슈 양식·워크플로를 `gh api`로 읽었다.
+- **Trade-offs** (a) 공식 화면을 직접 보지 못하고 도움말 문장만 읽었다. 한글 도움말은 구판 메뉴 구조(`모양` 메뉴)를 일부 담는다. (b) 사례 저장소 수가 12곳·8곳이라 통계로는 작다. 라벨 사례는 반반이라 규칙이 결정 근거다. (c) Pages `원본 크기`는 한 곳 근거다.
+- **Verified by** `scripts/test-intake-rules.mjs`, `node scripts/check-repo-hygiene.mjs`, `docs/parity/*.md` 표를 읽어 센 요약표 5행.
+- **Revisit when** 공식 한국어판 화면으로 `원본 크기`·정렬 형식 목록을 볼 수 있을 때, 공식 프로그램이 만든 날짜 코드 표본을 얻을 때, 게이트 실패가 병합 전에 잡혀야 할 만큼 협업 규모가 커질 때.
