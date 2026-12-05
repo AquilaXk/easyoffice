@@ -274,6 +274,9 @@ pub(crate) fn build_sheet_xml(
     let spill_anchors: HashMap<(u32, u32), SpillRef> = styling
         .map(|st| st.spills.iter().map(|r| ((r.row, r.col), *r)).collect())
         .unwrap_or_default();
+    let data_tables = styling
+        .map(|st| crate::sheet_styling::sheet_whatif::data_table_masters(&st.what_if))
+        .unwrap_or_default();
     for (row, mut row_cells) in rows_map {
         row_cells.sort_by_key(|(col, _)| *col);
         let row_num = row.saturating_add(1);
@@ -332,6 +335,9 @@ pub(crate) fn build_sheet_xml(
                 },
                 sst_map,
             );
+            if let Some(f) = data_tables.get(&(row, col)) {
+                crate::sheet_styling::sheet_whatif::insert_into_last_cell(&mut sheet_xml, f);
+            }
         }
         sheet_xml.push_str("</row>");
     }
@@ -347,6 +353,9 @@ pub(crate) fn build_sheet_xml(
                 protect,
             ));
         }
+        sheet_xml.push_str(&crate::sheet_styling::sheet_whatif::scenarios_xml(
+            &st.what_if,
+        ));
         if let Some(filter) = &st.filter {
             sheet_xml.push_str(&autofilter_xml(filter, &style_table.dxf));
         }

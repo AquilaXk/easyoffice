@@ -26,12 +26,14 @@
     const refsApi = host.__EASYOFFICE_SHEET_REFS__;
     const protectApi = host.__EASYOFFICE_SHEET_PROTECT__;
     const { $, note } = kit;
-    const store = new Map();
+    const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
     let selected = -1;
     let draft = null;
     let bound = false;
 
-    const scenariosOf = (sheet) => store.get(sheet) ?? [];
+    // 시나리오는 시트의 배치 자료(`whatIf`)에 두어 저장·다시 열기와 시트 복사·이름 바꾸기를 따라간다.
+    const scenariosOf = (sheet) => layoutApi.whatIfOf(sheet)?.scenarios ?? [];
+    const storeScenarios = (sheet, list) => layoutApi.setWhatIf(sheet, { dataTables: [], ...layoutApi.whatIfOf(sheet), scenarios: list });
     const absolute = (ref) => "$" + ref.replace(/^([A-Z]+)(\d+)$/, "$1$$$2");
 
     // `A1, B2:B3` 꼴의 변경 셀을 칸 목록으로(한도를 넘으면 펼치지 않고 null).
@@ -101,7 +103,7 @@
       if (parsed.error) return note("sheet-scenario-edit-status", MESSAGES[parsed.error]);
       const map = snapshotDomSheetCells();
       const previous = new Map((draft.edit?.cells ?? []).map((c) => [c.ref, c.value]));
-      draft.fields = { name, comment: kit.val("sheet-scenario-comment").trim(), locked: kit.checked("sheet-scenario-locked"), hidden: kit.checked("sheet-scenario-hidden") };
+      draft.fields = { name, user: draft.edit?.user ?? "", comment: kit.val("sheet-scenario-comment").trim(), locked: kit.checked("sheet-scenario-locked"), hidden: kit.checked("sheet-scenario-hidden") };
       draft.refs = parsed.refs;
       kit.closeDialog("sheet-scenario-edit-dialog");
       const box = $("sheet-scenario-values");
@@ -135,7 +137,7 @@
       const at = draft.edit ? list.indexOf(draft.edit) : -1;
       if (at >= 0) list[at] = scenario;
       else list.push(scenario);
-      store.set(sheet, list);
+      storeScenarios(sheet, list);
       kit.closeDialog("sheet-scenario-values-dialog");
       selected = at >= 0 ? at : list.length - 1;
       paintList();
@@ -149,7 +151,7 @@
       const scenario = scenariosOf(sheet)[selected];
       if (!scenario) return say(MESSAGES.pick);
       if (!guard(scenario)) return false;
-      store.set(sheet, scenariosOf(sheet).filter((s) => s !== scenario));
+      storeScenarios(sheet, scenariosOf(sheet).filter((s) => s !== scenario));
       selected = -1;
       paintList();
       return true;
@@ -253,11 +255,6 @@
 
     return {
       open: openList,
-      definitions: () => new Map(store),
-      restore: (saved) => {
-        store.clear();
-        for (const [sheet, list] of saved) store.set(sheet, list);
-      },
       actions: { "scenario-manager": () => Promise.resolve(openList()) },
     };
   }

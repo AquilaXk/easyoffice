@@ -29,7 +29,11 @@ pub const SHEET_ITEMS: &[MenuItemSpec] = &[
     sa!("sheet:view-formulas", "수식 표시", "view-formulas"),
     sa!("sheet:adv-filter", "고급 필터…", "adv-filter"),
     sa!("sheet:goal-seek", "목표값 찾기…", "goal-seek"),
-    sa!("sheet:scenario-manager", "시나리오 관리자…", "scenario-manager"),
+    sa!(
+        "sheet:scenario-manager",
+        "시나리오 관리자…",
+        "scenario-manager"
+    ),
     sa!("sheet:data-table", "데이터 테이블…", "data-table"),
     sa!("sheet:solver", "해 찾기…", "solver"),
     sa!("sheet:flash-fill", "빠른 채우기", "flash-fill"),

@@ -92,6 +92,11 @@ test("데이터 테이블 sends the selected box and the input cells, writes the
   assert.deepEqual([sent.op, sent.top, sent.left, sent.bottom, sent.right, sent.colInput], ["dataTable", 0, 0, 2, 1, "A1"]);
   assert.equal(cellAt(h, "B2").textContent, "10");
   assert.equal(cellAt(h, "B3").textContent, "14");
+  const layout = h.host.__EASYOFFICE_SHEET_LAYOUT__;
+  const kept = layout.whatIfOf(Object.keys(layout.getAll())[0]);
+  assert.deepEqual(kept.dataTables, [{ top: 0, left: 0, bottom: 2, right: 1, rowInput: "", colInput: "A1" }], "the table is kept with the sheet so a save writes it");
+  const saved = layout.getAll();
+  assert.equal(saved[Object.keys(saved)[0]].whatIf.dataTables.length, 1, "the layout JSON of a save carries it");
 });
 
 test("시나리오 관리자 adds a scenario with its values, shows it on the sheet, and summarizes into a new sheet", async () => {
@@ -121,6 +126,10 @@ test("시나리오 관리자 adds a scenario with its values, shows it on the sh
   assert.equal(get(h, "sheet-scenario-cells-note").textContent, "변경 셀: $A$1");
   await press(h, "btn-sheet-scenario-show");
   assert.equal(cellAt(h, "A1").textContent, "250", "표시 writes the scenario values");
+  const layout = h.host.__EASYOFFICE_SHEET_LAYOUT__;
+  const kept = layout.whatIfOf(Object.keys(layout.getAll())[0]);
+  assert.equal(kept.scenarios[0].name, "높음", "the scenario is kept with the sheet so a save writes it");
+  assert.deepEqual(kept.scenarios[0].cells, [{ ref: "A1", value: "250" }]);
 
   await press(h, "btn-sheet-scenario-summary");
   get(h, "sheet-scenario-results").value = "B1";

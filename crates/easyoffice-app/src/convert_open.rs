@@ -755,6 +755,11 @@ pub(crate) fn push_rejected_object_warnings(
             st.sparklines.rejected,
             "한도를 넘거나 올바르지 않아",
         ),
+        (
+            "시나리오·데이터 테이블",
+            st.what_if.rejected,
+            "한도를 넘거나 올바르지 않아",
+        ),
     ] {
         if n > 0 {
             warnings.push(format!(

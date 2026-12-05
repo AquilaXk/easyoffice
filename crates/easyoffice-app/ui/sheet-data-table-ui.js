@@ -15,10 +15,12 @@
     const { document, kit, say, getRange, getActiveSheetName, commitIfEditing, applyCellEdits, engine } = deps;
     const refsApi = host.__EASYOFFICE_SHEET_REFS__;
     const $ = (id) => document.getElementById(id);
-    const tables = new Map();
+    const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
     let bound = false;
 
-    const tablesOf = (sheet) => tables.get(sheet) ?? [];
+    // 만든 표는 시트의 배치 자료(`whatIf`)에 두어 저장·다시 열기를 따라간다(파일에는 `<f t="dataTable">`로 간다).
+    const tablesOf = (sheet) => layoutApi.whatIfOf(sheet)?.dataTables ?? [];
+    const storeTables = (sheet, list) => layoutApi.setWhatIf(sheet, { scenarios: [], ...layoutApi.whatIfOf(sheet), dataTables: list });
     const overlaps = (a, b) => a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right;
 
     async function compute(def) {
@@ -57,7 +59,7 @@
       const done = await applyCellEdits(edits, "데이터 테이블");
       if (!done) return say(MESSAGES.protectedCell);
       const sheet = getActiveSheetName();
-      tables.set(sheet, [...tablesOf(sheet).filter((t) => !overlaps(t, def)), def]);
+      storeTables(sheet, [...tablesOf(sheet).filter((t) => !overlaps(t, def)), def]);
       say("데이터 테이블: " + edits.length + "칸");
       return true;
     }
@@ -87,11 +89,6 @@
     return {
       open,
       recalculate,
-      definitions: () => new Map(tables),
-      restore: (saved) => {
-        tables.clear();
-        for (const [sheet, list] of saved) tables.set(sheet, list);
-      },
       actions: { "data-table": () => Promise.resolve(open()), "data-table-recalc": () => recalculate() },
     };
   }

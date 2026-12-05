@@ -34,13 +34,13 @@
   let version = 0;
 
   function blank() {
-    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], shapes: [], notes: [], sparklines: null, noteMap: null, index: null, rows: null };
+    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], shapes: [], notes: [], sparklines: null, whatIf: null, noteMap: null, index: null, rows: null };
   }
 
   const entry = (name) => bySheet[name] || (bySheet[name] = blank());
 
   function isEmpty(l) {
-    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.shapes.length && !l.notes.length && !l.sparklines);
+    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.shapes.length && !l.notes.length && !l.sparklines && !l.whatIf);
   }
 
   function touch() {
@@ -329,6 +329,7 @@
     if (layout.shapes?.length) out.shapes = structuredClone(layout.shapes);
     if (layout.notes?.length) out.notes = structuredClone(layout.notes);
     if (layout.sparklines) out.sparklines = structuredClone(layout.sparklines);
+    if (layout.whatIf) out.whatIf = structuredClone(layout.whatIf);
     return out;
   }
 
@@ -408,6 +409,7 @@
     layout.shapes = shapesFromJson(json?.shapes);
     layout.notes = notesFromJson(json?.notes);
     layout.sparklines = Array.isArray(json?.sparklines?.groups) && json.sparklines.groups.length > 0 ? structuredClone(json.sparklines) : null; // PD-406
+    layout.whatIf = json?.whatIf?.scenarios?.length || json?.whatIf?.dataTables?.length ? structuredClone(json.whatIf) : null; // PD-464
     return layout;
   }
 
@@ -440,6 +442,7 @@
     const prevShapes = json && json.shapes === undefined ? prev?.shapes : undefined;
     const prevNotes = json && json.notes === undefined ? prev?.notes : undefined;
     const prevSparklines = json && json.sparklines === undefined ? prev?.sparklines : undefined;
+    const prevWhatIf = json && json.whatIf === undefined ? prev?.whatIf : undefined;
     // The engine's answer to a row or column edit does not carry the default row height: the sheet keeps its own.
     const prevDefault = json && json.defaultRowHeight === undefined ? prev?.defaultRowHeight : null;
     let hydrated = json;
@@ -463,6 +466,7 @@
     // A fresh layout has no note index (`noteMap` is null), so the kept notes need none either.
     if (prevNotes?.length && layout.notes.length === 0) layout.notes = structuredClone(prevNotes);
     if (prevSparklines && !layout.sparklines) layout.sparklines = structuredClone(prevSparklines);
+    if (prevWhatIf && !layout.whatIf) layout.whatIf = structuredClone(prevWhatIf);
     if (isEmpty(layout)) delete bySheet[name];
     else bySheet[name] = layout;
     touch();
@@ -795,6 +799,10 @@
   const setOutline = (name, outline) => setView(name, "outline", outline && Object.keys(outline).length > 0 ? outline : null);
   const sparklinesOf = (name) => bySheet[name]?.sparklines || null, setSparklines = (name, value) => setView(name, "sparklines", Array.isArray(value?.groups) && value.groups.length > 0 ? value : null); // the engine's `sparklines` JSON, null for none (PD-406)
 
+  // The scenarios and data tables of a sheet (`{ scenarios: [...], dataTables: [...] }`), null for none (PD-464).
+  const whatIfOf = (name) => bySheet[name]?.whatIf || null;
+  const setWhatIf = (name, value) => setView(name, "whatIf", value?.scenarios?.length || value?.dataTables?.length ? value : null);
+
   // ---- how a row or column edit moves a position (the engine moves the formulas) -----------------
   // `edit` is `{ axis: "row"|"col", op: "insert"|"delete", at, count }`, `at` 1-based.
   function mapIndex(edit, i) {
@@ -824,7 +832,7 @@
     colHidden, hiddenColRuns, freezeOf, setFreeze, tabColorOf, setTabColor, hiddenOf, veryHiddenOf, setHiddenSheet,
     outlineOf, setOutline, rowHeightsOf, setRowHeights, defaultRowHeightOf, setDefaultRowHeight, defaultColPxOf: (name) => bySheet[name]?.defaultColPx || host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.colPx() || DEFAULT_COL_PX, DEFAULT_COL_PX, pageOf, setPage, protectOf, setProtect, unlockedOf, setUnlocked,
     getAll, replaceAll, setSheet, toJson, chartsOf, setCharts, pivotsOf, setPivots, pivotBox, pivotsIn, pivotAt,
-    imagesOf, setImages, shapesOf, setShapes, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, parseImageHeader, normalizeImageAnchor, trimUtf8,
+    imagesOf, setImages, shapesOf, setShapes, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, whatIfOf, setWhatIf, parseImageHeader, normalizeImageAnchor, trimUtf8,
     MAX_MERGES, MAX_CHARTS_PER_SHEET, MAX_CHART_SERIES, CHART_TYPES, CHART_LEGENDS,
     MAX_IMAGES_PER_SHEET, MAX_IMAGES_WORKBOOK, MAX_SINGLE_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES,
     MAX_SHAPES_PER_SHEET, MAX_SHAPES_WORKBOOK, MAX_SHAPE_TEXT_BYTES,

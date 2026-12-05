@@ -84,6 +84,8 @@ pub(crate) mod sheet_spill;
 pub(crate) mod sheet_table;
 #[path = "sheet_view.rs"]
 pub(crate) mod sheet_view;
+#[path = "sheet_whatif.rs"]
+pub(crate) mod sheet_whatif;
 #[path = "structured_cells.rs"]
 pub(crate) mod structured_cells;
 #[path = "structured_edit.rs"]
@@ -193,6 +195,10 @@ pub use sheet_table::{
     MAX_TABLE_COLUMNS_TOTAL, MAX_TABLE_TEXT_CHARS,
 };
 pub use sheet_view::*;
+pub use sheet_whatif::{
+    ScenarioCell, SheetDataTable, SheetScenario, SheetWhatIf, MAX_DATA_TABLES,
+    MAX_DATA_TABLE_CELLS, MAX_SCENARIOS, MAX_SCENARIO_CELLS, MAX_WHATIF_TEXT_CHARS,
+};
 pub use structured_edit::{convert_table_refs, rename_table_refs, rename_tables_refs};
 pub use structured_ref::*;
 pub use table_style::{
@@ -670,6 +676,8 @@ pub struct SheetStyling {
     pub phonetics: FastU64Map<CellPhonetic>,
     /// Sparklines (`x14:sparklineGroups`) and the unknown worksheet extensions kept beside them (PD-406).
     pub sparklines: SheetSparklines,
+    /// Scenarios of the scenario manager and the data tables of the sheet (PD-464).
+    pub what_if: SheetWhatIf,
 }
 
 /// Sorted, disjoint, zero-based inclusive runs of rows.
@@ -739,6 +747,7 @@ impl SheetStyling {
             && self.notes.is_empty()
             && self.phonetics.is_empty()
             && self.sparklines.is_empty()
+            && self.what_if.is_empty()
     }
 
     /// Whether the frozen pane, the tab colour, the groups and the page setup are within the bounds of a sheet that

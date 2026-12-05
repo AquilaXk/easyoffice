@@ -328,6 +328,11 @@ pub(crate) fn parse_layout(
     {
         styling.sparklines = crate::sheet_sparkline_json::parse_sparklines(v)?;
     }
+    if let Some(v) =
+        StrictJsonValue::get_field(obj, "whatIf").filter(|v| !matches!(v, StrictJsonValue::Null))
+    {
+        crate::sheet_whatif_json::parse_what_if(v, styling)?;
+    }
     crate::sheet_view_json::parse_view(obj, styling)?;
     crate::sheet_page_json::parse_page(obj, styling)?;
     crate::sheet_protect_json::parse_sheet_protect(obj, styling)?;
@@ -518,6 +523,10 @@ pub(crate) fn write_layout_split(
     if !styling.sparklines.is_empty() {
         out.push_str(",\"sparklines\":");
         crate::sheet_sparkline_json::write_sparklines_json(out, &styling.sparklines);
+    }
+    if !styling.what_if.is_empty() {
+        out.push_str(",\"whatIf\":");
+        crate::sheet_whatif_json::write_what_if_json(out, &styling.what_if);
     }
     crate::sheet_view_json::write_view(out, styling);
     crate::sheet_page_json::write_page(out, styling);

@@ -858,6 +858,7 @@ impl OoxmlCodec {
                     sheet_xml,
                     colors.as_ref().unwrap_or(&default_colors),
                 );
+                styling.what_if = crate::sheet_styling::sheet_whatif::read_whatif(sheet_xml);
                 let relationships = sheet_relationships(&entry_by_path, part_path);
                 let links = read_links(sheet_xml, &relationships, &mut link_allowance);
                 (styling.links, styling.links_rejected) = (links.links, links.rejected);
