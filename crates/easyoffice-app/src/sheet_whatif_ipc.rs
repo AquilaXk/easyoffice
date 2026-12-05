@@ -1,0 +1,449 @@
+//! `evaluate_sheet` with `sessionAction` `whatIf` (PD-464): 가상 분석·해 찾기·빠른 채우기. 명령 수는 그대로다.
+//!
+//! `op`마다 요청과 답이 다르다. 셀 위치는 0부터 세는 `row`·`col`이 아니라 A1 글자다.
+//! - `dataTable` `{session, sheet, top, left, bottom, right, rowInput?, colInput?}` -> `{top, left, rows, cols, values:[text], evaluations}`
+//!   (범위는 머리글을 포함한 0부터 세는 닫힌 구간, 값은 행 우선).
+//! - `scenarioSummary` `{session, sheet, scenarios:[{name, changes:[{cell, value}]}], results:[ref]}` -> `{current:[text], scenarios:[[text]]}`.
+//! - `solve` `{session, sheet, job, objective, goal:"max"|"min"|{value}, variables:[ref], constraints:[{lhs, rel, rhs?}], method:"lp"|"grg",
+//!   nonNegative}` -> `{status, values:[n], cells:[A1], objective, points}`. 계산 동안 세션 자물쇠를 잡지 않고, `job` 이름으로 취소를 받는다.
+//! - `cancel` `{job}`: 같은 `job`의 해 찾기를 멈춘다.
+//! - `flashFill` `{examples:[{inputs:[text], output}], rows:[[text]]}` -> `{values:[text|null]}` (세션 없이).
+//!
+//! 참조는 `시트!A1:B3` 꼴이고 시트가 없으면 `sheet`다. 범위는 펼치기 전에 칸 수를 센다.
+
+use crate::sheet_session::{registry, session_id, EXPIRED};
+use crate::EasyOfficeIpcRouter;
+use easyoffice_formats::{EasyOfficeError, StrictJsonValue};
+use easyoffice_sheet::whatif::data_table::{self, DataTableSpec};
+use easyoffice_sheet::whatif::flash_fill::{self, Example};
+use easyoffice_sheet::whatif::scenario::{self, ScenarioInput};
+use easyoffice_sheet::whatif::solver::{
+    self, Constraint, Goal, Method, Relation, Rhs, SolveStatus, SolverProblem,
+};
+use easyoffice_sheet::whatif::{CellAddr, WhatIfError};
+use easyoffice_sheet::{EvaluatedCellValue, PackedCellCoordinate, WorkbookEngine};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+type Entries = [(String, StrictJsonValue)];
+
+/// 동시에 도는 해 찾기 작업 수.
+const MAX_JOBS: usize = 4;
+const MAX_JOB_NAME_BYTES: usize = 64;
+const MAX_REF_BYTES: usize = 256;
+
+fn bad(what: &str) -> EasyOfficeError {
+    EasyOfficeError::InvalidArgument(format!("가상 분석 요청이 올바르지 않습니다: {what}"))
+}
+
+fn from_engine(err: WhatIfError) -> EasyOfficeError {
+    match err {
+        WhatIfError::Limit(msg) => EasyOfficeError::ResourceBudgetExceeded(msg),
+        WhatIfError::Invalid(msg) => EasyOfficeError::InvalidArgument(msg),
+        WhatIfError::Cancelled => EasyOfficeError::InvalidArgument(err.to_string()),
+    }
+}
+
+fn jobs() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+    static JOBS: std::sync::OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> =
+        std::sync::OnceLock::new();
+    JOBS.get_or_init(Mutex::default)
+}
+
+/// 작업 이름을 등록하고, 끝나면 지우는 표지.
+struct JobGuard(String);
+
+impl JobGuard {
+    fn start(name: &str) -> Result<(Self, Arc<AtomicBool>), EasyOfficeError> {
+        if name.is_empty() || name.len() > MAX_JOB_NAME_BYTES {
+            return Err(bad("job"));
+        }
+        let mut map = jobs().lock().unwrap_or_else(PoisonError::into_inner);
+        if map.len() >= MAX_JOBS || map.contains_key(name) {
+            return Err(EasyOfficeError::ResourceBudgetExceeded(
+                "해 찾기가 이미 실행 중입니다.".to_string(),
+            ));
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        map.insert(name.to_string(), Arc::clone(&flag));
+        Ok((Self(name.to_string()), flag))
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        jobs()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+fn str_field<'a>(entries: &'a Entries, key: &str) -> Result<&'a str, EasyOfficeError> {
+    StrictJsonValue::get_field(entries, key)
+        .and_then(StrictJsonValue::as_str)
+        .ok_or_else(|| bad(key))
+}
+
+fn num(value: &StrictJsonValue, what: &str) -> Result<f64, EasyOfficeError> {
+    match value {
+        StrictJsonValue::Number(text) => text
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| bad(what)),
+        _ => Err(bad(what)),
+    }
+}
+
+fn u32_field(entries: &Entries, key: &str) -> Result<u32, EasyOfficeError> {
+    let n = num(
+        StrictJsonValue::get_field(entries, key).ok_or_else(|| bad(key))?,
+        key,
+    )?;
+    if n < 0.0 || n.fract() != 0.0 || n >= f64::from(PackedCellCoordinate::MAX_ROWS) {
+        return Err(bad(key));
+    }
+    Ok(n as u32)
+}
+
+/// `시트!A1:B3`을 시트 이름과 0부터 세는 닫힌 구간으로 읽는다.
+fn parse_ref(text: &str, default_sheet: &str) -> Result<(String, [u32; 4]), EasyOfficeError> {
+    if text.len() > MAX_REF_BYTES {
+        return Err(bad("참조가 너무 깁니다"));
+    }
+    let (sheet, area) = match text.rfind('!') {
+        Some(at) => {
+            let name = text[..at].trim();
+            let name = name
+                .strip_prefix('\'')
+                .and_then(|n| n.strip_suffix('\''))
+                .map_or_else(|| name.to_string(), |n| n.replace("''", "'"));
+            (name, &text[at + 1..])
+        }
+        None => (default_sheet.to_string(), text),
+    };
+    let area = area.replace('$', "");
+    let (first, last) = area.split_once(':').unwrap_or((&area, &area));
+    let a = PackedCellCoordinate::parse_a1(first.trim()).map_err(|_| bad("참조"))?;
+    let b = PackedCellCoordinate::parse_a1(last.trim()).map_err(|_| bad("참조"))?;
+    let rect = [
+        a.row().min(b.row()),
+        a.col().min(b.col()),
+        a.row().max(b.row()),
+        a.col().max(b.col()),
+    ];
+    Ok((sheet, rect))
+}
+
+/// 참조가 가리키는 셀들(행 우선). 칸 수가 `max`를 넘으면 펼치지 않고 거부한다.
+fn cells_of(text: &str, default_sheet: &str, max: usize) -> Result<Vec<CellAddr>, EasyOfficeError> {
+    let (sheet, [r1, c1, r2, c2]) = parse_ref(text, default_sheet)?;
+    let count = (u64::from(r2 - r1) + 1) * (u64::from(c2 - c1) + 1);
+    if count > max as u64 {
+        return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+            "참조의 셀이 {max}개를 넘습니다."
+        )));
+    }
+    let mut out = Vec::with_capacity(count as usize);
+    for r in r1..=r2 {
+        for c in c1..=c2 {
+            out.push(CellAddr::new(sheet.clone(), r, c).map_err(from_engine)?);
+        }
+    }
+    Ok(out)
+}
+
+fn one_cell(text: &str, default_sheet: &str) -> Result<CellAddr, EasyOfficeError> {
+    let mut cells = cells_of(text, default_sheet, 1)?;
+    cells.pop().ok_or_else(|| bad("참조"))
+}
+
+fn push_text(out: &mut String, text: &str) {
+    out.push('"');
+    EasyOfficeIpcRouter::escape_json_into(out, text);
+    out.push('"');
+}
+
+fn push_values(out: &mut String, values: &[EvaluatedCellValue]) {
+    out.push('[');
+    for (i, v) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_text(out, &v.to_display_string());
+    }
+    out.push(']');
+}
+
+/// 세션의 통합 문서 복사본. 세션이 없으면 `None`.
+fn session_workbook(
+    entries: &Entries,
+    owner: &str,
+) -> Result<Option<WorkbookEngine>, EasyOfficeError> {
+    let id = session_id(entries)?;
+    let Some(handle) = registry().checkout(id, owner, Instant::now()) else {
+        return Ok(None);
+    };
+    let Ok(session) = handle.lock() else {
+        registry().forget(id);
+        return Ok(None);
+    };
+    Ok(Some(session.workbook().clone()))
+}
+
+impl EasyOfficeIpcRouter {
+    pub(crate) fn sheet_session_what_if(
+        entries: &Entries,
+        owner: &str,
+    ) -> Result<String, EasyOfficeError> {
+        match str_field(entries, "op")? {
+            "cancel" => cancel(entries),
+            "flashFill" => flash_fill_op(entries),
+            op => {
+                let Some(wb) = session_workbook(entries, owner)? else {
+                    return Ok(EXPIRED.to_string());
+                };
+                match op {
+                    "dataTable" => data_table_op(&wb, entries),
+                    "scenarioSummary" => scenario_op(&wb, entries),
+                    "solve" => solve_op(&wb, entries),
+                    _ => Err(bad("op")),
+                }
+            }
+        }
+    }
+}
+
+fn cancel(entries: &Entries) -> Result<String, EasyOfficeError> {
+    let name = str_field(entries, "job")?;
+    let found = jobs()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(name)
+        .map(|flag| flag.store(true, Ordering::Relaxed))
+        .is_some();
+    Ok(format!("{{\"cancelled\":{found}}}"))
+}
+
+fn data_table_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOfficeError> {
+    let sheet = str_field(entries, "sheet")?;
+    let input = |key: &str| -> Result<Option<CellAddr>, EasyOfficeError> {
+        EasyOfficeIpcRouter::optional_json_str(entries, key)?
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| one_cell(t, sheet))
+            .transpose()
+    };
+    let spec = DataTableSpec {
+        sheet: sheet.to_string(),
+        top: u32_field(entries, "top")?,
+        left: u32_field(entries, "left")?,
+        bottom: u32_field(entries, "bottom")?,
+        right: u32_field(entries, "right")?,
+        row_input: input("rowInput")?,
+        col_input: input("colInput")?,
+    };
+    let result = data_table::compute(wb, &spec).map_err(from_engine)?;
+    let mut out = format!(
+        "{{\"top\":{},\"left\":{},\"rows\":{},\"cols\":{},\"evaluations\":{},\"values\":",
+        result.top, result.left, result.rows, result.cols, result.evaluations
+    );
+    push_values(&mut out, &result.values);
+    out.push('}');
+    Ok(out)
+}
+
+fn scenario_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOfficeError> {
+    let sheet = str_field(entries, "sheet")?;
+    let list = |key: &str| {
+        StrictJsonValue::get_field(entries, key)
+            .and_then(StrictJsonValue::as_array)
+            .ok_or_else(|| bad(key))
+    };
+    let results = list("results")?
+        .iter()
+        .map(|v| one_cell(v.as_str().ok_or_else(|| bad("results"))?, sheet))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut scenarios = Vec::new();
+    for item in list("scenarios")? {
+        let obj = item.as_object().ok_or_else(|| bad("scenarios"))?;
+        let mut changes = Vec::new();
+        for change in StrictJsonValue::get_field(obj, "changes")
+            .and_then(StrictJsonValue::as_array)
+            .ok_or_else(|| bad("changes"))?
+        {
+            let c = change.as_object().ok_or_else(|| bad("changes"))?;
+            changes.push((
+                one_cell(str_field(c, "cell")?, sheet)?,
+                str_field(c, "value")?.to_string(),
+            ));
+        }
+        scenarios.push(ScenarioInput {
+            name: StrictJsonValue::get_str(obj, "name")
+                .unwrap_or("")
+                .to_string(),
+            changes,
+        });
+    }
+    let values = scenario::summarize(wb, &scenarios, &results).map_err(from_engine)?;
+    let mut out = String::from("{\"current\":");
+    push_values(&mut out, &values.current);
+    out.push_str(",\"scenarios\":[");
+    for (i, row) in values.per_scenario.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_values(&mut out, row);
+    }
+    out.push_str("]}");
+    Ok(out)
+}
+
+fn parse_goal(entries: &Entries) -> Result<Goal, EasyOfficeError> {
+    match StrictJsonValue::get_field(entries, "goal") {
+        Some(StrictJsonValue::Str(s)) if s == "max" => Ok(Goal::Max),
+        Some(StrictJsonValue::Str(s)) if s == "min" => Ok(Goal::Min),
+        Some(StrictJsonValue::Object(obj)) => Ok(Goal::Value(num(
+            StrictJsonValue::get_field(obj, "value").ok_or_else(|| bad("goal"))?,
+            "goal",
+        )?)),
+        _ => Err(bad("goal")),
+    }
+}
+
+fn parse_constraint(item: &StrictJsonValue, sheet: &str) -> Result<Constraint, EasyOfficeError> {
+    let obj = item.as_object().ok_or_else(|| bad("constraints"))?;
+    let lhs = cells_of(str_field(obj, "lhs")?, sheet, solver::MAX_ROWS)?;
+    let relation = match str_field(obj, "rel")? {
+        "<=" => Relation::Le,
+        ">=" => Relation::Ge,
+        "=" => Relation::Eq,
+        "int" => Relation::Int,
+        "bin" => Relation::Bin,
+        _ => return Err(bad("rel")),
+    };
+    let rhs = match StrictJsonValue::get_field(obj, "rhs") {
+        None | Some(StrictJsonValue::Null) => Rhs::None,
+        Some(StrictJsonValue::Str(text)) => Rhs::Cells(cells_of(text, sheet, solver::MAX_ROWS)?),
+        Some(n) => Rhs::Number(num(n, "rhs")?),
+    };
+    Ok(Constraint { lhs, relation, rhs })
+}
+
+fn status_code(status: SolveStatus) -> &'static str {
+    match status {
+        SolveStatus::Optimal => "optimal",
+        SolveStatus::Converged => "converged",
+        SolveStatus::Infeasible => "infeasible",
+        SolveStatus::Unbounded => "unbounded",
+        SolveStatus::NotLinear => "notLinear",
+        SolveStatus::LimitReached => "limit",
+        SolveStatus::Cancelled => "cancelled",
+    }
+}
+
+fn solve_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOfficeError> {
+    let sheet = str_field(entries, "sheet")?;
+    let mut variables = Vec::new();
+    for item in StrictJsonValue::get_field(entries, "variables")
+        .and_then(StrictJsonValue::as_array)
+        .ok_or_else(|| bad("variables"))?
+    {
+        let room = solver::MAX_VARIABLES + 1 - variables.len().min(solver::MAX_VARIABLES);
+        variables.extend(cells_of(
+            item.as_str().ok_or_else(|| bad("variables"))?,
+            sheet,
+            room,
+        )?);
+    }
+    let constraints = StrictJsonValue::get_field(entries, "constraints")
+        .and_then(StrictJsonValue::as_array)
+        .ok_or_else(|| bad("constraints"))?
+        .iter()
+        .map(|item| parse_constraint(item, sheet))
+        .collect::<Result<Vec<_>, _>>()?;
+    let problem = SolverProblem {
+        objective: one_cell(str_field(entries, "objective")?, sheet)?,
+        goal: parse_goal(entries)?,
+        variables,
+        constraints,
+        method: match str_field(entries, "method")? {
+            "lp" => Method::SimplexLp,
+            "grg" => Method::Grg,
+            _ => return Err(bad("method")),
+        },
+        assume_non_negative: StrictJsonValue::get_field(entries, "nonNegative")
+            .and_then(StrictJsonValue::as_bool)
+            .unwrap_or(false),
+    };
+    let (_guard, cancel) = JobGuard::start(str_field(entries, "job")?)?;
+    let outcome = solver::solve(wb, &problem, &cancel).map_err(from_engine)?;
+    let mut out = format!(
+        "{{\"status\":\"{}\",\"points\":{},\"objective\":",
+        status_code(outcome.status),
+        outcome.points
+    );
+    match outcome.objective {
+        Some(v) => out.push_str(&v.to_string()),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"cells\":[");
+    for (i, cell) in problem.variables.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_text(&mut out, &cell.at.to_a1());
+    }
+    out.push_str("],\"values\":[");
+    for (i, v) in outcome.values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&v.to_string());
+    }
+    out.push_str("]}");
+    Ok(out)
+}
+
+fn flash_fill_op(entries: &Entries) -> Result<String, EasyOfficeError> {
+    let texts = |value: &StrictJsonValue| -> Result<Vec<String>, EasyOfficeError> {
+        value
+            .as_array()
+            .ok_or_else(|| bad("inputs"))?
+            .iter()
+            .map(|t| t.as_str().map(str::to_string).ok_or_else(|| bad("inputs")))
+            .collect()
+    };
+    let mut examples = Vec::new();
+    for item in StrictJsonValue::get_field(entries, "examples")
+        .and_then(StrictJsonValue::as_array)
+        .ok_or_else(|| bad("examples"))?
+    {
+        let obj = item.as_object().ok_or_else(|| bad("examples"))?;
+        examples.push(Example {
+            inputs: texts(StrictJsonValue::get_field(obj, "inputs").ok_or_else(|| bad("inputs"))?)?,
+            output: str_field(obj, "output")?.to_string(),
+        });
+    }
+    let rows = StrictJsonValue::get_field(entries, "rows")
+        .and_then(StrictJsonValue::as_array)
+        .ok_or_else(|| bad("rows"))?
+        .iter()
+        .map(texts)
+        .collect::<Result<Vec<_>, _>>()?;
+    let values = flash_fill::fill(&examples, &rows).map_err(from_engine)?;
+    let mut out = String::from("{\"values\":[");
+    for (i, v) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match v {
+            Some(text) => push_text(&mut out, text),
+            None => out.push_str("null"),
+        }
+    }
+    out.push_str("]}");
+    Ok(out)
+}

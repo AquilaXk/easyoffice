@@ -840,7 +840,7 @@ impl EasyOfficeIpcRouter {
     /// Handles an `evaluate_sheet` payload that carries `sessionAction` (IPC contract actions:
     /// open, apply, rules, locks, merges, tables, pivots, hiddenRows, tableColumn, structure, names,
     /// nameCheck, nameValues, linkTarget, sheetRefs, validate, pivot, format, filter, sort,
-    /// protectHash, protectVerify, close).
+    /// whatIf, protectHash, protectVerify, close).
     pub(crate) fn handle_sheet_session_action(
         action: &str,
         entries: &[(String, StrictJsonValue)],
@@ -869,6 +869,7 @@ impl EasyOfficeIpcRouter {
             "format" => Self::sheet_format(entries),
             "filter" => Self::sheet_filter(entries),
             "sort" => Self::sheet_sort(entries),
+            "whatIf" => Self::sheet_session_what_if(entries, owner),
             "protectHash" => Self::sheet_protect_hash(entries),
             "protectVerify" => Self::sheet_protect_verify(entries),
             "close" => {

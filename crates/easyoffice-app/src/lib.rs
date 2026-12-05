@@ -96,6 +96,7 @@ mod sheet_structure_ipc_tests;
 mod sheet_table_column_ipc;
 mod sheet_table_json;
 mod sheet_view_json;
+mod sheet_whatif_ipc;
 mod slide_action_json;
 mod slide_comments_json;
 mod slide_deck_json;
