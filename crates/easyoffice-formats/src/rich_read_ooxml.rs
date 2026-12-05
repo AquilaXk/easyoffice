@@ -973,7 +973,7 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
     }
     generated::push_drop_warnings(walker.dropped_merges, &walker.generated, &mut warnings);
     let (bibliography, bibliography_warning) =
-        crate::rich_bibliography::read_docx_bibliography(&parts)?;
+        crate::rich_bibliography::read_docx_bibliography(&parts);
     warnings.extend(bibliography_warning);
     Ok((
         RichDocument {

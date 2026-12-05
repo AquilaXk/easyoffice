@@ -7898,6 +7898,6 @@
   | 인용·참고 문헌 필드 | (2) 기존 필드 상태 기계와 생성 블록(PD-451)에 `CITATION`·`BIBLIOGRAPHY`만 더함 |
   | WordArt | (2) 기존 텍스트 상자·글자 효과·슬라이드 갤러리 값. 새 디자인 없음 |
 - **측정** 원본 500개·인용 5,000개·참고 문헌 1개에서 인용과 블록을 모두 다시 쓰는 데 13.8ms(중앙값 7회, 12.1~18.7ms, Node의 시험 DOM). 인용 필드마다 서식 호출 한 번, 문서 훑기 3번 이하, 원본은 태그 `Map` 조회다(시험이 호출 횟수로 확인하고 벽시계는 단언하지 않는다).
-- **Trade-offs** (a) 스타일 4종만(공식은 GOST·ISO 690 등 더 있음). (b) 원본 관리자에 마스터 목록·공유 목록이 없다. (c) 인용 편집(쪽·저자 숨기기)과 자리 표시자 없음. (d) 참고 문헌은 인용한 원본만 나열한다(공식은 현재 목록 전체일 수 있음, 확인 못함). (e) 읽을 때 `b:Sources`의 목록에 없는 요소(`Guid`, `LCID`, 편집자·번역자)는 버려 저장하면 사라진다. (f) 원본 유형 이름은 도움말에서 확인하지 못했다.
+- **Trade-offs** (a) 스타일 4종만(공식은 GOST·ISO 690 등 더 있음). (b) 원본 관리자에 마스터 목록·공유 목록이 없다. (c) 인용 편집(쪽·저자 숨기기)과 자리 표시자 없음. (d) 참고 문헌은 인용한 원본만 나열한다(공식은 현재 목록 전체일 수 있음, 확인 못함). (e) 읽을 때 `b:Sources`의 목록에 없는 요소(`Guid`, `LCID`, `Editor`·`Translator`·`BookAuthor`, 목록에 없는 필드)는 버린 항목 수로 세어 열 때 알리고 저장하면 사라진다. 원본 목록 부분이 깨졌거나 잘렸으면 문서는 목록 없이 열리고 `인용 원본 목록을 읽지 못해 불러오지 않았고 저장하면 사라집니다` 경고가 뜬다. 원본 목록(`b:Sources` 루트)은 `customXml/item*.xml` 전부에서 읽은 바이트 8 MiB 안에서 찾고, 못 찾고 상한에 걸리면 경고한다. (f) 원본 유형 이름은 도움말에서 확인하지 못했다.
 - **Verified by** `tests/doc_bibliography_pd457.rs`(쓰기·읽기·이스케이프·500개 넘침·악의적 지시문·WordArt 효과), `rich_bibliography.rs` 단위 시험, `convert_open/bibliography_tests.rs`와 `convert_structured_bibliography.rs`(저장 거부), `scripts/test-doc-cite-format-pd457.mjs`, `scripts/test-webui-doc-cite-pd457.mjs`, `scripts/webkit-dom/doc-pd457.mjs`(실제 WebKit·엔진 왕복·네 대화상자 배치), 네이티브 메뉴 시험.
 - **Revisit when** QA가 한국어판 화면으로 이름을 확인할 때, 마스터 목록이나 다른 스타일이 필요할 때, 참고 문헌 갤러리를 구분해야 할 때.

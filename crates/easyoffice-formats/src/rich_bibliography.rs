@@ -20,8 +20,6 @@ pub const MAX_FIELD_CHARS: usize = 512;
 pub const MAX_NAME_CHARS: usize = 128;
 /// Longest tag of a source (the word a `CITATION` field names), in characters.
 pub const MAX_TAG_CHARS: usize = 40;
-/// Longest name of the style of the list, in characters.
-pub const MAX_STYLE_CHARS: usize = 40;
 /// Most XML events of the part that are read before the rest is left out.
 const MAX_PART_EVENTS: usize = 200_000;
 /// The style a list gets when the file names none.
@@ -258,30 +256,46 @@ impl RichBibliography {
     }
 }
 
-/// Most custom XML items of a package that are looked at for a list of sources.
-const MAX_CUSTOM_ITEMS: usize = 16;
+/// Most bytes of custom XML items that are looked at for a list of sources before the search stops (the items before the list
+/// count, so a package of many large items cannot make the open read them all).
+const MAX_SEARCH_BYTES: usize = 8 * 1024 * 1024;
 
-/// The list of a DOCX package (`parts` are its checked XML parts) and the warning of the open when a bound left something out.
+const MSG_UNREADABLE: &str = "인용 원본 목록을 읽지 못해 불러오지 않았고 저장하면 사라집니다.";
+const MSG_NOT_FOUND: &str =
+    "사용자 지정 XML이 많아 인용 원본 목록을 찾지 못했고 저장하면 사라집니다.";
+
+/// The list of a DOCX package (`parts` are its checked XML parts) and the warning of the open: a bound left something out, the
+/// part of the list cannot be read (the document opens without it), or the search for it met its byte bound.
 pub(crate) fn read_docx_bibliography(
     parts: &[(&str, &str)],
-) -> Result<(Option<RichBibliography>, Option<String>), EasyOfficeError> {
+) -> (Option<RichBibliography>, Option<String>) {
     let items = parts.iter().filter(|(path, _)| {
         path.strip_prefix("customXml/item").is_some_and(|rest| {
             rest.ends_with(".xml") && rest.chars().next().is_some_and(|c| c.is_ascii_digit())
         })
     });
-    for (_, xml) in items.take(MAX_CUSTOM_ITEMS) {
-        if let Some(parsed) = RichBibliography::parse(xml)? {
-            let warning = (parsed.dropped_sources + parsed.dropped_fields > 0).then(|| {
-                format!(
-                    "인용 원본 {}개와 항목 {}개는 한도({MAX_SOURCES}개)를 넘거나 올바르지 않아 불러오지 않았고 저장하면 사라집니다.",
-                    parsed.dropped_sources, parsed.dropped_fields
-                )
-            });
-            return Ok((Some(parsed.bibliography), warning));
+    let mut read_bytes = 0usize;
+    let mut unreadable = false;
+    for (_, xml) in items {
+        read_bytes = read_bytes.saturating_add(xml.len());
+        if read_bytes > MAX_SEARCH_BYTES {
+            return (None, Some(MSG_NOT_FOUND.to_string()));
+        }
+        match RichBibliography::parse(xml) {
+            Ok(Some(parsed)) => {
+                let warning = (parsed.dropped_sources + parsed.dropped_fields > 0).then(|| {
+                    format!(
+                        "인용 원본 {}개와 항목 {}개는 한도({MAX_SOURCES}개)를 넘거나 올바르지 않거나 목록이 다루지 않는 것이라 불러오지 않았고 저장하면 사라집니다.",
+                        parsed.dropped_sources, parsed.dropped_fields
+                    )
+                });
+                return (Some(parsed.bibliography), warning);
+            }
+            Ok(None) => {}
+            Err(_) => unreadable = true,
         }
     }
-    Ok((None, None))
+    (None, unreadable.then(|| MSG_UNREADABLE.to_string()))
 }
 
 /// What the DOCX writer adds to the package for the list.
@@ -375,6 +389,7 @@ impl Parse {
     fn end(&mut self) {
         let text = self.text.take().unwrap_or_default();
         let is_corporate = self.at(&["Author", "Author", "Corporate"]);
+        let under_author = self.path.get(2).is_some_and(|name| name == "Author");
         if self.at(&["Sources", "Source"]) {
             self.close_source();
         } else if self.at(&["Person"]) {
@@ -384,19 +399,24 @@ impl Parse {
             // Leaves only: an element that holds elements has no text of its own.
             match (leaf, self.path.len()) {
                 ("Last" | "First" | "Middle", _) if self.person.is_some() => {
-                    if let (Some(person), Some(value)) =
-                        (self.person.as_mut(), safe_text(text.trim(), MAX_NAME_CHARS))
-                    {
-                        let slot = match leaf {
-                            "Last" => &mut person.last,
-                            "First" => &mut person.first,
-                            _ => &mut person.middle,
-                        };
-                        *slot = value.to_string();
+                    let value = text.trim();
+                    match (self.person.as_mut(), safe_text(value, MAX_NAME_CHARS)) {
+                        (Some(person), Some(value)) => {
+                            let slot = match leaf {
+                                "Last" => &mut person.last,
+                                "First" => &mut person.first,
+                                _ => &mut person.middle,
+                            };
+                            *slot = value.to_string();
+                        }
+                        // A part with a control character or past the bound is left out and counted.
+                        _ => self.dropped_fields += 1,
                     }
                 }
                 ("Corporate", _) if is_corporate => {
-                    match safe_text(text.trim(), MAX_FIELD_CHARS).filter(|t| !t.is_empty()) {
+                    let value = text.trim();
+                    match safe_text(value, MAX_FIELD_CHARS) {
+                        Some("") => {}
                         Some(value) => source.corporate = Some(value.to_string()),
                         None => self.dropped_fields += 1,
                     }
@@ -413,6 +433,10 @@ impl Parse {
                         None => self.dropped_fields += 1,
                     }
                 }
+                // An element of the schema that the list does not keep (`Guid`, `LCID`, a field not listed, `Editor`, `Translator`,
+                // `BookAuthor`): counted, so the open says it is gone. The containers and our own `RefOrder` are not.
+                (name, 3) if !matches!(name, "Author" | "RefOrder") => self.dropped_fields += 1,
+                (name, 4) if under_author && name != "Author" => self.dropped_fields += 1,
                 _ => {}
             }
         }
@@ -541,10 +565,36 @@ mod tests {
         assert_eq!(parsed.bibliography.sources.len(), 1);
         assert!(parsed.bibliography.sources[0].fields.is_empty());
         assert_eq!(parsed.dropped_sources, 2);
-        assert_eq!(parsed.dropped_fields, 2);
+        // The long title, the year with a control character and the element that is not listed.
+        assert_eq!(parsed.dropped_fields, 3);
         assert!(RichBibliography::parse("<b:Other xmlns:b=\"x\"/>")
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn what_the_list_does_not_keep_is_counted() {
+        let xml = "<b:Sources xmlns:b=\"x\"><b:Source><b:Tag>t</b:Tag><b:Guid>{1}</b:Guid><b:LCID>1042</b:LCID>\
+             <b:Author><b:Author><b:NameList><b:Person><b:Last>김</b:Last></b:Person></b:NameList></b:Author>\
+             <b:Editor><b:NameList><b:Person><b:Last>E</b:Last></b:Person></b:NameList></b:Editor>\
+             <b:Translator><b:NameList/></b:Translator><b:BookAuthor><b:NameList/></b:BookAuthor></b:Author>\
+             <b:RefOrder>1</b:RefOrder><b:Title>x</b:Title></b:Source></b:Sources>";
+        let parsed = RichBibliography::parse(xml).unwrap().unwrap();
+        assert_eq!(parsed.bibliography.sources[0].authors.len(), 1);
+        // Guid, LCID, Editor, Translator and BookAuthor; the containers and RefOrder are not counted.
+        assert_eq!(parsed.dropped_fields, 5);
+    }
+
+    #[test]
+    fn an_empty_organization_is_nothing_and_a_name_with_a_control_character_is_counted() {
+        let xml = "<b:Sources xmlns:b=\"x\"><b:Source><b:Tag>t</b:Tag>\
+             <b:Author><b:Author><b:Corporate/></b:Author></b:Author></b:Source>\
+             <b:Source><b:Tag>u</b:Tag><b:Author><b:Author><b:NameList><b:Person>\
+             <b:Last>K\u{1}</b:Last><b:First>철수</b:First></b:Person></b:NameList></b:Author></b:Author></b:Source></b:Sources>";
+        let parsed = RichBibliography::parse(xml).unwrap().unwrap();
+        assert_eq!(parsed.bibliography.sources[0].corporate, None);
+        assert_eq!(parsed.dropped_fields, 1);
+        assert_eq!(parsed.bibliography.sources[1].authors[0].first, "철수");
     }
 
     #[test]

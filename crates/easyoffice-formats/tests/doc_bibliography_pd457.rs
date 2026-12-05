@@ -194,6 +194,131 @@ fn a_flood_of_sources_in_a_file_is_cut_and_reported() {
     );
 }
 
+/// The package with the entries `extra` added (a path that exists is replaced).
+fn with_entries(bytes: &[u8], extra: &[(String, String)]) -> Vec<u8> {
+    let mut pairs: Vec<(String, Vec<u8>)> =
+        ZipArchiveCodec::unpack(bytes, &ZipSecurityPolicy::default())
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.path, e.data))
+            .filter(|(path, _)| extra.iter().all(|(p, _)| p != path))
+            .collect();
+    pairs.extend(
+        extra
+            .iter()
+            .map(|(path, data)| (path.clone(), data.clone().into_bytes())),
+    );
+    ZipArchiveCodec::pack_compressed(&pairs).unwrap()
+}
+
+#[test]
+fn a_list_that_cannot_be_read_opens_the_document_without_it_and_says_so() {
+    let bytes = encode(&citation_doc());
+    let good = part(&bytes, "customXml/item1.xml");
+    let truncated = good[..good.len() / 2].to_string();
+    for broken in [
+        "<b:Sources xmlns:b=\"x\"><b:Source><b:Tag>a</b:Tag></b:Sourc".to_string(),
+        "<b:Sources StyleName=\"APA><b:Source/></b:Sources>".to_string(),
+        truncated,
+        "not xml at all <<<".to_string(),
+    ] {
+        let patched = with_entries(
+            &bytes,
+            &[("customXml/item1.xml".to_string(), broken.clone())],
+        );
+        let (back, warnings) = match UniversalFormatConverter::decode_rich(&patched, Some("x.docx"))
+        {
+            Ok(decoded) => match decoded.content {
+                DecodedContent::Document(doc) => (doc, decoded.warnings),
+                _ => panic!("document expected"),
+            },
+            Err(error) => panic!("the document must open: {error:?} for {broken:?}"),
+        };
+        assert!(back.bibliography.is_none(), "{broken:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("인용 원본 목록을 읽지 못해")),
+            "{broken:?}: {warnings:?}"
+        );
+        assert!(back.blocks.len() >= 3, "the body is kept");
+    }
+    // A part of another root is not a list and gives no warning.
+    let other = with_entries(
+        &bytes,
+        &[(
+            "customXml/item1.xml".to_string(),
+            "<x:Other xmlns:x=\"y\"/>".to_string(),
+        )],
+    );
+    let (back, warnings) = decode_with_warnings(&other);
+    assert!(
+        back.bibliography.is_none() && warnings.is_empty(),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn the_list_is_found_after_many_other_custom_parts_and_the_search_has_a_byte_bound() {
+    let bytes = encode(&citation_doc());
+    let list = part(&bytes, "customXml/item1.xml");
+    let mut extra: Vec<(String, String)> = (2..40)
+        .map(|n| {
+            (
+                format!("customXml/item{n}.xml"),
+                "<x:Other xmlns:x=\"y\"/>".to_string(),
+            )
+        })
+        .collect();
+    // The list moves to the last of 40 items, behind the 16 the reader once looked at.
+    extra.push((
+        "customXml/item1.xml".to_string(),
+        "<x:Other xmlns:x=\"y\"/>".to_string(),
+    ));
+    extra.push(("customXml/item99.xml".to_string(), list));
+    let (back, warnings) = decode_with_warnings(&with_entries(&bytes, &extra));
+    assert_eq!(
+        back.bibliography.map(|b| b.sources.len()),
+        Some(2),
+        "{warnings:?}"
+    );
+    // Items past the byte bound before the list: the search ends with a warning.
+    let filler = format!("<x:Other xmlns:x=\"y\">{}</x:Other>", "a".repeat(1_000_000));
+    let mut heavy: Vec<(String, String)> = (2..14)
+        .map(|n| (format!("customXml/item{n}.xml"), filler.clone()))
+        .collect();
+    heavy.push((
+        "customXml/item1.xml".to_string(),
+        "<x:Other xmlns:x=\"y\"/>".to_string(),
+    ));
+    heavy.push((
+        "customXml/item99.xml".to_string(),
+        part(&bytes, "customXml/item1.xml"),
+    ));
+    let (back, warnings) = decode_with_warnings(&with_entries(&bytes, &heavy));
+    assert!(back.bibliography.is_none());
+    assert!(
+        warnings.iter().any(|w| w.contains("찾지 못")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn what_the_list_does_not_keep_is_said_at_the_open() {
+    let bytes = encode(&citation_doc());
+    let item = "<b:Sources StyleName=\"APA\" xmlns:b=\"x\"><b:Source><b:Tag>a</b:Tag><b:Guid>{1}</b:Guid><b:LCID>1042</b:LCID>\
+        <b:Title>t</b:Title></b:Source></b:Sources>";
+    let (back, warnings) = decode_with_warnings(&with_entries(
+        &bytes,
+        &[("customXml/item1.xml".to_string(), item.to_string())],
+    ));
+    assert_eq!(back.bibliography.map(|b| b.sources.len()), Some(1));
+    assert!(
+        warnings.iter().any(|w| w.contains("항목 2개")),
+        "{warnings:?}"
+    );
+}
+
 #[test]
 fn a_hostile_citation_instruction_is_not_a_field() {
     let bytes = encode(&citation_doc());
