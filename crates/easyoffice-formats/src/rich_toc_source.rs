@@ -17,6 +17,8 @@ pub const MAX_SWITCHES_BYTES: usize = 200;
 const DEFAULT_CAPTION_SWITCHES: &str = "\\h \\z";
 /// Language id of Korean (`\z`), written so the reference sorts the index by Korean rules.
 const DEFAULT_INDEX_SWITCHES: &str = "\\h \"A\" \\z \"1042\"";
+/// The language of a new bibliography (`\l`, Korean).
+const DEFAULT_BIBLIOGRAPHY_SWITCHES: &str = "\\l 1042";
 
 /// The source a generated block is made from. `switches` is the instruction's other switches as the file had them
 /// (`None`: the defaults of a block made in the editor).
@@ -36,6 +38,8 @@ pub enum RichTocSource {
         right_align: bool,
         switches: Option<String>,
     },
+    /// The bibliography (`BIBLIOGRAPHY \l 1042`, ECMA-376-1 §17.16.5.5): the formatted sources of the document, one paragraph each.
+    Bibliography { switches: Option<String> },
 }
 
 /// A caption label as the block keeps it: 1 to [`MAX_CAPTION_LABEL_CHARS`] characters without a quote or a control
@@ -76,6 +80,9 @@ impl RichTocSource {
                         .as_deref()
                         .is_none_or(|s| safe_switches(s).is_some())
             }
+            Self::Bibliography { switches } => switches
+                .as_deref()
+                .is_none_or(|s| safe_switches(s).is_some()),
         };
         valid.then_some(self)
     }
@@ -101,6 +108,10 @@ impl RichTocSource {
                     switches.as_deref().unwrap_or(DEFAULT_INDEX_SWITCHES)
                 ))
             }
+            Self::Bibliography { switches } => Some(format!(
+                " BIBLIOGRAPHY {} ",
+                switches.as_deref().unwrap_or(DEFAULT_BIBLIOGRAPHY_SWITCHES)
+            )),
         }
     }
 }
@@ -163,7 +174,7 @@ fn other_switches(words: &[(bool, String)], own: &[(&str, bool)]) -> String {
     kept.join(" ")
 }
 
-/// The source an instruction names: `TOC` with `\c "label"` (a table of figures) or `INDEX`. `None` for the headings
+/// The source an instruction names: `TOC` with `\c "label"` (a table of figures), `INDEX` or `BIBLIOGRAPHY`. `None` for the headings
 /// (that is `TOC \o`), for an unknown instruction, one past the bounds or one with a control character other than the
 /// tab of `\e`.
 pub fn parse_block_instruction(instruction: &str) -> Option<RichTocSource> {
@@ -210,6 +221,10 @@ pub fn parse_block_instruction(instruction: &str) -> Option<RichTocSource> {
             }
             .checked()
         }
+        "BIBLIOGRAPHY" => RichTocSource::Bibliography {
+            switches: Some(other_switches(&words, &[])),
+        }
+        .checked(),
         _ => None,
     }
 }

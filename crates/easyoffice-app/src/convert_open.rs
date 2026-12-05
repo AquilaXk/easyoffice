@@ -953,6 +953,8 @@ impl EasyOfficeIpcRouter {
 }
 
 #[cfg(test)]
+mod bibliography_tests;
+#[cfg(test)]
 mod char_advanced_tests;
 #[cfg(test)]
 mod char_open_type_tests;

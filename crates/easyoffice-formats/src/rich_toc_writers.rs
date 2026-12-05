@@ -231,6 +231,7 @@ pub(crate) fn docx_toc_style_id(role: RichToc, source: &RichTocSource) -> String
     match (role, source) {
         (RichToc::Entry(_), RichTocSource::Captions { .. }) => "TableofFigures".to_string(),
         (RichToc::Entry(level), RichTocSource::Index { .. }) => format!("Index{level}"),
+        (RichToc::Entry(_), RichTocSource::Bibliography { .. }) => "Bibliography".to_string(),
         (RichToc::Group, _) => "IndexHeading".to_string(),
         (RichToc::Title, _) => "TOCHeading".to_string(),
         (RichToc::Entry(level), RichTocSource::Headings) => format!("TOC{level}"),
@@ -248,6 +249,9 @@ pub(crate) fn generated_role_from_name(name: &str, source: &RichTocSource) -> Op
         RichTocSource::Headings => None,
         RichTocSource::Captions { .. } => {
             (compact == "tableoffigures").then_some(RichToc::Entry(1))
+        }
+        RichTocSource::Bibliography { .. } => {
+            (compact == "bibliography").then_some(RichToc::Entry(1))
         }
         RichTocSource::Index { .. } => {
             let rest = compact.strip_prefix("index")?;
@@ -285,6 +289,8 @@ pub(crate) fn docx_toc_styles_xml() -> String {
         ));
     }
     xml.push_str("<w:style w:type=\"paragraph\" w:styleId=\"TableofFigures\"><w:name w:val=\"table of figures\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"60\"/></w:pPr></w:style>");
+    // The entries of a bibliography hang: the first line at the margin, the rest indented.
+    xml.push_str("<w:style w:type=\"paragraph\" w:styleId=\"Bibliography\"><w:name w:val=\"Bibliography\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"120\"/><w:ind w:left=\"480\" w:hanging=\"480\"/></w:pPr></w:style>");
     xml.push_str("<w:style w:type=\"paragraph\" w:styleId=\"IndexHeading\"><w:name w:val=\"index heading\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"120\" w:after=\"60\"/></w:pPr><w:rPr><w:b/><w:bCs/></w:rPr></w:style>");
     for level in entry_levels() {
         xml.push_str(&format!(

@@ -208,7 +208,12 @@ impl Resolver<'_> {
         }
         // The page numbers of an index are text of the entry (a list of pages), so only the other blocks split one off.
         let toc_page = match toc {
-            Some(RichToc::Entry(_)) if !matches!(toc_source, RichTocSource::Index { .. }) => {
+            Some(RichToc::Entry(_))
+                if !matches!(
+                    toc_source,
+                    RichTocSource::Index { .. } | RichTocSource::Bibliography { .. }
+                ) =>
+            {
                 take_toc_page(&mut p.runs)
             }
             _ => None,

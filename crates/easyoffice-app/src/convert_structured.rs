@@ -29,6 +29,8 @@ use easyoffice_formats::{
 };
 use easyoffice_sheet::{PackedCellCoordinate, WorkbookEngine};
 
+#[path = "convert_structured_bibliography.rs"]
+pub(crate) mod convert_structured_bibliography;
 #[path = "convert_structured_blocks.rs"]
 pub(crate) mod convert_structured_blocks;
 #[path = "convert_structured_defaults.rs"]
@@ -261,6 +263,7 @@ pub(crate) fn parse_structured_content(
             // none and is written with the Korean defaults.
             defaults: convert_structured_defaults::parse_doc_defaults(entries)?,
             styles: convert_structured_blocks::parse_doc_styles(entries)?,
+            bibliography: convert_structured_bibliography::parse_bibliography(entries)?,
         };
         check_document_images(&doc)?;
         let content = StructuredContent::Document(doc, parse_pdf_options(entries)?);

@@ -31,7 +31,9 @@ pub const MAX_HYPHEN_LIMIT: u16 = 32_767;
 /// result text only. `PAGEREF` is the page of a bookmark (ECMA-376 17.16.5.45); `REF` with the `\p` switch is the position
 /// (above or below) of it (17.16.5.50).
 /// `XE` is an index entry (17.16.5.76): it has no result, and the `INDEX` field collects the entries.
-const FIELD_VERBS: [&str; 6] = ["DATE", "TIME", "REF", "SEQ", "PAGEREF", "XE"];
+/// `CITATION` is a citation of a source (17.16.5.12): its first word is the source's tag, and its result is the text the
+/// document's style gives the citation (PD-457).
+const FIELD_VERBS: [&str; 7] = ["DATE", "TIME", "REF", "SEQ", "PAGEREF", "XE", "CITATION"];
 
 /// The instruction text of a field the document keeps: the verb (`DATE`, `TIME`, `REF`, `SEQ`, `PAGEREF`) and its switches with
 /// the white space collapsed. `None` for any other instruction, an over-long one, one with a control character and a
@@ -45,6 +47,11 @@ pub fn safe_field_code(instruction: &str) -> Option<String> {
         || collapsed.chars().any(char::is_control)
         || (verb.eq_ignore_ascii_case("PAGEREF")
             && words.next().and_then(safe_bookmark_name).is_none())
+        || (verb.eq_ignore_ascii_case("CITATION")
+            && words
+                .next()
+                .and_then(crate::rich_bibliography::safe_tag)
+                .is_none())
     {
         return None;
     }

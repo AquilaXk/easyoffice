@@ -46,7 +46,7 @@ impl DocSaveLoss {
         }
         if self.word_blocks > 0 {
             out.push(format!(
-                "{label} 저장에서 빠진 탭 정지·문단 테두리와 음영·첫 글자 장식·단 구분선과 단 나누기·텍스트 상자·수식·사용자 스타일 {}곳",
+                "{label} 저장에서 빠진 탭 정지·문단 테두리와 음영·첫 글자 장식·단 구분선과 단 나누기·텍스트 상자·수식·사용자 스타일·인용 원본 {}곳",
                 self.word_blocks
             ));
         }
@@ -74,7 +74,7 @@ fn word_blocks(doc: &RichDocument) -> usize {
             _ => 0,
         })
         .sum();
-    in_text + doc.styles.len()
+    in_text + doc.styles.len() + doc.bibliography.as_ref().map_or(0, |b| b.sources.len())
 }
 
 /// How many of the Word-style items of PD-395 / PD-421 a format leaves out.

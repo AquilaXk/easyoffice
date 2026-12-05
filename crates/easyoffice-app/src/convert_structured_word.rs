@@ -123,6 +123,9 @@ pub(crate) fn parse_toc(
                     right_align: opt_bool(source, "rightAlign")?,
                     switches: opt_str(source, "switches")?.map(str::to_string),
                 },
+                Some("bibliography") => RichTocSource::Bibliography {
+                    switches: opt_str(source, "switches")?.map(str::to_string),
+                },
                 _ => return Err(invalid("구조화 저장: 'tocSource.kind'를 알 수 없습니다.")),
             }
             .checked()
@@ -161,6 +164,10 @@ pub(crate) fn write_toc(out: &mut String, p: &RichParagraph) {
                 out,
                 ",\"tocSource\":{{\"kind\":\"index\",\"columns\":{columns},\"rightAlign\":{right_align}"
             );
+            write_switches(out, switches.as_deref());
+        }
+        RichTocSource::Bibliography { switches } => {
+            out.push_str(",\"tocSource\":{\"kind\":\"bibliography\"");
             write_switches(out, switches.as_deref());
         }
     }
@@ -353,4 +360,5 @@ pub(crate) fn write_doc_word(out: &mut String, doc: &RichDocument) {
     }
     crate::page_look_json::write_page_look(out, &doc.page_frame);
     super::convert_structured_blocks::write_doc_blocks(out, doc);
+    super::convert_structured_bibliography::write_bibliography(out, doc);
 }

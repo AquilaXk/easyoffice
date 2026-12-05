@@ -512,6 +512,7 @@ pub(super) fn finalize_odt_document(
             defaults: Some(defaults),
             properties: Default::default(),
             styles: Vec::new(),
+            bibliography: None,
         },
         warnings,
     ))

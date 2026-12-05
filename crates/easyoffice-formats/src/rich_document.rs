@@ -519,6 +519,8 @@ pub struct RichDocument {
     pub properties: RichProperties,
     /// The styles the user made (PD-401); a paragraph names one in `word.style_name`.
     pub styles: Vec<crate::rich_word_blocks::RichStyleDef>,
+    /// The sources of the citations (PD-457); only DOCX carries them.
+    pub bibliography: Option<crate::rich_bibliography::RichBibliography>,
 }
 
 /// The headings of the header and footer appendix, and the prefixes it puts before first-page and even-page text.

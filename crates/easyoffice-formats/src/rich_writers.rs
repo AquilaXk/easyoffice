@@ -18,6 +18,7 @@ use crate::rich_document::{
     RichAlignment, RichBlock, RichColumns, RichDocument, RichLineSpacing, RichListKind,
     RichParagraph, MAX_PARA_SPACING_TWIPS, TOC_BOOKMARK_PREFIX,
 };
+use crate::docx_default_xml::{docx_default_fonts, docx_default_paragraph};
 use crate::rich_image::{check_document_images, fit_within};
 use crate::rich_image_writers::{
     docx_content_types, docx_image_paragraph, docx_image_relationship, emu_to_points, MediaParts,
@@ -60,38 +61,6 @@ pub(crate) fn heading_half_points(level: u8) -> u32 {
 // ---------------------------------------------------------------- DOCX
 
 const DOCX_NUMBERING_REL_ID: &str = "rIdNumbering";
-
-/// `<w:rFonts>` of the document defaults: the Latin face for `ascii`/`hAnsi`, the East Asian one
-/// for `eastAsia`; none when the file names no typeface.
-fn docx_default_fonts(defaults: &RichDefaults) -> String {
-    let mut attrs = String::new();
-    if let Some(latin) = defaults.font.as_deref() {
-        let f = XmlSanitizer::escape(latin);
-        attrs.push_str(&format!(" w:ascii=\"{f}\" w:hAnsi=\"{f}\""));
-    }
-    if let Some(asian) = defaults.east_asian_font.as_deref() {
-        attrs.push_str(&format!(" w:eastAsia=\"{}\"", XmlSanitizer::escape(asian)));
-    }
-    format!("<w:rFonts{attrs} w:cs=\"Times New Roman\"/>")
-}
-
-/// `w:pPr` of the document defaults: spacing and, when it is not the start edge, `w:jc`.
-fn docx_default_paragraph(defaults: &RichDefaults) -> String {
-    let jc = match defaults.alignment {
-        Some(RichAlignment::Justify) => "<w:jc w:val=\"both\"/>",
-        Some(RichAlignment::Center) => "<w:jc w:val=\"center\"/>",
-        Some(RichAlignment::Right) => "<w:jc w:val=\"right\"/>",
-        Some(RichAlignment::Left) | None => "",
-    };
-    let before = match defaults.space_before_twips {
-        0 => String::new(),
-        twips => format!(" w:before=\"{twips}\""),
-    };
-    format!(
-        "<w:spacing{before} w:after=\"{}\" w:line=\"{}\" w:lineRule=\"auto\"/>{jc}",
-        defaults.space_after_twips, defaults.line_240ths
-    )
-}
 
 /// The built-in caption style the captions of pictures, tables and figures use (9 pt italic, as the Word program's).
 const DOCX_CAPTION_STYLE_XML: &str = "<w:style w:type=\"paragraph\" w:styleId=\"Caption\"><w:name w:val=\"caption\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:qFormat/><w:pPr><w:spacing w:after=\"200\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:i/><w:iCs/><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr></w:style>";
@@ -511,7 +480,19 @@ pub(crate) fn docx_rich_entries(
 
     let has_lists = has_docx_numbering(&lists);
     let numbering = has_lists.then(|| docx_numbering_xml(&lists));
-    let content_types = docx_content_types(&media, has_lists, &frame.content_types);
+    // The sources of the citations are a custom XML part with its own relationship and content type (PD-457).
+    let bibliography = doc.bibliography.as_ref().map(|b| b.docx_parts());
+    let content_types = docx_content_types(
+        &media,
+        has_lists,
+        &format!(
+            "{}{}",
+            frame.content_types,
+            bibliography
+                .as_ref()
+                .map_or("", |b| b.content_type_override.as_str())
+        ),
+    );
     let numbering_rel = if has_lists {
         format!(
             "<Relationship Id=\"{DOCX_NUMBERING_REL_ID}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
@@ -524,12 +505,15 @@ pub(crate) fn docx_rich_entries(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
             "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
             "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>",
-            "{}{}{}{}</Relationships>"
+            "{}{}{}{}{}</Relationships>"
         ),
         numbering_rel,
         image_rels,
         links.relationships(),
-        frame.relationships
+        frame.relationships,
+        bibliography
+            .as_ref()
+            .map_or("", |b| b.document_relationship.as_str())
     );
 
     for xml in [&body, &core_xml, &styles, &doc_rels]
@@ -538,7 +522,8 @@ pub(crate) fn docx_rich_entries(
     {
         XmlSanitizer::validate_safe_xml(xml)?;
     }
-    for (_, part_bytes) in &frame_entries {
+    let bibliography_entries = bibliography.map(|b| b.entries).unwrap_or_default();
+    for (_, part_bytes) in frame_entries.iter().chain(&bibliography_entries) {
         if let Ok(xml) = std::str::from_utf8(part_bytes) {
             XmlSanitizer::validate_safe_xml(xml)?;
         }
@@ -565,6 +550,7 @@ pub(crate) fn docx_rich_entries(
     entries.push((DOCX_SETTINGS_PART.to_string(), settings.0.into_bytes()));
     entries.extend(note_parts.entries);
     entries.extend(frame_entries);
+    entries.extend(bibliography_entries);
     entries.extend(media.into_entries());
     Ok(entries)
 }
