@@ -415,6 +415,7 @@ const SLIDE_DIALOGS = [
   ["화면 전환", "slide-trans-dialog", [slideAct("transition-dialog")]],
   ["문자 간격", "slide-spacing-dialog", [slideAct("char-spacing-dialog", { withElement: true })]],
   ["선택 창", "slide-select-dialog", [slideAct("select-pane", { withElement: true })]],
+  ["열", "slide-cols-dialog", [slideAct("text-cols:more", { withElement: true })]],
   ["사용자 지정 쇼", "slide-shows-dialog", [slideAct("custom-shows")]],
   ["실행 설정", "slide-action-dialog", [slideAct("action-dialog", { withElement: true })]],
   ["메모", "slide-comments-dialog", [slideAct("comments-show")]],

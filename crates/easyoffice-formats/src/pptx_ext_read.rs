@@ -16,9 +16,9 @@ use crate::rich_slide_ext::{
     AnimEffect, AnimStart, ElementFx, MediaPlaybackOpts, SlideAnim, SlideAnimSound,
     SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup,
     SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow, SlideTextAnchor, SlideTextDir,
-    DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT,
-    MAX_SHADOW_PT, MAX_SHAPE_NAME_CHARS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SPACING_CPT,
-    MIN_LINE_SPACING_PCT, WHEEL_SPOKES,
+    TextColumns, DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_GROUP_NESTING, MAX_LINE_SPACING_PCT,
+    MAX_PARA_SPACE_PT, MAX_SHADOW_PT, MAX_SHAPE_NAME_CHARS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS,
+    MAX_SPACING_CPT, MIN_LINE_SPACING_PCT, WHEEL_SPOKES,
 };
 use crate::xml_stream::{attr, XmlEvent};
 use crate::EasyOfficeError;
@@ -312,6 +312,10 @@ pub(crate) fn scan_fx(
                             attr(attrs, "vert").and_then(|v| SlideTextDir::from_ooxml(&v));
                         out.fx.text_anchor =
                             attr(attrs, "anchor").and_then(|v| SlideTextAnchor::from_ooxml(&v));
+                        out.fx.text_cols = TextColumns::from_ooxml(
+                            attr(attrs, "numCol").as_deref(),
+                            attr(attrs, "spcCol").as_deref(),
+                        );
                     }
                     // The strikethrough and the character spacing of the first run; a `spc` outside the `ST_TextPoint` range is dropped.
                     ("rPr", "r") if !rpr_seen => {

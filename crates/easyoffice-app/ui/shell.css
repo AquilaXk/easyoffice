@@ -54,6 +54,32 @@
 #status-command-feedback { flex: 0 1 auto; min-width: 0; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .statusbar-mode-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: var(--control-height-sm); padding: 0 var(--space-3); font-size: var(--font-size-sm); font-weight: 600; color: var(--ui-text-secondary); border-radius: 3px; }
 .statusbar-mode-btn:hover { background: var(--ui-hover); color: var(--ui-text); }
+/* 읽기 모드 (PD-465, doc-reading-mode.js): the editor itself, read only, with the editing tools hidden. The columns layout turns the editor
+   into a block of columns the height of the window that is turned a window at a time; the paper layout keeps the pages as the print layout. */
+.doc-reading-bar { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-4); height: 32px; padding: 0 10px; background: var(--ui-surface); border-bottom: 1px solid var(--ui-border-light); }
+.doc-reading-bar[hidden] { display: none; }
+.doc-reading-bar .menu-item { position: relative; }
+.doc-reading-counter { margin-left: auto; font-size: var(--font-size-sm); color: var(--ui-text-secondary); font-variant-numeric: tabular-nums; }
+.doc-reading-nav { position: fixed; top: 50%; z-index: 20; width: 32px; height: 56px; padding: 0; transform: translateY(-50%); border: 1px solid var(--ui-border-light); background: var(--ui-surface); color: var(--ui-text); }
+.doc-reading-nav:hover:not(:disabled) { background: var(--ui-hover); border-color: var(--ui-border-strong); }
+.doc-reading-nav:disabled { opacity: 0.35; }
+.doc-reading-nav-prev { left: 8px; }
+.doc-reading-nav-next { right: 8px; }
+#app[data-doc-reading="paper"] :is(.doc-reading-nav, .doc-reading-counter) { display: none; }
+#app[data-doc-reading] :is(#menu-bar, #icon-toolbar, #doc-style-bar, .ruler-corner, .page-ruler, .v-ruler, #pages-thumbs) { display: none !important; }
+#app[data-doc-reading] .doc-studio-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+#app[data-doc-reading-width="narrow"] { --reading-col: 22em; }
+#app[data-doc-reading-width="wide"] { --reading-col: 34em; }
+#app[data-doc-reading="columns"] .doc-scroll-container { display: flex; flex-direction: column; overflow: hidden; padding: 0 clamp(56px, 8vw, 120px); }
+#app[data-doc-reading="columns"] #doc-editor { flex: 1 1 auto; min-height: 0; width: 100%; max-width: none !important; box-sizing: border-box; margin: 0; padding: 40px 0 !important; columns: var(--reading-col, 34em); column-gap: var(--reading-gap, 48px); column-fill: auto; overflow: hidden; background-color: var(--doc-paper); filter: none; }
+#app[data-doc-reading="columns"] #doc-editor .doc-page-layer { display: none; }
+#app[data-doc-reading="columns"] #doc-editor [data-eo-pg~="m"] { margin-top: 0 !important; }
+#app[data-doc-reading="columns"] #doc-editor [data-eo-pg~="b"]::before { height: 0; shape-outside: none; }
+#app[data-doc-reading-color="sepia"] .doc-scroll-container, #app[data-doc-reading-color="sepia"] #doc-editor { background-color: var(--doc-reading-sepia-paper); color: var(--doc-reading-sepia-text); }
+#app[data-doc-reading-color="inverse"] .doc-scroll-container, #app[data-doc-reading-color="inverse"] #doc-editor { background-color: var(--doc-reading-inverse-paper); color: var(--doc-reading-inverse-text); }
+.statusbar-reading { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; }
+.statusbar-reading[hidden] { display: none; }
+.status-reading-menu:not([hidden]) { display: block; position: fixed; top: auto; left: auto; right: 10px; bottom: 26px; z-index: 1001; min-width: 120px; }
 .statusbar-sheet-mode { flex-shrink: 0; font-weight: 600; color: var(--ui-text); }
 /* The zoom buttons are the reference status bar's icon button (`status-bar.css` .stb-icon-btn: 24x24, no radius, a transparent 1px border; hover: the hover fill and the strong border; 18px icon). */
 .statusbar-zoom-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: var(--control-height-sm); height: var(--control-height-sm); padding: 0; border: 1px solid transparent; border-radius: 0; background: transparent; color: var(--color-text-secondary); }
@@ -800,6 +826,8 @@
 .slide-section-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slide-section-count { flex: 0 0 auto; color: var(--ui-text-muted); font-weight: 400; }
 .slide-thumb[hidden] { display: none; }
+.slide-marquee { position: absolute; z-index: 6; pointer-events: none; border: 1px dashed var(--accent-primary); background: var(--ui-focus-soft); }
+.slide-stage[data-select-mode="objects"] { cursor: crosshair; }
 .slide-guide-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
 .slide-grid { position: absolute; inset: 0; background-image: linear-gradient(to right, var(--ui-border) 1px, transparent 1px), linear-gradient(to bottom, var(--ui-border) 1px, transparent 1px); }
 .slide-ruler { position: absolute; background-color: var(--ui-bg); background-image: linear-gradient(to right, var(--ui-text-muted) 1px, transparent 1px); }

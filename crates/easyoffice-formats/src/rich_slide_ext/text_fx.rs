@@ -247,7 +247,14 @@ pub fn odp_unsaved_extras_warnings(deck: &crate::RichSlideDeck) -> Vec<String> {
         .flat_map(|s| &s.ext.fx)
         .filter(|f| f.text_dir.is_some() || f.text_anchor.is_some())
         .count();
+    let columns = deck
+        .slides
+        .iter()
+        .flat_map(|s| &s.ext.fx)
+        .filter(|f| f.text_cols.is_some())
+        .count();
     [
+        (columns, "텍스트 열 {}개는 ODP에 저장하지 않아 한 열로 저장했습니다. PPTX로 저장하면 남습니다."),
         (new_effects, "도형·바퀴·분할·올라오기·펄스·색 윤곽선·흔들기 애니메이션 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
         (actions, "동작 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
         (comments, "메모 {}개는 ODP에 저장하지 않아 뺐습니다. PPTX로 저장하면 남습니다."),

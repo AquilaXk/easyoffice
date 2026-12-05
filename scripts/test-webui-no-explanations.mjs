@@ -23,7 +23,7 @@ const STATUS_PARAGRAPHS = new Set([
   "sheet-image-status", "sheet-note-status",
   "sheet-datatable-status", "sheet-scenario-cells-note", "sheet-scenario-comment-note", "sheet-scenario-edit-status", "sheet-scenario-summary-status", "sheet-solver-status", "sheet-solver-result-text",
   "sheet-evalformula-status", "sheet-errcheck-cell", "sheet-errcheck-kind", "sheet-errcheck-explain", "sheet-watch-add-status",
-  "slide-action-status", "slide-comments-status", "slide-fmt-status", "slide-para-status", "slide-bg-status", "slide-footer-status", "slide-anim-status", "slide-show-status", "slide-trans-status", "slide-spacing-status", "slide-select-status", "slide-shows-status", "slide-colors-status", "slide-size-status",
+  "slide-action-status", "slide-comments-status", "slide-fmt-status", "slide-para-status", "slide-bg-status", "slide-footer-status", "slide-anim-status", "slide-show-status", "slide-trans-status", "slide-spacing-status", "slide-select-status", "slide-cols-status", "slide-shows-status", "slide-colors-status", "slide-size-status",
   "slide-wa-status", "slide-rehearse-message", "slide-layout-status", "slide-shape-status", "slide-table-status", "slide-chart-status", "slide-image-status",
   "doc-stats-status", "doc-mailmerge-status", "doc-shape-status", "doc-chart-status", "doc-fn-status",
   "export-dialog-status",

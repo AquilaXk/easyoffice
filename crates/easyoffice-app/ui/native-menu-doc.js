@@ -25,6 +25,7 @@
     "insert:doc-toc-lvl3": "studio-cmd:toc-add-level-3",
     "page:doc-page-color": "studio-cmd:layout-page-color",
     "page:doc-page-border": "studio-cmd:layout-page-border",
+    "view:doc-reading": "studio-cmd:view-reading",
     "view:doc-multipage": "studio-cmd:view-multipage",
     "view:doc-fullscreen": "studio-cmd:view-fullscreen",
     "insert:doc-textbox": "studio-cmd:insert-textbox",

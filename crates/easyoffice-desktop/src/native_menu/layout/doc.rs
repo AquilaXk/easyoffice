@@ -188,6 +188,7 @@ const VIEW_DOC: MenuSpec = menu(
         S,
         "view:zoom-fit-page",
         "view:zoom-fit-width",
+        "view:doc-reading",
         "view:doc-multipage",
         "view:doc-fullscreen",
         S,

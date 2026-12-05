@@ -36,6 +36,7 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
         "paste-special"
     ),
     // 보기
+    sc!("view:doc-reading", "읽기 모드", "view-reading"),
     sc!("view:doc-multipage", "여러 페이지", "view-multipage"),
     sc!("view:doc-fullscreen", "전체 화면", "view-fullscreen"),
     // 삽입

@@ -30,6 +30,9 @@
   // The jumps of an action on the wire (`SlideJump::to_wire`): next, previous, first, last, or `slide:N` counted from 1 (up to 2,000 slides).
   const ACTION_WIRE = /^(?:next|previous|first|last|slide:(?:[1-9]\d{0,2}|1\d{3}|2000))$/;
   const TEXT_ANCHOR_ALIGN =Object.freeze({ top: "start", middle: "center", bottom: "end" });
+  // 열 추가 또는 제거 (PD-465): the file engine's limits of `a:bodyPr@numCol` and `@spcCol`, the count and the gap in hundredths of a point.
+  const MAX_TEXT_COLUMNS = 16;
+  const MAX_COLUMN_SPACING_CPT = 20000;
   const MAX_SPACING_CPT = 400000; // `spc` of `ST_TextPoint`, hundredths of a point either way (PD-443)
   const FX_KINDS = new Set(["textbox", "shape", "image"]);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -137,8 +140,18 @@
       // The direction and the vertical place of the text (PD-449); a name outside the lists is dropped (horizontal, default place).
       if (Object.hasOwn(TEXT_DIR_WRITING, raw.textDir)) out.textDir = raw.textDir;
       if (Object.hasOwn(TEXT_ANCHOR_ALIGN, raw.textAnchor)) out.textAnchor = raw.textAnchor;
+      const cols = normalizeTextCols(raw.textCols);
+      if (cols) out.textCols = cols;
     }
     return out;
+  }
+
+  // The columns of the text (PD-465): two to 16, with a gap of whole hundredths of a point up to 200 pt. A value that does not fit is one column.
+  function normalizeTextCols(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const { count, spacingCpt = 0 } = raw;
+    const fits = Number.isInteger(count) && count >= 2 && count <= MAX_TEXT_COLUMNS && Number.isInteger(spacingCpt) && spacingCpt >= 0 && spacingCpt <= MAX_COLUMN_SPACING_CPT;
+    return fits ? { count, spacingCpt } : null;
   }
 
   // A typeface name: one line of at most 64 characters, no control characters (C0 and C1, as the file engine's `clean_face`
@@ -155,7 +168,7 @@
     return [...text].slice(0, MAX_NAME_CHARS).join("");
   }
 
-  const FX_KEYS = ["name", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc", "textDir", "textAnchor", "actionClick", "actionHover"];
+  const FX_KEYS = ["name", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc", "textDir", "textAnchor", "textCols", "actionClick", "actionHover"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value
@@ -293,9 +306,19 @@
 
   // The direction and the vertical place of the text of a text box or shape (PD-449). A box that has neither keeps its own look; one
   // that has either is laid out as a grid whose rows pack at the place (`align-content`), so a text with several paragraphs moves as one.
-  function paintTextBody(card, el) {
+  // A box with columns (PD-465) is a multi-column block instead: the text fills one column to the height of the box, then the next
+  // (`column-fill: auto`), the gap is in `cqw` like the other stage lengths, and the place of the text in the box height is not kept.
+  function paintTextBody(card, el, stage) {
     const node = card.querySelector(".slide-el-textbox, .slide-el-shape-text");
-    if (!node || (!el.textDir && !el.textAnchor)) return;
+    if (!node) return;
+    if (el.textCols) {
+      Object.assign(node.style, {
+        display: "block", columnCount: String(el.textCols.count), columnFill: "auto",
+        columnGap: round2((el.textCols.spacingCpt / 100 / stage.w) * 100) + "cqw", ...TEXT_DIR_WRITING[el.textDir],
+      });
+      return;
+    }
+    if (!el.textDir && !el.textAnchor) return;
     const anchor = el.textAnchor ?? (el.kind === "shape" ? "middle" : "top");
     Object.assign(node.style, { display: "grid", gridAutoRows: "max-content", alignContent: TEXT_ANCHOR_ALIGN[anchor], ...TEXT_DIR_WRITING[el.textDir] });
   }
@@ -312,7 +335,7 @@
     card.style.fontFamily = [el.font, el.eastFont].filter(Boolean).map((f) => `"${f}"`).join(", ");
     card.style.filter = el.shadow ? dropShadow(el.shadow, stage) : "";
     paintCharFormat(card, el);
-    paintTextBody(card, el);
+    paintTextBody(card, el, stage);
     if (el.fillExt) {
       const bg = host.__EASYOFFICE_SLIDE_PARITY__?.fillExtCss?.(el.fillExt);
       if (bg) {
@@ -343,6 +366,6 @@
   }
 
   host.__EASYOFFICE_SLIDE_FX__ = {
-    BULLET_CHARS, NUMBER_STYLES, MAX_CROP_SIDE, ACTION_WIRE, cleanObjectName, normalize, normalizeCrop, normalizeSrcPad, cropImage, clear, withFx, paintText, beginTextEdit, applyDom, markerFor, hex6, decorationOf,
+    BULLET_CHARS, NUMBER_STYLES, MAX_CROP_SIDE, MAX_TEXT_COLUMNS, MAX_COLUMN_SPACING_CPT, ACTION_WIRE, cleanObjectName, normalize, normalizeCrop, normalizeSrcPad, cropImage, clear, withFx, paintText, beginTextEdit, applyDom, markerFor, hex6, decorationOf,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

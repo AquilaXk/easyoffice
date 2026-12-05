@@ -19,6 +19,7 @@ mod action;
 mod anim_ext;
 mod comments;
 mod deck;
+mod element_limits;
 mod parity;
 mod shows;
 mod text_body;
@@ -32,6 +33,7 @@ pub use comments::{
     MAX_COMMENT_TEXT_BYTES, MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,
 };
 pub use deck::{ColorScheme, DeckSettings, COLOR_SCHEME_SLOTS, MAX_SCHEME_NAME_CHARS};
+pub use element_limits::{clean_face, is_valid_src_pad, MAX_FACE_CHARS, MAX_SRC_PAD};
 pub use parity::{
     check_spacing_cpt, validate_extrusion, validate_master_elements, validate_rich_paragraphs,
     MasterTextDefaults, MediaPlaybackOpts, SlideAnimSound, SlideElementFill, SlideRichParagraph,
@@ -44,7 +46,9 @@ pub use shows::{
     clean_name, finish_custom_shows, finish_sections, CustomShow, DeckSection, MAX_CUSTOM_SHOWS,
     MAX_SECTIONS, MAX_SHAPE_NAME_CHARS, MAX_SHOW_SLIDES,
 };
-pub use text_body::{SlideTextAnchor, SlideTextDir};
+pub use text_body::{
+    SlideTextAnchor, SlideTextDir, TextColumns, MAX_COLUMN_SPACING_CPT, MAX_TEXT_COLUMNS,
+};
 pub use text_fx::{
     canonical_motion_path, odp_unsaved_extras_warnings, SlideMath, TextEffects, TextGlow,
     TextReflection, TextWarp, MAX_DECK_EQUATIONS, MAX_GLOW_PT, MAX_PATH_CHARS, MAX_PATH_COMMANDS,
@@ -263,34 +267,10 @@ pub struct ElementFx {
     /// Vertical place of the text in its box (`a:bodyPr@anchor`); `None` is the default of the kind (top for a text box,
     /// middle for a shape), PD-449.
     pub text_anchor: Option<SlideTextAnchor>,
+    /// Columns the text runs in (`a:bodyPr@numCol`, `@spcCol`); `None` is one column, PD-465.
+    pub text_cols: Option<TextColumns>,
     /// What a click on the object and the pointer over it do in the show (`a:hlinkClick`, `a:hlinkHover`), PD-455.
     pub action: SlideAction,
-}
-
-/// Furthest a padded `a:srcRect` side may reach out of the picture, in thousandths of a percent.
-pub const MAX_SRC_PAD: i32 = 1_000_000;
-
-/// True when `rect` (`[l, t, r, b]`) is a padded `a:srcRect`: a side is negative, every side stays within
-/// [`MAX_SRC_PAD`] and the cut sides leave at least 1% of the picture across and down.
-pub fn is_valid_src_pad(rect: [i32; 4]) -> bool {
-    let max_cut = crate::MAX_CROP_SIDE as i32;
-    rect.iter().any(|v| *v < 0)
-        && rect.iter().all(|v| (-MAX_SRC_PAD..=max_cut).contains(v))
-        && rect[0] + rect[2] <= max_cut
-        && rect[1] + rect[3] <= max_cut
-}
-
-/// Longest typeface name a slide keeps (in characters).
-pub const MAX_FACE_CHARS: usize = 64;
-
-/// A typeface name a file can carry: one line, no markup characters, within [`MAX_FACE_CHARS`].
-pub fn clean_face(raw: &str) -> Option<String> {
-    let face: String = raw
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | '"' | '&'))
-        .collect();
-    let face = face.trim();
-    (!face.is_empty()).then(|| face.chars().take(MAX_FACE_CHARS).collect())
 }
 
 impl ElementFx {
@@ -330,6 +310,7 @@ impl ElementFx {
             && !self.hidden
             && self.text_dir.is_none()
             && self.text_anchor.is_none()
+            && self.text_cols.is_none()
             && self.action.is_none()
     }
 
@@ -346,6 +327,11 @@ impl ElementFx {
             ));
         }
         check_spacing_cpt(self.spacing_cpt)?;
+        if self.text_cols.is_some_and(|c| !c.is_valid()) {
+            return Err(EasyOfficeError::InvalidArgument(
+                "슬라이드 텍스트 열은 2~16개, 간격은 0~200pt여야 합니다.".to_string(),
+            ));
+        }
         if self
             .name
             .as_deref()

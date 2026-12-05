@@ -142,6 +142,14 @@
               <div class="md-item" data-kinds="DOC PAGES HWP SHEET SLIDE BASE BOARD PDF" data-studio-menu-cmd="find" role="menuitem" tabindex="-1"><span class="md-label">찾기</span><span class="md-shortcut">Ctrl+F</span></div>
               <div class="md-item" data-kinds="DOC SLIDE" data-studio-menu-cmd="replace" role="menuitem" tabindex="-1"><span class="md-label">바꾸기</span><span class="md-shortcut">⌃H</span></div>
               <div class="md-item" data-kinds="SHEET BASE" data-studio-menu-cmd="replace" role="menuitem" tabindex="-1"><span class="md-label">찾기 및 바꾸기</span><span class="md-shortcut">⌃H</span></div>
+              <div class="md-sub" data-kinds="SLIDE" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">선택</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="선택">
+                  <button type="button" class="md-item" data-slide-act="select-all" role="menuitem" tabindex="-1"><span class="md-label">모두 선택</span></button>
+                  <button type="button" class="md-item" data-slide-act="select-objects" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">개체 선택</span></button>
+                  <button type="button" class="md-item" data-slide-act="select-pane" role="menuitem" tabindex="-1"><span class="md-label">선택 창…</span></button>
+                </div>
+              </div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="goto" role="menuitem" tabindex="-1"><span class="md-label">이동…</span><span class="md-shortcut">⌃G</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">채우기</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
@@ -183,6 +191,7 @@
               <div class="md-item" data-kinds="SLIDE" data-slide-act="view-normal" role="menuitem" tabindex="-1"><span class="md-label">기본</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="view-outline" role="menuitem" tabindex="-1"><span class="md-label">개요 보기</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="view-sorter" role="menuitem" tabindex="-1"><span class="md-label">슬라이드 정렬</span></div>
+              <div class="md-item" data-kinds="SLIDE" data-slide-act="view-reading" role="menuitem" tabindex="-1"><span class="md-label">읽기용 보기</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="notes-master" role="menuitem" tabindex="-1"><span class="md-label">노트 마스터</span></div>
               <div class="md-sep" data-kinds="SLIDE"></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="view-ruler" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">눈금자</span></div>
@@ -198,6 +207,8 @@
                 </div>
               </div>
               <div class="md-sep" data-kinds="SLIDE"></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="view-reading" role="menuitem" tabindex="-1"><span class="md-label">읽기 모드</span></div>
+              <div class="md-sep" data-kinds="DOC"></div>
               <div class="md-item" data-studio-menu-cmd="zoom-in" role="menuitem" tabindex="-1"><span class="md-label">확대</span><span class="md-shortcut">Ctrl+=</span></div>
               <div class="md-item" data-studio-menu-cmd="zoom-out" role="menuitem" tabindex="-1"><span class="md-label">축소</span><span class="md-shortcut">Ctrl+-</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="zoom-fit-page" role="menuitem" tabindex="-1"><span class="md-label">한 페이지</span></div>
@@ -614,6 +625,16 @@
                   <button type="button" class="md-item" data-slide-act="text-anchor:top" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">위쪽</span></button>
                   <button type="button" class="md-item" data-slide-act="text-anchor:middle" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">중간</span></button>
                   <button type="button" class="md-item" data-slide-act="text-anchor:bottom" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">아래쪽</span></button>
+                </div>
+              </div>
+              <div class="md-sub" data-kinds="SLIDE" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">열 추가 또는 제거</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="열 추가 또는 제거">
+                  <button type="button" class="md-item" data-slide-act="text-cols:one" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">한 열</span></button>
+                  <button type="button" class="md-item" data-slide-act="text-cols:two" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">두 열</span></button>
+                  <button type="button" class="md-item" data-slide-act="text-cols:three" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">세 열</span></button>
+                  <div class="md-sep"></div>
+                  <button type="button" class="md-item" data-slide-act="text-cols:more" role="menuitem" tabindex="-1"><span class="md-label">기타 열…</span></button>
                 </div>
               </div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="text-effects" role="menuitem" tabindex="-1"><span class="md-label">텍스트 효과…</span></div>
@@ -1380,6 +1401,40 @@
         </div>
       </div>
 
+      <div id="doc-reading-bar" class="doc-reading-bar" role="toolbar" aria-label="읽기 모드 도구줄" hidden>
+        <div id="doc-reading-view-menu" class="menu-item">
+          <button type="button" id="btn-doc-reading-menu" class="studio-menu-item menu-title" role="menuitem" aria-haspopup="menu" aria-expanded="false">보기</button>
+          <div class="menu-dropdown" role="menu" aria-label="보기">
+            <button type="button" class="md-item" data-doc-reading-act="edit" role="menuitem" tabindex="-1"><span class="md-label">문서 편집</span></button>
+            <div class="md-sep"></div>
+            <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
+              <span class="md-label">열 너비</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+              <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="열 너비">
+                <button type="button" class="md-item" data-doc-reading-act="width:narrow" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">좁게</span></button>
+                <button type="button" class="md-item" data-doc-reading-act="width:wide" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">넓게</span></button>
+              </div>
+            </div>
+            <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
+              <span class="md-label">페이지 색</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+              <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="페이지 색">
+                <button type="button" class="md-item" data-doc-reading-act="color:none" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">없음</span></button>
+                <button type="button" class="md-item" data-doc-reading-act="color:sepia" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">세피아</span></button>
+                <button type="button" class="md-item" data-doc-reading-act="color:inverse" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">반전</span></button>
+              </div>
+            </div>
+            <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
+              <span class="md-label">레이아웃</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+              <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="레이아웃">
+                <button type="button" class="md-item" data-doc-reading-act="layout:columns" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">열 레이아웃</span></button>
+                <button type="button" class="md-item" data-doc-reading-act="layout:paper" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">용지 레이아웃</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <span id="doc-reading-counter" class="doc-reading-counter" aria-live="polite">1 / 1</span>
+        <button id="btn-doc-reading-prev" class="doc-reading-nav doc-reading-nav-prev" type="button" data-icon="chevron-left" title="이전 페이지" aria-label="이전 페이지"></button>
+        <button id="btn-doc-reading-next" class="doc-reading-nav doc-reading-nav-next" type="button" data-icon="chevron-right" title="다음 페이지" aria-label="다음 페이지"></button>
+      </div>
       <main class="workspace-grid">
         <div class="workspace-stage-row">
         <section class="canvas-stage" aria-label="편집 캔버스">
@@ -2288,6 +2343,12 @@
         <span class="statusbar-diag-group">
           <span id="status-sheet-mode" class="statusbar-sheet-mode" hidden></span>
           <span id="status-sheet-agg"></span>
+          <span id="status-reading-view" class="statusbar-reading" role="group" aria-label="읽기용 보기" hidden>
+            <button id="btn-status-reading-prev" class="statusbar-zoom-btn" type="button" data-icon="chevron-left" title="이전" aria-label="이전"></button>
+            <span id="status-reading-counter" aria-live="polite">1 / 1</span>
+            <button id="btn-status-reading-next" class="statusbar-zoom-btn" type="button" data-icon="chevron-right" title="다음" aria-label="다음"></button>
+            <button id="btn-status-reading-menu" class="statusbar-mode-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="status-reading-menu">메뉴</button>
+          </span>
           <span id="status-command-feedback">준비 완료</span>
         </span>
         <span class="statusbar-zoom-group" aria-label="화면 배율 조절">
@@ -5317,6 +5378,20 @@
       </div>
     </dialog>
 
+    <dialog id="slide-cols-dialog" class="tool-dialog" aria-labelledby="slide-cols-dialog-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="slide-cols-dialog-title">열</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="slide-cols-number">숫자(<span class="dialog-key">N</span>)</label><input id="slide-cols-number" type="number" min="1" max="16" step="1" value="1" class="dialog-input" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="slide-cols-spacing">간격(<span class="dialog-key">S</span>)</label><input id="slide-cols-spacing" type="number" min="0" max="7.05" step="0.01" value="1.27" class="dialog-input" /><span class="dialog-unit">cm</span></div>
+          <p id="slide-cols-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-slide-cols-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="slide-show-dialog" class="tool-dialog" aria-labelledby="slide-show-dialog-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="slide-show-dialog-title">슬라이드 쇼 설정</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
@@ -5711,6 +5786,11 @@
         <p id="slide-show-notes" class="slide-show-notes"></p>
       </aside>
     </div>
+    <div id="status-reading-menu" class="menu-dropdown status-reading-menu" role="menu" aria-label="읽기용 보기 메뉴" hidden>
+      <button type="button" class="md-item" role="menuitem" data-reading-act="next" tabindex="-1"><span class="md-label">다음</span></button>
+      <button type="button" class="md-item" role="menuitem" data-reading-act="prev" tabindex="-1"><span class="md-label">이전</span></button>
+      <button type="button" class="md-item" role="menuitem" data-reading-act="exit" tabindex="-1"><span class="md-label">끝내기</span></button>
+    </div>
 
     <script src="./icons.js"></script>
     <script src="./custom-select.js"></script>
@@ -5815,6 +5895,8 @@
     <script src="./text-case-core.js"></script>
     <script src="./slide-text-case.js"></script>
     <script src="./slide-reset.js"></script>
+    <script src="./slide-reading-view.js"></script>
+    <script src="./slide-select-objects.js"></script>
     <script src="./slide-select-pane.js"></script>
     <script src="./slide-anim-copy.js"></script>
     <script src="./slide-deck-lists.js"></script>
@@ -5824,6 +5906,7 @@
     <script src="./slide-actions.js"></script>
     <script src="./slide-show-effects.js"></script>
     <script src="./slide-text-body.js"></script>
+    <script src="./slide-text-cols.js"></script>
     <script src="./slide-view-color.js"></script>
     <script src="./doc-symbol-dialog.js"></script>
     <script src="./doc-status-text.js"></script>
@@ -5861,6 +5944,7 @@
     <script src="./doc-math-edit.js"></script>
     <script src="./doc-styles.js"></script>
     <script src="./doc-view-pages.js"></script>
+    <script src="./doc-reading-mode.js"></script>
     <script src="./pages-commands.js"></script>
     <script src="./doc-templates.js"></script>
     <script src="./pages-templates.js"></script>

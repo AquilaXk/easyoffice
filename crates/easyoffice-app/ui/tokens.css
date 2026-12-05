@@ -51,6 +51,10 @@
   /* 문서 영역 token: 앱 테마와 문서 렌더를 분리한다. */
   --doc-workspace: #e0e0e0;
   --doc-paper: #ffffff;
+  --doc-reading-sepia-paper: #f4ecd8;
+  --doc-reading-sepia-text: #3b2f1e;
+  --doc-reading-inverse-paper: #1e1e1e;
+  --doc-reading-inverse-text: #e8e8e8;
   --doc-shadow: rgba(0, 0, 0, 0.2);
   --doc-guide-stroke: #6b7280;
   --ui-primary-hover: #253d75;
@@ -367,6 +371,10 @@
 
   --doc-workspace: #1f2329;
   --doc-paper: #ffffff;
+  --doc-reading-sepia-paper: #f4ecd8;
+  --doc-reading-sepia-text: #3b2f1e;
+  --doc-reading-inverse-paper: #1e1e1e;
+  --doc-reading-inverse-text: #e8e8e8;
   --doc-shadow: rgba(0, 0, 0, 0.5);
   --doc-guide-stroke: #6b7280;
   --ui-primary-hover: #8bb8ff;

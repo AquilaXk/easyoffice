@@ -52,6 +52,10 @@
   --ui-danger-soft: rgba(220, 53, 69, 0.2);
   --ui-focus-soft: rgba(74, 144, 217, 0.2);
   --doc-paper: #ffffff;
+  --doc-reading-sepia-paper: #f4ecd8;
+  --doc-reading-sepia-text: #3b2f1e;
+  --doc-reading-inverse-paper: #1e1e1e;
+  --doc-reading-inverse-text: #e8e8e8;
   --doc-shadow: rgba(0, 0, 0, 0.2);
   --doc-guide-stroke: #6b7280;
   --ui-primary-hover: #253d75;
@@ -384,6 +388,9 @@ html[data-eo-show-tab-marks="true"] #doc-editor .eo-tab:not([data-eo-leader]) { 
 .slide-footer-item { color: #8b8b8b; }
 .slide-show { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: #000; color: #fff; outline: none; }
 .slide-show[hidden] { display: none; }
+/* 읽기용 보기 (PD-465): the show inside the window, above the status bar (24px, `shell.css`) instead of over the whole screen. */
+.slide-show[data-view="reading"] { inset: 0 0 24px 0; }
+.slide-show[data-view="reading"] .slide-show-counter { display: none; }
 .slide-show[data-screen="white"] { background: #fff; }
 .slide-show[data-screen] .slide-show-viewport { visibility: hidden; }
 .slide-show-viewport {

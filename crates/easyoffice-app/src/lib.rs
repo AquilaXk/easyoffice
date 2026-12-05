@@ -106,6 +106,8 @@ mod slide_image_table;
 mod slide_list_json;
 mod slide_media_json;
 mod slide_parity_json;
+mod slide_picture_json;
+mod slide_text_cols_json;
 mod slide_transition_json;
 pub mod smart_tools;
 mod table_style_json;

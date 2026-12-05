@@ -5,15 +5,14 @@
 use std::fmt::Write;
 
 use easyoffice_formats::{
-    base64_codec, canonical_motion_path, check_guides, check_spans, clean_face, is_valid_src_pad,
+    base64_codec, canonical_motion_path, check_guides, check_spans, clean_face,
     normalize_hex_color, validate_view_props, AnimClass, AnimDir, AnimEffect, AnimStart,
-    ColorScheme, DeckSettings, EasyOfficeError, ElementFx, RichImage, RichImageCrop, SlideAnim,
-    SlideBackground, SlideBullet, SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup,
-    SlideGuide, SlideMath, SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow,
-    SlideTextAnchor, SlideTextDir, StrictJsonValue, TableSpan, TextEffects, TextGlow,
-    TextReflection, TextWarp, COLOR_SCHEME_SLOTS, DEFAULT_ANIM_MS, GUIDE_UNITS_PER_PT,
-    MAX_ADVANCE_MS, MAX_CROP_SIDE, MAX_GUIDE_POS, MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS,
-    MAX_SLIDE_TOTAL_IMAGE_BYTES,
+    ColorScheme, DeckSettings, EasyOfficeError, ElementFx, RichImage, SlideAnim, SlideBackground,
+    SlideBullet, SlideDash, SlideDate, SlideExt, SlideFooter, SlideGroup, SlideGuide, SlideMath,
+    SlideNumberStyle, SlideOutline, SlideParaFmt, SlideShadow, SlideTextAnchor, SlideTextDir,
+    StrictJsonValue, TableSpan, TextEffects, TextGlow, TextReflection, TextWarp,
+    COLOR_SCHEME_SLOTS, DEFAULT_ANIM_MS, GUIDE_UNITS_PER_PT, MAX_ADVANCE_MS, MAX_GUIDE_POS,
+    MAX_SLIDE_ANIMS, MAX_SLIDE_GROUPS, MAX_SLIDE_TOTAL_IMAGE_BYTES,
 };
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, Budget, JsonObject};
@@ -21,8 +20,10 @@ use crate::slide_action_json::{parse_action, write_action};
 use crate::slide_comments_json::{parse_comments, write_comments};
 use crate::slide_image_table::{image_by_ref, ImageRefs, ImageTable};
 use crate::slide_parity_json as parity;
+use crate::slide_picture_json::{parse_crop, parse_src_pad};
+use crate::slide_text_cols_json::{parse_text_cols, write_text_cols};
 
-fn num(obj: &JsonObject, key: &str) -> Result<Option<f64>, EasyOfficeError> {
+pub(crate) fn num(obj: &JsonObject, key: &str) -> Result<Option<f64>, EasyOfficeError> {
     let Some(v) = field(obj, key) else {
         return Ok(None);
     };
@@ -264,6 +265,7 @@ pub(crate) fn parse_element_fx(
     fx.spacing_cpt = parity::parse_spc(obj)?.filter(|v| *v != 0);
     fx.text_dir = named(obj, "textDir", SlideTextDir::parse)?;
     fx.text_anchor = named(obj, "textAnchor", SlideTextAnchor::parse)?;
+    fx.text_cols = parse_text_cols(obj)?;
     fx.action = parse_action(obj)?;
     fx.src_pad = field(obj, "srcPad").map(parse_src_pad).transpose()?;
     fx.crop = field(obj, "crop")
@@ -271,55 +273,6 @@ pub(crate) fn parse_element_fx(
         .transpose()?
         .filter(|c| !c.is_none());
     Ok((!fx.is_default()).then_some(fx))
-}
-
-/// `crop` of a picture: the part of each side cut away, whole thousandths of a percent; a side past 99%, or sides that leave
-/// less than 1% of the picture, refuse the save (Fail-Closed).
-fn parse_crop(v: &StrictJsonValue) -> Result<RichImageCrop, EasyOfficeError> {
-    let o = as_object(v, "crop")?;
-    let side = |key: &str| -> Result<u32, EasyOfficeError> {
-        let n = num(o, key)?.unwrap_or(0.0);
-        if n.fract() != 0.0 || !(0.0..=f64::from(MAX_CROP_SIDE)).contains(&n) {
-            return Err(invalid(format!(
-                "그림 자르기 '{key}'는 0~{MAX_CROP_SIDE}의 정수여야 합니다."
-            )));
-        }
-        Ok(n as u32)
-    };
-    let crop = RichImageCrop {
-        left: side("left")?,
-        top: side("top")?,
-        right: side("right")?,
-        bottom: side("bottom")?,
-    };
-    if crop.is_valid() {
-        Ok(crop)
-    } else {
-        Err(invalid("그림 자르기가 그림을 1% 미만으로 남깁니다."))
-    }
-}
-
-/// `srcPad` of a picture: `[l, t, r, b]` of a padded `a:srcRect` (some side negative), kept as the file had it. A value
-/// outside the limits of [`is_valid_src_pad`] refuses the save (Fail-Closed).
-fn parse_src_pad(v: &StrictJsonValue) -> Result<[i32; 4], EasyOfficeError> {
-    let items = as_array(v, "srcPad")?;
-    let mut rect = [0i32; 4];
-    if items.len() != rect.len() {
-        return Err(invalid("그림 여백 'srcPad'는 숫자 네 개여야 합니다."));
-    }
-    for (slot, item) in rect.iter_mut().zip(items) {
-        let StrictJsonValue::Number(raw) = item else {
-            return Err(invalid("그림 여백 'srcPad'는 숫자 네 개여야 합니다."));
-        };
-        *slot = raw
-            .parse::<i32>()
-            .map_err(|_| invalid("그림 여백 'srcPad'는 정수여야 합니다."))?;
-    }
-    if is_valid_src_pad(rect) {
-        Ok(rect)
-    } else {
-        Err(invalid("그림 여백 'srcPad'가 허용 범위를 벗어났습니다."))
-    }
 }
 
 /// Merged cells (`merges`) of a table object, PD-402: `None` when it has none. A span outside the `rows` x `cols`
@@ -817,6 +770,7 @@ pub(crate) fn write_element_fx(
     if let Some(anchor) = fx.text_anchor {
         let _ = write!(out, ",\"textAnchor\":\"{}\"", anchor.as_str());
     }
+    write_text_cols(out, fx.text_cols);
     if let Some([l, t, r, b]) = fx.src_pad {
         let _ = write!(out, ",\"srcPad\":[{l},{t},{r},{b}]");
     }

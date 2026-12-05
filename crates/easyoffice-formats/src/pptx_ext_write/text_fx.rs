@@ -26,6 +26,12 @@ pub(crate) fn body_pr(attrs: &str, default_anchor: Option<&str>, fx: Option<&Ele
     if let Some(dir) = fx.and_then(|f| f.text_dir) {
         let _ = write!(attrs, " vert=\"{}\"", dir.ooxml_vert());
     }
+    if let Some(cols) = fx.and_then(|f| f.text_cols) {
+        let _ = write!(attrs, " numCol=\"{}\"", cols.count);
+        if cols.spacing_cpt > 0 {
+            let _ = write!(attrs, " spcCol=\"{}\"", cols.spacing_emu());
+        }
+    }
     let anchor = fx
         .and_then(|f| f.text_anchor)
         .map(|a| a.ooxml_anchor())

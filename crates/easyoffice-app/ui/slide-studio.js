@@ -89,6 +89,8 @@
     let showPos = 0;
     let arrivedBack = false;
     let showing = false;
+    // 읽기용 보기 (PD-465): the show plays in the window, not in the full screen, on its own: no timing, and the end of the deck is the end.
+    let inWindow = false;
     let fullscreenEntered = false;
     let elapsedSeconds = 0;
     let clockTimer = null;
@@ -109,11 +111,12 @@
     // The tools of PD-398 (format painter, font, table, overview, show setup, size, colors) hang off one list: each has
     // `run(act)` for its menu items, `bind()` and `closeAll()`. `ops` is what they take from the studio.
     const ops = {
+      endShow: () => endShow(), stepShow: (forward) => (forward ? advance() : retreat()), showPlace: () => ({ index: showIdx, count: deck.length, atFirst: prevShown(showIdx - 1) < 0, atLast: nextShown(showIdx + 1) >= deck.length }),
       goToSlide: (idx) => goTo(idx), moveSlide: (from, to) => moveSlide(from, to), setDeckSize: (...a) => setDeckSize(...a), startShow: (...a) => startShow(...a),
       renderThumbs: () => renderThumbs(getActiveSlideIndex()),
       buildFrame: (slide, idx) => buildSlideFrame(slide, idx), paintTransition: (frame, slide, options) => paintTransition(frame, slide, options), deckAspect: () => deckAspect(), deckOrientation: () => deckOrientation(),
     };
-    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW", "TEXT_CASE", "RESET", "SELECT_PANE", "ANIM_COPY", "SHOWS", "SECTION", "VIEW_COLOR", "TEXT_BODY", "ACTIONS"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
+    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW", "TEXT_CASE", "RESET", "SELECT_PANE", "SELECT_OBJECTS", "READING_VIEW", "ANIM_COPY", "SHOWS", "SECTION", "VIEW_COLOR", "TEXT_BODY", "TEXT_COLS", "ACTIONS"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
     const slideComments = slideCanvas ? host.__EASYOFFICE_CREATE_SLIDE_COMMENTS__?.(deps) : null;
     const slideTools = [slideFormat, slidePage, slideAnim, slideComments, ...extraTools];
     const showAnim = host.__EASYOFFICE_CREATE_SHOW_ANIM__?.();
@@ -607,7 +610,7 @@
       paintShowChrome();
       // 예행 연습 times each slide and moves on by hand only (PD-408).
       extraTools.forEach((m) => m?.onShow?.("slide", showIdx));
-      if (!rehearsing()) cueAutoAdvance(slide);
+      if (!rehearsing() && !inWindow) cueAutoAdvance(slide);
     }
 
     const rehearsing = () => extraTools.some((m) => m?.isRehearsing?.() === true);
@@ -630,7 +633,10 @@
     // A custom show (PD-445) plays its own list of slides, in its order: `showSeq` holds their places in the deck and `showPos` the
     // one shown. The next step is the next entry, the first again when the show repeats, or the end.
     function goNext() {
-      if (!showSeq) return goTo(nextIndexOfShow());
+      if (!showSeq) {
+        const next = nextIndexOfShow();
+        return inWindow && next >= deck.length ? undefined : goTo(next);
+      }
       const pos = showPos + 1 < showSeq.length ? showPos + 1 : deck[0]?.showLoop ? 0 : -1;
       return pos < 0 ? endShow() : goTo(showSeq[pos], pos);
     }
@@ -686,13 +692,15 @@
       returnFocusEl = document.activeElement;
       const overlay = byId("slide-show-overlay");
       delete overlay.dataset.screen;
+      inWindow = options.inWindow === true;
+      if (inWindow) overlay.dataset.view = "reading";
       byId("slide-show-presenter").hidden = !options.presenter;
       overlay.hidden = false;
       document.activeElement?.blur?.();
       overlay.focus?.();
       paintShowSlide();
       tickClock();
-      enterFullscreen();
+      if (!inWindow) enterFullscreen();
     }
 
     function endShow() {
@@ -703,6 +711,8 @@
       if (clockTimer !== null) host.clearTimeout?.(clockTimer);
       clockTimer = null;
       byId("slide-show-overlay").hidden = true;
+      delete byId("slide-show-overlay").dataset.view;
+      inWindow = false;
       byId("slide-show-viewport").replaceChildren();
       if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
         Promise.resolve(document.exitFullscreen()).catch(() => {});
@@ -761,6 +771,8 @@
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key;
       const lower = k.length === 1 ? k.toLowerCase() : k;
+      // A button of the reading controls in the status bar keeps its own Enter and Space.
+      if (inWindow && k !== "Escape" && e.target?.closest?.("#status-reading-view, #status-reading-menu")) return;
       e.preventDefault();
       if (k === "Escape") endShow();
       else if (NEXT_KEYS.has(k)) advance();
