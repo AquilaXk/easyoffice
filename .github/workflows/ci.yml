@@ -432,6 +432,95 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The screen zoom steps of the WebKit suite (`scripts/webkit-dom/zoom.mjs`) on Linux. The macOS job above runs the whole suite
+  # in the WebKit of the macOS image; the Linux build of the same engine is where CSS `zoom` is least certain, so only those
+  # steps run here (EO_ONLY=zoom), against the same debug build of the engine. The browser is the Playwright WebKit for Ubuntu
+  # 22.04, a WebKitGTK-family build; the system libraries it needs come from `install-deps`.
+  webkit-dom-linux:
+    name: webkit-dom-linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      PLAYWRIGHT_VERSION: "1.56.1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js for the browser driver and the editor bundle
+        uses: ./.github/actions/setup-node-ci
+        with:
+          node-version: "22"
+          cache: "true"
+
+      - name: Check out the pinned rhwp upstream (sparse, shallow)
+        run: node scripts/checkout-rhwp.mjs
+
+      - name: Build the hwp-studio editor bundle (npm ci --ignore-scripts, vite build, static checks)
+        run: node scripts/build-hwp-studio.mjs
+
+      - name: Set up the pinned Rust toolchain (PD-147)
+        id: rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Cache Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: rust-${{ steps.rust.outputs.version }}
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Build the engine binary (debug)
+        run: cargo build --locked -p easyoffice-app
+
+      - name: Restore cached Playwright driver and WebKit browser
+        id: webkit-cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ${{ runner.temp }}/pw
+            ${{ runner.temp }}/pw-browsers
+          key: webkit-${{ runner.os }}-${{ runner.arch }}-pw-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: Install the pinned browser driver and WebKit
+        if: steps.webkit-cache.outputs.cache-hit != 'true'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pw" "$PLAYWRIGHT_BROWSERS_PATH"
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-audit --no-fund --ignore-scripts "playwright-core@$PLAYWRIGHT_VERSION"
+          node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install webkit
+
+      - name: Save Playwright driver and WebKit cache (non-PR only)
+        if: steps.webkit-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ${{ runner.temp }}/pw
+            ${{ runner.temp }}/pw-browsers
+          key: webkit-${{ runner.os }}-${{ runner.arch }}-pw-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: Install the system libraries of the WebKit build
+        run: node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install-deps webkit
+
+      - name: Run the screen zoom steps in the Linux WebKit
+        env:
+          EO_APP: ${{ github.workspace }}/target/debug/easyoffice-app
+          EO_ONLY: zoom
+          EO_PW_DIR: ${{ runner.temp }}/pw
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+        run: node scripts/webkit-dom/run.mjs "$RUNNER_TEMP/webkit-dom-linux-captures"
+
+      - name: Upload the captures of the failed steps
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: webkit-dom-linux-captures
+          path: ${{ runner.temp }}/webkit-dom-linux-captures
+          retention-days: 7
+          if-no-files-found: ignore
+
   # The Linux desktop shell builds on Ubuntu 22.04, the baseline the release packages are built on. The
   # fast `checks` job stays free of the WebKitGTK packages. The x64 packages are built and their
   # structure is checked as in the release; the arm64 deb is built only by the release. The release

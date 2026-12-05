@@ -209,7 +209,7 @@ test("페이지 썸네일 shows the render of every page, shrunk, marks the care
   assert.equal(Math.round(Number.parseFloat(paper.style.width)), 794, "the paper at its own size");
   assert.match(paper.style.transform, /^scale\(0\.14/, "scaled into the box: " + paper.style.transform);
   assert.equal(Number.parseFloat(sheet.style.width), 112, "the box is the thumbnail's size");
-  assert.equal(sheet.style.zoom, "", "no CSS zoom (the Linux WebKit build does not apply it)");
+  assert.equal(sheet.style.zoom, "", "no CSS zoom (its rectangles differ between engines, PD-456)");
   assert.equal(cards[1].getAttribute("aria-current"), "page", "the page the caret is on");
   assert.equal(cards[0].getAttribute("aria-current"), null);
   h.userClick(cards[1]);

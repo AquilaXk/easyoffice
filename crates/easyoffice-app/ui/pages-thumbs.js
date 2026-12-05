@@ -37,7 +37,8 @@
     const sheet = document.createElement("div");
     sheet.className = "pages-thumb-sheet";
     // The box is the size of the thumbnail; the page, at the size of the paper, is scaled into it from its top left corner
-    // (`transform`, which every engine applies; CSS `zoom` is not applied by the Linux WebKit build).
+    // (`transform`: a CSS `zoom` is drawn alike by every engine, but `getBoundingClientRect` of a zoomed element differs between
+    // them, which a measurement of the thumbnail cannot allow).
     const width = Math.round(sizeMm.width * PX_PER_MM);
     const height = Math.round(sizeMm.height * PX_PER_MM);
     const scale = THUMB_WIDTH_PX / width;
