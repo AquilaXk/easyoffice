@@ -269,8 +269,8 @@ test("the overlap dialog maps its choices to the engine's values and refuses wha
   assert.throws(() => overlapJson({ ...base, text: "a\u0000b" }), /제어 문자/);
   assert.throws(() => overlapJson({ ...base, shape: 0 }), /모양/);
   assert.throws(() => overlapJson({ ...base, shape: 99 }), /모양/);
-  assert.throws(() => overlapJson({ ...base, sizePercent: 150 }), /크기/);
-  assert.ok(OVERLAP_SIZE_PERCENTS.every((p) => (p - 100) / 10 >= -8 && (p - 100) / 10 <= 2), "every size is inside the engine's -8..2 steps");
+  assert.throws(() => overlapJson({ ...base, sizePercent: 160 }), /크기/);
+  assert.ok(OVERLAP_SIZE_PERCENTS.every((p) => (p - 100) / 10 >= -8 && (p - 100) / 10 <= 5), "every size is inside the engine's -8..5 steps (PD-459)");
 });
 
 test("글자 겹치기 goes in the body and in a table cell, reads back, and survives the HWP and HWPX save; the engine refuses a bad value", async () => {
@@ -305,7 +305,7 @@ test("글자 겹치기 goes in the body and in a table cell, reads back, and sur
   }
   assert.throws(() => doc.insertCharOverlap(0, 0, 0, JSON.stringify({ text: "1234567890", shape: 1, innerSize: 0, overlap: false })));
   assert.throws(() => doc.insertCharOverlap(0, 0, 0, JSON.stringify({ text: "1", shape: 14, innerSize: 0, overlap: false })));
-  assert.throws(() => doc.insertCharOverlap(0, 0, 0, JSON.stringify({ text: "1", shape: 1, innerSize: 3, overlap: false })));
+  assert.throws(() => doc.insertCharOverlap(0, 0, 0, JSON.stringify({ text: "1", shape: 1, innerSize: 6, overlap: false })));
   assert.throws(() => doc.insertCharOverlap(0, 0, 0, "not json"));
   assert.throws(() => insertOverlapAtCaret(doc, { sectionIndex: 0, paragraphIndex: 0, parentParaIndex: 0, charOffset: 0, cellPath: [{}, {}] }, choice), /표 안의 표/);
   assert.deepEqual(overlaps(doc, 0).length, 1, "a refusal changes nothing");

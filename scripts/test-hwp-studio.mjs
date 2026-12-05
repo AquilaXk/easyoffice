@@ -763,6 +763,7 @@ test("official keys: 문자표 is Ctrl+F10, 줄/칸 추가하기 is Alt+Insert, 
     {
       "insert:symbols": "Ctrl+F10", "insert:hyperlink": "Ctrl+K,H", "insert:field": "Ctrl+K,E", "table:insert-row-col": "Alt+Insert",
       "table:split": "Ctrl+N,A", "table:attach": "Ctrl+N,Z", "page:page-number": "Ctrl+N,P", "page:section-break": "Alt+Shift+Enter",
+      "page:column-def-break": "Ctrl+Alt+Enter", "page:col-settings": "", "format:toggle-bullet": "Shift+Ctrl+Delete",
     },
   );
   // A command the build does not register is skipped, not invented.
