@@ -1,8 +1,8 @@
 (function (host) {
   "use strict";
 
-  // 삽입 > 링크 > 동작 of the slide editor (PD-455): what a click on an object, or the pointer coming over it, does in the slide show. The
-  // dialog has the two tabs `마우스 클릭` and `마우스를 위로 가져가면`; each is 없음 or 하이퍼링크 to 다음 슬라이드, 이전 슬라이드, 첫째 슬라이드,
+  // 삽입 > 링크 > 실행 of the slide editor (PD-455): what a click on an object, or the pointer coming over it, does in the slide show. The
+  // dialog `실행 설정` has the two tabs `마우스 클릭` and `마우스 위로`; each is 없음 or 하이퍼링크 to 다음 슬라이드, 이전 슬라이드, 첫째 슬라이드,
   // 마지막 슬라이드 or 슬라이드… (a number). Running a program or a macro is left out on purpose: a deck would then carry code that runs
   // on a click. The action is `actionClick` and `actionHover` of the object (the wire names of `SlideJump`, `slide-fx.js` keeps only
   // those); the show jumps when the object is clicked or the pointer comes over it.

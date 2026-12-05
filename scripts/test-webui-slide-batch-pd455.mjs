@@ -43,7 +43,7 @@ test("the menus carry the new commands", async () => {
   assert.deepEqual(["shape", "wheel", "split", "float"].map((e) => label(d, "anim:entrance:" + e)), ["도형", "바퀴", "분할", "올라오기"]);
   assert.deepEqual(["pulse", "lineColor", "teeter"].map((e) => label(d, "anim:emphasis:" + e)), ["펄스", "색 윤곽선", "흔들기"]);
   assert.deepEqual(["shape", "wheel", "split", "float"].map((e) => label(d, "anim:exit:" + e)), ["도형", "바퀴", "분할", "올라가기"]);
-  assert.equal(label(d, "action-dialog"), "동작…");
+  assert.equal(label(d, "action-dialog"), "실행…");
   assert.equal(label(d, "notes-master"), "노트 마스터");
   const effects = [...d.querySelectorAll("#slide-anim-effect option")].map((o) => o.value);
   for (const key of ["entrance:shape", "exit:wheel", "emphasis:teeter", "entrance:float", "exit:float"]) assert.ok(effects.includes(key), key);
@@ -141,7 +141,8 @@ test("동작: the dialog sets the click and the hover jump of the selected objec
   assert.equal(run(h, "action-dialog"), true);
   const dlg = $(h.document, "slide-action-dialog");
   assert.equal(dlg.open, true);
-  assert.deepEqual([...dlg.querySelectorAll("[data-sa-tab]")].map((t) => t.textContent), ["마우스 클릭", "마우스를 위로 가져가면"]);
+  assert.deepEqual([...dlg.querySelectorAll("[data-sa-tab]")].map((t) => t.textContent), ["마우스 클릭", "마우스 위로"]);
+  assert.equal($(h.document, "slide-action-dialog-title").textContent, "실행 설정");
   assert.deepEqual([...$(h.document, "slide-action-target").querySelectorAll("option")].map((o) => o.textContent), ["다음 슬라이드", "이전 슬라이드", "첫째 슬라이드", "마지막 슬라이드", "슬라이드…"]);
   const set = (id, value) => {
     const el = $(h.document, id);

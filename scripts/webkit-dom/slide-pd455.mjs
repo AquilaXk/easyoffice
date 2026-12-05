@@ -124,7 +124,7 @@ export const slidePd455Steps = [
     await act(page, "action-dialog");
     await page.waitForSelector("#slide-action-dialog[open]");
     const tabs = await page.evaluate(() => [...document.querySelectorAll("#slide-action-dialog [data-sa-tab]")].map((t) => [t.textContent, t.getBoundingClientRect().width]));
-    assert.deepEqual(tabs.map((t) => t[0]), ["마우스 클릭", "마우스를 위로 가져가면"]);
+    assert.deepEqual(tabs.map((t) => t[0]), ["마우스 클릭", "마우스 위로"]);
     assert.ok(tabs.every((t) => t[1] > 40), JSON.stringify(tabs));
     await page.click('#slide-action-dialog [data-sa-tab="hover"]');
     assert.equal(await page.evaluate(() => document.querySelector('#slide-action-dialog [data-sa-tab="hover"]').getAttribute("aria-selected")), "true");
