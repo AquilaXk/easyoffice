@@ -172,27 +172,57 @@ fn shifted_input(a1: &Option<String>, edit: &AxisEdit) -> Result<Option<String>,
     Ok(Some(CellBox::cell(row, col).to_a1()))
 }
 
-fn shifted_table(t: &SheetDataTable, edit: &AxisEdit) -> Option<SheetDataTable> {
-    // The box the person selected, headers included, moves as one range; an input cell or the box itself that the edit deletes
-    // takes the table with it.
-    let whole = CellBox {
+/// The box the person selected (headers included), as the table keeps it: the result area plus the header row and column.
+fn whole_box(t: &SheetDataTable) -> Option<CellBox> {
+    Some(CellBox {
         row0: t.first_row.checked_sub(1)?,
         col0: t.first_col.checked_sub(1)?,
         row1: t.last_row,
         col1: t.last_col,
+    })
+}
+
+fn shifted_table(t: &SheetDataTable, edit: &AxisEdit) -> Option<SheetDataTable> {
+    // The box the person selected, headers included, moves as one range. The header row (the values, or the formulas of a
+    // one-variable table across) and the header column (the values or formulas down, and a two-variable table's corner) must both
+    // survive: with one of them deleted the old first result row or column would read as the header and F9 would write over it.
+    // An input cell that the edit deletes takes the table too, and so does a table the edit grows past the limit of one table.
+    let whole = whole_box(t)?;
+    let header_row = CellBox {
+        row1: whole.row0,
+        ..whole
     };
+    let header_col = CellBox {
+        col1: whole.col0,
+        ..whole
+    };
+    if shift_boxes(&[header_row], edit, false).is_empty()
+        || shift_boxes(&[header_col], edit, false).is_empty()
+    {
+        return None;
+    }
     let moved = *shift_boxes(&[whole], edit, false).first()?;
     if moved.row1 <= moved.row0 || moved.col1 <= moved.col0 {
         return None;
     }
-    Some(SheetDataTable {
+    let moved_table = SheetDataTable {
         first_row: moved.row0 + 1,
         first_col: moved.col0 + 1,
         last_row: moved.row1,
         last_col: moved.col1,
         row_input: shifted_input(&t.row_input, edit).ok()?,
         col_input: shifted_input(&t.col_input, edit).ok()?,
-    })
+    };
+    (moved_table.cells() <= MAX_DATA_TABLE_CELLS).then_some(moved_table)
+}
+
+/// Whether a block edit (`edit.cross`) cuts across the box of a table: the engine's structure edit refuses it, as it does for the
+/// tables and the filter, because part of the table would move and part would stay.
+pub(crate) fn straddles_a_table(w: &SheetWhatIf, edit: &AxisEdit) -> bool {
+    w.data_tables
+        .iter()
+        .filter_map(whole_box)
+        .any(|b| edit.straddles_box(&b))
 }
 
 fn shifted_scenario(s: &SheetScenario, edit: &AxisEdit) -> Option<SheetScenario> {
@@ -220,13 +250,26 @@ pub(crate) fn shift_what_if(w: &SheetWhatIf, edit: &AxisEdit) -> SheetWhatIf {
             .iter()
             .filter_map(|s| shifted_scenario(s, edit))
             .collect(),
-        data_tables: w
-            .data_tables
-            .iter()
-            .filter_map(|t| shifted_table(t, edit))
-            .collect(),
+        data_tables: within_sheet_total(
+            w.data_tables
+                .iter()
+                .filter_map(|t| shifted_table(t, edit))
+                .collect(),
+        ),
         rejected: 0,
     }
+}
+
+/// The tables in order while their result cells stay within the total of one sheet; the later ones go, so what is kept parses again.
+fn within_sheet_total(tables: Vec<SheetDataTable>) -> Vec<SheetDataTable> {
+    let mut total = 0;
+    tables
+        .into_iter()
+        .filter(|t| {
+            total += t.cells();
+            total <= MAX_SHEET_DATA_TABLE_CELLS
+        })
+        .collect()
 }
 
 fn push_str(out: &mut String, s: &str) {
@@ -376,6 +419,113 @@ mod tests {
         let right = shift_what_if(&model, &edit(Axis::Col, EditKind::Insert, 1, 1));
         assert_eq!(right.data_tables[0].col_input.as_deref(), Some("I2"));
         assert_eq!(right.scenarios[0].cells[0].col, 2);
+    }
+
+    #[test]
+    fn deleting_the_header_row_or_column_of_a_table_drops_the_table() {
+        use easyoffice_sheet::{Axis, EditKind};
+        // Box rows 3..6, columns 0..2: row 3 holds the values (or the formulas) and column 0 the other header.
+        let two_d = parse(r#"{"dataTables":[{"top":3,"left":0,"bottom":6,"right":2,"rowInput":"H1","colInput":"H2"}]}"#).unwrap();
+        let col_only =
+            parse(r#"{"dataTables":[{"top":3,"left":0,"bottom":6,"right":2,"colInput":"H2"}]}"#)
+                .unwrap();
+        let row_only =
+            parse(r#"{"dataTables":[{"top":3,"left":0,"bottom":6,"right":2,"rowInput":"H1"}]}"#)
+                .unwrap();
+        for model in [&two_d, &col_only, &row_only] {
+            assert!(
+                shift_what_if(model, &edit(Axis::Row, EditKind::Delete, 3, 1))
+                    .data_tables
+                    .is_empty(),
+                "the header row went"
+            );
+            assert!(
+                shift_what_if(model, &edit(Axis::Col, EditKind::Delete, 0, 1))
+                    .data_tables
+                    .is_empty(),
+                "the header column went"
+            );
+            let inner = shift_what_if(model, &edit(Axis::Row, EditKind::Delete, 4, 1));
+            assert_eq!(
+                (
+                    inner.data_tables[0].first_row,
+                    inner.data_tables[0].last_row
+                ),
+                (4, 5),
+                "a result row going is fine"
+            );
+        }
+        // The first value column of a table goes: the header row only shortens.
+        let shorter = shift_what_if(&two_d, &edit(Axis::Col, EditKind::Delete, 1, 1));
+        assert_eq!(
+            (
+                shorter.data_tables[0].first_col,
+                shorter.data_tables[0].last_col
+            ),
+            (1, 1)
+        );
+    }
+
+    #[test]
+    fn an_insert_inside_a_table_that_pushes_it_past_a_limit_drops_it() {
+        use easyoffice_sheet::{Axis, EditKind};
+        let tall = |top: u32, rows: u32| {
+            format!(
+                "{{\"top\":{top},\"left\":0,\"bottom\":{},\"right\":1,\"colInput\":\"Z1\"}}",
+                top + rows
+            )
+        };
+        let one = parse(&format!("{{\"dataTables\":[{}]}}", tall(0, 19_000))).unwrap();
+        let grown = shift_what_if(&one, &edit(Axis::Row, EditKind::Insert, 500, 2_000));
+        assert!(
+            grown.data_tables.is_empty(),
+            "21,000 result cells pass no single table's limit"
+        );
+        let fits = shift_what_if(&one, &edit(Axis::Row, EditKind::Insert, 500, 900));
+        assert_eq!(fits.data_tables[0].last_row, 19_900);
+        // Two tables of 10,000 cells: growing the first makes the sheet's total pass 20,000, so the later table goes, in order.
+        let two = parse(&format!(
+            "{{\"dataTables\":[{},{}]}}",
+            tall(0, 10_000),
+            tall(20_000, 10_000)
+        ))
+        .unwrap();
+        let kept = shift_what_if(&two, &edit(Axis::Row, EditKind::Insert, 5_000, 500));
+        assert_eq!(kept.data_tables.len(), 1);
+        assert_eq!(kept.data_tables[0].last_row, 10_500);
+        assert!(
+            parse_total_is_ok(&kept),
+            "what is kept still parses on the next request"
+        );
+    }
+
+    fn parse_total_is_ok(w: &SheetWhatIf) -> bool {
+        let mut out = String::new();
+        write_what_if_json(&mut out, w);
+        parse(&out).is_ok()
+    }
+
+    #[test]
+    fn a_block_edit_that_cuts_across_a_table_is_reported_and_one_that_covers_it_is_not() {
+        use easyoffice_sheet::{Axis, EditKind};
+        let model =
+            parse(r#"{"dataTables":[{"top":3,"left":2,"bottom":6,"right":4,"colInput":"Z1"}]}"#)
+                .unwrap();
+        let cut = edit(Axis::Row, EditKind::Insert, 4, 1)
+            .with_cols(3, 8)
+            .unwrap();
+        assert!(
+            straddles_a_table(&model, &cut),
+            "columns 3..8 hold only a part of columns 2..4"
+        );
+        let cover = edit(Axis::Row, EditKind::Insert, 4, 1)
+            .with_cols(0, 8)
+            .unwrap();
+        assert!(!straddles_a_table(&model, &cover));
+        assert!(!straddles_a_table(
+            &model,
+            &edit(Axis::Row, EditKind::Insert, 4, 1)
+        ));
     }
 
     #[test]

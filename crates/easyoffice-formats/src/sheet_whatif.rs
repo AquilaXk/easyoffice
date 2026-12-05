@@ -195,7 +195,7 @@ pub(crate) fn read_whatif(sheet_xml: &str) -> SheetWhatIf {
 const MAX_F_TAG_BYTES: usize = 1_024;
 
 /// Reads the `<f t="dataTable" .../>` start tags in one pass from the front. `steps` counts the bytes the scan moves over (the
-/// deterministic cost: at most twice the input, whatever it repeats). The scan stops at the first tag past [`MAX_DATA_TABLES`] and
+/// deterministic cost: at most three times the input, whatever it repeats). The scan stops at the first tag past [`MAX_DATA_TABLES`] and
 /// keeps the result cells of one sheet within [`MAX_SHEET_DATA_TABLE_CELLS`].
 pub(crate) fn scan_data_tables(sheet_xml: &str, out: &mut SheetWhatIf, steps: &mut u64) {
     let mut cursor = 0;
@@ -219,7 +219,9 @@ pub(crate) fn scan_data_tables(sheet_xml: &str, out: &mut SheetWhatIf, steps: &m
             continue;
         }
         let attrs = &sheet_xml[open + 2..next_gt];
-        if extract_attr_from_fragment(attrs, "t") != Some("dataTable") {
+        // Reading the attributes costs the length of the tag; a `<` inside means this is not a start tag of the file.
+        *steps += attrs.len() as u64;
+        if attrs.contains('<') || extract_attr_from_fragment(attrs, "t") != Some("dataTable") {
             continue;
         }
         tags += 1;
@@ -413,12 +415,33 @@ mod tests {
             let (a, _) = steps_of(&small);
             let (b, _) = steps_of(&large);
             assert!(
-                b <= 2 * large.len() as u64,
+                b <= 3 * large.len() as u64,
                 "{unit}: {b} steps over {} bytes",
                 large.len()
             );
             assert!(b <= 11 * a, "{unit}: ten times the input, {a} -> {b} steps");
         }
+    }
+
+    #[test]
+    fn a_start_tag_that_holds_another_tag_is_not_read_and_its_attributes_are_counted() {
+        let broken = "<f t=\"dataTable\" ref=\"B2:B3\" dt2D=\"0\" dtr=\"0\" r1=\"A1\" <x/>";
+        let (steps, out) = steps_of(broken);
+        assert!(
+            out.data_tables.is_empty() && out.rejected == 0,
+            "a `<` inside the tag is not a start tag of the file"
+        );
+        assert!(
+            steps >= broken.len() as u64 - 4,
+            "the bytes of the tag are counted: {steps}"
+        );
+        let good = "<f t=\"dataTable\" ref=\"B2:B3\" dt2D=\"0\" dtr=\"0\" r1=\"A1\"/>";
+        let (steps, out) = steps_of(&good.repeat(100));
+        assert_eq!(out.data_tables.len(), 100);
+        assert!(
+            steps <= 3 * 100 * good.len() as u64,
+            "reading the attributes costs the length of the tag once: {steps}"
+        );
     }
 
     #[test]

@@ -380,6 +380,9 @@ fn moved_layout_json(
     if let Some(v) = present("whatIf") {
         let mut holder = SheetStyling::default();
         crate::sheet_whatif_json::parse_what_if(v, &mut holder)?;
+        if crate::sheet_whatif_json::straddles_a_table(&holder.what_if, edit) {
+            return Err(invalid("cols"));
+        }
         let moved = crate::sheet_whatif_json::shift_what_if(&holder.what_if, edit);
         if moved.is_empty() {
             out.push_str(",\"whatIf\":null");
