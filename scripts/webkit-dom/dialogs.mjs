@@ -66,6 +66,24 @@ async function openPicture(page) {
   });
 }
 
+/** Opens 시나리오 관리자 ▸ 추가 and fills the name and the changing cell, so the next buttons reach the values and summary dialogs. */
+async function scenarioEditFilled(page) {
+  await page.evaluate(() => {
+    document.querySelector('[data-sheet-act="scenario-manager"]').click();
+    document.getElementById("btn-sheet-scenario-add").click();
+    document.getElementById("sheet-scenario-name").value = "높음";
+    document.getElementById("sheet-scenario-changing").value = "A1";
+  });
+}
+
+/** Shows the 해 찾기 결과 dialog as it is when a solution is found. */
+async function openSolverResult(page) {
+  await page.evaluate(() => {
+    document.getElementById("sheet-solver-result-text").textContent = "해 찾기에서 해를 찾았습니다. 모든 제한 조건과 최적 상태가 만족되었습니다.";
+    document.getElementById("sheet-solver-result-dialog").showModal();
+  });
+}
+
 /** Sets up A1=10, B1==A1*2 and solves Goal Seek (B1 -> 20 by changing A1) to open the result dialog. */
 async function openGoalSeekResult(page) {
   await page.click('#pane-sheet td[data-cell="A1"]');
@@ -192,6 +210,13 @@ const SHEET_DIALOGS = [
   ["새 셀 스타일", "sheet-newcellstyle-dialog", [click('[data-sheet-act="cell-styles"]'), click("#btn-sheet-cellstyle-new")]],
   ["목표값 찾기", "sheet-goalseek-dialog", [typeColumn, click('[data-sheet-act="goal-seek"]')]],
   ["목표값 찾기 상태", "sheet-goalseek-result-dialog", [openGoalSeekResult]],
+  ["데이터 테이블", "sheet-datatable-dialog", [typeColumn, click('[data-sheet-act="data-table"]')]],
+  ["시나리오 관리자", "sheet-scenario-dialog", [click('[data-sheet-act="scenario-manager"]')]],
+  ["시나리오 편집", "sheet-scenario-edit-dialog", [click('[data-sheet-act="scenario-manager"]'), click("#btn-sheet-scenario-add")]],
+  ["시나리오 값", "sheet-scenario-values-dialog", [typeColumn, scenarioEditFilled, click("#btn-sheet-scenario-edit-ok")]],
+  ["시나리오 요약", "sheet-scenario-summary-dialog", [typeColumn, scenarioEditFilled, click("#btn-sheet-scenario-edit-ok"), click("#btn-sheet-scenario-values-ok"), click("#btn-sheet-scenario-summary")]],
+  ["해 찾기 매개 변수", "sheet-solver-dialog", [typeColumn, click('[data-sheet-act="solver"]')]],
+  ["해 찾기 결과", "sheet-solver-result-dialog", [openSolverResult]],
   ["수식 계산", "sheet-evalformula-dialog", [typeFormulaCell("2"), click('[data-sheet-act="formula-eval"]')]],
   ["오류 검사", "sheet-errcheck-dialog", [typeFormulaCell("0"), click('[data-sheet-act="error-check"]')]],
   ["조사식 창", "sheet-watch-dialog", [click('[data-sheet-act="watch-window"]')]],
