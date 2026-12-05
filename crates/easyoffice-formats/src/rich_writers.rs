@@ -3,6 +3,7 @@
 //! (`**`/`*`/`~~`/`#`), TXT, and PDF (ordered text); RTF lives in `rich_rtf_writer.rs`. User text
 //! is always escaped for the target syntax and never parsed.
 
+use crate::docx_default_xml::{docx_default_fonts, docx_default_paragraph};
 use crate::docx_notes_writer::{
     build_docx_note_parts, push_docx_paragraph_runs, push_docx_text_tagged,
 };
@@ -18,7 +19,6 @@ use crate::rich_document::{
     RichAlignment, RichBlock, RichColumns, RichDocument, RichLineSpacing, RichListKind,
     RichParagraph, MAX_PARA_SPACING_TWIPS, TOC_BOOKMARK_PREFIX,
 };
-use crate::docx_default_xml::{docx_default_fonts, docx_default_paragraph};
 use crate::rich_image::{check_document_images, fit_within};
 use crate::rich_image_writers::{
     docx_content_types, docx_image_paragraph, docx_image_relationship, emu_to_points, MediaParts,
