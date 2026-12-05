@@ -1078,13 +1078,17 @@
               <div class="md-sep"></div>
               <div class="md-item" data-sheet-act="dedupe-dialog" role="menuitem" tabindex="-1"><span class="md-label">중복된 항목 제거…</span></div>
               <div class="md-item" data-sheet-act="text-to-columns" role="menuitem" tabindex="-1"><span class="md-label">텍스트 나누기…</span></div>
+              <div class="md-item" data-sheet-act="flash-fill" role="menuitem" tabindex="-1"><span class="md-label">빠른 채우기</span><span class="md-shortcut">Ctrl+E</span></div>
               <div class="md-item" data-sheet-act="consolidate" role="menuitem" tabindex="-1"><span class="md-label">통합…</span></div>
               <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">가상 분석</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="가상 분석">
+                  <div class="md-item" data-sheet-act="scenario-manager" role="menuitem" tabindex="-1"><span class="md-label">시나리오 관리자…</span></div>
                   <div class="md-item" data-sheet-act="goal-seek" role="menuitem" tabindex="-1"><span class="md-label">목표값 찾기…</span></div>
+                  <div class="md-item" data-sheet-act="data-table" role="menuitem" tabindex="-1"><span class="md-label">데이터 테이블…</span></div>
                 </div>
               </div>
+              <div class="md-item" data-sheet-act="solver" role="menuitem" tabindex="-1"><span class="md-label">해 찾기…</span></div>
               <div class="md-sep"></div>
               <div class="md-item" data-studio-menu-cmd="sheet-mod-pivot" role="menuitem" tabindex="-1"><span class="md-label">피벗 테이블…</span></div>
               <div class="md-item" data-studio-menu-cmd="sheet-mod-condfmt" role="menuitem" tabindex="-1"><span class="md-label">조건부 서식…</span></div>
@@ -4015,6 +4019,138 @@
       </div>
     </dialog>
 
+    <dialog id="sheet-datatable-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-datatable-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-datatable-title">데이터 테이블</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-datatable-row">행 입력 셀(R):</label><input id="sheet-datatable-row" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-datatable-col">열 입력 셀(C):</label><input id="sheet-datatable-col" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <p id="sheet-datatable-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-datatable-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-scenario-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-scenario-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-scenario-title">시나리오 관리자</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-stack">
+            <span id="sheet-scenario-list-label" class="dialog-label">시나리오(C):</span>
+            <ul id="sheet-scenario-list" class="dialog-list" role="listbox" aria-labelledby="sheet-scenario-list-label"></ul>
+          </div>
+          <p id="sheet-scenario-cells-note" class="dialog-pdf-note"></p>
+          <p id="sheet-scenario-comment-note" class="dialog-pdf-note"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-scenario-add" type="button" class="dialog-btn">추가(A)…</button>
+          <button id="btn-sheet-scenario-delete" type="button" class="dialog-btn">삭제(D)</button>
+          <button id="btn-sheet-scenario-edit" type="button" class="dialog-btn">편집(E)…</button>
+          <button id="btn-sheet-scenario-summary" type="button" class="dialog-btn">요약(U)…</button>
+          <button id="btn-sheet-scenario-show" type="button" class="dialog-btn dialog-btn-primary">표시(S)</button>
+          <button type="button" class="dialog-btn" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-scenario-edit-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-scenario-edit-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-scenario-edit-title">시나리오 편집</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-scenario-name">시나리오 이름(N):</label><input id="sheet-scenario-name" class="dialog-text-input" type="text" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-scenario-changing">변경 셀(C):</label><input id="sheet-scenario-changing" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-scenario-comment">설명(O):</label><input id="sheet-scenario-comment" class="dialog-text-input" type="text" autocomplete="off" /></div>
+          <div class="dialog-stack" role="group" aria-label="보호">
+            <span class="dialog-label">보호</span>
+            <label class="dialog-checkbox"><input id="sheet-scenario-locked" type="checkbox" /> 변경 금지(P)</label>
+            <label class="dialog-checkbox"><input id="sheet-scenario-hidden" type="checkbox" /> 숨김(D)</label>
+          </div>
+          <p id="sheet-scenario-edit-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-scenario-edit-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-scenario-values-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-scenario-values-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-scenario-values-title">시나리오 값</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <p class="dialog-pdf-note">각 변경 셀의 값을 입력하십시오.</p>
+          <div id="sheet-scenario-values"></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-scenario-values-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-scenario-summary-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-scenario-summary-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-scenario-summary-title">시나리오 요약</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-scenario-results">결과 셀(R):</label><input id="sheet-scenario-results" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <p id="sheet-scenario-summary-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-scenario-summary-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-solver-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-solver-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-solver-title">해 찾기 매개 변수</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-objective">목표 설정(T):</label><input id="sheet-solver-objective" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><span class="dialog-label">대상:</span><label class="dialog-checkbox"><input id="sheet-solver-goal-max" type="radio" name="sheet-solver-goal" />최대값(M)</label><label class="dialog-checkbox"><input id="sheet-solver-goal-min" type="radio" name="sheet-solver-goal" />최소값(N)</label><label class="dialog-checkbox"><input id="sheet-solver-goal-value" type="radio" name="sheet-solver-goal" />지정값(V):</label><input id="sheet-solver-goal-amount" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" aria-label="지정값" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-vars">변수 셀 변경(B):</label><input id="sheet-solver-vars" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-stack">
+            <span id="sheet-solver-list-label" class="dialog-label">제한 조건에 종속(U):</span>
+            <ul id="sheet-solver-list" class="dialog-list" role="listbox" aria-labelledby="sheet-solver-list-label"></ul>
+          </div>
+          <div class="dialog-row">
+            <input id="sheet-solver-c-lhs" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" aria-label="셀 참조" />
+            <select id="sheet-solver-c-rel" class="sb-combo dialog-select" aria-label="관계"></select>
+            <input id="sheet-solver-c-rhs" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" aria-label="제한 조건" />
+            <button id="btn-sheet-solver-c-add" type="button" class="dialog-btn">추가(A)</button>
+            <button id="btn-sheet-solver-c-change" type="button" class="dialog-btn">변경(C)</button>
+            <button id="btn-sheet-solver-c-delete" type="button" class="dialog-btn">삭제(D)</button>
+          </div>
+          <label class="dialog-checkbox"><input id="sheet-solver-neg" type="checkbox" /> 제한되지 않는 변수를 음이 아닌 수로 설정(K)</label>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-method">해법 선택(E):</label><select id="sheet-solver-method" class="sb-combo dialog-select"></select></div>
+          <p id="sheet-solver-status" class="dialog-pdf-note" role="status"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-solver-ok" type="button" class="dialog-btn dialog-btn-primary">해결(S)</button>
+          <button id="btn-sheet-solver-stop" type="button" class="dialog-btn" hidden>중지</button>
+          <button type="button" class="dialog-btn" data-dialog-close>닫기(O)</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-solver-result-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-solver-result-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-solver-result-title">해 찾기 결과</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <p id="sheet-solver-result-text" class="dialog-pdf-note" role="status"></p>
+          <label class="dialog-checkbox"><input id="sheet-solver-keep" type="radio" name="sheet-solver-result" checked />해 보존(K)</label>
+          <label class="dialog-checkbox"><input id="sheet-solver-restore" type="radio" name="sheet-solver-result" />원래 값 복원(R)</label>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-solver-result-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="sheet-evalformula-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-evalformula-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="sheet-evalformula-title">수식 계산</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
@@ -5854,6 +5990,11 @@
     <script src="./sheet-format-painter.js"></script>
     <script src="./sheet-adv-filter.js"></script>
     <script src="./sheet-goal-seek.js"></script>
+    <script src="./sheet-whatif-engine.js"></script>
+    <script src="./sheet-data-table-ui.js"></script>
+    <script src="./sheet-scenario-ui.js"></script>
+    <script src="./sheet-solver-ui.js"></script>
+    <script src="./sheet-flash-fill.js"></script>
     <script src="./sheet-cell-style-list.js"></script>
     <script src="./sheet-cell-styles.js"></script>
     <script src="./sheet-structure.js"></script>

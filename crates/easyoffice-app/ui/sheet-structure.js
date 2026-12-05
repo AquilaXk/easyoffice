@@ -130,6 +130,13 @@
     const goalSeek = host.__EASYOFFICE_CREATE_SHEET_GOAL_SEEK__?.({ ...deps, kit, say }) ?? null;
     // 데이터 > 통합 (PD-406).
     const consolidateUi = host.__EASYOFFICE_CREATE_SHEET_CONSOLIDATE_UI__?.({ ...deps, kit, say }) ?? null;
+    // 데이터 > 예측 > 가상 분석(데이터 테이블·시나리오 관리자), 데이터 > 분석 > 해 찾기, 데이터 > 데이터 도구 > 빠른 채우기 (PD-464).
+    const whatIfEngine = host.__EASYOFFICE_CREATE_SHEET_WHATIF_ENGINE__?.(deps) ?? null;
+    const whatIfDeps = { ...deps, kit, say, engine: whatIfEngine, getTabs: () => tabs };
+    const dataTableUi = whatIfEngine ? host.__EASYOFFICE_CREATE_SHEET_DATA_TABLE_UI__?.(whatIfDeps) ?? null : null;
+    const scenarioUi = whatIfEngine ? host.__EASYOFFICE_CREATE_SHEET_SCENARIO_UI__?.(whatIfDeps) ?? null : null;
+    const solverUi = whatIfEngine ? host.__EASYOFFICE_CREATE_SHEET_SOLVER_UI__?.(whatIfDeps) ?? null : null;
+    const flashFill = whatIfEngine ? host.__EASYOFFICE_CREATE_SHEET_FLASH_FILL__?.(whatIfDeps) ?? null : null;
     // 삽입 > 스파크라인 and the 스파크라인 bar (PD-406).
     const sparkUi = host.__EASYOFFICE_CREATE_SHEET_SPARK_UI__?.({ ...deps, kit, say }) ?? null;
     // 서식 > 셀 스타일 (PD-400).
@@ -567,14 +574,17 @@
       });
     }
 
-    function runCalcForce(scope, label) {
-      return enqueueWorkspaceHistoryOp(async () => {
+    async function runCalcForce(scope, label) {
+      const done = await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing();
         await recalculateActiveSheetFormulas({ force: scope, updateFocusedDisplay: true });
         say(label);
         return true;
       });
+      // 데이터 테이블은 F9나 지금 계산에서만 다시 계산한다(PD-464, 공식도 자동 계산에서 데이터 테이블을 뺀다).
+      if (done && scope === "all") await dataTableUi?.recalculate().catch(() => false);
+      return done;
     }
 
     const selectedAxis = () => (getSelection().axis === "col" ? "col" : "row");
@@ -652,6 +662,10 @@
       ...(advFilter?.actions || {}),
       ...(goalSeek?.actions || {}),
       ...(consolidateUi?.actions || {}),
+      ...(dataTableUi?.actions || {}),
+      ...(scenarioUi?.actions || {}),
+      ...(solverUi?.actions || {}),
+      ...(flashFill?.actions || {}),
       ...(sparkUi?.actions || {}),
       ...(cellStyles?.actions || {}),
       ...(formulaEvalUi?.actions || {}),
@@ -811,8 +825,18 @@
 
     function onCalcKeydown(ev) {
       if (ev.defaultPrevented || ev.__eoCalcKeyHandled) return;
+      const inSheet = !((typeof getActiveModule === "function" && getActiveModule() !== "SHEET") || document.getElementById("pane-sheet")?.hidden);
+      // 빠른 채우기: Ctrl+E (PD-464). 셀을 고치는 중이거나 대화상자가 열려 있으면 쓰지 않는다.
+      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.code === "KeyE") {
+        if (!inSheet || document.querySelector?.("dialog[open]") || ev.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target?.tagName ?? "")) return;
+        ev.__eoCalcKeyHandled = true;
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        void run("flash-fill");
+        return;
+      }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      if ((typeof getActiveModule === "function" && getActiveModule() !== "SHEET") || document.getElementById("pane-sheet")?.hidden) return;
+      if (!inSheet) return;
       if (document.querySelector?.("dialog[open]")) return;
       if (ev.key === "F3" && !ev.shiftKey) {
         if (ev.target?.closest?.(".sheet-tab-edit, .sheet-table-bar input, #active-cell-ref")) return;

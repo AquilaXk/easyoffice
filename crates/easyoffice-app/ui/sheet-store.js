@@ -978,7 +978,7 @@
       rewriteSheetRefs,
       nameValues,
       linkTarget,
-      callSheetAction: sessionCall,
+      callSheetAction: sessionCall, runWhatIf: (sheetsMap, request) => runOnSession(sheetsMap, request, "whatIf", () => {}),
       renameTableColumns,
       followTableHeaders,
       hiddenRowsStale: (name) => hiddenRows.stale(name),

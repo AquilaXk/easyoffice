@@ -390,7 +390,11 @@ pub const SHEET_SUBMENUS: [TokenSubmenu; 8] = [
     TokenSubmenu {
         token: SHEET_WHATIF,
         title: "가상 분석",
-        lines: &["sheet:goal-seek"],
+        lines: &[
+            "sheet:scenario-manager",
+            "sheet:goal-seek",
+            "sheet:data-table",
+        ],
     },
     TokenSubmenu {
         token: SHEET_SPARK,
