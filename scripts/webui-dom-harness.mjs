@@ -288,6 +288,8 @@ const PROD_APP_SCRIPTS = [
   "../crates/easyoffice-app/ui/sheet-formula-steps.js",
   "../crates/easyoffice-app/ui/sheet-formula-eval-ui.js",
   "../crates/easyoffice-app/ui/sheet-error-check.js",
+  "../crates/easyoffice-app/ui/a11y-check-core.js",
+  "../crates/easyoffice-app/ui/sheet-a11y.js",
   "../crates/easyoffice-app/ui/sheet-watch.js",
   "../crates/easyoffice-app/ui/sheet-page.js",
   "../crates/easyoffice-app/ui/sheet-page-print.js",
@@ -405,6 +407,9 @@ const PROD_APP_SCRIPTS = [
   "../crates/easyoffice-app/ui/app.js",
   "../crates/easyoffice-app/ui/print-preview.js",
   "../crates/easyoffice-app/ui/layout-lint-ui.js",
+  "../crates/easyoffice-app/ui/a11y-check-doc.js",
+  "../crates/easyoffice-app/ui/a11y-check-slide.js",
+  "../crates/easyoffice-app/ui/a11y-check-ui.js",
 ].map((relPath) => ({
   relPath,
   resolvedPath: cjsRequire.resolve(relPath),

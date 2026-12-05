@@ -288,6 +288,7 @@
     "tool:scrub-pii": "studio-cmd:scrub-pii",
     "tool:review-verify": "studio-cmd:review-verify",
     "tool:doc-inspect": "verify-act:doc-inspect",
+    "tool:a11y-check": "verify-act:a11y-check",
     "tool:bench-run": "studio-cmd:bench-run",
     "tool:review-track": "studio-cmd:review-track",
     "tool:review-accept-all": "studio-cmd:review-accept-all",
@@ -380,7 +381,7 @@
     "slide:bring-forward", "slide:send-backward", "slide:align-left", "slide:align-center", "slide:align-right", "slide:align-top", "slide:align-middle", "slide:align-bottom", "slide:distribute-h", "slide:distribute-v",
     "page:doc-paper", "page:paper", "page:margins", "page:columns", "page:slide-transition",
     "table:insert", "table:sort", "table:validation", "table:fn-browser", "table:doc-formula", "table:border-bg", "table:cell-props", "table:sheet-pivot", "table:sheet-condfmt", "table:sheet-freeze", "table:hwp-border",
-    "tool:diagnose", "tool:scrub-pii", "tool:doc-inspect", "tool:review-comment", "tool:review-stats", "tool:pdf-highlight", "tool:pdf-rotate", "tool:pdf-splitmerge", "tool:pdf-tooffice", "tool:palette",
+    "tool:diagnose", "tool:scrub-pii", "tool:doc-inspect", "tool:a11y-check", "tool:review-comment", "tool:review-stats", "tool:pdf-highlight", "tool:pdf-rotate", "tool:pdf-splitmerge", "tool:pdf-tooffice", "tool:palette",
     "insert:datetime", "insert:pages-bookmark", "format:highlight", "format:case-none", "format:case-all", "format:case-small", "format:case-title", "arrange:watermark",
     "arrange:wrap-inline", "arrange:wrap-square", "arrange:wrap-top-bottom", "arrange:wrap-behind", "arrange:wrap-front", "arrange:crop", "arrange:rotate-right", "arrange:rotate-left", "file:pages-template-save", "insert:section-break", "format:image-mask-edit", "format:image-mask-remove", "format:image-original-size", "view:page-thumbnails",
   ]);
@@ -393,6 +394,11 @@
     "slide:distribute-h", "slide:distribute-v",
   ]);
   const PRINT_PREVIEW_MODULES = new Set(["DOC", "SHEET", "SLIDE", "BASE", "BOARD", "PDF", "HWP_EMBED"]);
+  // The windows of the verify actions that are not the print preview's.
+  const VERIFY_ACT_MODULES = Object.freeze({
+    "doc-inspect": new Set(["DOC", "SLIDE"]),
+    "a11y-check": new Set(["DOC", "SHEET", "SLIDE"]),
+  });
 
   function nativeMenuModuleApplies(id, commandModule) {
     if (!commandModule) return true;
@@ -402,7 +408,7 @@
     if (commandModule === "START" && START_DISABLED_SET.has(p.name)) return false;
     if (commandModule === "HWP_EMBED" && (Object.hasOwn(EMBED_EDITOR_COMMANDS, id) || EMBED_ONLY_SET.has(p.name) || p.name === "hwp-editor")) return true;
     if (p.name === "hwp-save-as" || p.name === "hwp-editor") return false;
-    if (p.name === "verify-act") return p.argument === "doc-inspect" ? (commandModule === "DOC" || commandModule === "SLIDE") : PRINT_PREVIEW_MODULES.has(commandModule);
+    if (p.name === "verify-act") return (VERIFY_ACT_MODULES[p.argument] ?? PRINT_PREVIEW_MODULES).has(commandModule);
     if (p.name.startsWith("sheet-")) return commandModule === "SHEET";
     if (p.name === "slide-act") return commandModule === "SLIDE";
     if (p.name === "base-act") return commandModule === "BASE";

@@ -53,6 +53,10 @@ const CSS_ASSETS: &[(&str, &str, &str)] = ui_css_table![
 ];
 
 const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
+    "a11y-check-core.js",
+    "a11y-check-doc.js",
+    "a11y-check-slide.js",
+    "a11y-check-ui.js",
     "app.js",
     "base-board-host.js",
     "base-cell-nav.js",
@@ -223,6 +227,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "ribbon-history.js",
     "save-payload-doc-meta.js",
     "save-payload.js",
+    "sheet-a11y.js",
     "sheet-adv-filter.js",
     "sheet-calc-options.js",
     "sheet-cell-edit.js",

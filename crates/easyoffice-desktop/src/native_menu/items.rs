@@ -919,6 +919,12 @@ pub const BASE_ITEMS: &[MenuItemSpec] = &[
         "verify-act:doc-inspect",
     ),
     item(
+        "tool:a11y-check",
+        "접근성 검사",
+        None,
+        "verify-act:a11y-check",
+    ),
+    item(
         "tool:bench-run",
         "문서 엔진 성능 진단",
         None,

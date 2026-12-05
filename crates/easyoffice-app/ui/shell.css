@@ -889,6 +889,16 @@
 .doc-inspect-badge[data-kind="overflow"] { background: var(--ui-danger-soft); border-color: var(--ui-danger); color: var(--ui-danger); }
 .doc-inspect-badge[data-kind="overlap"] { background: var(--ui-warning-bg); border-color: var(--ui-warning-border); color: var(--ui-warning-text); }
 .doc-inspect-desc { flex: 1 1 auto; min-width: 0; font-size: var(--font-size-sm); color: var(--ui-text); line-height: 1.4; overflow-wrap: anywhere; }
+/* 접근성 검사 (PD-463): a window beside the document (not modal), the rows and badges of 문서 검사 */
+#a11y-check-dialog { position: fixed; inset: 64px 16px auto auto; margin: 0; width: min(380px, calc(100vw - 32px)); }
+#a11y-check-list { max-height: 220px; margin-bottom: 8px; }
+#a11y-check-dialog .doc-inspect-item { padding: 0; border-bottom: 1px solid var(--ui-border-subtle); white-space: normal; }
+.a11y-check-row { display: flex; align-items: center; gap: var(--space-4); width: 100%; padding: var(--space-3) var(--space-4); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.a11y-check-row[aria-pressed="true"] { background: var(--ui-accent-bg); }
+.doc-inspect-badge[data-kind="error"] { background: var(--ui-danger-soft); border-color: var(--ui-danger); color: var(--ui-danger); }
+.doc-inspect-badge[data-kind="warning"] { background: var(--ui-warning-bg); border-color: var(--ui-warning-border); color: var(--ui-warning-text); }
+.a11y-check-detail-head { font-weight: 700; font-size: var(--font-size-sm); margin-bottom: 2px; }
+.a11y-check-detail-text { font-size: var(--font-size-sm); line-height: 1.45; margin-bottom: 8px; overflow-wrap: anywhere; }
 .doc-inspect-jump-btn { flex-shrink: 0; height: var(--control-height-sm); padding: 0 var(--control-padding-x); font-size: var(--control-font-size); }
 #symbol-picker-dialog, #doc-stats-dialog, #doc-mailmerge-dialog, #doc-shape-dialog, #doc-chart-dialog, #doc-fn-dialog { width: min(440px, calc(100vw - 32px)); }
 #doc-shape-dialog, #doc-chart-dialog, #doc-fn-dialog { overflow: visible; }

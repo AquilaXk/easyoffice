@@ -327,6 +327,7 @@ const DOC_DIALOGS = [
   ["글꼴 기본값 설정", "doc-font-default-dialog", [selectDocText, FONT_DIALOG, click("#btn-doc-font-default")]],
   ["도형 삽입", "doc-shape-dialog", [DOC_MENU("insert-shape")]],
   ["문서 검사", "doc-inspect-dialog", [click('[data-verify-act="doc-inspect"]')]],
+  ["접근성 검사", "a11y-check-dialog", [click('[data-verify-act="a11y-check"]')]],
   ["문서 암호화", "office-password-dialog", [DOC_MENU("doc-encrypt")]],
   ["문서 암호 열기", "office-open-password-dialog", [(page) => page.evaluate(() => { void window.__EASYOFFICE_OFFICE_PASSWORD__.promptOpenPassword(document); })]],
   ["다른 형식으로 내보내기", "export-dialog", [click('[data-export-dialog="true"]')]],

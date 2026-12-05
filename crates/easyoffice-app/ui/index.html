@@ -1099,6 +1099,7 @@
               <div class="md-item" data-kinds="DOC PAGES HWP SHEET SLIDE PDF" data-studio-menu-cmd="scrub-pii" role="menuitem" tabindex="-1"><span class="md-label">개인정보 스캔/마스킹</span></div>
               <div class="md-item" data-kinds="DOC PAGES HWP SHEET SLIDE PDF" data-studio-menu-cmd="review-verify" role="menuitem" tabindex="-1"><span class="md-label">문서 보안 검사</span></div>
               <div class="md-item" data-kinds="DOC PAGES SLIDE" data-verify-act="doc-inspect" role="menuitem" tabindex="-1"><span class="md-label">문서 검사…</span></div>
+              <div class="md-item" data-kinds="DOC SHEET SLIDE" data-verify-act="a11y-check" role="menuitem" tabindex="-1"><span class="md-label">접근성 검사</span></div>
               <div class="md-item" data-kinds="DOC HWP SHEET SLIDE PDF" data-studio-menu-cmd="bench-run" role="menuitem" tabindex="-1"><span class="md-label">문서 엔진 성능 진단</span></div>
               <div class="md-sep"></div>
               <div class="md-item" data-kinds="DOC PAGES SHEET" data-studio-menu-cmd="review-track" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">변경 내용 추적</span></div>
@@ -3082,6 +3083,23 @@
         <div class="dialog-footer">
           <button id="btn-doc-inspect-rerun" type="button" class="dialog-btn">다시 검사</button>
           <button id="btn-doc-inspect-close" type="button" class="dialog-btn dialog-btn-primary" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="a11y-check-dialog" class="tool-dialog" aria-labelledby="a11y-check-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="a11y-check-title">접근성 검사</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="doc-inspect-section-head">검사 결과</div>
+          <div id="a11y-check-summary" class="doc-inspect-summary" role="status" aria-live="polite">문제가 발견되지 않았습니다.</div>
+          <ul id="a11y-check-list" class="dialog-list" aria-label="검사 결과"></ul>
+          <div class="doc-inspect-section-head">추가 정보</div>
+          <div id="a11y-check-detail" class="a11y-check-detail"></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-a11y-check-fix" type="button" class="dialog-btn" hidden>빠른 수정</button>
+          <button type="button" class="dialog-btn dialog-btn-primary" data-dialog-close>닫기</button>
         </div>
       </div>
     </dialog>
@@ -5801,6 +5819,8 @@
     <script src="./sheet-formula-steps.js"></script>
     <script src="./sheet-formula-eval-ui.js"></script>
     <script src="./sheet-error-check.js"></script>
+    <script src="./a11y-check-core.js"></script>
+    <script src="./sheet-a11y.js"></script>
     <script src="./sheet-watch.js"></script>
     <script src="./sheet-page.js"></script>
     <script src="./sheet-page-print.js"></script>
@@ -5918,5 +5938,8 @@
     <script src="./app.js"></script>
     <script src="./print-preview.js"></script>
     <script src="./layout-lint-ui.js"></script>
+    <script src="./a11y-check-doc.js"></script>
+    <script src="./a11y-check-slide.js"></script>
+    <script src="./a11y-check-ui.js"></script>
   </body>
 </html>
