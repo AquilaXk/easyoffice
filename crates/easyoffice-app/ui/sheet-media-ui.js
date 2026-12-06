@@ -547,7 +547,7 @@
       });
       $("sheet-viewport")?.addEventListener("scroll", syncScrollPositions);
       document.addEventListener("mousedown", (ev) => {
-        if (selectedImageId && !ev.target?.closest?.("#sheet-image-layer .sheet-image-card, #sheet-image-dialog")) {
+        if (selectedImageId && !ev.target?.closest?.("#sheet-shape-layer .sheet-shape-card, #sheet-image-layer .sheet-image-card, #sheet-chart-layer .sheet-chart-card, #sheet-shape-dialog, #sheet-image-dialog, #sheet-chart-dialog, #sheet-select-dialog, .studio-menubar, .menu-dropdown")) {
           selectCard(null);
         }
       });

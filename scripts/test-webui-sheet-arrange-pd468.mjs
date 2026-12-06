@@ -313,3 +313,105 @@ test("PD-468 회귀: 도형 대화상자 회전/대칭 초기화 동기화, 차�
   assert.equal(layout.shapesOf("Sheet1").some((s) => s.id === "s2"), true);
   assert.equal(layout.objectArrangeOf("Sheet1")?.groups?.length, 2);
 });
+
+test("PD-468 회귀: 비동기 큐 연속 명령 보존, __proto__ 변형 키 안전, 대화상자 선택 유지 및 차트 삽입 선택 동기화", async () => {
+  const h = await createWorkspaceHarness({ search: "?module=SHEET&win=w-sheet-arrange-queue" });
+  await flushAsyncTurns(10);
+
+  const layout = h.host.__EASYOFFICE_SHEET_LAYOUT__;
+  const arr = h.host.__EASYOFFICE_SHEET_OBJECT_ARRANGE__;
+  const objApi = h.host.__EASYOFFICE_SHEET_LAYOUT_OBJECTS__;
+  layout.setShapes("Sheet1", [makeShape("s1", 40, 40, 100, 50), makeShape("s2", 200, 40, 100, 50)]);
+  await flushAsyncTurns(5);
+
+  // 1. Queued consecutive commands without awaiting between them (rotate + move) must BOTH persist
+  arr.setSelectedIds(["s1"]);
+  const pRot = arr.actions["obj-rotate-right"]();
+  const pMove = arr.moveSelectedBy("Sheet1", 30, 20);
+  await Promise.all([pRot, pMove]);
+  await flushAsyncTurns(10);
+  const s1After = layout.shapesOf("Sheet1").find((s) => s.id === "s1");
+  assert.equal(s1After.rot, 90, "queued rotate must not be overwritten by subsequent move");
+  assert.equal(s1After.anchor.leftPx, 70, "queued move must apply on top of rotated snapshot");
+  assert.equal(s1After.anchor.topPx, 60, "queued move y must apply on top of rotated snapshot");
+
+  // 2. Selection Pane consecutive rename (blur) + eye toggle without awaiting between them must BOTH persist
+  arr.openSelectPane();
+  await flushAsyncTurns(5);
+  const list = byId(h, "sheet-select-list");
+  arr.setSelectedIds(["s2"]);
+  h.userClick(byId(h, "btn-sheet-select-rename"));
+  await flushAsyncTurns(5);
+  const renameInput = list.querySelector("input.slide-select-edit");
+  assert.ok(renameInput);
+  renameInput.value = "연속수정";
+  renameInput.dispatchEvent({ type: "blur" });
+  // Immediately click eye button for s2 before rename's async queue turn finishes
+  h.userClick(list.querySelector('[data-eye="s2"]'));
+  await flushAsyncTurns(15);
+  const s2After = layout.shapesOf("Sheet1").find((s) => s.id === "s2");
+  assert.equal(s2After.name, "연속수정", "rename must not be overwritten by immediate eye toggle");
+  assert.equal(layout.objectArrangeOf("Sheet1")?.hiddenIds?.includes("s2"), true, "eye toggle must also persist");
+
+  // 3. __proto__ key in transforms must use null-prototype object and never pollute Object.prototype
+  const rawArrange = JSON.parse('{"transforms":{"__proto__":{"rot":90,"flipH":true,"flipV":false}}}');
+  const parsed = objApi.objectArrangeFromJson(rawArrange);
+  assert.equal(Object.getPrototypeOf(parsed.transforms), null, "transforms map must have null prototype");
+  assert.deepEqual(parsed.transforms["__proto__"], { rot: 90, flipH: true, flipV: false });
+  assert.equal(({}).rot, undefined, "Object.prototype must not be polluted");
+
+  // 4. mousedown inside #sheet-image-dialog / #sheet-chart-dialog / #sheet-select-dialog / menubar must preserve selection
+  byId(h, "sheet-select-dialog").close();
+  const samplePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP8z8AAAAMBAQD3A0FDAAAAAElFTkSuQmCC";
+  layout.setImages("Sheet1", [{
+    id: "pic-1",
+    name: "그림 1",
+    alt: "샘플",
+    mime: "image/png",
+    data: samplePng,
+    naturalWidthPx: 1,
+    naturalHeightPx: 1,
+    anchor: { fromCol: 0, fromRow: 0, colOffEmu: 0, rowOffEmu: 0, toCol: 2, toRow: 2, toColOffEmu: 0, toRowOffEmu: 0, leftPx: 10, topPx: 10, widthPx: 80, heightPx: 60, editAs: "twoCell" },
+  }]);
+  await flushAsyncTurns(5);
+  const picCard = byId(h, "sheet-image-layer").querySelector('[data-image-id="pic-1"]');
+  assert.ok(picCard, "image card rendered");
+  picCard.dispatchEvent({ type: "mousedown", button: 0, clientX: 20, clientY: 20, target: picCard, preventDefault() {}, stopPropagation() {} });
+  h.document.dispatchEvent({ type: "mouseup", button: 0, clientX: 20, clientY: 20 });
+  await flushAsyncTurns(5);
+  assert.deepEqual(arr.getSelectedIds(), ["pic-1"]);
+
+  const imgDlg = byId(h, "sheet-image-dialog");
+  const chartDlg = byId(h, "sheet-chart-dialog");
+  const selectDlg = byId(h, "sheet-select-dialog");
+  const menubar = h.document.querySelector(".studio-menubar");
+  for (const el of [imgDlg, chartDlg, selectDlg, menubar]) {
+    assert.ok(el);
+    h.document.dispatchEvent({ type: "mousedown", target: el });
+    assert.deepEqual(arr.getSelectedIds(), ["pic-1"], `mousedown on ${el.id || el.className} must not clear arrange selection`);
+    assert.equal(picCard.classList.contains("selected"), true, `mousedown on ${el.id || el.className} must keep image selected`);
+  }
+
+  // 5. Inserting a chart via #sheet-chart-dialog must sync arrangeApi().getSelectedIds()
+  const seedCells = [["A1", "월"], ["B1", "값"], ["A2", "1월"], ["B2", "10"], ["A3", "2월"], ["B3", "20"]];
+  for (const [coord, text] of seedCells) {
+    const td = h.document.querySelector(`#pane-sheet td[data-cell="${coord}"]`);
+    assert.ok(td, `missing cell ${coord}`);
+    td.focus();
+    td.textContent = text;
+    td.dispatchEvent({ type: "input", target: td });
+    td.blur();
+    await flushAsyncTurns(2);
+  }
+  const insertChartCmd = h.document.querySelector('#menu-bar [data-studio-menu-cmd="insert-chart"]');
+  assert.ok(insertChartCmd, "insert-chart menu item exists");
+  h.userClick(insertChartCmd);
+  await flushAsyncTurns(6);
+  byId(h, "sheet-chart-range").value = "A1:B3";
+  byId(h, "sheet-chart-heading").value = "신규 차트";
+  h.userClick(byId(h, "btn-sheet-chart-ok"));
+  await flushAsyncTurns(15);
+  const charts = layout.chartsOf("Sheet1");
+  assert.equal(charts.length, 1);
+  assert.deepEqual(arr.getSelectedIds(), [charts[0].id], "chart dialog insert must sync arrange selection");
+});

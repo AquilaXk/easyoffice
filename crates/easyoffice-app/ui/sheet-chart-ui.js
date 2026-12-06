@@ -219,6 +219,7 @@
           selectedChartId = created.id;
         }
         await commitChartsMutation(sheet, nextCharts);
+        if (selectedChartId) arrangeApi()?.setSelectedIds([selectedChartId]);
         editingChartId = null;
         kit.closeDialog("sheet-chart-dialog");
         focusAnchor?.();

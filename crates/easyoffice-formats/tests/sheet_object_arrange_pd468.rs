@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use easyoffice_formats::{
-    encode_sheet_pdf, ChartAnchor, ChartKind, ChartLegendPos, OdfCodec, OdsUnpacked, OoxmlCodec,
-    RichImage, SheetChart, SheetFloatingImage, SheetFloatingShape, SheetObjectArrange,
-    SheetObjectGroup, SheetObjectTransform, SheetShapeGradient, SheetShapeKind, SheetStyling,
-    ZipArchiveCodec, ZipSecurityPolicy, MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET,
-    MAX_OBJECT_GROUP_DEPTH,
+    encode_sheet_pdf, ChartAnchor, ChartKind, ChartLegendPos, EasyOfficeError, OdfCodec,
+    OdsUnpacked, OoxmlCodec, RichImage, SheetChart, SheetFloatingImage, SheetFloatingShape,
+    SheetObjectArrange, SheetObjectGroup, SheetObjectTransform, SheetShapeGradient, SheetShapeKind,
+    SheetStyling, ZipArchiveCodec, ZipSecurityPolicy, MAX_OBJECT_ARRANGE_ENTRIES,
+    MAX_OBJECT_GROUPS_PER_SHEET, MAX_OBJECT_GROUP_DEPTH,
 };
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
@@ -44,6 +44,28 @@ fn shape_at(id: &str, kind: SheetShapeKind, left_px: u32, top_px: u32) -> SheetF
             ..Default::default()
         },
         ..SheetFloatingShape::default()
+    }
+}
+
+fn chart_at(id: &str, left_px: u32, top_px: u32) -> SheetChart {
+    SheetChart {
+        id: id.to_string(),
+        kind: ChartKind::Column,
+        title: format!("차트 {id}"),
+        data_range: "A1:B3".to_string(),
+        legend: ChartLegendPos::Right,
+        anchor: ChartAnchor {
+            from_col: left_px / 72,
+            from_row: top_px / 22,
+            to_col: (left_px + 216) / 72,
+            to_row: (top_px + 132) / 22,
+            left_px,
+            top_px,
+            width_px: 216,
+            height_px: 132,
+            ..Default::default()
+        },
+        ..SheetChart::default()
     }
 }
 
@@ -642,4 +664,238 @@ fn fail_closed_ods_reader_refuses_excessive_group_nesting() {
     }
     let res = OdfCodec::unpack_ods_with_styling(&buf.into_inner());
     assert!(res.is_err(), "nesting > 8 must fail closed");
+}
+
+#[test]
+fn ods_large_sheet_with_one_shape_opens_without_event_budget_failure() {
+    let mut rows = String::with_capacity(14_000 * 80);
+    for r in 0..14_000 {
+        rows.push_str(&format!(
+            "<table:table-row><table:table-cell office:value-type=\"string\"><text:p>R{r}</text:p></table:table-cell></table:table-row>"
+        ));
+    }
+    let content_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" \
+         xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+         xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" \
+         xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" office:version=\"1.3\">\
+         <office:automatic-styles>\
+           <draw:gradient draw:name=\"g1\" draw:style=\"linear\" draw:start-color=\"#2563EB\" draw:end-color=\"#93C5FD\" draw:angle=\"900\"/>\
+           <style:style style:name=\"gr1\" style:family=\"graphic\">\
+             <style:graphic-properties draw:fill=\"gradient\" draw:fill-gradient-name=\"g1\" draw:stroke=\"solid\" svg:stroke-color=\"#1D4ED8\" svg:stroke-width=\"1pt\"/>\
+           </style:style>\
+         </office:automatic-styles>\
+         <office:body><office:spreadsheet><table:table table:name=\"Sheet1\">\
+         <table:shapes>\
+           <draw:custom-shape draw:style-name=\"gr1\" draw:name=\"LargeSheetShape\" svg:x=\"1cm\" svg:y=\"1cm\" svg:width=\"3cm\" svg:height=\"1.5cm\">\
+             <text:p>정상 시트</text:p><draw:enhanced-geometry draw:type=\"rectangle\"/>\
+           </draw:custom-shape>\
+         </table:shapes>\
+         {rows}\
+         </table:table></office:spreadsheet></office:body></office:document-content>"
+    );
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        z.start_file("mimetype", opts).unwrap();
+        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
+            .unwrap();
+        z.start_file("content.xml", opts).unwrap();
+        z.write_all(content_xml.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    let (sheets, stylings) = OdfCodec::unpack_ods_with_styling(&buf.into_inner())
+        .expect("normal ODS with 14,000 cells + 1 shape must open");
+    assert_eq!(sheets[0].1.len(), 14_000);
+    assert_eq!(stylings[0].1.shapes.len(), 1);
+    assert_eq!(stylings[0].1.shapes[0].name, "LargeSheetShape");
+    assert!(stylings[0].1.shapes[0].gradient.is_some());
+}
+
+#[test]
+fn fail_closed_ods_reader_refuses_many_empty_draw_groups() {
+    let mut empties = String::new();
+    for _ in 0..=(MAX_OBJECT_GROUPS_PER_SHEET + 4) {
+        empties.push_str("<draw:g/>");
+    }
+    let content_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+         xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" \
+         xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" office:version=\"1.3\">\
+         <office:body><office:spreadsheet><table:table table:name=\"Sheet1\">\
+         <table:shapes>{empties}</table:shapes>\
+         <table:table-row><table:table-cell office:value-type=\"string\"><text:p>A</text:p></table:table-cell></table:table-row>\
+         </table:table></office:spreadsheet></office:body></office:document-content>"
+    );
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        z.start_file("mimetype", opts).unwrap();
+        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
+            .unwrap();
+        z.start_file("content.xml", opts).unwrap();
+        z.write_all(content_xml.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    let res = OdfCodec::unpack_ods_with_styling(&buf.into_inner());
+    assert!(
+        matches!(res, Err(EasyOfficeError::ResourceBudgetExceeded(_))),
+        "excessive empty <draw:g/> must fail closed with ResourceBudgetExceeded, got: {res:?}"
+    );
+}
+
+#[test]
+fn xlsx_chart_long_name_duplicate_names_and_shape_id_collision_roundtrip() {
+    let base_styling = SheetStyling {
+        charts: vec![
+            chart_at("c1", 20, 20),
+            chart_at("c2", 20, 200),
+            chart_at("c3", 300, 20),
+            chart_at("c4", 300, 200),
+        ],
+        shapes: vec![shape_at("shape-1", SheetShapeKind::Rect, 10, 10)],
+        ..Default::default()
+    };
+    let base_xlsx = OoxmlCodec::pack_xlsx_multi_styled(&[sample_sheet()], &[], &[base_styling])
+        .expect("pack base xlsx");
+    let long_name = "C".repeat(300);
+    let entries = ZipArchiveCodec::unpack(&base_xlsx, &ZipSecurityPolicy::default()).unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = entries.into_iter().map(|e| (e.path, e.data)).collect();
+    let drawing_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
+         xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+         <xdr:twoCellAnchor>\
+           <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+           <xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+           <xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"2\" name=\"{long_name}\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+           <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
+           <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+           <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId1\"/>\
+           </a:graphicData></xdr:graphic></xdr:graphicFrame><xdr:clientData/>\
+         </xdr:twoCellAnchor>\
+         <xdr:twoCellAnchor>\
+           <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+           <xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>11</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+           <xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"3\" name=\"중복 차트\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+           <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
+           <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+           <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId2\"/>\
+           </a:graphicData></xdr:graphic></xdr:graphicFrame><xdr:clientData/>\
+         </xdr:twoCellAnchor>\
+         <xdr:twoCellAnchor>\
+           <xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+           <xdr:to><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+           <xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"4\" name=\"중복 차트\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+           <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
+           <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+           <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId3\"/>\
+           </a:graphicData></xdr:graphic></xdr:graphicFrame><xdr:clientData/>\
+         </xdr:twoCellAnchor>\
+         <xdr:twoCellAnchor>\
+           <xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+           <xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+           <xdr:sp><xdr:nvSpPr><xdr:cNvPr id=\"5\" name=\"RealShape\"/><xdr:cNvSpPr/></xdr:nvSpPr>\
+           <xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"100000\" cy=\"100000\"/></a:xfrm>\
+           <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp><xdr:clientData/>\
+         </xdr:twoCellAnchor>\
+         <xdr:twoCellAnchor>\
+           <xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+           <xdr:to><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>11</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+           <xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"6\" name=\"shape-1\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+           <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
+           <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+           <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId4\"/>\
+           </a:graphicData></xdr:graphic></xdr:graphicFrame><xdr:clientData/>\
+         </xdr:twoCellAnchor>\
+         </xdr:wsDr>"
+    );
+    for (p, data) in &mut parts {
+        if p == "xl/drawings/drawing1.xml" {
+            *data = drawing_xml.as_bytes().to_vec();
+        }
+    }
+    let patched = ZipArchiveCodec::pack_compressed(&parts).unwrap();
+    let (sheets1, styles1) = OoxmlCodec::unpack_xlsx_with_styling(&patched)
+        .expect("300-byte chart name, duplicate names, and shape-1 chart name must unpack");
+    let st1 = &styles1[0].1;
+    assert_eq!(st1.charts.len(), 4);
+    assert_eq!(st1.shapes.len(), 1);
+    st1.object_arrange
+        .validate()
+        .expect("arrange metadata valid");
+
+    let mut seen_ids = std::collections::HashSet::new();
+    for c in &st1.charts {
+        assert!(
+            c.id.len() <= easyoffice_formats::MAX_OBJECT_ID_BYTES,
+            "chart id exceeds MAX_OBJECT_ID_BYTES: {}",
+            c.id.len()
+        );
+        assert!(
+            !c.id.starts_with("shape-") && !c.id.starts_with("pic-") && !c.id.starts_with("grp-"),
+            "chart id must not collide with reserved prefixes: {}",
+            c.id
+        );
+        assert!(
+            seen_ids.insert(c.id.clone()),
+            "duplicate chart id: {}",
+            c.id
+        );
+    }
+    assert!(
+        seen_ids.insert(st1.shapes[0].id.clone()),
+        "shape id collides with chart"
+    );
+    let shape_pos1 = st1
+        .object_arrange
+        .order
+        .iter()
+        .position(|id| id == &st1.shapes[0].id)
+        .unwrap();
+    let last_chart_pos1 = st1
+        .object_arrange
+        .order
+        .iter()
+        .position(|id| id == &st1.charts[3].id)
+        .unwrap();
+    assert!(
+        shape_pos1 < last_chart_pos1,
+        "shape must precede shape-1-named chart in Z-order: {:?}",
+        st1.object_arrange.order
+    );
+
+    // Round-trip pack -> unpack preserves all 4 charts, 1 shape, and Z-order
+    let rt_bytes = OoxmlCodec::pack_xlsx_multi_styled(&sheets1, &[], std::slice::from_ref(st1))
+        .expect("repack normalized chart ids");
+    let (_, styles2) =
+        OoxmlCodec::unpack_xlsx_with_styling(&rt_bytes).expect("unpack round-tripped xlsx");
+    let st2 = &styles2[0].1;
+    assert_eq!(st2.charts.len(), 4);
+    assert_eq!(st2.shapes.len(), 1);
+    let shape_pos2 = st2
+        .object_arrange
+        .order
+        .iter()
+        .position(|id| id == &st2.shapes[0].id)
+        .unwrap();
+    let last_chart_pos2 = st2
+        .object_arrange
+        .order
+        .iter()
+        .position(|id| id == &st2.charts[3].id)
+        .unwrap();
+    assert!(
+        shape_pos2 < last_chart_pos2,
+        "Z-order between shape and chart must survive round-trip: {:?}",
+        st2.object_arrange.order
+    );
 }

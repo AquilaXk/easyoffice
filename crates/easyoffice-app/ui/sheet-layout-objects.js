@@ -326,7 +326,7 @@
     };
     const order = normIds(raw.order, "개체 순서", MAX_OBJECT_ARRANGE_ENTRIES);
     const hiddenIds = normIds(raw.hiddenIds, "숨김 개체", MAX_OBJECT_ARRANGE_ENTRIES);
-    const transforms = {};
+    const transforms = Object.create(null);
     if (raw.transforms !== undefined && raw.transforms !== null) {
       if (typeof raw.transforms !== "object" || Array.isArray(raw.transforms)) {
         throw new Error("개체 변형 형식이 올바르지 않습니다.");
@@ -336,7 +336,7 @@
         throw new Error("개체 변형 수가 허용 상한(" + MAX_OBJECT_ARRANGE_ENTRIES + ")을 초과했습니다.");
       }
       for (const k of keys) {
-        const tf = raw.transforms[k];
+        const tf = Object.prototype.hasOwnProperty.call(raw.transforms, k) ? raw.transforms[k] : null;
         if (!tf || typeof tf !== "object") throw new Error("개체 변형 항목이 올바르지 않습니다.");
         const rot = normalizeDeg360(tf.rot);
         const flipH = tf.flipH === true;

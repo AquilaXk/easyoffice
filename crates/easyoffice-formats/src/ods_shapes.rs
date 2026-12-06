@@ -19,7 +19,6 @@ pub(crate) use reader::read_shapes;
 
 pub const DRAW_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 pub const SVG_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
-pub(super) const MAX_ODS_SHAPE_XML_EVENTS: usize = 65_536;
 pub(super) const PX_PER_PT: f64 = 96.0 / 72.0;
 
 /// Pre-collected automatic graphic styles and `<draw:gradient>` definitions for ODS export.

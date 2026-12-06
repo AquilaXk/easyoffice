@@ -36,9 +36,9 @@ pub(super) fn plan_emit_units(
     shapes: &[SheetFloatingShape],
     arrange: &SheetObjectArrange,
 ) -> Vec<EmitUnit> {
-    let mut chart_idx: HashMap<&str, usize> = HashMap::with_capacity(charts.len());
+    let mut chart_idx: HashMap<&str, Vec<usize>> = HashMap::with_capacity(charts.len());
     for (i, c) in charts.iter().enumerate() {
-        chart_idx.insert(c.id.as_str(), i);
+        chart_idx.entry(c.id.as_str()).or_default().push(i);
     }
     let mut img_idx: HashMap<&str, usize> = HashMap::with_capacity(images.len());
     for (i, im) in images.iter().enumerate() {
@@ -76,11 +76,12 @@ pub(super) fn plan_emit_units(
     let mut seen_groups: HashSet<String> = HashSet::new();
 
     let mut push_id = |id: &str| {
-        if let Some(&ci) = chart_idx.get(id) {
-            if seen_charts.insert(ci) {
+        if let Some(list) = chart_idx.get(id) {
+            if let Some(&ci) = list.iter().find(|&&ci| !seen_charts.contains(&ci)) {
+                seen_charts.insert(ci);
                 units.push(EmitUnit::Chart(ci));
+                return;
             }
-            return;
         }
         let top_owned = top_of(id);
         let top = top_owned.as_str();

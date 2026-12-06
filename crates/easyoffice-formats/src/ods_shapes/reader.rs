@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{MAX_ODS_SHAPE_XML_EVENTS, PX_PER_PT};
+use super::PX_PER_PT;
 use crate::sheet_styling::sheet_chart::ChartAnchor;
 use crate::sheet_styling::sheet_media_notes::sync_image_grid_from_px;
 use crate::sheet_styling::sheet_object_arrange::{
@@ -156,34 +156,42 @@ fn collect_gradients(
     if !xml.contains("draw:gradient") {
         return Ok(());
     }
-    let mut reader = XmlReader::with_budget(xml, MAX_ODS_SHAPE_XML_EVENTS);
+    let mut reader = XmlReader::unbounded(xml);
     while let Some(ev) = reader.next_event()? {
-        if let XmlEvent::Start {
-            name: "draw:gradient",
-            attrs,
-        } = ev
-        {
-            if let (Some(gname), Some(from), Some(to)) = (
-                attrs.get("draw:name"),
-                attrs
-                    .get("draw:start-color")
-                    .and_then(|v| parse_rgb_hex(&v)),
-                attrs.get("draw:end-color").and_then(|v| parse_rgb_hex(&v)),
-            ) {
-                let angle_deg = attrs
-                    .get("draw:angle")
-                    .map_or(0, |v| parse_odf_grad_angle(&v));
-                if out.len() < MAX_WORKBOOK_SHAPES {
-                    out.insert(
-                        gname.into_owned(),
-                        SheetShapeGradient {
-                            from_rgb: from,
-                            to_rgb: to,
-                            angle_deg,
-                        },
-                    );
+        match ev {
+            XmlEvent::Start {
+                name: "office:body",
+                ..
+            } => {
+                reader.skip_subtree()?;
+            }
+            XmlEvent::Start {
+                name: "draw:gradient",
+                attrs,
+            } => {
+                if let (Some(gname), Some(from), Some(to)) = (
+                    attrs.get("draw:name"),
+                    attrs
+                        .get("draw:start-color")
+                        .and_then(|v| parse_rgb_hex(&v)),
+                    attrs.get("draw:end-color").and_then(|v| parse_rgb_hex(&v)),
+                ) {
+                    let angle_deg = attrs
+                        .get("draw:angle")
+                        .map_or(0, |v| parse_odf_grad_angle(&v));
+                    if out.len() < MAX_WORKBOOK_SHAPES {
+                        out.insert(
+                            gname.into_owned(),
+                            SheetShapeGradient {
+                                from_rgb: from,
+                                to_rgb: to,
+                                angle_deg,
+                            },
+                        );
+                    }
                 }
             }
+            _ => {}
         }
     }
     Ok(())
@@ -196,11 +204,17 @@ fn collect_graphic_styles(
     if !xml.contains("style:family=\"graphic\"") {
         return Ok(());
     }
-    let mut reader = XmlReader::with_budget(xml, MAX_ODS_SHAPE_XML_EVENTS);
+    let mut reader = XmlReader::unbounded(xml);
     let mut cur_name: Option<String> = None;
     let mut cur = GraphicStyle::default();
     while let Some(ev) = reader.next_event()? {
         match ev {
+            XmlEvent::Start {
+                name: "office:body",
+                ..
+            } => {
+                reader.skip_subtree()?;
+            }
             XmlEvent::Start {
                 name: "style:style",
                 attrs,
@@ -208,6 +222,8 @@ fn collect_graphic_styles(
                 if attrs.get("style:family").as_deref() == Some("graphic") {
                     cur_name = attrs.get("style:name").map(|s| s.into_owned());
                     cur = GraphicStyle::default();
+                } else {
+                    reader.skip_subtree()?;
                 }
             }
             XmlEvent::Start {
@@ -339,23 +355,24 @@ impl ActiveOdsShape {
     }
 }
 
-fn alloc_ods_group_id(raw: Option<String>, gcount: usize, used: &mut HashSet<String>) -> String {
+fn alloc_ods_group_id(raw: Option<String>, seq: &mut usize, used: &mut HashSet<String>) -> String {
+    *seq = seq.saturating_add(1);
+    let hint = *seq;
     if let Some(n) = raw {
         if used.insert(n.clone()) {
             return n;
         }
-        let cand = truncate_utf8(&format!("{n}-{gcount}"), MAX_SHAPE_NAME_BYTES);
+        let cand = truncate_utf8(&format!("{n}-{hint}"), MAX_SHAPE_NAME_BYTES);
         if used.insert(cand.clone()) {
             return cand;
         }
     }
-    let mut seq = gcount;
     loop {
-        let fb = format!("grp-{seq}");
+        let fb = format!("grp-{}", *seq);
         if used.insert(fb.clone()) {
             return fb;
         }
-        seq = seq.saturating_add(1);
+        *seq = seq.saturating_add(1);
     }
 }
 
@@ -388,16 +405,29 @@ pub(crate) fn read_shapes(
         .enumerate()
         .map(|(i, (name, _))| (name.clone(), i))
         .collect();
-    let mut reader = XmlReader::with_budget(content_xml, MAX_ODS_SHAPE_XML_EVENTS);
+    let mut reader = XmlReader::unbounded(content_xml);
     let mut cur_sheet: Option<usize> = None;
     let mut in_table_shapes = false;
     let mut group_stack: Vec<(String, Vec<String>)> = Vec::new();
     let mut used_group_ids: HashSet<String> = HashSet::new();
+    let mut sheet_group_count = 0usize;
+    let mut group_id_seq = 0usize;
     let mut active: Option<ActiveOdsShape> = None;
     let mut wb_shapes = 0usize;
 
     while let Some(ev) = reader.next_event()? {
         match ev {
+            XmlEvent::Start {
+                name:
+                    "office:automatic-styles"
+                    | "office:styles"
+                    | "office:font-face-decls"
+                    | "office:scripts"
+                    | "office:meta",
+                ..
+            } if cur_sheet.is_none() => {
+                reader.skip_subtree()?;
+            }
             XmlEvent::Start {
                 name: "table:table",
                 attrs,
@@ -408,6 +438,8 @@ pub(crate) fn read_shapes(
                 in_table_shapes = false;
                 group_stack.clear();
                 used_group_ids.clear();
+                sheet_group_count = 0;
+                group_id_seq = 0;
                 active = None;
             }
             XmlEvent::End("table:table") => {
@@ -415,7 +447,24 @@ pub(crate) fn read_shapes(
                 in_table_shapes = false;
                 group_stack.clear();
                 used_group_ids.clear();
+                sheet_group_count = 0;
+                group_id_seq = 0;
                 active = None;
+            }
+            XmlEvent::Start {
+                name:
+                    "table:table-row"
+                    | "table:table-column"
+                    | "table:table-header-rows"
+                    | "table:table-header-columns"
+                    | "table:table-row-group"
+                    | "table:table-column-group"
+                    | "table:named-expressions"
+                    | "table:database-ranges"
+                    | "table:content-validations",
+                ..
+            } if !in_table_shapes => {
+                reader.skip_subtree()?;
             }
             XmlEvent::Start {
                 name: "table:shapes",
@@ -437,9 +486,8 @@ pub(crate) fn read_shapes(
                         "ODS 개체 그룹 중첩 깊이가 허용 상한({MAX_OBJECT_GROUP_DEPTH})을 초과했습니다."
                     )));
                 }
-                let idx = cur_sheet.unwrap_or(0);
-                let gcount = stylings[idx].1.object_arrange.groups.len() + group_stack.len() + 1;
-                if gcount > MAX_OBJECT_GROUPS_PER_SHEET {
+                sheet_group_count += 1;
+                if sheet_group_count > MAX_OBJECT_GROUPS_PER_SHEET {
                     return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
                         "ODS 개체 그룹 수가 허용 상한({MAX_OBJECT_GROUPS_PER_SHEET})을 초과했습니다."
                     )));
@@ -448,9 +496,13 @@ pub(crate) fn read_shapes(
                     .get("draw:name")
                     .map(|s| s.trim().to_string())
                     .filter(|s| {
-                        !s.is_empty() && s.len() <= MAX_SHAPE_NAME_BYTES && !s.starts_with("shape-")
+                        !s.is_empty()
+                            && s.len() <= MAX_SHAPE_NAME_BYTES
+                            && !s.starts_with("shape-")
+                            && !s.starts_with("pic-")
+                            && !s.starts_with("chart-")
                     });
-                let gid = alloc_ods_group_id(raw_name, gcount, &mut used_group_ids);
+                let gid = alloc_ods_group_id(raw_name, &mut group_id_seq, &mut used_group_ids);
                 group_stack.push((gid, Vec::new()));
             }
             XmlEvent::End("draw:g") if in_table_shapes && active.is_none() => {

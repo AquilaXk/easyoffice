@@ -19,7 +19,7 @@
       getActiveSheetName,
       isProtected,
       buildSnapshot,
-      commitSnapshot,
+      commitMutation,
       reconcileSelection,
       getSelectedIds,
       selectObject,
@@ -76,47 +76,58 @@
 
     async function toggleVisible(id) {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true)) return;
-      const snap = buildSnapshot(sheet);
-      const el = snap.byId.get(id);
-      if (!el) return;
-      el.hidden = !el.hidden;
-      await commitSnapshot(sheet, snap);
+      const res = await commitMutation(sheet, (snap) => {
+        const el = snap.byId.get(id);
+        if (!el) return false;
+        el.hidden = !el.hidden;
+        return { ok: true, note: el.name + (el.hidden ? ": 숨김" : ": 표시") };
+      });
+      if (!res.ok) return;
       render();
-      paneNote(el.name + (el.hidden ? ": 숨김" : ": 표시"));
+      if (res.note) paneNote(res.note);
     }
 
     async function setAllVisible(hidden) {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true)) return;
-      const snap = buildSnapshot(sheet);
-      if (!snap.elements.some((e) => e.hidden !== hidden)) return;
-      for (const el of snap.elements) el.hidden = hidden;
-      await commitSnapshot(sheet, snap);
+      const res = await commitMutation(sheet, (snap) => {
+        if (!snap.elements.some((e) => e.hidden !== hidden)) return false;
+        for (const el of snap.elements) el.hidden = hidden;
+        return { ok: true };
+      });
+      if (!res.ok) return;
       render();
       paneNote(hidden ? "모든 개체를 숨겼습니다." : "모든 개체를 표시했습니다.");
     }
 
-    async function moveOrderTo(nextOrder) {
+    async function reorderOnDrop(id, targetId) {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true)) return;
-      const snap = buildSnapshot(sheet);
-      const byId = snap.byId;
-      snap.elements = nextOrder.map((id) => byId.get(id)).filter(Boolean);
-      await commitSnapshot(sheet, snap);
+      if (!paneRules) return;
+      const res = await commitMutation(sheet, (snap) => {
+        const order = snap.elements.map((e) => e.id);
+        const next = paneRules.reorder(order, id, targetId, order.indexOf(id) > order.indexOf(targetId));
+        if (!next) return false;
+        snap.elements = next.map((oid) => snap.byId.get(oid)).filter(Boolean);
+        return { ok: true };
+      });
+      if (!res.ok) return;
       render();
       paneNote("순서를 바꿨습니다.");
     }
 
     async function shiftSingle(id, delta) {
       const sheet = getActiveSheetName();
-      const snap = buildSnapshot(sheet);
-      const order = snap.elements.map((e) => e.id);
-      const i = order.indexOf(id);
-      const j = i + delta;
-      if (i < 0 || j < 0 || j >= order.length) return;
-      [order[i], order[j]] = [order[j], order[i]];
-      await moveOrderTo(order);
+      const res = await commitMutation(sheet, (snap) => {
+        const order = snap.elements.map((e) => e.id);
+        const i = order.indexOf(id);
+        const j = i + delta;
+        if (i < 0 || j < 0 || j >= order.length) return false;
+        [order[i], order[j]] = [order[j], order[i]];
+        snap.elements = order.map((oid) => snap.byId.get(oid)).filter(Boolean);
+        return { ok: true };
+      });
+      if (!res.ok) return;
+      render();
+      paneNote("순서를 바꿨습니다.");
     }
 
     function startRename(id) {
@@ -127,11 +138,12 @@
       const snap = buildSnapshot(sheet);
       const el = snap.byId.get(id);
       if (!li || !el) return;
+      const oldName = el.name;
       const span = li.querySelector(".slide-select-name");
       const input = document.createElement("input");
       input.type = "text";
       input.className = "sheet-tab-edit slide-select-edit";
-      input.value = el.name;
+      input.value = oldName;
       input.maxLength = MAX_NAME_LEN;
       input.setAttribute("aria-label", "개체 이름");
       span.hidden = true;
@@ -144,18 +156,18 @@
         editing = false;
         const text = cleanName(input.value);
         input.remove();
-        if (commit && text && text !== el.name) {
-          const curSnap = buildSnapshot(sheet);
-          const target = curSnap.byId.get(id);
-          if (target) {
+        if (commit && text && text !== oldName) {
+          void commitMutation(sheet, (curSnap) => {
+            const target = curSnap.byId.get(id);
+            if (!target) return false;
             if (target.kind === "chart") target.raw.title = text;
             else target.raw.name = text;
-            void commitSnapshot(sheet, curSnap).then(() => {
-              render();
-              paneNote("이름을 바꿨습니다.");
-            });
-            return;
-          }
+            return { ok: true };
+          }).then((res) => {
+            render();
+            if (res.ok) paneNote("이름을 바꿨습니다.");
+          });
+          return;
         }
         render();
       };
@@ -209,9 +221,7 @@
         dragId = null;
         if (!id || !target || !paneRules) return;
         ev.preventDefault();
-        const order = buildSnapshot(getActiveSheetName()).elements.map((e) => e.id);
-        const next = paneRules.reorder(order, id, target.dataset.id, order.indexOf(id) > order.indexOf(target.dataset.id));
-        if (next) void moveOrderTo(next);
+        void reorderOnDrop(id, target.dataset.id);
       });
       list?.addEventListener("dragend", () => { dragId = null; });
 

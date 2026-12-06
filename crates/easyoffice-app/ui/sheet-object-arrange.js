@@ -44,11 +44,19 @@
     return groups;
   }
 
+  function copyNullMap(src) {
+    const out = Object.create(null);
+    if (src && typeof src === "object") {
+      for (const k of Object.keys(src)) out[k] = src[k];
+    }
+    return out;
+  }
+
   function compactArrange(arrange) {
     if (!arrange) return null;
     const order = Array.isArray(arrange.order) ? arrange.order : [];
     const hiddenIds = Array.isArray(arrange.hiddenIds) ? arrange.hiddenIds : [];
-    const transforms = arrange.transforms && typeof arrange.transforms === "object" ? arrange.transforms : {};
+    const transforms = copyNullMap(arrange.transforms);
     const groups = Array.isArray(arrange.groups) ? arrange.groups : [];
     if (!order.length && !hiddenIds.length && Object.keys(transforms).length === 0 && !groups.length) return null;
     const out = {};
@@ -61,7 +69,7 @@
 
   function syncArrangeTransform(arrange, id, rot, flipH, flipV) {
     const base = arrange ? structuredClone(arrange) : {};
-    const transforms = { ...(base.transforms || {}) };
+    const transforms = copyNullMap(base.transforms);
     const r = ((Math.round(Number(rot) || 0) % 360) + 360) % 360;
     if (r !== 0 || flipH === true || flipV === true) {
       transforms[id] = { rot: r, flipH: flipH === true, flipV: flipV === true };
@@ -76,7 +84,7 @@
     const base = structuredClone(arrange);
     const order = (base.order || []).filter((x) => x !== removedId);
     const hiddenIds = (base.hiddenIds || []).filter((x) => x !== removedId);
-    const transforms = { ...(base.transforms || {}) };
+    const transforms = copyNullMap(base.transforms);
     delete transforms[removedId];
     const validIds = new Set(remainingIds);
     validIds.delete(removedId);
@@ -156,7 +164,7 @@
       const shapes = structuredClone(layoutApi.shapesOf(sheet));
       const arrange = structuredClone(layoutApi.objectArrangeOf(sheet) || {});
       const hiddenSet = new Set(arrange.hiddenIds || []);
-      const transforms = arrange.transforms || {};
+      const transforms = copyNullMap(arrange.transforms);
       const byId = new Map();
 
       for (const c of charts) {
@@ -242,7 +250,7 @@
     function snapshotToPatch(snap) {
       const order = snap.elements.map((e) => e.id);
       const hiddenIds = [];
-      const transforms = {};
+      const transforms = Object.create(null);
       const parentOf = new Map();
       for (const g of snap.groups) {
         for (const m of g.members) parentOf.set(m, g.id);
@@ -278,14 +286,24 @@
       return { charts: snap.charts, images: snap.images, shapes: snap.shapes, objectArrange };
     }
 
-    function commitSnapshot(sheet, snap) {
-      const patch = snapshotToPatch(snap);
+    function commitMutation(sheet, mutate) {
       return enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
+        if (isProtected(sheet, true)) return { ok: false, blocked: true };
+        const snap = buildSnapshot(sheet);
+        const res = mutate(snap);
+        if (!res || res === false || res.ok === false) {
+          return typeof res === "object" && res ? { ok: false, ...res } : { ok: false };
+        }
+        const patch = snapshotToPatch(snap);
         const step = sheetHistory.begin({ parts: ["sheetLayout"] });
         layoutApi.setFloatingObjects(sheet, patch);
         sheetHistory.commit(step);
+        if (typeof res === "object" && typeof res.afterCommit === "function") {
+          res.afterCommit(snap);
+        }
+        return typeof res === "object" ? { ok: true, ...res } : { ok: true };
       });
     }
 
@@ -308,7 +326,8 @@
       if (sh && (sh.rot || sh.flipH || sh.flipV)) {
         return { rot: Number(sh.rot) || 0, flipH: sh.flipH === true, flipV: sh.flipV === true };
       }
-      const tf = layoutApi.objectArrangeOf(sheet)?.transforms?.[id];
+      const tmap = layoutApi.objectArrangeOf(sheet)?.transforms;
+      const tf = tmap && Object.prototype.hasOwnProperty.call(tmap, id) ? tmap[id] : null;
       return tf ? { rot: Number(tf.rot) || 0, flipH: tf.flipH === true, flipV: tf.flipV === true } : null;
     }
 
@@ -394,16 +413,17 @@
 
     async function moveSelectedBy(sheet, dx, dy) {
       if (!dx && !dy) return false;
-      if (isProtected(sheet, true)) return false;
-      const snap = buildSnapshot(sheet);
-      const ids = selectedIds.filter((id) => snap.byId.has(id));
-      if (ids.length === 0) return false;
-      for (const id of ids) {
-        const el = snap.byId.get(id);
-        el.x = clamp(Math.round(el.x + dx), 0, MAX_POS_PX);
-        el.y = clamp(Math.round(el.y + dy), 0, MAX_POS_PX);
-      }
-      await commitSnapshot(sheet, snap);
+      const res = await commitMutation(sheet, (snap) => {
+        const ids = selectedIds.filter((id) => snap.byId.has(id));
+        if (ids.length === 0) return false;
+        for (const id of ids) {
+          const el = snap.byId.get(id);
+          el.x = clamp(Math.round(el.x + dx), 0, MAX_POS_PX);
+          el.y = clamp(Math.round(el.y + dy), 0, MAX_POS_PX);
+        }
+        return { ok: true };
+      });
+      if (!res.ok) return false;
       say("개체 이동");
       return true;
     }
@@ -412,189 +432,205 @@
 
     async function reorderZ(dir) {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true)) return false;
-      const snap = buildSnapshot(sheet);
-      const selSet = new Set(selectedIds.filter((id) => snap.byId.has(id)));
-      if (selSet.size === 0 || snap.elements.length < 2) {
-        say("정렬할 개체를 먼저 선택하세요.");
-        return false;
-      }
-      const els = snap.elements;
-      let next;
-      if (dir === "front") {
-        next = [...els.filter((e) => !selSet.has(e.id)), ...els.filter((e) => selSet.has(e.id))];
-      } else if (dir === "back") {
-        next = [...els.filter((e) => selSet.has(e.id)), ...els.filter((e) => !selSet.has(e.id))];
-      } else if (dir === "forward") {
-        next = els.slice();
-        for (let i = next.length - 2; i >= 0; i -= 1) {
-          if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) {
-            [next[i], next[i + 1]] = [next[i + 1], next[i]];
+      const res = await commitMutation(sheet, (snap) => {
+        const selSet = new Set(selectedIds.filter((id) => snap.byId.has(id)));
+        if (selSet.size === 0 || snap.elements.length < 2) {
+          return { ok: false, note: "정렬할 개체를 먼저 선택하세요." };
+        }
+        const els = snap.elements;
+        let next;
+        if (dir === "front") {
+          next = [...els.filter((e) => !selSet.has(e.id)), ...els.filter((e) => selSet.has(e.id))];
+        } else if (dir === "back") {
+          next = [...els.filter((e) => selSet.has(e.id)), ...els.filter((e) => !selSet.has(e.id))];
+        } else if (dir === "forward") {
+          next = els.slice();
+          for (let i = next.length - 2; i >= 0; i -= 1) {
+            if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) {
+              [next[i], next[i + 1]] = [next[i + 1], next[i]];
+            }
+          }
+        } else {
+          next = els.slice();
+          for (let i = 1; i < next.length; i += 1) {
+            if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) {
+              [next[i - 1], next[i]] = [next[i], next[i - 1]];
+            }
           }
         }
-      } else {
-        next = els.slice();
-        for (let i = 1; i < next.length; i += 1) {
-          if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) {
-            [next[i - 1], next[i]] = [next[i], next[i - 1]];
-          }
-        }
-      }
-      const changed = next.some((e, i) => e.id !== els[i].id);
-      if (!changed) return false;
-      snap.elements = next;
-      await commitSnapshot(sheet, snap);
-      say("개체 순서를 변경했습니다.");
-      return true;
+        const changed = next.some((e, i) => e.id !== els[i].id);
+        if (!changed) return false;
+        snap.elements = next;
+        return { ok: true, note: "개체 순서를 변경했습니다." };
+      });
+      if (res.note) say(res.note);
+      return res.ok;
     }
 
     // ---- Align & Distribute --------------------------------------------------------------------
 
     async function align(kind) {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true)) return false;
-      const snap = buildSnapshot(sheet);
-      const units = selectedUnits(snap);
-      const isDist = kind === "distribute-h" || kind === "distribute-v";
-      if (isDist && units.length < 3) {
-        say("간격을 동일하게 맞추려면 개체 3개 이상을 선택하세요.");
-        return false;
-      }
-      if (!isDist && units.length < 2) {
-        say("맞춤을 적용하려면 개체 2개 이상을 선택하세요.");
-        return false;
-      }
-      if (isDist) {
-        const horiz = kind === "distribute-h";
-        const sorted = units.slice().sort((a, b) => (horiz ? a.box.x - b.box.x : a.box.y - b.box.y));
-        const first = sorted[0].box;
-        const last = sorted.at(-1).box;
-        const totalSpan = horiz ? last.x + last.w - first.x : last.y + last.h - first.y;
-        const sizesSum = sorted.reduce((acc, u) => acc + (horiz ? u.box.w : u.box.h), 0);
-        const gap = (totalSpan - sizesSum) / (sorted.length - 1);
-        let cursor = horiz ? first.x + first.w + gap : first.y + first.h + gap;
-        for (let i = 1; i < sorted.length - 1; i += 1) {
-          const u = sorted[i];
-          const dx = horiz ? Math.round(cursor - u.box.x) : 0;
-          const dy = horiz ? 0 : Math.round(cursor - u.box.y);
-          for (const el of u.els) {
-            el.x = clamp(Math.round(el.x + dx), 0, MAX_POS_PX);
-            el.y = clamp(Math.round(el.y + dy), 0, MAX_POS_PX);
-          }
-          cursor += (horiz ? u.box.w : u.box.h) + gap;
+      const res = await commitMutation(sheet, (snap) => {
+        const units = selectedUnits(snap);
+        const isDist = kind === "distribute-h" || kind === "distribute-v";
+        if (isDist && units.length < 3) {
+          return { ok: false, note: "간격을 동일하게 맞추려면 개체 3개 이상을 선택하세요." };
         }
-      } else {
-        const minX = Math.min(...units.map((u) => u.box.x));
-        const maxX = Math.max(...units.map((u) => u.box.x + u.box.w));
-        const minY = Math.min(...units.map((u) => u.box.y));
-        const maxY = Math.max(...units.map((u) => u.box.y + u.box.h));
-        const midX = (minX + maxX) / 2;
-        const midY = (minY + maxY) / 2;
-        for (const u of units) {
-          let dx = 0;
-          let dy = 0;
-          if (kind === "left") dx = minX - u.box.x;
-          else if (kind === "right") dx = maxX - (u.box.x + u.box.w);
-          else if (kind === "center") dx = midX - (u.box.x + u.box.w / 2);
-          else if (kind === "top") dy = minY - u.box.y;
-          else if (kind === "bottom") dy = maxY - (u.box.y + u.box.h);
-          else if (kind === "middle") dy = midY - (u.box.y + u.box.h / 2);
-          for (const el of u.els) {
-            el.x = clamp(Math.round(el.x + dx), 0, MAX_POS_PX);
-            el.y = clamp(Math.round(el.y + dy), 0, MAX_POS_PX);
+        if (!isDist && units.length < 2) {
+          return { ok: false, note: "맞춤을 적용하려면 개체 2개 이상을 선택하세요." };
+        }
+        if (isDist) {
+          const horiz = kind === "distribute-h";
+          const sorted = units.slice().sort((a, b) => (horiz ? a.box.x - b.box.x : a.box.y - b.box.y));
+          const first = sorted[0].box;
+          const last = sorted.at(-1).box;
+          const totalSpan = horiz ? last.x + last.w - first.x : last.y + last.h - first.y;
+          const sizesSum = sorted.reduce((acc, u) => acc + (horiz ? u.box.w : u.box.h), 0);
+          const gap = (totalSpan - sizesSum) / (sorted.length - 1);
+          let cursor = horiz ? first.x + first.w + gap : first.y + first.h + gap;
+          for (let i = 1; i < sorted.length - 1; i += 1) {
+            const u = sorted[i];
+            const dx = horiz ? Math.round(cursor - u.box.x) : 0;
+            const dy = horiz ? 0 : Math.round(cursor - u.box.y);
+            for (const el of u.els) {
+              el.x = clamp(Math.round(el.x + dx), 0, MAX_POS_PX);
+              el.y = clamp(Math.round(el.y + dy), 0, MAX_POS_PX);
+            }
+            cursor += (horiz ? u.box.w : u.box.h) + gap;
+          }
+        } else {
+          const minX = Math.min(...units.map((u) => u.box.x));
+          const maxX = Math.max(...units.map((u) => u.box.x + u.box.w));
+          const minY = Math.min(...units.map((u) => u.box.y));
+          const maxY = Math.max(...units.map((u) => u.box.y + u.box.h));
+          const midX = (minX + maxX) / 2;
+          const midY = (minY + maxY) / 2;
+          for (const u of units) {
+            let dx = 0;
+            let dy = 0;
+            if (kind === "left") dx = minX - u.box.x;
+            else if (kind === "right") dx = maxX - (u.box.x + u.box.w);
+            else if (kind === "center") dx = midX - (u.box.x + u.box.w / 2);
+            else if (kind === "top") dy = minY - u.box.y;
+            else if (kind === "bottom") dy = maxY - (u.box.y + u.box.h);
+            else if (kind === "middle") dy = midY - (u.box.y + u.box.h / 2);
+            for (const el of u.els) {
+              el.x = clamp(Math.round(el.x + dx), 0, MAX_POS_PX);
+              el.y = clamp(Math.round(el.y + dy), 0, MAX_POS_PX);
+            }
           }
         }
-      }
-      await commitSnapshot(sheet, snap);
-      say("개체 맞춤을 적용했습니다.");
-      return true;
+        return { ok: true, note: "개체 맞춤을 적용했습니다." };
+      });
+      if (res.note) say(res.note);
+      return res.ok;
     }
 
     // ---- Group / Ungroup / Regroup -------------------------------------------------------------
 
     async function groupSelected() {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true) || !grpApi) return false;
-      const snap = buildSnapshot(sheet);
-      const ids = selectedIds.filter((id) => snap.byId.has(id));
-      const gid = grpApi.group(snap, ids);
-      if (!gid) {
-        say("그룹화하려면 개체 2개 이상을 선택하세요.");
-        return false;
-      }
-      selectedIds = grpApi.leavesOf(snap, gid).filter((id) => snap.byId.has(id));
-      await commitSnapshot(sheet, snap);
-      say("개체를 그룹화했습니다.");
-      return true;
+      if (!grpApi) return false;
+      const res = await commitMutation(sheet, (snap) => {
+        const ids = selectedIds.filter((id) => snap.byId.has(id));
+        const gid = grpApi.group(snap, ids);
+        if (!gid) {
+          return { ok: false, note: "그룹화하려면 개체 2개 이상을 선택하세요." };
+        }
+        const nextSel = grpApi.leavesOf(snap, gid).filter((id) => snap.byId.has(id));
+        return {
+          ok: true,
+          note: "개체를 그룹화했습니다.",
+          afterCommit: () => {
+            selectedIds = nextSel;
+            syncSelectedDom();
+          },
+        };
+      });
+      if (res.note) say(res.note);
+      return res.ok;
     }
 
     async function ungroupSelected() {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true) || !grpApi) return false;
-      const snap = buildSnapshot(sheet);
-      const ids = selectedIds.filter((id) => snap.byId.has(id));
-      const dissolved = grpApi.dissolvable(snap, ids);
-      const freed = grpApi.ungroup(snap, ids);
-      if (freed.length === 0) {
-        say("그룹 해제할 그룹을 선택하세요.");
-        return false;
-      }
-      if (dissolved.length > 0) lastDissolved.set(sheet, dissolved);
-      selectedIds = freed.filter((id) => snap.byId.has(id));
-      await commitSnapshot(sheet, snap);
-      say("그룹을 해제했습니다.");
-      return true;
+      if (!grpApi) return false;
+      const res = await commitMutation(sheet, (snap) => {
+        const ids = selectedIds.filter((id) => snap.byId.has(id));
+        const dissolved = grpApi.dissolvable(snap, ids);
+        const freed = grpApi.ungroup(snap, ids);
+        if (freed.length === 0) {
+          return { ok: false, note: "그룹 해제할 그룹을 선택하세요." };
+        }
+        const nextSel = freed.filter((id) => snap.byId.has(id));
+        return {
+          ok: true,
+          note: "그룹을 해제했습니다.",
+          afterCommit: () => {
+            if (dissolved.length > 0) lastDissolved.set(sheet, dissolved);
+            selectedIds = nextSel;
+            syncSelectedDom();
+          },
+        };
+      });
+      if (res.note) say(res.note);
+      return res.ok;
     }
 
     async function regroupSelected() {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true) || !grpApi) return false;
-      const saved = lastDissolved.get(sheet);
-      if (!saved || saved.length === 0) {
-        say("다시 그룹화할 이전 그룹이 없습니다.");
-        return false;
-      }
-      const snap = buildSnapshot(sheet);
-      const ids = [];
-      for (const units of saved) {
-        const gid = grpApi.regroup(snap, units);
-        if (gid) ids.push(...grpApi.leavesOf(snap, gid));
-      }
-      if (ids.length === 0) {
-        say("다시 그룹화할 수 없습니다.");
-        return false;
-      }
-      lastDissolved.delete(sheet);
-      selectedIds = [...new Set(ids)].filter((id) => snap.byId.has(id));
-      await commitSnapshot(sheet, snap);
-      say("다시 그룹화했습니다.");
-      return true;
+      if (!grpApi) return false;
+      const res = await commitMutation(sheet, (snap) => {
+        const saved = lastDissolved.get(sheet);
+        if (!saved || saved.length === 0) {
+          return { ok: false, note: "다시 그룹화할 이전 그룹이 없습니다." };
+        }
+        const ids = [];
+        for (const units of saved) {
+          const gid = grpApi.regroup(snap, units);
+          if (gid) ids.push(...grpApi.leavesOf(snap, gid));
+        }
+        if (ids.length === 0) {
+          return { ok: false, note: "다시 그룹화할 수 없습니다." };
+        }
+        const nextSel = [...new Set(ids)].filter((id) => snap.byId.has(id));
+        return {
+          ok: true,
+          note: "다시 그룹화했습니다.",
+          afterCommit: () => {
+            lastDissolved.delete(sheet);
+            selectedIds = nextSel;
+            syncSelectedDom();
+          },
+        };
+      });
+      if (res.note) say(res.note);
+      return res.ok;
     }
 
     // ---- Rotate / Flip -------------------------------------------------------------------------
 
     async function rotateSelected(change) {
       const sheet = getActiveSheetName();
-      if (isProtected(sheet, true) || !grpApi) return false;
-      const snap = buildSnapshot(sheet);
-      const selected = selectedIds.map((id) => snap.byId.get(id)).filter(Boolean);
-      if (selected.length === 0) {
-        say("회전할 개체를 먼저 선택하세요.");
-        return false;
-      }
-      const els = selected.filter((e) => e.kind !== "chart");
-      if (els.length === 0) {
-        say("차트는 회전하거나 대칭할 수 없습니다.");
-        return false;
-      }
-      grpApi.transform(els, change);
-      for (const el of els) {
-        el.x = clamp(Math.round(el.x), 0, MAX_POS_PX);
-        el.y = clamp(Math.round(el.y), 0, MAX_POS_PX);
-      }
-      await commitSnapshot(sheet, snap);
-      say("개체를 회전했습니다.");
-      return true;
+      if (!grpApi) return false;
+      const res = await commitMutation(sheet, (snap) => {
+        const selected = selectedIds.map((id) => snap.byId.get(id)).filter(Boolean);
+        if (selected.length === 0) {
+          return { ok: false, note: "회전할 개체를 먼저 선택하세요." };
+        }
+        const els = selected.filter((e) => e.kind !== "chart");
+        if (els.length === 0) {
+          return { ok: false, note: "차트는 회전하거나 대칭할 수 없습니다." };
+        }
+        grpApi.transform(els, change);
+        for (const el of els) {
+          el.x = clamp(Math.round(el.x), 0, MAX_POS_PX);
+          el.y = clamp(Math.round(el.y), 0, MAX_POS_PX);
+        }
+        return { ok: true, note: "개체를 회전했습니다." };
+      });
+      if (res.note) say(res.note);
+      return res.ok;
     }
 
     // ---- 개체 선택 (rubber-band marquee) --------------------------------------------------------
@@ -700,7 +736,7 @@
           getActiveSheetName,
           isProtected,
           buildSnapshot,
-          commitSnapshot,
+          commitMutation,
           reconcileSelection,
           getSelectedIds: () => selectedIds.slice(),
           selectObject,

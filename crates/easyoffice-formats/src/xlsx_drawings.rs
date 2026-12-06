@@ -8,7 +8,7 @@ use crate::rich_image::{RichImage, MAX_ALT_TEXT_BYTES, MAX_IMAGE_BYTES};
 use crate::sheet_styling::sheet_anchor_edit::AnchorEdit;
 use crate::sheet_styling::sheet_chart::{
     ChartAnchor, SheetChart, DEFAULT_CHART_HEIGHT_PX, DEFAULT_CHART_WIDTH_PX, EMU_PER_PX,
-    MAX_CHARTS_PER_SHEET, MAX_CHART_TEXT_BYTES, MAX_WORKBOOK_CHARTS,
+    MAX_CHARTS_PER_SHEET, MAX_WORKBOOK_CHARTS,
 };
 use crate::sheet_styling::sheet_media_notes::{
     sync_image_grid_from_px, sync_image_px_from_grid, SheetFloatingImage,
@@ -16,7 +16,7 @@ use crate::sheet_styling::sheet_media_notes::{
     MAX_WORKBOOK_SHEET_IMAGES, MAX_WORKBOOK_SHEET_IMAGE_BYTES,
 };
 use crate::sheet_styling::sheet_object_arrange::{
-    SheetObjectArrange, SheetObjectTransform, MAX_OBJECT_ARRANGE_ENTRIES,
+    SheetObjectArrange, SheetObjectTransform, MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_ID_BYTES,
 };
 use crate::sheet_styling::sheet_row_offsets::SheetGrid;
 use crate::sheet_styling::sheet_shapes::{
@@ -493,6 +493,37 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
     s[..cut].to_string()
 }
 
+fn alloc_unique_chart_id(
+    raw_name: Option<&str>,
+    seq: &mut usize,
+    used: &HashSet<String>,
+) -> String {
+    let collides_other = |s: &str| {
+        s.starts_with("shape-")
+            || s.starts_with("pic-")
+            || s.starts_with("grp-")
+            || s == "__proto__"
+    };
+    *seq = seq.saturating_add(1);
+    if let Some(trimmed) = raw_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= MAX_OBJECT_ID_BYTES && !collides_other(s))
+    {
+        if !used.contains(trimmed) {
+            return trimmed.to_string();
+        }
+    }
+    let mut cand_seq = *seq;
+    loop {
+        let cand = format!("chart-{cand_seq}");
+        if !used.contains(&cand) {
+            *seq = cand_seq;
+            return cand;
+        }
+        cand_seq = cand_seq.saturating_add(1);
+    }
+}
+
 /// Parses charts, floating images, and floating shapes attached to worksheet `part_path`.
 #[expect(
     clippy::too_many_arguments,
@@ -519,6 +550,12 @@ pub(crate) fn read_sheet_drawings(
     let (mut charts_rejected, mut images_rejected, mut shapes_rejected) = (0u32, 0u32, 0u32);
     let mut seen_drawings = HashSet::new();
     let (mut charts_in_sheet, mut images_in_sheet, mut shapes_in_sheet) = (0usize, 0usize, 0usize);
+    let mut used_chart_ids: HashSet<String> = charts_out
+        .iter()
+        .map(|c| c.id.clone())
+        .chain(arrange_out.groups.iter().map(|g| g.id.clone()))
+        .collect();
+    let mut chart_id_seq = charts_out.len();
 
     for rid in rids {
         let Some((drawing_path, drawing_bytes)) =
@@ -535,6 +572,11 @@ pub(crate) fn read_sheet_drawings(
             continue;
         }
         let anchors = parse_drawing_anchors(drawing_xml)?;
+        for raw in &anchors {
+            for gid in &raw.group_chain {
+                used_chart_ids.insert(gid.clone());
+            }
+        }
         let drawing_rels = rels_for_part_types(entries, &drawing_path)?;
         let drawing_dir = drawing_path.rsplit_once('/').map_or("", |(d, _)| d);
 
@@ -557,20 +599,20 @@ pub(crate) fn read_sheet_drawings(
                 let chart_xml =
                     resolve_rel_bytes(&drawing_rels, CHART_REL_TYPE, drawing_dir, cid, entries)
                         .and_then(|(_, data)| std::str::from_utf8(data).ok());
-                let chart_id = raw_anchor
-                    .name
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty() && s.len() <= MAX_CHART_TEXT_BYTES)
-                    .map_or_else(
-                        || format!("chart-{}", charts_out.len() + 1),
-                        ToString::to_string,
-                    );
                 let parsed_chart = match (parsed_anchor, chart_xml) {
-                    (Some(a), Some(xml)) => parse_chart_xml(xml, sheet_name, chart_id, a)?,
+                    (Some(a), Some(xml)) => {
+                        let chart_id = alloc_unique_chart_id(
+                            raw_anchor.name.as_deref(),
+                            &mut chart_id_seq,
+                            &used_chart_ids,
+                        );
+                        parse_chart_xml(xml, sheet_name, chart_id, a)?
+                    }
                     _ => None,
                 };
                 if let Some(chart) = parsed_chart {
                     let cid_str = chart.id.clone();
+                    used_chart_ids.insert(cid_str.clone());
                     charts_out.push(chart);
                     if arrange_out.order.len() < MAX_OBJECT_ARRANGE_ENTRIES {
                         arrange_out.order.push(cid_str.clone());

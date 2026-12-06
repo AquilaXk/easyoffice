@@ -613,7 +613,7 @@
       document.addEventListener("mouseup", handlePointerUp);
       $("sheet-viewport")?.addEventListener("scroll", syncPositions);
       document.addEventListener("mousedown", (ev) => {
-        if (ev.target?.closest?.("#sheet-shape-layer .sheet-shape-card, #sheet-image-layer .sheet-image-card, #sheet-chart-layer .sheet-chart-card, #sheet-shape-dialog, #sheet-select-dialog, .studio-menubar, .menu-dropdown")) return;
+        if (ev.target?.closest?.("#sheet-shape-layer .sheet-shape-card, #sheet-image-layer .sheet-image-card, #sheet-chart-layer .sheet-chart-card, #sheet-shape-dialog, #sheet-image-dialog, #sheet-chart-dialog, #sheet-select-dialog, .studio-menubar, .menu-dropdown")) return;
         if (selectedShapeId) {
           selectedShapeId = null;
           markSelectedCard(null);
