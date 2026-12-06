@@ -7,6 +7,8 @@ const PAGES_ITEMS = fileURLToPath(new URL("../../crates/easyoffice-desktop/src/n
 
 const SHEET_ITEMS = fileURLToPath(new URL("../../crates/easyoffice-desktop/src/native_menu/items_sheet.rs", import.meta.url));
 
+const SLIDE_ITEMS = fileURLToPath(new URL("../../crates/easyoffice-desktop/src/native_menu/items_slide.rs", import.meta.url));
+
 const DOC_ITEMS = fileURLToPath(new URL("../../crates/easyoffice-desktop/src/native_menu/items_doc.rs", import.meta.url));
 
 // The item table of crates/easyoffice-desktop/src/native_menu/items.rs (`BASE_ITEMS`) as source text, with the spreadsheet
@@ -26,10 +28,13 @@ export function itemTable(source) {
   const sheet = fs.readFileSync(SHEET_ITEMS, "utf8");
   const sheetStart = sheet.indexOf("pub const SHEET_ITEMS");
   const sheetTable = sheet.slice(sheetStart, sheet.indexOf("];", sheetStart));
+  const slide = fs.readFileSync(SLIDE_ITEMS, "utf8");
+  const slideStart = slide.indexOf("pub const SLIDE_ITEMS");
+  const slideTable = slide.slice(slideStart, slide.indexOf("];", slideStart));
   const doc = fs.readFileSync(DOC_ITEMS, "utf8");
   const docStart = doc.indexOf("pub const DOC_ITEMS");
   const docTable = doc.slice(docStart, doc.indexOf("];", docStart));
-  return (table + "\n" + hwpTable + "\n" + pagesTable + "\n" + sheetTable + "\n" + docTable)
+  return (table + "\n" + hwpTable + "\n" + pagesTable + "\n" + sheetTable + "\n" + slideTable + "\n" + docTable)
     .replace(/sa!\s*[({]\s*("[^"]+"),\s*("[^"]+"),\s*"([^"]+)",?\s*[)}]/g, 'item($1, $2, None, "sheet-act:$3")')
     .replace(/sl!\s*[({]\s*("[^"]+"),\s*("[^"]+"),\s*"([^"]+)",?\s*[)}]/g, 'item($1, $2, None, "slide-act:$3")')
     .replace(/sc!\s*[({]\s*("[^"]+"),\s*("[^"]+"),\s*"([^"]+)",?\s*[)}]/g, 'item($1, $2, None, "studio-cmd:$3")')

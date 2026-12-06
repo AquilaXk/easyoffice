@@ -13,6 +13,7 @@ import { readText } from "./test-support/read-text.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..");
+const SESSION_EDIT_JS = new URL("../crates/easyoffice-app/ui/workspace-session-edit.js", import.meta.url);
 const SESSION_JS = new URL("../crates/easyoffice-app/ui/workspace-session.js", import.meta.url);
 const SHEET_INPUT_JS = new URL("../crates/easyoffice-app/ui/sheet-input.js", import.meta.url);
 const SHEET_POINT_JS = new URL("../crates/easyoffice-app/ui/sheet-point-ui.js", import.meta.url);
@@ -94,7 +95,9 @@ test("workspace-session handleShortcutKeydown ignores active composition even on
     getElementById: () => null,
     querySelectorAll: () => [],
   };
-  const env = loadUiModule(SESSION_JS, { navigator: { platform: "Win32" }, document: doc });
+  const env = { navigator: { platform: "Win32" }, document: doc };
+  loadUiModule(SESSION_EDIT_JS, env);
+  loadUiModule(SESSION_JS, env);
   const session = env.__EASYOFFICE_CREATE_WORKSPACE_SESSION__({
     document: doc,
     shortcutBindings: [{ keys: "Ctrl+S", action: "studio-save" }],
