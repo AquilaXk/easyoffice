@@ -824,15 +824,19 @@
       return { rpcRes, formulaTargets, targetValues, batchValues, spillsChanged: Boolean(spillApi) };
     }
 
-    const { scrubSheetStoreMap, followCalculation } = host.__EASYOFFICE_CREATE_SHEET_STORE_SCRUB__({
-      invokeIpc,
-      tokenizeFormulaStringLiterals,
-      isFormulaStr,
-      isInputEntry,
-      cloneStore,
-      sheetMapHasAnyFormula,
-      computeEvaluatedSheetStore,
-    });
+    const scrubHelpers =
+      typeof host.__EASYOFFICE_CREATE_SHEET_STORE_SCRUB__ === "function"
+        ? host.__EASYOFFICE_CREATE_SHEET_STORE_SCRUB__({
+            invokeIpc,
+            tokenizeFormulaStringLiterals,
+            isFormulaStr,
+            isInputEntry,
+            cloneStore,
+            sheetMapHasAnyFormula,
+            computeEvaluatedSheetStore,
+          })
+        : { scrubSheetStoreMap: async () => ({ scrubbed: 0, changes: [] }), followCalculation: async () => ({}) };
+    const { scrubSheetStoreMap, followCalculation } = scrubHelpers;
 
     return {
       followCalculation,

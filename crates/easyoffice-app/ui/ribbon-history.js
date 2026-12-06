@@ -1,6 +1,8 @@
 (function (host) {
   "use strict";
 
+  const MAX_DOC_COLUMNS = 3;
+
   // Per-page-load client id so the backend keeps ribbon state/undo stacks per browser window.
   function createRibbonSessionId() {
     const cryptoApi = host.crypto || globalThis.crypto;
