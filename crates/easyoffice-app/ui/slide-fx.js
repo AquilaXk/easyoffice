@@ -313,7 +313,9 @@
     if (!node) return;
     if (el.textCols) {
       Object.assign(node.style, {
-        display: "block", columnCount: String(el.textCols.count), columnFill: "auto",
+        display: "block", height: "auto", minHeight: el.kind === "shape" ? "calc(100% - 12px)" : "100%",
+        ...(el.kind === "shape" ? { bottom: "auto" } : {}),
+        columnCount: String(el.textCols.count), columnFill: "auto",
         columnGap: round2((el.textCols.spacingCpt / 100 / stage.w) * 100) + "cqw", ...TEXT_DIR_WRITING[el.textDir],
       });
       return;
