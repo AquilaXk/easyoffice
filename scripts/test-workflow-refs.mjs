@@ -291,6 +291,11 @@ test("macOS verify splits Quick Look checks into verify-quicklook and keeps rele
   assert.doesNotMatch(verify, /run-quicklook-tests\.mjs/, "verify offloads Quick Look crate checks to verify-quicklook");
   assert.match(verifyQl, /run-quicklook-tests\.mjs/, "verify-quicklook runs Quick Look crate checks");
   assert.match(verifyQl, /build-quicklook-macos\.mjs --universal/, "verify-quicklook verifies universal Quick Look slices");
+  assert.match(
+    verifyQl.slice(0, verifyQl.indexOf("steps:")),
+    /CARGO_PROFILE_RELEASE_LTO:\s*"off"[\s\S]*CARGO_PROFILE_RELEASE_CODEGEN_UNITS:\s*"16"/,
+    "verify-quicklook shares release profile flags at job level so universal build reuses test artifacts (PD-262, PD-466)",
+  );
   assert.match(verify, /build-quicklook-macos\.mjs --arch arm64/, "verify builds only the host-architecture Quick Look slice");
   assert.match(verify, /CARGO_PROFILE_RELEASE_LTO:\s*"off"/, "CI verify disables thin LTO to avoid runner timeouts");
 

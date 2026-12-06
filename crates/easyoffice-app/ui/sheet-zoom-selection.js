@@ -31,7 +31,7 @@
       const zoomApi = host.__EASYOFFICE_ZOOM__;
       if (!vp || !zoomApi) return Promise.resolve(false);
       const rg = getRange();
-      const box = vp.getBoundingClientRect();
+      const box = zoomApi.screenRect ? zoomApi.screenRect(vp) : vp.getBoundingClientRect();
       const percent = fitPercent({
         selW: grid.colLeft(rg.c2 + 1) - grid.colLeft(rg.c1),
         selH: grid.rowTop(rg.r2 + 1) - grid.rowTop(rg.r1),

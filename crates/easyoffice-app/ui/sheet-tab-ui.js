@@ -166,7 +166,7 @@
       input.value = names.labelOf(sheet);
       input.setAttribute("aria-label", "시트 이름");
       input.maxLength = names.MAX_NAME_UNITS;
-      input.style.width = Math.max(tab.getBoundingClientRect().width, 72) + "px";
+      input.style.width = Math.max(layoutPx(screenRect(tab).width), 72) + "px";
       tab.hidden = true;
       tab.before(input);
       let finished = false;

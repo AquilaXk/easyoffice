@@ -6,6 +6,8 @@
   // command that cannot run now (the last shown sheet cannot go) is
   // greyed out and skipped by the arrow keys.
 
+  // The box of an element in the screen px of the pointer (PD-456).
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
   const MENU_MARGIN = 2;
 
   function createSheetTabMenu({ document, getTabs, ui }) {
@@ -67,7 +69,7 @@
     function placeSub() {
       const panel = subPanel();
       panel.style.top = "";
-      const bottom = panel.getBoundingClientRect().bottom;
+      const bottom = screenRect(panel).bottom;
       const room = (host.innerHeight || document.documentElement.clientHeight) - MENU_MARGIN;
       if (bottom > room) panel.style.top = -4 - (bottom - room) + "px";
     }
@@ -154,13 +156,13 @@
         const tab = ev.target?.closest?.(".sheet-tab-btn[data-sheet-tab]");
         if (!tab) return;
         ev.preventDefault();
-        openMenu(tab, ev.clientX, tab.getBoundingClientRect().top);
+        openMenu(tab, ev.clientX, screenRect(tab).top);
       });
       bar?.addEventListener("keydown", (ev) => {
         const tab = ev.target?.closest?.(".sheet-tab-btn[data-sheet-tab]");
         if (!tab || !(ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey))) return;
         ev.preventDefault();
-        const box = tab.getBoundingClientRect();
+        const box = screenRect(tab);
         openMenu(tab, box.left, box.top);
       });
       const el = menu();
@@ -187,7 +189,7 @@
     function openColor(sheet) {
       const tab = tabOf(sheet);
       if (!tab || !getTabs().can(sheet).tabColor) return false;
-      const box = tab.getBoundingClientRect();
+      const box = screenRect(tab);
       openMenu(tab, box.left, box.top);
       openSub();
       subItems()[0]?.focus();

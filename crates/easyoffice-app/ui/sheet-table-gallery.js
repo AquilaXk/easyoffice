@@ -114,8 +114,9 @@
 
     function place() {
       const picker = host.__EASYOFFICE_COLOR_PICKER__;
-      const size = panel.getBoundingClientRect();
-      const at = picker.placePanel(opener.getBoundingClientRect(), size, { width: host.innerWidth, height: host.innerHeight });
+      const screenRect = (node) => host.__EASYOFFICE_ZOOM__?.screenRect(node) ?? node.getBoundingClientRect();
+      const size = screenRect(panel);
+      const at = picker.placePanel(screenRect(opener), size, { width: host.innerWidth, height: host.innerHeight });
       panel.style.left = at.left + "px";
       panel.style.top = at.top + "px";
     }

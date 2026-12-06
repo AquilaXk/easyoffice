@@ -169,7 +169,7 @@
       const sel = getSelection();
       if (!sel || sel.axis || !totalsCell(sel.ar, sel.ac)) return;
       const td = document.querySelector('#pane-sheet td.selected-cell');
-      const box = td?.getBoundingClientRect?.() || { left: 0, bottom: 0 };
+      const box = td?.getBoundingClientRect ? screenRect(td) : { left: 0, bottom: 0 };
       ev.preventDefault();
       open(sel.ar, sel.ac, box.left, box.bottom);
     }

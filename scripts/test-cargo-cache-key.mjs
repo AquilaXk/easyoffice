@@ -8,6 +8,13 @@ test("neutralCargoManifest blanks only [workspace.package] version", () => {
   const dep = '[workspace]\nmembers = ["a"]\n\n[workspace.dependencies]\nserde = "1.0"\n\n[workspace.package]\nversion = "0.3.0"\n';
   assert.equal(neutralCargoManifest(v1), neutralCargoManifest(v2));
   assert.notEqual(neutralCargoManifest(v1), neutralCargoManifest(dep));
+  const noPkgVersionA = '[workspace.package]\nedition = "2021"\n\n[package]\nname = "a"\nversion = "1.0.0"\n';
+  const noPkgVersionB = '[workspace.package]\nedition = "2021"\n\n[package]\nname = "a"\nversion = "2.0.0"\n';
+  assert.notEqual(
+    neutralCargoManifest(noPkgVersionA),
+    neutralCargoManifest(noPkgVersionB),
+    "neutralCargoManifest never crosses into a following TOML section when [workspace.package] omits version",
+  );
 });
 
 test("neutralCargoLock blanks workspace crate versions while keeping external dependency versions", () => {

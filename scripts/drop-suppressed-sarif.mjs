@@ -3,7 +3,8 @@
 // Removes results carrying a non-empty `suppressions` array (such as reviewed `nosemgrep` lines)
 // from a SARIF file in place so uploaded reports contain only unsuppressed findings.
 import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export function dropSuppressed(log) {
   let dropped = 0;
@@ -32,4 +33,5 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
+if (invokedPath === import.meta.url) process.exitCode = main(process.argv.slice(2));

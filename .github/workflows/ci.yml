@@ -396,6 +396,11 @@ jobs:
     name: verify-quicklook
     runs-on: macos-15
     timeout-minutes: 60
+    # Keep release profile flags identical across Quick Look test and universal build steps so the
+    # universal build reuses the arm64 rhwp artifacts compiled during the test step (PD-262, PD-466).
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -430,8 +435,6 @@ jobs:
       - name: Build the Quick Look preview and thumbnail extensions (universal, ad-hoc signed)
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
-          CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           node scripts/build-quicklook-macos.mjs --universal
           for ext in target/quicklook/PlugIns/*.appex/Contents/MacOS/*; do

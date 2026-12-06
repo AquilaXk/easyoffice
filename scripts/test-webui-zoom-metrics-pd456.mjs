@@ -85,15 +85,21 @@ test("popups, menus and slide selection route element boxes through screenRect a
     "sheet-context-menu.js",
     "sheet-dv-widgets.js",
     "sheet-structure.js",
+    "sheet-table-totals.js",
+    "sheet-tab-menu.js",
+    "sheet-tab-ui.js",
+    "sheet-table-gallery.js",
+    "sheet-slicer.js",
+    "sheet-zoom-selection.js",
     "custom-select.js",
     "color-picker.js",
     "slide-select-objects.js",
   ]) {
     const src = fs.readFileSync(path.join(uiDir, file), "utf8");
-    assert.match(src, /__EASYOFFICE_ZOOM__\?\.screenRect/, `${file} uses __EASYOFFICE_ZOOM__.screenRect`);
+    assert.match(src, /__EASYOFFICE_ZOOM__\?\.screenRect|zoomApi\.screenRect/, `${file} uses __EASYOFFICE_ZOOM__.screenRect`);
     const rawCalls = src
       .split("\n")
-      .filter((line) => line.includes(".getBoundingClientRect") && !line.includes("screenRect") && !line.trimStart().startsWith("//"));
+      .filter((line) => line.includes(".getBoundingClientRect") && !line.includes("screenRect") && !line.includes("frame?.getBoundingClientRect") && !line.trimStart().startsWith("//"));
     assert.deepEqual(rawCalls, [], `${file} has no unguarded raw getBoundingClientRect() calls`);
   }
   const styles = fs.readFileSync(path.join(uiDir, "styles.css"), "utf8");

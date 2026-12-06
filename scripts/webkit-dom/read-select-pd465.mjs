@@ -88,24 +88,34 @@ const addBox = (page, spec) => page.evaluate((s) => window.__EASYOFFICE_SLIDE_CA
 const select = (page, ids) => page.evaluate((list) => window.__EASYOFFICE_SLIDE_CANVAS__.setSelectedIds(list), ids);
 
 export const slidePd465Steps = [
-  ["열 추가 또는 제거 flows the text of a box into a second column in the browser's layout, and 한 열 takes it back", async (page) => {
-    const id = await addBox(page, { x: 40, y: 200, w: 300, h: 120, fontSizePt: 12, text: WORDS.slice(0, 110) });
+  ["열 추가 또는 제거 flows the text of a box into a second column in the browser's layout, keeps column-fill: auto and box containment, and 한 열 takes it back", async (page) => {
+    const id = await addBox(page, { x: 40, y: 180, w: 480, h: 180, fontSizePt: 12, text: WORDS.slice(0, 110) });
     await select(page, [id]);
-    const geometry = () => page.evaluate((i) => {
-      const node = document.querySelector(`#slide-canvas-layer [data-element-id="${i}"] .slide-el-textbox`);
+    const geometry = (targetId = id) => page.evaluate((i) => {
+      const card = document.querySelector(`#slide-canvas-layer [data-element-id="${i}"]`);
+      const node = card.querySelector(".slide-el-textbox, .slide-el-shape-text");
       const range = document.createRange();
       range.selectNodeContents(node);
       const box = node.getBoundingClientRect();
+      const cardBox = card.getBoundingClientRect();
       const rects = [...range.getClientRects()];
-      return { box: { l: box.left, r: box.right, w: box.width }, right: Math.max(...rects.map((r) => r.right)), farLeft: Math.max(...rects.map((r) => r.left)), columnCount: getComputedStyle(node).columnCount, overflowY: node.scrollHeight - node.clientHeight };
-    }, id);
+      return {
+        box: { l: box.left, r: box.right, b: box.bottom, w: box.width },
+        card: { b: cardBox.bottom },
+        right: Math.max(...rects.map((r) => r.right)),
+        farLeft: Math.max(...rects.map((r) => r.left)),
+        columnCount: getComputedStyle(node).columnCount,
+        overflowY: node.scrollHeight - node.clientHeight,
+      };
+    }, targetId);
     const one = await geometry();
     assert.ok(one.farLeft < one.box.l + one.box.w / 2, "one column: every line starts in the left half");
     await slideAct(page, "text-cols:two");
     const two = await geometry();
     assert.equal(two.columnCount, "2");
     assert.ok(two.farLeft > two.box.l + two.box.w / 2 - 2, `two columns: a line starts in the right column (${two.farLeft} vs ${two.box.l + two.box.w / 2})`);
-    assert.ok(two.right <= two.box.r + 1, "the text stays inside the box");
+    assert.ok(two.right <= two.box.r + 1, "the text stays inside the box horizontally");
+    assert.ok(two.box.b <= two.card.b + 1, "the text box stays inside its card vertically");
     await slideAct(page, "text-cols:three");
     const three = await geometry();
     assert.equal(three.columnCount, "3");
@@ -113,6 +123,17 @@ export const slidePd465Steps = [
     await slideAct(page, "text-cols:one");
     const back = await geometry();
     assert.ok(back.farLeft < back.box.l + back.box.w / 2);
+
+    // Short text with two columns stays in column 1 (`column-fill: auto`, never balanced across columns),
+    // and overflowing text in a multi-column shape stays clipped inside the shape card vertically.
+    const shortId = await addBox(page, { x: 40, y: 20, w: 300, h: 150, fontSizePt: 12, text: "첫줄\n둘째줄" });
+    const shapeId = await page.evaluate((text) => window.__EASYOFFICE_SLIDE_CANVAS__.addElement({ kind: "shape", shapeType: "rect", x: 400, y: 40, w: 220, h: 100, fontSizePt: 12, text })?.id, WORDS.slice(0, 260));
+    await select(page, [shortId, shapeId]);
+    await slideAct(page, "text-cols:two");
+    const shortBox = await geometry(shortId);
+    assert.ok(shortBox.farLeft < shortBox.box.l + shortBox.box.w / 2, `short 2-line text stays in column 1 (${shortBox.farLeft} vs ${shortBox.box.l + shortBox.box.w / 2})`);
+    const shapeBox = await geometry(shapeId);
+    assert.ok(shapeBox.box.b <= shapeBox.card.b + 1, `overflowing multi-column shape text stays inside the shape (${shapeBox.box.b} <= ${shapeBox.card.b})`);
   }],
 
   ["읽기용 보기 plays inside the window above the status bar, with the controls in the status bar and Esc to leave", async (page) => {

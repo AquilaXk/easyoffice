@@ -17,7 +17,10 @@ import { pathToFileURL } from "node:url";
 export const CARGO_CACHE_SCHEMA = 1;
 
 export function neutralCargoManifest(text) {
-  return text.replace(/(\[workspace\.package\][\s\S]*?^\s*version\s*=\s*")[^"]+(")/m, (_, head, tail) => `${head}${tail}`);
+  return text.replace(
+    /(\[workspace\.package\](?:(?!^\[)[\s\S])*?^\s*version\s*=\s*")[^"]+(")/m,
+    (_, head, tail) => `${head}${tail}`,
+  );
 }
 
 export function neutralCargoLock(text) {

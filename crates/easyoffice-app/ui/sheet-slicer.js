@@ -7,6 +7,7 @@
 
   // A distance the pointer moved on the screen, in the px of the zoomed sheet (PD-456).
   const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
 
   const MAX_SLICERS_PER_TABLE = 64;
   const MAX_SLICERS_PER_PIVOT = 32;
@@ -136,12 +137,13 @@
       const frame = $("sheet-frame");
       const edgeTd = document.querySelector?.('#pane-sheet td[data-cell="' + refOf(b.r1, b.c2) + '"]');
       if (frame?.getBoundingClientRect && edgeTd?.getBoundingClientRect) {
-        const fr = frame.getBoundingClientRect();
-        const tr = edgeTd.getBoundingClientRect();
-        if (fr.width > 0 && tr.width > 0) {
+        const fr = screenRect(frame);
+        const tr = screenRect(edgeTd);
+        const frameW = layoutPx(fr.width);
+        if (frameW > 0 && tr.width > 0) {
           return {
-            left: Math.max(BASE_LEFT, Math.min(Math.max(BASE_LEFT, Math.round(fr.width - DEFAULT_WIDTH - 16)), Math.round(tr.right - fr.left + 16))),
-            top: Math.max(BASE_TOP, Math.round(tr.top - fr.top)),
+            left: Math.max(BASE_LEFT, Math.min(Math.max(BASE_LEFT, Math.round(frameW - DEFAULT_WIDTH - 16)), Math.round(layoutPx(tr.right - fr.left) + 16))),
+            top: Math.max(BASE_TOP, Math.round(layoutPx(tr.top - fr.top))),
           };
         }
       }

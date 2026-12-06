@@ -152,6 +152,19 @@ export const zoomSteps = {
       await dragBy(page, center(edge), 0, 30);
       near((await boxOf(page, row)).height - header.height, 30, 4, "the row grew by the 30 screen px the pointer moved");
     }],
+
+    ["screen zoom 150%: Shift+F10 cell menu aligns with the zoomed cell box on screen", async (page) => {
+      await setZoom(page, 150);
+      const cell = await boxOf(page, td("B3"));
+      const [cx, cy] = center(cell);
+      await page.mouse.click(cx, cy);
+      await page.keyboard.press("Shift+F10");
+      await page.waitForSelector("#sheet-cell-menu:not([hidden])");
+      const menu = await boxOf(page, "#sheet-cell-menu");
+      near(menu.x, cell.x + 8, 6, "cell menu opens horizontally aligned with zoomed B3");
+      near(menu.y, cell.y + cell.height, 6, "cell menu opens directly below zoomed B3");
+      await page.keyboard.press("Escape");
+    }],
   ],
 
   slide: [
@@ -197,6 +210,28 @@ export const zoomSteps = {
       await page.mouse.up();
       const turned = await page.evaluate((i) => window.__EASYOFFICE_SLIDE_CANVAS__.getElements().find((e) => e.id === i).rot, id);
       near(turned, 90, 12, "the handle went from above the center to its right");
+    }],
+
+    ["screen zoom 150%: 개체 선택 rubber-band selects only the object enclosed on screen", async (page) => {
+      await setZoom(page, 150);
+      await page.waitForTimeout(200);
+      const [a, b] = await page.evaluate(() => {
+        const c = window.__EASYOFFICE_SLIDE_CANVAS__;
+        const first = c.addElement({ kind: "textbox", x: 40, y: 30, w: 120, h: 50, text: "가" })?.id;
+        const second = c.addElement({ kind: "textbox", x: 340, y: 200, w: 120, h: 50, text: "나" })?.id;
+        c.setSelectedIds([]);
+        window.__EASYOFFICE_SLIDE_RUN_ACT__("select-objects");
+        return [first, second];
+      });
+      const firstBox = await boxOf(page, `#slide-canvas-layer [data-element-id="${a}"]`);
+      const stageBox = await boxOf(page, SLIDE);
+      await page.mouse.move(stageBox.x + 2, stageBox.y + 2);
+      await page.mouse.down();
+      await page.mouse.move(firstBox.x + firstBox.width + 6, firstBox.y + firstBox.height + 6, { steps: 4 });
+      await page.mouse.up();
+      const selected = await page.evaluate(() => window.__EASYOFFICE_SLIDE_CANVAS__.getSelectedIds());
+      assert.deepEqual(selected, [a], `zoomed marquee selected [${selected}] instead of only [${a}] (excluding ${b})`);
+      await page.keyboard.press("Escape");
     }],
   ],
 };
