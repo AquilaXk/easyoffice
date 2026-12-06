@@ -64,14 +64,37 @@ test("segments join back into both texts", () => {
   assert.deepEqual(diffSegments("같다", "같다"), [{ kind: "equal", text: "같다" }]);
 });
 
+function countDiffWork(run) {
+  const origMatch = String.prototype.match;
+  const OrigUint32Array = globalThis.Uint32Array;
+  let matchCalls = 0;
+  let dpAllocations = 0;
+  String.prototype.match = function (...args) {
+    matchCalls += 1;
+    return origMatch.apply(this, args);
+  };
+  globalThis.Uint32Array = new Proxy(OrigUint32Array, {
+    construct(target, args, newTarget) {
+      dpAllocations += 1;
+      return Reflect.construct(target, args, newTarget);
+    },
+  });
+  try {
+    return { result: run(), matchCalls, dpAllocations };
+  } finally {
+    String.prototype.match = origMatch;
+    globalThis.Uint32Array = OrigUint32Array;
+  }
+}
+
 test("a text over the limit is one edit between the common ends, never a token walk", () => {
   const head = "앞".repeat(MAX_DIFF_CHARS);
   const tail = "뒤".repeat(10);
   const before = head + "가나다" + tail;
   const after = head + "라마바사" + tail;
-  const started = performance.now();
-  const edits = boundedEdits(before, after);
-  assert.ok(performance.now() - started < 200, "no quadratic walk over the text");
+  const { result: edits, matchCalls, dpAllocations } = countDiffWork(() => boundedEdits(before, after));
+  assert.equal(matchCalls, 0, "text over MAX_DIFF_CHARS skips tokenization");
+  assert.equal(dpAllocations, 0, "text over MAX_DIFF_CHARS allocates no DP table");
   assert.deepEqual(edits, [{ from: head.length, text: "라마바사", to: head.length + 3 }]);
   assert.deepEqual(boundedEdits(before, before), []);
 });
@@ -84,12 +107,11 @@ test("an edit never cuts a surrogate pair", () => {
   assert.doesNotMatch(edit.text, /^[\udc00-\udfff]|[\ud800-\udbff]$/);
 });
 
-test("a hostile pair of long, unrelated texts finishes quickly", () => {
+test("a hostile pair of long, unrelated texts skips the quadratic DP table", () => {
   const a = Array.from({ length: 6000 }, (_, i) => "가" + i).join(" ");
   const b = Array.from({ length: 6000 }, (_, i) => "나" + i).join(" ");
-  const started = performance.now();
-  const edits = boundedEdits(a, b);
-  assert.ok(performance.now() - started < 1500);
+  const { result: edits, dpAllocations } = countDiffWork(() => boundedEdits(a, b));
+  assert.equal(dpAllocations, 0, "pair exceeding MAX_DP_CELLS skips O(n*m) DP table allocation");
   assert.equal(apply(a, edits), b);
 });
 

@@ -337,15 +337,31 @@ test("PD-260: 요소 분석(연결 그룹·시작/종점/고립·순환·최다 
   for (let i = 0; i < 120; i += 1) {
     perfConns.push({ id: "c" + i, fromId: "p" + (i % 90), toId: "p" + ((i + 13) % 100), routing: "orthogonal" });
   }
-  const t0 = performance.now();
-  for (let i = 0; i < 120; i += 1) {
-    router.routeOrthogonal(perfNodes[i % 90], perfNodes[(i + 13) % 100], { obstacles: perfNodes });
+  const OrigUint8Array = globalThis.Uint8Array;
+  let maxGridCells = 0;
+  let totalGridCells = 0;
+  globalThis.Uint8Array = new Proxy(OrigUint8Array, {
+    construct(target, args, newTarget) {
+      const arr = Reflect.construct(target, args, newTarget);
+      if (arr.length > maxGridCells) maxGridCells = arr.length;
+      totalGridCells += arr.length;
+      return arr;
+    },
+  });
+  let perfAnalysis;
+  try {
+    for (let i = 0; i < 120; i += 1) {
+      const routed = router.routeOrthogonal(perfNodes[i % 90], perfNodes[(i + 13) % 100], { obstacles: perfNodes });
+      assert.ok(Array.isArray(routed.points) && routed.points.length >= 2, `route ${i} produced a valid orthogonal polyline`);
+    }
+    perfAnalysis = router.analyzeBoard({ nodes: perfNodes, connectors: perfConns });
+  } finally {
+    globalThis.Uint8Array = OrigUint8Array;
   }
-  const perfAnalysis = router.analyzeBoard({ nodes: perfNodes, connectors: perfConns });
-  const elapsedMs = performance.now() - t0;
-  console.log(`[PD-260 perf] 100 nodes, 120 orthogonal routes + analyzeBoard: ${elapsedMs.toFixed(2)} ms`);
+  const axisCap = router.MAX_GRID_AXIS * router.MAX_GRID_AXIS;
   assert.equal(perfAnalysis.totalNodes, 100);
-  assert.ok(elapsedMs < 350, `100-node 120-route + analysis took ${elapsedMs.toFixed(2)}ms (< 350ms)`);
+  assert.ok(maxGridCells <= axisCap, `visibility grid stayed within MAX_GRID_AXIS^2 (${maxGridCells} <= ${axisCap})`);
+  assert.ok(totalGridCells <= 120 * axisCap + 4 * perfNodes.length, `total grid cells ${totalGridCells} stayed bounded by corridor compression`);
 });
 
 test("PD-260: 줌/전체 맞춤·인쇄 페이지(buildPrintPage)·벡터 PDF 페이로드(toSlideDeckPdfPayload)·CSS/접근성 위생", async () => {

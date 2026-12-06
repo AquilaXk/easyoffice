@@ -15,11 +15,35 @@ loadUiModule(UI("doc-clipboard-images.js"), env);
 const { sanitizeOfficeHtml } = env.__EASYOFFICE_DOC_PASTE_SANITIZE__;
 const images = env.__EASYOFFICE_DOC_CLIPBOARD_IMAGES__;
 
-const timed = (fn) => {
-  const start = process.hrtime.bigint();
-  const result = fn();
-  return { result, ms: Number(process.hrtime.bigint() - start) / 1e6 };
-};
+function scannedChars(fn) {
+  const { exec } = RegExp.prototype;
+  const { indexOf, slice } = String.prototype;
+  let total = 0;
+  RegExp.prototype.exec = function (input) {
+    const from = this.global || this.sticky ? this.lastIndex : 0;
+    const found = exec.call(this, input);
+    total += (found ? found.index + found[0].length : String(input).length) - from;
+    return found;
+  };
+  String.prototype.indexOf = function (needle, from = 0) {
+    const start = Math.max(0, from);
+    const at = indexOf.call(this, needle, start);
+    total += (at < 0 ? this.length : at) - start;
+    return at;
+  };
+  String.prototype.slice = function (from, to) {
+    const out = slice.call(this, from, to);
+    total += out.length;
+    return out;
+  };
+  try {
+    return { result: fn(), scanned: total };
+  } finally {
+    RegExp.prototype.exec = exec;
+    String.prototype.indexOf = indexOf;
+    String.prototype.slice = slice;
+  }
+}
 
 // ---- sanitizeOfficeHtml --------------------------------------------------------------------------------------
 
@@ -84,8 +108,8 @@ test("no script, comment or conditional start survives a mix of hostile fragment
 test("the clean-up is linear: a megabyte of nested openers and of unfinished end tags", () => {
   for (const unit of ["<!--<!--", "<script></script x", "<![if <![if", "<", "<style></style x"]) {
     const html = unit.repeat(Math.ceil((1024 * 1024) / unit.length));
-    const { ms } = timed(() => sanitizeOfficeHtml(html));
-    assert.ok(ms < 1500, `${JSON.stringify(unit)} took ${ms} ms`);
+    const { scanned } = scannedChars(() => sanitizeOfficeHtml(html));
+    assert.ok(scanned <= 12 * html.length, `${JSON.stringify(unit)} scanned ${scanned} chars for ${html.length}`);
   }
 });
 
@@ -123,9 +147,9 @@ test("at most 32 pictures are read, and a start with no end does not make the sc
   const many = Array.from({ length: 40 }, () => pict("\\pngblip", PNG)).join("");
   assert.equal(images.extractRtfPictures(`{\\rtf1 ${many}}`).length, images.LIMITS.MAX_RTF_PICTURES);
   const open = "\\pict ".repeat(200000);
-  const { result, ms } = timed(() => images.extractRtfPictures(open));
+  const { result, scanned } = scannedChars(() => images.extractRtfPictures(open));
   assert.equal(result.length, 0);
-  assert.ok(ms < 1000, `took ${ms} ms`);
+  assert.ok(scanned <= 8 * open.length, `scanned ${scanned} chars for ${open.length}`);
 });
 
 test("the HTML pictures that a page cannot open take the RTF pictures in order", async () => {
@@ -273,9 +297,22 @@ function sharedBitsEmf(count, bitsBytes, { w = 2, h = 2 } = {}) {
 
 test("256 records that point at one 16 MiB block would copy 4 GiB: the EMF is refused by the sum of its BMP bytes", () => {
   const emf = sharedBitsEmf(256, 16 * 1024 * 1024);
-  const { result, ms } = timed(() => images.extractEmfDibs(emf));
+  const origGetUint32 = DataView.prototype.getUint32;
+  const origUint8Set = Uint8Array.prototype.set;
+  let headerReads = 0;
+  let byteCopies = 0;
+  DataView.prototype.getUint32 = function (...args) { headerReads += 1; return origGetUint32.apply(this, args); };
+  Uint8Array.prototype.set = function (...args) { byteCopies += 1; return origUint8Set.apply(this, args); };
+  let result;
+  try {
+    result = images.extractEmfDibs(emf);
+  } finally {
+    DataView.prototype.getUint32 = origGetUint32;
+    Uint8Array.prototype.set = origUint8Set;
+  }
   assert.equal(result.dibs.length, 0);
-  assert.ok(ms < 200, `took ${ms} ms`);
+  assert.equal(byteCopies, 0, "extractEmfDibs copies no bitmap payload bytes while bounding records");
+  assert.ok(headerReads <= 40, `stopped early once byte sum exceeded 32 MiB (reads=${headerReads}, not all 256 records)`);
   assert.equal(images.extractEmfDibs(sharedBitsEmf(1, 16 * 1024 * 1024)).dibs.length, 1, "one such piece is fine");
 });
 

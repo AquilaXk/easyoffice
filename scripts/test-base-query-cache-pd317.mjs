@@ -137,62 +137,77 @@ test("PD-317 benchmark compares stateless queryTableView vs incremental cache on
     ],
   });
 
-  // 10,000 rows via full studio.updateCell (DOM virtual window + incremental query)
+  // Track deterministic work via row-object identity preservation (10k studio) and a wrapped model
+  // (100k cache) instead of wall-clock ms assertions.
   const st10k = makeState(10000);
-  studio.setState(st10k);
-  const full10kTimes = [];
-  for (let i = 0; i < 6; i += 1) {
-    const t0 = performance.now();
-    M.queryTableView(st10k, "t1");
-    full10kTimes.push(performance.now() - t0);
+  let untouchedReads = 0;
+  for (let i = 0; i < 100; i += 1) {
+    const raw = st10k.tables[0].records[i].values;
+    st10k.tables[0].records[i].values = new Proxy(raw, {
+      get(t, p, r) { untouchedReads += 1; return Reflect.get(t, p, r); },
+    });
   }
-  studio.updateCell("r9000", "f2", 9001);
-  const studio10kTimes = [];
-  for (let i = 0; i < 12; i += 1) {
-    const t0 = performance.now();
-    studio.updateCell("r9000", "f2", 9100 + i);
-    studio10kTimes.push(performance.now() - t0);
-  }
-  const median = (arr) => arr.slice().sort((a, b) => a - b)[arr.length >> 1];
+  M.queryTableView(st10k, "t1");
+  assert.ok(untouchedReads >= 100, `stateless queryTableView scanned ${untouchedReads} sentinel cells`);
 
-  // 100,000 rows isolated query comparison (bypassing MAX_RECORDS_PER_TABLE hydrate limit for PD-290 comparison scale)
+  // Incremental studio.updateCell preserves untouched row references (no full rebuild) while updating r9000.
+  studio.setState(makeState(10000));
+  studio.updateCell("r9000", "f2", 9001);
+  const beforeRows = studio.liveQuery().rows;
+  const untouchedRefs = [beforeRows[0], beforeRows[100], beforeRows[5000], beforeRows[9999]];
+  const prevDirtyRow = beforeRows[9000];
+  for (let i = 0; i < 12; i += 1) {
+    studio.updateCell("r9000", "f2", 9100 + i);
+  }
+  const afterRows = studio.liveQuery().rows;
+  assert.equal(afterRows[0], untouchedRefs[0], "incremental studio edit keeps row 0 object identity");
+  assert.equal(afterRows[100], untouchedRefs[1], "incremental studio edit keeps row 100 object identity");
+  assert.equal(afterRows[5000], untouchedRefs[2], "incremental studio edit keeps row 5000 object identity");
+  assert.equal(afterRows[9999], untouchedRefs[3], "incremental studio edit keeps row 9999 object identity");
+  assert.notEqual(afterRows[9000], prevDirtyRow, "dirty row r9000 was re-evaluated");
+  assert.equal(afterRows[9000].values.f5, (9100 + 11) * 2, "dirty row formula reflects latest edit");
+
+  // 100,000 rows isolated query comparison with wrapped model methods (works even when M is frozen).
+  let formulaCalls = 0, formatCalls = 0;
+  const trackedM = {
+    ...M,
+    evaluateFormula(...args) { formulaCalls += 1; return M.evaluateFormula(...args); },
+    formatCellDisplay(...args) { formatCalls += 1; return M.formatCellDisplay(...args); },
+  };
+  const countWork = (fn) => {
+    const f0 = formulaCalls, d0 = formatCalls;
+    fn();
+    return { formulas: formulaCalls - f0, formats: formatCalls - d0 };
+  };
+
   const st100k = makeState(100000);
-  const cache = C(M);
-  cache.query(st100k, "t1");
-  const full100k = [];
-  for (let i = 0; i < 3; i += 1) {
-    const t0 = performance.now();
-    M.queryTableView(st100k, "t1");
-    full100k.push(performance.now() - t0);
-  }
-  const inc100k = [];
-  for (let i = 0; i < 10; i += 1) {
-    M.updateCell(st100k, "t1", "r95000", "f2", 50000 + i, cache.index(st100k));
-    cache.noteUpdate(st100k, "t1", ["r95000"]);
-    const t0 = performance.now();
-    cache.query(st100k, "t1");
-    inc100k.push(performance.now() - t0);
-  }
+  const cache = C(trackedM);
+  const build100kWork = countWork(() => { cache.query(st100k, "t1"); });
+  const inc100kWork = countWork(() => {
+    for (let i = 0; i < 10; i += 1) {
+      M.updateCell(st100k, "t1", "r95000", "f2", 50000 + i, cache.index(st100k));
+      cache.noteUpdate(st100k, "t1", ["r95000"]);
+      cache.query(st100k, "t1");
+    }
+  });
 
   st100k.tables[0].sorts = [{ fieldId: "f2", dir: "desc" }];
   st100k.tables[0].filters = [{ fieldId: "f2", op: "gte", value: "100" }];
   st100k.tables[0].groupByFieldId = "f3";
   cache.query(st100k, "t1");
-  const inc100kGrouped = [];
-  for (let i = 0; i < 10; i += 1) {
-    M.updateCell(st100k, "t1", "r95000", "f2", 95000 + i, cache.index(st100k));
-    cache.noteUpdate(st100k, "t1", ["r95000"]);
-    const t0 = performance.now();
-    cache.query(st100k, "t1");
-    inc100kGrouped.push(performance.now() - t0);
-  }
+  const inc100kGroupedWork = countWork(() => {
+    for (let i = 0; i < 10; i += 1) {
+      M.updateCell(st100k, "t1", "r95000", "f2", 95000 + i, cache.index(st100k));
+      cache.noteUpdate(st100k, "t1", ["r95000"]);
+      cache.query(st100k, "t1");
+    }
+  });
 
-  const mFull10k = median(full10kTimes), mStudio10k = median(studio10kTimes);
-  const mFull100k = median(full100k), mInc100k = median(inc100k), mInc100kGrp = median(inc100kGrouped);
-  console.log(`PD-317 bench 10k: stateless query=${mFull10k.toFixed(2)}ms -> incremental studio.updateCell=${mStudio10k.toFixed(2)}ms`);
-  console.log(`PD-317 bench 100k: stateless query=${mFull100k.toFixed(2)}ms -> incremental plain=${mInc100k.toFixed(3)}ms, filter+sort+group=${mInc100kGrp.toFixed(3)}ms`);
-  assert.ok(mStudio10k < 10, `10k incremental studio edit took ${mStudio10k.toFixed(2)}ms`);
-  assert.ok(mInc100k < 5 && mInc100kGrp < 5, `100k incremental query took plain=${mInc100k.toFixed(2)}ms, grouped=${mInc100kGrp.toFixed(2)}ms`);
+  assert.equal(build100kWork.formulas, 100000, "initial 100k build evaluates every row");
+  assert.equal(inc100kWork.formulas, 10, "10 incremental 100k plain edits evaluate 1 dirty row each");
+  assert.equal(inc100kGroupedWork.formulas, 10, "10 incremental 100k filter+sort+group edits evaluate 1 dirty row each");
+  assert.ok(inc100kWork.formats <= 10 * 10 && inc100kGroupedWork.formats <= 10 * 10,
+    `incremental 100k formats: plain=${inc100kWork.formats}, grouped=${inc100kGroupedWork.formats}`);
 });
 
 test("PD-317 workspace harness records O(1) base-cells undo delta and round-trips undo/redo on 10,000 rows", async () => {

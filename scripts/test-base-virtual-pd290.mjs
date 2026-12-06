@@ -75,11 +75,18 @@ test("findNearestBinarySearch gives the exact index, or the one before where the
   for (const value of [-5, 0, 5, 10, 39, 40, 900]) assert.equal(V.findNearestBinarySearchFlat(flat, 4, value), at(value));
 });
 
-test("a 100,000 item layout and range cost a few milliseconds", () => {
-  const count = 100000, started = performance.now();
-  const flat = V.layoutItems(count, () => 24, 26, null);
-  const laid = performance.now() - started;
+test("a 100,000 item layout runs in one pass with buffer reuse and O(log N) range lookup", () => {
+  const count = 100000;
+  let sizeCalls = 0;
+  const flat = V.layoutItems(count, () => { sizeCalls += 1; return 24; }, 26, null);
+  assert.equal(sizeCalls, count, "layoutItems calls sizeAt exactly once per item");
+  assert.equal(flat.length, count * 2, "flat layout buffer uses 2 Float64 slots per item");
+  const reused = V.layoutItems(count, () => 24, 26, flat);
+  assert.equal(reused, flat, "layoutItems reuses the previous Float64Array buffer without re-allocating");
+  let probes = 0;
+  const found = V.findNearestBinarySearch(0, count - 1, (i) => { probes += 1; return flat[i * 2]; }, 1200000);
   const range = V.calculateRange(flat, count, 800, 1200000, 48);
   assert.equal(range.startIndex, Math.floor((1200000 - 26) / 24));
-  assert.ok(laid < 100, `layout of 100,000 items: ${laid.toFixed(2)} ms`);
+  assert.equal(found, range.startIndex);
+  assert.ok(probes <= Math.ceil(Math.log2(count)) + 1, `binary search probed ${probes} slots on ${count} items`);
 });
