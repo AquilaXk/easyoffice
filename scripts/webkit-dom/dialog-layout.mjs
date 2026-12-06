@@ -40,7 +40,7 @@ export function collectDialog([dialogId, rowSelector, controlSelector, nonBoxTag
   const dialog = document.getElementById(dialogId);
   const shown = (el) => {
     const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== "hidden" && !el.closest("[hidden]");
+    return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== "hidden" && !el.closest("[hidden]") && !el.closest(".visually-hidden");
   };
   const name = (el) => {
     const cls = [...el.classList].slice(0, 2).map((c) => `.${c}`).join("");
