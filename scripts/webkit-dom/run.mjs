@@ -24,7 +24,40 @@ import { slidePd455Steps } from "./slide-pd455.mjs";
 import { slidePd467Steps } from "./slide-pd467.mjs";
 import { docReadingPd465Steps, slidePd465Steps } from "./read-select-pd465.mjs";
 import { zoomSteps } from "./zoom.mjs";
-import { findEngine, loadPlaywright, runSteps, startEngine, tempCaptureDir } from "./support.mjs";
+import {
+  findEngine,
+  loadPlaywright,
+  parseOnlyMode,
+  parseShardSpec,
+  runSteps,
+  selectShardGroups,
+  startEngine,
+  tempCaptureDir,
+} from "./support.mjs";
+
+// Validate EO_ONLY and EO_SHARD and partition steps before spawning the engine or loading Playwright (PD-469).
+const onlyMode = parseOnlyMode(process.env.EO_ONLY);
+const shard = parseShardSpec(process.env.EO_SHARD);
+const everything = [
+  { module: "SHEET", steps: [...sheetSteps, ...sheetPd448Steps, ...sheetPd454Steps, ...sheetPd468Steps, ...sheetA11yPd463Steps, ...zoomSteps.sheet, ...sheetDialogSteps, ...copilotSheetPointerSteps, ...copilotRealSheetSteps] },
+  { module: "DOC", steps: [...docSteps, ...docPd451Steps, ...docPd457Steps, ...docA11yPd463Steps, ...docReadingPd465Steps, ...pagesPd453Steps, ...zoomSteps.doc, ...copilotDocSteps, ...copilotRealDocSteps, ...docDialogSteps] },
+  { module: "HWP", steps: [...hwpMenuSteps, ...hwpInsertBelowSteps, ...hwpPointerSteps] },
+  { module: "SLIDE", steps: [...slideParitySteps, ...slideBatchSteps, ...slidePd449Steps, ...slidePd455Steps, ...slideA11yPd463Steps, ...slidePd465Steps, ...slidePd467Steps, ...zoomSteps.slide, ...copilotSlideSteps, ...copilotRealSlideSteps, ...slideDialogSteps] },
+  { module: "BASE", steps: [...baseSteps, ...copilotBasePointerSteps, ...copilotRealBaseSteps, ...baseDialogSteps] },
+  { module: "BOARD", steps: [...copilotBoardPointerSteps, ...copilotRealBoardSteps, ...boardDialogSteps] },
+  { module: "PDF", steps: pdfDialogSteps },
+];
+// EO_ONLY=zoom runs the screen zoom steps alone (the Linux job: the engine under test is the browser, not the whole page).
+const onlyNames = onlyMode === "zoom" ? new Set(Object.values(zoomSteps).flat().map(([name]) => name)) : null;
+const filtered = onlyNames
+  ? everything.map((g) => ({ ...g, steps: g.steps.filter(([name]) => onlyNames.has(name)) })).filter((g) => g.steps.length)
+  : everything;
+const groups = selectShardGroups(filtered, shard);
+if (shard) {
+  const totalFiltered = filtered.reduce((sum, g) => sum + g.steps.length, 0);
+  const totalSelected = groups.reduce((sum, g) => sum + g.steps.length, 0);
+  console.log(`webkit-dom shard ${shard.index}/${shard.total}: ${totalSelected}/${totalFiltered} steps`);
+}
 
 const captureDir = process.argv[2] || tempCaptureDir();
 const playwright = loadPlaywright();
@@ -35,18 +68,6 @@ try {
   const launch = () => process.env.EO_BROWSER === "chromium"
     ? playwright.chromium.launch(process.env.EO_CHROMIUM ? { executablePath: process.env.EO_CHROMIUM } : {})
     : playwright.webkit.launch();
-  const everything = [
-    { module: "SHEET", steps: [...sheetSteps, ...sheetPd448Steps, ...sheetPd454Steps, ...sheetPd468Steps, ...sheetA11yPd463Steps, ...zoomSteps.sheet, ...sheetDialogSteps, ...copilotSheetPointerSteps, ...copilotRealSheetSteps] },
-    { module: "DOC", steps: [...docSteps, ...docPd451Steps, ...docPd457Steps, ...docA11yPd463Steps, ...docReadingPd465Steps, ...pagesPd453Steps, ...zoomSteps.doc, ...copilotDocSteps, ...copilotRealDocSteps, ...docDialogSteps] },
-    { module: "HWP", steps: [...hwpMenuSteps, ...hwpInsertBelowSteps, ...hwpPointerSteps] },
-    { module: "SLIDE", steps: [...slideParitySteps, ...slideBatchSteps, ...slidePd449Steps, ...slidePd455Steps, ...slideA11yPd463Steps, ...slidePd465Steps, ...slidePd467Steps, ...zoomSteps.slide, ...copilotSlideSteps, ...copilotRealSlideSteps, ...slideDialogSteps] },
-    { module: "BASE", steps: [...baseSteps, ...copilotBasePointerSteps, ...copilotRealBaseSteps, ...baseDialogSteps] },
-    { module: "BOARD", steps: [...copilotBoardPointerSteps, ...copilotRealBoardSteps, ...boardDialogSteps] },
-    { module: "PDF", steps: pdfDialogSteps },
-  ];
-  // EO_ONLY=zoom runs the screen zoom steps alone (the Linux job: the engine under test is the browser, not the whole page).
-  const only = process.env.EO_ONLY === "zoom" ? Object.values(zoomSteps).flat().map(([name]) => name) : null;
-  const groups = only ? everything.map((g) => ({ ...g, steps: g.steps.filter(([name]) => only.includes(name)) })).filter((g) => g.steps.length) : everything;
   failed = await runSteps({ launch, baseUrl: `http://127.0.0.1:${engine.port}`, captureDir, groups });
   if (failed) console.log(`${failed} step(s) failed, captures in ${captureDir}`);
 } finally {

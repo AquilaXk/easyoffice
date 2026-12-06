@@ -15,7 +15,74 @@ export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const STEP_TIMEOUT_MS = 8000;
-const exe =process.platform === "win32" ? "easyoffice-app.exe" : "easyoffice-app";
+const exe = process.platform === "win32" ? "easyoffice-app.exe" : "easyoffice-app";
+export const MAX_SHARDS = 64;
+const SHARD_SPEC_RE = /^([1-9]\d*)\/([1-9]\d*)$/;
+
+/** Parses `EO_SHARD=<index>/<total>` strictly (1 <= index <= total <= MAX_SHARDS); empty/unset returns null. */
+export function parseShardSpec(raw) {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string") throw new Error("invalid EO_SHARD: expected string");
+  const match = SHARD_SPEC_RE.exec(raw);
+  if (!match) {
+    throw new Error(`invalid EO_SHARD=${JSON.stringify(raw)}: expected <index>/<total> with positive integers`);
+  }
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || total > MAX_SHARDS || index > total) {
+    throw new Error(`invalid EO_SHARD=${JSON.stringify(raw)}: require 1 <= index <= total <= ${MAX_SHARDS}`);
+  }
+  return { index, total };
+}
+
+/** Parses `EO_ONLY` strictly: unset/empty returns null, `"zoom"` returns `"zoom"`, anything else fails closed. */
+export function parseOnlyMode(raw) {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (raw === "zoom") return "zoom";
+  throw new Error(`unsupported EO_ONLY=${JSON.stringify(raw)}: expected "zoom"`);
+}
+
+/**
+ * Round-robin partitions step groups across `shard.total` shards and returns the subset for `shard.index` (1-based).
+ * A single global step counter across modules interleaves heavy and light modules evenly while preserving order.
+ * Fails closed when `groups` has 0 steps or when the requested shard selects 0 steps.
+ */
+export function selectShardGroups(groups, shard) {
+  let totalSteps = 0;
+  for (const group of groups) totalSteps += group.steps.length;
+  if (totalSteps === 0) throw new Error("webkit-dom: no steps selected");
+  if (shard === undefined || shard === null) return groups;
+  if (
+    typeof shard !== "object" ||
+    !Number.isInteger(shard.index) ||
+    !Number.isInteger(shard.total) ||
+    shard.index < 1 ||
+    shard.total < 1 ||
+    shard.total > MAX_SHARDS ||
+    shard.index > shard.total
+  ) {
+    throw new Error(`invalid shard spec: ${JSON.stringify(shard)}`);
+  }
+  const targetRemainder = shard.index - 1;
+  let globalIndex = 0;
+  let selectedCount = 0;
+  const out = [];
+  for (const group of groups) {
+    const kept = [];
+    for (const step of group.steps) {
+      if (globalIndex % shard.total === targetRemainder) {
+        kept.push(step);
+        selectedCount += 1;
+      }
+      globalIndex += 1;
+    }
+    if (kept.length > 0) out.push({ ...group, steps: kept });
+  }
+  if (selectedCount === 0) {
+    throw new Error(`EO_SHARD=${shard.index}/${shard.total} selected 0 steps out of ${totalSteps}`);
+  }
+  return out;
+}
 
 /** The engine binary: `EO_APP`, else the debug build of `target-193` or `target` in this checkout. */
 export function findEngine() {
@@ -103,6 +170,9 @@ async function runStep(browser, { baseUrl, captureDir, module, name, body }) {
 }
 
 export async function runSteps({ launch, baseUrl, captureDir, groups }) {
+  let totalSteps = 0;
+  for (const group of groups) totalSteps += group.steps.length;
+  if (totalSteps === 0) throw new Error("webkit-dom: no steps to run");
   fs.mkdirSync(captureDir, { recursive: true });
   let failed = 0;
   let ran = 0;

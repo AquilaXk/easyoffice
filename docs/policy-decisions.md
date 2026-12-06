@@ -8057,3 +8057,15 @@
 - **Trade-offs** (a) 차트와 도형/그림을 함께 그룹화한 경우 논리 그룹은 `objectArrange.groups`로 유지되며, OOXML 스키마 제약상 `<xdr:grpSp>` 안에는 도형·그림이 들어가고 차트는 독립 `<xdr:graphicFrame>` 앵커로 직렬화된다. (b) ODS의 `<draw:display="none">`은 ODP(PD-445)와 같은 방식으로 개체에 적용한다.
 - **Verified by** `crates/easyoffice-formats/tests/sheet_object_arrange_pd468.rs`, `crates/easyoffice-formats/tests/sheet_shapes_pd425.rs`, `crates/easyoffice-app/tests/sheet_shapes_ipc_pd425.rs`, `scripts/test-webui-sheet-arrange-pd468.mjs`, `scripts/test-webui-sheet-shapes-pd425.mjs`, `scripts/test-webui-menu-kinds.mjs`, `scripts/test-design-guard.mjs`, `scripts/webkit-dom/dialogs.mjs`, `scripts/webkit-dom/sheet-pd468.mjs`, `scripts/check-repo-hygiene.mjs`.
 - **Revisit when** 시트 개체의 PDF/인쇄 그림자·고급 다중 정지점 그라데이션이나 XLS BIFF8 Escher 도형 직렬화를 추가할 때.
+
+## PD-469 — CI `webkit-dom` 4샤드 분할 및 `EO_SHARD`·`EO_ONLY` Fail-Closed 경계 (2026-12-07)
+- **Status** Implemented.
+- **Context** `origin/main` (`983055ca`)의 CI(`47692681569`)에서 나머지 16개 잡은 모두 통과했으나 `webkit-dom`(`macos-15`, 60분 상한)만 398단계 통과·실패 0건 상태에서 마지막 2단계 직전 60분 제한에 걸려 취소됐다(준비 1.8분 + 스위트 58.4분, 단계 합산 56.8분).
+- **Decision**
+  1. **전역 라운드로빈 샤딩 (`scripts/webkit-dom/support.mjs`, `scripts/webkit-dom/run.mjs`)**: `EO_SHARD=<index>/<total>`을 추가해 모든 모듈의 단계를 단일 전역 인덱스로 라운드로빈 분할한다(`globalIndex % total === index - 1`). 모듈 경계에서 인덱스를 초기화하지 않아 무거운 모듈과 가벼운 모듈이 샤드마다 고르게 섞인다. 4샤드 실측 시뮬레이션 기준 샤드당 99~100단계·13.80~14.51분(편차 0.71분, 준비 포함 약 16.5분)이다.
+  2. **Fail-Closed 경계**: `parseShardSpec`은 양의 정수 `<index>/<total>`(`1 <= index <= total <= 64`, 선행 0·공백·부호 금지)만 허용하고, `parseOnlyMode`는 빈 값 또는 `"zoom"`만 허용한다. 선택 단계가 0건이거나 `runSteps`에 빈 그룹이 들어오면 브라우저·엔진을 띄우기 전에 즉시 예외로 중단한다(`0 passed` 침묵 통과 차단).
+  3. **CI 4샤드 매트릭스 (`.github/workflows/ci.yml`)**: `webkit-dom`을 `shard: [1, 2, 3, 4]`(`fail-fast: false`, `timeout-minutes: 45`, `EO_SHARD: ${{ matrix.shard }}/4`)로 나누고, 실패 캡처 아티팩트 이름을 `webkit-dom-captures-${{ matrix.shard }}`로 분리해 복수 샤드 실패 시 충돌을 막는다. 브라우저 캐시 미스 시 저장(`actions/cache/save`)은 `matrix.shard == 1`로 한정해 동일 캐시 키 동시 업로드 경합을 피한다.
+  4. **3단계 구현 판단**: (1) 외부 라이브러리 불필요, (2) 기존 `scripts/webkit-dom/{support,run}.mjs`와 `node-tests` 샤드 계약(`scripts/test-workflow-refs.mjs`, PD-370)을 확장, (3) 이식 코드 없음(`THIRD_PARTY_NOTICES.md` 변경 없음).
+- **Trade-offs** macOS 러너 4개가 각자 `easyoffice-app` 디버그 바이너리를 준비하지만 캐시 히트 기준 준비 시간이 약 1.8분에 불과해 전체 벽시계 시간과 타임아웃 위험을 크게 줄인다.
+- **Verified by** `scripts/test-webkit-dom-shard.mjs`, `scripts/test-workflow-refs.mjs`, `scripts/check-repo-hygiene.mjs`, 실제 WebKit `EO_ONLY=zoom EO_SHARD=1/2`·`2/2` 실행, Semgrep 1.187.0.
+- **Revisit when** WebKit DOM 단계 수가 더 늘어나 4샤드당 실행 시간이 25분을 넘길 때(샤드 수를 6 또는 8로 상향).

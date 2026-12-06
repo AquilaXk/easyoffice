@@ -281,6 +281,47 @@ test("the Node suites run as shards of the whole test glob and reach sonar as on
   assert.ok(limit >= 1.5 * 8 && limit <= 30, `node-tests timeout ${limit}m`);
 });
 
+test("webkit-dom runs as balanced shards with distinct failure capture artifacts (PD-469)", () => {
+  const ci = readText(path.join(REPO, ".github/workflows/ci.yml"));
+  const jobs = ci.slice(ci.indexOf("\njobs:\n") + 1).split(/\n(?= {2}[a-z][\w-]*:\s*(?:#.*)?\n)/).slice(1);
+  const jobText = (name) => jobs.find((job) => job.startsWith(`  ${name}:`));
+  const webkitDom = jobText("webkit-dom");
+  assert.ok(webkitDom, "ci.yml defines webkit-dom");
+
+  const matrix = webkitDom.match(/^\s{8}shard:\s*\[([\d,\s]+)\]/m);
+  assert.ok(matrix, "webkit-dom lists its shard numbers");
+  const shards = matrix[1].split(",").map((n) => Number(n.trim()));
+  const count = shards.length;
+  assert.ok(count >= 2, "webkit-dom is split into multiple shards");
+  assert.deepEqual(shards, Array.from({ length: count }, (_, i) => i + 1), "webkit-dom shards are numbered 1..n");
+  assert.match(webkitDom, /^\s{6}fail-fast:\s*false/m, "one failing webkit-dom shard does not cancel sibling shards");
+
+  assert.ok(webkitDom.includes(`name: webkit-dom (\${{ matrix.shard }}/${count})`), "webkit-dom job name shows shard/total");
+  assert.match(
+    webkitDom,
+    new RegExp(`EO_SHARD:\\s*\\$\\{\\{\\s*matrix\\.shard\\s*\\}\\}/${count}\\b`),
+    "webkit-dom passes EO_SHARD matching matrix size",
+  );
+  assert.match(
+    webkitDom,
+    /name:\s*webkit-dom-captures-\$\{\{\s*matrix\.shard\s*\}\}/,
+    "webkit-dom failure capture artifacts include shard number to avoid collisions",
+  );
+  assert.match(
+    webkitDom,
+    /if:\s*steps\.webkit-cache\.outputs\.cache-hit != 'true' && github\.event_name != 'pull_request' && matrix\.shard == 1/,
+    "only shard 1 saves Playwright/WebKit cache on miss to avoid concurrent upload races",
+  );
+
+  const limit = Number(webkitDom.match(/^\s{4}timeout-minutes:\s+(\d+)/m)[1]);
+  assert.ok(limit >= 30 && limit <= 50, `webkit-dom shard timeout ${limit}m must stay bounded well under 60m`);
+
+  const webkitLinux = jobText("webkit-dom-linux");
+  assert.ok(webkitLinux, "ci.yml defines webkit-dom-linux");
+  assert.match(webkitLinux, /^\s+EO_ONLY:\s*zoom\s*$/m, "webkit-dom-linux keeps EO_ONLY: zoom");
+  assert.doesNotMatch(webkitLinux, /\bEO_SHARD\b/, "webkit-dom-linux runs the small zoom subset without sharding");
+});
+
 test("macOS verify splits Quick Look checks into verify-quicklook and keeps release LTO intact (PD-466)", () => {
   const ci = readText(path.join(REPO, ".github/workflows/ci.yml"));
   const jobs = ci.slice(ci.indexOf("\njobs:\n") + 1).split(/\n(?= {2}[a-z][\w-]*:\s*(?:#.*)?\n)/).slice(1);

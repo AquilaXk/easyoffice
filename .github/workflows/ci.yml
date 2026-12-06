@@ -453,10 +453,16 @@ jobs:
   # mouse and clipboard events. The `verify` job builds the desktop shell, not the engine binary, so there is no build
   # to reuse: a debug build of `easyoffice-app` alone. `playwright-core` is not a repository dependency; the pinned
   # version is installed into a temporary directory here, and a missing browser or binary fails the job.
+  # As the suite grew to ~400 steps (~58 min single-runner, hitting the 60 min ceiling), `EO_SHARD=i/4` splits steps
+  # round-robin across 4 macOS shards (~14-15 min of steps + ~2 min setup per shard; PD-469).
   webkit-dom:
-    name: webkit-dom
+    name: webkit-dom (${{ matrix.shard }}/4)
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       PLAYWRIGHT_VERSION: "1.56.1"
     steps:
@@ -512,7 +518,7 @@ jobs:
           node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install webkit
 
       - name: Save Playwright driver and WebKit cache (non-PR only)
-        if: steps.webkit-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        if: steps.webkit-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && matrix.shard == 1
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: |
@@ -520,10 +526,11 @@ jobs:
             ${{ runner.temp }}/pw-browsers
           key: webkit-${{ runner.os }}-${{ runner.arch }}-pw-${{ env.PLAYWRIGHT_VERSION }}
 
-      - name: Run the WebKit DOM suite
+      - name: Run the WebKit DOM suite (shard ${{ matrix.shard }}/4)
         env:
           EO_APP: ${{ github.workspace }}/target/debug/easyoffice-app
           EO_PW_DIR: ${{ runner.temp }}/pw
+          EO_SHARD: ${{ matrix.shard }}/4
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: node scripts/webkit-dom/run.mjs "$RUNNER_TEMP/webkit-dom-captures"
 
@@ -531,7 +538,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: webkit-dom-captures
+          name: webkit-dom-captures-${{ matrix.shard }}
           path: ${{ runner.temp }}/webkit-dom-captures
           retention-days: 7
           if-no-files-found: ignore
