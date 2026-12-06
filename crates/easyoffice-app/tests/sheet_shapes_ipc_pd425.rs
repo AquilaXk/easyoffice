@@ -97,6 +97,23 @@ fn sheet_shapes_roundtrip_via_ipc_save_decode_structure_and_ods_warning() {
     let bad = payload.replace(r#""kind": "diamond""#, r#""kind": "malicious""#);
     assert!(EasyOfficeIpcRouter::dispatch("convert_document_format", &bad).is_err());
 
+    // Hostile whitespace-only shape id fails closed
+    let bad_ws_id = payload.replace(r#""id": "shape-1""#, r#""id": "   ""#);
+    assert!(
+        EasyOfficeIpcRouter::dispatch("convert_document_format", &bad_ws_id).is_err(),
+        "whitespace-only shape id must fail closed"
+    );
+
+    // Hostile empty or oversized identity transform key fails closed
+    let bad_empty_tf = payload.replace(
+        r#""shapes": ["#,
+        r#""objectArrange": {"transforms": {"": {"rot": 0, "flipH": false, "flipV": false}}}, "shapes": ["#,
+    );
+    assert!(
+        EasyOfficeIpcRouter::dispatch("convert_document_format", &bad_empty_tf).is_err(),
+        "empty transform key must fail closed even for identity transform"
+    );
+
     // Structure row insert shifts shape anchor down by 2 rows
     let open = EasyOfficeIpcRouter::dispatch(
         "evaluate_sheet",

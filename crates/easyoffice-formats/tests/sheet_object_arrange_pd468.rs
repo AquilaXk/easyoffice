@@ -5,7 +5,8 @@ use easyoffice_formats::{
     encode_sheet_pdf, ChartAnchor, ChartKind, ChartLegendPos, OdfCodec, OdsUnpacked, OoxmlCodec,
     RichImage, SheetChart, SheetFloatingImage, SheetFloatingShape, SheetObjectArrange,
     SheetObjectGroup, SheetObjectTransform, SheetShapeGradient, SheetShapeKind, SheetStyling,
-    MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET, MAX_OBJECT_GROUP_DEPTH,
+    ZipArchiveCodec, ZipSecurityPolicy, MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET,
+    MAX_OBJECT_GROUP_DEPTH,
 };
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
@@ -377,6 +378,232 @@ fn fail_closed_validation_refuses_hostile_arrange_metadata() {
         ..Default::default()
     };
     assert!(bad_rot.validate().is_err());
+
+    let dup_member = SheetObjectArrange {
+        groups: vec![SheetObjectGroup {
+            id: "g1".to_string(),
+            members: vec!["s1".to_string(), "s1".to_string()],
+        }],
+        ..Default::default()
+    };
+    assert!(
+        dup_member.validate().is_err(),
+        "duplicate member inside a group must fail closed"
+    );
+
+    let shared_member = SheetObjectArrange {
+        groups: vec![
+            SheetObjectGroup {
+                id: "g1".to_string(),
+                members: vec!["s1".to_string(), "s2".to_string()],
+            },
+            SheetObjectGroup {
+                id: "g2".to_string(),
+                members: vec!["s1".to_string(), "s3".to_string()],
+            },
+        ],
+        ..Default::default()
+    };
+    assert!(
+        shared_member.validate().is_err(),
+        "same object in two groups must fail closed"
+    );
+}
+
+#[test]
+fn ods_preserves_zorder_with_groups_deduplicates_group_names_and_validates_on_pack() {
+    // 1. Z-order: standalone s1 is BEHIND group grp-front (s2, s3)
+    let s1 = shape_at("s1", SheetShapeKind::Rect, 20, 20);
+    let s2 = shape_at("s2", SheetShapeKind::Ellipse, 100, 20);
+    let s3 = shape_at("s3", SheetShapeKind::Diamond, 180, 20);
+    let styling = SheetStyling {
+        shapes: vec![s1, s2, s3],
+        object_arrange: SheetObjectArrange {
+            order: vec!["s1".to_string(), "s2".to_string(), "s3".to_string()],
+            groups: vec![SheetObjectGroup {
+                id: "grp-front".to_string(),
+                members: vec!["s2".to_string(), "s3".to_string()],
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let ods = OdfCodec::pack_ods_multi_styled(&[sample_sheet()], &[styling]).expect("pack ods");
+    let (_, styles) = OdfCodec::unpack_ods_with_styling(&ods).expect("unpack ods");
+    let st = &styles[0].1;
+    let p_rect = st
+        .shapes
+        .iter()
+        .position(|s| s.kind == SheetShapeKind::Rect)
+        .unwrap();
+    let p_ellipse = st
+        .shapes
+        .iter()
+        .position(|s| s.kind == SheetShapeKind::Ellipse)
+        .unwrap();
+    let id_rect = &st.shapes[p_rect].id;
+    let id_ellipse = &st.shapes[p_ellipse].id;
+    let o_rect = st
+        .object_arrange
+        .order
+        .iter()
+        .position(|id| id == id_rect)
+        .unwrap();
+    let o_ellipse = st
+        .object_arrange
+        .order
+        .iter()
+        .position(|id| id == id_ellipse)
+        .unwrap();
+    assert!(
+        o_rect < o_ellipse,
+        "standalone back shape must stay behind group on ODS roundtrip: order={:?}",
+        st.object_arrange.order
+    );
+
+    // 2. Hostile cyclic object_arrange must fail closed on ODS pack
+    let bad_styling = SheetStyling {
+        shapes: vec![shape_at("s1", SheetShapeKind::Rect, 10, 10)],
+        object_arrange: SheetObjectArrange {
+            groups: vec![
+                SheetObjectGroup {
+                    id: "g1".to_string(),
+                    members: vec!["g2".to_string()],
+                },
+                SheetObjectGroup {
+                    id: "g2".to_string(),
+                    members: vec!["g1".to_string()],
+                },
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(
+        OdfCodec::pack_ods_multi_styled(&[sample_sheet()], &[bad_styling]).is_err(),
+        "cyclic object_arrange must fail closed on ODS pack"
+    );
+
+    // 3. Duplicate nested <draw:g draw:name="Dup"> must be deduplicated without cycle
+    let dup_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+         xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" \
+         xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" office:version=\"1.3\">\
+         <office:body><office:spreadsheet><table:table table:name=\"Sheet1\">\
+         <table:shapes>\
+           <draw:g draw:name=\"Dup\">\
+             <draw:g draw:name=\"Dup\">\
+               <draw:rect svg:x=\"1cm\" svg:y=\"1cm\" svg:width=\"2cm\" svg:height=\"1cm\"/>\
+             </draw:g>\
+             <draw:rect svg:x=\"4cm\" svg:y=\"1cm\" svg:width=\"2cm\" svg:height=\"1cm\"/>\
+           </draw:g>\
+         </table:shapes>\
+         <table:table-row><table:table-cell office:value-type=\"string\"><text:p>A</text:p></table:table-cell></table:table-row>\
+         </table:table></office:spreadsheet></office:body></office:document-content>";
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        z.start_file("mimetype", opts).unwrap();
+        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
+            .unwrap();
+        z.start_file("content.xml", opts).unwrap();
+        z.write_all(dup_xml.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    let (_, dup_styles) =
+        OdfCodec::unpack_ods_with_styling(&buf.into_inner()).expect("unpack dup group names");
+    dup_styles[0]
+        .1
+        .object_arrange
+        .validate()
+        .expect("deduplicated ODS groups must be valid and acyclic");
+}
+
+#[test]
+fn xlsx_group_handles_extreme_coords_duplicate_names_and_group_limit() {
+    let base_styling = SheetStyling {
+        shapes: vec![shape_at("s1", SheetShapeKind::Rect, 20, 20)],
+        ..Default::default()
+    };
+    let base_xlsx = OoxmlCodec::pack_xlsx_multi_styled(&[sample_sheet()], &[], &[base_styling])
+        .expect("pack base xlsx");
+
+    // Replace xl/drawings/drawing1.xml with hostile extreme coords + nested duplicate group names
+    let hostile_drawing = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
+        xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+        <xdr:twoCellAnchor>\
+          <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+          <xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+          <xdr:grpSp>\
+            <xdr:nvGrpSpPr><xdr:cNvPr id=\"2\" name=\"Group 1\" hidden=\"1\"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr>\
+            <xdr:grpSpPr><a:xfrm><a:off x=\"9223372036854775807\" y=\"0\"/><a:ext cx=\"100000\" cy=\"100000\"/>\
+            <a:chOff x=\"-1\" y=\"0\"/><a:chExt cx=\"100000\" cy=\"100000\"/></a:xfrm></xdr:grpSpPr>\
+            <xdr:grpSp>\
+              <xdr:nvGrpSpPr><xdr:cNvPr id=\"3\" name=\"Group 1\"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr>\
+              <xdr:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"100000\" cy=\"100000\"/>\
+              <a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"100000\" cy=\"100000\"/></a:xfrm></xdr:grpSpPr>\
+              <xdr:sp><xdr:nvSpPr><xdr:cNvPr id=\"4\" name=\"Inner\"/><xdr:cNvSpPr/></xdr:nvSpPr>\
+              <xdr:spPr><a:xfrm><a:off x=\"9223372036854775807\" y=\"1000\"/><a:ext cx=\"50000\" cy=\"50000\"/></a:xfrm>\
+              <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp>\
+            </xdr:grpSp>\
+          </xdr:grpSp><xdr:clientData/>\
+        </xdr:twoCellAnchor></xdr:wsDr>";
+
+    let replace_drawing = |drawing_xml: &str| -> Vec<u8> {
+        let entries = ZipArchiveCodec::unpack(&base_xlsx, &ZipSecurityPolicy::default()).unwrap();
+        let parts: Vec<(String, Vec<u8>)> = entries
+            .into_iter()
+            .map(|e| {
+                let bytes = if e.path == "xl/drawings/drawing1.xml" {
+                    drawing_xml.as_bytes().to_vec()
+                } else {
+                    e.data
+                };
+                (e.path, bytes)
+            })
+            .collect();
+        ZipArchiveCodec::pack_compressed(&parts).unwrap()
+    };
+
+    let patched = replace_drawing(hostile_drawing);
+    let (_, styles) =
+        OoxmlCodec::unpack_xlsx_with_styling(&patched).expect("must not panic on extreme coords");
+    let st = &styles[0].1;
+    st.object_arrange
+        .validate()
+        .expect("duplicate nested XLSX group names must be deduplicated without cycle");
+    assert_eq!(st.shapes.len(), 1);
+    assert!(
+        st.shapes[0].hidden,
+        "hidden attribute on parent <xdr:grpSp> must propagate to child shape"
+    );
+
+    // > MAX_OBJECT_GROUPS_PER_SHEET top-level <xdr:grpSp> must fail closed
+    let mut too_many = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
+         xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">",
+    );
+    for i in 0..=(MAX_OBJECT_GROUPS_PER_SHEET) {
+        too_many.push_str(&format!(
+            "<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+             <xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+             <xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id=\"{}\" name=\"G{i}\"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr>\
+             <xdr:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1\" cy=\"1\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"1\" cy=\"1\"/></a:xfrm></xdr:grpSpPr>\
+             </xdr:grpSp><xdr:clientData/></xdr:twoCellAnchor>",
+            i + 10
+        ));
+    }
+    too_many.push_str("</xdr:wsDr>");
+    let patched_many = replace_drawing(&too_many);
+    assert!(
+        OoxmlCodec::unpack_xlsx_with_styling(&patched_many).is_err(),
+        "top-level groups over MAX_OBJECT_GROUPS_PER_SHEET must fail closed"
+    );
 }
 
 #[test]

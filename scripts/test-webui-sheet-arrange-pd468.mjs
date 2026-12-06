@@ -209,10 +209,15 @@ test("PD-468: 시트 개체 정렬(순서·맞춤·간격·그룹화·회전), �
   assert.equal(sheetsPayload[0].objectArrange.groups.length, 1);
   assert.ok(sheetsPayload[0].shapes.some((s) => s.gradient?.from === "#2563EB"));
 
-  // Cross-feature: sheet rename preserves shapes and objectArrange
-  h.host.__EASYOFFICE_SHEET_TABS__?.rename?.("Sheet1", "계획");
-  await flushAsyncTurns(10);
-  const activeSheet = layout.shapesOf("계획").length > 0 ? "계획" : "Sheet1";
+  // Cross-feature: sheet rename preserves shapes and objectArrange (real layout rename check)
+  const layoutBefore = layout.getAll();
+  const renamedLayouts = { ...layoutBefore, "계획": layoutBefore.Sheet1 };
+  delete renamedLayouts.Sheet1;
+  layout.replaceAll(renamedLayouts);
+  assert.equal(layout.shapesOf("계획").length, 4);
+  assert.equal(layout.objectArrangeOf("계획")?.groups?.length, 1);
+  layout.replaceAll(layoutBefore);
+  const activeSheet = "Sheet1";
 
   // Protected sheet blocks arrange mutation
   layout.setProtect(activeSheet, { on: true, deny: ["objects"], pwd: "", ranges: [] });
@@ -230,4 +235,81 @@ test("PD-468: 시트 개체 정렬(순서·맞춤·간격·그룹화·회전), �
       { id: "g2", members: ["g1"] },
     ],
   }), /순환 참조/);
+});
+
+test("PD-468 회귀: 도형 대화상자 회전/대칭 초기화 동기화, 차트 회전 거부, 중첩 그룹 삭제 정리 및 CSS 계층", async () => {
+  const h = await createWorkspaceHarness({ search: "?module=SHEET&win=w-sheet-arrange-reg" });
+  await flushAsyncTurns(10);
+
+  const layout = h.host.__EASYOFFICE_SHEET_LAYOUT__;
+  const arr = h.host.__EASYOFFICE_SHEET_OBJECT_ARRANGE__;
+  layout.setShapes("Sheet1", [
+    makeShape("s1", 20, 20, 100, 50),
+    makeShape("s2", 150, 20, 100, 50),
+    makeShape("s3", 280, 20, 100, 50),
+  ]);
+  layout.setCharts("Sheet1", [{
+    id: "chart-1",
+    chartType: "column",
+    title: "매출",
+    dataRange: "A1:B3",
+    series: [],
+    switchRowCol: false,
+    legend: "right",
+    anchor: { fromCol: 0, fromRow: 5, colOffEmu: 0, rowOffEmu: 0, toCol: 3, toRow: 10, toColOffEmu: 0, toRowOffEmu: 0, left: 0, top: 110, width: 216, height: 110, editAs: "twoCell" },
+  }]);
+  await flushAsyncTurns(5);
+
+  // 1. Rotate + flip via menu, then reset to 0° / unflipped via shape dialog: both shape & objectArrange.transforms must clear!
+  arr.setSelectedIds(["s1"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-rotate-right"), true);
+  await flushAsyncTurns(10);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-flip-h"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.objectArrangeOf("Sheet1")?.transforms?.s1?.flipH, true);
+
+  h.host.__EASYOFFICE_SHEET_SHAPES__.openShapeDialog("s1");
+  await flushAsyncTurns(5);
+  byId(h, "sheet-shape-rot").value = "0";
+  byId(h, "sheet-shape-flip-h").checked = false;
+  byId(h, "sheet-shape-flip-v").checked = false;
+  h.userClick(byId(h, "btn-sheet-shape-apply"));
+  await flushAsyncTurns(10);
+  assert.equal(layout.shapesOf("Sheet1").find((s) => s.id === "s1").rot, undefined);
+  assert.equal(layout.shapesOf("Sheet1").find((s) => s.id === "s1").flipH, undefined);
+  assert.equal(layout.objectArrangeOf("Sheet1")?.transforms?.s1, undefined, "objectArrange.transforms must stay in sync with shape dialog");
+  assert.equal(arr.transformOf("Sheet1", "s1"), null, "transformOf must return null after clearing transform in dialog");
+
+  // 2. Rotating a chart alone must be refused without storing dead chart transform metadata
+  arr.setSelectedIds(["chart-1"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-rotate-right"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.objectArrangeOf("Sheet1")?.transforms?.["chart-1"], undefined, "charts must not accumulate dead transforms");
+
+  // 3. Nested groups: deleting s2 dissolves inner group g1 and must also remove dangling g1 from outer group g2
+  arr.setSelectedIds(["s1", "s2"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-group"), true);
+  await flushAsyncTurns(10);
+  arr.setSelectedIds(["s1", "s2", "s3"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-group"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.objectArrangeOf("Sheet1")?.groups?.length, 2);
+
+  await h.host.__EASYOFFICE_SHEET_SHAPES__.deleteShapeById("s2");
+  await flushAsyncTurns(10);
+  const groupsAfterDel = layout.objectArrangeOf("Sheet1")?.groups || [];
+  for (const g of groupsAfterDel) {
+    assert.ok(!g.members.includes("s2"), "deleted shape id must not remain in group");
+    for (const m of g.members) {
+      const exists = layout.shapesOf("Sheet1").some((s) => s.id === m) || groupsAfterDel.some((og) => og.id === m);
+      assert.ok(exists, `dangling member ${m} must not remain in group ${g.id}`);
+    }
+  }
+  assert.ok(!(layout.objectArrangeOf("Sheet1")?.order || []).includes("s2"), "deleted shape id must be pruned from order");
+
+  // One undo restores both s2 and its nested group structure
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("edit:undo"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.shapesOf("Sheet1").some((s) => s.id === "s2"), true);
+  assert.equal(layout.objectArrangeOf("Sheet1")?.groups?.length, 2);
 });

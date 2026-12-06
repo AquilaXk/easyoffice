@@ -160,7 +160,8 @@ fn parse_opt_group_id(
     entries: &[(String, StrictJsonValue)],
 ) -> Result<Option<String>, EasyOfficeError> {
     match opt_str(entries, "groupId", "도형 groupId")? {
-        None | Some("") => Ok(None),
+        None => Ok(None),
+        Some(s) if s.trim().is_empty() => Ok(None),
         Some(s) if s.len() > MAX_OBJECT_ID_BYTES => Err(EasyOfficeError::ResourceBudgetExceeded(
             "도형 groupId 길이가 허용 상한을 초과했습니다.".to_string(),
         )),
@@ -188,7 +189,7 @@ pub(crate) fn parse_shapes(
         };
         let id = match opt_str(obj, "id", "도형 id")? {
             None => format!("shape-{}", idx + 1),
-            Some("") => return Err(invalid("도형 id가 비어 있습니다.")),
+            Some(s) if s.trim().is_empty() => return Err(invalid("도형 id가 비어 있습니다.")),
             Some(s) if s.len() > MAX_SHAPE_ID_BYTES => {
                 return Err(EasyOfficeError::ResourceBudgetExceeded(
                     "도형 id 길이가 허용 상한을 초과했습니다.".to_string(),
@@ -397,6 +398,14 @@ pub(crate) fn parse_object_arrange(
         }
         let mut map = BTreeMap::new();
         for (id, tf_val) in entries {
+            if id.trim().is_empty() {
+                return Err(invalid("개체 변형 id가 비어 있습니다."));
+            }
+            if id.len() > MAX_OBJECT_ID_BYTES {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "개체 변형 id 길이가 허용 상한({MAX_OBJECT_ID_BYTES}바이트)을 초과했습니다."
+                )));
+            }
             let Some(tf_obj) = tf_val.as_object() else {
                 return Err(invalid("개체 변형 항목이 객체여야 합니다."));
             };

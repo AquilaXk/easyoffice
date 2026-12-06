@@ -15,7 +15,9 @@ use crate::sheet_styling::sheet_media_notes::{
     MAX_SHEET_IMAGES_PER_SHEET, MAX_SHEET_IMAGE_DIM_PX, MAX_SHEET_IMAGE_NAME_BYTES,
     MAX_WORKBOOK_SHEET_IMAGES, MAX_WORKBOOK_SHEET_IMAGE_BYTES,
 };
-use crate::sheet_styling::sheet_object_arrange::{SheetObjectArrange, SheetObjectTransform};
+use crate::sheet_styling::sheet_object_arrange::{
+    SheetObjectArrange, SheetObjectTransform, MAX_OBJECT_ARRANGE_ENTRIES,
+};
 use crate::sheet_styling::sheet_row_offsets::SheetGrid;
 use crate::sheet_styling::sheet_shapes::{
     RawShapeState, SheetFloatingShape, MAX_SHEET_SHAPES_PER_SHEET, MAX_WORKBOOK_SHAPES,
@@ -173,6 +175,7 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
     let mut capture = false;
     let mut text = String::new();
     let mut group_counter = 0usize;
+    let mut used_group_ids: HashSet<String> = HashSet::new();
 
     while let Some(event) = reader.next_event()? {
         match event {
@@ -199,7 +202,12 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                     capture = false;
                 }
                 "grpSp" if cur.is_some() => {
-                    parse_grp_sp_children(&mut reader, &mut out, &mut group_counter)?;
+                    parse_grp_sp_children(
+                        &mut reader,
+                        &mut out,
+                        &mut group_counter,
+                        &mut used_group_ids,
+                    )?;
                 }
                 "from" if cur.is_some() => loc_to = Some(false),
                 "to" if cur.is_some() => loc_to = Some(true),
@@ -564,8 +572,12 @@ pub(crate) fn read_sheet_drawings(
                 if let Some(chart) = parsed_chart {
                     let cid_str = chart.id.clone();
                     charts_out.push(chart);
-                    arrange_out.order.push(cid_str.clone());
-                    if raw_anchor.hidden {
+                    if arrange_out.order.len() < MAX_OBJECT_ARRANGE_ENTRIES {
+                        arrange_out.order.push(cid_str.clone());
+                    }
+                    if raw_anchor.hidden
+                        && arrange_out.hidden_ids.len() < MAX_OBJECT_ARRANGE_ENTRIES
+                    {
                         arrange_out.hidden_ids.push(cid_str);
                     }
                 } else {
@@ -648,11 +660,15 @@ pub(crate) fn read_sheet_drawings(
                     image: rich_img,
                     anchor,
                 });
-                arrange_out.order.push(img_id.clone());
-                if raw_anchor.hidden {
+                if arrange_out.order.len() < MAX_OBJECT_ARRANGE_ENTRIES {
+                    arrange_out.order.push(img_id.clone());
+                }
+                if raw_anchor.hidden && arrange_out.hidden_ids.len() < MAX_OBJECT_ARRANGE_ENTRIES {
                     arrange_out.hidden_ids.push(img_id.clone());
                 }
-                if !raw_anchor.transform.is_identity() {
+                if !raw_anchor.transform.is_identity()
+                    && arrange_out.transforms.len() < MAX_OBJECT_ARRANGE_ENTRIES
+                {
                     arrange_out
                         .transforms
                         .insert(img_id.clone(), raw_anchor.transform);
@@ -693,16 +709,22 @@ pub(crate) fn read_sheet_drawings(
                     flip_v: shape.flip_v,
                 };
                 shapes_out.push(shape);
-                arrange_out.order.push(sh_id.clone());
-                if shape_hidden {
+                if arrange_out.order.len() < MAX_OBJECT_ARRANGE_ENTRIES {
+                    arrange_out.order.push(sh_id.clone());
+                }
+                if shape_hidden && arrange_out.hidden_ids.len() < MAX_OBJECT_ARRANGE_ENTRIES {
                     arrange_out.hidden_ids.push(sh_id.clone());
                 }
-                if !sh_tf.is_identity() {
+                if !sh_tf.is_identity() && arrange_out.transforms.len() < MAX_OBJECT_ARRANGE_ENTRIES
+                {
                     arrange_out.transforms.insert(sh_id.clone(), sh_tf);
                 }
                 record_group_membership(arrange_out, &sh_id, &raw_anchor.group_chain)?;
             }
         }
+    }
+    if !arrange_out.is_empty() {
+        arrange_out.validate()?;
     }
     Ok((charts_rejected, images_rejected, shapes_rejected))
 }

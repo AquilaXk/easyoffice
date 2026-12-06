@@ -411,13 +411,48 @@ impl GroupFrame {
         if self.ch_ext_cx <= 0 || self.ch_ext_cy <= 0 || self.ext_cx <= 0 || self.ext_cy <= 0 {
             return (x, y, cx, cy);
         }
+        const MAX_EMU: f64 = 500_000_000_000_000.0;
         let sx = self.ext_cx as f64 / self.ch_ext_cx as f64;
         let sy = self.ext_cy as f64 / self.ch_ext_cy as f64;
-        let nx = self.off_x + ((x - self.ch_off_x) as f64 * sx).round() as i64;
-        let ny = self.off_y + ((y - self.ch_off_y) as f64 * sy).round() as i64;
-        let nw = (cx as f64 * sx).round() as i64;
-        let nh = (cy as f64 * sy).round() as i64;
-        (nx, ny, nw.max(1), nh.max(1))
+        let dx = ((x as f64 - self.ch_off_x as f64) * sx)
+            .round()
+            .clamp(-MAX_EMU, MAX_EMU) as i64;
+        let dy = ((y as f64 - self.ch_off_y as f64) * sy)
+            .round()
+            .clamp(-MAX_EMU, MAX_EMU) as i64;
+        let nx = self.off_x.saturating_add(dx);
+        let ny = self.off_y.saturating_add(dy);
+        let nw = ((cx as f64) * sx).round().clamp(1.0, MAX_EMU) as i64;
+        let nh = ((cy as f64) * sy).round().clamp(1.0, MAX_EMU) as i64;
+        (nx, ny, nw, nh)
+    }
+}
+
+fn alloc_unique_group_id(
+    preferred: Option<&str>,
+    counter: usize,
+    used: &mut HashSet<String>,
+) -> String {
+    let collides_leaf =
+        |s: &str| s.starts_with("shape-") || s.starts_with("pic-") || s.starts_with("chart-");
+    if let Some(raw) = preferred.map(str::trim).filter(|s| !s.is_empty()) {
+        let base = truncate_id(raw);
+        if !collides_leaf(&base) && used.insert(base.clone()) {
+            return base;
+        }
+        let suffixed = format!("{}-{counter}", truncate_id(&base));
+        let candidate = truncate_id(&suffixed);
+        if !collides_leaf(&candidate) && used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    let mut seq = counter;
+    loop {
+        let fallback = format!("grp-{seq}");
+        if used.insert(fallback.clone()) {
+            return fallback;
+        }
+        seq = seq.saturating_add(1);
     }
 }
 
@@ -427,21 +462,31 @@ pub(super) fn parse_grp_sp_children(
     reader: &mut XmlReader<'_>,
     out: &mut Vec<DrawingAnchorRaw>,
     group_counter: &mut usize,
+    used_group_ids: &mut HashSet<String>,
 ) -> Result<(), EasyOfficeError> {
     struct GrpState {
         name: String,
         frame: GroupFrame,
         in_nv: bool,
         in_grp_sp_pr: bool,
+        hidden: bool,
+        seq: usize,
     }
-    let mut stack: Vec<GrpState> = vec![{
-        *group_counter += 1;
-        GrpState {
-            name: format!("grp-{}", *group_counter),
-            frame: GroupFrame::default(),
-            in_nv: false,
-            in_grp_sp_pr: false,
-        }
+    *group_counter += 1;
+    if *group_counter > MAX_OBJECT_GROUPS_PER_SHEET {
+        return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+            "시트 개체 그룹 수가 허용 상한({MAX_OBJECT_GROUPS_PER_SHEET})을 초과했습니다."
+        )));
+    }
+    let root_seq = *group_counter;
+    let root_name = alloc_unique_group_id(None, root_seq, used_group_ids);
+    let mut stack: Vec<GrpState> = vec![GrpState {
+        name: root_name,
+        frame: GroupFrame::default(),
+        in_nv: false,
+        in_grp_sp_pr: false,
+        hidden: false,
+        seq: root_seq,
     }];
     let mut child: Option<(DrawingAnchorRaw, i64, i64, i64, i64, bool)> = None;
 
@@ -532,11 +577,15 @@ pub(super) fn parse_grp_sp_children(
                                 "시트 개체 그룹 수가 허용 상한({MAX_OBJECT_GROUPS_PER_SHEET})을 초과했습니다."
                             )));
                         }
+                        let seq = *group_counter;
+                        let gname = alloc_unique_group_id(None, seq, used_group_ids);
                         stack.push(GrpState {
-                            name: format!("grp-{}", *group_counter),
+                            name: gname,
                             frame: GroupFrame::default(),
                             in_nv: false,
                             in_grp_sp_pr: false,
+                            hidden: false,
+                            seq,
                         });
                     }
                     "nvGrpSpPr" => {
@@ -550,14 +599,21 @@ pub(super) fn parse_grp_sp_children(
                         }
                     }
                     "cNvPr" if stack.last().is_some_and(|g| g.in_nv) => {
-                        if let (Some(top), Some(n)) = (
-                            stack.last_mut(),
-                            attrs
+                        if let Some(top) = stack.last_mut() {
+                            if attrs
+                                .get("hidden")
+                                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                            {
+                                top.hidden = true;
+                            }
+                            if let Some(n) = attrs
                                 .get("name")
                                 .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty()),
-                        ) {
-                            top.name = truncate_id(&n);
+                                .filter(|s| !s.is_empty())
+                            {
+                                used_group_ids.remove(&top.name);
+                                top.name = alloc_unique_group_id(Some(&n), top.seq, used_group_ids);
+                            }
                         }
                     }
                     "off" if stack.last().is_some_and(|g| g.in_grp_sp_pr) => {
@@ -648,9 +704,15 @@ pub(super) fn parse_grp_sp_children(
                     }
                     let done = (tag == "sp" && raw.shape.has_sp) || (tag == "pic" && raw.has_pic);
                     if done {
-                        let (mut raw, mut bx, mut by, mut bw, mut bh, _) = child.take().unwrap();
+                        let Some((mut raw, mut bx, mut by, mut bw, mut bh, _)) = child.take()
+                        else {
+                            continue;
+                        };
                         for frame in stack.iter().rev() {
                             (bx, by, bw, bh) = frame.frame.map_box((bx, by, bw, bh));
+                        }
+                        if stack.iter().any(|g| g.hidden) {
+                            raw.hidden = true;
                         }
                         raw.pos_x = Some(bx.max(0) as u64);
                         raw.pos_y = Some(by.max(0) as u64);

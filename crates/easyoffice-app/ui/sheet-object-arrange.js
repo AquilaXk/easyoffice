@@ -5,11 +5,8 @@
 (function (host) {
   "use strict";
 
-  const DIALOG = "sheet-select-dialog";
   const MODE = "objects";
-  const MIME = "text/plain";
   const MAX_POS_PX = 50000000;
-  const MAX_NAME_LEN = 128;
   const Z_BASE = 10;
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -26,8 +23,65 @@
     return parts.join(" ");
   }
 
-  function cleanName(raw) {
-    return String(raw ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, MAX_NAME_LEN);
+  function pruneGroupsFixpoint(rawGroups, validIds) {
+    let groups = (Array.isArray(rawGroups) ? rawGroups : []).map((g) => ({
+      id: g.id,
+      members: Array.isArray(g.members) ? g.members.slice() : [],
+    }));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const groupIds = new Set(groups.map((g) => g.id));
+      const next = [];
+      for (const g of groups) {
+        const kept = g.members.filter((m) => validIds.has(m) || groupIds.has(m));
+        if (kept.length !== g.members.length) changed = true;
+        if (kept.length >= 2) next.push({ id: g.id, members: kept });
+        else changed = true;
+      }
+      groups = next;
+    }
+    return groups;
+  }
+
+  function compactArrange(arrange) {
+    if (!arrange) return null;
+    const order = Array.isArray(arrange.order) ? arrange.order : [];
+    const hiddenIds = Array.isArray(arrange.hiddenIds) ? arrange.hiddenIds : [];
+    const transforms = arrange.transforms && typeof arrange.transforms === "object" ? arrange.transforms : {};
+    const groups = Array.isArray(arrange.groups) ? arrange.groups : [];
+    if (!order.length && !hiddenIds.length && Object.keys(transforms).length === 0 && !groups.length) return null;
+    const out = {};
+    if (order.length) out.order = order;
+    if (hiddenIds.length) out.hiddenIds = hiddenIds;
+    if (Object.keys(transforms).length > 0) out.transforms = transforms;
+    if (groups.length) out.groups = groups;
+    return out;
+  }
+
+  function syncArrangeTransform(arrange, id, rot, flipH, flipV) {
+    const base = arrange ? structuredClone(arrange) : {};
+    const transforms = { ...(base.transforms || {}) };
+    const r = ((Math.round(Number(rot) || 0) % 360) + 360) % 360;
+    if (r !== 0 || flipH === true || flipV === true) {
+      transforms[id] = { rot: r, flipH: flipH === true, flipV: flipV === true };
+    } else {
+      delete transforms[id];
+    }
+    return compactArrange({ ...base, transforms });
+  }
+
+  function pruneArrangeWithout(arrange, removedId, remainingIds) {
+    if (!arrange) return null;
+    const base = structuredClone(arrange);
+    const order = (base.order || []).filter((x) => x !== removedId);
+    const hiddenIds = (base.hiddenIds || []).filter((x) => x !== removedId);
+    const transforms = { ...(base.transforms || {}) };
+    delete transforms[removedId];
+    const validIds = new Set(remainingIds);
+    validIds.delete(removedId);
+    const groups = pruneGroupsFixpoint(base.groups, validIds);
+    return compactArrange({ order, hiddenIds, transforms, groups });
   }
 
   function createSheetObjectArrange(deps) {
@@ -44,27 +98,20 @@
 
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
     const grpApi = host.__EASYOFFICE_SLIDE_GROUP__;
-    const paneRules = host.__EASYOFFICE_SLIDE_SELECT_PANE_RULES__;
     const selectRules = host.__EASYOFFICE_SLIDE_SELECT_OBJECTS_RULES__;
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
-    const icons = host.__EASYOFFICE_ICONS__;
     const $ = (id) => document.getElementById(id);
 
     let bound = false;
     let selectedIds = [];
     let activeSheet = null;
-    let dragId = null;
-    let editing = false;
     let band = null;
+    let selectPane = null;
     const lastDissolved = new Map();
 
     function say(msg) {
       const fb = $("status-command-feedback");
       if (fb) fb.textContent = msg;
-    }
-
-    function paneNote(msg) {
-      kit.note("sheet-select-status", msg);
     }
 
     function isProtected(sheet, notifyUser) {
@@ -187,11 +234,7 @@
       }
 
       const validIds = new Set(byId.keys());
-      const rawGroups = Array.isArray(arrange.groups) ? arrange.groups : [];
-      const groupIds = new Set(rawGroups.map((g) => g.id));
-      const groups = rawGroups
-        .map((g) => ({ id: g.id, members: g.members.filter((m) => validIds.has(m) || groupIds.has(m)) }))
-        .filter((g) => g.members.length >= 2);
+      const groups = pruneGroupsFixpoint(arrange.groups, validIds);
 
       return { charts, images, shapes, elements, groups, byId };
     }
@@ -280,7 +323,7 @@
       for (const card of document.querySelectorAll("#sheet-chart-layer .sheet-chart-card")) {
         card.classList.toggle("is-selected", set.has(card.dataset.chartId));
       }
-      if ($(DIALOG)?.open) renderPane();
+      if (selectPane?.isOpen()) selectPane.render();
     }
 
     function reconcileSelection(sheet) {
@@ -534,9 +577,14 @@
       const sheet = getActiveSheetName();
       if (isProtected(sheet, true) || !grpApi) return false;
       const snap = buildSnapshot(sheet);
-      const els = selectedIds.map((id) => snap.byId.get(id)).filter(Boolean);
-      if (els.length === 0) {
+      const selected = selectedIds.map((id) => snap.byId.get(id)).filter(Boolean);
+      if (selected.length === 0) {
         say("회전할 개체를 먼저 선택하세요.");
+        return false;
+      }
+      const els = selected.filter((e) => e.kind !== "chart");
+      if (els.length === 0) {
+        say("차트는 회전하거나 대칭할 수 없습니다.");
         return false;
       }
       grpApi.transform(els, change);
@@ -642,152 +690,28 @@
       if (expanded.size > 0) say(`개체 ${expanded.size}개를 선택했습니다.`);
     }
 
-    // ---- 선택 창 (#sheet-select-dialog) ---------------------------------------------------------
+    // ---- 선택 창 (#sheet-select-dialog, delegated to sheet-select-pane.js) ----------------------
 
-    function buildPaneRow(el) {
-      const li = document.createElement("li");
-      li.dataset.id = el.id;
-      li.draggable = true;
-      li.setAttribute("role", "option");
-      li.setAttribute("aria-selected", String(selectedIds.includes(el.id)));
-      li.className = "slide-select-row" + (el.hidden ? " is-hidden" : "");
-      const eye = document.createElement("button");
-      eye.type = "button";
-      eye.className = "slide-select-eye";
-      eye.dataset.eye = el.id;
-      eye.setAttribute("aria-pressed", String(!el.hidden));
-      eye.setAttribute("aria-label", el.name + (el.hidden ? " 표시" : " 숨기기"));
-      eye.title = el.hidden ? "표시" : "숨기기";
-      icons?.setIcon(document, eye, el.hidden ? "eye-off" : "eye");
-      const name = document.createElement("span");
-      name.className = "slide-select-name";
-      name.textContent = el.name;
-      li.appendChild(eye);
-      li.appendChild(name);
-      return li;
-    }
-
-    function renderPane() {
-      const list = $("sheet-select-list");
-      if (!list) return;
-      const sheet = getActiveSheetName();
-      const snap = buildSnapshot(sheet);
-      const frontList = paneRules ? paneRules.frontFirst(snap.elements) : [...snap.elements].reverse();
-      list.replaceChildren(...frontList.map(buildPaneRow));
-      for (const id of ["btn-sheet-select-show-all", "btn-sheet-select-hide-all"]) {
-        const btn = $(id);
-        if (btn) btn.disabled = snap.elements.length === 0;
+    function getSelectPane() {
+      if (!selectPane && typeof host.__EASYOFFICE_CREATE_SHEET_SELECT_PANE__ === "function") {
+        selectPane = host.__EASYOFFICE_CREATE_SHEET_SELECT_PANE__({
+          document,
+          kit,
+          getActiveSheetName,
+          isProtected,
+          buildSnapshot,
+          commitSnapshot,
+          reconcileSelection,
+          getSelectedIds: () => selectedIds.slice(),
+          selectObject,
+        });
       }
-    }
-
-    async function toggleVisible(id) {
-      const sheet = getActiveSheetName();
-      if (isProtected(sheet, true)) return;
-      const snap = buildSnapshot(sheet);
-      const el = snap.byId.get(id);
-      if (!el) return;
-      el.hidden = !el.hidden;
-      await commitSnapshot(sheet, snap);
-      renderPane();
-      paneNote(el.name + (el.hidden ? ": 숨김" : ": 표시"));
-    }
-
-    async function setAllVisible(hidden) {
-      const sheet = getActiveSheetName();
-      if (isProtected(sheet, true)) return;
-      const snap = buildSnapshot(sheet);
-      if (!snap.elements.some((e) => e.hidden !== hidden)) return;
-      for (const el of snap.elements) el.hidden = hidden;
-      await commitSnapshot(sheet, snap);
-      renderPane();
-      paneNote(hidden ? "모든 개체를 숨겼습니다." : "모든 개체를 표시했습니다.");
-    }
-
-    async function moveOrderTo(nextOrder) {
-      const sheet = getActiveSheetName();
-      if (isProtected(sheet, true)) return;
-      const snap = buildSnapshot(sheet);
-      const byId = snap.byId;
-      snap.elements = nextOrder.map((id) => byId.get(id)).filter(Boolean);
-      await commitSnapshot(sheet, snap);
-      renderPane();
-      paneNote("순서를 바꿨습니다.");
-    }
-
-    async function shiftSingle(id, delta) {
-      const sheet = getActiveSheetName();
-      const snap = buildSnapshot(sheet);
-      const order = snap.elements.map((e) => e.id);
-      const i = order.indexOf(id);
-      const j = i + delta;
-      if (i < 0 || j < 0 || j >= order.length) return;
-      [order[i], order[j]] = [order[j], order[i]];
-      await moveOrderTo(order);
-    }
-
-    function startRename(id) {
-      const sheet = getActiveSheetName();
-      if (isProtected(sheet, true) || editing) return;
-      const list = $("sheet-select-list");
-      const li = [...(list?.children ?? [])].find((r) => r.dataset.id === id);
-      const snap = buildSnapshot(sheet);
-      const el = snap.byId.get(id);
-      if (!li || !el) return;
-      const span = li.querySelector(".slide-select-name");
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "sheet-tab-edit slide-select-edit";
-      input.value = el.name;
-      input.maxLength = MAX_NAME_LEN;
-      input.setAttribute("aria-label", "개체 이름");
-      span.hidden = true;
-      span.before(input);
-      editing = true;
-      let done = false;
-      const finish = (commit) => {
-        if (done) return;
-        done = true;
-        editing = false;
-        const text = cleanName(input.value);
-        input.remove();
-        if (commit && text && text !== el.name) {
-          const curSnap = buildSnapshot(sheet);
-          const target = curSnap.byId.get(id);
-          if (target) {
-            if (target.kind === "chart") target.raw.title = text;
-            else target.raw.name = text;
-            void commitSnapshot(sheet, curSnap).then(() => {
-              renderPane();
-              paneNote("이름을 바꿨습니다.");
-            });
-            return;
-          }
-        }
-        renderPane();
-      };
-      input.addEventListener("keydown", (ev) => {
-        ev.stopPropagation?.();
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          finish(true);
-        } else if (ev.key === "Escape") {
-          ev.preventDefault();
-          finish(false);
-        }
-      });
-      input.addEventListener("blur", () => finish(true));
-      input.focus();
-      input.select?.();
+      return selectPane;
     }
 
     function openSelectPane() {
       ensureBound();
-      const sheet = getActiveSheetName();
-      reconcileSelection(sheet);
-      const snap = buildSnapshot(sheet);
-      paneNote(snap.elements.length === 0 ? "이 시트에는 개체가 없습니다." : "");
-      renderPane();
-      kit.openDialog(DIALOG);
+      getSelectPane()?.open();
     }
 
     function onGlobalKeydown(ev) {
@@ -810,61 +734,10 @@
       viewport()?.addEventListener("mousedown", onBandDown, true);
       document.addEventListener("keydown", onGlobalKeydown);
       host.addEventListener?.("blur", cancelBand);
-
-      const list = $("sheet-select-list");
-      list?.addEventListener("click", (ev) => {
-        const eye = ev.target?.closest?.("[data-eye]");
-        if (eye) return void toggleVisible(eye.dataset.eye);
-        const li = ev.target?.closest?.("li[data-id]");
-        if (!li || ev.target?.closest?.("input")) return;
-        selectObject(li.dataset.id, { additive: Boolean(ev.shiftKey || ev.ctrlKey || ev.metaKey), raw: true });
-        renderPane();
-      });
-      list?.addEventListener("dblclick", (ev) => {
-        const li = ev.target?.closest?.("li[data-id]");
-        if (li && !ev.target?.closest?.("[data-eye], input")) startRename(li.dataset.id);
-      });
-      list?.addEventListener("dragstart", (ev) => {
-        const li = ev.target?.closest?.("li[data-id]");
-        if (!li || editing) return;
-        dragId = li.dataset.id;
-        ev.dataTransfer?.setData?.(MIME, dragId);
-        if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "move";
-      });
-      list?.addEventListener("dragover", (ev) => {
-        if (dragId && ev.target?.closest?.("li[data-id]")) {
-          ev.preventDefault();
-          if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
-        }
-      });
-      list?.addEventListener("drop", (ev) => {
-        const target = ev.target?.closest?.("li[data-id]");
-        const id = dragId;
-        dragId = null;
-        if (!id || !target || !paneRules) return;
-        ev.preventDefault();
-        const order = buildSnapshot(getActiveSheetName()).elements.map((e) => e.id);
-        const next = paneRules.reorder(order, id, target.dataset.id, order.indexOf(id) > order.indexOf(target.dataset.id));
-        if (next) void moveOrderTo(next);
-      });
-      list?.addEventListener("dragend", () => { dragId = null; });
-
-      const picked = () => selectedIds.at(-1) || null;
-      $("btn-sheet-select-front")?.addEventListener("click", () => { const id = picked(); if (id) void shiftSingle(id, 1); });
-      $("btn-sheet-select-back")?.addEventListener("click", () => { const id = picked(); if (id) void shiftSingle(id, -1); });
-      $("btn-sheet-select-rename")?.addEventListener("click", () => {
-        const id = picked();
-        if (id) startRename(id);
-        else paneNote("이름을 바꿀 개체를 먼저 고르세요.");
-      });
-      $("btn-sheet-select-show-all")?.addEventListener("click", () => void setAllVisible(false));
-      $("btn-sheet-select-hide-all")?.addEventListener("click", () => void setAllVisible(true));
-      $(DIALOG)?.querySelectorAll?.("[data-dialog-close]").forEach((b) =>
-        b.addEventListener("click", () => kit.closeDialog(DIALOG))
-      );
+      getSelectPane()?.bind();
       layoutApi.onChange(() => {
         reconcileSelection(getActiveSheetName());
-        if ($(DIALOG)?.open) renderPane();
+        if (selectPane?.isOpen()) selectPane.render();
       });
     }
 
@@ -908,6 +781,15 @@
       openSelectPane,
       setSelectObjectsMode,
       isSelectObjectsMode: modeOn,
+      syncArrangeTransform,
+      pruneArrangeWithout: (sheet, removedId) => {
+        const remaining = [
+          ...layoutApi.chartsOf(sheet).map((c) => c.id),
+          ...layoutApi.imagesOf(sheet).map((im) => im.id),
+          ...layoutApi.shapesOf(sheet).map((s) => s.id),
+        ];
+        return pruneArrangeWithout(layoutApi.objectArrangeOf(sheet), removedId, remaining);
+      },
       syncLayer: () => {
         reconcileSelection(getActiveSheetName());
         syncSelectedDom();

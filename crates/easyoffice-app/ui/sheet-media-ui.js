@@ -121,12 +121,16 @@
       return n;
     }
 
-    function commitImagesMutation(sheet, nextImages) {
+    function commitImagesMutation(sheet, nextImages, nextArrange) {
       return enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
         const step = sheetHistory.begin({ parts: ["sheetLayout"] });
-        layoutApi.setImages(sheet, nextImages);
+        if (nextArrange !== undefined) {
+          layoutApi.setFloatingObjects(sheet, { images: nextImages, objectArrange: nextArrange });
+        } else {
+          layoutApi.setImages(sheet, nextImages);
+        }
         sheetHistory.commit(step);
       });
     }
@@ -221,7 +225,9 @@
       const next = current.filter((im) => im.id !== imageId);
       if (next.length === current.length) return false;
       if (selectedImageId === imageId) selectedImageId = null;
-      await commitImagesMutation(sheet, next);
+      const arr = arrangeApi();
+      const nextArrange = arr ? arr.pruneArrangeWithout(sheet, imageId) : undefined;
+      await commitImagesMutation(sheet, next, nextArrange);
       focusAnchor?.();
       say("그림 삭제");
       return true;
@@ -294,12 +300,17 @@
       activeDrag = null;
       document.removeEventListener("mousemove", onDragMove);
       document.removeEventListener("mouseup", onDragEnd);
-      if (!drag.moved) return;
+      const arr = arrangeApi();
+      if (!drag.moved) {
+        if (!drag.shiftKey && arr && arr.getSelectedIds().length > 1) {
+          arr.selectObject(drag.imageId, { additive: false });
+        }
+        return;
+      }
       if (isProtected(drag.sheet, false)) {
         syncLayer();
         return;
       }
-      const arr = arrangeApi();
       if (drag.kind === "move" && arr && arr.getSelectedIds().length > 1 && arr.isSelected(drag.imageId)) {
         const dx = drag.gx - drag.origGx;
         const dy = drag.gy - drag.origGy;
@@ -371,6 +382,7 @@
         sheet,
         imageId: img.id,
         card,
+        shiftKey: Boolean(ev.shiftKey),
         startX: Number(ev.clientX) || 0,
         startY: Number(ev.clientY) || 0,
         origGx: gx,

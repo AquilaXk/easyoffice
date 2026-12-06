@@ -111,11 +111,15 @@
       return refs.refOf(sel.r1, sel.c1) + ":" + refs.refOf(Math.min(grid.MAX_ROWS, sel.r1 + 4), Math.min(grid.MAX_COLS, sel.c1 + 2));
     }
 
-    function commitChartsMutation(sheet, nextCharts) {
+    function commitChartsMutation(sheet, nextCharts, nextArrange) {
       return enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         const step = sheetHistory.begin({ parts: ["sheetLayout"] });
-        layoutApi.setCharts(sheet, nextCharts);
+        if (nextArrange !== undefined) {
+          layoutApi.setFloatingObjects(sheet, { charts: nextCharts, objectArrange: nextArrange });
+        } else {
+          layoutApi.setCharts(sheet, nextCharts);
+        }
         sheetHistory.commit(step);
       });
     }
@@ -230,7 +234,9 @@
       const next = current.filter((c) => c.id !== chartId);
       if (next.length === current.length) return false;
       if (selectedChartId === chartId) selectedChartId = null;
-      await commitChartsMutation(sheet, next);
+      const arr = arrangeApi();
+      const nextArrange = arr ? arr.pruneArrangeWithout(sheet, chartId) : undefined;
+      await commitChartsMutation(sheet, next, nextArrange);
       focusAnchor?.();
       return true;
     }
@@ -241,12 +247,17 @@
       activeDrag = null;
       document.removeEventListener("mousemove", onDragMove);
       document.removeEventListener("mouseup", onDragEnd);
-      if (!drag.moved) return;
+      const arr = arrangeApi();
+      if (!drag.moved) {
+        if (!drag.shiftKey && arr && arr.getSelectedIds().length > 1) {
+          arr.selectObject(drag.chartId, { additive: false });
+        }
+        return;
+      }
       if (isProtected(drag.sheet, false)) {
         syncLayer();
         return;
       }
-      const arr = arrangeApi();
       if (drag.kind === "move" && arr && arr.getSelectedIds().length > 1 && arr.isSelected(drag.chartId)) {
         const dx = drag.left - drag.origLeft;
         const dy = drag.top - drag.origTop;
@@ -324,6 +335,7 @@
         chartId: chart.id,
         chart,
         card,
+        shiftKey: Boolean(ev.shiftKey),
         startX: Number(ev.clientX) || 0,
         startY: Number(ev.clientY) || 0,
         origLeft: rect.gx,

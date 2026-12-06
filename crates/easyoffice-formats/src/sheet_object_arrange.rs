@@ -141,6 +141,7 @@ impl SheetObjectArrange {
             }
         }
         let mut by_id: HashMap<&str, &[String]> = HashMap::with_capacity(self.groups.len());
+        let mut parent_of: HashSet<&str> = HashSet::new();
         for g in &self.groups {
             check_object_id(&g.id)?;
             if g.members.len() > MAX_OBJECT_GROUP_MEMBERS {
@@ -150,8 +151,21 @@ impl SheetObjectArrange {
                     g.members.len()
                 )));
             }
+            let mut local_seen: HashSet<&str> = HashSet::with_capacity(g.members.len());
             for m in &g.members {
                 check_object_id(m)?;
+                if !local_seen.insert(m.as_str()) {
+                    return Err(EasyOfficeError::InvalidArgument(format!(
+                        "개체 그룹 '{}'에 중복 구성원 '{}'이 있습니다.",
+                        g.id, m
+                    )));
+                }
+                if !parent_of.insert(m.as_str()) {
+                    return Err(EasyOfficeError::InvalidArgument(format!(
+                        "개체 '{}'이 둘 이상의 그룹에 중복 소속되어 있습니다.",
+                        m
+                    )));
+                }
             }
             if by_id.insert(g.id.as_str(), &g.members).is_some() {
                 return Err(EasyOfficeError::InvalidArgument(format!(

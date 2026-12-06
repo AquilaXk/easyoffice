@@ -164,12 +164,16 @@
       return n;
     }
 
-    function commitShapesMutation(sheet, nextShapes) {
+    function commitShapesMutation(sheet, nextShapes, nextArrange) {
       return enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
         const step = sheetHistory.begin({ parts: ["sheetLayout"] });
-        layoutApi.setShapes(sheet, nextShapes);
+        if (nextArrange !== undefined) {
+          layoutApi.setFloatingObjects(sheet, { shapes: nextShapes, objectArrange: nextArrange });
+        } else {
+          layoutApi.setShapes(sheet, nextShapes);
+        }
         sheetHistory.commit(step);
       });
     }
@@ -230,7 +234,9 @@
       const next = current.filter((s) => s.id !== shapeId);
       if (next.length === current.length) return false;
       if (selectedShapeId === shapeId) selectedShapeId = null;
-      await commitShapesMutation(sheet, next);
+      const arr = arrangeApi();
+      const nextArrange = arr ? arr.pruneArrangeWithout(sheet, shapeId) : undefined;
+      await commitShapesMutation(sheet, next, nextArrange);
       focusAnchor?.();
       say("도형 삭제");
       return true;
@@ -265,9 +271,10 @@
       kit.setChecked("sheet-shape-italic", existing?.italic === true);
       kit.setVal("sheet-shape-width", String(Math.round(rect.w)));
       kit.setVal("sheet-shape-height", String(Math.round(rect.h)));
-      kit.setVal("sheet-shape-rot", String(existing?.rot ?? 0));
-      kit.setChecked("sheet-shape-flip-h", existing?.flipH === true);
-      kit.setChecked("sheet-shape-flip-v", existing?.flipV === true);
+      const curTf = existing ? arrangeApi()?.transformOf(sheet, existing.id) : null;
+      kit.setVal("sheet-shape-rot", String(existing?.rot ?? curTf?.rot ?? 0));
+      kit.setChecked("sheet-shape-flip-h", existing?.flipH === true || curTf?.flipH === true);
+      kit.setChecked("sheet-shape-flip-v", existing?.flipV === true || curTf?.flipV === true);
       const delBtn = $("btn-sheet-shape-delete");
       if (delBtn) delBtn.hidden = !existing;
       setDialogStatus("");
@@ -345,7 +352,11 @@
       if (flipV) updated.flipV = true;
       else delete updated.flipV;
       next[idx] = updated;
-      await commitShapesMutation(sheet, next);
+      const arr = arrangeApi();
+      const nextArrange = arr
+        ? arr.syncArrangeTransform(layoutApi.objectArrangeOf(sheet), updated.id, rot, flipH, flipV)
+        : undefined;
+      await commitShapesMutation(sheet, next, nextArrange);
       kit.closeDialog("sheet-shape-dialog");
       say("도형 서식 변경");
     }
@@ -370,6 +381,7 @@
         sheet,
         shapeId: shape.id,
         card,
+        shiftKey: Boolean(ev.shiftKey),
         startX: Number(ev.clientX) || 0,
         startY: Number(ev.clientY) || 0,
         origGx: rect.gx,
@@ -407,8 +419,13 @@
       if (!activeDrag) return;
       const drag = activeDrag;
       activeDrag = null;
-      if (!drag.moved) return;
       const arr = arrangeApi();
+      if (!drag.moved) {
+        if (!drag.shiftKey && arr && arr.getSelectedIds().length > 1) {
+          arr.selectObject(drag.shapeId, { additive: false });
+        }
+        return;
+      }
       if (drag.mode === "move" && arr && arr.getSelectedIds().length > 1 && arr.isSelected(drag.shapeId)) {
         const dx = drag.curGx - drag.origGx;
         const dy = drag.curGy - drag.origGy;
@@ -435,7 +452,7 @@
       }
     }
 
-    function buildShapeCard(sheet, shape) {
+    function buildShapeCard(sheet, shape, shapeIdx) {
       const rect = contentRectOf(shape.anchor);
       const pos = screenPosOf(rect.gx, rect.gy);
       const arr = arrangeApi();
@@ -461,7 +478,7 @@
       svg.setAttribute("preserveAspectRatio", "none");
       const geom = buildShapeGeometry(document, shape.kind, rect.w, rect.h);
       if (shape.gradient && shape.fill !== "none") {
-        const gradId = "eo-sg-" + String(shape.id).replace(/[^a-zA-Z0-9_-]/g, "_");
+        const gradId = "eo-sg-" + shapeIdx + "-" + String(shape.id).replace(/[^a-zA-Z0-9_-]/g, "_");
         const defs = svgEl(document, "defs");
         const lg = svgEl(document, "linearGradient");
         lg.setAttribute("id", gradId);
@@ -586,7 +603,7 @@
       }
       if (selectedShapeId && !shapes.some((s) => s.id === selectedShapeId)) selectedShapeId = null;
       layer.hidden = false;
-      for (const sh of shapes) layer.appendChild(buildShapeCard(sheet, sh));
+      shapes.forEach((sh, i) => layer.appendChild(buildShapeCard(sheet, sh, i)));
     }
 
     function ensureBound() {
