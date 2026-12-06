@@ -16,6 +16,11 @@ runs:
       run: |
         set -euo pipefail
         export DEBIAN_FRONTEND=noninteractive
+        # Persist bounded network retries and stall timeouts for every later apt-get in the job.
+        printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
+          | sudo tee /etc/apt/apt.conf.d/80-ci-network > /dev/null
+        # Skip man-db re-indexing on CI runners where manual pages are never read.
+        sudo rm -f /var/lib/man-db/auto-update
         packages=(
           build-essential
           curl
@@ -36,13 +41,13 @@ runs:
         )
         max_attempts=3
         for attempt in $(seq 1 "$max_attempts"); do
-          if sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y --fix-missing "${packages[@]}"; then
+          if sudo timeout -k 10 120 apt-get update -qq && sudo timeout -k 10 480 apt-get install -y --fix-missing "${packages[@]}"; then
             exit 0
           fi
           if [ "$attempt" -eq "$max_attempts" ]; then
             echo "apt-get install failed after ${max_attempts} attempts" >&2
             exit 1
           fi
-          echo "apt-get attempt ${attempt}/${max_attempts} failed; retrying after 10s..." >&2
-          sleep 10
+          echo "apt-get attempt ${attempt}/${max_attempts} failed; refreshing index and retrying..." >&2
+          sleep $((attempt * 5))
         done

@@ -6,6 +6,7 @@ on:
       - main
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
@@ -209,7 +210,10 @@ jobs:
   verify:
     name: verify
     runs-on: macos-15
-    timeout-minutes: 80
+    # Quick Look crate checks and the universal Quick Look build run in parallel in `verify-quicklook`
+    # (PD-466), and CI bundling disables thin-LTO / single-CGU (kept in release.yml), cutting this job
+    # well below the former 80 min ceiling.
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -226,10 +230,18 @@ jobs:
         id: rust
         uses: ./.github/actions/setup-rust
         with:
-          targets: aarch64-apple-darwin x86_64-apple-darwin
+          targets: aarch64-apple-darwin
+
+      - name: Install pinned cargo-nextest for parallel desktop shell tests
+        uses: ./.github/actions/install-nextest
+
+      - name: Resolve version-neutral Cargo fallback cache key
+        id: cargo-key
+        run: echo "key=$(node scripts/cargo-cache-key.mjs Cargo.toml Cargo.lock apps/quicklook/rust/Cargo.lock)" >> "$GITHUB_OUTPUT"
 
       # The Quick Look extensions (PD-140) are their own Cargo workspace with their own target directory.
       - name: Cache Rust dependencies and build artifacts
+        id: macos-rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: rust-${{ steps.rust.outputs.version }}
@@ -237,6 +249,24 @@ jobs:
             . -> target
             apps/quicklook/rust -> target
           save-if: ${{ github.event_name != 'pull_request' }}
+
+      # Keep a failure-only fallback cache so an interrupted run does not force a cold macOS build next push.
+      - name: Restore macOS Rust fallback cache on miss
+        id: macos-rust-fallback
+        if: steps.macos-rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/release/deps
+            target/release/build
+          key: macos-rust-fallback-${{ steps.rust.outputs.version }}-${{ steps.cargo-key.outputs.key }}
+          restore-keys: |
+            macos-rust-fallback-${{ steps.rust.outputs.version }}-
 
       # The desktop shell embeds the generated editor bundle (frontendDist) and fails to build without it.
       - name: Check out the pinned rhwp upstream (sparse, shallow)
@@ -252,27 +282,29 @@ jobs:
         run: cargo clippy -p easyoffice-desktop --all-targets -- -D warnings
 
       - name: Run desktop shell unit tests (macOS)
-        run: cargo test -p easyoffice-desktop
+        run: cargo nextest run -p easyoffice-desktop
 
-      - name: Run the Quick Look crate checks (format, Clippy, tests with hostile files)
-        run: node scripts/run-quicklook-tests.mjs
-
-      # The extensions go into EasyOffice.app/Contents/PlugIns through bundle.macOS.files, so they are
-      # built first. Universal like the release; ad-hoc signed (PD-094) with the sandbox entitlements.
-      - name: Build the Quick Look preview and thumbnail extensions (universal, ad-hoc signed)
+      # Host architecture only here (matches the arm64 EasyOffice.app built below); universal Quick Look
+      # tests and dual-architecture slice builds run in parallel in `verify-quicklook` (PD-466).
+      - name: Build the Quick Look preview and thumbnail extensions (host architecture, ad-hoc signed)
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
-          node scripts/build-quicklook-macos.mjs --universal
+          node scripts/build-quicklook-macos.mjs --arch arm64
 
       # No Developer ID in CI or in the repository (PD-094). The identity "-" is an ad-hoc signature:
       # Apple silicon refuses to run a binary without any signature, and it is not a trusted identity
       # (Gatekeeper still prompts). A real certificate is added later through the APPLE_SIGNING_IDENTITY
-      # secret (plus the notarization variables); nothing else changes.
+      # secret (plus the notarization variables); nothing else changes. CI turns off thin-LTO / single-CGU
+      # to avoid the 80 min runner timeout; release.yml keeps the full Cargo.toml release profile (PD-466).
       - name: Build desktop shell .app and .dmg (ad-hoc signed, not notarized)
         working-directory: crates/easyoffice-desktop
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: node "$GITHUB_WORKSPACE/scripts/retry-on-download-failure.mjs" -- npx --yes --ignore-scripts @tauri-apps/cli@2.12.4 build --ci --bundles app,dmg
 
       - name: Verify .app and .dmg output
@@ -309,8 +341,8 @@ jobs:
             echo "- \`$(basename "${DMGS[0]}")\`: $((DMG_BYTES / 1048576)) MiB (${DMG_BYTES} bytes)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify the Quick Look extensions are inside the app (identity, types, sandbox, both architectures)
-        run: node scripts/verify-quicklook-bundle.mjs target/release/bundle/macos/EasyOffice.app --archs arm64,x86_64
+      - name: Verify the Quick Look extensions are inside the app (identity, types, sandbox, host architecture)
+        run: node scripts/verify-quicklook-bundle.mjs target/release/bundle/macos/EasyOffice.app --archs arm64
 
       # The hosted macOS runner has a logged-in GUI session, so WKWebView can open a window. If a
       # runner image ever changes that, set the repository variable MACOS_SMOKE=off to skip this
@@ -343,6 +375,70 @@ jobs:
           path: target/release/bundle/dmg/EasyOffice_*.dmg
           retention-days: 7
           if-no-files-found: error
+
+      - name: Save macOS Rust fallback cache on failure
+        if: failure() && github.event_name != 'pull_request' && steps.macos-rust-cache.outputs.cache-hit != 'true' && steps.macos-rust-fallback.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/release/deps
+            target/release/build
+          key: macos-rust-fallback-${{ steps.rust.outputs.version }}-${{ steps.cargo-key.outputs.key }}
+
+  # Quick Look crate checks (format, Clippy, hostile-file tests) and universal (arm64 + x86_64) build
+  # run in parallel with `verify` so neither job approaches the macOS runner timeout (PD-466).
+  verify-quicklook:
+    name: verify-quicklook
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js for Quick Look scripts
+        uses: ./.github/actions/setup-node-ci
+        with:
+          node-version: "22"
+
+      - name: Set up the pinned Rust toolchain (PD-147)
+        id: rust
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Quick Look Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: rust-${{ steps.rust.outputs.version }}-quicklook
+          workspaces: |
+            apps/quicklook/rust -> target
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Check out the pinned rhwp upstream (sparse, shallow)
+        run: node scripts/checkout-rhwp.mjs
+
+      - name: Run the Quick Look crate checks (format, Clippy, tests with hostile files)
+        run: node scripts/run-quicklook-tests.mjs
+
+      - name: Build the Quick Look preview and thumbnail extensions (universal, ad-hoc signed)
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          node scripts/build-quicklook-macos.mjs --universal
+          for ext in target/quicklook/PlugIns/*.appex/Contents/MacOS/*; do
+            archs="$(lipo -archs "$ext")"
+            echo "$ext: $archs"
+            [[ "$archs" == *"arm64"* && "$archs" == *"x86_64"* ]] || { echo "missing universal slice in $ext"; exit 1; }
+          done
 
   # The WebUI in a real WebKit, the engine of the macOS web view (PD-281). The Node suites run the page in a test
   # double whose NodeList is an array; this job drives the page served by `easyoffice-app --serve` with real focus, key,
@@ -502,7 +598,19 @@ jobs:
           key: webkit-${{ runner.os }}-${{ runner.arch }}-pw-${{ env.PLAYWRIGHT_VERSION }}
 
       - name: Install the system libraries of the WebKit build
-        run: node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install-deps webkit
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
+            | sudo tee /etc/apt/apt.conf.d/80-ci-network > /dev/null
+          sudo rm -f /var/lib/man-db/auto-update
+          for attempt in 1 2 3; do
+            if sudo timeout -k 10 120 apt-get update -qq && timeout -k 10 480 node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install-deps webkit; then
+              exit 0
+            fi
+            echo "playwright install-deps attempt ${attempt}/3 failed; retrying..." >&2
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: Run the screen zoom steps in the Linux WebKit
         env:
@@ -548,6 +656,9 @@ jobs:
         id: rust
         uses: ./.github/actions/setup-rust
 
+      - name: Install pinned cargo-nextest for parallel desktop shell tests
+        uses: ./.github/actions/install-nextest
+
       - name: Cache Rust dependencies and build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -567,7 +678,7 @@ jobs:
         run: cargo clippy -p easyoffice-desktop --all-targets -- -D warnings
 
       - name: Run desktop shell unit tests (Linux)
-        run: cargo test -p easyoffice-desktop
+        run: cargo nextest run -p easyoffice-desktop
 
       - name: Cache the Tauri bundler tools (linuxdeploy, AppRun)
         uses: ./.github/actions/cache-tauri-tools
@@ -577,6 +688,9 @@ jobs:
       # The bundler downloads its tools from GitHub releases; a 5xx there is retried, anything else is not.
       - name: Build desktop shell Linux x64 packages
         working-directory: crates/easyoffice-desktop
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           BUNDLES="$(node "$GITHUB_WORKSPACE/scripts/release-assets.mjs" bundles linux-x64)"
           node "$GITHUB_WORKSPACE/scripts/retry-on-download-failure.mjs" -- npx --yes --ignore-scripts @tauri-apps/cli@2.12.4 build --ci --bundles "$BUNDLES"
@@ -644,6 +758,11 @@ jobs:
         id: rust
         uses: ./.github/actions/setup-rust
 
+      - name: Resolve version-neutral Cargo fallback cache key
+        id: cargo-key
+        shell: bash
+        run: echo "key=$(node scripts/cargo-cache-key.mjs Cargo.toml Cargo.lock)" >> "$GITHUB_OUTPUT"
+
       - name: Cache Rust dependencies and build artifacts
         id: win-rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -666,7 +785,7 @@ jobs:
             target/debug/build
             target/release/deps
             target/release/build
-          key: win-rust-fallback-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          key: win-rust-fallback-${{ steps.rust.outputs.version }}-${{ steps.cargo-key.outputs.key }}
           restore-keys: |
             win-rust-fallback-${{ steps.rust.outputs.version }}-
 
@@ -744,6 +863,9 @@ jobs:
       - name: Build desktop shell release binary and NSIS installer
         working-directory: crates/easyoffice-desktop
         shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: node "$GITHUB_WORKSPACE/scripts/retry-on-download-failure.mjs" -- npx --yes --ignore-scripts @tauri-apps/cli@2.12.4 build --ci --bundles nsis
 
       - name: Verify NSIS installer output
@@ -843,4 +965,4 @@ jobs:
             target/debug/build
             target/release/deps
             target/release/build
-          key: win-rust-fallback-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          key: win-rust-fallback-${{ steps.rust.outputs.version }}-${{ steps.cargo-key.outputs.key }}

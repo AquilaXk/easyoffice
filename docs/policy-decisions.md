@@ -8017,3 +8017,19 @@
 - **Trade-offs** (a) 읽기 모드 `보기` 메뉴의 한국어 이름과 읽기용 보기 `메뉴` 항목은 근거를 찾지 못했다(`TODO.md`). (b) 읽는 동안 네이티브 메뉴의 편집 명령은 편집기가 포커스를 잃어 대부분 동작하지 않을 뿐 따로 막지 않는다. (c) 열이 있는 상자의 세로 맞춤(`anchor`)은 파일에는 남고 그리지 않는다. (d) 열 간격은 대화상자에서 cm 소수 둘째 자리로 받아 0.01pt 단위로 바뀐다.
 - **Verified by** `crates/easyoffice-formats/tests/slide_text_cols_pd465.rs`, `crates/easyoffice-app/tests/slide_text_cols_ipc_pd465.rs`, `scripts/test-webui-{doc-reading,slide-cols,slide-select,slide-reading}-pd465.mjs`, `scripts/webkit-dom/read-select-pd465.mjs`(실제 WebKit: 열 배치, 한 창씩 넘김, 창 안 쇼, 끌어서 선택).
 - **Revisit when** 공식 한국어판 화면에서 하위 항목 이름을 확인할 때, 창에 탐색 창·메모 창이 생길 때, ODP에 텍스트 열을 저장할 때.
+
+## PD-466 — CI·릴리스 워크플로 고도화: macOS verify 병렬 분할, apt·캐시·nextest·SARIF 보강 (2026-12-06)
+- **Status** Implemented.
+- **Context** 최신 `main` CI(`47537797758`)의 `verify`(macos-15) 잡이 80분 제한에 걸려 취소됐다(Quick Look 시험 21.7분 + 유니버설 Quick Look 빌드 16.4분 + 얇은 LTO 단일 CGU 데스크톱 번들 29분 이상이 한 러너에서 직렬 실행). 또한 `v0.3.0` 릴리스(`46928640563`)에서 Ubuntu Ports arm64 미러 일시 404와 긴 테스트 컴파일이 겹쳤다.
+- **Decision**
+  1. **macOS CI 병렬 분할**: `.github/workflows/ci.yml`에서 Quick Look 크레이트 검증(`run-quicklook-tests.mjs`)과 유니버설(`arm64`+`x86_64`) 슬라이스 빌드를 독립 병렬 잡 `verify-quicklook`으로 분리하고, `verify`는 호스트 아키텍처(`--arch arm64`)만 번들링해 타임아웃을 60분으로 낮췄다.
+  2. **CI 전용 번들 프로파일과 릴리스 프로파일 분리**: CI(`verify`, `verify-linux`, `verify-windows`)의 Tauri 번들 빌드에만 `CARGO_PROFILE_RELEASE_LTO=off`·`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`을 적용해 빌드 시간을 줄였다. `release.yml`은 `Cargo.toml`의 `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`를 그대로 유지한다.
+  3. **릴리스 디버그 심볼 제거**: `release.yml` 전역 `env`에 `CARGO_PROFILE_DEV_DEBUG=0`·`CARGO_PROFILE_TEST_DEBUG=0`을 더해 릴리스 게이트 시험 컴파일의 디버그 정보 생성 비용과 캐시 크기를 줄였다.
+  4. **Linux `apt-get` 내결함성 보강**: `.github/actions/install-linux-deps`와 `webkit-dom-linux`에 `/etc/apt/apt.conf.d/80-ci-network`(`Acquire::Retries "3"`, 타임아웃 30초), `man-db` 자동 색인 비활성화, `timeout -k 10` 상한과 인덱스 갱신 포함 3회 재시도를 적용했다.
+  5. **SHA-256 고정 `cargo-nextest` 액션**: `.github/actions/install-nextest`를 추가해 `verify`·`verify-linux`의 데스크톱 셸 시험을 병렬 실행한다.
+  6. **버전 중립 Cargo 캐시 키와 macOS 폴백 캐시**: `scripts/cargo-cache-key.mjs`로 로컬 워크스페이스 크레이트 버전만 제외한 SHA-256 해시를 계산해 `verify`·`verify-windows`의 실패 시 폴백 캐시 키로 쓴다.
+  7. **Semgrep SARIF 억제 항목 정리**: `scripts/drop-suppressed-sarif.mjs`로 검토된 `nosemgrep` 억제 결과를 업로드 전 SARIF에서 제거하고 `security.yml` 체크아웃에 `submodules: false`를 명시했다. `ci.yml`에 수동 실행(`workflow_dispatch`)을 추가했다.
+- **Rationale** 검증 범위를 하나도 줄이지 않으면서 macOS CI의 직렬 병목을 병렬화해 80분 타임아웃을 근본 해소하고, 참조 워크플로의 검증된 네트워크·캐시·테스트 내결함성 패턴을 그대로 적용했다.
+- **Trade-offs** CI `.dmg`/패키지 아티팩트는 LTO가 꺼져 릴리스 바이너리보다 약간 크다(배포 바이너리 크기 검증은 `release.yml`과 `size-probe.yml`이 맡는다).
+- **Verified by** `scripts/test-workflow-refs.mjs`, `scripts/test-rust-toolchain-pin.mjs`, `scripts/test-quicklook-config.mjs`, `scripts/test-retry-on-download-failure.mjs`, `scripts/test-release-assets.mjs`, `scripts/test-cargo-cache-key.mjs`, `scripts/test-drop-suppressed-sarif.mjs`, `scripts/check-repo-hygiene.mjs`, Semgrep 1.187.0 (`p/github-actions`).
+- **Revisit when** macOS 러너 사양이 바뀌거나 Quick Look 크레이트 시험 시간이 더 늘어나 추가 분할이 필요할 때.

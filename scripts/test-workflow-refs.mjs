@@ -280,3 +280,30 @@ test("the Node suites run as shards of the whole test glob and reach sonar as on
   const limit = Number(nodeTests.match(/^\s{4}timeout-minutes:\s+(\d+)/m)[1]);
   assert.ok(limit >= 1.5 * 8 && limit <= 30, `node-tests timeout ${limit}m`);
 });
+
+test("macOS verify splits Quick Look checks into verify-quicklook and keeps release LTO intact (PD-466)", () => {
+  const ci = readText(path.join(REPO, ".github/workflows/ci.yml"));
+  const jobs = ci.slice(ci.indexOf("\njobs:\n") + 1).split(/\n(?= {2}[a-z][\w-]*:\s*(?:#.*)?\n)/).slice(1);
+  const jobText = (name) => jobs.find((job) => job.startsWith(`  ${name}:`));
+  const verify = jobText("verify");
+  const verifyQl = jobText("verify-quicklook");
+  assert.ok(verify && verifyQl, "ci.yml defines both verify and verify-quicklook");
+  assert.doesNotMatch(verify, /run-quicklook-tests\.mjs/, "verify offloads Quick Look crate checks to verify-quicklook");
+  assert.match(verifyQl, /run-quicklook-tests\.mjs/, "verify-quicklook runs Quick Look crate checks");
+  assert.match(verifyQl, /build-quicklook-macos\.mjs --universal/, "verify-quicklook verifies universal Quick Look slices");
+  assert.match(verify, /build-quicklook-macos\.mjs --arch arm64/, "verify builds only the host-architecture Quick Look slice");
+  assert.match(verify, /CARGO_PROFILE_RELEASE_LTO:\s*"off"/, "CI verify disables thin LTO to avoid runner timeouts");
+
+  const release = readText(path.join(REPO, ".github/workflows/release.yml"));
+  assert.doesNotMatch(release, /CARGO_PROFILE_RELEASE_LTO/, "release.yml keeps full Cargo.toml release LTO");
+  assert.match(release, /CARGO_PROFILE_DEV_DEBUG:\s*"0"/, "release.yml disables dev debuginfo for faster gate tests");
+  assert.match(release, /CARGO_PROFILE_TEST_DEBUG:\s*"0"/, "release.yml disables test debuginfo for faster gate tests");
+
+  const apt = readText(path.join(REPO, ".github/actions/install-linux-deps/action.yml"));
+  assert.match(apt, /\/etc\/apt\/apt\.conf\.d\/80-ci-network/, "install-linux-deps persists apt retry and timeout config");
+  assert.match(apt, /timeout -k 10 \d+ apt-get update/, "install-linux-deps bounds apt-get update with timeout");
+  assert.match(apt, /timeout -k 10 \d+ apt-get install/, "install-linux-deps bounds apt-get install with timeout");
+
+  const security = readText(path.join(REPO, ".github/workflows/security.yml"));
+  assert.match(security, /node scripts\/drop-suppressed-sarif\.mjs semgrep\.sarif/, "security.yml strips reviewed suppressions from Semgrep SARIF");
+});

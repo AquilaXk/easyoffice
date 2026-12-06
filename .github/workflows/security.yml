@@ -27,6 +27,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          submodules: false
 
       # Fails on a fixable CRITICAL or HIGH finding. `ignore-unfixed` keeps advisories that have no patched release
       # out of the gate (nothing to act on; the weekly Dependency Audit still lists them).
@@ -71,6 +72,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          submodules: false
 
       - name: Install Semgrep
         run: |
@@ -97,6 +99,19 @@ jobs:
             --exclude-rule javascript.express.security.audit.express-path-join-resolve-traversal.express-path-join-resolve-traversal \
             --exclude-rule javascript.express.security.cors-misconfiguration.cors-misconfiguration \
             --sarif-output semgrep.sarif
+
+      - name: Setup Node.js for SARIF post-processing
+        if: always() && !cancelled()
+        uses: ./.github/actions/setup-node-ci
+        with:
+          node-version: "22"
+
+      - name: Drop reviewed nosemgrep suppressions from SARIF report
+        if: always() && !cancelled()
+        run: |
+          if [ -f semgrep.sarif ]; then
+            node scripts/drop-suppressed-sarif.mjs semgrep.sarif
+          fi
 
       - name: Upload the Semgrep report
         if: always()

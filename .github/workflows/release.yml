@@ -44,6 +44,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Skip debuginfo in dev/test profiles used by release gate tests (matches ci.yml; release binaries strip symbols).
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   # Resolves the version, tag and draft state once for every job. A tag push must name the version the
