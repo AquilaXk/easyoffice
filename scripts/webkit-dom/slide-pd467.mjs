@@ -92,7 +92,16 @@ export const slidePd467Steps = [
     assert.equal(rt.odp.module, "SLIDE");
   }],
 
-  ["PD-467: 비교·결합 has no stale empty placeholder, decodes real PPTX/ODP via Rust engine, merges with undo, and rejects corrupt bytes", async (page) => {
+  ["PD-467: 비교·결합 has no stale empty placeholder, decodes real PPTX/ODP via Rust engine, preserves media & actions, merges with undo, and rejects corrupt bytes", async (page) => {
+    // Seed a registered WAV clip on the current deck to verify compareBytes does not reset global clips.
+    const origClipId = await page.evaluate(() => {
+      const wav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6d, 0x74, 0x01]);
+      const id = window.__EASYOFFICE_SLIDE_MEDIA__.register(wav, "wav");
+      window.__EASYOFFICE_SLIDE_CANVAS__.currentSlide().transitionSound = { name: "원본소리", mediaId: id };
+      return id;
+    });
+    assert.ok(origClipId, "registered initial WAV clip");
+
     await act(page, "slide-compare");
     await page.waitForSelector("#slide-compare-dialog[open]");
 
@@ -100,8 +109,8 @@ export const slidePd467Steps = [
     const beforeContent = await page.evaluate(() => getComputedStyle(document.getElementById("slide-compare-list"), "::before").content);
     assert.equal(beforeContent === "none" || beforeContent === "normal", true, `unexpected empty placeholder: ${beforeContent}`);
 
-    // Encode a real 2-slide PPTX via Rust backend and pass its real bytes into compareBytes().
-    const cmpRes = await page.evaluate(async () => {
+    // Encode a real 2-slide PPTX (with slide:1 actionClick on slide 2) via Rust backend and pass its real bytes into compareBytes().
+    const cmpRes = await page.evaluate(async (clipId) => {
       const ipc = async (body) => {
         const res = await fetch("/api/ipc", {
           method: "POST",
@@ -116,7 +125,10 @@ export const slidePd467Steps = [
         title: "revised",
         slides: [
           { title: "수정된 첫 슬라이드", bullets: ["항목 A"], notes: "메모", layout: "titleAndContent", transition: "fade", aspect: "16:9", elements: [] },
-          { title: "추가된 둘째 슬라이드", bullets: ["항목 B"], notes: "", layout: "titleAndContent", transition: "none", aspect: "16:9", elements: [] },
+          {
+            title: "추가된 둘째 슬라이드", bullets: ["항목 B"], notes: "", layout: "titleAndContent", transition: "none", aspect: "16:9",
+            elements: [{ id: "act-1", kind: "shape", shapeType: "rect", x: 60, y: 80, w: 160, h: 60, text: "처음으로", actionClick: "slide:1" }],
+          },
         ],
       });
       const rawBytes = window.__EASYOFFICE_SHEET_UTILS__.base64ToBytes(enc.convertedBase64);
@@ -129,19 +141,36 @@ export const slidePd467Steps = [
         corruptMsg,
         counts: diff?.counts || null,
         mergeDisabled: document.getElementById("btn-slide-compare-merge").disabled,
+        clipAliveAfterCompare: Boolean(window.__EASYOFFICE_SLIDE_MEDIA__.clipOf(clipId)),
       };
-    });
+    }, origClipId);
     assert.equal(cmpRes.corruptIsNull, true, "corrupt PPTX bytes rejected fail-closed");
     assert.ok(cmpRes.corruptMsg.length > 0, "corrupt PPTX displays error status");
     assert.equal(cmpRes.counts?.modified, 1, JSON.stringify(cmpRes.counts));
     assert.equal(cmpRes.counts?.added, 1, JSON.stringify(cmpRes.counts));
     assert.equal(cmpRes.mergeDisabled, false);
+    assert.equal(cmpRes.clipAliveAfterCompare, true, "existing media clip stays alive during compareBytes");
 
-    // Merge and verify 2 slides rendered, then undo back to 1 slide.
+    // Merge and verify 2 slides rendered with preserved actionClick, then undo back to 1 slide with intact clip.
     await page.click("#btn-slide-compare-merge");
     await page.waitForFunction(() => !document.getElementById("slide-compare-dialog").open);
     assert.equal(await page.locator("#slide-thumb-list .slide-thumb").count(), 2);
+    const mergedState = await page.evaluate((clipId) => {
+      const deck = window.__EASYOFFICE_OFFICE_PRINT__.slideDeckState;
+      return {
+        addedAction: deck[1]?.elements?.find((e) => e.actionClick)?.actionClick || null,
+        clipAliveAfterMerge: Boolean(window.__EASYOFFICE_SLIDE_MEDIA__.clipOf(clipId)),
+      };
+    }, origClipId);
+    assert.equal(mergedState.addedAction, "slide:1", "imported slide actionClick preserved after real PPTX merge");
+    assert.equal(mergedState.clipAliveAfterMerge, true, "original media clip stays alive for undo");
+
     await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="studio-undo"]').click());
     await page.waitForFunction(() => document.querySelectorAll("#slide-thumb-list .slide-thumb").length === 1);
+    const restoredSound = await page.evaluate(() => {
+      const s = window.__EASYOFFICE_SLIDE_CANVAS__.currentSlide();
+      return s.transitionSound?.mediaId ? Boolean(window.__EASYOFFICE_SLIDE_MEDIA__.clipOf(s.transitionSound.mediaId)) : false;
+    });
+    assert.equal(restoredSound, true, "undone slide transition sound clip still resolves");
   }],
 ];
