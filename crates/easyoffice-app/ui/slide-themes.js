@@ -36,7 +36,7 @@
     {
       id: "ion",
       name: "이온",
-      colors: ["FFFFFF", "1B1F3B", "E5E7EB", "272C4D", "B01513", "EA6312", "E6B729", "6AAC90", "54849A", "9E5E9B", "58C1BA", "828282"],
+      colors: ["000000", "FFFFFF", "1B1F3B", "E5E7EB", "B01513", "EA6312", "E6B729", "6AAC90", "54849A", "9E5E9B", "58C1BA", "828282"],
       fonts: { name: "나눔고딕", majorLatin: "Century Gothic", majorEa: "나눔고딕", minorLatin: "Century Gothic", minorEa: "나눔고딕" },
       background: { kind: "gradient", from: "1B1F3B", to: "272C4D", angleDeg: 135 },
       masterDefaults: { titleSizePt: 44, bodySizePt: 26, titleColor: "FFFFFF", bodyColor: "E5E7EB" },
@@ -141,7 +141,7 @@
     function open() {
       kit.fillOptions("slide-theme-preset", THEMES.map((t) => [t.id, t.name]));
       const curName = deck[0]?.colorScheme?.name;
-      const cur = THEMES.find((t) => t.name === curName) || THEMES[0];
+      const cur = THEMES.find((t) => t.name === curName) || THEMES.find((t) => t.id === "easyoffice") || THEMES[0];
       kit.setSelect("slide-theme-preset", cur.id);
       kit.setChecked("slide-theme-apply-bg", true);
       kit.note("slide-theme-status", "");
@@ -154,6 +154,7 @@
       const theme = themeById(kit.val("slide-theme-preset"));
       const applyBackground = kit.checked("slide-theme-apply-bg");
       kit.closeDialog(DIALOG);
+      if (!Array.isArray(deck) || deck.length === 0) return;
       pushUndoSnapshot(false);
       applyThemeToDeck(deck, theme, { applyBackground });
       getPanels()?.renderSlideDeck?.(getActiveSlideIndex());

@@ -36,6 +36,7 @@
       for (const key of ["fill", "stroke", "color"]) if (el[key]) el[key] = swap(el[key]);
       if (el.outline?.color) el.outline = { ...el.outline, color: swap(el.outline.color) };
       if (el.shadow?.color) el.shadow = { ...el.shadow, color: swap(el.shadow.color) };
+      if (el.fillExt?.kind === "gradient") el.fillExt = { ...el.fillExt, from: swap(el.fillExt.from), to: swap(el.fillExt.to) };
     }
     const bg = slide.background;
     if (bg?.kind === "solid") slide.background = { ...bg, color: swap(bg.color) };

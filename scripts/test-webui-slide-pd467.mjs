@@ -200,3 +200,180 @@ test("Slide Compare & Merge (비교·결합): diffs slides via engine decoder, f
   const safeMerged = cmp.mergeSelectedEntries([{ title: "유일한 슬라이드", lower: "", elements: [] }], onlyRemoved.entries, new Set([0]));
   assert.ok(safeMerged.length >= 1, "merged deck always keeps at least 1 slide");
 });
+
+test("Quick Styles produces canonical slide-fx shadow schema, valid CSS drop-shadow, clears dash and per-run colors, and survives wire serialization", async () => {
+  const h = await openSlideWindow();
+  const c = canvas(h);
+  const fx = h.document.defaultView.__EASYOFFICE_SLIDE_FX__;
+  const codec = h.document.defaultView.__EASYOFFICE_SLIDE_CANVAS_CODEC__;
+
+  const shape = c.addElement({
+    kind: "shape", shapeType: "rect", x: 60, y: 80, w: 180, h: 90, text: "도형", dash: "dash",
+  });
+  const tb = c.addElement({
+    kind: "textbox", x: 280, y: 80, w: 180, h: 90, text: "서식 글",
+    paragraphs: [{ level: 0, runs: [{ text: "서식 글", color: "111111" }] }],
+  });
+  c.setSelectedIds([shape.id, tb.id]);
+
+  assert.equal(runAct(h, "quick-styles"), true);
+  selectOption(byId(h, "slide-qs-category"), "intense");
+  const presetSel = byId(h, "slide-qs-preset");
+  selectOption(presetSel, presetSel.children[1].value);
+  byId(h, "btn-slide-qs-ok").click();
+
+  // Canonical shadow schema: alphaPct / blurPt / distPt / angleDeg (no dxPt/dyPt/alpha).
+  assert.deepEqual(shape.shadow, { color: "000000", alphaPct: 35, blurPt: 7, distPt: 4, angleDeg: 90 });
+  assert.equal("dxPt" in shape.shadow, false);
+  assert.equal("alpha" in shape.shadow, false);
+  assert.equal(shape.dash, undefined, "dashed outline reset to solid");
+  assert.equal(tb.paragraphs[0].runs[0].color, undefined, "per-run text color cleared to inherit preset contrast");
+
+  // Rendered DOM filter must be valid CSS drop-shadow with no NaN.
+  const card = h.document.querySelector(`#slide-canvas-layer [data-element-id="${shape.id}"]`);
+  assert.ok(card, "shape card rendered");
+  assert.doesNotMatch(card.style.filter, /NaN/, `filter must not contain NaN: ${card.style.filter}`);
+  assert.match(card.style.filter, /drop-shadow\([^)]*rgba\(0, 0, 0, 0\.35\)\)/);
+
+  // Wire serialization preserves shadow identically.
+  const wire = fx.normalize(shape, shape.kind);
+  assert.deepEqual(wire.shadow, shape.shadow);
+  const payload = codec.serializeDeckPayload([c.currentSlide()], h.document);
+  assert.deepEqual(payload.slides[0].elements.find((e) => e.id === shape.id).shadow, shape.shadow);
+});
+
+test("Theme Gallery defaults to EasyOffice on a fresh deck, preserves Ion dk1/lt1 readability and black shadows, and recolors gradient fillExt", async () => {
+  const h = await openSlideWindow();
+  const c = canvas(h);
+  const qs = h.document.defaultView.__EASYOFFICE_SLIDE_QUICK_STYLES__;
+  const themesApi = h.document.defaultView.__EASYOFFICE_SLIDE_THEMES__;
+
+  // Fresh deck (no explicit colorScheme) selects EasyOffice by default in Theme Gallery.
+  assert.equal(runAct(h, "theme-gallery"), true);
+  assert.equal(byId(h, "slide-theme-preset").value, "easyoffice");
+  byId(h, "slide-theme-dialog").querySelector("[data-dialog-close]").click();
+
+  const shape = c.addElement({
+    kind: "shape", shapeType: "rect", x: 40, y: 40, w: 200, h: 90,
+    fill: "4F5BD5", stroke: "7A5AF8", color: "FFFFFF",
+    fillExt: { kind: "gradient", from: "4F5BD5", to: "7A5AF8", angleDeg: 90 },
+    shadow: { color: "000000", alphaPct: 35, blurPt: 7, distPt: 4, angleDeg: 90 },
+  });
+
+  const ion = themesApi.THEMES.find((t) => t.id === "ion");
+  assert.equal(ion.colors[0], "000000", "OOXML dk1 remains dark so shadows and light-fill text stay readable");
+  assert.equal(ion.colors[1], "FFFFFF", "OOXML lt1 remains light so dark-fill text stays readable");
+
+  assert.equal(runAct(h, "theme-gallery"), true);
+  selectOption(byId(h, "slide-theme-preset"), "ion");
+  byId(h, "btn-slide-theme-ok").click();
+
+  const updated = c.getElements().find((e) => e.id === shape.id);
+  assert.equal(updated.shadow.color, "000000", "black drop shadow is not inverted to white");
+  assert.equal(updated.fillExt.from, ion.colors[4], "gradient fillExt from-stop recolored");
+  assert.equal(updated.fillExt.to, ion.colors[5], "gradient fillExt to-stop recolored");
+
+  // Quick Style light preset on Ion theme keeps dark text on pale fill.
+  const ionLight = qs.buildPresets(ion.colors).find((p) => p.family === "light" && p.id.endsWith(":4"));
+  assert.equal(ionLight.color, "000000");
+});
+
+test("Slide Compare detects table/chart/style/background diffs, cancels in-flight decode on close, resets on reopen, preserves deck metadata/actions, and avoids no-op undo", async () => {
+  let resolveSlow = null;
+  const h = await openSlideWindow({
+    tauriInvoke: async (cmd, args) => {
+      if (cmd === "get_workspace_bootstrap") {
+        return JSON.stringify({ platform: "macOS", shortcutModifier: "⌘", sheetSessions: false, openTabs: [] });
+      }
+      if (cmd === "convert_document_format") {
+        const req = JSON.parse(args.payload);
+        if (req.fileName === "slow.pptx") {
+          return await new Promise((resolve) => { resolveSlow = resolve; });
+        }
+        if (req.fileName === "empty-deck.pptx") {
+          return JSON.stringify({ status: "OK", module: "SLIDE", format: "pptx", slides: [] });
+        }
+        return JSON.stringify({
+          status: "OK", module: "SLIDE", format: "pptx",
+          slides: [
+            {
+              title: "S1", bullets: [], aspect: "4:3",
+              elements: [
+                { id: "t1", kind: "table", x: 40, y: 40, w: 360, h: 150, rows: [["항목", "999"]] },
+                { id: "c1", kind: "chart", x: 420, y: 40, w: 300, h: 180, chartType: "column", title: "매출", categories: ["1분기"], series: [{ name: "실적", values: [250] }] },
+              ],
+            },
+            { title: "추가 슬라이드", bullets: [], aspect: "4:3", elements: [] },
+          ],
+        });
+      }
+      return null;
+    },
+  });
+  const cmp = h.document.defaultView.__EASYOFFICE_SLIDE_COMPARE__;
+  const c = canvas(h);
+
+  // 1) Rich diff detection: table cells, chart series, shape fill/size, background, hidden, footer, comments.
+  const baseSlide = {
+    title: "S1", lower: "", notes: "", layout: "titleAndContent", transition: "none",
+    background: { kind: "solid", color: "FFFFFF" },
+    elements: [
+      { id: "t1", kind: "table", x: 40, y: 40, w: 360, h: 150, rows: [["항목", "100"]] },
+      { id: "c1", kind: "chart", x: 420, y: 40, w: 300, h: 180, chartType: "column", title: "매출", categories: ["1분기"], series: [{ name: "실적", values: [100] }] },
+      { id: "sh1", kind: "shape", shapeType: "rect", x: 40, y: 220, w: 120, h: 60, text: "A", fill: "4F5BD5", stroke: "4F5BD5" },
+    ],
+  };
+  const tableDiff = cmp.diffDecks([baseSlide], [{ ...structuredClone(baseSlide), elements: [{ ...baseSlide.elements[0], rows: [["항목", "999"]] }, baseSlide.elements[1], baseSlide.elements[2]] }]);
+  assert.equal(tableDiff.counts.modified, 1, "table cell change detected");
+  const chartDiff = cmp.diffDecks([baseSlide], [{ ...structuredClone(baseSlide), elements: [baseSlide.elements[0], { ...baseSlide.elements[1], series: [{ name: "실적", values: [999] }] }, baseSlide.elements[2]] }]);
+  assert.equal(chartDiff.counts.modified, 1, "chart value change detected");
+  const styleDiff = cmp.diffDecks([baseSlide], [{ ...structuredClone(baseSlide), elements: [baseSlide.elements[0], baseSlide.elements[1], { ...baseSlide.elements[2], fill: "E65100" }] }]);
+  assert.equal(styleDiff.counts.modified, 1, "shape fill change detected");
+  const bgDiff = cmp.diffDecks([baseSlide], [{ ...structuredClone(baseSlide), background: { kind: "solid", color: "1B1F3B" } }]);
+  assert.equal(bgDiff.counts.modified, 1, "background change detected");
+  assert.match(bgDiff.entries[0].details, /배경/);
+
+  // 2) Closing dialog cancels in-flight async decode.
+  assert.equal(runAct(h, "slide-compare"), true);
+  const pending = cmp.compareBytes("slow.pptx", new Uint8Array([1, 2, 3, 4]));
+  await flushAsyncTurns(2);
+  byId(h, "slide-compare-dialog").querySelector("[data-dialog-close]").click();
+  assert.ok(typeof resolveSlow === "function", "slow decode was invoked");
+  resolveSlow(JSON.stringify({ status: "OK", module: "SLIDE", format: "pptx", slides: [{ title: "늦은 응답", bullets: [], elements: [] }] }));
+  const cancelledRes = await pending;
+  assert.equal(cancelledRes, null, "in-flight decode ignored after dialog close");
+  assert.equal(byId(h, "btn-slide-compare-merge").disabled, true);
+
+  // 3) Re-opening Compare resets stale diff state and UI.
+  assert.equal(runAct(h, "slide-compare"), true);
+  const s0 = c.currentSlide();
+  s0.title = "S1";
+  s0.aspect = "16:9";
+  s0.colorScheme = { name: "Office", colors: h.document.defaultView.__EASYOFFICE_SLIDE_THEMES__.THEMES[0].colors };
+  const okDiff = await cmp.compareBytes("other.pptx", new Uint8Array([1, 2, 3, 4]));
+  assert.ok(okDiff && okDiff.counts.added === 1);
+  byId(h, "slide-compare-dialog").querySelector("[data-dialog-close]").click();
+  assert.equal(runAct(h, "slide-compare"), true);
+  assert.equal(byId(h, "slide-compare-filename").textContent, "선택 안 함");
+  assert.equal(byId(h, "slide-compare-summary").textContent, "");
+  assert.equal(byId(h, "slide-compare-list").children.length, 0);
+  assert.equal(byId(h, "btn-slide-compare-merge").disabled, true);
+
+  // 4) Merging preserves current deck's aspect & colorScheme across merged/added slides.
+  await cmp.compareBytes("other.pptx", new Uint8Array([1, 2, 3, 4]));
+  byId(h, "btn-slide-compare-merge").click();
+  await flushAsyncTurns(4);
+  assert.equal(c.currentSlide().aspect, "16:9", "deck aspect preserved after merging 4:3 target slide");
+  assert.equal(c.currentSlide().colorScheme?.name, "Office", "deck colorScheme preserved after merge");
+
+  // 5) Attempting to delete the sole remaining slide does not claim 삭제 1 or push a no-op undo.
+  h.document.querySelector('[data-studio-menu-cmd="studio-undo"]').click();
+  await flushAsyncTurns(4);
+  assert.equal(h.document.querySelectorAll("#slide-thumb-list .slide-thumb").length, 1);
+  assert.equal(runAct(h, "slide-compare"), true);
+  const emptyDiff = await cmp.compareBytes("empty-deck.pptx", new Uint8Array([1, 2, 3, 4]));
+  assert.equal(emptyDiff.counts.removed, 1);
+  byId(h, "btn-slide-compare-merge").click();
+  await flushAsyncTurns(2);
+  assert.doesNotMatch(byId(h, "status-command-feedback").textContent, /삭제 1/, "does not falsely report 삭제 1 when 1-slide guard blocks deletion");
+});

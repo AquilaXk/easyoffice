@@ -68,7 +68,7 @@
 #app[data-doc-reading="paper"] :is(.doc-reading-nav, .doc-reading-counter) { display: none; }
 #app[data-doc-reading] :is(#menu-bar, #icon-toolbar, #doc-style-bar, .ruler-corner, .page-ruler, .v-ruler, #pages-thumbs) { display: none !important; }
 #app[data-doc-reading] .doc-studio-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-#app[data-doc-reading-width="narrow"] { --reading-col: 14em; }
+#app[data-doc-reading-width="narrow"] { --reading-col: 12em; }
 #app[data-doc-reading-width="wide"] { --reading-col: 40em; }
 #app[data-doc-reading="columns"] .doc-scroll-container { display: flex; flex-direction: column; overflow: hidden; padding: 0 clamp(56px, 8vw, 120px); }
 #app[data-doc-reading="columns"] #doc-editor { display: block !important; flex: 1 1 auto; min-height: 0 !important; width: 100%; max-width: none !important; box-sizing: border-box; margin: 0; padding: 40px 0 !important; columns: var(--reading-col, 40em) !important; column-gap: var(--reading-gap, 48px) !important; column-rule: none !important; column-fill: auto; overflow: hidden; background-color: var(--doc-paper); filter: none; }

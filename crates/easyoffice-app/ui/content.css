@@ -1217,8 +1217,9 @@ html[data-eo-show-tab-marks="true"] #doc-editor .eo-tab:not([data-eo-leader]) { 
 .doc-image-crop-handle[data-crop-dir="s"] { left: calc(50% - 8px); bottom: -5px; width: 16px; cursor: ns-resize; }
 .doc-image-crop-handle[data-crop-dir="w"] { left: -5px; top: calc(50% - 8px); height: 16px; cursor: ew-resize; }
 .doc-image-crop-handle[data-crop-dir="e"] { right: -5px; top: calc(50% - 8px); height: 16px; cursor: ew-resize; }
-/* DOC document comparison diff list (PD-418). */
-#doc-compare-list { margin-top: var(--space-4, 8px); max-height: 280px; overflow-y: auto; border: 1px solid var(--ui-border-light); border-radius: var(--radius-sm); background: var(--ui-surface); font-size: var(--font-size-xs); }
+/* DOC & SLIDE document comparison diff list (PD-418, PD-467). */
+#doc-compare-list, #slide-compare-list { margin-top: var(--space-4, 8px); max-height: 280px; overflow-y: auto; border: 1px solid var(--ui-border-light); border-radius: var(--radius-sm); background: var(--ui-surface); font-size: var(--font-size-xs); }
+#doc-compare-list:empty::before, #slide-compare-list:empty::before { content: none; }
 .doc-compare-line { padding: 3px 8px; white-space: pre-wrap; word-break: break-word; border-bottom: 1px solid var(--ui-border-subtle); color: var(--ui-text); }
 .doc-compare-line:last-child { border-bottom: none; }
 .doc-compare-added { background: var(--ui-accent-bg); color: var(--accent-strong); }

@@ -69,18 +69,18 @@
         } else if (fam.id === "subtle") {
           out.push({
             id, family: fam.id, label, fill: tintHex(base, 0.65), stroke: base, strokeWidthPt: 1.25, color: dk1,
-            fillExt: null, shadow: { color: "000000", dxPt: 0, dyPt: 2, blurPt: 3, alpha: 0.2 },
+            fillExt: null, shadow: { color: "000000", alphaPct: 20, blurPt: 3, distPt: 2, angleDeg: 90 },
           });
         } else if (fam.id === "moderate") {
           out.push({
             id, family: fam.id, label, fill: base, stroke: dark, strokeWidthPt: 1.5, color: lt1,
-            fillExt: null, shadow: { color: "000000", dxPt: 0, dyPt: 3, blurPt: 5, alpha: 0.28 },
+            fillExt: null, shadow: { color: "000000", alphaPct: 28, blurPt: 5, distPt: 3, angleDeg: 90 },
           });
         } else {
           out.push({
             id, family: fam.id, label, fill: base, stroke: dark, strokeWidthPt: 1.5, color: lt1,
             fillExt: { kind: "gradient", from: midLight, to: dark, angleDeg: 90 },
-            shadow: { color: "000000", dxPt: 0, dyPt: 4, blurPt: 7, alpha: 0.35 },
+            shadow: { color: "000000", alphaPct: 35, blurPt: 7, distPt: 4, angleDeg: 90 },
           });
         }
       }
@@ -92,6 +92,15 @@
     if (!el || !preset || !STYLE_KINDS.has(el.kind)) return false;
     el.fill = preset.fill;
     el.color = preset.color;
+    delete el.dash;
+    if (Array.isArray(el.paragraphs)) {
+      for (const para of el.paragraphs) {
+        if (!Array.isArray(para?.runs)) continue;
+        for (const run of para.runs) {
+          if (run && "color" in run) delete run.color;
+        }
+      }
+    }
     if (el.kind === "shape") {
       el.stroke = preset.stroke;
       el.strokeWidthPt = preset.strokeWidthPt;
