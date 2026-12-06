@@ -14,7 +14,7 @@ export function dropSuppressed(log) {
         const results = run.results.filter((result) => {
           const suppressed =
             Array.isArray(result?.suppressions) &&
-            result.suppressions.some((s) => s && s.status !== "rejected");
+            result.suppressions.some((s) => s && typeof s === "object" && !Array.isArray(s) && s.status !== "rejected");
           if (suppressed) dropped += 1;
           return !suppressed;
         });

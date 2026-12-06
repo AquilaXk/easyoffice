@@ -439,7 +439,7 @@
       return;
     }
     if (stage) { stage.style.zoom = nextZoom + "%"; if (fitMode) stage.dataset.zoomFit = fitMode; }
-    docRunsUi?.syncRuler?.(nextZoom / 100);
+    docRunsUi?.syncRuler?.(nextZoom / 100); host.__EASYOFFICE_DOC_READING_MODE__?.sync?.();
   }
 
   function applyZoomStepDelta(delta) {
@@ -536,7 +536,7 @@
   }
 
   function handleDocEditorTableClick(e) {
-    if (activeModule !== "DOC" && activeModule !== "HWP") return;
+    if ((activeModule !== "DOC" && activeModule !== "HWP") || host.__EASYOFFICE_DOC_READING_MODE__?.isOpen?.()) return;
     if (e.target.closest("#btn-doc-add-row")) {
       ribbonHistory.pushUndoSnapshot(false);
       workspacePanels.appendDocTableRow();

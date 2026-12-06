@@ -25,6 +25,7 @@ test("dropSuppressed removes only results with active non-rejected suppressions"
             suppressions: [{ kind: "external", status: "rejected" }, { kind: "external", status: "accepted" }],
           },
           { ruleId: "h", message: { text: "underReview" }, suppressions: [{ kind: "external", status: "underReview" }] },
+          { ruleId: "i", message: { text: "primitive-entries" }, suppressions: ["bad", 1, true, []] },
         ],
       },
     ],
@@ -33,9 +34,9 @@ test("dropSuppressed removes only results with active non-rejected suppressions"
   assert.equal(dropped, 4);
   assert.deepEqual(
     log.runs[0].results.map((r) => r.ruleId),
-    ["a", "b", "d", "e"],
+    ["a", "b", "d", "e", "i"],
   );
-  assert.equal(input.runs[0].results.length, 8, "input object is not mutated");
+  assert.equal(input.runs[0].results.length, 9, "input object is not mutated");
 });
 
 test("dropSuppressed handles missing or non-array runs safely", () => {

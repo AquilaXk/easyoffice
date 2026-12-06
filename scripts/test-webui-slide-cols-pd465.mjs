@@ -76,7 +76,7 @@ test("기타 열… takes the number and the gap in centimetres and keeps the di
   assert.equal($(d, "slide-cols-dialog").open, true);
   assert.equal($(d, "slide-cols-number").value, "1");
   assert.equal($(d, "slide-cols-spacing").value, "1.27");
-  for (const [n, gap] of [["17", "1"], ["0", "1"], ["2.5", "1"], ["abc", "1"], ["2", "-1"], ["2", "7.5"], ["2", "x"]]) {
+  for (const [n, gap] of [["17", "1"], ["0", "1"], ["2.5", "1"], ["abc", "1"], ["", "1"], ["2", "-1"], ["2", "7.5"], ["2", "x"], ["2", ""], ["2", "   "]]) {
     $(d, "slide-cols-number").value = n;
     $(d, "slide-cols-spacing").value = gap;
     h.userClick($(d, "btn-slide-cols-ok"));

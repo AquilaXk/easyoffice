@@ -166,4 +166,23 @@ test("closeAll or Escape during an active rubber-band drag removes the marquee a
   fire("mousemove", 80, 60, h.document);
   fire("mouseup", 80, 60, h.document);
   assert.deepEqual(canvas.getSelectedIds(), []);
+
+  // 3) Slide re-render (adding/switching slide) or window blur mid-drag also cleans up marquee and listeners.
+  run(h, "select-objects");
+  fire("mousedown", 0, 0);
+  assert.equal(box.querySelectorAll(".slide-marquee").length, 1);
+  h.userClick($(h.document, "btn-add-slide"));
+  await flushAsyncTurns(4);
+  assert.equal(box.querySelector(".slide-marquee"), null);
+  fire("mousemove", 80, 60, h.document);
+  fire("mouseup", 80, 60, h.document);
+  assert.deepEqual(canvas.getSelectedIds(), []);
+
+  fire("mousedown", 0, 0);
+  assert.equal(box.querySelectorAll(".slide-marquee").length, 1);
+  h.sandbox.dispatchWindowEvent("blur");
+  assert.equal(box.querySelector(".slide-marquee"), null);
+  fire("mousemove", 80, 60, h.document);
+  fire("mouseup", 80, 60, h.document);
+  assert.deepEqual(canvas.getSelectedIds(), []);
 });

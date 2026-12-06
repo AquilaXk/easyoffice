@@ -140,9 +140,10 @@
 
     function bind() {
       stage()?.addEventListener("mousedown", onDown, true);
+      host.addEventListener?.("blur", cancelBand);
     }
 
-    return { run, bind, handleKeydown, closeAll: () => setMode(false) };
+    return { run, bind, handleKeydown, onRender: cancelBand, closeAll: () => setMode(false) };
   }
 
   host.__EASYOFFICE_SLIDE_SELECT_OBJECTS_RULES__ = { enclosed };

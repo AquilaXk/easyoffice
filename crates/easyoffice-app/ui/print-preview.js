@@ -215,6 +215,7 @@
       host.__EASYOFFICE_OFFICE_PRINT__?.notify?.("현재 창에서는 인쇄를 지원하지 않습니다.");
       return false;
     }
+    host.__EASYOFFICE_DOC_READING_MODE__?.close?.(true);
     openState = true;
     pane.hidden = false;
     await refreshNow();

@@ -104,6 +104,8 @@
       if (state.open || !app() || !ed) return;
       if (app().dataset.module && app().dataset.module !== "DOC") return;
       if ($("find-dialog")?.open) $("find-dialog").close?.();
+      host.__EASYOFFICE_PRINT_PREVIEW__?.close?.();
+      host.__EASYOFFICE_DOC_PAGE_FRAME__?.endEdit?.();
       state.open = true;
       state.editable = ed.getAttribute("contenteditable");
       ed.setAttribute("contenteditable", "false");
@@ -162,6 +164,12 @@
       Boolean(document.querySelector?.("dialog[open]")) ||
       Array.from(document.querySelectorAll?.("dialog") || []).some((dlg) => dlg.open);
 
+    const isFreeModifiedKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
+      const k = String(e.key).toLowerCase();
+      return e.shiftKey ? k === "+" : FREE_MODIFIED_KEYS.has(k);
+    };
+
     // Runs before the editor's own keys (the window's capture phase): the view only turns pages, copies and leaves.
     function onKeydown(e) {
       if (!state.open) return;
@@ -172,9 +180,10 @@
         return $("doc-reading-view-menu")?.classList.contains("open") ? setMenu(false) : close();
       }
       if (modified) {
-        if (!FREE_MODIFIED_KEYS.has(String(e.key).toLowerCase())) consume(e);
+        if (!isFreeModifiedKey(e)) consume(e);
         return;
       }
+      if (e.key === "/" || (e.shiftKey && e.key === "F3")) return consume(e);
       const delta = Object.hasOwn(TURN_KEYS, e.key) ? TURN_KEYS[e.key] : undefined;
       const inBar = e.target?.closest?.("#doc-reading-bar");
       if (delta === undefined || state.layout !== "columns" || (inBar && e.key === " ")) return;
@@ -198,12 +207,12 @@
       });
     }
 
-    return { open, close, run, bind, isOpen: () => state.open };
+    return { open, close, run, bind, isOpen: () => state.open, sync: () => state.open && state.layout === "columns" && paintPages() };
   }
 
   const mode = host.document ? createDocReadingMode({ document: host.document }) : null;
   mode?.bind();
   host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("view-reading", () => (mode.isOpen() ? mode.close() : mode.open()));
-  host.__EASYOFFICE_DOC_READING_MODE__ = { close: (silent) => mode?.close(silent), isOpen: () => Boolean(mode?.isOpen()) };
+  host.__EASYOFFICE_DOC_READING_MODE__ = { close: (silent) => mode?.close(silent), isOpen: () => Boolean(mode?.isOpen()), sync: () => mode?.sync() };
   host.__EASYOFFICE_DOC_READING_RULES__ = { pageCount, pageIndex, turnTo, gapPx: () => GAP_PX, run: (name) => mode?.run(name), close: (silent) => mode?.close(silent) };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

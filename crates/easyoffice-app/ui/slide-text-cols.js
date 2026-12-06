@@ -67,8 +67,10 @@
     }
 
     function confirmDialog() {
-      const count = Number(kit.val("slide-cols-number"));
-      const cm = Number(kit.val("slide-cols-spacing"));
+      const rawCount = String(kit.val("slide-cols-number") ?? "").trim();
+      const rawGap = String(kit.val("slide-cols-spacing") ?? "").trim();
+      const count = rawCount === "" ? NaN : Number(rawCount);
+      const cm = rawGap === "" ? NaN : Number(rawGap);
       if (!Number.isInteger(count) || count < 1 || count > MAX_TEXT_COLUMNS) return kit.note("slide-cols-status", `열 수는 1~${MAX_TEXT_COLUMNS}의 정수여야 합니다`);
       const spacing = Math.round(cm * CPT_PER_CM);
       if (!Number.isFinite(cm) || cm < 0 || cm > maxSpacingCm || spacing < 0 || spacing > MAX_COLUMN_SPACING_CPT) return kit.note("slide-cols-status", `간격은 0~${maxSpacingCm}cm여야 합니다`);

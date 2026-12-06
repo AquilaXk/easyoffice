@@ -115,9 +115,8 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
 
   // The start window has no document: only the window-level commands apply.
   const START_COMMANDS = new Set(["palette", "view-theme"]);
-  const START_SHORTCUT_ACTIONS = new Set([
-    "file-open", "file-new", "window-close", "app-quit", "recent-dialog", "palette", "view-theme",
-  ]);
+  const START_SHORTCUT_ACTIONS = new Set(["file-open", "file-new", "window-close", "app-quit", "recent-dialog", "palette", "view-theme"]);
+  const DOC_READING_SHORTCUT_ACTIONS = new Set(["file-open", "file-new", "window-close", "app-quit", "recent-dialog", "print", "zoom-in", "zoom-out", "view-zoom", "view-theme"]);
 
   function studioCommandApplies(cmd, mod) {
     if (!cmd || cmd.startsWith("module:")) return true;
@@ -753,17 +752,17 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
       if (docStatus) docStatus.hidden = !isDoc;
     }
 
-    function rangeBelongsToModule(range, mod) {
-      const root = editableRootFor(range?.commonAncestorContainer);
+    function rangeBelongsToModule(range, mod, allowReadOnly = false) {
+      const node = range?.commonAncestorContainer;
+      const root = editableRootFor(node) || (allowReadOnly && mod === "DOC" ? (node?.nodeType === 1 ? node : node?.parentElement) : null);
       if (!root) return false;
       const scopeId = DOC_MODULES.includes(mod) ? "doc-editor" : { SHEET: "pane-sheet", SLIDE: "pane-slide" }[mod];
-      const scope = scopeId ? document.getElementById(scopeId) : null;
-      return Boolean(scope && (scope === root || scope.contains(root)));
+      return Boolean(scopeId && ((s) => s && (s === root || s.contains(root)))(document.getElementById(scopeId)));
     }
 
-    function resolveActiveRange(mod) {
+    function resolveActiveRange(mod, allowReadOnly = false) {
       const live = captureSelectionRange();
-      if (live && rangeBelongsToModule(live, mod)) return live;
+      if (live && rangeBelongsToModule(live, mod, allowReadOnly)) return live;
       return lastEditableRange && rangeBelongsToModule(lastEditableRange, mod) ? lastEditableRange : null;
     }
 
@@ -838,7 +837,7 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
       if (mod === "SLIDE") return host.__EASYOFFICE_SLIDE_CLIPBOARD__?.runMenuClipboard?.(cmd, writeSystemClipboard);
       if (mod === "BOARD") return host.__EASYOFFICE_BOARD_STYLE_BAR__?.runClipboardCommand?.(cmd, writeSystemClipboard);
       if (mod === "BASE") return host.__EASYOFFICE_BASE_BOARD_HOST__?.getBaseStudio()?.runClipboardCommand?.(cmd, readSystemClipboard, writeSystemClipboard);
-      const range = resolveActiveRange(mod);
+      const range = resolveActiveRange(mod, cmd === "clip-copy" && Boolean(document.getElementById("app")?.dataset?.docReading));
       const panels = getWorkspacePanels();
       if (cmd === "clip-paste") return runDocClipboardPaste(range);
       const isPages = mod === "DOC" && document.getElementById("doc-editor")?.dataset?.eoDocFlavor === "pages";
@@ -911,6 +910,7 @@ const AUTOSAVE_MAX_SHEET_CELLS = 20000;
       const binding = bindingFor(combo);
       if (!binding) return false;
       if (isStartWindow() && !START_SHORTCUT_ACTIONS.has(binding.action)) return false;
+      if (document.getElementById("app")?.dataset?.docReading && !DOC_READING_SHORTCUT_ACTIONS.has(binding.action)) return false;
       if (binding.macControl && isMacClient() && !e.ctrlKey) return false;
       if (binding.notMac && isMacClient()) return false;
       if (binding.module && getActiveModule() !== binding.module) return false;

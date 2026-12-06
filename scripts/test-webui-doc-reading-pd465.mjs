@@ -250,8 +250,16 @@ test("open dialogs and external text inputs are not hijacked by 읽기 모드 ca
     assert.equal(key(h, "ArrowRight", { target: field }).defaultPrevented, false, `${tag} ArrowRight`);
     assert.equal(key(h, " ", { target: field }).defaultPrevented, false, `${tag} Space`);
     assert.equal(key(h, "v", { ctrlKey: true, target: field }).defaultPrevented, false, `${tag} Ctrl+V`);
+    assert.equal(key(h, "b", { ctrlKey: true, target: field }).defaultPrevented, false, `${tag} Ctrl+B does not mutate doc`);
+    assert.equal(key(h, "z", { ctrlKey: true, target: field }).defaultPrevented, false, `${tag} Ctrl+Z does not undo doc`);
+    assert.equal(key(h, "/", { ctrlKey: true, target: field }).defaultPrevented, false, `${tag} Ctrl+/ does not open palette`);
+    assert.equal(key(h, "f", { ctrlKey: true, target: field }).defaultPrevented, false, `${tag} Ctrl+F does not open find`);
+    assert.equal(key(h, "F3", { shiftKey: true, target: field }).defaultPrevented, false, `${tag} Shift+F3 does not mutate doc`);
     assert.equal(key(h, "Enter", { altKey: true, target: field }).defaultPrevented, false, `${tag} Alt+Enter`);
     assert.equal(key(h, "Escape", { target: field }).defaultPrevented, false, `${tag} Escape`);
+    assert.equal($(h.document, "cmd-palette-modal").open, false, `${tag} palette stays closed`);
+    assert.equal($(h.document, "find-dialog").open, false, `${tag} find stays closed`);
+    assert.equal(app(h).dataset.docReading, "columns", `${tag} reading mode stays open`);
     field.blur();
     field.remove();
   }
@@ -338,4 +346,59 @@ test("macOS report_menu_state disables mutating items in 읽기 모드 and re-en
   const afterDisabled = new Set(reports.at(-1).disabled);
   assert.equal(afterDisabled.has("format:bold"), false);
   assert.equal(afterDisabled.has("table:insert"), false);
+});
+
+test("읽기 모드 blocks /, Shift+F3, extra-modifier shortcuts, inline table clicks; allows native copy and coordinates with print preview", async () => {
+  const h = await openDoc();
+  const ed = editor(h);
+  ed.innerHTML = "<p>hello world</p><table><tbody id=\"doc-table-body\"><tr><td>1</td><td>2</td></tr></tbody></table><button id=\"btn-doc-add-row\">+</button>";
+  open(h);
+  await flushAsyncTurns(4);
+
+  // Bare / and Shift+F3 must not open command palette or mutate text case.
+  const textNode = ed.querySelector("p").firstChild;
+  const fakeRange = {
+    commonAncestorContainer: textNode,
+    startContainer: textNode,
+    startOffset: 0,
+    endContainer: textNode,
+    endOffset: 5,
+    collapsed: false,
+    toString: () => "hello",
+    cloneRange() { return this; },
+  };
+  h.host.getSelection = () => ({ rangeCount: 1, getRangeAt: () => fakeRange, removeAllRanges() {}, addRange() {} });
+
+  assert.equal(key(h, "/").defaultPrevented, true, "bare / is blocked in reading mode");
+  assert.equal($(h.document, "cmd-palette-modal").open, false);
+  assert.equal(key(h, "F3", { shiftKey: true }).defaultPrevented, true, "Shift+F3 is blocked in reading mode");
+  assert.equal(ed.querySelector("p").textContent, "hello world");
+
+  // Extra modifiers on FREE_MODIFIED_KEYS (superscript, format-painter, comment) are blocked.
+  assert.equal(key(h, "=", { ctrlKey: true, shiftKey: true }).defaultPrevented, true);
+  assert.equal(key(h, "c", { ctrlKey: true, shiftKey: true }).defaultPrevented, true);
+  assert.equal(key(h, "c", { ctrlKey: true, altKey: true }).defaultPrevented, true);
+
+  // Inline table add-row button inside #doc-editor cannot mutate while in reading mode.
+  h.userClick($(h.document, "btn-doc-add-row"));
+  await flushAsyncTurns(2);
+  assert.equal(h.document.querySelectorAll("#doc-table-body tr").length, 1);
+
+  // Native menu edit:copy copies the live selection from read-only #doc-editor.
+  let copied = null;
+  h.host.navigator.clipboard = { writeText: async (t) => { copied = t; } };
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("edit:copy"), true);
+  await flushAsyncTurns(6);
+  assert.equal(copied, "hello");
+
+  // Print preview and reading mode are mutually exclusive.
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("file:print-preview"), true);
+  await flushAsyncTurns(6);
+  assert.equal($(h.document, "print-preview-pane").hidden, false);
+  assert.equal(app(h).dataset.docReading, undefined, "opening print preview closes reading mode");
+
+  open(h);
+  await flushAsyncTurns(4);
+  assert.equal(app(h).dataset.docReading, "columns");
+  assert.equal($(h.document, "print-preview-pane").hidden, true, "opening reading mode closes print preview");
 });
