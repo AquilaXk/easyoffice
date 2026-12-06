@@ -10,7 +10,10 @@
   const MAX_COMPARE_SLIDES = 512;
   const MAX_COMPARE_ELEMENTS = 256;
   const MAX_SINGLE_IMAGE_BYTES = 32 * 1024 * 1024;
+  const MAX_TOTAL_IMAGE_BYTES = 128 * 1024 * 1024;
+  const MAX_LOCAL_IMAGES = 2048;
   const MAX_MATH_IMAGE_BYTES = 16 * 1024 * 1024;
+  const STRICT_POS_INT = /^[1-9]\d*$/;
   const KIND_BADGE = Object.freeze({ added: "추가", removed: "삭제", modified: "변경", unchanged: "동일" });
   const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const docImageFpCache = new WeakMap();
@@ -52,7 +55,8 @@
       if (docEntry?.base64) {
         let fp = docImageFpCache.get(docEntry);
         if (!fp) {
-          fp = fingerprintBase64(docEntry.base64, docEntry.format === "jpg" ? "image/jpeg" : "image/png");
+          const isJpeg = docEntry.format === "jpg" || docEntry.format === "jpeg";
+          fp = fingerprintBase64(docEntry.base64, isJpeg ? "image/jpeg" : "image/png");
           docImageFpCache.set(docEntry, fp);
         }
         return fp;
@@ -161,9 +165,10 @@
       const pad = Array.isArray(el.srcPad) ? el.srcPad.join(",") : "";
       const media = (el.mediaKind || "") + ":" + resolveMediaFingerprint(el.mediaId, localMedia);
       const mopts = el.mediaOpts ? stableSerialize(el.mediaOpts) : "";
-      parts.push("img:" + (el.alt || "") + ":" + (el.naturalWidthPx || 0) + "x" + (el.naturalHeightPx || 0) + ":" + imgFp + ":" + crop + ":" + pad + ":" + media + ":" + mopts);
+      const dims = imgFp.startsWith("id:") ? (el.naturalWidthPx || 0) + "x" + (el.naturalHeightPx || 0) : "";
+      parts.push(["img", el.alt || "", dims, imgFp, crop, pad, media, mopts].join("\u001f"));
     }
-    return parts.join(":");
+    return parts.join("\u0000");
   }
 
   function backgroundFingerprint(bg, localImages) {
@@ -202,7 +207,7 @@
     const lower = String(slide?.lower ?? "").trim();
     const notes = String(slide?.notes ?? "").trim();
     const elements = Array.isArray(slide?.elements) ? slide.elements : [];
-    const elSummary = elements.map((el) => elementFingerprint(el, localImages, localMedia)).join("|");
+    const elSummary = elements.map((el) => elementFingerprint(el, localImages, localMedia)).join("\u0001");
     return {
       title,
       lower,
@@ -215,7 +220,7 @@
       comments: commentsFingerprint(slide?.comments),
       groups: Array.isArray(slide?.groups) && slide.groups.length > 0 ? stableSerialize(slide.groups) : "",
       anims: Array.isArray(slide?.anims) && slide.anims.length > 0 ? stableSerialize(slide.anims) : "",
-      bulletLevels: slide?.bulletLevels ? stableSerialize(slide.bulletLevels) : "",
+      bulletLevels: Array.isArray(slide?.bulletLevels) && slide.bulletLevels.some((l) => l > 0) ? stableSerialize(slide.bulletLevels) : "",
       elCount: elements.length,
       elSummary,
     };
@@ -310,22 +315,25 @@
     const parseHeader = codec?.parseImageHeader;
     const imgByRef = new Map();
     let imgSeq = 0;
+    let totalImageBytes = 0;
 
     function registerLocalImage(base64, maxBytes) {
       if (typeof base64 !== "string" || base64.length === 0 || !utils || typeof parseHeader !== "function") return null;
+      if (images.size >= MAX_LOCAL_IMAGES) return null;
       let bytes = null;
       try { bytes = utils.base64ToBytes(base64); } catch { bytes = null; }
-      if (!bytes || bytes.length === 0 || bytes.length > maxBytes) return null;
+      if (!bytes || bytes.length === 0 || bytes.length > maxBytes || totalImageBytes + bytes.length > MAX_TOTAL_IMAGE_BYTES) return null;
       const header = parseHeader(bytes);
       if (!header || utils.imageAreaProblem(header)) return null;
       const imageId = "cmp-img-" + (++imgSeq);
-      const mime = header.format === "jpg" ? "image/jpeg" : "image/png";
+      const mime = header.format === "jpg" || header.format === "jpeg" ? "image/jpeg" : "image/png";
       const entry = {
         imageId, base64, format: header.format, mime, bytesLen: bytes.length,
         naturalWidthPx: header.widthPx, naturalHeightPx: header.heightPx,
         fingerprint: fingerprintBase64(base64, mime),
       };
       images.set(imageId, entry);
+      totalImageBytes += bytes.length;
       return entry;
     }
 
@@ -340,14 +348,6 @@
       if (typeof raw.imageRef === "string") {
         const ref = imgByRef.get(raw.imageRef);
         return ref && ref.bytesLen <= maxBytes ? ref : null;
-      }
-      if (typeof raw.imageId === "string" && raw.imageId) {
-        return {
-          imageId: raw.imageId,
-          mime: raw.mime === "image/jpeg" ? "image/jpeg" : "image/png",
-          naturalWidthPx: Number(raw.naturalWidthPx) || 0,
-          naturalHeightPx: Number(raw.naturalHeightPx) || 0,
-        };
       }
       const b64 = typeof raw.data === "string" && raw.data ? raw.data : (typeof raw.dataBase64 === "string" ? raw.dataBase64 : "");
       return b64 ? registerLocalImage(b64, maxBytes) : null;
@@ -384,7 +384,7 @@
         const pic = resolveLocalPic(bg, MAX_SINGLE_IMAGE_BYTES);
         bg = pic ? { kind: "picture", imageId: pic.imageId, mime: pic.mime } : null;
       }
-      const slideInput = { ...rawSlide, background: bg };
+      const slideInput = { ...rawSlide, background: bg, transitionSound: undefined };
       const orientation = slideInput?.orientation === "portrait" ? "portrait" : deckOrientation;
       const rawEls = Array.isArray(slideInput?.elements) ? slideInput.elements.slice(0, MAX_COMPARE_ELEMENTS) : [];
       const elements = [];
@@ -392,6 +392,9 @@
         const rawEl = rawEls[i];
         if (!rawEl || typeof rawEl !== "object") continue;
         const elInput = { ...rawEl };
+        delete elInput.imageId;
+        delete elInput.mediaId;
+        delete elInput.mediaKind;
         if (elInput.kind === "image") {
           const pic = resolveLocalPic(elInput, MAX_SINGLE_IMAGE_BYTES);
           if (!pic) continue;
@@ -414,11 +417,14 @@
           if (pic) elInput.wordArt.fill = { kind: "picture", imageId: pic.imageId, mime: pic.mime };
           else delete elInput.wordArt.fill;
         }
-        if (elInput.math && typeof elInput.math.imageRef === "string") {
-          const pic = resolveLocalPic({ imageRef: elInput.math.imageRef }, MAX_MATH_IMAGE_BYTES);
+        if (elInput.math && typeof elInput.math === "object") {
           elInput.math = { ...elInput.math };
-          delete elInput.math.imageRef;
-          if (pic) elInput.math.imageId = pic.imageId;
+          delete elInput.math.imageId;
+          if (typeof elInput.math.imageRef === "string") {
+            const pic = resolveLocalPic({ imageRef: elInput.math.imageRef }, MAX_MATH_IMAGE_BYTES);
+            delete elInput.math.imageRef;
+            if (pic) elInput.math.imageId = pic.imageId;
+          }
         }
         const norm = codec?.normalizeSlideElement
           ? codec.normalizeSlideElement(elInput, aspect, "el-" + (i + 1), orientation)
@@ -465,13 +471,15 @@
   }
 
   function materializeCompareAssets(slides, assets) {
-    if (!assets || (assets.images.size === 0 && assets.media.size === 0)) return;
+    if (!assets || (assets.images.size === 0 && assets.media.size === 0)) return { droppedMedia: 0 };
     const utils = host.__EASYOFFICE_SHEET_UTILS__;
     const slideMedia = host.__EASYOFFICE_SLIDE_MEDIA__;
+    const slideExt = host.__EASYOFFICE_SLIDE_EXT__;
     const imgMap = new Map();
     const medMap = new Map();
     const maxTotalMedia = slideMedia?.MAX_TOTAL_BYTES || 10 * 1024 * 1024;
     let totalMediaBytes = slideMedia?.deckBytes ? slideMedia.deckBytes(slides) : 0;
+    let droppedMedia = 0;
 
     function commitImg(localId) {
       if (typeof localId !== "string" || !assets.images.has(localId)) return localId;
@@ -502,10 +510,13 @@
         if (id) slide.background.imageId = id;
         else slide.background = null;
       }
+      let removedEl = false;
+      const keptEls = [];
       for (const el of slide.elements || []) {
         if (el.kind === "image" && assets.images.has(el.imageId)) {
           const id = commitImg(el.imageId);
-          if (id) el.imageId = id;
+          if (!id) { removedEl = true; continue; }
+          el.imageId = id;
         }
         if (el.fillExt?.kind === "picture" && assets.images.has(el.fillExt.imageId)) {
           const id = commitImg(el.fillExt.imageId);
@@ -525,24 +536,31 @@
         if (el.mediaId && assets.media.has(el.mediaId)) {
           const id = commitMed(el.mediaId);
           if (id) el.mediaId = id;
-          else { delete el.mediaId; delete el.mediaKind; }
+          else { delete el.mediaId; delete el.mediaKind; delete el.mediaOpts; droppedMedia += 1; }
         }
+        keptEls.push(el);
+      }
+      if (removedEl) {
+        slide.elements = keptEls;
+        slideExt?.prune?.(slide);
       }
       if (slide.transitionSound?.mediaId && assets.media.has(slide.transitionSound.mediaId)) {
         const id = commitMed(slide.transitionSound.mediaId);
         if (id) slide.transitionSound.mediaId = id;
-        else delete slide.transitionSound;
+        else { delete slide.transitionSound; droppedMedia += 1; }
       }
     }
+    return { droppedMedia };
   }
 
   function remapSlideActionJumps(slide, indexMap) {
     for (const el of slide?.elements || []) {
+      if (!el || typeof el !== "object") continue;
       for (const key of ["actionClick", "actionHover"]) {
         const wire = el[key];
         if (typeof wire !== "string" || !wire.startsWith("slide:")) continue;
-        const oneBased = Number(wire.slice(6));
-        const now = Number.isInteger(oneBased) && oneBased >= 1 ? indexMap.get(oneBased - 1) : undefined;
+        const suffix = wire.slice(6);
+        const now = STRICT_POS_INT.test(suffix) ? indexMap.get(Number(suffix) - 1) : undefined;
         if (now === undefined) delete el[key];
         else el[key] = `slide:${now + 1}`;
       }
@@ -590,7 +608,7 @@
     const rawShows = next.find((s) => Array.isArray(s?.shows) && s.shows.length > 0)?.shows || [];
     const slots = next.map((slide, i) => ({ slide, source: "current", curIndex: i, tgtIndex: -1 }));
     const usedUids = new Set(next.map((s) => s?.uid).filter(Boolean));
-    const toRemove = [];
+    const removedSet = new Set();
     const toAdd = [];
     let modified = 0;
 
@@ -606,12 +624,16 @@
         const prevSection = slots[entry.currentIndex].slide?.section;
         const clone = structuredClone(entry.targetSlide);
         if (prevUid) clone.uid = prevUid;
+        else if (!clone.uid || usedUids.has(clone.uid)) {
+          clone.uid = lists?.newUid?.() || ("sl-" + Date.now() + "-" + idx);
+        }
+        usedUids.add(clone.uid);
         if (prevSection && !clone.section) clone.section = prevSection;
         slots[entry.currentIndex].slide = clone;
         slots[entry.currentIndex].source = "target";
         modified += 1;
       } else if (entry.kind === "removed" && entry.currentIndex >= 0 && entry.currentIndex < slots.length) {
-        toRemove.push(entry.currentIndex);
+        removedSet.add(entry.currentIndex);
       } else if (entry.kind === "added" && entry.targetSlide) {
         const clone = structuredClone(entry.targetSlide);
         if (!clone.uid || usedUids.has(clone.uid)) {
@@ -622,7 +644,7 @@
       }
     }
     // Remove in descending index order; keep at least one slide if no additions remain.
-    toRemove.sort((a, b) => b - a);
+    const toRemove = [...removedSet].sort((a, b) => b - a);
     let removed = 0;
     for (const pos of toRemove) {
       if (slots.length + toAdd.length <= 1) break;
@@ -654,6 +676,14 @@
     const prunedShows = pruneShowsForDeck(rawShows, slides);
     applyDeckMeta(slides, baseSlide, prunedShows.length > 0, prunedShows);
     return { slides, added, modified, removed, changed: added > 0 || modified > 0 || removed > 0 };
+  }
+
+  function toCompareBytes(bytes) {
+    if (bytes instanceof Uint8Array) return bytes;
+    if (ArrayBuffer.isView(bytes)) return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes instanceof ArrayBuffer) return new Uint8Array(bytes);
+    if (Array.isArray(bytes)) return Uint8Array.from(bytes);
+    return null;
   }
 
   function mergeSelectedEntries(currentDeck, entries, selectedIndices) {
@@ -752,9 +782,9 @@
         if (statusEl) statusEl.textContent = "비교 기능을 사용할 수 없습니다.";
         return null;
       }
-      const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-      if (u8.byteLength === 0 || u8.byteLength > MAX_COMPARE_FILE_BYTES) {
-        if (statusEl) statusEl.textContent = u8.byteLength === 0 ? "빈 파일은 비교할 수 없습니다." : "비교 파일 크기 한도(10 MiB)를 초과했습니다.";
+      const u8 = toCompareBytes(bytes);
+      if (!u8 || u8.byteLength === 0 || u8.byteLength > MAX_COMPARE_FILE_BYTES) {
+        if (statusEl) statusEl.textContent = (!u8 || u8.byteLength === 0) ? "빈 파일은 비교할 수 없습니다." : "비교 파일 크기 한도(10 MiB)를 초과했습니다.";
         return null;
       }
       try {
@@ -831,14 +861,15 @@
         say("최소 1장의 슬라이드가 필요합니다");
         return;
       }
-      materializeCompareAssets(merged, lastCompareAssets);
+      const { droppedMedia } = materializeCompareAssets(merged, lastCompareAssets);
       pushUndoSnapshot(false);
       deck.splice(0, deck.length, ...merged);
       const nextIdx = Math.max(0, Math.min(getActiveSlideIndex(), deck.length - 1));
       getPanels()?.renderSlideDeck?.(nextIdx);
       noteActivity?.();
       closeDialog();
-      say(`슬라이드 결합 완료 (추가 ${added} · 변경 ${modified} · 삭제 ${removed})`);
+      const mediaNote = droppedMedia > 0 ? ` · 용량 한도 초과 미디어 ${droppedMedia}개 제외` : "";
+      say(`슬라이드 결합 완료 (추가 ${added} · 변경 ${modified} · 삭제 ${removed}${mediaNote})`);
     }
 
     function open() {
@@ -877,7 +908,7 @@
           await compareBytes(file.name, { byteLength: size });
           return;
         }
-        const seq = requestSeq;
+        const seq = (requestSeq += 1);
         try {
           const buf = await file.arrayBuffer();
           if (seq !== requestSeq) return;

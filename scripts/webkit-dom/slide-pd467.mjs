@@ -142,6 +142,7 @@ export const slidePd467Steps = [
         counts: diff?.counts || null,
         mergeDisabled: document.getElementById("btn-slide-compare-merge").disabled,
         clipAliveAfterCompare: Boolean(window.__EASYOFFICE_SLIDE_MEDIA__.clipOf(clipId)),
+        revisedBase64: enc.convertedBase64,
       };
     }, origClipId);
     assert.equal(cmpRes.corruptIsNull, true, "corrupt PPTX bytes rejected fail-closed");
@@ -150,6 +151,26 @@ export const slidePd467Steps = [
     assert.equal(cmpRes.counts?.added, 1, JSON.stringify(cmpRes.counts));
     assert.equal(cmpRes.mergeDisabled, false);
     assert.equal(cmpRes.clipAliveAfterCompare, true, "existing media clip stays alive during compareBytes");
+
+    // Cancel after compare must leave existing deck & clips intact; then reopen and merge.
+    await page.click("#slide-compare-dialog [data-dialog-close]");
+    await page.waitForFunction(() => !document.getElementById("slide-compare-dialog").open);
+    const afterCancel = await page.evaluate((clipId) => ({
+      slides: window.__EASYOFFICE_OFFICE_PRINT__.slideDeckState.length,
+      clipAlive: Boolean(window.__EASYOFFICE_SLIDE_MEDIA__.clipOf(clipId)),
+    }), origClipId);
+    assert.equal(afterCancel.slides, 1);
+    assert.equal(afterCancel.clipAlive, true, "existing media clip stays alive after cancelling compare");
+
+    await act(page, "slide-compare");
+    await page.waitForSelector("#slide-compare-dialog[open]");
+    const reDiff = await page.evaluate(async (b64) => {
+      const rawBytes = window.__EASYOFFICE_SHEET_UTILS__.base64ToBytes(b64);
+      const diff = await window.__EASYOFFICE_SLIDE_COMPARE__.compareBytes("revised.pptx", rawBytes);
+      return diff?.counts || null;
+    }, cmpRes.revisedBase64);
+    assert.equal(reDiff?.modified, 1);
+    assert.equal(reDiff?.added, 1);
 
     // Merge and verify 2 slides rendered with preserved actionClick, then undo back to 1 slide with intact clip.
     await page.click("#btn-slide-compare-merge");

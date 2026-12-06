@@ -543,15 +543,17 @@ test("Slide Compare regression (blocking #2): compareBytes isolates clips/docIma
   const c = canvas(h);
   encB64 = (u8) => utils.bytesToBase64(u8);
 
-  // Seed current deck with existing video clip, transition sound, and doc image.
+  // Seed current deck with existing video clip, audio element clip, transition sound, and doc image.
   const origImgId = utils.registerDocImage(VALID_PNG_A, "png");
   const origVideoId = media.register(mp4A, "mp4");
+  const origAudioId = media.register(makeValidWavBytes(0x33), "wav");
   const origSoundId = media.register(wavA, "wav");
-  assert.ok(origImgId && origVideoId && origSoundId);
+  assert.ok(origImgId && origVideoId && origAudioId && origSoundId);
   const s0 = c.currentSlide();
   s0.title = "기존 미디어 슬라이드";
   s0.transitionSound = { name: "기존소리", mediaId: origSoundId };
   c.addElement({ kind: "image", x: 20, y: 20, w: 100, h: 80, imageId: origImgId, mime: "image/png", mediaId: origVideoId, alt: "기존" });
+  c.addElement({ kind: "image", x: 140, y: 20, w: 96, h: 96, imageId: origImgId, mime: "image/png", mediaId: origAudioId, alt: "기존오디오" });
   const feedbackEl = byId(h, "status-command-feedback");
   feedbackEl.textContent = "이전 상태 유지";
 
@@ -560,6 +562,7 @@ test("Slide Compare regression (blocking #2): compareBytes isolates clips/docIma
   const diff = await cmp.compareBytes("with-media.pptx", new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
   assert.ok(diff && diff.counts.modified === 1 && diff.counts.added === 1);
   assert.ok(media.clipOf(origVideoId), "existing video clip NOT destroyed by compareBytes");
+  assert.ok(media.clipOf(origAudioId), "existing audio element clip NOT destroyed by compareBytes");
   assert.ok(media.clipOf(origSoundId), "existing transition sound clip NOT destroyed by compareBytes");
   assert.equal(feedbackEl.textContent, "이전 상태 유지", "compareBytes must not overwrite status bar with mediaDropped");
   assert.equal(utils.getDocImage("img2"), null, "compareBytes must not register target images into global docImages before merge");
@@ -567,6 +570,7 @@ test("Slide Compare regression (blocking #2): compareBytes isolates clips/docIma
   // Cancel dialog: still intact.
   byId(h, "slide-compare-dialog").querySelector("[data-dialog-close]").click();
   assert.ok(media.clipOf(origVideoId), "existing video clip intact after cancel");
+  assert.ok(media.clipOf(origAudioId), "existing audio element clip intact after cancel");
   assert.ok(media.clipOf(origSoundId), "existing transition sound intact after cancel");
 
   // Re-open, compare again, uncheck slide 1 (index 1), and merge ONLY slide 0.
@@ -588,6 +592,7 @@ test("Slide Compare regression (blocking #2): compareBytes isolates clips/docIma
   assert.ok(media.clipOf(deck[0].transitionSound?.mediaId), "merged slide transition sound registered in global clips");
   // Existing clips remain alive so undo restores working media.
   assert.ok(media.clipOf(origVideoId), "original video clip still alive for undo");
+  assert.ok(media.clipOf(origAudioId), "original audio element clip still alive for undo");
   assert.ok(media.clipOf(origSoundId), "original transition sound still alive for undo");
   // Unselected slide 1's PNG_B was NOT registered.
   let foundPngB = false;
@@ -715,4 +720,181 @@ test("Slide Compare regression (#3, #4, #5, #6): image content fingerprint, rich
   assert.equal(await cmp.compareBytes("inf.pptx", { byteLength: Infinity }), null);
   assert.equal(await cmp.compareBytes("forged.pptx", { byteLength: 16 }), null);
   assert.equal(ipcCalls, callsBefore, "invalid byteLength inputs must fail closed before IPC");
+});
+
+test("Slide Compare hardening: untrusted ID isolation, strict buffer conversion, JPEG/naturalWidth/bulletLevels/delimiter diffing, 10 MiB media budget, and merge edge cases", async () => {
+  const VALID_JPG_1X1 = Buffer.from([
+    0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08,
+    0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
+    0xff, 0xd9,
+  ]).toString("base64");
+  const bigMp4A = new Uint8Array(6 * 1024 * 1024);
+  bigMp4A.set(makeValidMp4Bytes(0x51), 0);
+  const bigMp4B = new Uint8Array(6 * 1024 * 1024);
+  bigMp4B.set(makeValidMp4Bytes(0x52), 0);
+  const bigMp4BBase64 = Buffer.from(bigMp4B).toString("base64");
+
+  let ipcCalls = 0;
+  let lastDecodedInputLen = 0;
+  let origIds = { img: "", video: "", sound: "" };
+
+  const h = await openSlideWindow({
+    tauriInvoke: async (cmd, args) => {
+      if (cmd === "get_workspace_bootstrap") {
+        return JSON.stringify({ platform: "macOS", shortcutModifier: "⌘", sheetSessions: false, openTabs: [] });
+      }
+      if (cmd === "convert_document_format") {
+        ipcCalls += 1;
+        const req = JSON.parse(args.payload);
+        lastDecodedInputLen = Buffer.from(req.sourceBase64 || "", "base64").length;
+        if (req.fileName === "hijack-ids.pptx") {
+          return JSON.stringify({
+            status: "OK", module: "SLIDE", format: "pptx",
+            slides: [{
+              title: "외부 파일", bullets: [],
+              background: { kind: "picture", imageId: origIds.img, mime: "image/png" },
+              transitionSound: { name: "탈취소리", mediaId: origIds.sound },
+              elements: [
+                { id: "im-hijack", kind: "image", x: 10, y: 10, w: 80, h: 60, imageId: origIds.img, mediaId: origIds.video, alt: "hijack" },
+                { id: "tb-hijack", kind: "textbox", x: 10, y: 80, w: 120, h: 40, text: "x", math: { omml: "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>", imageId: origIds.img } },
+              ],
+            }],
+          });
+        }
+        if (req.fileName === "same-jpeg.pptx") {
+          return JSON.stringify({
+            status: "OK", module: "SLIDE", format: "pptx",
+            images: [{ id: "img-1", mime: "image/jpeg", dataBase64: VALID_JPG_1X1 }],
+            slides: [{
+              title: "JPEG 비교", bullets: [], layout: "titleSlide", transition: "none",
+              background: { kind: "picture", imageRef: "img-1" },
+              elements: [{ id: "im1", kind: "image", x: 20, y: 20, w: 100, h: 80, imageRef: "img-1", alt: "jpeg" }],
+            }],
+          });
+        }
+        if (req.fileName === "over-10mb-media.pptx") {
+          return JSON.stringify({
+            status: "OK", module: "SLIDE", format: "pptx",
+            images: [{ id: "img-1", mime: "image/png", dataBase64: VALID_PNG_A }],
+            media: [{ id: "med-big", ext: "mp4", dataBase64: bigMp4BBase64 }],
+            slides: [
+              { title: "JPEG 비교", bullets: [], layout: "titleSlide", transition: "none", elements: [] },
+              {
+                title: "초과 비디오 슬라이드", bullets: [],
+                elements: [{
+                  id: "v-big", kind: "image", x: 40, y: 40, w: 200, h: 120,
+                  imageRef: "img-1", mediaRef: "med-big", mediaOpts: { loop: true, autoPlay: true }, alt: "대용량",
+                }],
+              },
+            ],
+          });
+        }
+        return JSON.stringify({ status: "OK", module: "SLIDE", format: "pptx", slides: [{ title: "OK", bullets: [], elements: [] }] });
+      }
+      return null;
+    },
+  });
+
+  const win = h.document.defaultView;
+  const utils = win.__EASYOFFICE_SHEET_UTILS__;
+  const media = win.__EASYOFFICE_SLIDE_MEDIA__;
+  const cmp = win.__EASYOFFICE_SLIDE_COMPARE__;
+  const c = canvas(h);
+
+  // 1) Untrusted decode payloads cannot bind to current deck's internal docImages or slide-media IDs.
+  origIds.img = utils.registerDocImage(VALID_PNG_A, "png");
+  origIds.video = media.register(makeValidMp4Bytes(0x61), "mp4");
+  origIds.sound = media.register(makeValidWavBytes(0x62), "wav");
+  assert.equal(runAct(h, "slide-compare"), true);
+  const hijackDiff = await cmp.compareBytes("hijack-ids.pptx", new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
+  assert.ok(hijackDiff, "hijack comparison decoded");
+  const targetSlide = hijackDiff.entries[0]?.targetSlide;
+  assert.equal(targetSlide.background, null, "untrusted raw imageId on background must be stripped");
+  assert.equal(targetSlide.transitionSound, undefined, "untrusted raw mediaId on transitionSound must be stripped");
+  assert.equal(targetSlide.elements.find((e) => e.id === "im-hijack"), undefined, "untrusted image element with raw imageId must be dropped");
+  const mathEl = targetSlide.elements.find((e) => e.id === "tb-hijack");
+  assert.equal(mathEl?.math?.imageId, undefined, "untrusted raw math.imageId must be stripped");
+
+  // 2) Strict container validation: reject strings and plain { length } objects before IPC; accept DataView & Uint16Array faithfully.
+  const callsBeforeBad = ipcCalls;
+  assert.equal(await cmp.compareBytes("str.pptx", "hello"), null, "string input must fail closed");
+  assert.equal(await cmp.compareBytes("obj.pptx", { length: 16 }), null, "plain { length } object must fail closed");
+  assert.equal(ipcCalls, callsBeforeBad, "string and plain { length } must not invoke IPC");
+
+  const payload4 = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+  const dvRes = await cmp.compareBytes("dv.pptx", new DataView(payload4.buffer));
+  assert.ok(dvRes, "DataView input must succeed");
+  assert.equal(lastDecodedInputLen, 4, "DataView byte length preserved");
+  const u16Res = await cmp.compareBytes("u16.pptx", new Uint16Array(payload4.buffer));
+  assert.ok(u16Res, "Uint16Array input must succeed without truncation");
+  assert.equal(lastDecodedInputLen, 4, "Uint16Array underlying 4 bytes preserved");
+
+  // 3) Identical JPEG registered with format "jpeg" AND image whose naturalWidthPx defaulted to box size (100x80 vs 1x1) must be unchanged.
+  const jpegId = utils.registerDocImage(VALID_JPG_1X1, "jpeg");
+  const s0 = c.currentSlide();
+  s0.title = "JPEG 비교";
+  s0.lower = "";
+  s0.notes = "";
+  s0.layout = "titleSlide";
+  s0.background = { kind: "picture", imageId: jpegId, mime: "image/jpeg" };
+  c.addElement({ id: "im1", kind: "image", x: 20, y: 20, w: 100, h: 80, imageId: jpegId, mime: "image/jpeg", alt: "jpeg" });
+  const sameJpegDiff = await cmp.compareBytes("same-jpeg.pptx", payload4);
+  assert.equal(sameJpegDiff.counts.unchanged, 1, `identical JPEG with format=jpeg & fallback naturalWidthPx must be unchanged (got: ${sameJpegDiff.entries[0]?.details})`);
+
+  // bulletLevels [0, 0] vs undefined must be unchanged; element delimiter collision ("a:b"/"c" vs "a"/"b:c") must be modified.
+  const blDiff = cmp.diffDecks(
+    [{ title: "B", lower: "x\ny", bulletLevels: [0, 0], elements: [] }],
+    [{ title: "B", lower: "x\ny", elements: [] }],
+  );
+  assert.equal(blDiff.counts.unchanged, 1, "all-zero bulletLevels equals absent bulletLevels");
+  const delimDiff = cmp.diffDecks(
+    [{ title: "D", lower: "", elements: [{ kind: "textbox", name: "a:b", text: "c", x: 0, y: 0, w: 100, h: 40 }] }],
+    [{ title: "D", lower: "", elements: [{ kind: "textbox", name: "a", text: "b:c", x: 0, y: 0, w: 100, h: 40 }] }],
+  );
+  assert.equal(delimDiff.counts.modified, 1, "colon inside name/text must not collide in elementFingerprint");
+
+  // 4) 10 MiB mixed-merge media budget: existing 6 MiB video + imported 6 MiB video drops imported mediaId/mediaKind/mediaOpts & reports warning.
+  const bigOrigId = media.register(bigMp4A, "mp4");
+  assert.ok(bigOrigId);
+  s0.elements[0].mediaId = bigOrigId;
+  s0.elements[0].mediaKind = "video";
+  const overDiff = await cmp.compareBytes("over-10mb-media.pptx", payload4);
+  assert.equal(overDiff.counts.added, 1);
+  // Uncheck modified slide 0 so existing 6 MiB video stays in merged deck, keep added slide 1 (6 MiB).
+  const cb0 = h.document.querySelector('#slide-compare-list input[data-slide-merge-idx="0"]');
+  if (cb0) { cb0.checked = false; cb0.dispatchEvent({ type: "change", target: cb0 }); }
+  byId(h, "btn-slide-compare-merge").click();
+  await flushAsyncTurns(4);
+  const mergedDeck = win.__EASYOFFICE_OFFICE_PRINT__.slideDeckState;
+  assert.equal(mergedDeck.length, 2);
+  assert.equal(mergedDeck[0].elements[0].mediaId, bigOrigId, "existing 6 MiB video preserved");
+  assert.ok(media.clipOf(bigOrigId), "existing 6 MiB clip stays registered");
+  const addedEl = mergedDeck[1].elements[0];
+  assert.equal(addedEl.mediaId, undefined, "over-budget imported mediaId dropped");
+  assert.equal(addedEl.mediaKind, undefined, "over-budget imported mediaKind dropped");
+  assert.equal(addedEl.mediaOpts, undefined, "over-budget imported mediaOpts cleaned up");
+  assert.match(byId(h, "status-command-feedback").textContent, /미디어.*1개/, "status bar reports excluded over-budget media count");
+  // Undo restores original 1-slide deck with working 6 MiB video.
+  h.document.querySelector('[data-studio-menu-cmd="studio-undo"]').click();
+  await flushAsyncTurns(4);
+  assert.equal(win.__EASYOFFICE_OFFICE_PRINT__.slideDeckState.length, 1);
+  assert.ok(media.clipOf(bigOrigId));
+
+  // 5) applyMergeWithStats edge cases: duplicate removed indices, UID collision on modified slide, non-canonical slide:N action.
+  const edgeCur = [
+    { title: "S0", lower: "", elements: [{ id: "e0", kind: "shape", actionClick: "slide: 2", actionHover: "slide:+2" }] },
+    { uid: "u-keep", title: "S1", lower: "", elements: [] },
+    { uid: "u-del", title: "S2", lower: "", elements: [] },
+  ];
+  const edgeEntries = [
+    { kind: "modified", currentIndex: 0, targetIndex: 0, targetSlide: { uid: "u-keep", title: "S0-mod", lower: "", elements: [] } },
+    { kind: "removed", currentIndex: 2, targetIndex: -1, targetSlide: null },
+    { kind: "removed", currentIndex: 2, targetIndex: -1, targetSlide: null },
+  ];
+  const edgeMerged = cmp.mergeSelectedEntries(edgeCur, edgeEntries, new Set([0, 1, 2]));
+  assert.equal(edgeMerged.length, 2, "duplicate removed entry must not splice twice");
+  assert.notEqual(edgeMerged[0].uid, edgeMerged[1].uid, "modified slide without prevUid must not collide with existing uid");
+  const nonCanonMerged = cmp.mergeSelectedEntries(edgeCur, [], new Set());
+  assert.equal(nonCanonMerged[0].elements[0].actionClick, undefined, "non-canonical 'slide: 2' dropped");
+  assert.equal(nonCanonMerged[0].elements[0].actionHover, undefined, "non-canonical 'slide:+2' dropped");
 });
