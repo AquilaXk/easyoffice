@@ -116,7 +116,7 @@
       renderThumbs: () => renderThumbs(getActiveSlideIndex()),
       buildFrame: (slide, idx) => buildSlideFrame(slide, idx), paintTransition: (frame, slide, options) => paintTransition(frame, slide, options), deckAspect: () => deckAspect(), deckOrientation: () => deckOrientation(),
     };
-    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW", "TEXT_CASE", "RESET", "SELECT_PANE", "SELECT_OBJECTS", "READING_VIEW", "ANIM_COPY", "SHOWS", "SECTION", "VIEW_COLOR", "TEXT_BODY", "TEXT_COLS", "ACTIONS"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
+    const extraTools = ["PAINTER", "FONT", "TABLE", "OUTLINE", "OVERVIEW", "SHOW_SETUP", "SIZE", "COLORS", "QUICK_STYLES", "THEMES", "COMPARE", "CROP", "GUIDES", "MEDIA", "WORDART", "MATH", "ANIM_PATH", "REHEARSE", "HANDOUT", "PARITY", "PREVIEW", "TEXT_CASE", "RESET", "SELECT_PANE", "SELECT_OBJECTS", "READING_VIEW", "ANIM_COPY", "SHOWS", "SECTION", "VIEW_COLOR", "TEXT_BODY", "TEXT_COLS", "ACTIONS"].map((name) => (slideCanvas ? host["__EASYOFFICE_CREATE_SLIDE_" + name + "__"]?.(deps, slideCanvas, ops) : null));
     const slideComments = slideCanvas ? host.__EASYOFFICE_CREATE_SLIDE_COMMENTS__?.(deps) : null;
     const slideTools = [slideFormat, slidePage, slideAnim, slideComments, ...extraTools];
     const showAnim = host.__EASYOFFICE_CREATE_SHOW_ANIM__?.();

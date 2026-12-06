@@ -171,7 +171,7 @@
   });
 
   slideStudio = host.__EASYOFFICE_CREATE_SLIDE_STUDIO__({
-    document, slideDeckState, getActiveModule: () => activeModule,
+    document, invokeIpc, createEmptySlideStyleFields, slideDeckState, getActiveModule: () => activeModule,
     getActiveSlideIndex: () => activeSlideIndex, getPanels: () => workspacePanels,
     pushUndoSnapshot: ribbonHistory.pushUndoSnapshot,
     captureWorkspaceSnapshot: ribbonHistory.captureWorkspaceSnapshot,

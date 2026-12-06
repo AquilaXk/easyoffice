@@ -8033,3 +8033,15 @@
 - **Trade-offs** CI `.dmg`/패키지 아티팩트는 LTO가 꺼져 릴리스 바이너리보다 약간 크다(배포 바이너리 크기 검증은 `release.yml`과 `size-probe.yml`이 맡는다).
 - **Verified by** `scripts/test-workflow-refs.mjs`, `scripts/test-rust-toolchain-pin.mjs`, `scripts/test-quicklook-config.mjs`, `scripts/test-retry-on-download-failure.mjs`, `scripts/test-release-assets.mjs`, `scripts/test-cargo-cache-key.mjs`, `scripts/test-drop-suppressed-sarif.mjs`, `scripts/check-repo-hygiene.mjs`, Semgrep 1.187.0 (`p/github-actions`).
 - **Revisit when** macOS 러너 사양이 바뀌거나 Quick Look 크레이트 시험 시간이 더 늘어나 추가 분할이 필요할 때.
+
+## PD-467 — 슬라이드 창: 빠른 스타일, 테마 갤러리, 슬라이드 비교·결합 (2026-12-06)
+- **Status** Implemented.
+- **Context** `docs/parity/slide.md`에 남은 `없음` 5건 중 OS 다중 모니터(`해상도·모니터 선택`)와 다중 창(`새 창·모두 정렬·계단식 배열·창 전환`)을 뺀 3건(`빠른 스타일`, `테마 갤러리`, `비교·결합`)을 구현한다.
+- **Decision**
+  1. **빠른 스타일 (`ui/slide-quick-styles.js`, `서식 ▸ 빠른 스타일…`)**: 현재 덱의 12색 테마 팔레트(`colorScheme`, 어두운 색 1·강조 1~6)에서 6개 묶음(색 윤곽선·색 채우기·연한 채우기·미세한 효과·보통 효과·강한 효과) × 7색 = 42종 프리셋을 계산해 선택한 도형·텍스트 상자에 한 단계 되돌리기로 적용한다. 기존 모델 필드(`fill`·`stroke`·`outline`·`color`·`fillExt`·`shadow`)를 그대로 써 PPTX·ODP 왕복을 유지한다.
+  2. **테마 갤러리 (`ui/slide-themes.js`, `슬라이드 ▸ 테마…`)**: 8종 내장 테마(Office·EasyOffice·패싯·이온·유기적·회고·슬라이스·회색조)로 색 구성표·글꼴 구성표·마스터 기본값·배경 서식을 한 단계에 적용하고 `slide-colors.js`의 `slotMap`/`recolorSlide`로 기존 테마 색 개체를 재매핑한다(사용자 그림 배경은 보존).
+  3. **슬라이드 비교·결합 (`ui/slide-compare.js`, `도구 ▸ 비교…`)**: 다른 `.pptx`·`.ppsx`·`.odp` 파일을 기존 Rust 엔진 디코더(`convert_document_format` `decode`)와 `hydrateDecodedDeck`으로 열어 슬라이드별 추가·변경·삭제·동일을 표시하고, 체크한 변경 내용을 현재 덱에 한 단계로 결합한다. 비신뢰 입력은 10 MiB·512장·빈 파일·비프레젠테이션 파일 상한에서 Fail-Closed로 거부하며, 모든 슬라이드를 삭제 선택해도 최소 1장을 유지한다.
+  4. **3단계 구현 판단**: (1) 허용 라이선스 외부 라이브러리 불필요, (2) 기존 `slide-colors.js`·`slide-parity-ui.js`·`slide-canvas.js`·`convert_document_format` 엔진 디코더 재사용, (3) 3개 UI 제어 모듈만 신규 작성(`THIRD_PARTY_NOTICES.md` 변경 없음).
+- **Trade-offs** (a) 빠른 스타일과 테마는 리본 인라인 썸네일 갤러리 대신 Spectrum S 대화상자로 제공한다. (b) 외부 `.thmx` 테마 파일 불러오기와 슬라이드 비교의 개체 단위 부분 병합은 후속(`TODO.md`)으로 남긴다.
+- **Verified by** `scripts/test-webui-slide-pd467.mjs`, `scripts/test-design-guard.mjs`, `scripts/test-webui-theme.mjs`, `scripts/test-webui-no-explanations.mjs`, `scripts/test-webui-native-menu.mjs`, `scripts/webkit-dom/dialogs.mjs`, `scripts/check-repo-hygiene.mjs`.
+- **Revisit when** `.thmx` 파일 불러오기나 개체 단위 비교·병합을 추가할 때.
