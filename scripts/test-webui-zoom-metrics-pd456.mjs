@@ -76,3 +76,29 @@ test("a pointer distance is divided by the zoom, and the engine is asked once", 
 test("the height of the window is a px custom property for the slide stage", () => {
   assert.equal(load({ probeWidth: 20, innerHeight: 700 }).properties["--window-height"], "700px");
 });
+
+test("popups, menus and slide selection route element boxes through screenRect and slide views avoid raw 100vh (PD-456)", () => {
+  const uiDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../crates/easyoffice-app/ui");
+  for (const file of [
+    "sheet-filter-ui.js",
+    "sheet-pick-list.js",
+    "sheet-context-menu.js",
+    "sheet-dv-widgets.js",
+    "sheet-structure.js",
+    "custom-select.js",
+    "color-picker.js",
+    "slide-select-objects.js",
+  ]) {
+    const src = fs.readFileSync(path.join(uiDir, file), "utf8");
+    assert.match(src, /__EASYOFFICE_ZOOM__\?\.screenRect/, `${file} uses __EASYOFFICE_ZOOM__.screenRect`);
+    const rawCalls = src
+      .split("\n")
+      .filter((line) => line.includes(".getBoundingClientRect") && !line.includes("screenRect") && !line.trimStart().startsWith("//"));
+    assert.deepEqual(rawCalls, [], `${file} has no unguarded raw getBoundingClientRect() calls`);
+  }
+  const styles = fs.readFileSync(path.join(uiDir, "styles.css"), "utf8");
+  const content = fs.readFileSync(path.join(uiDir, "content.css"), "utf8");
+  assert.match(styles, /\.slide-sorter\b[^\n]*var\(--window-height, 100vh\)/);
+  assert.match(styles, /\.slide-thumb-list\s*\{[^}]*var\(--window-height, 100vh\)/s);
+  assert.match(content, /\.slide-outline\b[^\n]*var\(--window-height, 100vh\)/);
+});

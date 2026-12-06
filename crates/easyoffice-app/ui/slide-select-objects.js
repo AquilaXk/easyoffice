@@ -51,12 +51,15 @@
 
     // ---- 개체 선택: the rubber band -------------------------------------------------------------
 
+    const screenRect = (node) => host.__EASYOFFICE_ZOOM__?.screenRect(node) ?? node.getBoundingClientRect();
+    const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+
     function drawBand(box) {
-      const origin = box.getBoundingClientRect();
+      const origin = screenRect(box);
       const { x0, y0, x1, y1 } = band;
       Object.assign(band.node.style, {
-        left: Math.min(x0, x1) - origin.left + "px", top: Math.min(y0, y1) - origin.top + "px",
-        width: Math.abs(x1 - x0) + "px", height: Math.abs(y1 - y0) + "px",
+        left: layoutPx(Math.min(x0, x1) - origin.left) + "px", top: layoutPx(Math.min(y0, y1) - origin.top) + "px",
+        width: layoutPx(Math.abs(x1 - x0)) + "px", height: layoutPx(Math.abs(y1 - y0)) + "px",
       });
     }
 
@@ -92,7 +95,7 @@
       node.remove();
       const items = shown().flatMap((e) => {
         const card = stage().querySelector(`.slide-el[data-element-id="${host.CSS?.escape ? host.CSS.escape(e.id) : e.id}"]`);
-        return card ? [{ id: e.id, rect: card.getBoundingClientRect() }] : [];
+        return card ? [{ id: e.id, rect: screenRect(card) }] : [];
       });
       const ids = enclosed(items, { left: x0, top: y0, right: x1, bottom: y1 });
       canvas.setSelectedIds(ids);

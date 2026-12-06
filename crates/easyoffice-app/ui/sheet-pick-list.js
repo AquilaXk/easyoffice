@@ -75,7 +75,8 @@
       host.__EASYOFFICE_CLOSE_MENUS__?.(document);
       el.hidden = false;
       const td = grid.getTdAt?.(sel.ar, sel.ac) || document.querySelector('#pane-sheet td[data-cell="' + grid.refOf(sel.ar, sel.ac) + '"]');
-      const box = td?.getBoundingClientRect?.();
+      const screenRect = (node) => host.__EASYOFFICE_ZOOM__?.screenRect(node) ?? node.getBoundingClientRect();
+      const box = td?.getBoundingClientRect ? screenRect(td) : undefined;
       const vw = host.innerWidth || document.documentElement.clientWidth;
       const vh = host.innerHeight || document.documentElement.clientHeight;
       el.style.maxHeight = Math.max(80, vh - MENU_MARGIN * 2) + "px";

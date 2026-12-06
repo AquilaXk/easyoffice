@@ -241,7 +241,8 @@
     };
     const placeDetachedLayer = () => {
       if (!root.closest?.(".tb-scroll-viewport, .tb-scrollable, #board-style-bar, .eo-style-bar")) return;
-      const rect = trigger.getBoundingClientRect?.();
+      const screenRect = (node) => host.__EASYOFFICE_ZOOM__?.screenRect(node) ?? node.getBoundingClientRect();
+      const rect = trigger.getBoundingClientRect ? screenRect(trigger) : undefined;
       if (!rect || !(rect.width > 0) || !(rect.height > 0)) return;
       detachedLayer = true;
       if (typeof menu.showPopover === "function") {
@@ -263,7 +264,7 @@
       const placeAbove = spaceBelow < 160 && spaceAbove > spaceBelow;
       const maxH = Math.min(240, placeAbove ? spaceAbove : spaceBelow);
       menu.style.maxHeight = maxH + "px";
-      const mr = menu.getBoundingClientRect?.();
+      const mr = menu.getBoundingClientRect ? screenRect(menu) : undefined;
       const mw = mr?.width || rect.width;
       const mh = mr?.height || maxH;
       const left = Math.max(8, Math.min(rect.left, vw - mw - 8));

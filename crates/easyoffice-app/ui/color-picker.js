@@ -163,8 +163,9 @@
   // A `popover` panel sits in the top layer, so a dialog's overflow cannot clip it.
   function showPanel(button, panel) {
     panel.showPopover?.();
-    const size = panel.getBoundingClientRect();
-    const pos = placePanel(button.getBoundingClientRect(), size, { width: host.innerWidth, height: host.innerHeight });
+    const screenRect = (node) => host.__EASYOFFICE_ZOOM__?.screenRect(node) ?? node.getBoundingClientRect();
+    const size = screenRect(panel);
+    const pos = placePanel(screenRect(button), size, { width: host.innerWidth, height: host.innerHeight });
     panel.style.left = `${pos.left}px`;
     panel.style.top = `${pos.top}px`;
   }

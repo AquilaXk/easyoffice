@@ -417,7 +417,7 @@ html[data-eo-show-tab-marks="true"] #doc-editor .eo-tab:not([data-eo-leader]) { 
 .slide-sorter-thumb[data-aspect="A4"][data-orientation="portrait"] { aspect-ratio: 210 / 297; }
 /* 개요 보기 (PD-408): one row per title and per line of body text */
 .slide-outline[hidden] { display: none; }
-.slide-outline { max-height: calc(100vh - 200px); overflow-y: auto; padding: var(--space-5); background: var(--doc-paper); color: var(--ui-text); font-size: 14px; line-height: 1.6; }
+.slide-outline { max-height: calc(var(--window-height, 100vh) - 200px); overflow-y: auto; padding: var(--space-5); background: var(--doc-paper); color: var(--ui-text); font-size: 14px; line-height: 1.6; }
 .slide-outline-row { position: relative; min-height: 1.6em; padding: var(--space-1) var(--space-3); white-space: pre-wrap; outline: none; border-radius: var(--radius-sm); }
 .slide-outline-row[data-level="0"] { margin-top: var(--space-4); padding-left: 3em; font-size: 1.15em; font-weight: 600; }
 .slide-outline-row[data-level="0"]::before { content: attr(data-no); position: absolute; left: var(--space-3); width: 2em; text-align: right; font-weight: 400; color: var(--ui-text-secondary); }

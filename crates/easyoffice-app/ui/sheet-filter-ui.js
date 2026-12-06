@@ -66,7 +66,7 @@
       const owner = sel.axis ? undefined : ownerAt(sel.ar, sel.ac);
       if (owner === undefined) return;
       const td = document.querySelector('#pane-sheet td[data-cell="' + host.__EASYOFFICE_SHEET_GRID_UTILS__.refOf(sel.ar, sel.ac) + '"]');
-      const box = td?.getBoundingClientRect?.() || { left: 0, bottom: 0 };
+      const box = td?.getBoundingClientRect ? screenRect(td) : { left: 0, bottom: 0 };
       ev.preventDefault();
       void open(sel.ac, box.left, box.bottom, owner);
     }
@@ -368,7 +368,7 @@
       subPanel.style.top = "";
       subPanel.style.left = "";
       subPanel.style.right = "";
-      const box = subPanel.getBoundingClientRect?.();
+      const box = subPanel.getBoundingClientRect ? screenRect(subPanel) : undefined;
       const vw = host.innerWidth || document.documentElement.clientWidth || 0;
       const vh = host.innerHeight || document.documentElement.clientHeight || 0;
       if (!box || (!box.width && !box.height)) return;

@@ -152,7 +152,7 @@ const ARROW_WIDTH_PX = 15; // the combo box arrow cell
         return;
       }
       fillMenu(rule, sheet);
-      const box = arrow.button.getBoundingClientRect();
+      const box = screenRect(arrow.button);
       arrow.menu.style.left = box.right - MENU_WIDTH_PX + "px";
       arrow.menu.style.top = box.bottom + 1 + "px";
       setOpen(true);
@@ -171,7 +171,7 @@ const ARROW_WIDTH_PX = 15; // the combo box arrow cell
       // A pick in a multiple list rewrites the cell and the menu stays open on it.
       const keepOpen = arrow.ref === ref && !arrow.menu.hidden && rule.t === "listMultiple";
       arrow.ref = ref;
-      const box = td.getBoundingClientRect();
+      const box = screenRect(td);
       // The arrow cell fills the cell's height inside its right and bottom borders.
       arrow.button.style.left = box.right - ARROW_WIDTH_PX - 1 + "px";
       arrow.button.style.top = box.top + "px";

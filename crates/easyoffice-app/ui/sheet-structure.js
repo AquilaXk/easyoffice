@@ -771,7 +771,7 @@
       const th = sel.axis === "col"
         ? document.querySelector('#pane-sheet th[data-col="' + grid.colName(Math.min(sel.ac, sel.cc)) + '"]')
         : document.querySelector('#pane-sheet th[data-row="' + Math.min(sel.ar, sel.cr) + '"]');
-      const box = th?.getBoundingClientRect?.();
+      const box = th?.getBoundingClientRect ? screenRect(th) : undefined;
       ev.preventDefault();
       openMenu(sel.axis, box ? box.left : 0, box ? box.bottom : 0);
     }
