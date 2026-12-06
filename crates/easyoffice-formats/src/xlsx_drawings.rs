@@ -167,15 +167,17 @@ pub(super) struct DrawingAnchorRaw {
     pub(super) shape: RawShapeState,
 }
 
-fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeError> {
+fn parse_drawing_anchors(
+    xml: &str,
+    group_counter: &mut usize,
+    used_group_ids: &mut HashSet<String>,
+) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeError> {
     let mut reader = XmlReader::with_budget(xml, MAX_DRAWING_XML_EVENTS);
     let mut out = Vec::new();
     let mut cur: Option<DrawingAnchorRaw> = None;
     let mut loc_to: Option<bool> = None;
     let mut capture = false;
     let mut text = String::new();
-    let mut group_counter = 0usize;
-    let mut used_group_ids: HashSet<String> = HashSet::new();
 
     while let Some(event) = reader.next_event()? {
         match event {
@@ -202,12 +204,7 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                     capture = false;
                 }
                 "grpSp" if cur.is_some() => {
-                    parse_grp_sp_children(
-                        &mut reader,
-                        &mut out,
-                        &mut group_counter,
-                        &mut used_group_ids,
-                    )?;
+                    parse_grp_sp_children(&mut reader, &mut out, group_counter, used_group_ids)?;
                 }
                 "from" if cur.is_some() => loc_to = Some(false),
                 "to" if cur.is_some() => loc_to = Some(true),
@@ -550,11 +547,12 @@ pub(crate) fn read_sheet_drawings(
     let (mut charts_rejected, mut images_rejected, mut shapes_rejected) = (0u32, 0u32, 0u32);
     let mut seen_drawings = HashSet::new();
     let (mut charts_in_sheet, mut images_in_sheet, mut shapes_in_sheet) = (0usize, 0usize, 0usize);
-    let mut used_chart_ids: HashSet<String> = charts_out
+    let mut used_ids: HashSet<String> = charts_out
         .iter()
         .map(|c| c.id.clone())
         .chain(arrange_out.groups.iter().map(|g| g.id.clone()))
         .collect();
+    let mut group_counter = arrange_out.groups.len();
     let mut chart_id_seq = charts_out.len();
 
     for rid in rids {
@@ -571,12 +569,7 @@ pub(crate) fn read_sheet_drawings(
         if !seen_drawings.insert(drawing_path.clone()) {
             continue;
         }
-        let anchors = parse_drawing_anchors(drawing_xml)?;
-        for raw in &anchors {
-            for gid in &raw.group_chain {
-                used_chart_ids.insert(gid.clone());
-            }
-        }
+        let anchors = parse_drawing_anchors(drawing_xml, &mut group_counter, &mut used_ids)?;
         let drawing_rels = rels_for_part_types(entries, &drawing_path)?;
         let drawing_dir = drawing_path.rsplit_once('/').map_or("", |(d, _)| d);
 
@@ -604,7 +597,7 @@ pub(crate) fn read_sheet_drawings(
                         let chart_id = alloc_unique_chart_id(
                             raw_anchor.name.as_deref(),
                             &mut chart_id_seq,
-                            &used_chart_ids,
+                            &used_ids,
                         );
                         parse_chart_xml(xml, sheet_name, chart_id, a)?
                     }
@@ -612,7 +605,7 @@ pub(crate) fn read_sheet_drawings(
                 };
                 if let Some(chart) = parsed_chart {
                     let cid_str = chart.id.clone();
-                    used_chart_ids.insert(cid_str.clone());
+                    used_ids.insert(cid_str.clone());
                     charts_out.push(chart);
                     if arrange_out.order.len() < MAX_OBJECT_ARRANGE_ENTRIES {
                         arrange_out.order.push(cid_str.clone());
@@ -782,8 +775,10 @@ mod tests {
             anchor_xml.push_str("<xdr:twoCellAnchor><xdr:pic/></xdr:twoCellAnchor>");
         }
         anchor_xml.push_str("</xdr:wsDr>");
+        let mut group_counter = 0usize;
+        let mut used_ids = HashSet::new();
         assert!(matches!(
-            parse_drawing_anchors(&anchor_xml),
+            parse_drawing_anchors(&anchor_xml, &mut group_counter, &mut used_ids),
             Err(EasyOfficeError::ResourceBudgetExceeded(_))
         ));
     }

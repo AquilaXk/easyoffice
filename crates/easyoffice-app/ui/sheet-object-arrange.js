@@ -393,8 +393,8 @@
       }
     }
 
-    function selectedUnits(snap) {
-      const ids = selectedIds.filter((id) => snap.byId.has(id));
+    function selectedUnits(snap, rawIds = selectedIds) {
+      const ids = rawIds.filter((id) => snap.byId.has(id));
       if (ids.length === 0) return [];
       const seen = new Set();
       const units = [];
@@ -413,8 +413,9 @@
 
     async function moveSelectedBy(sheet, dx, dy) {
       if (!dx && !dy) return false;
+      const targetIds = selectedIds.slice();
       const res = await commitMutation(sheet, (snap) => {
-        const ids = selectedIds.filter((id) => snap.byId.has(id));
+        const ids = targetIds.filter((id) => snap.byId.has(id));
         if (ids.length === 0) return false;
         for (const id of ids) {
           const el = snap.byId.get(id);
@@ -432,8 +433,9 @@
 
     async function reorderZ(dir) {
       const sheet = getActiveSheetName();
+      const targetIds = selectedIds.slice();
       const res = await commitMutation(sheet, (snap) => {
-        const selSet = new Set(selectedIds.filter((id) => snap.byId.has(id)));
+        const selSet = new Set(targetIds.filter((id) => snap.byId.has(id)));
         if (selSet.size === 0 || snap.elements.length < 2) {
           return { ok: false, note: "정렬할 개체를 먼저 선택하세요." };
         }
@@ -471,8 +473,9 @@
 
     async function align(kind) {
       const sheet = getActiveSheetName();
+      const targetIds = selectedIds.slice();
       const res = await commitMutation(sheet, (snap) => {
-        const units = selectedUnits(snap);
+        const units = selectedUnits(snap, targetIds);
         const isDist = kind === "distribute-h" || kind === "distribute-v";
         if (isDist && units.length < 3) {
           return { ok: false, note: "간격을 동일하게 맞추려면 개체 3개 이상을 선택하세요." };
@@ -532,8 +535,9 @@
     async function groupSelected() {
       const sheet = getActiveSheetName();
       if (!grpApi) return false;
+      const targetIds = selectedIds.slice();
       const res = await commitMutation(sheet, (snap) => {
-        const ids = selectedIds.filter((id) => snap.byId.has(id));
+        const ids = targetIds.filter((id) => snap.byId.has(id));
         const gid = grpApi.group(snap, ids);
         if (!gid) {
           return { ok: false, note: "그룹화하려면 개체 2개 이상을 선택하세요." };
@@ -543,8 +547,10 @@
           ok: true,
           note: "개체를 그룹화했습니다.",
           afterCommit: () => {
-            selectedIds = nextSel;
-            syncSelectedDom();
+            if (getActiveSheetName() === sheet) {
+              selectedIds = nextSel;
+              syncSelectedDom();
+            }
           },
         };
       });
@@ -555,8 +561,9 @@
     async function ungroupSelected() {
       const sheet = getActiveSheetName();
       if (!grpApi) return false;
+      const targetIds = selectedIds.slice();
       const res = await commitMutation(sheet, (snap) => {
-        const ids = selectedIds.filter((id) => snap.byId.has(id));
+        const ids = targetIds.filter((id) => snap.byId.has(id));
         const dissolved = grpApi.dissolvable(snap, ids);
         const freed = grpApi.ungroup(snap, ids);
         if (freed.length === 0) {
@@ -568,8 +575,10 @@
           note: "그룹을 해제했습니다.",
           afterCommit: () => {
             if (dissolved.length > 0) lastDissolved.set(sheet, dissolved);
-            selectedIds = nextSel;
-            syncSelectedDom();
+            if (getActiveSheetName() === sheet) {
+              selectedIds = nextSel;
+              syncSelectedDom();
+            }
           },
         };
       });
@@ -599,8 +608,10 @@
           note: "다시 그룹화했습니다.",
           afterCommit: () => {
             lastDissolved.delete(sheet);
-            selectedIds = nextSel;
-            syncSelectedDom();
+            if (getActiveSheetName() === sheet) {
+              selectedIds = nextSel;
+              syncSelectedDom();
+            }
           },
         };
       });
@@ -613,8 +624,9 @@
     async function rotateSelected(change) {
       const sheet = getActiveSheetName();
       if (!grpApi) return false;
+      const targetIds = selectedIds.slice();
       const res = await commitMutation(sheet, (snap) => {
-        const selected = selectedIds.map((id) => snap.byId.get(id)).filter(Boolean);
+        const selected = targetIds.map((id) => snap.byId.get(id)).filter(Boolean);
         if (selected.length === 0) {
           return { ok: false, note: "회전할 개체를 먼저 선택하세요." };
         }

@@ -69,6 +69,21 @@ fn chart_at(id: &str, left_px: u32, top_px: u32) -> SheetChart {
     }
 }
 
+fn pack_ods_content_xml(content_xml: &str) -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        z.start_file("mimetype", opts).unwrap();
+        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
+            .unwrap();
+        z.start_file("content.xml", opts).unwrap();
+        z.write_all(content_xml.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
 fn sample_sheet() -> OdsUnpacked {
     (
         "Sheet1".to_string(),
@@ -524,19 +539,8 @@ fn ods_preserves_zorder_with_groups_deduplicates_group_names_and_validates_on_pa
          </table:shapes>\
          <table:table-row><table:table-cell office:value-type=\"string\"><text:p>A</text:p></table:table-cell></table:table-row>\
          </table:table></office:spreadsheet></office:body></office:document-content>";
-    let mut buf = std::io::Cursor::new(Vec::new());
-    {
-        let mut z = ZipWriter::new(&mut buf);
-        let opts = SimpleFileOptions::default();
-        z.start_file("mimetype", opts).unwrap();
-        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
-            .unwrap();
-        z.start_file("content.xml", opts).unwrap();
-        z.write_all(dup_xml.as_bytes()).unwrap();
-        z.finish().unwrap();
-    }
-    let (_, dup_styles) =
-        OdfCodec::unpack_ods_with_styling(&buf.into_inner()).expect("unpack dup group names");
+    let (_, dup_styles) = OdfCodec::unpack_ods_with_styling(&pack_ods_content_xml(dup_xml))
+        .expect("unpack dup group names");
     dup_styles[0]
         .1
         .object_arrange
@@ -651,18 +655,7 @@ fn fail_closed_ods_reader_refuses_excessive_group_nesting() {
          <table:table-row><table:table-cell office:value-type=\"string\"><text:p>A</text:p></table:table-cell></table:table-row>\
          </table:table></office:spreadsheet></office:body></office:document-content>"
     );
-    let mut buf = std::io::Cursor::new(Vec::new());
-    {
-        let mut z = ZipWriter::new(&mut buf);
-        let opts = SimpleFileOptions::default();
-        z.start_file("mimetype", opts).unwrap();
-        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
-            .unwrap();
-        z.start_file("content.xml", opts).unwrap();
-        z.write_all(content_xml.as_bytes()).unwrap();
-        z.finish().unwrap();
-    }
-    let res = OdfCodec::unpack_ods_with_styling(&buf.into_inner());
+    let res = OdfCodec::unpack_ods_with_styling(&pack_ods_content_xml(&content_xml));
     assert!(res.is_err(), "nesting > 8 must fail closed");
 }
 
@@ -697,18 +690,7 @@ fn ods_large_sheet_with_one_shape_opens_without_event_budget_failure() {
          {rows}\
          </table:table></office:spreadsheet></office:body></office:document-content>"
     );
-    let mut buf = std::io::Cursor::new(Vec::new());
-    {
-        let mut z = ZipWriter::new(&mut buf);
-        let opts = SimpleFileOptions::default();
-        z.start_file("mimetype", opts).unwrap();
-        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
-            .unwrap();
-        z.start_file("content.xml", opts).unwrap();
-        z.write_all(content_xml.as_bytes()).unwrap();
-        z.finish().unwrap();
-    }
-    let (sheets, stylings) = OdfCodec::unpack_ods_with_styling(&buf.into_inner())
+    let (sheets, stylings) = OdfCodec::unpack_ods_with_styling(&pack_ods_content_xml(&content_xml))
         .expect("normal ODS with 14,000 cells + 1 shape must open");
     assert_eq!(sheets[0].1.len(), 14_000);
     assert_eq!(stylings[0].1.shapes.len(), 1);
@@ -734,18 +716,7 @@ fn fail_closed_ods_reader_refuses_many_empty_draw_groups() {
          <table:table-row><table:table-cell office:value-type=\"string\"><text:p>A</text:p></table:table-cell></table:table-row>\
          </table:table></office:spreadsheet></office:body></office:document-content>"
     );
-    let mut buf = std::io::Cursor::new(Vec::new());
-    {
-        let mut z = ZipWriter::new(&mut buf);
-        let opts = SimpleFileOptions::default();
-        z.start_file("mimetype", opts).unwrap();
-        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
-            .unwrap();
-        z.start_file("content.xml", opts).unwrap();
-        z.write_all(content_xml.as_bytes()).unwrap();
-        z.finish().unwrap();
-    }
-    let res = OdfCodec::unpack_ods_with_styling(&buf.into_inner());
+    let res = OdfCodec::unpack_ods_with_styling(&pack_ods_content_xml(&content_xml));
     assert!(
         matches!(res, Err(EasyOfficeError::ResourceBudgetExceeded(_))),
         "excessive empty <draw:g/> must fail closed with ResourceBudgetExceeded, got: {res:?}"
@@ -898,4 +869,119 @@ fn xlsx_chart_long_name_duplicate_names_and_shape_id_collision_roundtrip() {
         "Z-order between shape and chart must survive round-trip: {:?}",
         st2.object_arrange.order
     );
+}
+
+#[test]
+fn multi_drawing_isolates_chart_group_ids_enforces_group_cap_and_blocks_proto_group() {
+    let base_styling = SheetStyling {
+        charts: vec![chart_at("c1", 20, 20)],
+        shapes: vec![shape_at("s1", SheetShapeKind::Rect, 10, 10)],
+        ..Default::default()
+    };
+    let base_xlsx = OoxmlCodec::pack_xlsx_multi_styled(&[sample_sheet()], &[], &[base_styling])
+        .expect("pack base xlsx");
+    let entries = ZipArchiveCodec::unpack(&base_xlsx, &ZipSecurityPolicy::default()).unwrap();
+    let d1_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
+        xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+        <xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+        <xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+        <xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"2\" name=\"SharedGrp\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+        <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
+        <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+        <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId1\"/>\
+        </a:graphicData></xdr:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>";
+    let make_grp_drawing = |gname: &str, count: usize, with_shape: bool| -> String {
+        let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+            <xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
+            xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">");
+        for i in 0..count {
+            let n = if i == 0 {
+                gname.to_string()
+            } else {
+                format!("G{i}")
+            };
+            let child = if with_shape {
+                format!(
+                    "<xdr:sp><xdr:nvSpPr><xdr:cNvPr id=\"{}\" name=\"Sh{i}\"/><xdr:cNvSpPr/></xdr:nvSpPr>\
+                    <xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"50000\" cy=\"50000\"/></a:xfrm>\
+                    <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp>",
+                    i * 2 + 11
+                )
+            } else {
+                String::new()
+            };
+            s.push_str(&format!(
+                "<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+                <xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+                <xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id=\"{}\" name=\"{n}\"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr>\
+                <xdr:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"100000\" cy=\"100000\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"100000\" cy=\"100000\"/></a:xfrm></xdr:grpSpPr>\
+                {child}</xdr:grpSp><xdr:clientData/></xdr:twoCellAnchor>",
+                i * 2 + 10,
+            ));
+        }
+        s.push_str("</xdr:wsDr>");
+        s
+    };
+    let build_two_drawings = |a_xml: &str, b_xml: &str| -> Vec<u8> {
+        let mut parts: Vec<(String, Vec<u8>)> = entries
+            .iter()
+            .map(|e| {
+                let data = match e.path.as_str() {
+                    "xl/drawings/drawing1.xml" => a_xml.as_bytes().to_vec(),
+                    "xl/worksheets/sheet1.xml" => String::from_utf8_lossy(&e.data)
+                        .replace("r:id=\"rIdD1\"/>", "r:id=\"rIdD1\"/><drawing xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rIdD2\"/>")
+                        .into_bytes(),
+                    "xl/worksheets/_rels/sheet1.xml.rels" => String::from_utf8_lossy(&e.data)
+                        .replace("</Relationships>", "<Relationship Id=\"rIdD2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing2.xml\"/></Relationships>")
+                        .into_bytes(),
+                    _ => e.data.clone(),
+                };
+                (e.path.clone(), data)
+            })
+            .collect();
+        parts.push((
+            "xl/drawings/drawing2.xml".to_string(),
+            b_xml.as_bytes().to_vec(),
+        ));
+        ZipArchiveCodec::pack_compressed(&parts).unwrap()
+    };
+
+    // 1. Chart "SharedGrp" in drawing1 vs <xdr:grpSp name="SharedGrp"> in drawing2 must not collide
+    let d2_shared = make_grp_drawing("SharedGrp", 1, true);
+    let (_, styles) = OoxmlCodec::unpack_xlsx_with_styling(&build_two_drawings(d1_xml, &d2_shared))
+        .expect("multi-drawing unpack");
+    let st = &styles[0].1;
+    assert_eq!(st.charts.len(), 1);
+    assert_eq!(st.object_arrange.groups.len(), 1);
+    assert_ne!(
+        st.charts[0].id, st.object_arrange.groups[0].id,
+        "cross-drawing chart and group IDs must not collide"
+    );
+
+    // 2. Empty <xdr:grpSp/> split across 2 drawings (> MAX_OBJECT_GROUPS_PER_SHEET) must fail closed
+    let half = MAX_OBJECT_GROUPS_PER_SHEET / 2 + 3;
+    let d_empty = make_grp_drawing("A", half, false);
+    let cap_res = OoxmlCodec::unpack_xlsx_with_styling(&build_two_drawings(&d_empty, &d_empty));
+    assert!(
+        matches!(cap_res, Err(EasyOfficeError::ResourceBudgetExceeded(_))),
+        "got {cap_res:?}"
+    );
+
+    // 3. __proto__ group name in XLSX and ODS must not become group id "__proto__"
+    let d2_proto = make_grp_drawing("__proto__", 1, true);
+    let (_, pstyles) =
+        OoxmlCodec::unpack_xlsx_with_styling(&build_two_drawings(d1_xml, &d2_proto)).unwrap();
+    assert_ne!(pstyles[0].1.object_arrange.groups[0].id, "__proto__");
+
+    let ods_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+        <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+        xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+        xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" office:version=\"1.3\">\
+        <office:body><office:spreadsheet><table:table table:name=\"Sheet1\"><table:shapes>\
+        <draw:g draw:name=\"__proto__\"><draw:rect svg:x=\"1cm\" svg:y=\"1cm\" svg:width=\"2cm\" svg:height=\"1cm\"/></draw:g>\
+        </table:shapes><table:table-row><table:table-cell office:value-type=\"string\"><text:p>A</text:p></table:table-cell></table:table-row>\
+        </table:table></office:spreadsheet></office:body></office:document-content>";
+    let (_, ods_st) = OdfCodec::unpack_ods_with_styling(&pack_ods_content_xml(ods_xml)).unwrap();
+    assert_ne!(ods_st[0].1.object_arrange.groups[0].id, "__proto__");
 }

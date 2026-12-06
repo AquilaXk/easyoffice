@@ -414,4 +414,44 @@ test("PD-468 회귀: 비동기 큐 연속 명령 보존, __proto__ 변형 키 �
   const charts = layout.chartsOf("Sheet1");
   assert.equal(charts.length, 1);
   assert.deepEqual(arr.getSelectedIds(), [charts[0].id], "chart dialog insert must sync arrange selection");
+
+  // 6. Bug A: Queued rotate on s1 followed immediately by selecting s2 + move must apply rotate ONLY to s1 and move ONLY to s2
+  layout.setShapes("Sheet1", [makeShape("s1", 40, 40, 100, 50), makeShape("s2", 200, 40, 100, 50)]);
+  layout.setObjectArrange("Sheet1", null);
+  await flushAsyncTurns(5);
+  arr.setSelectedIds(["s1"]);
+  const pRotS1 = arr.actions["obj-rotate-right"]();
+  arr.setSelectedIds(["s2"]);
+  const pMoveS2 = arr.moveSelectedBy("Sheet1", 30, 20);
+  await Promise.all([pRotS1, pMoveS2]);
+  await flushAsyncTurns(10);
+  const s1Split = layout.shapesOf("Sheet1").find((s) => s.id === "s1");
+  const s2Split = layout.shapesOf("Sheet1").find((s) => s.id === "s2");
+  assert.equal(s1Split.rot, 90, "queued rotate must target s1 selected at dispatch time");
+  assert.equal(s1Split.anchor.leftPx, 40, "s1 must not be moved");
+  assert.equal(s2Split.rot, undefined, "s2 must not be wrongly rotated by prior command queued for s1");
+  assert.equal(s2Split.anchor.leftPx, 230, "queued move must target s2");
+
+  // 7. Bug B: Inline rename input must survive concurrent layout onChange render while typing
+  arr.openSelectPane();
+  await flushAsyncTurns(5);
+  arr.setSelectedIds(["s1"]);
+  h.userClick(byId(h, "btn-sheet-select-rename"));
+  await flushAsyncTurns(5);
+  const liveInput = byId(h, "sheet-select-list").querySelector("input.slide-select-edit");
+  assert.ok(liveInput, "inline rename input opened");
+  liveInput.value = "중간유지";
+  // Trigger a concurrent layout change (e.g., an earlier async op committing)
+  layout.setShapes("Sheet1", layout.shapesOf("Sheet1"));
+  await flushAsyncTurns(5);
+  assert.ok(byId(h, "sheet-select-list").querySelector("input.slide-select-edit"), "rename input must not be wiped while editing");
+  liveInput.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {}, stopPropagation() {} });
+  await flushAsyncTurns(10);
+  assert.equal(layout.shapesOf("Sheet1").find((s) => s.id === "s1")?.name, "중간유지");
+
+  // 8. Bug D: Whitespace-only transform key must fail closed matching Rust check_object_id
+  assert.throws(
+    () => objApi.objectArrangeFromJson({ transforms: { "   ": { rot: 90, flipH: false, flipV: false } } }),
+    /비어 있습니다/,
+  );
 });

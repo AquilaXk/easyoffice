@@ -336,13 +336,15 @@
         throw new Error("개체 변형 수가 허용 상한(" + MAX_OBJECT_ARRANGE_ENTRIES + ")을 초과했습니다.");
       }
       for (const k of keys) {
+        const trimmedKey = k.trim();
+        if (!trimmedKey) throw new Error("개체 변형 id가 비어 있습니다.");
         const tf = Object.prototype.hasOwnProperty.call(raw.transforms, k) ? raw.transforms[k] : null;
         if (!tf || typeof tf !== "object") throw new Error("개체 변형 항목이 올바르지 않습니다.");
         const rot = normalizeDeg360(tf.rot);
         const flipH = tf.flipH === true;
         const flipV = tf.flipV === true;
         if (rot !== 0 || flipH || flipV) {
-          transforms[trimUtf8(k, MAX_OBJECT_ID_BYTES)] = { rot, flipH, flipV };
+          transforms[trimUtf8(trimmedKey, MAX_OBJECT_ID_BYTES)] = { rot, flipH, flipV };
         }
       }
     }

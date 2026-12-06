@@ -64,6 +64,7 @@
     function render() {
       const list = $("sheet-select-list");
       if (!list) return;
+      if (editing && list.querySelector("input.slide-select-edit")) return;
       const sheet = getActiveSheetName();
       const snap = buildSnapshot(sheet);
       const frontList = paneRules ? paneRules.frontFirst(snap.elements) : [...snap.elements].reverse();
@@ -235,6 +236,7 @@
       });
       $("btn-sheet-select-show-all")?.addEventListener("click", () => void setAllVisible(false));
       $("btn-sheet-select-hide-all")?.addEventListener("click", () => void setAllVisible(true));
+      $(DIALOG)?.addEventListener?.("close", () => { editing = false; });
       $(DIALOG)?.querySelectorAll?.("[data-dialog-close]").forEach((b) =>
         b.addEventListener("click", () => kit.closeDialog(DIALOG))
       );
@@ -242,6 +244,7 @@
 
     function open() {
       bind();
+      editing = false;
       const sheet = getActiveSheetName();
       reconcileSelection(sheet);
       const snap = buildSnapshot(sheet);

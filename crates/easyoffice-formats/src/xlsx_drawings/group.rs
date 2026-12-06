@@ -434,16 +434,20 @@ fn alloc_unique_group_id(
     counter: usize,
     used: &mut HashSet<String>,
 ) -> String {
-    let collides_leaf =
-        |s: &str| s.starts_with("shape-") || s.starts_with("pic-") || s.starts_with("chart-");
+    let collides_reserved = |s: &str| {
+        s.starts_with("shape-")
+            || s.starts_with("pic-")
+            || s.starts_with("chart-")
+            || s == "__proto__"
+    };
     if let Some(raw) = preferred.map(str::trim).filter(|s| !s.is_empty()) {
         let base = truncate_id(raw);
-        if !collides_leaf(&base) && used.insert(base.clone()) {
+        if !collides_reserved(&base) && used.insert(base.clone()) {
             return base;
         }
         let suffixed = format!("{}-{counter}", truncate_id(&base));
         let candidate = truncate_id(&suffixed);
-        if !collides_leaf(&candidate) && used.insert(candidate.clone()) {
+        if !collides_reserved(&candidate) && used.insert(candidate.clone()) {
             return candidate;
         }
     }

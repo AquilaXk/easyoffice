@@ -454,7 +454,9 @@ pub(crate) fn read_shapes(
             XmlEvent::Start {
                 name:
                     "table:table-row"
+                    | "table:table-rows"
                     | "table:table-column"
+                    | "table:table-columns"
                     | "table:table-header-rows"
                     | "table:table-header-columns"
                     | "table:table-row-group"
@@ -501,6 +503,7 @@ pub(crate) fn read_shapes(
                             && !s.starts_with("shape-")
                             && !s.starts_with("pic-")
                             && !s.starts_with("chart-")
+                            && s != "__proto__"
                     });
                 let gid = alloc_ods_group_id(raw_name, &mut group_id_seq, &mut used_group_ids);
                 group_stack.push((gid, Vec::new()));
