@@ -187,3 +187,155 @@ test("the keys are the document's own again after the view", async () => {
   const before = key(h, "ArrowRight");
   assert.equal(before.defaultPrevented, false);
 });
+
+test("leaving DOC, opening a file, or restoring a workspace snapshot closes 읽기 모드 cleanly", async () => {
+  const h = await openDoc();
+  const bar = $(h.document, "doc-reading-bar");
+  editor(h).setAttribute("contenteditable", "true");
+
+  // 1) Module switch away from DOC closes reading mode and restores chrome/keys.
+  open(h);
+  assert.equal(app(h).dataset.docReading, "columns");
+  await h.host.__EASYOFFICE_ACTIVATE_MODULE__("SHEET");
+  await flushAsyncTurns(6);
+  assert.equal(app(h).dataset.docReading, undefined);
+  assert.equal(bar.hidden, true);
+  assert.equal(editor(h).getAttribute("contenteditable"), "true");
+  assert.equal(editor(h).getAttribute("aria-readonly"), null);
+  assert.equal(key(h, "ArrowRight").defaultPrevented, false);
+
+  // 2) Switching back to DOC, entering reading mode, and opening a file closes reading mode.
+  await h.host.__EASYOFFICE_ACTIVATE_MODULE__("DOC");
+  await flushAsyncTurns(6);
+  open(h);
+  assert.equal(app(h).dataset.docReading, "columns");
+  const opened = await h.host.__EASYOFFICE_WORKSPACE_API__.openDocumentFromBytes(
+    "sample.txt",
+    new TextEncoder().encode("열린 문서 본문"),
+  );
+  await flushAsyncTurns(6);
+  assert.equal(opened.ok, true);
+  assert.equal(app(h).dataset.docReading, undefined);
+  assert.equal(bar.hidden, true);
+  assert.equal(editor(h).getAttribute("contenteditable"), "true");
+
+  // 3) Undo (restoreWorkspaceSnapshot) while in reading mode closes reading mode.
+  open(h);
+  assert.equal(app(h).dataset.docReading, "columns");
+  h.userClick(studioItem(h.document, "studio-undo"));
+  await flushAsyncTurns(6);
+  assert.equal(app(h).dataset.docReading, undefined);
+  assert.equal(bar.hidden, true);
+});
+
+test("open dialogs and external text inputs are not hijacked by 읽기 모드 capture keydown", async () => {
+  const h = await openDoc();
+  open(h);
+  assert.equal(app(h).dataset.docReading, "columns");
+
+  const dlg = $(h.document, "about-dialog");
+  dlg.showModal();
+  dlg.setAttribute("open", "");
+  assert.equal(key(h, "Escape").defaultPrevented, false, "Escape passes to open dialog");
+  assert.equal(key(h, "ArrowRight").defaultPrevented, false, "ArrowRight passes when dialog is open");
+  assert.equal(key(h, "b", { ctrlKey: true }).defaultPrevented, false, "Ctrl+B passes when dialog is open");
+  assert.equal(app(h).dataset.docReading, "columns", "reading mode stays open while dialog handles Escape");
+  dlg.removeAttribute("open");
+  dlg.close();
+
+  for (const tag of ["input", "textarea", "select"]) {
+    const field = h.document.createElement(tag);
+    h.document.body.appendChild(field);
+    field.focus();
+    assert.equal(key(h, "ArrowRight", { target: field }).defaultPrevented, false, `${tag} ArrowRight`);
+    assert.equal(key(h, " ", { target: field }).defaultPrevented, false, `${tag} Space`);
+    assert.equal(key(h, "v", { ctrlKey: true, target: field }).defaultPrevented, false, `${tag} Ctrl+V`);
+    assert.equal(key(h, "Enter", { altKey: true, target: field }).defaultPrevented, false, `${tag} Alt+Enter`);
+    assert.equal(key(h, "Escape", { target: field }).defaultPrevented, false, `${tag} Escape`);
+    field.blur();
+    field.remove();
+  }
+
+  const editable = h.document.createElement("div");
+  editable.setAttribute("contenteditable", "true");
+  h.document.body.appendChild(editable);
+  assert.equal(key(h, "ArrowRight", { target: editable }).defaultPrevented, false, "external contenteditable ArrowRight");
+  assert.equal(key(h, "Escape", { target: editable }).defaultPrevented, false, "external contenteditable Escape");
+  editable.remove();
+
+  // Reading mode itself still responds on body/#doc-editor.
+  key(h, "Escape");
+  assert.equal(app(h).dataset.docReading, undefined);
+});
+
+test("macOS native menu blocks mutating document commands during 읽기 모드 and allows read-only/exit items", async () => {
+  const h = await openDoc();
+  const runNative = h.host.__EASYOFFICE_NATIVE_MENU__;
+  const ed = editor(h);
+  const beforeHtml = ed.innerHTML;
+  open(h);
+  assert.equal(app(h).dataset.docReading, "columns");
+
+  for (const blocked of [
+    "table:insert",
+    "edit:paste",
+    "edit:cut",
+    "edit:undo",
+    "edit:redo",
+    "edit:replace",
+    "format:bold",
+    "format:italic",
+    "insert:image",
+    "page:columns",
+    "file:save",
+    "tool:palette",
+  ]) {
+    assert.equal(runNative(blocked), false, `${blocked} must be blocked in reading mode`);
+  }
+  await flushAsyncTurns(4);
+  assert.equal(ed.innerHTML, beforeHtml, "document DOM is unchanged after blocked native menu calls");
+  assert.equal(ed.querySelector("table"), null, "table:insert did not insert a table");
+
+  // Read-only zoom and exit via view:doc-reading remain allowed.
+  assert.equal(runNative("view:zoom-in"), true);
+  assert.equal(runNative("view:zoom-100"), true);
+  assert.equal(runNative("edit:copy"), true);
+  assert.equal(runNative("view:doc-reading"), true, "view:doc-reading exits reading mode");
+  await flushAsyncTurns(4);
+  assert.equal(app(h).dataset.docReading, undefined);
+  assert.equal(runNative("table:insert"), true, "mutating command works again after leaving reading mode");
+});
+
+test("macOS report_menu_state disables mutating items in 읽기 모드 and re-enables them on exit", async () => {
+  const reports = [];
+  const h = await createWorkspaceHarness({
+    search: "?module=DOC&win=w-doc-reading-menu-state",
+    platform: "MacIntel",
+    shellCommands: {
+      report_menu_state: (args) => { reports.push(args); return null; },
+      report_window_state: () => null,
+      take_pending_open: () => null,
+      list_recent_documents: () => [],
+    },
+  });
+  await flushAsyncTurns(20);
+  const beforeDisabled = new Set(reports.at(-1).disabled);
+  assert.equal(beforeDisabled.has("format:bold"), false);
+  assert.equal(beforeDisabled.has("table:insert"), false);
+
+  open(h);
+  await flushAsyncTurns(6);
+  const readingDisabled = new Set(reports.at(-1).disabled);
+  for (const id of ["table:insert", "edit:paste", "format:bold", "file:save", "tool:palette"]) {
+    assert.equal(readingDisabled.has(id), true, `${id} disabled in macOS menu during reading mode`);
+  }
+  for (const id of ["view:doc-reading", "edit:copy", "view:zoom-100", "file:open", "file:print", "app:about"]) {
+    assert.equal(readingDisabled.has(id), false, `${id} stays enabled in macOS menu during reading mode`);
+  }
+
+  key(h, "Escape");
+  await flushAsyncTurns(6);
+  const afterDisabled = new Set(reports.at(-1).disabled);
+  assert.equal(afterDisabled.has("format:bold"), false);
+  assert.equal(afterDisabled.has("table:insert"), false);
+});

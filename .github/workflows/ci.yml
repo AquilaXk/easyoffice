@@ -237,7 +237,12 @@ jobs:
 
       - name: Resolve version-neutral Cargo fallback cache key
         id: cargo-key
-        run: echo "key=$(node scripts/cargo-cache-key.mjs Cargo.toml Cargo.lock apps/quicklook/rust/Cargo.lock)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$(node scripts/cargo-cache-key.mjs Cargo.toml Cargo.lock apps/quicklook/rust/Cargo.lock)"
+          test -n "$key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
 
       # The Quick Look extensions (PD-140) are their own Cargo workspace with their own target directory.
       - name: Cache Rust dependencies and build artifacts
@@ -764,7 +769,11 @@ jobs:
       - name: Resolve version-neutral Cargo fallback cache key
         id: cargo-key
         shell: bash
-        run: echo "key=$(node scripts/cargo-cache-key.mjs Cargo.toml Cargo.lock)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          key="$(node scripts/cargo-cache-key.mjs Cargo.toml Cargo.lock)"
+          test -n "$key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
 
       - name: Cache Rust dependencies and build artifacts
         id: win-rust-cache

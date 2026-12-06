@@ -92,6 +92,37 @@ test("기타 열… takes the number and the gap in centimetres and keeps the di
   assert.equal(h.document.querySelector(`[data-element-id="${canvas.getElements()[0].id}"] .slide-el-textbox`).style.columnCount, "4");
 });
 
+test("기타 열… max spacing matches input[max=7.05] in validation message and dialog hydration", async () => {
+  const h = await openSlide();
+  const d = h.document;
+  const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
+  add(canvas);
+  const id = canvas.getElements()[0].id;
+  canvas.selectElement(id);
+  assert.equal($(d, "slide-cols-spacing").getAttribute("max"), "7.05");
+
+  run(h, "text-cols:more");
+  $(d, "slide-cols-number").value = "2";
+  $(d, "slide-cols-spacing").value = "7.06";
+  h.userClick($(d, "btn-slide-cols-ok"));
+  assert.equal($(d, "slide-cols-dialog").open, true, "7.06cm exceeds max 7.05cm");
+  assert.match($(d, "slide-cols-status").textContent, /0~7\.05cm/);
+
+  $(d, "slide-cols-spacing").value = "7.05";
+  h.userClick($(d, "btn-slide-cols-ok"));
+  assert.equal($(d, "slide-cols-dialog").open, false, "7.05cm is accepted");
+  assert.deepEqual(canvas.getElements()[0].textCols, { count: 2, spacingCpt: 19984 });
+
+  // Hydrating a box at the exact engine cap (20000 cpt) stays within max="7.05" and confirms cleanly.
+  canvas.updateElement(id, { textCols: { count: 2, spacingCpt: 20000 } });
+  run(h, "text-cols:more");
+  assert.equal($(d, "slide-cols-spacing").value, "7.05");
+  $(d, "slide-cols-number").value = "3";
+  h.userClick($(d, "btn-slide-cols-ok"));
+  assert.equal($(d, "slide-cols-dialog").open, false);
+  assert.equal(canvas.getElements()[0].textCols.count, 3);
+});
+
 test("the columns are what the file engine takes: bounded, whole and only for text", async () => {
   const h = await openSlide();
   const fx = h.host.__EASYOFFICE_SLIDE_FX__;

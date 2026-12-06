@@ -184,6 +184,7 @@
       const sheetController = getSheetController();
       const workspacePanels = getWorkspacePanels();
       const curMod = getActiveModule();
+      if (curMod === "DOC" && mod !== "DOC") host.__EASYOFFICE_DOC_READING_MODE__?.close?.(true);
       if (!skipTabBufferSync && curMod === "SHEET" && mod !== "SHEET") {
         await sheetController.flushFocusedSheetCellBeforeSwitch();
         sheetController.saveActiveSheetCellsToWorkbook();
@@ -192,9 +193,7 @@
         workspacePanels.syncActiveSlideDomStylesToDeck();
         host.__EASYOFFICE_SLIDE_CANVAS__?.onLeaveModule?.();
       }
-      if (!skipTabBufferSync && (curMod === "DOC" || curMod === "HWP") && mod !== curMod) {
-        workspacePanels.saveActiveDocTabState();
-      }
+      if (!skipTabBufferSync && (curMod === "DOC" || curMod === "HWP") && mod !== curMod) workspacePanels.saveActiveDocTabState();
       applyModuleAccent(mod);
       const panes = {
         DOC: document.getElementById("pane-doc"),
@@ -316,6 +315,7 @@
     // `adopt`: the snapshot's per-sheet maps become the model's own (the caller built them and keeps no copy).
     async function restoreWorkspaceSnapshot(snap, backendSyncRes, { keepProtections = false, adopt = false } = {}) {
       if (!snap) return;
+      host.__EASYOFFICE_DOC_READING_MODE__?.close?.(true);
       const sheetController = getSheetController();
       const workspacePanels = getWorkspacePanels();
       sheetController.bumpSnapshotEpoch();

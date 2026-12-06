@@ -102,6 +102,8 @@
     function open() {
       const ed = editor();
       if (state.open || !app() || !ed) return;
+      if (app().dataset.module && app().dataset.module !== "DOC") return;
+      if ($("find-dialog")?.open) $("find-dialog").close?.();
       state.open = true;
       state.editable = ed.getAttribute("contenteditable");
       ed.setAttribute("contenteditable", "false");
@@ -111,10 +113,11 @@
       host.getSelection?.()?.removeAllRanges?.();
       ed.scrollLeft = 0;
       apply();
+      host.__EASYOFFICE_PUSH_MENU_STATE__?.();
       feedback("읽기 모드");
     }
 
-    function close() {
+    function close(silent = false) {
       const ed = editor();
       if (!state.open) return;
       state.open = false;
@@ -125,7 +128,8 @@
       ed.scrollLeft = 0;
       $("doc-reading-bar").hidden = true;
       for (const name of ["docReading", "docReadingWidth", "docReadingColor"]) delete app().dataset[name];
-      feedback("읽기 모드를 닫았습니다");
+      host.__EASYOFFICE_PUSH_MENU_STATE__?.();
+      if (!silent) feedback("읽기 모드를 닫았습니다");
     }
 
     // A name of the menu: `group:value` from the lists, or `edit`. A name outside the lists changes nothing.
@@ -145,9 +149,23 @@
       e.stopImmediatePropagation?.();
     };
 
+    const isEditableOutsideBar = (rawTarget) => {
+      const target = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
+      if (!target || target.closest?.("#doc-reading-bar")) return false;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName ?? "")) return true;
+      if (target.isContentEditable) return true;
+      const ce = target.closest?.("[contenteditable]")?.getAttribute?.("contenteditable");
+      return ce === "" || ce === "true" || ce === "plaintext-only";
+    };
+
+    const hasOpenDialog = () =>
+      Boolean(document.querySelector?.("dialog[open]")) ||
+      Array.from(document.querySelectorAll?.("dialog") || []).some((dlg) => dlg.open);
+
     // Runs before the editor's own keys (the window's capture phase): the view only turns pages, copies and leaves.
     function onKeydown(e) {
       if (!state.open) return;
+      if (hasOpenDialog() || isEditableOutsideBar(e.target)) return;
       const modified = e.ctrlKey || e.metaKey || e.altKey;
       if (e.key === "Escape") {
         consume(e);
@@ -186,5 +204,6 @@
   const mode = host.document ? createDocReadingMode({ document: host.document }) : null;
   mode?.bind();
   host.__EASYOFFICE_DOC_WORD_COMMANDS__?.register("view-reading", () => (mode.isOpen() ? mode.close() : mode.open()));
-  host.__EASYOFFICE_DOC_READING_RULES__ = { pageCount, pageIndex, turnTo, gapPx: () => GAP_PX, run: (name) => mode?.run(name) };
+  host.__EASYOFFICE_DOC_READING_MODE__ = { close: (silent) => mode?.close(silent), isOpen: () => Boolean(mode?.isOpen()) };
+  host.__EASYOFFICE_DOC_READING_RULES__ = { pageCount, pageIndex, turnTo, gapPx: () => GAP_PX, run: (name) => mode?.run(name), close: (silent) => mode?.close(silent) };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

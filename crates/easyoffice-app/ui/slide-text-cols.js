@@ -53,11 +53,13 @@
       return true;
     }
 
+    const maxSpacingCm = Math.floor((MAX_COLUMN_SPACING_CPT / CPT_PER_CM) * 100) / 100;
+
     function openDialog() {
       const first = selected()[0];
       if (!first) return say(MSG_SELECT);
       kit.setVal("slide-cols-number", String(first.textCols?.count ?? 1));
-      kit.setVal("slide-cols-spacing", String(toCm(first.textCols?.spacingCpt ?? DEFAULT_SPACING_CPT)));
+      kit.setVal("slide-cols-spacing", String(Math.min(maxSpacingCm, toCm(first.textCols?.spacingCpt ?? DEFAULT_SPACING_CPT))));
       kit.note("slide-cols-status", "");
       kit.openDialog(DIALOG);
       document.getElementById("slide-cols-number")?.focus?.();
@@ -69,7 +71,7 @@
       const cm = Number(kit.val("slide-cols-spacing"));
       if (!Number.isInteger(count) || count < 1 || count > MAX_TEXT_COLUMNS) return kit.note("slide-cols-status", `열 수는 1~${MAX_TEXT_COLUMNS}의 정수여야 합니다`);
       const spacing = Math.round(cm * CPT_PER_CM);
-      if (!Number.isFinite(cm) || spacing < 0 || spacing > MAX_COLUMN_SPACING_CPT) return kit.note("slide-cols-status", `간격은 0~${toCm(MAX_COLUMN_SPACING_CPT)}cm여야 합니다`);
+      if (!Number.isFinite(cm) || cm < 0 || cm > maxSpacingCm || spacing < 0 || spacing > MAX_COLUMN_SPACING_CPT) return kit.note("slide-cols-status", `간격은 0~${maxSpacingCm}cm여야 합니다`);
       kit.closeDialog(DIALOG);
       return apply(count, spacing);
     }

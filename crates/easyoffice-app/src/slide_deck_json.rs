@@ -370,7 +370,7 @@ pub(crate) fn parse_slide_deck(
                             &mut total_img_bytes,
                         )?;
                         if let Some(f) = fx.as_mut() {
-                            // Only a picture is cropped, only a text box holds an equation and only text has WordArt.
+                            // Only a picture is cropped, only a text box holds an equation and only text has WordArt or columns.
                             if !matches!(el, SlideElement::Image { .. }) {
                                 (f.crop, f.src_pad) = (None, None);
                             }
@@ -379,6 +379,7 @@ pub(crate) fn parse_slide_deck(
                             }
                             if matches!(el, SlideElement::Image { .. }) {
                                 f.text_fx = None;
+                                f.text_cols = None;
                             }
                         }
                         let fx = attach_media(as_object(e_item, "elements")?, &el, fx, &media)?;

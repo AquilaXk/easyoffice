@@ -111,3 +111,18 @@ fn an_odp_save_says_the_columns_are_left_out() {
     let warnings = format!("{:?}", field(&odp, "warnings"));
     assert!(warnings.contains("텍스트 열 1개"), "{warnings}");
 }
+
+#[test]
+fn image_element_strips_text_cols_and_does_not_warn_on_odp() {
+    const PNG_B64: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let img = format!(
+        r#"{{"id":"p1","kind":"image","x":40,"y":60,"w":200,"h":100,"mime":"image/png","data":"{PNG_B64}","alt":"그림","textCols":{{"count":2,"spacingCpt":3600}}}}"#
+    );
+    let odp = saved(&save_req("odp", &img));
+    let warnings = format!("{:?}", field(&odp, "warnings"));
+    assert!(!warnings.contains("텍스트 열"), "{warnings}");
+
+    let round = first_element(&decoded(&save_req("pptx", &img)));
+    assert!(StrictJsonValue::get_field(&round, "textCols").is_none());
+}

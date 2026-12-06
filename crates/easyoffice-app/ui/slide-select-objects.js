@@ -34,7 +34,16 @@
     const stage = () => $("slide-stage-box");
     const modeOn = () => stage()?.dataset.selectMode === MODE;
 
+    function cancelBand() {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      if (!band) return;
+      band.node.remove();
+      band = null;
+    }
+
     function setMode(on) {
+      if (!on) cancelBand();
       const box = stage();
       if (!box) return;
       if (on) box.dataset.selectMode = MODE;
@@ -66,6 +75,7 @@
     function onDown(ev) {
       const box = stage();
       if (!modeOn() || ev.button !== 0 || !box) return;
+      cancelBand();
       ev.preventDefault();
       ev.stopImmediatePropagation();
       const node = document.createElement("div");

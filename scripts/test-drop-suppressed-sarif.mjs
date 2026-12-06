@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { dropSuppressed } from "./drop-suppressed-sarif.mjs";
 
-test("dropSuppressed removes only results with non-empty suppressions", () => {
+test("dropSuppressed removes only results with active non-rejected suppressions", () => {
   const input = {
     version: "2.1.0",
     runs: [
@@ -16,17 +16,34 @@ test("dropSuppressed removes only results with non-empty suppressions", () => {
           { ruleId: "a", message: { text: "kept" } },
           { ruleId: "b", message: { text: "empty" }, suppressions: [] },
           { ruleId: "c", message: { text: "suppressed" }, suppressions: [{ kind: "inSource" }] },
+          { ruleId: "d", message: { text: "rejected" }, suppressions: [{ kind: "external", status: "rejected" }] },
+          { ruleId: "e", message: { text: "null+rejected" }, suppressions: [null, { kind: "external", status: "rejected" }] },
+          { ruleId: "f", message: { text: "accepted" }, suppressions: [{ kind: "external", status: "accepted" }] },
+          {
+            ruleId: "g",
+            message: { text: "rejected+accepted" },
+            suppressions: [{ kind: "external", status: "rejected" }, { kind: "external", status: "accepted" }],
+          },
+          { ruleId: "h", message: { text: "underReview" }, suppressions: [{ kind: "external", status: "underReview" }] },
         ],
       },
     ],
   };
   const { log, dropped } = dropSuppressed(input);
-  assert.equal(dropped, 1);
+  assert.equal(dropped, 4);
   assert.deepEqual(
     log.runs[0].results.map((r) => r.ruleId),
-    ["a", "b"],
+    ["a", "b", "d", "e"],
   );
-  assert.equal(input.runs[0].results.length, 3, "input object is not mutated");
+  assert.equal(input.runs[0].results.length, 8, "input object is not mutated");
+});
+
+test("dropSuppressed handles missing or non-array runs safely", () => {
+  for (const input of [{}, { version: "2.1.0", runs: null }, { version: "2.1.0", runs: "bad" }, null]) {
+    const { log, dropped } = dropSuppressed(input);
+    assert.equal(dropped, 0);
+    assert.deepEqual(log.runs, []);
+  }
 });
 
 test("drop-suppressed-sarif CLI rewrites SARIF in place when invoked by relative path", () => {

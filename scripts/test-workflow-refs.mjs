@@ -311,4 +311,17 @@ test("macOS verify splits Quick Look checks into verify-quicklook and keeps rele
 
   const security = readText(path.join(REPO, ".github/workflows/security.yml"));
   assert.match(security, /node scripts\/drop-suppressed-sarif\.mjs semgrep\.sarif/, "security.yml strips reviewed suppressions from Semgrep SARIF");
+
+  assert.doesNotMatch(
+    ci,
+    /echo\s+"key=\$\(node scripts\/cargo-cache-key\.mjs/,
+    "ci.yml must not embed cargo-cache-key.mjs inside echo (masks non-zero exit codes)",
+  );
+  const keyMatches = [...ci.matchAll(/id:\s*cargo-key[\s\S]*?echo "key=\$key" >> "\$GITHUB_OUTPUT"/g)];
+  assert.equal(keyMatches.length, 2, "ci.yml has two guarded cargo-key resolution steps");
+  for (const [block] of keyMatches) {
+    assert.match(block, /set -euo pipefail/);
+    assert.match(block, /key="\$\(node scripts\/cargo-cache-key\.mjs [^)]+\)"/);
+    assert.match(block, /test -n "\$key"/);
+  }
 });

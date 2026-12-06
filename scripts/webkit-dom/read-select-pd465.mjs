@@ -82,6 +82,63 @@ export const docReadingPd465Steps = [
     await page.evaluate(() => document.querySelector('[data-doc-reading-act="edit"]').click());
     await page.waitForFunction(() => document.getElementById("app").dataset.docReading === undefined);
   }],
+
+  ["읽기 모드 overrides inline multi-column and asymmetric column styles so 좁게/넓게 and paging still work", async (page) => {
+    await page.evaluate((words) => {
+      const ed = document.getElementById("doc-editor");
+      ed.innerHTML = Array.from({ length: 24 }, () => `<p>${words}</p>`).join("");
+      ed.style.columnCount = "2";
+      ed.style.columnGap = "12px";
+      ed.style.columnRule = "1px solid rgb(0, 0, 0)";
+      ed.style.minHeight = "1200px";
+      ed.dataset.eoColNarrow = "first";
+      ed.style.setProperty("--col-w1", "50fr");
+      ed.style.setProperty("--col-w2", "100fr");
+    }, WORDS);
+    const count = () => page.evaluate(() => Number(document.getElementById("doc-reading-counter").textContent.split(" / ")[1]));
+    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="view-reading"]').click());
+    await page.waitForFunction(() => document.getElementById("app").dataset.docReading === "columns");
+    const styled = await page.evaluate(() => {
+      const ed = document.getElementById("doc-editor");
+      const cs = getComputedStyle(ed);
+      return {
+        display: cs.display,
+        columnCount: cs.columnCount,
+        columnGap: cs.columnGap,
+        columnRuleStyle: cs.columnRuleStyle,
+        minHeight: cs.minHeight,
+        clientWidth: ed.clientWidth,
+        scrollWidth: ed.scrollWidth,
+      };
+    });
+    assert.equal(styled.display, "block", "asymmetric grid display is overridden in reading columns");
+    assert.equal(styled.columnCount, "auto", "inline column-count is overridden");
+    assert.equal(styled.columnGap, "48px", "inline column-gap is overridden");
+    assert.equal(styled.columnRuleStyle, "none", "inline column-rule is cleared");
+    assert.equal(styled.minHeight, "0px", "inline min-height is overridden");
+    assert.ok(styled.scrollWidth > styled.clientWidth * 2, `reading columns paginate horizontally (${styled.scrollWidth} vs ${styled.clientWidth})`);
+
+    await page.evaluate(() => document.querySelector('[data-doc-reading-act="width:wide"]').click());
+    const wide = await count();
+    await page.evaluate(() => document.querySelector('[data-doc-reading-act="width:narrow"]').click());
+    const narrow = await count();
+    assert.ok(narrow > wide, `narrow ${narrow} > wide ${wide} even with inline multi-column styles`);
+
+    await page.keyboard.press("ArrowRight");
+    const scrolled = await page.evaluate(() => document.getElementById("doc-editor").scrollLeft);
+    near(scrolled, styled.clientWidth + 48, "paging scrolls cleanly by one window + gap", 2);
+
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.getElementById("app").dataset.docReading === undefined);
+    const restored = await page.evaluate(() => {
+      const ed = document.getElementById("doc-editor");
+      return { count: ed.style.columnCount, gap: ed.style.columnGap, rule: ed.style.columnRule, narrow: ed.dataset.eoColNarrow };
+    });
+    assert.equal(restored.count, "2");
+    assert.equal(restored.gap, "12px");
+    assert.match(restored.rule, /solid/);
+    assert.equal(restored.narrow, "first");
+  }],
 ];
 
 const addBox = (page, spec) => page.evaluate((s) => window.__EASYOFFICE_SLIDE_CANVAS__.addElement({ kind: "textbox", x: 40, y: 40, w: 300, h: 80, text: "글", fontSizePt: 18, ...s })?.id, spec);

@@ -8,16 +8,21 @@ import { pathToFileURL } from "node:url";
 
 export function dropSuppressed(log) {
   let dropped = 0;
-  const runs = (log.runs ?? []).map((run) => {
-    if (!Array.isArray(run.results)) return run;
-    const results = run.results.filter((result) => {
-      const suppressed = Array.isArray(result.suppressions) && result.suppressions.length > 0;
-      if (suppressed) dropped += 1;
-      return !suppressed;
-    });
-    return { ...run, results };
-  });
-  return { log: { ...log, runs }, dropped };
+  const runs = Array.isArray(log?.runs)
+    ? log.runs.map((run) => {
+        if (!run || !Array.isArray(run.results)) return run;
+        const results = run.results.filter((result) => {
+          const suppressed =
+            Array.isArray(result?.suppressions) &&
+            result.suppressions.some((s) => s && s.status !== "rejected");
+          if (suppressed) dropped += 1;
+          return !suppressed;
+        });
+        return { ...run, results };
+      })
+    : [];
+  const base = log && typeof log === "object" && !Array.isArray(log) ? log : {};
+  return { log: { ...base, runs }, dropped };
 }
 
 function main(argv) {
@@ -28,7 +33,7 @@ function main(argv) {
   }
   const { log, dropped } = dropSuppressed(JSON.parse(readFileSync(sarifPath, "utf8")));
   writeFileSync(sarifPath, JSON.stringify(log));
-  const kept = log.runs.reduce((sum, run) => sum + (run.results?.length ?? 0), 0);
+  const kept = log.runs.reduce((sum, run) => sum + (run?.results?.length ?? 0), 0);
   console.log(`${sarifPath}: dropped ${dropped} suppressed result(s), kept ${kept}`);
   return 0;
 }

@@ -765,6 +765,7 @@
     // The one entry point: file picker, drag and drop, and the desktop shell all call this.
     // HWP family files go to the embedded editor (hwp-session.js) unless `textOnly` forces the decode path.
     async function openDocumentFromBytes(fileName, bytes, options) {
+      host.__EASYOFFICE_DOC_READING_MODE__?.close?.(true);
       const name = baseName(fileName);
       const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
       const hwpSession = options?.textOnly ? null : deps.getHwpSession?.();

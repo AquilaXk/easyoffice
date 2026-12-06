@@ -131,3 +131,39 @@ test("a band drawn on the stage in 개체 선택 selects the objects and leaves 
   fire("mouseup", 90, 160, h.document);
   assert.deepEqual(canvas.getSelectedIds().sort(byText), [a, b].sort(byText));
 });
+
+test("closeAll or Escape during an active rubber-band drag removes the marquee and detaches listeners", async () => {
+  const h = await openSlide();
+  const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
+  add(canvas);
+  const [a] = canvas.getElements().map((e) => e.id);
+  const box = $(h.document, "slide-stage-box");
+  const card = h.document.querySelector(`[data-element-id="${a}"]`);
+  card.getBoundingClientRect = () => ({ left: 10, top: 10, right: 60, bottom: 40, width: 50, height: 30, x: 10, y: 10 });
+  box.getBoundingClientRect = () => ({ left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300, x: 0, y: 0 });
+  const fire = (type, x, y, target = box) => target.dispatchEvent({ type, clientX: x, clientY: y, button: 0, target, preventDefault() {}, stopImmediatePropagation() {} });
+
+  // 1) Module leave (onLeaveModule -> closeAll) mid-drag cleans up marquee and document listeners.
+  canvas.clearSelection();
+  run(h, "select-objects");
+  fire("mousedown", 0, 0);
+  assert.equal(box.querySelectorAll(".slide-marquee").length, 1);
+  canvas.onLeaveModule();
+  assert.equal(box.querySelector(".slide-marquee"), null);
+  assert.equal(box.dataset.selectMode, undefined);
+  fire("mousemove", 80, 60, h.document);
+  fire("mouseup", 80, 60, h.document);
+  assert.equal(box.querySelector(".slide-marquee"), null);
+  assert.deepEqual(canvas.getSelectedIds(), []);
+
+  // 2) Escape mid-drag also cleans up marquee and listeners without selecting.
+  run(h, "select-objects");
+  fire("mousedown", 0, 0);
+  assert.equal(box.querySelectorAll(".slide-marquee").length, 1);
+  h.sandbox.dispatchWindowKeydown({ key: "Escape", target: box });
+  assert.equal(box.querySelector(".slide-marquee"), null);
+  assert.equal(box.dataset.selectMode, undefined);
+  fire("mousemove", 80, 60, h.document);
+  fire("mouseup", 80, 60, h.document);
+  assert.deepEqual(canvas.getSelectedIds(), []);
+});

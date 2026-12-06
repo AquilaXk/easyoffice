@@ -417,6 +417,20 @@
     return p.name !== "studio-cmd" || typeof applies !== "function" || applies(p.argument, commandModule);
   }
 
+  // Native menu items safe while document 읽기 모드 (PD-465) is active: exiting reading mode,
+  // copying, zooming, theme, printing, opening another document/window and closing the window.
+  const DOC_READING_ALLOWED_NATIVE_IDS = new Set([
+    "app:about",
+    "file:new", "file:new-doc", "file:new-hwp", "file:new-sheet", "file:new-slide",
+    "file:new-base", "file:new-board", "file:new-pdf", "file:new-conv",
+    "file:open", "file:open-recent", "file:print", "file:print-preview", "file:close",
+    "edit:copy",
+    "view:doc-reading", "view:doc-fullscreen",
+    "view:zoom-in", "view:zoom-out", "view:zoom-100", "view:zoom-fit-page", "view:zoom-fit-width",
+    "view:theme-system", "view:theme-light", "view:theme-dark", "view:theme-toggle",
+    "help:update-check",
+  ]);
+
   function allowsNativeMenuContext(id, document, modal, activeModule) {
     if (MODAL_GATED_NATIVE_IDS.has(id) || id.startsWith("format:cf-")) {
       const hasModal = Boolean(modal?.open) || Array.from(document.querySelectorAll?.("dialog") || []).some((dlg) => dlg.open && !dlg.classList?.contains?.("find-dialog"));
@@ -425,6 +439,7 @@
     const tag = document.activeElement?.tagName;
     if ((tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") && FIELD_GATED_NATIVE_IDS.has(id)) return false;
     const appDs = document.getElementById?.("app")?.dataset;
+    if (appDs?.docReading && !DOC_READING_ALLOWED_NATIVE_IDS.has(id)) return false;
     const cmdMod = appDs?.windowKind === "start" ? "START" : (activeModule === "HWP" && appDs?.hwpEmbed === "true") ? "HWP_EMBED" : activeModule;
     return nativeMenuModuleApplies(id, cmdMod);
   }
@@ -481,11 +496,14 @@
 
     function disabledMenuIds(commandModule) {
       const applies = host.__EASYOFFICE_WORKSPACE_SESSION_UTILS__.studioCommandApplies;
+      const docReading = Boolean(document.getElementById?.("app")?.dataset?.docReading);
       const out = [];
       for (let i = 0; i < PARSED_NATIVE_MENU_LIST.length; i += 1) {
         const { id, name, argument } = PARSED_NATIVE_MENU_LIST[i];
         let isDisabled;
-        if ((commandModule === "START" || commandModule === "CONV") && (name === "export" || name === "export-dialog")) {
+        if (docReading && !DOC_READING_ALLOWED_NATIVE_IDS.has(id)) {
+          isDisabled = true;
+        } else if ((commandModule === "START" || commandModule === "CONV") && (name === "export" || name === "export-dialog")) {
           isDisabled = true;
         } else if (commandModule === "START" && START_DISABLED_SET.has(name)) {
           isDisabled = true;
