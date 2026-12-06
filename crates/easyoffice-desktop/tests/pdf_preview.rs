@@ -276,11 +276,13 @@ fn a_file_over_the_size_the_pdf_window_opens_is_refused() {
     assert!(err.contains("허용 크기"), "{err}");
 }
 
-/// Two content streams that each inflate to 200 MiB of spaces: 100 MiB past what a page's content
-/// may be, from a file of 400 KiB.
+/// Two content streams that each inflate to 36 MiB of spaces: individually below both the stream
+/// and page limits, together 8 MiB past `MAX_PAGE_CONTENT_BYTES` (64 MiB), from a tiny file.
 #[test]
 fn a_page_that_inflates_past_its_budget_is_refused_before_it_is_drawn() {
-    let zeros = flate(&vec![b' '; 200 << 20]);
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&vec![b' '; 36 << 20]).unwrap();
+    let zeros = encoder.finish().unwrap();
     let mut file = b"%PDF-1.7\n".to_vec();
     let mut objects: Vec<String> = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".into(),
@@ -302,9 +304,19 @@ fn a_page_that_inflates_past_its_budget_is_refused_before_it_is_drawn() {
         file.extend_from_slice(b"\nendobj\n");
     }
     file.extend_from_slice(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
-    let started = Instant::now();
-    assert!(card().render_first_page(&Arc::new(file), &[]).is_err());
-    assert!(started.elapsed() < Duration::from_secs(8));
+    assert!(file.len() < MIB as usize, "{} bytes", file.len());
+    // Refusal must come deterministically from the page content budget gate (not timeout/OOM),
+    // proving the page is rejected before hayro renders it.
+    let err = supervisor(
+        Duration::from_secs(30),
+        pdf_edit_budget::PREVIEW_MAX_RSS_BYTES / MIB,
+    )
+    .render_first_page(&Arc::new(file), &[])
+    .unwrap_err();
+    assert!(
+        err.contains("압축 해제 크기"),
+        "expected content budget refusal before drawing, got: {err}"
+    );
 }
 
 /// A form that draws itself: the renderer must stop (or the worker is killed at the deadline).
