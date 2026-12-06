@@ -1,4 +1,5 @@
 use super::*;
+use crate::rich_read_numbering::Numbering;
 
 #[test]
 fn docx_style_inheritance_resolves_based_on_and_outline_lvl_and_breaks_cycles() {

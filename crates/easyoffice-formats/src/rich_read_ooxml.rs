@@ -7,18 +7,12 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::decode_budget::DecodeBudget;
-use crate::office_codecs::{checked_part, checked_zip_xml_entries};
-use crate::rich_document::{
-    toc_bookmark_number, RichColumns, RichLineSpacing, MAX_PARA_SPACING_TWIPS,
-};
-use crate::rich_notes::{RichNoteKind, RichRevision, RichRevisionKind};
+use crate::rich_document::{toc_bookmark_number, RichColumns};
+use crate::rich_notes::{RichRevision, RichRevisionKind};
 use crate::rich_page_frame::field_of_instruction;
 use crate::rich_page_look::DocxPageBorderReader;
-use crate::rich_read_images::{drawing_picture, DocxMedia, DocxRelationships, DrawingOutcome};
-use crate::rich_read_numbering::{read_numbering, Numbering};
-use crate::rich_read_page_setup::{
-    binding_of, fitting_setup, page_gutter, page_margins, page_paper,
-};
+use crate::rich_read_images::{drawing_picture, DocxMedia, DrawingOutcome};
+use crate::rich_read_page_setup::{page_gutter, page_margins, page_paper};
 use crate::rich_table::{
     estimate_cell_paragraphs_bytes, join_rich_cell_paragraphs, run_extra_metadata_bytes,
     TableAssembler, MAX_CELL_PARAGRAPH_ENTRIES,
@@ -30,9 +24,8 @@ use crate::rich_word_features::{
 use crate::rich_xml::{check_paragraph_depth, push_linked_run, toggle_on, CharFmt};
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
 use crate::{
-    EasyOfficeError, RichBlock, RichDocument, RichField, RichPageMargins, RichPaper, RichParagraph,
-    RichRun, XmlSanitizer, ZipArchiveCodec, ZipSecurityPolicy, MAX_IMAGES_PER_DOCUMENT,
-    MAX_TOTAL_IMAGE_BYTES,
+    EasyOfficeError, RichBlock, RichField, RichPageMargins, RichPaper, RichParagraph, RichRun,
+    XmlSanitizer, MAX_IMAGES_PER_DOCUMENT, MAX_TOTAL_IMAGE_BYTES,
 };
 
 #[path = "rich_read_ooxml/defaults.rs"]
@@ -43,6 +36,8 @@ mod frame;
 mod generated;
 #[path = "rich_read_ooxml/notes.rs"]
 mod notes;
+#[path = "rich_read_ooxml/reader.rs"]
+mod reader;
 #[path = "rich_read_ooxml/styles.rs"]
 mod styles;
 #[path = "rich_read_ooxml/table.rs"]
@@ -51,8 +46,9 @@ mod table;
 mod word;
 #[path = "rich_read_ooxml/word_blocks.rs"]
 mod word_blocks;
-use frame::*;
-use notes::{read_docx_comments, read_docx_notes};
+use frame::parse_docx_cols;
+pub(crate) use reader::read_docx;
+use reader::{apply_para_layout, run_keeps_paragraph, toc_bookmark_link, walk_part};
 use styles::*;
 use table::{grid_span, DocxTableState, VMerge};
 pub(crate) use word_blocks::{checked_omml, read_math};
@@ -81,62 +77,7 @@ const SKIPPED_ELEMENTS: [&str; 9] = [
 ];
 const UNSUPPORTED_OBJECT_ELEMENTS: [&str; 2] = ["w:pict", "w:object"];
 const DRAWING_ELEMENT: &str = "w:drawing";
-/// `w:spacing/@w:line` of single line spacing (240ths of a line).
-const DOCX_SINGLE_LINE_240THS: i64 = 240;
 const UNSUPPORTED_OBJECT_NOTE: &str = "그림·도형·OLE 개체는 가져오지 않았습니다.";
-
-/// The in-document link (`#_Toc12`) to a table-of-contents bookmark name.
-fn toc_bookmark_link(name: &str) -> Option<String> {
-    toc_bookmark_number(name).map(|_| format!("#{name}"))
-}
-
-/// `w:spacing/@w:line` by `w:lineRule`: `auto` is a multiple in 240ths of a line, `atLeast` and
-/// `exact` are twips. Values past the model's bounds are dropped (multiple) or clamped (twips).
-fn docx_line_spacing(rule: Option<&str>, line: i64) -> Option<RichLineSpacing> {
-    match rule {
-        None | Some("auto") => line
-            .checked_mul(100)
-            .and_then(|v| v.checked_add(DOCX_SINGLE_LINE_240THS / 2))
-            .and_then(|v| RichLineSpacing::multiple(v / DOCX_SINGLE_LINE_240THS)),
-        Some("atLeast") => RichLineSpacing::from_twips(RichLineSpacing::AtLeast, line),
-        Some("exact") => RichLineSpacing::from_twips(RichLineSpacing::Exact, line),
-        Some(_) => None,
-    }
-}
-
-/// `w:spacing` (auto, exact, or atLeast line spacing) and `w:ind` of a paragraph.
-fn apply_para_layout(top: &mut ParaState, name: &str, attrs: &Attrs<'_>) {
-    let number = |key: &str| attr(attrs, key).and_then(|v| v.trim().parse::<i64>().ok());
-    match name {
-        "w:spacing" => {
-            if let Some(before) = number("w:before").filter(|v| *v >= 0) {
-                top.space_before = u32::try_from(before)
-                    .ok()
-                    .map(|v| v.min(MAX_PARA_SPACING_TWIPS));
-            }
-            if let Some(after) = number("w:after").filter(|v| *v >= 0) {
-                top.space_after = u32::try_from(after)
-                    .ok()
-                    .map(|v| v.min(MAX_PARA_SPACING_TWIPS));
-            }
-            top.line_spacing = number("w:line")
-                .filter(|l| *l > 0)
-                .and_then(|l| docx_line_spacing(attr(attrs, "w:lineRule").as_deref(), l));
-        }
-        "w:ind" => {
-            top.left_indent = number("w:left")
-                .or_else(|| number("w:start"))
-                .and_then(|v| u32::try_from(v).ok());
-            top.right_indent = number("w:right")
-                .or_else(|| number("w:end"))
-                .and_then(|v| u32::try_from(v).ok());
-            top.first_line = number("w:firstLine")
-                .or_else(|| number("w:hanging").map(|h| -h))
-                .and_then(|v| i32::try_from(v).ok());
-        }
-        _ => {}
-    }
-}
 
 /// Mutable walker state for `word/document.xml` events.
 #[derive(Default)]
@@ -812,185 +753,6 @@ impl DocxWalker {
         }
         Ok(())
     }
-}
-
-/// Whether a run is a reason to keep its paragraph: text, a field, a note reference, a comment, a revision, or one end of a
-/// bookmark (a paragraph dropped with the end of a bookmark would leave the start without its end).
-fn run_keeps_paragraph(r: &RichRun) -> bool {
-    r.field.is_some()
-        || r.field_code.is_some()
-        || r.math.is_some()
-        || r.form_control.is_some()
-        || r.note_ref.is_some()
-        || r.comment_id.is_some()
-        || r.revision.is_some()
-        || r.bookmark_start.is_some()
-        || r.bookmark_end.is_some()
-        || !r.text.trim().is_empty()
-}
-
-/// Runs the events of one WordprocessingML part (the body or a header/footer) through `walker`.
-fn walk_part(
-    xml: &str,
-    walker: &mut DocxWalker,
-    resolver: &Resolver<'_>,
-    media: &DocxMedia<'_>,
-) -> Result<(), EasyOfficeError> {
-    let mut reader = XmlReader::new(xml);
-    while let Some(event) = reader.next_event()? {
-        match event {
-            XmlEvent::Start { name, .. }
-                if (name == DRAWING_ELEMENT || name == "w:pict") && !walker.frame_mode =>
-            {
-                let object = reader.collect_subtree(event)?;
-                if word_blocks::has_text_box(&object) {
-                    walker.on_text_box(&object, resolver)?;
-                } else if name == DRAWING_ELEMENT {
-                    walker.on_drawing(&object, media)?;
-                } else {
-                    walker.warn_once(UNSUPPORTED_OBJECT_NOTE.to_string());
-                }
-            }
-            XmlEvent::Start { name, .. }
-                if (name == "m:oMath" || name == "m:oMathPara") && !walker.frame_mode =>
-            {
-                let math = reader.collect_subtree(event)?;
-                walker.on_math(&math)?;
-            }
-            XmlEvent::Start { name, .. } if name == "w:ffData" && !walker.frame_mode => {
-                let evs = reader.collect_subtree(event)?;
-                walker.on_form_data(&evs);
-            }
-            XmlEvent::Start { name, ref attrs } => {
-                if walker.on_start(name, attrs)? {
-                    reader.skip_subtree()?;
-                }
-            }
-            XmlEvent::Text(text) => walker.on_text(&text)?,
-            XmlEvent::End(name) => walker.on_end(name, resolver)?,
-        }
-    }
-    Ok(())
-}
-
-/// Decodes `word/document.xml` (plus styles and numbering) of a DOCX package.
-pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), EasyOfficeError> {
-    let entries = ZipArchiveCodec::unpack(bytes, &ZipSecurityPolicy::default())?;
-    let parts = checked_zip_xml_entries(&entries)?;
-    let doc_xml = checked_part(&parts, "word/document.xml").ok_or_else(|| {
-        EasyOfficeError::CorruptedContainer(
-            "DOCX 필수 엔트리 'word/document.xml'이 누락되었습니다.".to_string(),
-        )
-    })?;
-    let (styles, style_notes) = match checked_part(&parts, "word/styles.xml") {
-        Some(xml) => read_styles_with_notes(xml)?,
-        None => Default::default(),
-    };
-    let numbering = match checked_part(&parts, "word/numbering.xml") {
-        Some(xml) => read_numbering(xml)?,
-        None => Numbering::default(),
-    };
-    let title = checked_part(&parts, "docProps/core.xml")
-        .and_then(|xml| {
-            crate::rtf_xml_helpers::extract_tag_bodies(xml, "dc:title")
-                .into_iter()
-                .next()
-                .map(XmlSanitizer::unescape)
-        })
-        .unwrap_or_default();
-
-    let resolver = Resolver {
-        styles: &styles,
-        numbering: &numbering,
-    };
-    let docx_rels = DocxRelationships::load(&entries)?;
-    let media = docx_rels.media;
-    let mut walker = DocxWalker {
-        links: docx_rels.links,
-        ..DocxWalker::default()
-    };
-    walk_part(doc_xml, &mut walker, &resolver, &media)?;
-    let mut notes = Vec::new();
-    read_docx_notes(
-        checked_part(&parts, "word/footnotes.xml"),
-        RichNoteKind::Footnote,
-        &mut notes,
-        &mut walker.text_budget,
-    )?;
-    read_docx_notes(
-        checked_part(&parts, "word/endnotes.xml"),
-        RichNoteKind::Endnote,
-        &mut notes,
-        &mut walker.text_budget,
-    )?;
-    let comments = read_docx_comments(
-        checked_part(&parts, "word/comments.xml"),
-        &mut walker.text_budget,
-    )?;
-    let settings = read_word_settings(checked_part(&parts, "word/settings.xml"))?;
-    let theme = match checked_part(&parts, "word/theme/theme1.xml") {
-        Some(xml) => defaults::ThemeFonts::read(xml)?,
-        None => defaults::ThemeFonts::default(),
-    };
-    let defaults = defaults::read_doc_defaults(
-        checked_part(&parts, "word/styles.xml"),
-        &theme,
-        settings.default_tab_stop,
-    )?;
-    let (mut page_frame, frame_warnings) = read_page_frame_with_targets(
-        &docx_rels.frame_targets,
-        &parts,
-        &resolver,
-        &media,
-        &walker.frame_refs,
-        walker.title_pg,
-        settings,
-    )?;
-    let binding = binding_of(
-        walker.first_gutter,
-        settings.mirror_margins,
-        settings.gutter_at_top,
-        settings.book_fold,
-    );
-    (page_frame.margins, page_frame.paper) =
-        fitting_setup(walker.first_margins, walker.first_paper, binding);
-    if page_frame.margins.is_some() {
-        page_frame.binding = binding;
-    }
-    page_frame.line_numbers = walker.line_numbers;
-    let look = walker
-        .page_look
-        .finish_look(&mut page_frame, settings.display_background);
-    walker.apply_section_breaks();
-    let properties = word::read_properties(checked_part(&parts, "docProps/core.xml"));
-    let mut warnings = walker.warnings;
-    warnings.extend(look);
-    warnings.extend(word_blocks::style_warnings(style_notes, &styles));
-    for note in frame_warnings {
-        if !warnings.contains(&note) {
-            warnings.push(note);
-        }
-    }
-    generated::push_drop_warnings(walker.dropped_merges, &walker.generated, &mut warnings);
-    let (bibliography, bibliography_warning) =
-        crate::rich_bibliography::read_docx_bibliography(&parts);
-    warnings.extend(bibliography_warning);
-    Ok((
-        RichDocument {
-            title,
-            blocks: walker.blocks,
-            official_agency: None,
-            page_frame,
-            notes,
-            comments,
-            track_changes: settings.track_revisions,
-            defaults: Some(defaults),
-            properties,
-            styles: word_blocks::custom_styles(&styles),
-            bibliography,
-        },
-        warnings,
-    ))
 }
 
 #[cfg(test)]

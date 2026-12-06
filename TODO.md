@@ -44,7 +44,7 @@
 - [ ] 문서 창: 컨트롤 문단 아래 삽입을 화면 단추에서도 연다(검증기가 제자리 교체만 막도록, PD-390)
 - [ ] 편집기: 선택 시작 자리 조회를 더한다(PD-390)
 - [ ] 화면 배율: Linux 데스크톱 셸의 배포판 WebKitGTK에서 `getBoundingClientRect` 의미를 실기기로 확인한다. CI `webkit-dom-linux`는 Playwright Ubuntu 빌드라 배포판과 다르다(PD-456)
-- [ ] 줄 수 상한(1000줄) 직전 파일을 다음 기능 추가 전에 나눈다: `crates/easyoffice-formats/src/rich_read_ooxml.rs`(998), `rich_read_rtf.rs`(998), `rich_read_odt.rs`(998), `crates/easyoffice-app/ui/app.js`(998), `sheet-utils.js`(998), `ribbon-history.js`(998), `doc-runs-ui.js`(997), `crates/easyoffice-formats/src/office_codecs.rs`(996), `crates/easyoffice-app/ui/sheet-store.js`(996), `sheet-table-ui.js`(996)
+- [ ] 줄 수 상한(1000줄) 직전 파일을 다음 기능 추가 전에 나눈다: `crates/easyoffice-formats/src/rich_read_rtf.rs`(998), `rich_read_odt.rs`(998), `crates/easyoffice-app/ui/sheet-utils.js`(998), `doc-runs-ui.js`(997), `sheet-table-ui.js`(996)
 
 ## 보안 스캔 (PD-436)
 - [ ] tauri가 gtk4로 옮기면 `glib`을 0.20으로 올린다(지금 0.18.5, MEDIUM, tauri→gtk3 경로, 우리 직접 사용 없음)
