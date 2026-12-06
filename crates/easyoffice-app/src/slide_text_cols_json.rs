@@ -24,7 +24,14 @@ fn whole(
         ))
     };
     match num(obj, key)? {
-        Some(v) if v.fract() == 0.0 && range.contains(&(v as u32)) && v >= 0.0 => Ok(v as u32),
+        Some(v)
+            if v.is_finite()
+                && v.fract() == 0.0
+                && v >= f64::from(*range.start())
+                && v <= f64::from(*range.end()) =>
+        {
+            Ok(v as u32)
+        }
         Some(_) => Err(out_of_range()),
         None => default.ok_or_else(out_of_range),
     }

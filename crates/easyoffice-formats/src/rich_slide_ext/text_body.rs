@@ -87,6 +87,7 @@ impl TextColumns {
         let count = num_col?.parse::<u8>().ok()?;
         let spacing_cpt = spc_col
             .and_then(|v| v.parse::<i64>().ok())
+            .filter(|emu| *emu >= 0)
             .map(|emu| emu.saturating_add(EMU_PER_CPT / 2) / EMU_PER_CPT)
             .and_then(|cpt| u32::try_from(cpt).ok())
             .filter(|cpt| *cpt <= MAX_COLUMN_SPACING_CPT)
