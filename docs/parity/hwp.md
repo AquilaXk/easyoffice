@@ -78,7 +78,7 @@
 | 서식 | 줄 간격 늘림·줄임 | 줄 간격 늘림·줄임 | 같음 | 편집기 `format:line-spacing-increase` 외 | |
 | 서식 | 한 수준 증가·감소 | 한 수준 증가·감소 | 같음 | 편집기 `format:level-increase` 외 | |
 | 서식 | 개체 속성 | 개체 속성 | 같음 | 편집기 `format:object-properties` | |
-| 서식 | 서식 도구 상자의 글자 색·음영 색 | — | 미확인 | 편집기 `ui/color-picker.ts` | 색 선택기는 있으나 도구 상자 단추 구성은 대조하지 못함 |
+| 서식 | 서식 도구 상자의 글자 색·음영 색 | ≠ 글자 색·형광펜 | 같음 | 편집기 `ui/toolbar.ts` (`#btn-text-color`·`#btn-highlight`) | 서식 도구 상자에 글자 색(`#btn-text-color`, `#text-color-picker`)과 음영/형광펜 색 팔레트(`#btn-highlight`, 7×6 팔레트·색 없음·다른 색, `shadeColor` 동기화) 단추가 모두 있다 |
 | 쪽 | 편집 용지 | 편집 용지 | 같음 | 편집기 `page:setup` | |
 | 쪽 | 쪽 테두리/배경 | 쪽 테두리/배경 | 같음 | 편집기 `page:page-border` | |
 | 쪽 | 머리말/꼬리말 | 머리말/꼬리말 | 같음 | 편집기 `page:apply-hf-template`, PD-396 | 양쪽·홀수·짝수 틀 |
