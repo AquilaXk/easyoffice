@@ -61,6 +61,9 @@ pub(crate) fn draw_sheet_charts(
     );
 
     for chart in &styling.charts {
+        if styling.object_arrange.is_hidden(&chart.id) {
+            continue;
+        }
         let cells = chart.anchor.effective_two_cell(grid);
         let Some((x_left, y_bottom, w, h)) = resolve_overlay_rect(
             &chart.anchor,

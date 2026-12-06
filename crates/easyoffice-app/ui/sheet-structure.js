@@ -101,6 +101,7 @@
     const tabMenu = host.__EASYOFFICE_CREATE_SHEET_TAB_MENU__({ document, getTabs: () => tabs, ui: tabUi });
     const mediaUi = host.__EASYOFFICE_CREATE_SHEET_MEDIA_UI__?.(deps) ?? null;
     const shapeUi = host.__EASYOFFICE_CREATE_SHEET_SHAPE_UI__?.(deps) ?? null;
+    const objectArrange = host.__EASYOFFICE_CREATE_SHEET_OBJECT_ARRANGE__?.(deps) ?? null;
     const noteUi = host.__EASYOFFICE_CREATE_SHEET_NOTE_UI__?.(deps) ?? null;
     const viewOptions = host.__EASYOFFICE_CREATE_SHEET_VIEW_OPTIONS__?.(deps) ?? null;
     const zoomSelection = host.__EASYOFFICE_CREATE_SHEET_ZOOM_SELECTION__?.(deps) ?? null;
@@ -651,6 +652,7 @@
       ...tableUi.actions,
       ...(mediaUi?.actions || {}),
       ...(shapeUi?.actions || {}),
+      ...(objectArrange?.actions || {}),
       ...(noteUi?.actions || {}),
       ...(viewOptions?.actions || {}),
       ...(zoomSelection?.actions || {}),
@@ -868,6 +870,7 @@
       tableUi.bind();
       mediaUi?.bind();
       shapeUi?.bind();
+      objectArrange?.bind();
       noteUi?.bind();
       sparkUi?.bind();
       rowResize.bind();
@@ -923,6 +926,7 @@
     function syncLayers() {
       mediaUi?.syncLayer();
       shapeUi?.syncLayer();
+      objectArrange?.syncLayer();
       noteUi?.syncLayer();
       traceUi?.syncLayer();
     }

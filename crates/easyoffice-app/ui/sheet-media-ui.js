@@ -40,6 +40,7 @@
 
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
+    const arrangeApi = () => host.__EASYOFFICE_SHEET_OBJECT_ARRANGE__;
     const utils = host.__EASYOFFICE_SHEET_UTILS__;
     const $ = (id) => document.getElementById(id);
 
@@ -208,6 +209,7 @@
 
       selectedImageId = created.id;
       await commitImagesMutation(sheet, [...current, created]);
+      arrangeApi()?.setSelectedIds([created.id]);
       say("그림 삽입");
       return { ok: true, image: created };
     }
@@ -297,6 +299,13 @@
         syncLayer();
         return;
       }
+      const arr = arrangeApi();
+      if (drag.kind === "move" && arr && arr.getSelectedIds().length > 1 && arr.isSelected(drag.imageId)) {
+        const dx = drag.gx - drag.origGx;
+        const dy = drag.gy - drag.origGy;
+        void arr.moveSelectedBy(drag.sheet, dx, dy).catch(() => {});
+        return;
+      }
       const current = layoutApi.imagesOf(drag.sheet);
       const idx = current.findIndex((im) => im.id === drag.imageId);
       if (idx < 0) return;
@@ -345,7 +354,14 @@
 
     function startDrag(kind, ev, sheet, img, card) {
       if (ev.button !== undefined && ev.button !== 0) return;
-      selectCard(img.id);
+      const arr = arrangeApi();
+      if (arr) {
+        if (ev.shiftKey) arr.selectObject(img.id, { additive: true });
+        else if (!arr.isSelected(img.id)) arr.selectObject(img.id, { additive: false });
+        selectedImageId = img.id;
+      } else {
+        selectCard(img.id);
+      }
       if (isProtected(sheet, true)) return;
       ev.preventDefault?.();
       ev.stopPropagation?.();
@@ -381,8 +397,10 @@
     }
 
     function renderCard(sheet, img) {
+      const arr = arrangeApi();
+      const isSel = arr ? arr.isSelected(img.id) : selectedImageId === img.id;
       const card = document.createElement("div");
-      card.className = "sheet-image-card" + (selectedImageId === img.id ? " selected" : "");
+      card.className = "sheet-image-card" + (isSel ? " selected" : "");
       card.dataset.imageId = img.id;
       card.tabIndex = 0;
       card.setAttribute("role", "region");
@@ -393,6 +411,9 @@
       card.style.top = pos.top + "px";
       card.style.width = w + "px";
       card.style.height = h + "px";
+      card.style.zIndex = String(arr ? arr.zIndexOf(sheet, img.id) : 10);
+      const tfCss = arr ? arr.cssTransformOf(arr.transformOf(sheet, img.id)) : "";
+      if (tfCss) card.style.transform = tfCss;
 
       const imgEl = document.createElement("img");
       imgEl.className = "sheet-image-el";
@@ -488,7 +509,8 @@
         return;
       }
       const sheet = getActiveSheetName();
-      const images = layoutApi.imagesOf(sheet);
+      const arr = arrangeApi();
+      const images = layoutApi.imagesOf(sheet).filter((im) => !(arr && arr.isHidden(sheet, im.id)));
       if (!images.length) {
         layer.replaceChildren();
         layer.hidden = true;

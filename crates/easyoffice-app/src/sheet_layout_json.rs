@@ -333,6 +333,11 @@ pub(crate) fn parse_layout(
     {
         crate::sheet_whatif_json::parse_what_if(v, styling)?;
     }
+    if let Some(v) = StrictJsonValue::get_field(obj, "objectArrange")
+        .filter(|v| !matches!(v, StrictJsonValue::Null))
+    {
+        styling.object_arrange = crate::sheet_shapes_json::parse_object_arrange(v)?;
+    }
     crate::sheet_view_json::parse_view(obj, styling)?;
     crate::sheet_page_json::parse_page(obj, styling)?;
     crate::sheet_protect_json::parse_sheet_protect(obj, styling)?;
@@ -515,6 +520,10 @@ pub(crate) fn write_layout_split(
     if !styling.shapes.is_empty() {
         out.push_str(",\"shapes\":");
         crate::sheet_shapes_json::write_shapes_json(out, &styling.shapes);
+    }
+    if !styling.object_arrange.is_empty() {
+        out.push_str(",\"objectArrange\":");
+        crate::sheet_shapes_json::write_object_arrange_json(out, &styling.object_arrange);
     }
     if !styling.notes.is_empty() {
         out.push_str(",\"notes\":");

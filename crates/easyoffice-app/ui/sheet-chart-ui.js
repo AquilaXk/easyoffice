@@ -34,6 +34,7 @@
 
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
+    const arrangeApi = () => host.__EASYOFFICE_SHEET_OBJECT_ARRANGE__;
     const svgApi = host.__EASYOFFICE_SHEET_CHART_SVG__;
     const refs = host.__EASYOFFICE_SHEET_REFS__;
     const $ = (id) => document.getElementById(id);
@@ -245,6 +246,13 @@
         syncLayer();
         return;
       }
+      const arr = arrangeApi();
+      if (drag.kind === "move" && arr && arr.getSelectedIds().length > 1 && arr.isSelected(drag.chartId)) {
+        const dx = drag.left - drag.origLeft;
+        const dy = drag.top - drag.origTop;
+        void arr.moveSelectedBy(drag.sheet, dx, dy).catch(() => {});
+        return;
+      }
       const current = layoutApi.chartsOf(drag.sheet);
       const idx = current.findIndex((c) => c.id === drag.chartId);
       if (idx < 0) return;
@@ -304,6 +312,11 @@
       ev.preventDefault?.();
       ev.stopPropagation?.();
       selectedChartId = chart.id;
+      const arr = arrangeApi();
+      if (arr) {
+        if (ev.shiftKey) arr.selectObject(chart.id, { additive: true });
+        else if (!arr.isSelected(chart.id)) arr.selectObject(chart.id, { additive: false });
+      }
       const rect = rectOf(chart.anchor);
       activeDrag = {
         kind,
@@ -328,8 +341,10 @@
     }
 
     function renderCard(sheet, chart) {
+      const arr = arrangeApi();
+      const isSel = arr ? arr.isSelected(chart.id) : selectedChartId === chart.id;
       const card = document.createElement("div");
-      card.className = "sheet-chart-card" + (selectedChartId === chart.id ? " is-selected" : "");
+      card.className = "sheet-chart-card" + (isSel ? " is-selected" : "");
       card.dataset.chartId = chart.id;
       card.dataset.chartType = chart.chartType;
       card.tabIndex = 0;
@@ -342,6 +357,7 @@
       card.style.top = pos.top + "px";
       card.style.width = rect.w + "px";
       card.style.height = rect.h + "px";
+      card.style.zIndex = String(arr ? arr.zIndexOf(sheet, chart.id) : 10);
 
       const head = document.createElement("div");
       head.className = "sheet-chart-head";
@@ -408,8 +424,13 @@
         startDrag("resize", ev, sheet, chart, card);
       });
 
-      card.addEventListener("mousedown", () => {
+      card.addEventListener("mousedown", (ev) => {
         selectedChartId = chart.id;
+        const arr = arrangeApi();
+        if (arr) {
+          if (ev.shiftKey) arr.selectObject(chart.id, { additive: true });
+          else if (!arr.isSelected(chart.id)) arr.selectObject(chart.id, { additive: false });
+        }
       });
       card.addEventListener("dblclick", (ev) => {
         if (ev.target?.closest?.("button")) return;
@@ -458,7 +479,8 @@
         return;
       }
       const sheet = getActiveSheetName();
-      const charts = layoutApi.chartsOf(sheet);
+      const arr = arrangeApi();
+      const charts = layoutApi.chartsOf(sheet).filter((c) => !(arr && arr.isHidden(sheet, c.id)));
       if (!charts.length) {
         layer.replaceChildren();
         layer.hidden = true;

@@ -117,6 +117,8 @@ pub const SHEET_FILL: &str = "@sheet-fill";
 pub const SHEET_WHATIF: &str = "@sheet-whatif";
 /// The 스파크라인 submenu of the spreadsheet's 삽입 menu (PD-406).
 pub const SHEET_SPARK: &str = "@sheet-spark";
+/// The 정렬 submenu of the spreadsheet's 서식 menu (PD-468).
+pub const SHEET_ARRANGE: &str = "@sheet-arrange";
 pub const PASTE: &str = "@paste";
 pub const SELECT_ALL: &str = "@select-all";
 pub const SERVICES: &str = "@services";
@@ -386,7 +388,7 @@ pub fn cf_submenu(token: &str) -> Option<&'static TokenSubmenu> {
 
 /// The submenus of the spreadsheet's 서식 menu (행, 열, 시트) and 보기 menu (틀 고정), as in the spreadsheet
 /// program's menu bar: the row, column and sheet commands that the page's old 시트 menu held.
-pub const SHEET_SUBMENUS: [TokenSubmenu; 8] = [
+pub const SHEET_SUBMENUS: [TokenSubmenu; 12] = [
     TokenSubmenu {
         token: SHEET_WHATIF,
         title: "가상 분석",
@@ -476,6 +478,53 @@ pub const SHEET_SUBMENUS: [TokenSubmenu; 8] = [
             "sheet:freeze-first-row",
             "sheet:freeze-first-col",
             "sheet:freeze-clear",
+        ],
+    },
+    TokenSubmenu {
+        token: SHEET_ARRANGE,
+        title: "정렬",
+        lines: &[
+            "sheet:obj-bring-front",
+            "sheet:obj-bring-forward",
+            "sheet:obj-send-backward",
+            "sheet:obj-send-back",
+            SEPARATOR,
+            "sheet:arrange-select-pane",
+            SEPARATOR,
+            "@sheet-obj-align",
+            "@sheet-obj-group",
+            "@sheet-obj-rotate",
+        ],
+    },
+    TokenSubmenu {
+        token: "@sheet-obj-align",
+        title: "맞춤",
+        lines: &[
+            "sheet:obj-align-left",
+            "sheet:obj-align-center",
+            "sheet:obj-align-right",
+            SEPARATOR,
+            "sheet:obj-align-top",
+            "sheet:obj-align-middle",
+            "sheet:obj-align-bottom",
+            SEPARATOR,
+            "sheet:obj-distribute-h",
+            "sheet:obj-distribute-v",
+        ],
+    },
+    TokenSubmenu {
+        token: "@sheet-obj-group",
+        title: "그룹화",
+        lines: &["sheet:obj-group", "sheet:obj-ungroup", "sheet:obj-regroup"],
+    },
+    TokenSubmenu {
+        token: "@sheet-obj-rotate",
+        title: "회전",
+        lines: &[
+            "sheet:obj-rotate-right",
+            "sheet:obj-rotate-left",
+            "sheet:obj-flip-h",
+            "sheet:obj-flip-v",
         ],
     },
 ];

@@ -301,6 +301,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "sheet-numfmt-display.js",
     "sheet-numfmt-ui.js",
     "sheet-numfmt.js",
+    "sheet-object-arrange.js",
     "sheet-ops.js",
     "sheet-outline-ui.js",
     "sheet-outline.js",

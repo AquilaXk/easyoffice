@@ -38,6 +38,7 @@ fn sample_shape(id: &str, kind: SheetShapeKind, text: &str) -> SheetFloatingShap
             height_px: 110,
             ..ChartAnchor::default()
         },
+        ..SheetFloatingShape::default()
     }
 }
 

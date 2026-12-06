@@ -240,6 +240,7 @@ const SHEET_DIALOGS = [
   ["새 표 스타일", "sheet-table-style-dialog", [...MAKE_TABLE, press("#btn-table-style"), press("[data-table-style-new]")]],
   ["그림", "sheet-image-dialog", [openPicture]],
   ["도형 삽입", "sheet-shape-dialog", [click('[data-studio-menu-cmd="insert-shape"]')]],
+  ["시트 선택 창", "sheet-select-dialog", [click('[data-sheet-act="select-pane"]')]],
   ["빠른 조건부 서식", "sheet-cfq-dialog", [typeColumn, click('[data-sheet-cf="quick-greater"]')]],
   ["데이터 유효성 오류 알림", "sheet-dv-alert-dialog", [openDvAlert]],
   ["시트 삭제 확인", "sheet-tab-delete-dialog", [typeColumn, click('[data-sheet-act="tab-insert"]'), click('.sheet-tab-btn[data-sheet-tab="Sheet1"]'), click('[data-sheet-act="tab-delete"]')]],

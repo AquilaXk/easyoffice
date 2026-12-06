@@ -713,9 +713,8 @@
 #pane-sheet td[data-note="true"] { position: relative; }
 #pane-sheet td[data-note="true"]::after { content: ""; position: absolute; top: 0; right: 0; width: 0; height: 0; border-top: 6px solid var(--ui-danger); border-left: 6px solid transparent; pointer-events: none; }
 .sheet-image-layer, .sheet-shape-layer, .sheet-note-layer { grid-area: 2 / 2; position: relative; pointer-events: none; overflow: hidden; }
-.sheet-image-layer { z-index: 5; }
-.sheet-shape-layer { z-index: 6; }
-.sheet-note-layer { z-index: 7; }
+.sheet-note-layer { z-index: 400; }
+.sheet-marquee { z-index: 410; }
 .sheet-image-layer[hidden], .sheet-shape-layer[hidden], .sheet-note-layer[hidden] { display: none; }
 /* The arrows of 참조되는 셀 추적 and 참조하는 셀 추적 (PD-448): over the cells, never taking the pointer. */
 .sheet-trace-layer { grid-area: 2 / 2; position: relative; pointer-events: none; overflow: hidden; z-index: 4; }

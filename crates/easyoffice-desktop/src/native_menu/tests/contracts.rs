@@ -27,6 +27,7 @@ fn the_spreadsheet_bar_has_the_number_format_and_row_column_items_in_the_page_or
             layout::SHEET_ROW,
             layout::SHEET_COL,
             layout::SHEET_TAB,
+            layout::SHEET_ARRANGE,
             s,
             "format:cell-format",
             "sheet:format-painter",

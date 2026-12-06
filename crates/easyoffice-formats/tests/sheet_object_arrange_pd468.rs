@@ -1,0 +1,418 @@
+use std::collections::BTreeMap;
+use std::io::Write;
+
+use easyoffice_formats::{
+    encode_sheet_pdf, ChartAnchor, ChartKind, ChartLegendPos, OdfCodec, OdsUnpacked, OoxmlCodec,
+    RichImage, SheetChart, SheetFloatingImage, SheetFloatingShape, SheetObjectArrange,
+    SheetObjectGroup, SheetObjectTransform, SheetShapeGradient, SheetShapeKind, SheetStyling,
+    MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET, MAX_OBJECT_GROUP_DEPTH,
+};
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
+
+fn sample_png_1x1() -> Vec<u8> {
+    vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ]
+}
+
+fn shape_at(id: &str, kind: SheetShapeKind, left_px: u32, top_px: u32) -> SheetFloatingShape {
+    SheetFloatingShape {
+        id: id.to_string(),
+        name: format!("도형 {id}"),
+        kind,
+        text: format!("텍스트 {id}"),
+        fill_rgb: Some(0xD9E1F2),
+        stroke_rgb: Some(0x4472C4),
+        stroke_width_centipt: 150,
+        text_rgb: 0x1F2937,
+        font_size_pt: 11,
+        anchor: ChartAnchor {
+            from_col: left_px / 72,
+            from_row: top_px / 22,
+            to_col: (left_px + 144) / 72,
+            to_row: (top_px + 66) / 22,
+            left_px,
+            top_px,
+            width_px: 144,
+            height_px: 66,
+            ..Default::default()
+        },
+        ..SheetFloatingShape::default()
+    }
+}
+
+fn sample_sheet() -> OdsUnpacked {
+    (
+        "Sheet1".to_string(),
+        vec![
+            (0, 0, "항목".to_string()),
+            (0, 1, "값".to_string()),
+            (1, 0, "A".to_string()),
+            (1, 1, "10".to_string()),
+            (2, 0, "B".to_string()),
+            (2, 1, "20".to_string()),
+        ],
+    )
+}
+
+#[test]
+fn xlsx_roundtrips_shape_gradient_rotation_hidden_mixed_zorder_and_groups() {
+    let mut s1 = shape_at("s1", SheetShapeKind::RoundRect, 72, 22);
+    s1.gradient = Some(SheetShapeGradient {
+        from_rgb: 0x2563EB,
+        to_rgb: 0x93C5FD,
+        angle_deg: 90,
+    });
+    s1.rot_deg = 90;
+    s1.flip_h = true;
+
+    let mut s2 = shape_at("s2", SheetShapeKind::Diamond, 240, 44);
+    s2.hidden = true;
+    s2.rot_deg = 270;
+    s2.flip_v = true;
+
+    let s3 = shape_at("s3", SheetShapeKind::TextBox, 72, 132);
+
+    let img = SheetFloatingImage {
+        id: "pic-1".to_string(),
+        name: "그림 1".to_string(),
+        alt: "샘플".to_string(),
+        image: RichImage::new(sample_png_1x1(), "샘플").expect("valid png"),
+        anchor: ChartAnchor {
+            from_col: 4,
+            from_row: 1,
+            to_col: 6,
+            to_row: 5,
+            left_px: 288,
+            top_px: 22,
+            width_px: 144,
+            height_px: 88,
+            ..Default::default()
+        },
+    };
+
+    let chart = SheetChart {
+        id: "chart-1".to_string(),
+        kind: ChartKind::Column,
+        title: "매출".to_string(),
+        data_range: "A1:B3".to_string(),
+        series: Vec::new(),
+        switch_row_col: false,
+        legend: ChartLegendPos::Right,
+        anchor: ChartAnchor {
+            from_col: 0,
+            from_row: 5,
+            to_col: 4,
+            to_row: 14,
+            left_px: 0,
+            top_px: 110,
+            width_px: 288,
+            height_px: 198,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let mut transforms = BTreeMap::new();
+    transforms.insert(
+        "pic-1".to_string(),
+        SheetObjectTransform {
+            rot_deg: 180,
+            flip_h: false,
+            flip_v: true,
+        },
+    );
+
+    let styling = SheetStyling {
+        shapes: vec![s1, s2, s3],
+        images: vec![img],
+        charts: vec![chart],
+        object_arrange: SheetObjectArrange {
+            order: vec!["s3".to_string(), "chart-1".to_string(), "grp-1".to_string()],
+            hidden_ids: vec!["s2".to_string(), "chart-1".to_string()],
+            transforms,
+            groups: vec![SheetObjectGroup {
+                id: "grp-1".to_string(),
+                members: vec!["s1".to_string(), "pic-1".to_string()],
+            }],
+        },
+        ..Default::default()
+    };
+
+    let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&[sample_sheet()], &[], &[styling])
+        .expect("encode xlsx");
+    let (_, styles) = OoxmlCodec::unpack_xlsx_with_styling(&xlsx).expect("decode xlsx");
+    let st = &styles[0].1;
+
+    assert_eq!(st.shapes.len(), 3);
+    assert_eq!(st.images.len(), 1);
+    assert_eq!(st.charts.len(), 1);
+
+    let d1 = st
+        .shapes
+        .iter()
+        .find(|s| s.name == "도형 s1")
+        .expect("s1 decoded");
+    assert_eq!(d1.kind, SheetShapeKind::RoundRect);
+    assert_eq!(
+        d1.gradient,
+        Some(SheetShapeGradient {
+            from_rgb: 0x2563EB,
+            to_rgb: 0x93C5FD,
+            angle_deg: 90,
+        })
+    );
+    assert_eq!(d1.rot_deg, 90);
+    assert!(d1.flip_h);
+    assert!(!d1.flip_v);
+    assert!(!d1.hidden);
+    assert!(d1.group_id.is_some(), "s1 should belong to group");
+
+    let d2 = st
+        .shapes
+        .iter()
+        .find(|s| s.name == "도형 s2")
+        .expect("s2 decoded");
+    assert_eq!(d2.kind, SheetShapeKind::Diamond);
+    assert!(d2.hidden);
+    assert_eq!(d2.rot_deg, 270);
+    assert!(d2.flip_v);
+
+    // Group preserved via <xdr:grpSp>
+    assert_eq!(st.object_arrange.groups.len(), 1);
+    assert_eq!(st.object_arrange.groups[0].members.len(), 2);
+    // Picture transform preserved
+    let pic_tf = st.object_arrange.transform_of(&st.images[0].id);
+    assert_eq!(
+        pic_tf,
+        SheetObjectTransform {
+            rot_deg: 180,
+            flip_h: false,
+            flip_v: true,
+        }
+    );
+    // Chart hidden state preserved
+    assert!(st.object_arrange.is_hidden(&st.charts[0].id));
+    // Mixed order has s3 before chart, and chart before group members
+    let order = &st.object_arrange.order;
+    let d3 = st.shapes.iter().find(|s| s.name == "도형 s3").unwrap();
+    let p_s3 = order.iter().position(|id| id == &d3.id).unwrap();
+    let p_chart = order.iter().position(|id| id == &st.charts[0].id).unwrap();
+    let p_s1 = order.iter().position(|id| id == &d1.id).unwrap();
+    assert!(p_s3 < p_chart, "order={order:?}");
+    assert!(p_chart < p_s1, "order={order:?}");
+}
+
+#[test]
+fn ods_roundtrips_custom_shapes_textbox_gradient_rotation_hidden_and_groups() {
+    let mut s1 = shape_at("s1", SheetShapeKind::RightArrow, 72, 22);
+    s1.gradient = Some(SheetShapeGradient {
+        from_rgb: 0x10B981,
+        to_rgb: 0x047857,
+        angle_deg: 45,
+    });
+    s1.rot_deg = 90;
+    s1.flip_h = true;
+
+    let mut s2 = shape_at("s2", SheetShapeKind::Callout, 220, 44);
+    s2.hidden = true;
+
+    let s3 = shape_at("s3", SheetShapeKind::TextBox, 72, 132);
+
+    let styling = SheetStyling {
+        shapes: vec![s1, s2, s3],
+        object_arrange: SheetObjectArrange {
+            order: vec!["s3".to_string(), "grp-ods".to_string(), "s2".to_string()],
+            hidden_ids: vec!["s2".to_string()],
+            transforms: BTreeMap::new(),
+            groups: vec![SheetObjectGroup {
+                id: "grp-ods".to_string(),
+                members: vec!["s1".to_string(), "s3".to_string()],
+            }],
+        },
+        ..Default::default()
+    };
+
+    let ods = OdfCodec::pack_ods_multi_styled(&[sample_sheet()], &[styling]).expect("encode ods");
+    let (_, styles) = OdfCodec::unpack_ods_with_styling(&ods).expect("decode ods");
+    let st = &styles[0].1;
+
+    assert_eq!(st.shapes.len(), 3, "decoded shapes: {:?}", st.shapes);
+    let d1 = st
+        .shapes
+        .iter()
+        .find(|s| s.kind == SheetShapeKind::RightArrow)
+        .expect("rightArrow decoded");
+    assert_eq!(d1.text, "텍스트 s1");
+    assert_eq!(
+        d1.gradient,
+        Some(SheetShapeGradient {
+            from_rgb: 0x10B981,
+            to_rgb: 0x047857,
+            angle_deg: 45,
+        })
+    );
+    assert_eq!(d1.rot_deg, 90);
+    assert!(d1.flip_h);
+    assert!(d1.group_id.is_some());
+
+    let d2 = st
+        .shapes
+        .iter()
+        .find(|s| s.kind == SheetShapeKind::Callout)
+        .expect("callout decoded");
+    assert!(d2.hidden);
+    assert!(st.object_arrange.is_hidden(&d2.id));
+
+    let d3 = st
+        .shapes
+        .iter()
+        .find(|s| s.kind == SheetShapeKind::TextBox)
+        .expect("textBox decoded");
+    assert_eq!(d3.text, "텍스트 s3");
+    assert_eq!(st.object_arrange.groups.len(), 1);
+    assert_eq!(st.object_arrange.groups[0].members.len(), 2);
+}
+
+#[test]
+fn pdf_renders_rotated_gradient_shape_and_skips_hidden_objects() {
+    let mut visible = shape_at("vis", SheetShapeKind::Rect, 72, 22);
+    visible.gradient = Some(SheetShapeGradient {
+        from_rgb: 0xFF0000,
+        to_rgb: 0x0000FF,
+        angle_deg: 45,
+    });
+    visible.rot_deg = 45;
+    visible.flip_h = true;
+
+    let mut hidden_shape = shape_at("hid", SheetShapeKind::Diamond, 200, 22);
+    hidden_shape.hidden = true;
+
+    let styling = SheetStyling {
+        shapes: vec![visible, hidden_shape],
+        object_arrange: SheetObjectArrange {
+            hidden_ids: vec!["hid".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let pdf =
+        encode_sheet_pdf("pdf-shapes", &[sample_sheet()], &[styling], &[]).expect("encode pdf");
+    assert!(pdf.starts_with(b"%PDF-1.4"));
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("cm"), "expected CTM rotation op in PDF");
+}
+
+#[test]
+fn fail_closed_validation_refuses_hostile_arrange_metadata() {
+    let cyclic = SheetObjectArrange {
+        groups: vec![
+            SheetObjectGroup {
+                id: "g1".to_string(),
+                members: vec!["g2".to_string()],
+            },
+            SheetObjectGroup {
+                id: "g2".to_string(),
+                members: vec!["g1".to_string()],
+            },
+        ],
+        ..Default::default()
+    };
+    assert!(cyclic.validate().is_err());
+
+    let mut deep_groups = Vec::new();
+    for i in 0..=(MAX_OBJECT_GROUP_DEPTH + 1) {
+        let next = if i <= MAX_OBJECT_GROUP_DEPTH {
+            vec![format!("g{}", i + 1)]
+        } else {
+            vec!["s1".to_string()]
+        };
+        deep_groups.push(SheetObjectGroup {
+            id: format!("g{i}"),
+            members: next,
+        });
+    }
+    let too_deep = SheetObjectArrange {
+        groups: deep_groups,
+        ..Default::default()
+    };
+    assert!(too_deep.validate().is_err());
+
+    let too_many_groups = SheetObjectArrange {
+        groups: (0..=MAX_OBJECT_GROUPS_PER_SHEET)
+            .map(|i| SheetObjectGroup {
+                id: format!("g{i}"),
+                members: vec!["s1".to_string()],
+            })
+            .collect(),
+        ..Default::default()
+    };
+    assert!(too_many_groups.validate().is_err());
+
+    let too_many_order = SheetObjectArrange {
+        order: (0..=MAX_OBJECT_ARRANGE_ENTRIES)
+            .map(|i| format!("o{i}"))
+            .collect(),
+        ..Default::default()
+    };
+    assert!(too_many_order.validate().is_err());
+
+    let mut bad_tf = BTreeMap::new();
+    bad_tf.insert(
+        "s1".to_string(),
+        SheetObjectTransform {
+            rot_deg: 360,
+            flip_h: false,
+            flip_v: false,
+        },
+    );
+    let bad_rot = SheetObjectArrange {
+        transforms: bad_tf,
+        ..Default::default()
+    };
+    assert!(bad_rot.validate().is_err());
+}
+
+#[test]
+fn fail_closed_ods_reader_refuses_excessive_group_nesting() {
+    let mut nested = String::new();
+    for i in 0..12 {
+        nested.push_str(&format!("<draw:g draw:name=\"G{i}\">"));
+    }
+    nested
+        .push_str("<draw:rect svg:x=\"1cm\" svg:y=\"1cm\" svg:width=\"2cm\" svg:height=\"1cm\"/>");
+    for _ in 0..12 {
+        nested.push_str("</draw:g>");
+    }
+    let content_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" \
+         xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" \
+         xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" office:version=\"1.3\">\
+         <office:body><office:spreadsheet><table:table table:name=\"Sheet1\">\
+         <table:shapes>{nested}</table:shapes>\
+         <table:table-row><table:table-cell office:value-type=\"string\"><text:p>A</text:p></table:table-cell></table:table-row>\
+         </table:table></office:spreadsheet></office:body></office:document-content>"
+    );
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = ZipWriter::new(&mut buf);
+        let opts = SimpleFileOptions::default();
+        z.start_file("mimetype", opts).unwrap();
+        z.write_all(b"application/vnd.oasis.opendocument.spreadsheet")
+            .unwrap();
+        z.start_file("content.xml", opts).unwrap();
+        z.write_all(content_xml.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    let res = OdfCodec::unpack_ods_with_styling(&buf.into_inner());
+    assert!(res.is_err(), "nesting > 8 must fail closed");
+}

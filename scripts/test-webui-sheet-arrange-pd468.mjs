@@ -1,0 +1,233 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createWorkspaceHarness, flushAsyncTurns } from "./webui-dom-harness.mjs";
+
+const byId = (h, id) => h.document.getElementById(id);
+
+function makeShape(id, leftPx, topPx, w = 120, h = 60, extra = {}) {
+  const fromCol = Math.floor(leftPx / 72);
+  const fromRow = Math.floor(topPx / 22);
+  const toCol = Math.floor((leftPx + w) / 72);
+  const toRow = Math.floor((topPx + h) / 22);
+  return {
+    id,
+    name: "도형 " + id,
+    kind: "rect",
+    text: id,
+    fill: "#D9E1F2",
+    stroke: "#4472C4",
+    strokeWidthPt: 1.25,
+    textColor: "#1F2937",
+    fontSizePt: 11,
+    bold: false,
+    italic: false,
+    anchor: {
+      fromCol,
+      fromRow,
+      colOffEmu: (leftPx - fromCol * 72) * 9525,
+      rowOffEmu: (topPx - fromRow * 22) * 9525,
+      toCol,
+      toRow,
+      toColOffEmu: (leftPx + w - toCol * 72) * 9525,
+      toRowOffEmu: (topPx + h - toRow * 22) * 9525,
+      leftPx,
+      topPx,
+      widthPx: w,
+      heightPx: h,
+      editAs: "twoCell",
+    },
+    ...extra,
+  };
+}
+
+test("PD-468: 시트 개체 선택 창(표시/숨기기·모두 표시/숨기기·순서·이름 바꾸기·Alt+F10) 및 1단계 실행 취소", async () => {
+  const h = await createWorkspaceHarness({ search: "?module=SHEET&win=w-sheet-arrange-pane" });
+  await flushAsyncTurns(10);
+
+  const layout = h.host.__EASYOFFICE_SHEET_LAYOUT__;
+  layout.setShapes("Sheet1", [makeShape("s1", 40, 20), makeShape("s2", 200, 40)]);
+  await flushAsyncTurns(5);
+
+  // Open Selection Pane via Alt+F10
+  h.document.dispatchEvent({ type: "keydown", key: "F10", altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, preventDefault() {}, stopPropagation() {} });
+  await flushAsyncTurns(5);
+  const dlg = byId(h, "sheet-select-dialog");
+  assert.equal(dlg.open, true);
+
+  // List is front-first: s2 first, s1 second
+  const list = byId(h, "sheet-select-list");
+  assert.deepEqual([...list.children].map((li) => li.dataset.id), ["s2", "s1"]);
+
+  // Hide s2 via eye button
+  h.userClick(list.querySelector('[data-eye="s2"]'));
+  await flushAsyncTurns(10);
+  assert.deepEqual(layout.objectArrangeOf("Sheet1")?.hiddenIds, ["s2"]);
+  assert.equal(byId(h, "sheet-shape-layer").querySelectorAll(".sheet-shape-card").length, 1);
+
+  // Close dialog, undo restores visibility in 1 step, then reopen pane
+  dlg.close();
+  await flushAsyncTurns(5);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("edit:undo"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.objectArrangeOf("Sheet1")?.hiddenIds?.length ?? 0, 0);
+  assert.equal(byId(h, "sheet-shape-layer").querySelectorAll(".sheet-shape-card").length, 2);
+  h.host.__EASYOFFICE_SHEET_OBJECT_ARRANGE__.openSelectPane();
+  await flushAsyncTurns(5);
+
+  // Hide all / Show all
+  h.userClick(byId(h, "btn-sheet-select-hide-all"));
+  await flushAsyncTurns(10);
+  assert.equal(byId(h, "sheet-shape-layer").hidden, true);
+  h.userClick(byId(h, "btn-sheet-select-show-all"));
+  await flushAsyncTurns(10);
+  assert.equal(byId(h, "sheet-shape-layer").querySelectorAll(".sheet-shape-card").length, 2);
+
+  // Select s1 in pane and bring forward
+  h.userClick(list.querySelector('li[data-id="s1"]'));
+  await flushAsyncTurns(5);
+  h.userClick(byId(h, "btn-sheet-select-front"));
+  await flushAsyncTurns(10);
+  assert.deepEqual(layout.objectArrangeOf("Sheet1")?.order, ["s2", "s1"]);
+  assert.deepEqual([...list.children].map((li) => li.dataset.id), ["s1", "s2"]);
+
+  // Inline rename of s1
+  h.userClick(byId(h, "btn-sheet-select-rename"));
+  await flushAsyncTurns(5);
+  const input = list.querySelector("input.slide-select-edit");
+  assert.ok(input);
+  input.value = "핵심 도형";
+  input.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {}, stopPropagation() {} });
+  await flushAsyncTurns(10);
+  assert.equal(layout.shapesOf("Sheet1").find((s) => s.id === "s1")?.name, "핵심 도형");
+});
+
+test("PD-468: 시트 개체 정렬(순서·맞춤·간격·그룹화·회전), 그라데이션 도형, 보호 시트 차단 및 직렬화", async () => {
+  const h = await createWorkspaceHarness({ search: "?module=SHEET&win=w-sheet-arrange-ops" });
+  await flushAsyncTurns(10);
+
+  const layout = h.host.__EASYOFFICE_SHEET_LAYOUT__;
+  const arr = h.host.__EASYOFFICE_SHEET_OBJECT_ARRANGE__;
+  layout.setShapes("Sheet1", [
+    makeShape("s1", 20, 30, 100, 50),
+    makeShape("s2", 180, 90, 100, 50),
+    makeShape("s3", 400, 150, 100, 50),
+  ]);
+  await flushAsyncTurns(5);
+
+  // Select all 3 and align left + distribute vertically
+  arr.setSelectedIds(["s1", "s2", "s3"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-align-left"), true);
+  await flushAsyncTurns(10);
+  assert.deepEqual(layout.shapesOf("Sheet1").map((s) => s.anchor.leftPx), [20, 20, 20]);
+
+  // Distribute horizontally after spreading x
+  layout.setShapes("Sheet1", [
+    makeShape("s1", 0, 20, 100, 50),
+    makeShape("s2", 120, 20, 100, 50),
+    makeShape("s3", 400, 20, 100, 50),
+  ]);
+  await flushAsyncTurns(5);
+  arr.setSelectedIds(["s1", "s2", "s3"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-distribute-h"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.shapesOf("Sheet1").find((s) => s.id === "s2").anchor.leftPx, 200);
+
+  // Group s1 + s2, verify group expansion, ungroup, regroup
+  arr.setSelectedIds(["s1", "s2"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-group"), true);
+  await flushAsyncTurns(10);
+  const groups = layout.objectArrangeOf("Sheet1")?.groups || [];
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].members, ["s1", "s2"]);
+  arr.selectObject("s1");
+  assert.deepEqual(arr.getSelectedIds().sort((a, b) => a.localeCompare(b)), ["s1", "s2"]);
+
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-ungroup"), true);
+  await flushAsyncTurns(10);
+  assert.equal((layout.objectArrangeOf("Sheet1")?.groups || []).length, 0);
+
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-regroup"), true);
+  await flushAsyncTurns(10);
+  assert.equal((layout.objectArrangeOf("Sheet1")?.groups || []).length, 1);
+
+  // Rotate right 90° and flip horizontally
+  arr.setSelectedIds(["s3"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-rotate-right"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.shapesOf("Sheet1").find((s) => s.id === "s3").rot, 90);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-flip-h"), true);
+  await flushAsyncTurns(10);
+  const s3After = layout.shapesOf("Sheet1").find((s) => s.id === "s3");
+  assert.equal(s3After.flipH, true);
+  assert.equal(s3After.rot, 270);
+
+  // Z-order bring front / send back
+  arr.setSelectedIds(["s1"]);
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-bring-front"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.objectArrangeOf("Sheet1").order.at(-1), "s1");
+
+  // Shape dialog gradient fill + rotation
+  h.host.__EASYOFFICE_SHEET_SHAPES__.openShapeDialog(null, "roundRect");
+  await flushAsyncTurns(5);
+  byId(h, "sheet-shape-text").value = "그라데이션";
+  byId(h, "sheet-shape-grad-on").checked = true;
+  byId(h, "sheet-shape-grad-from").value = "#2563eb";
+  byId(h, "sheet-shape-grad-to").value = "#93c5fd";
+  byId(h, "sheet-shape-grad-angle").value = "45";
+  byId(h, "sheet-shape-rot").value = "30";
+  byId(h, "sheet-shape-flip-v").checked = true;
+  h.userClick(byId(h, "btn-sheet-shape-apply"));
+  await flushAsyncTurns(10);
+  const gradShape = layout.shapesOf("Sheet1").find((s) => s.text === "그라데이션");
+  assert.deepEqual(gradShape.gradient, { from: "#2563EB", to: "#93C5FD", angleDeg: 45 });
+  assert.equal(gradShape.rot, 30);
+  assert.equal(gradShape.flipV, true);
+  const gradCard = byId(h, "sheet-shape-layer").querySelector(`[data-shape-id="${gradShape.id}"]`);
+  assert.ok(gradCard.querySelector("linearGradient"));
+  assert.match(gradCard.style.transform, /rotate\(30deg\)/);
+  assert.match(gradCard.style.transform, /scaleY\(-1\)/);
+
+  // Select-objects mode toggle + Escape exit
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:select-objects"), true);
+  await flushAsyncTurns(5);
+  assert.equal(arr.isSelectObjectsMode(), true);
+  assert.equal(byId(h, "sheet-viewport").dataset.selectMode, "objects");
+  h.document.dispatchEvent({ type: "keydown", key: "Escape", preventDefault() {}, stopPropagation() {} });
+  await flushAsyncTurns(5);
+  assert.equal(arr.isSelectObjectsMode(), false);
+
+  // Save payload carries objectArrange and gradient/rot fields
+  const sheetsPayload = h.host.__EASYOFFICE_SAVE_PAYLOAD__.buildSheetsPayload(
+    ["Sheet1"],
+    { Sheet1: {} },
+    {},
+    {},
+    layout.getAll(),
+  );
+  assert.ok(sheetsPayload[0].objectArrange);
+  assert.equal(sheetsPayload[0].objectArrange.groups.length, 1);
+  assert.ok(sheetsPayload[0].shapes.some((s) => s.gradient?.from === "#2563EB"));
+
+  // Cross-feature: sheet rename preserves shapes and objectArrange
+  h.host.__EASYOFFICE_SHEET_TABS__?.rename?.("Sheet1", "계획");
+  await flushAsyncTurns(10);
+  const activeSheet = layout.shapesOf("계획").length > 0 ? "계획" : "Sheet1";
+
+  // Protected sheet blocks arrange mutation
+  layout.setProtect(activeSheet, { on: true, deny: ["objects"], pwd: "", ranges: [] });
+  await flushAsyncTurns(5);
+  arr.setSelectedIds(["s3"]);
+  const rotBefore = layout.shapesOf(activeSheet).find((s) => s.id === "s3").rot;
+  assert.equal(h.host.__EASYOFFICE_NATIVE_MENU__("sheet:obj-rotate-right"), true);
+  await flushAsyncTurns(10);
+  assert.equal(layout.shapesOf(activeSheet).find((s) => s.id === "s3").rot, rotBefore);
+
+  // Hostile objectArrange fails closed
+  assert.throws(() => layout.setObjectArrange(activeSheet, {
+    groups: [
+      { id: "g1", members: ["g2"] },
+      { id: "g2", members: ["g1"] },
+    ],
+  }), /순환 참조/);
+});

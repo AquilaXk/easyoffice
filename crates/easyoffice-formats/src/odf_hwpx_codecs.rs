@@ -12,6 +12,7 @@ use crate::sheet_styling::ods_grid::{read_ods_sheets, read_ods_sheets_with_named
 use crate::sheet_styling::ods_names::LOEXT_NS;
 use crate::sheet_styling::ods_numfmt::{EO_NS, NUMBER_NS};
 use crate::sheet_styling::ods_page::title_end;
+use crate::sheet_styling::ods_shapes::{OdsShapeStyles, DRAW_NS, SVG_NS};
 use crate::sheet_styling::ods_styles::{parse_ods_styling_with_named, OdsStyleTable};
 use crate::sheet_styling::ods_view::{settings_xml, GroupWriter, TabStyles, TABLEOOO_NS};
 use crate::sheet_styling::sheet_rules::ods_rules::{OdsRuleTable, CALCEXT_NS};
@@ -346,17 +347,19 @@ impl OdfCodec {
         let style_table = OdsStyleTable::build(stylings);
         let rule_table = OdsRuleTable::build(stylings);
         let tab_styles = TabStyles::build(stylings);
+        let shape_styles = OdsShapeStyles::build(stylings)?;
 
         let mut content = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" office:version=\"1.2\"",
         );
         content.push_str(&format!(
-            " xmlns:number=\"{NUMBER_NS}\" xmlns:eo=\"{EO_NS}\" xmlns:loext=\"{LOEXT_NS}\" xmlns:calcext=\"{CALCEXT_NS}\" xmlns:tableooo=\"{TABLEOOO_NS}\">"
+            " xmlns:number=\"{NUMBER_NS}\" xmlns:eo=\"{EO_NS}\" xmlns:loext=\"{LOEXT_NS}\" xmlns:calcext=\"{CALCEXT_NS}\" xmlns:tableooo=\"{TABLEOOO_NS}\" xmlns:draw=\"{DRAW_NS}\" xmlns:svg=\"{SVG_NS}\">"
         ));
         content.push_str(&Self::automatic_styles_with_rules(
             &style_table,
             &rule_table,
             &tab_styles,
+            shape_styles.automatic_styles_xml(),
         ));
         content.push_str("<office:body><office:spreadsheet");
         if let Some(protect) = stylings.first().and_then(|st| st.workbook_protect.as_ref()) {
@@ -389,12 +392,13 @@ impl OdfCodec {
             );
             Self::push_ods_table(
                 &mut content,
+                sheet_idx,
                 sheet_name,
                 &cells,
                 caches.get(sheet_idx),
                 stylings.get(sheet_idx),
                 wb_default_row_height,
-                (&style_table, &rules, &tab_styles),
+                (&style_table, &rules, &tab_styles, &shape_styles),
             );
         }
 
@@ -411,13 +415,27 @@ impl OdfCodec {
         let named_styles = stylings
             .first()
             .map_or(&[][..], |st| st.cell_styles.as_slice());
-        let page_styles = crate::sheet_styling::ods_page::styles_xml(
+        let mut page_styles = crate::sheet_styling::ods_page::styles_xml(
             tab_styles.layouts(),
             stylings.iter().any(|st| !st.links.is_empty()),
             default_font,
             wb_default_row_height,
             named_styles,
         );
+        if !shape_styles.gradients_xml().is_empty() {
+            if !page_styles.contains("xmlns:draw=") {
+                page_styles = page_styles.replacen(
+                    "<office:document-styles ",
+                    &format!("<office:document-styles xmlns:draw=\"{DRAW_NS}\" "),
+                    1,
+                );
+            }
+            page_styles = page_styles.replacen(
+                "</office:styles>",
+                &format!("{}</office:styles>", shape_styles.gradients_xml()),
+                1,
+            );
+        }
         let wb_props = stylings
             .first()
             .map(|s| &s.properties)
@@ -453,14 +471,15 @@ impl OdfCodec {
         ZipArchiveCodec::pack_compressed(&parts)
     }
 
-    /// The automatic styles of the cells, columns and conditional formatting rules.
+    /// The automatic styles of the cells, columns, conditional formatting rules, and floating shapes.
     fn automatic_styles_with_rules(
         styles: &OdsStyleTable,
         rules: &OdsRuleTable,
         tabs: &TabStyles,
+        shape_styles_xml: &str,
     ) -> String {
         let base = styles.automatic_styles_xml();
-        let extra = rules.styles_xml() + &tabs.xml();
+        let extra = rules.styles_xml() + &tabs.xml() + shape_styles_xml;
         if extra.is_empty() {
             base
         } else if base.is_empty() {
@@ -474,14 +493,24 @@ impl OdfCodec {
     }
 
     /// Appends one `<table:table>` with sparse-row / sparse-column gap elements.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "ODS table writer threads sheet index, cells, cache, styling, and precomputed style tables"
+    )]
     fn push_ods_table(
         content: &mut String,
+        sheet_idx: usize,
         sheet_name: &str,
         cells: &[(u32, u32, String)],
         cache: Option<&crate::XlsxFormulaCache>,
         styling: Option<&SheetStyling>,
         wb_default_row_height: Option<crate::RowHeight>,
-        (style_table, rules, tab_styles): (&OdsStyleTable, &RuleContext<'_>, &TabStyles),
+        (style_table, rules, tab_styles, shape_styles): (
+            &OdsStyleTable,
+            &RuleContext<'_>,
+            &TabStyles,
+            &OdsShapeStyles,
+        ),
     ) {
         let blank = String::new();
         let mut grid: std::collections::BTreeMap<u32, std::collections::BTreeMap<u32, &String>> =
@@ -558,6 +587,7 @@ impl OdfCodec {
             ));
         }
         if let Some(st) = styling {
+            content.push_str(&shape_styles.table_shapes_xml(sheet_idx, st));
             content.push_str(&table_columns_xml(st, style_table));
             content.push_str(&rules.table.conditional_xml(sheet_name, &st.rules));
         }
@@ -798,6 +828,7 @@ impl OdfCodec {
         crate::sheet_styling::ods_page::read_pages(content_xml, styles, stylings);
         crate::sheet_styling::ods_names::read_names(content_xml, stylings);
         crate::sheet_styling::ods_sparklines::read_sparklines(content_xml, stylings);
+        crate::sheet_styling::ods_shapes::read_shapes(content_xml, styles, stylings)?;
         crate::sheet_styling::sheet_table::ods_tables::read_tables(content_xml, stylings)?;
         crate::sheet_styling::ods_protect::read_protection(content_xml, stylings)?;
         crate::sheet_styling::ods_date_system::read_date_system(content_xml, stylings);

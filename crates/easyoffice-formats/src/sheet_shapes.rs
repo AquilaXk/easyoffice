@@ -10,6 +10,7 @@ use crate::sheet_styling::sheet_chart::{ChartAnchor, EMU_PER_PX};
 use crate::sheet_styling::sheet_media_notes::{
     effective_image_two_cell, image_anchor_within_bounds,
 };
+use crate::sheet_styling::sheet_object_arrange::{SheetObjectTransform, SheetShapeGradient};
 use crate::sheet_styling::sheet_row_offsets::SheetGrid;
 use crate::xml_stream::Attrs;
 use crate::{EasyOfficeError, SheetStyling, XmlSanitizer};
@@ -114,6 +115,8 @@ pub struct SheetFloatingShape {
     pub text: String,
     /// Optional 24-bit RGB fill (`None` = transparent / `a:noFill`).
     pub fill_rgb: Option<u32>,
+    /// Optional linear gradient fill (takes precedence over `fill_rgb` when `Some`, `PD-468`).
+    pub gradient: Option<SheetShapeGradient>,
     /// Optional 24-bit RGB outline (`None` = transparent / `a:noFill`).
     pub stroke_rgb: Option<u32>,
     /// Stroke width in centipoints (100 = 1 pt; 125 = 1.25 pt).
@@ -124,6 +127,13 @@ pub struct SheetFloatingShape {
     pub font_size_pt: u16,
     pub bold: bool,
     pub italic: bool,
+    /// Clockwise rotation in degrees (`0..360`, `PD-468`).
+    pub rot_deg: u16,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub hidden: bool,
+    /// Optional enclosing group id (`PD-468`).
+    pub group_id: Option<String>,
     pub anchor: ChartAnchor,
 }
 
@@ -135,12 +145,18 @@ impl Default for SheetFloatingShape {
             kind: SheetShapeKind::Rect,
             text: String::new(),
             fill_rgb: Some(0xD9E1F2),
+            gradient: None,
             stroke_rgb: Some(0x4472C4),
             stroke_width_centipt: 125,
             text_rgb: 0x1F2937,
             font_size_pt: 11,
             bold: false,
             italic: false,
+            rot_deg: 0,
+            flip_h: false,
+            flip_v: false,
+            hidden: false,
+            group_id: None,
             anchor: ChartAnchor {
                 width_px: DEFAULT_SHAPE_WIDTH_PX,
                 height_px: DEFAULT_SHAPE_HEIGHT_PX,
@@ -158,10 +174,16 @@ impl SheetFloatingShape {
             && self.name.len() <= MAX_SHAPE_NAME_BYTES
             && self.text.len() <= MAX_SHAPE_TEXT_BYTES
             && self.fill_rgb.is_none_or(|c| c <= 0xFF_FFFF)
+            && self.gradient.is_none_or(SheetShapeGradient::within_bounds)
             && self.stroke_rgb.is_none_or(|c| c <= 0xFF_FFFF)
             && self.text_rgb <= 0xFF_FFFF
             && self.stroke_width_centipt <= MAX_SHAPE_STROKE_CENTIPT
             && (MIN_SHAPE_FONT_PT..=MAX_SHAPE_FONT_PT).contains(&self.font_size_pt)
+            && self.rot_deg < 360
+            && self
+                .group_id
+                .as_deref()
+                .is_none_or(|g| !g.trim().is_empty() && g.len() <= MAX_SHAPE_ID_BYTES)
             && image_anchor_within_bounds(&self.anchor)
     }
 }
@@ -209,81 +231,81 @@ pub fn parse_rgb_hex(raw: &str) -> Option<u32> {
     u32::from_str_radix(trimmed, 16).ok()
 }
 
-/// Emits `<xdr:twoCellAnchor>...<xdr:sp>...</xdr:sp><xdr:clientData/></xdr:twoCellAnchor>`.
-pub(crate) fn emit_shape_anchor(
+/// Emits `<xdr:sp>...</xdr:sp>` with explicit EMU box and optional transform/hidden overrides.
+pub(crate) fn emit_shape_sp(
     drawing_xml: &mut String,
     shape: &SheetFloatingShape,
     shape_id: usize,
-    grid: &SheetGrid<'_>,
+    (x_emu, y_emu, w_emu, h_emu): (u64, u64, u64, u64),
+    hidden_override: bool,
+    tf_override: Option<SheetObjectTransform>,
 ) {
-    let (fc, fr, fce, fre, tc, tr, tce, tre) = effective_image_two_cell(&shape.anchor, grid);
-    let x_emu = grid
-        .col_left(fc)
-        .saturating_mul(EMU_PER_PX)
-        .saturating_add(u64::from(fce));
-    let y_emu = grid
-        .rows()
-        .top(fr)
-        .saturating_mul(EMU_PER_PX)
-        .saturating_add(u64::from(fre));
-    let x1_emu = grid
-        .col_left(tc)
-        .saturating_mul(EMU_PER_PX)
-        .saturating_add(u64::from(tce));
-    let y1_emu = grid
-        .rows()
-        .top(tr)
-        .saturating_mul(EMU_PER_PX)
-        .saturating_add(u64::from(tre));
-    let (w_emu, h_emu) = if shape.anchor.edit_as == AnchorEdit::TwoCell {
-        (
-            x1_emu.saturating_sub(x_emu).max(EMU_PER_PX),
-            y1_emu.saturating_sub(y_emu).max(EMU_PER_PX),
-        )
-    } else {
-        (
-            u64::from(shape.anchor.width_px).saturating_mul(EMU_PER_PX),
-            u64::from(shape.anchor.height_px).saturating_mul(EMU_PER_PX),
-        )
-    };
-    let edit_attr = match shape.anchor.edit_as {
-        AnchorEdit::TwoCell => String::new(),
-        other => format!(" editAs=\"{}\"", other.as_str()),
-    };
     let disp_name = if shape.name.trim().is_empty() {
         shape.id.as_str()
     } else {
         shape.name.as_str()
+    };
+    let hidden_attr = if shape.hidden || hidden_override {
+        " hidden=\"1\""
+    } else {
+        ""
     };
     let tx_box_attr = if shape.kind.is_text_box() {
         " txBox=\"1\""
     } else {
         ""
     };
+    let tf = tf_override.unwrap_or(SheetObjectTransform {
+        rot_deg: shape.rot_deg,
+        flip_h: shape.flip_h,
+        flip_v: shape.flip_v,
+    });
+    let mut xfrm_attrs = String::new();
+    if !tf.rot_deg.is_multiple_of(360) {
+        let _ = write!(
+            xfrm_attrs,
+            " rot=\"{}\"",
+            u64::from(tf.rot_deg % 360) * 60_000
+        );
+    }
+    if tf.flip_h {
+        xfrm_attrs.push_str(" flipH=\"1\"");
+    }
+    if tf.flip_v {
+        xfrm_attrs.push_str(" flipV=\"1\"");
+    }
     let _ = write!(
         drawing_xml,
-        "<xdr:twoCellAnchor{edit_attr}>\
-         <xdr:from><xdr:col>{fc}</xdr:col><xdr:colOff>{fce}</xdr:colOff>\
-         <xdr:row>{fr}</xdr:row><xdr:rowOff>{fre}</xdr:rowOff></xdr:from>\
-         <xdr:to><xdr:col>{tc}</xdr:col><xdr:colOff>{tce}</xdr:colOff>\
-         <xdr:row>{tr}</xdr:row><xdr:rowOff>{tre}</xdr:rowOff></xdr:to>\
-         <xdr:sp macro=\"\" textlink=\"\">\
-         <xdr:nvSpPr><xdr:cNvPr id=\"{shape_id}\" name=\"{}\"/>\
+        "<xdr:sp macro=\"\" textlink=\"\">\
+         <xdr:nvSpPr><xdr:cNvPr id=\"{shape_id}\" name=\"{}\"{hidden_attr}/>\
          <xdr:cNvSpPr{tx_box_attr}/></xdr:nvSpPr>\
-         <xdr:spPr><a:xfrm><a:off x=\"{x_emu}\" y=\"{y_emu}\"/><a:ext cx=\"{w_emu}\" cy=\"{h_emu}\"/></a:xfrm>\
+         <xdr:spPr><a:xfrm{xfrm_attrs}><a:off x=\"{x_emu}\" y=\"{y_emu}\"/><a:ext cx=\"{w_emu}\" cy=\"{h_emu}\"/></a:xfrm>\
          <a:prstGeom prst=\"{}\"><a:avLst/></a:prstGeom>",
         XmlSanitizer::escape(disp_name),
         shape.kind.ooxml_prst(),
     );
-    match shape.fill_rgb {
-        Some(rgb) => {
-            let _ = write!(
-                drawing_xml,
-                "<a:solidFill><a:srgbClr val=\"{:06X}\"/></a:solidFill>",
-                rgb & 0xFF_FFFF
-            );
+    if let Some(grad) = shape.gradient {
+        let ang_60000 = u64::from(grad.angle_deg % 360) * 60_000;
+        let _ = write!(
+            drawing_xml,
+            "<a:gradFill><a:gsLst>\
+             <a:gs pos=\"0\"><a:srgbClr val=\"{:06X}\"/></a:gs>\
+             <a:gs pos=\"100000\"><a:srgbClr val=\"{:06X}\"/></a:gs>\
+             </a:gsLst><a:lin ang=\"{ang_60000}\" scaled=\"1\"/></a:gradFill>",
+            grad.from_rgb & 0xFF_FFFF,
+            grad.to_rgb & 0xFF_FFFF,
+        );
+    } else {
+        match shape.fill_rgb {
+            Some(rgb) => {
+                let _ = write!(
+                    drawing_xml,
+                    "<a:solidFill><a:srgbClr val=\"{:06X}\"/></a:solidFill>",
+                    rgb & 0xFF_FFFF
+                );
+            }
+            None => drawing_xml.push_str("<a:noFill/>"),
         }
-        None => drawing_xml.push_str("<a:noFill/>"),
     }
     let ln_w_emu = u64::from(shape.stroke_width_centipt).saturating_mul(127);
     match shape.stroke_rgb {
@@ -322,7 +344,82 @@ pub(crate) fn emit_shape_anchor(
             );
         }
     }
-    drawing_xml.push_str("</xdr:txBody></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>");
+    drawing_xml.push_str("</xdr:txBody></xdr:sp>");
+}
+
+pub(crate) type ShapeTwoCellBox = (u32, u32, u32, u32, u32, u32, u32, u32);
+pub(crate) type ShapeEmuRect = (u64, u64, u64, u64);
+
+/// Computes `(cells, emu_rect)` for a shape.
+pub(crate) fn shape_emu_box(
+    anchor: &ChartAnchor,
+    grid: &SheetGrid<'_>,
+) -> (ShapeTwoCellBox, ShapeEmuRect) {
+    let cells = effective_image_two_cell(anchor, grid);
+    let (fc, fr, fce, fre, tc, tr, tce, tre) = cells;
+    let x_emu = grid
+        .col_left(fc)
+        .saturating_mul(EMU_PER_PX)
+        .saturating_add(u64::from(fce));
+    let y_emu = grid
+        .rows()
+        .top(fr)
+        .saturating_mul(EMU_PER_PX)
+        .saturating_add(u64::from(fre));
+    let x1_emu = grid
+        .col_left(tc)
+        .saturating_mul(EMU_PER_PX)
+        .saturating_add(u64::from(tce));
+    let y1_emu = grid
+        .rows()
+        .top(tr)
+        .saturating_mul(EMU_PER_PX)
+        .saturating_add(u64::from(tre));
+    let (w_emu, h_emu) = if anchor.edit_as == AnchorEdit::TwoCell {
+        (
+            x1_emu.saturating_sub(x_emu).max(EMU_PER_PX),
+            y1_emu.saturating_sub(y_emu).max(EMU_PER_PX),
+        )
+    } else {
+        (
+            u64::from(anchor.width_px).saturating_mul(EMU_PER_PX),
+            u64::from(anchor.height_px).saturating_mul(EMU_PER_PX),
+        )
+    };
+    (cells, (x_emu, y_emu, w_emu, h_emu))
+}
+
+/// Emits `<xdr:twoCellAnchor>...<xdr:sp>...</xdr:sp><xdr:clientData/></xdr:twoCellAnchor>`.
+pub(crate) fn emit_shape_anchor(
+    drawing_xml: &mut String,
+    shape: &SheetFloatingShape,
+    shape_id: usize,
+    grid: &SheetGrid<'_>,
+    hidden_override: bool,
+    tf_override: Option<SheetObjectTransform>,
+) {
+    let ((fc, fr, fce, fre, tc, tr, tce, tre), emu_box) = shape_emu_box(&shape.anchor, grid);
+    let edit_attr = match shape.anchor.edit_as {
+        AnchorEdit::TwoCell => String::new(),
+        other => format!(" editAs=\"{}\"", other.as_str()),
+    };
+    let _ = write!(
+        drawing_xml,
+        "<xdr:twoCellAnchor{edit_attr}>\
+         <xdr:from><xdr:col>{fc}</xdr:col><xdr:colOff>{fce}</xdr:colOff>\
+         <xdr:row>{fr}</xdr:row><xdr:rowOff>{fre}</xdr:rowOff></xdr:from>\
+         <xdr:to><xdr:col>{tc}</xdr:col><xdr:colOff>{tce}</xdr:colOff>\
+         <xdr:row>{tr}</xdr:row><xdr:rowOff>{tre}</xdr:rowOff></xdr:to>",
+    );
+    emit_shape_sp(
+        drawing_xml,
+        shape,
+        shape_id,
+        emu_box,
+        hidden_override,
+        tf_override,
+    );
+    drawing_xml.push_str("<xdr:clientData/></xdr:twoCellAnchor>");
 }
 
 /// Incremental XML parser accumulator for `<xdr:sp>` inside a worksheet drawing anchor.
@@ -333,6 +430,9 @@ pub(crate) struct RawShapeState {
     pub(crate) prst: Option<String>,
     pub(crate) fill_rgb: Option<u32>,
     pub(crate) fill_none: bool,
+    pub(crate) grad_from_rgb: Option<u32>,
+    pub(crate) grad_to_rgb: Option<u32>,
+    pub(crate) grad_angle_deg: u16,
     pub(crate) stroke_rgb: Option<u32>,
     pub(crate) stroke_none: bool,
     pub(crate) stroke_width_centipt: Option<u16>,
@@ -340,10 +440,15 @@ pub(crate) struct RawShapeState {
     pub(crate) font_size_pt: Option<u16>,
     pub(crate) bold: bool,
     pub(crate) italic: bool,
+    pub(crate) rot_deg: u16,
+    pub(crate) flip_h: bool,
+    pub(crate) flip_v: bool,
+    pub(crate) hidden: bool,
     pub(crate) text: String,
     pub(crate) text_overflow: bool,
     in_sp: bool,
     in_sp_pr: bool,
+    in_grad_fill: bool,
     in_ln: bool,
     in_effect_lst: bool,
     in_tx_body: bool,
@@ -360,6 +465,14 @@ impl RawShapeState {
                 self.has_sp = true;
                 self.in_sp = true;
             }
+            "cNvPr" if self.in_sp => {
+                if attrs
+                    .get("hidden")
+                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                {
+                    self.hidden = true;
+                }
+            }
             "cNvSpPr" if self.in_sp => {
                 if attrs
                     .get("txBox")
@@ -369,9 +482,34 @@ impl RawShapeState {
                 }
             }
             "spPr" if self.in_sp => self.in_sp_pr = true,
+            "xfrm" if self.in_sp_pr => {
+                let rot_60000 = attrs
+                    .get("rot")
+                    .and_then(|v| v.trim().parse::<i64>().ok())
+                    .unwrap_or(0);
+                let fh = attrs
+                    .get("flipH")
+                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                let fv = attrs
+                    .get("flipV")
+                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                let tf = SheetObjectTransform::from_ooxml_rot(rot_60000, fh, fv);
+                self.rot_deg = tf.rot_deg;
+                self.flip_h = tf.flip_h;
+                self.flip_v = tf.flip_v;
+            }
             "prstGeom" if self.in_sp_pr => {
                 if let Some(p) = attrs.get("prst").filter(|s| !s.is_empty()) {
                     self.prst = Some(p.into_owned());
+                }
+            }
+            "gradFill" if self.in_sp_pr && !self.in_ln && !self.in_effect_lst => {
+                self.in_grad_fill = true;
+                self.fill_none = false;
+            }
+            "lin" if self.in_grad_fill => {
+                if let Some(ang) = attrs.get("ang").and_then(|v| v.trim().parse::<i64>().ok()) {
+                    self.grad_angle_deg = (((ang.div_euclid(60_000)) % 360 + 360) % 360) as u16;
                 }
             }
             "ln" if self.in_sp_pr => {
@@ -391,6 +529,8 @@ impl RawShapeState {
                     self.stroke_none = true;
                 } else {
                     self.fill_none = true;
+                    self.grad_from_rgb = None;
+                    self.grad_to_rgb = None;
                 }
             }
             "srgbClr" if self.in_sp && !self.in_effect_lst => {
@@ -402,6 +542,12 @@ impl RawShapeState {
                     } else if self.in_ln {
                         self.stroke_rgb = Some(rgb);
                         self.stroke_none = false;
+                    } else if self.in_grad_fill {
+                        if self.grad_from_rgb.is_none() {
+                            self.grad_from_rgb = Some(rgb);
+                        } else {
+                            self.grad_to_rgb = Some(rgb);
+                        }
                     } else if self.in_sp_pr {
                         self.fill_rgb = Some(rgb);
                         self.fill_none = false;
@@ -464,6 +610,7 @@ impl RawShapeState {
             "sp" => {
                 self.in_sp = false;
                 self.in_sp_pr = false;
+                self.in_grad_fill = false;
                 self.in_ln = false;
                 self.in_effect_lst = false;
                 self.in_tx_body = false;
@@ -472,9 +619,11 @@ impl RawShapeState {
             }
             "spPr" => {
                 self.in_sp_pr = false;
+                self.in_grad_fill = false;
                 self.in_ln = false;
                 self.in_effect_lst = false;
             }
+            "gradFill" => self.in_grad_fill = false,
             "ln" => self.in_ln = false,
             "effectLst" => self.in_effect_lst = false,
             "txBody" => {
@@ -493,6 +642,7 @@ impl RawShapeState {
         idx: usize,
         name_opt: Option<&str>,
         anchor: ChartAnchor,
+        group_id: Option<String>,
     ) -> Result<SheetFloatingShape, EasyOfficeError> {
         if self.text_overflow {
             return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
@@ -505,8 +655,15 @@ impl RawShapeState {
         } else {
             Some(0xD9E1F2)
         };
+        let gradient = self.grad_from_rgb.map(|from_rgb| SheetShapeGradient {
+            from_rgb,
+            to_rgb: self.grad_to_rgb.unwrap_or(from_rgb),
+            angle_deg: self.grad_angle_deg % 360,
+        });
         let fill_rgb = if self.fill_none {
             None
+        } else if let Some(g) = gradient {
+            Some(g.from_rgb)
         } else {
             self.fill_rgb.or(default_fill)
         };
@@ -537,12 +694,18 @@ impl RawShapeState {
             kind,
             text: self.text,
             fill_rgb,
+            gradient,
             stroke_rgb,
             stroke_width_centipt,
             text_rgb: self.text_rgb.unwrap_or(0x1F2937),
             font_size_pt: self.font_size_pt.unwrap_or(11),
             bold: self.bold,
             italic: self.italic,
+            rot_deg: self.rot_deg % 360,
+            flip_h: self.flip_h,
+            flip_v: self.flip_v,
+            hidden: self.hidden,
+            group_id,
             anchor,
         })
     }
@@ -557,6 +720,17 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
         cut -= 1;
     }
     s[..cut].to_string()
+}
+
+fn blend_rgb(a: u32, b: u32, t: f64) -> u32 {
+    let lerp = |ca: u32, cb: u32| -> u32 {
+        (f64::from(ca) + (f64::from(cb) - f64::from(ca)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u32
+    };
+    (lerp((a >> 16) & 0xFF, (b >> 16) & 0xFF) << 16)
+        | (lerp((a >> 8) & 0xFF, (b >> 8) & 0xFF) << 8)
+        | lerp(a & 0xFF, b & 0xFF)
 }
 
 fn rgb_pdf_triplet(rgb: u32) -> String {
@@ -675,6 +849,9 @@ pub(crate) fn draw_sheet_floating_shapes(
         page_rows.iter().copied().max().unwrap_or(0),
     );
     for shape in &styling.shapes {
+        if shape.hidden || styling.object_arrange.is_hidden(&shape.id) {
+            continue;
+        }
         let cells = effective_image_two_cell(&shape.anchor, grid);
         let Some((x, y, w, h)) = resolve_overlay_rect(
             &shape.anchor,
@@ -692,11 +869,37 @@ pub(crate) fn draw_sheet_floating_shapes(
             continue;
         };
         let path = build_shape_path_ops(shape.kind, x, y, w, h);
-        let has_fill = shape.fill_rgb.is_some();
+        let has_fill = shape.gradient.is_some() || shape.fill_rgb.is_some();
         let has_stroke = shape.stroke_rgb.is_some() && shape.stroke_width_centipt > 0;
+        let tf = styling
+            .object_arrange
+            .transforms
+            .get(&shape.id)
+            .copied()
+            .unwrap_or(SheetObjectTransform {
+                rot_deg: shape.rot_deg,
+                flip_h: shape.flip_h,
+                flip_v: shape.flip_v,
+            });
+        let ctm = if tf.is_identity() {
+            String::new()
+        } else {
+            let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+            let rad = -(f64::from(tf.rot_deg % 360)).to_radians();
+            let (c, s) = (rad.cos(), rad.sin());
+            let sx = if tf.flip_h { -1.0 } else { 1.0 };
+            let sy = if tf.flip_v { -1.0 } else { 1.0 };
+            let (a, b, cc, d) = (c * sx, s * sx, -s * sy, c * sy);
+            let e = cx - a * cx - cc * cy;
+            let f = cy - b * cx - d * cy;
+            format!("{a:.5} {b:.5} {cc:.5} {d:.5} {e:.2} {f:.2} cm ")
+        };
         if has_fill || has_stroke {
-            let mut op = String::from("q ");
-            if let Some(fill) = shape.fill_rgb {
+            let mut op = format!("q {ctm}");
+            if let Some(grad) = shape.gradient {
+                let mid = blend_rgb(grad.from_rgb, grad.to_rgb, 0.5);
+                let _ = write!(op, "{} rg ", rgb_pdf_triplet(mid));
+            } else if let Some(fill) = shape.fill_rgb {
                 let _ = write!(op, "{} rg ", rgb_pdf_triplet(fill));
             }
             if let Some(stroke) = shape.stroke_rgb.filter(|_| has_stroke) {

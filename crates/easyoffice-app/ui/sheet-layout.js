@@ -34,13 +34,13 @@
   let version = 0;
 
   function blank() {
-    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], shapes: [], notes: [], sparklines: null, whatIf: null, noteMap: null, index: null, rows: null };
+    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], shapes: [], objectArrange: null, notes: [], sparklines: null, whatIf: null, noteMap: null, index: null, rows: null };
   }
 
   const entry = (name) => bySheet[name] || (bySheet[name] = blank());
 
   function isEmpty(l) {
-    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.shapes.length && !l.notes.length && !l.sparklines && !l.whatIf);
+    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.shapes.length && !l.objectArrange && !l.notes.length && !l.sparklines && !l.whatIf);
   }
 
   function touch() {
@@ -327,6 +327,7 @@
     if (layout.pivots?.length) out.pivots = structuredClone(layout.pivots);
     if (layout.images?.length) out.images = structuredClone(layout.images);
     if (layout.shapes?.length) out.shapes = structuredClone(layout.shapes);
+    if (layout.objectArrange) out.objectArrange = structuredClone(layout.objectArrange);
     if (layout.notes?.length) out.notes = structuredClone(layout.notes);
     if (layout.sparklines) out.sparklines = structuredClone(layout.sparklines);
     if (layout.whatIf) out.whatIf = structuredClone(layout.whatIf);
@@ -369,6 +370,7 @@
   const normalizeImageAnchor = (raw, w, h) => objApi()?.normalizeImageAnchor(raw, w, h) ?? raw;
   const imagesFromJson = (rawList) => (objApi() ? objApi().imagesFromJson(rawList) : Array.isArray(rawList) ? structuredClone(rawList) : []);
   const shapesFromJson = (rawList) => (objApi() ? objApi().shapesFromJson(rawList) : Array.isArray(rawList) ? structuredClone(rawList) : []);
+  const objectArrangeFromJson = (raw) => (objApi() ? objApi().objectArrangeFromJson(raw) : raw && typeof raw === "object" ? structuredClone(raw) : null);
   const notesFromJson = (rawList) => (objApi() ? objApi().notesFromJson(rawList) : Array.isArray(rawList) ? structuredClone(rawList) : []);
 
   function fromJson(json) {
@@ -407,6 +409,7 @@
         : [];
     layout.images = imagesFromJson(json?.images);
     layout.shapes = shapesFromJson(json?.shapes);
+    layout.objectArrange = objectArrangeFromJson(json?.objectArrange);
     layout.notes = notesFromJson(json?.notes);
     layout.sparklines = Array.isArray(json?.sparklines?.groups) && json.sparklines.groups.length > 0 ? structuredClone(json.sparklines) : null; // PD-406
     layout.whatIf = json?.whatIf?.scenarios?.length || json?.whatIf?.dataTables?.length ? structuredClone(json.whatIf) : null; // PD-464
@@ -440,6 +443,7 @@
     const prevPivots = json && json.pivots === undefined ? prev?.pivots : undefined;
     const prevImages = json && json.images === undefined ? prev?.images : undefined;
     const prevShapes = json && json.shapes === undefined ? prev?.shapes : undefined;
+    const prevObjectArrange = json && json.objectArrange === undefined ? prev?.objectArrange : undefined;
     const prevNotes = json && json.notes === undefined ? prev?.notes : undefined;
     const prevSparklines = json && json.sparklines === undefined ? prev?.sparklines : undefined;
     const prevWhatIf = json && json.whatIf === undefined ? prev?.whatIf : undefined;
@@ -463,6 +467,7 @@
     if (prevPivots?.length && layout.pivots.length === 0) layout.pivots = structuredClone(prevPivots);
     if (prevImages?.length && layout.images.length === 0) layout.images = structuredClone(prevImages);
     if (prevShapes?.length && layout.shapes.length === 0) layout.shapes = structuredClone(prevShapes);
+    if (prevObjectArrange && !layout.objectArrange) layout.objectArrange = structuredClone(prevObjectArrange);
     // A fresh layout has no note index (`noteMap` is null), so the kept notes need none either.
     if (prevNotes?.length && layout.notes.length === 0) layout.notes = structuredClone(prevNotes);
     if (prevSparklines && !layout.sparklines) layout.sparklines = structuredClone(prevSparklines);
@@ -495,6 +500,25 @@
     const next = shapesFromJson(shapes);
     const layout = entry(name);
     layout.shapes = next;
+    if (isEmpty(layout)) delete bySheet[name];
+    touch();
+  }
+
+  const objectArrangeOf = (name) => bySheet[name]?.objectArrange || null;
+  function setObjectArrange(name, arrange) {
+    const next = objectArrangeFromJson(arrange);
+    const layout = entry(name);
+    layout.objectArrange = next;
+    if (isEmpty(layout)) delete bySheet[name];
+    touch();
+  }
+
+  function setFloatingObjects(name, patch) {
+    const layout = entry(name);
+    if (patch.charts !== undefined) layout.charts = chartsFromJson(patch.charts);
+    if (patch.images !== undefined) layout.images = imagesFromJson(patch.images);
+    if (patch.shapes !== undefined) layout.shapes = shapesFromJson(patch.shapes);
+    if (patch.objectArrange !== undefined) layout.objectArrange = objectArrangeFromJson(patch.objectArrange);
     if (isEmpty(layout)) delete bySheet[name];
     touch();
   }
@@ -832,7 +856,7 @@
     colHidden, hiddenColRuns, freezeOf, setFreeze, tabColorOf, setTabColor, hiddenOf, veryHiddenOf, setHiddenSheet,
     outlineOf, setOutline, rowHeightsOf, setRowHeights, defaultRowHeightOf, setDefaultRowHeight, defaultColPxOf: (name) => bySheet[name]?.defaultColPx || host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.colPx() || DEFAULT_COL_PX, DEFAULT_COL_PX, pageOf, setPage, protectOf, setProtect, unlockedOf, setUnlocked,
     getAll, replaceAll, setSheet, toJson, chartsOf, setCharts, pivotsOf, setPivots, pivotBox, pivotsIn, pivotAt,
-    imagesOf, setImages, shapesOf, setShapes, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, whatIfOf, setWhatIf, parseImageHeader, normalizeImageAnchor, trimUtf8,
+    imagesOf, setImages, shapesOf, setShapes, objectArrangeOf, setObjectArrange, setFloatingObjects, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, whatIfOf, setWhatIf, parseImageHeader, normalizeImageAnchor, trimUtf8,
     MAX_MERGES, MAX_CHARTS_PER_SHEET, MAX_CHART_SERIES, CHART_TYPES, CHART_LEGENDS,
     MAX_IMAGES_PER_SHEET, MAX_IMAGES_WORKBOOK, MAX_SINGLE_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES,
     MAX_SHAPES_PER_SHEET, MAX_SHAPES_WORKBOOK, MAX_SHAPE_TEXT_BYTES,

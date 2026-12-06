@@ -753,6 +753,7 @@ impl OoxmlCodec {
                     &mut styling.charts,
                     &mut styling.images,
                     &mut styling.shapes,
+                    &mut styling.object_arrange,
                 )?;
                 styling.notes_rejected = read_sheet_comments(
                     sheet_xml,

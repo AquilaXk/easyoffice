@@ -28,6 +28,8 @@ pub(crate) mod ods_numfmt;
 pub(crate) mod ods_page;
 #[path = "ods_protect.rs"]
 pub(crate) mod ods_protect;
+#[path = "ods_shapes.rs"]
+pub(crate) mod ods_shapes;
 #[path = "ods_sparklines.rs"]
 pub(crate) mod ods_sparklines;
 #[path = "ods_styles.rs"]
@@ -62,6 +64,8 @@ pub(crate) mod sheet_media_notes;
 pub(crate) mod sheet_names;
 #[path = "sheet_numfmt.rs"]
 pub(crate) mod sheet_numfmt;
+#[path = "sheet_object_arrange.rs"]
+pub(crate) mod sheet_object_arrange;
 #[path = "sheet_page.rs"]
 pub(crate) mod sheet_page;
 #[path = "sheet_pivot.rs"]
@@ -176,6 +180,7 @@ pub use sheet_look::{
 pub use sheet_media_notes::*;
 pub use sheet_names::*;
 pub use sheet_numfmt::*;
+pub use sheet_object_arrange::*;
 pub use sheet_page::*;
 pub use sheet_pivot::*;
 pub use sheet_protect::*;
@@ -669,6 +674,8 @@ pub struct SheetStyling {
     pub shapes: Vec<SheetFloatingShape>,
     /// Floating shapes a reader turned away because an entry was invalid or out of bounds (PD-425).
     pub shapes_rejected: u32,
+    /// Cross-object z-order, visibility, transforms, and grouping metadata (PD-468).
+    pub object_arrange: SheetObjectArrange,
     /// Cell notes keyed by packed `(row << 32) | col` cell key (PD-256).
     pub notes: BTreeMap<u64, SheetCellNote>,
     /// Cell notes a reader turned away because a ref or entry was invalid (PD-256).
@@ -745,6 +752,7 @@ impl SheetStyling {
             && self.pivots.is_empty()
             && self.images.is_empty()
             && self.shapes.is_empty()
+            && self.object_arrange.is_empty()
             && self.notes.is_empty()
             && self.phonetics.is_empty()
             && self.sparklines.is_empty()

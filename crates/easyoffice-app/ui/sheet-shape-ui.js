@@ -95,6 +95,7 @@
 
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
+    const arrangeApi = () => host.__EASYOFFICE_SHEET_OBJECT_ARRANGE__;
     const $ = (id) => document.getElementById(id);
 
     let bound = false;
@@ -211,8 +212,13 @@
         italic: spec?.italic === true,
         anchor: anchorFromContentRect(gx, gy, w, h),
       };
+      if (spec?.gradient) created.gradient = spec.gradient;
+      if (spec?.rot) created.rot = ((Math.round(Number(spec.rot)) % 360) + 360) % 360;
+      if (spec?.flipH === true) created.flipH = true;
+      if (spec?.flipV === true) created.flipV = true;
       selectedShapeId = created.id;
       await commitShapesMutation(sheet, [...current, created]);
+      arrangeApi()?.setSelectedIds([created.id]);
       say(isTb ? "텍스트 상자 삽입" : "도형 삽입");
       return { ok: true, shape: created };
     }
@@ -246,6 +252,10 @@
       kit.setVal("sheet-shape-text", existing ? existing.text : isTb ? "텍스트" : "");
       kit.setChecked("sheet-shape-fill-none", existing ? existing.fill === "none" : false);
       kit.setVal("sheet-shape-fill", existing && existing.fill !== "none" ? existing.fill : isTb ? "#ffffff" : "#d9e1f2");
+      kit.setChecked("sheet-shape-grad-on", Boolean(existing?.gradient));
+      kit.setVal("sheet-shape-grad-from", existing?.gradient?.from || "#4472c4");
+      kit.setVal("sheet-shape-grad-to", existing?.gradient?.to || "#d9e1f2");
+      kit.setVal("sheet-shape-grad-angle", String(existing?.gradient?.angleDeg ?? 90));
       kit.setChecked("sheet-shape-stroke-none", existing ? existing.stroke === "none" : false);
       kit.setVal("sheet-shape-stroke", existing && existing.stroke !== "none" ? existing.stroke : "#4472c4");
       kit.setVal("sheet-shape-stroke-width", String(existing ? existing.strokeWidthPt : 1.25));
@@ -255,6 +265,9 @@
       kit.setChecked("sheet-shape-italic", existing?.italic === true);
       kit.setVal("sheet-shape-width", String(Math.round(rect.w)));
       kit.setVal("sheet-shape-height", String(Math.round(rect.h)));
+      kit.setVal("sheet-shape-rot", String(existing?.rot ?? 0));
+      kit.setChecked("sheet-shape-flip-h", existing?.flipH === true);
+      kit.setChecked("sheet-shape-flip-v", existing?.flipV === true);
       const delBtn = $("btn-sheet-shape-delete");
       if (delBtn) delBtn.hidden = !existing;
       setDialogStatus("");
@@ -269,6 +282,20 @@
       const kind = SHAPE_LABELS[kit.val("sheet-shape-kind")] ? kit.val("sheet-shape-kind") : "rect";
       const text = kit.val("sheet-shape-text");
       const fill = kit.checked("sheet-shape-fill-none") ? "none" : (kit.val("sheet-shape-fill") || "#D9E1F2").toUpperCase();
+      const gradOn = kit.checked("sheet-shape-grad-on") && fill !== "none";
+      const gradAngleRaw = Number.parseFloat(kit.val("sheet-shape-grad-angle"));
+      const gradAngle = Number.isFinite(gradAngleRaw) ? ((Math.round(gradAngleRaw) % 360) + 360) % 360 : 90;
+      const gradient = gradOn
+        ? {
+            from: (kit.val("sheet-shape-grad-from") || "#4472C4").toUpperCase(),
+            to: (kit.val("sheet-shape-grad-to") || "#D9E1F2").toUpperCase(),
+            angleDeg: gradAngle,
+          }
+        : null;
+      const rotRaw = Number.parseFloat(kit.val("sheet-shape-rot"));
+      const rot = Number.isFinite(rotRaw) ? ((Math.round(rotRaw) % 360) + 360) % 360 : 0;
+      const flipH = kit.checked("sheet-shape-flip-h");
+      const flipV = kit.checked("sheet-shape-flip-v");
       const stroke = kit.checked("sheet-shape-stroke-none") ? "none" : (kit.val("sheet-shape-stroke") || "#4472C4").toUpperCase();
       const strokeWidthPt = clamp(Number.parseFloat(kit.val("sheet-shape-stroke-width")) || 0, 0, 100);
       const textColor = (kit.val("sheet-shape-text-color") || "#1F2937").toUpperCase();
@@ -282,7 +309,7 @@
         return;
       }
       if (!editingShapeId) {
-        const res = await insertShape({ kind, text, fill, stroke, strokeWidthPt, textColor, fontSizePt, bold, italic, widthPx: w, heightPx: h });
+        const res = await insertShape({ kind, text, fill, gradient, stroke, strokeWidthPt, textColor, fontSizePt, bold, italic, rot, flipH, flipV, widthPx: w, heightPx: h });
         if (res.ok) kit.closeDialog("sheet-shape-dialog");
         else setDialogStatus(res.error || "");
         return;
@@ -296,7 +323,7 @@
       const cur = current[idx];
       const rect = contentRectOf(cur.anchor);
       const next = current.slice();
-      next[idx] = {
+      const updated = {
         ...cur,
         kind,
         text: layoutApi.trimUtf8(text, layoutApi.MAX_SHAPE_TEXT_BYTES),
@@ -307,8 +334,17 @@
         fontSizePt,
         bold,
         italic,
-        anchor: anchorFromContentRect(rect.left, rect.top, w, h, cur.anchor.editAs),
+        anchor: anchorFromContentRect(rect.gx, rect.gy, w, h, cur.anchor.editAs),
       };
+      if (gradient) updated.gradient = gradient;
+      else delete updated.gradient;
+      if (rot !== 0) updated.rot = rot;
+      else delete updated.rot;
+      if (flipH) updated.flipH = true;
+      else delete updated.flipH;
+      if (flipV) updated.flipV = true;
+      else delete updated.flipV;
+      next[idx] = updated;
       await commitShapesMutation(sheet, next);
       kit.closeDialog("sheet-shape-dialog");
       say("도형 서식 변경");
@@ -321,7 +357,13 @@
       ev.preventDefault();
       ev.stopPropagation();
       selectedShapeId = shape.id;
-      markSelectedCard(shape.id);
+      const arr = arrangeApi();
+      if (arr) {
+        if (ev.shiftKey) arr.selectObject(shape.id, { additive: true });
+        else if (!arr.isSelected(shape.id)) arr.selectObject(shape.id, { additive: false });
+      } else {
+        markSelectedCard(shape.id);
+      }
       const rect = contentRectOf(shape.anchor);
       activeDrag = {
         mode,
@@ -330,12 +372,12 @@
         card,
         startX: Number(ev.clientX) || 0,
         startY: Number(ev.clientY) || 0,
-        origGx: rect.left,
-        origGy: rect.top,
+        origGx: rect.gx,
+        origGy: rect.gy,
         origW: rect.w,
         origH: rect.h,
-        curGx: rect.left,
-        curGy: rect.top,
+        curGx: rect.gx,
+        curGy: rect.gy,
         curW: rect.w,
         curH: rect.h,
         moved: false,
@@ -366,6 +408,13 @@
       const drag = activeDrag;
       activeDrag = null;
       if (!drag.moved) return;
+      const arr = arrangeApi();
+      if (drag.mode === "move" && arr && arr.getSelectedIds().length > 1 && arr.isSelected(drag.shapeId)) {
+        const dx = drag.curGx - drag.origGx;
+        const dy = drag.curGy - drag.origGy;
+        void arr.moveSelectedBy(drag.sheet, dx, dy);
+        return;
+      }
       const current = layoutApi.shapesOf(drag.sheet);
       const idx = current.findIndex((s) => s.id === drag.shapeId);
       if (idx < 0) return;
@@ -386,11 +435,13 @@
       }
     }
 
-    function buildShapeCard(shape) {
+    function buildShapeCard(sheet, shape) {
       const rect = contentRectOf(shape.anchor);
-      const pos = screenPosOf(rect.left, rect.top);
+      const pos = screenPosOf(rect.gx, rect.gy);
+      const arr = arrangeApi();
+      const isSel = arr ? arr.isSelected(shape.id) : selectedShapeId === shape.id;
       const card = document.createElement("div");
-      card.className = "sheet-shape-card" + (selectedShapeId === shape.id ? " selected" : "");
+      card.className = "sheet-shape-card" + (isSel ? " selected" : "");
       card.dataset.shapeId = shape.id;
       card.dataset.shapeKind = shape.kind;
       card.setAttribute("role", "region");
@@ -400,13 +451,41 @@
       card.style.top = pos.top + "px";
       card.style.width = rect.w + "px";
       card.style.height = rect.h + "px";
+      card.style.zIndex = String(arr ? arr.zIndexOf(sheet, shape.id) : 10);
+      const tfCss = arr ? arr.cssTransformOf(arr.transformOf(sheet, shape.id)) : "";
+      if (tfCss) card.style.transform = tfCss;
 
       const svg = svgEl(document, "svg");
       svg.setAttribute("class", "sheet-shape-svg");
       svg.setAttribute("viewBox", `0 0 ${rect.w} ${rect.h}`);
       svg.setAttribute("preserveAspectRatio", "none");
       const geom = buildShapeGeometry(document, shape.kind, rect.w, rect.h);
-      geom.setAttribute("fill", shape.fill === "none" ? "none" : shape.fill);
+      if (shape.gradient && shape.fill !== "none") {
+        const gradId = "eo-sg-" + String(shape.id).replace(/[^a-zA-Z0-9_-]/g, "_");
+        const defs = svgEl(document, "defs");
+        const lg = svgEl(document, "linearGradient");
+        lg.setAttribute("id", gradId);
+        const rad = ((Number(shape.gradient.angleDeg) || 0) * Math.PI) / 180;
+        const x2 = 50 + Math.cos(rad) * 50;
+        const y2 = 50 + Math.sin(rad) * 50;
+        lg.setAttribute("x1", String(Math.round(100 - x2)) + "%");
+        lg.setAttribute("y1", String(Math.round(100 - y2)) + "%");
+        lg.setAttribute("x2", String(Math.round(x2)) + "%");
+        lg.setAttribute("y2", String(Math.round(y2)) + "%");
+        const s0 = svgEl(document, "stop");
+        s0.setAttribute("offset", "0%");
+        s0.setAttribute("stop-color", shape.gradient.from);
+        const s1 = svgEl(document, "stop");
+        s1.setAttribute("offset", "100%");
+        s1.setAttribute("stop-color", shape.gradient.to);
+        lg.appendChild(s0);
+        lg.appendChild(s1);
+        defs.appendChild(lg);
+        svg.appendChild(defs);
+        geom.setAttribute("fill", `url(#${gradId})`);
+      } else {
+        geom.setAttribute("fill", shape.fill === "none" ? "none" : shape.fill);
+      }
       geom.setAttribute("stroke", shape.stroke === "none" ? "none" : shape.stroke);
       geom.setAttribute("stroke-width", String(shape.stroke === "none" ? 0 : shape.strokeWidthPt));
       svg.appendChild(geom);
@@ -480,7 +559,7 @@
         const sh = byId.get(card.dataset.shapeId);
         if (!sh) continue;
         const rect = contentRectOf(sh.anchor);
-        const pos = screenPosOf(rect.left, rect.top);
+        const pos = screenPosOf(rect.gx, rect.gy);
         card.style.left = pos.left + "px";
         card.style.top = pos.top + "px";
         card.style.width = rect.w + "px";
@@ -496,7 +575,9 @@
         layer.hidden = true;
         return;
       }
-      const shapes = layoutApi.shapesOf(getActiveSheetName());
+      const sheet = getActiveSheetName();
+      const arr = arrangeApi();
+      const shapes = layoutApi.shapesOf(sheet).filter((s) => !(arr ? arr.isHidden(sheet, s.id) : s.hidden));
       layer.textContent = "";
       if (shapes.length === 0) {
         selectedShapeId = null;
@@ -505,7 +586,7 @@
       }
       if (selectedShapeId && !shapes.some((s) => s.id === selectedShapeId)) selectedShapeId = null;
       layer.hidden = false;
-      for (const sh of shapes) layer.appendChild(buildShapeCard(sh));
+      for (const sh of shapes) layer.appendChild(buildShapeCard(sheet, sh));
     }
 
     function ensureBound() {
@@ -515,10 +596,12 @@
       document.addEventListener("mouseup", handlePointerUp);
       $("sheet-viewport")?.addEventListener("scroll", syncPositions);
       document.addEventListener("mousedown", (ev) => {
-        if (selectedShapeId && !ev.target?.closest?.("#sheet-shape-layer .sheet-shape-card, #sheet-shape-dialog")) {
+        if (ev.target?.closest?.("#sheet-shape-layer .sheet-shape-card, #sheet-image-layer .sheet-image-card, #sheet-chart-layer .sheet-chart-card, #sheet-shape-dialog, #sheet-select-dialog, .studio-menubar, .menu-dropdown")) return;
+        if (selectedShapeId) {
           selectedShapeId = null;
           markSelectedCard(null);
         }
+        arrangeApi()?.setSelectedIds([]);
       });
       $("btn-sheet-shape-apply")?.addEventListener("click", () => void applyShapeDialog());
       $("btn-sheet-shape-delete")?.addEventListener("click", () => {

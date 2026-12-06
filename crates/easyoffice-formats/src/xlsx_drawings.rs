@@ -3,34 +3,35 @@
 //! `<drawing>` part (`PD-256`).
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
 
 use crate::rich_image::{RichImage, MAX_ALT_TEXT_BYTES, MAX_IMAGE_BYTES};
-use crate::rich_image_writers::{docx_content_type_defaults, MediaParts};
 use crate::sheet_styling::sheet_anchor_edit::AnchorEdit;
 use crate::sheet_styling::sheet_chart::{
-    validate_workbook_charts, ChartAnchor, SheetCellIndex, SheetChart, DEFAULT_CHART_HEIGHT_PX,
-    DEFAULT_CHART_WIDTH_PX, EMU_PER_PX, MAX_CHARTS_PER_SHEET, MAX_CHART_TEXT_BYTES,
-    MAX_WORKBOOK_CHARTS,
+    ChartAnchor, SheetChart, DEFAULT_CHART_HEIGHT_PX, DEFAULT_CHART_WIDTH_PX, EMU_PER_PX,
+    MAX_CHARTS_PER_SHEET, MAX_CHART_TEXT_BYTES, MAX_WORKBOOK_CHARTS,
 };
 use crate::sheet_styling::sheet_media_notes::{
-    effective_image_two_cell, sync_image_grid_from_px, sync_image_px_from_grid,
-    validate_workbook_sheet_images, SheetFloatingImage, MAX_SHEET_IMAGES_PER_SHEET,
-    MAX_SHEET_IMAGE_DIM_PX, MAX_SHEET_IMAGE_NAME_BYTES, MAX_WORKBOOK_SHEET_IMAGES,
-    MAX_WORKBOOK_SHEET_IMAGE_BYTES,
+    sync_image_grid_from_px, sync_image_px_from_grid, SheetFloatingImage,
+    MAX_SHEET_IMAGES_PER_SHEET, MAX_SHEET_IMAGE_DIM_PX, MAX_SHEET_IMAGE_NAME_BYTES,
+    MAX_WORKBOOK_SHEET_IMAGES, MAX_WORKBOOK_SHEET_IMAGE_BYTES,
 };
+use crate::sheet_styling::sheet_object_arrange::{SheetObjectArrange, SheetObjectTransform};
 use crate::sheet_styling::sheet_row_offsets::SheetGrid;
 use crate::sheet_styling::sheet_shapes::{
-    emit_shape_anchor, validate_workbook_sheet_shapes, RawShapeState, SheetFloatingShape,
-    MAX_SHEET_SHAPES_PER_SHEET, MAX_WORKBOOK_SHAPES,
+    RawShapeState, SheetFloatingShape, MAX_SHEET_SHAPES_PER_SHEET, MAX_WORKBOOK_SHAPES,
 };
-use crate::sheet_styling::xlsx_charts::{
-    build_chart_xml, local_name, parse_chart_xml, CHART_CONTENT_TYPE, CHART_REL_TYPE,
-};
+
+#[path = "xlsx_drawings/group.rs"]
+mod group;
+#[path = "xlsx_drawings/writer.rs"]
+mod writer;
+use crate::sheet_styling::xlsx_charts::{local_name, parse_chart_xml, CHART_REL_TYPE};
 use crate::sheet_styling::xlsx_parts::resolve_zip_target;
-use crate::sheet_styling::SheetStyling;
 use crate::xml_stream::{unescape_cow, XmlEvent, XmlReader};
-use crate::{EasyOfficeError, OdsUnpacked, OoxmlCodec, XlsxFormulaCache, XmlSanitizer};
+use crate::{EasyOfficeError, OoxmlCodec};
+use group::{parse_grp_sp_children, record_group_membership};
+pub(crate) use writer::DrawingWriter;
+use writer::{emit_picture_el, write_two_cell_bounds};
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const DRAWING_REL_TYPE: &str =
@@ -41,279 +42,6 @@ const DRAWING_CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocumen
 
 const MAX_DRAWING_XML_EVENTS: usize = 65_536;
 const MAX_DRAWING_ANCHORS: usize = 512;
-
-type CellPoint = (u32, u32, u32, u32);
-
-#[derive(Default)]
-pub(crate) struct SheetDrawingPart {
-    pub(crate) drawing_xml: String,
-    pub(crate) rels: String,
-}
-
-/// Generates unified `xl/drawings/drawing*.xml`, `xl/charts/chart*.xml`, `xl/media/*`,
-/// relationships, and content types for worksheet charts and floating pictures.
-pub(crate) struct DrawingWriter<'a> {
-    sheets: &'a [OdsUnpacked],
-    caches: &'a [XlsxFormulaCache],
-    cell_index: SheetCellIndex<'a>,
-    media: MediaParts,
-    next_drawing_id: usize,
-    next_chart_id: usize,
-    parts: Vec<(String, Vec<u8>)>,
-    pub(crate) content_types: String,
-}
-
-impl<'a> DrawingWriter<'a> {
-    pub(crate) fn new(
-        sheets: &'a [OdsUnpacked],
-        caches: &'a [XlsxFormulaCache],
-        stylings: &[SheetStyling],
-    ) -> Result<Self, EasyOfficeError> {
-        validate_workbook_charts(stylings)?;
-        validate_workbook_sheet_images(stylings)?;
-        validate_workbook_sheet_shapes(stylings)?;
-        Ok(Self {
-            sheets,
-            caches,
-            cell_index: SheetCellIndex::build(sheets),
-            media: MediaParts::new(),
-            next_drawing_id: 1,
-            next_chart_id: 1,
-            parts: Vec::new(),
-            content_types: String::new(),
-        })
-    }
-
-    pub(crate) fn default_content_types(&self) -> String {
-        docx_content_type_defaults(&self.media)
-    }
-
-    pub(crate) fn into_parts(mut self) -> Vec<(String, Vec<u8>)> {
-        self.parts.extend(self.media.into_entries());
-        self.parts
-    }
-
-    pub(crate) fn add_sheet(
-        &mut self,
-        sheet_name: &str,
-        styling: Option<&SheetStyling>,
-    ) -> Result<SheetDrawingPart, EasyOfficeError> {
-        let charts = styling.map_or(&[][..], |st| &st.charts[..]);
-        let images = styling.map_or(&[][..], |st| &st.images[..]);
-        let shapes = styling.map_or(&[][..], |st| &st.shapes[..]);
-        if charts.is_empty() && images.is_empty() && shapes.is_empty() {
-            return Ok(SheetDrawingPart::default());
-        }
-        let grid = styling.map_or_else(SheetGrid::plain, SheetGrid::of);
-        let d = self.next_drawing_id;
-        self.next_drawing_id += 1;
-
-        let mut drawing_xml = String::with_capacity(
-            512 + (charts.len() + images.len() + shapes.len()).saturating_mul(512),
-        );
-        drawing_xml.push_str(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-             <xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
-             xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">",
-        );
-        let mut drawing_rels =
-            String::with_capacity(256 + (charts.len() + images.len()).saturating_mul(160));
-        drawing_rels.push_str(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-             <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
-        );
-
-        let mut r_num = 0usize;
-        let mut shape_id = 0usize;
-        for chart in charts {
-            let c = self.next_chart_id;
-            self.next_chart_id += 1;
-            r_num += 1;
-            shape_id += 1;
-            emit_chart_anchor(&mut drawing_xml, chart, shape_id, r_num, &grid);
-            let _ = write!(
-                drawing_rels,
-                "<Relationship Id=\"rId{r_num}\" Type=\"{CHART_REL_TYPE}\" Target=\"../charts/chart{c}.xml\"/>"
-            );
-            let _ = write!(
-                self.content_types,
-                "<Override PartName=\"/xl/charts/chart{c}.xml\" ContentType=\"{CHART_CONTENT_TYPE}\"/>"
-            );
-            let chart_xml = build_chart_xml(
-                chart,
-                sheet_name,
-                self.sheets,
-                self.caches,
-                &self.cell_index,
-            );
-            XmlSanitizer::validate_safe_xml(&chart_xml)?;
-            self.parts
-                .push((format!("xl/charts/chart{c}.xml"), chart_xml.into_bytes()));
-        }
-
-        let mut media_rids: HashMap<usize, usize> = HashMap::new();
-        for img in images {
-            shape_id += 1;
-            let media_ref = self.media.add("xl/media", &img.image);
-            let img_rid = if let Some(&existing) = media_rids.get(&media_ref.part) {
-                existing
-            } else {
-                r_num += 1;
-                media_rids.insert(media_ref.part, r_num);
-                let rel_target = media_ref
-                    .path
-                    .strip_prefix("xl/")
-                    .unwrap_or(&media_ref.path);
-                let _ = write!(
-                    drawing_rels,
-                    "<Relationship Id=\"rId{r_num}\" Type=\"{IMAGE_REL_TYPE}\" Target=\"../{rel_target}\"/>"
-                );
-                r_num
-            };
-            emit_picture_anchor(&mut drawing_xml, img, shape_id, img_rid, &grid);
-        }
-        for shape in shapes {
-            shape_id += 1;
-            emit_shape_anchor(&mut drawing_xml, shape, shape_id, &grid);
-        }
-
-        drawing_xml.push_str("</xdr:wsDr>");
-        drawing_rels.push_str("</Relationships>");
-        XmlSanitizer::validate_safe_xml(&drawing_xml)?;
-        XmlSanitizer::validate_safe_xml(&drawing_rels)?;
-        self.parts.push((
-            format!("xl/drawings/drawing{d}.xml"),
-            drawing_xml.into_bytes(),
-        ));
-        self.parts.push((
-            format!("xl/drawings/_rels/drawing{d}.xml.rels"),
-            drawing_rels.into_bytes(),
-        ));
-        let _ = write!(
-            self.content_types,
-            "<Override PartName=\"/xl/drawings/drawing{d}.xml\" ContentType=\"{DRAWING_CONTENT_TYPE}\"/>"
-        );
-        Ok(SheetDrawingPart {
-            drawing_xml: format!("<drawing xmlns:r=\"{REL_NS}\" r:id=\"rIdD1\"/>"),
-            rels: format!(
-                "<Relationship Id=\"rIdD1\" Type=\"{DRAWING_REL_TYPE}\" Target=\"../drawings/drawing{d}.xml\"/>"
-            ),
-        })
-    }
-}
-
-fn emit_chart_anchor(
-    drawing_xml: &mut String,
-    chart: &SheetChart,
-    shape_id: usize,
-    r_num: usize,
-    grid: &SheetGrid<'_>,
-) {
-    let (fc, fr, fce, fre, tc, tr, tce, tre) = chart.anchor.effective_two_cell(grid);
-    write_two_cell_bounds(
-        drawing_xml,
-        chart.anchor.edit_as,
-        (fc, fr, fce, fre),
-        (tc, tr, tce, tre),
-    );
-    let _ = write!(
-        drawing_xml,
-        "<xdr:graphicFrame macro=\"\">\
-         <xdr:nvGraphicFramePr><xdr:cNvPr id=\"{shape_id}\" name=\"{}\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
-         <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
-         <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
-         <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"{REL_NS}\" r:id=\"rId{r_num}\"/>\
-         </a:graphicData></xdr:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>",
-        XmlSanitizer::escape(&chart.id),
-    );
-}
-
-fn emit_picture_anchor(
-    drawing_xml: &mut String,
-    img: &SheetFloatingImage,
-    shape_id: usize,
-    img_rid: usize,
-    grid: &SheetGrid<'_>,
-) {
-    let (fc, fr, fce, fre, tc, tr, tce, tre) = effective_image_two_cell(&img.anchor, grid);
-    let x_emu = grid
-        .col_left(fc)
-        .saturating_mul(EMU_PER_PX)
-        .saturating_add(u64::from(fce));
-    let y_emu = grid
-        .rows()
-        .top(fr)
-        .saturating_mul(EMU_PER_PX)
-        .saturating_add(u64::from(fre));
-    let x1_emu = grid
-        .col_left(tc)
-        .saturating_mul(EMU_PER_PX)
-        .saturating_add(u64::from(tce));
-    let y1_emu = grid
-        .rows()
-        .top(tr)
-        .saturating_mul(EMU_PER_PX)
-        .saturating_add(u64::from(tre));
-    let (w_emu, h_emu) = if img.anchor.edit_as == AnchorEdit::TwoCell {
-        (
-            x1_emu.saturating_sub(x_emu).max(EMU_PER_PX),
-            y1_emu.saturating_sub(y_emu).max(EMU_PER_PX),
-        )
-    } else {
-        (
-            u64::from(img.anchor.width_px).saturating_mul(EMU_PER_PX),
-            u64::from(img.anchor.height_px).saturating_mul(EMU_PER_PX),
-        )
-    };
-    let pic_name = if img.name.trim().is_empty() {
-        img.id.as_str()
-    } else {
-        img.name.as_str()
-    };
-    let descr_attr = if img.alt.is_empty() {
-        String::new()
-    } else {
-        format!(" descr=\"{}\"", XmlSanitizer::escape(&img.alt))
-    };
-    write_two_cell_bounds(
-        drawing_xml,
-        img.anchor.edit_as,
-        (fc, fr, fce, fre),
-        (tc, tr, tce, tre),
-    );
-    let _ = write!(
-        drawing_xml,
-        "<xdr:pic><xdr:nvPicPr>\
-         <xdr:cNvPr id=\"{shape_id}\" name=\"{}\"{descr_attr}/>\
-         <xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr>\
-         <xdr:blipFill><a:blip xmlns:r=\"{REL_NS}\" r:embed=\"rId{img_rid}\"/>\
-         <a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
-         <xdr:spPr><a:xfrm><a:off x=\"{x_emu}\" y=\"{y_emu}\"/><a:ext cx=\"{w_emu}\" cy=\"{h_emu}\"/></a:xfrm>\
-         <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>\
-         <xdr:clientData/></xdr:twoCellAnchor>",
-        XmlSanitizer::escape(pic_name),
-    );
-}
-
-fn write_two_cell_bounds(
-    out: &mut String,
-    edit_as: AnchorEdit,
-    (fc, fr, fce, fre): CellPoint,
-    (tc, tr, tce, tre): CellPoint,
-) {
-    let edit_attr = match edit_as {
-        AnchorEdit::TwoCell => String::new(),
-        other => format!(" editAs=\"{}\"", other.as_str()),
-    };
-    let _ = write!(
-        out,
-        "<xdr:twoCellAnchor{edit_attr}>\
-         <xdr:from><xdr:col>{fc}</xdr:col><xdr:colOff>{fce}</xdr:colOff>\
-         <xdr:row>{fr}</xdr:row><xdr:rowOff>{fre}</xdr:rowOff></xdr:from>\
-         <xdr:to><xdr:col>{tc}</xdr:col><xdr:colOff>{tce}</xdr:colOff>\
-         <xdr:row>{tr}</xdr:row><xdr:rowOff>{tre}</xdr:rowOff></xdr:to>"
-    );
-}
 
 #[derive(Default)]
 pub(crate) struct DrawingReadBudget {
@@ -401,7 +129,7 @@ fn sheet_drawing_rids(sheet_xml: &str) -> Result<Vec<String>, EasyOfficeError> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum AnchorKind {
+pub(super) enum AnchorKind {
     #[default]
     TwoCell,
     OneCell,
@@ -417,21 +145,24 @@ struct AnchorPoint {
 }
 
 #[derive(Default)]
-struct DrawingAnchorRaw {
-    kind: AnchorKind,
-    edit_as: AnchorEdit,
+pub(super) struct DrawingAnchorRaw {
+    pub(super) kind: AnchorKind,
+    pub(super) edit_as: AnchorEdit,
     from: AnchorPoint,
     to: AnchorPoint,
-    pos_x: Option<u64>,
-    pos_y: Option<u64>,
-    ext_cx: Option<u64>,
-    ext_cy: Option<u64>,
-    name: Option<String>,
-    descr: Option<String>,
+    pub(super) pos_x: Option<u64>,
+    pub(super) pos_y: Option<u64>,
+    pub(super) ext_cx: Option<u64>,
+    pub(super) ext_cy: Option<u64>,
+    pub(super) name: Option<String>,
+    pub(super) descr: Option<String>,
+    pub(super) hidden: bool,
+    pub(super) transform: SheetObjectTransform,
+    pub(super) group_chain: Vec<String>,
     chart_rid: Option<String>,
-    has_pic: bool,
-    pic_rid: Option<String>,
-    shape: RawShapeState,
+    pub(super) has_pic: bool,
+    pub(super) pic_rid: Option<String>,
+    pub(super) shape: RawShapeState,
 }
 
 fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeError> {
@@ -441,6 +172,7 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
     let mut loc_to: Option<bool> = None;
     let mut capture = false;
     let mut text = String::new();
+    let mut group_counter = 0usize;
 
     while let Some(event) = reader.next_event()? {
         match event {
@@ -465,6 +197,9 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                     });
                     loc_to = None;
                     capture = false;
+                }
+                "grpSp" if cur.is_some() => {
+                    parse_grp_sp_children(&mut reader, &mut out, &mut group_counter)?;
                 }
                 "from" if cur.is_some() => loc_to = Some(false),
                 "to" if cur.is_some() => loc_to = Some(true),
@@ -499,6 +234,21 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                         a.has_pic = true;
                     }
                 }
+                "xfrm" if cur.as_ref().is_some_and(|a| a.has_pic) => {
+                    if let Some(a) = cur.as_mut() {
+                        let rot = attrs
+                            .get("rot")
+                            .and_then(|v| v.trim().parse::<i64>().ok())
+                            .unwrap_or(0);
+                        let fh = attrs
+                            .get("flipH")
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                        let fv = attrs
+                            .get("flipV")
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                        a.transform = SheetObjectTransform::from_ooxml_rot(rot, fh, fv);
+                    }
+                }
                 "blip" if cur.is_some() => {
                     if let Some(a) = cur.as_mut().filter(|a| a.pic_rid.is_none()) {
                         a.pic_rid = attrs
@@ -522,6 +272,13 @@ fn parse_drawing_anchors(xml: &str) -> Result<Vec<DrawingAnchorRaw>, EasyOfficeE
                                 .map(|s| s.into_owned())
                                 .filter(|s| !s.is_empty());
                         }
+                        if attrs
+                            .get("hidden")
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        {
+                            a.hidden = true;
+                        }
+                        a.shape.on_start("cNvPr", &attrs);
                     }
                 }
                 "chart" if cur.is_some() => {
@@ -743,6 +500,7 @@ pub(crate) fn read_sheet_drawings(
     charts_out: &mut Vec<SheetChart>,
     images_out: &mut Vec<SheetFloatingImage>,
     shapes_out: &mut Vec<SheetFloatingShape>,
+    arrange_out: &mut SheetObjectArrange,
 ) -> Result<(u32, u32, u32), EasyOfficeError> {
     let rids = sheet_drawing_rids(sheet_xml)?;
     if rids.is_empty() {
@@ -804,7 +562,12 @@ pub(crate) fn read_sheet_drawings(
                     _ => None,
                 };
                 if let Some(chart) = parsed_chart {
+                    let cid_str = chart.id.clone();
                     charts_out.push(chart);
+                    arrange_out.order.push(cid_str.clone());
+                    if raw_anchor.hidden {
+                        arrange_out.hidden_ids.push(cid_str);
+                    }
                 } else {
                     charts_rejected = charts_rejected.saturating_add(1);
                 }
@@ -877,13 +640,24 @@ pub(crate) fn read_sheet_drawings(
                     .map(|s| truncate_utf8(s, MAX_SHEET_IMAGE_NAME_BYTES))
                     .unwrap_or_else(|| format!("그림 {}", images_out.len() + 1));
                 let alt = rich_img.alt().to_string();
+                let img_id = format!("pic-{}", images_out.len() + 1);
                 images_out.push(SheetFloatingImage {
-                    id: format!("pic-{}", images_out.len() + 1),
+                    id: img_id.clone(),
                     name,
                     alt,
                     image: rich_img,
                     anchor,
                 });
+                arrange_out.order.push(img_id.clone());
+                if raw_anchor.hidden {
+                    arrange_out.hidden_ids.push(img_id.clone());
+                }
+                if !raw_anchor.transform.is_identity() {
+                    arrange_out
+                        .transforms
+                        .insert(img_id.clone(), raw_anchor.transform);
+                }
+                record_group_membership(arrange_out, &img_id, &raw_anchor.group_chain)?;
             } else if raw_anchor.shape.has_sp {
                 shapes_in_sheet += 1;
                 if shapes_in_sheet > MAX_SHEET_SHAPES_PER_SHEET {
@@ -901,12 +675,32 @@ pub(crate) fn read_sheet_drawings(
                     shapes_rejected = shapes_rejected.saturating_add(1);
                     continue;
                 };
-                let shape = raw_anchor.shape.into_shape(
+                let group_id = raw_anchor.group_chain.last().cloned();
+                let shape_hidden = raw_anchor.hidden || raw_anchor.shape.hidden;
+                let mut shape = raw_anchor.shape.into_shape(
                     shapes_out.len(),
                     raw_anchor.name.as_deref(),
                     anchor,
+                    group_id,
                 )?;
+                if shape_hidden {
+                    shape.hidden = true;
+                }
+                let sh_id = shape.id.clone();
+                let sh_tf = SheetObjectTransform {
+                    rot_deg: shape.rot_deg,
+                    flip_h: shape.flip_h,
+                    flip_v: shape.flip_v,
+                };
                 shapes_out.push(shape);
+                arrange_out.order.push(sh_id.clone());
+                if shape_hidden {
+                    arrange_out.hidden_ids.push(sh_id.clone());
+                }
+                if !sh_tf.is_identity() {
+                    arrange_out.transforms.insert(sh_id.clone(), sh_tf);
+                }
+                record_group_membership(arrange_out, &sh_id, &raw_anchor.group_chain)?;
             }
         }
     }

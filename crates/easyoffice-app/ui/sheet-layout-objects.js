@@ -9,6 +9,11 @@
   const MAX_SHAPES_PER_SHEET = 64;
   const MAX_SHAPES_WORKBOOK = 256;
   const MAX_SHAPE_TEXT_BYTES = 8192;
+  const MAX_OBJECT_ARRANGE_ENTRIES = 256;
+  const MAX_OBJECT_GROUPS_PER_SHEET = 64;
+  const MAX_OBJECT_GROUP_MEMBERS = 64;
+  const MAX_OBJECT_GROUP_DEPTH = 8;
+  const MAX_OBJECT_ID_BYTES = 256;
   const SHAPE_KINDS = Object.freeze(["rect", "roundRect", "ellipse", "triangle", "diamond", "rightArrow", "callout", "textBox"]);
   const SHAPE_KIND_SET = new Set(SHAPE_KINDS);
   const MAX_SINGLE_IMAGE_BYTES = 32 * 1024 * 1024;
@@ -240,6 +245,21 @@
     return /^#[0-9a-f]{6}$/i.test(s) ? s.toUpperCase() : fallback;
   }
 
+  function normalizeDeg360(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 0;
+    const deg = Math.round(n) % 360;
+    return deg < 0 ? deg + 360 : deg;
+  }
+
+  function normalizeGradient(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const from = normalizeShapeColor(raw.from, "");
+    const to = normalizeShapeColor(raw.to, "");
+    if (!from || from === "none" || !to || to === "none") return null;
+    return { from, to, angleDeg: normalizeDeg360(raw.angleDeg) };
+  }
+
   function shapesFromJson(rawList) {
     if (rawList === undefined || rawList === null) return [];
     if (!Array.isArray(rawList)) throw new Error("도형 목록 형식이 올바르지 않습니다.");
@@ -251,13 +271,14 @@
       const kind = SHAPE_KIND_SET.has(item.kind) ? item.kind : "rect";
       const isTb = kind === "textBox";
       const fill = normalizeShapeColor(item.fill, isTb ? "#FFFFFF" : "#D9E1F2");
+      const gradient = normalizeGradient(item.gradient);
       const stroke = normalizeShapeColor(item.stroke, "#4472C4");
       const swNum = Number(item.strokeWidthPt);
       const strokeWidthPt = Number.isFinite(swNum) && swNum >= 0 ? Math.min(100, Math.round(swNum * 100) / 100) : stroke === "none" ? 0 : 1.25;
       const textColor = normalizeShapeColor(item.textColor, "#1F2937");
       const fsNum = Number(item.fontSizePt);
       const fontSizePt = Number.isFinite(fsNum) ? Math.max(6, Math.min(144, Math.round(fsNum))) : 11;
-      return {
+      const out = {
         id: trimUtf8(item.id || "shape-" + (idx + 1), 128),
         name: trimUtf8(item.name || (isTb ? "텍스트 상자 " : "도형 ") + (idx + 1), 256),
         kind,
@@ -271,15 +292,104 @@
         italic: item.italic === true,
         anchor: normalizeImageAnchor(item.anchor, isTb ? 200 : 180, isTb ? 76 : 96),
       };
+      if (gradient) out.gradient = gradient;
+      const rot = normalizeDeg360(item.rot);
+      if (rot !== 0) out.rot = rot;
+      if (item.flipH === true) out.flipH = true;
+      if (item.flipV === true) out.flipV = true;
+      if (item.hidden === true) out.hidden = true;
+      if (typeof item.groupId === "string" && item.groupId.trim()) {
+        out.groupId = trimUtf8(item.groupId.trim(), MAX_OBJECT_ID_BYTES);
+      }
+      return out;
     });
+  }
+
+  function objectArrangeFromJson(raw) {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("개체 정렬 메타데이터 형식이 올바르지 않습니다.");
+    const normIds = (list, label, cap) => {
+      if (list === undefined || list === null) return [];
+      if (!Array.isArray(list)) throw new Error(label + " 목록이 배열이어야 합니다.");
+      if (list.length > cap) throw new Error(label + " 수가 허용 상한(" + cap + ")을 초과했습니다.");
+      const seen = new Set();
+      const out = [];
+      for (const item of list) {
+        if (typeof item !== "string" || !item.trim()) throw new Error(label + " 항목이 비어 있습니다.");
+        const id = trimUtf8(item.trim(), MAX_OBJECT_ID_BYTES);
+        if (!seen.has(id)) {
+          seen.add(id);
+          out.push(id);
+        }
+      }
+      return out;
+    };
+    const order = normIds(raw.order, "개체 순서", MAX_OBJECT_ARRANGE_ENTRIES);
+    const hiddenIds = normIds(raw.hiddenIds, "숨김 개체", MAX_OBJECT_ARRANGE_ENTRIES);
+    const transforms = {};
+    if (raw.transforms !== undefined && raw.transforms !== null) {
+      if (typeof raw.transforms !== "object" || Array.isArray(raw.transforms)) {
+        throw new Error("개체 변형 형식이 올바르지 않습니다.");
+      }
+      const keys = Object.keys(raw.transforms);
+      if (keys.length > MAX_OBJECT_ARRANGE_ENTRIES) {
+        throw new Error("개체 변형 수가 허용 상한(" + MAX_OBJECT_ARRANGE_ENTRIES + ")을 초과했습니다.");
+      }
+      for (const k of keys) {
+        const tf = raw.transforms[k];
+        if (!tf || typeof tf !== "object") throw new Error("개체 변형 항목이 올바르지 않습니다.");
+        const rot = normalizeDeg360(tf.rot);
+        const flipH = tf.flipH === true;
+        const flipV = tf.flipV === true;
+        if (rot !== 0 || flipH || flipV) {
+          transforms[trimUtf8(k, MAX_OBJECT_ID_BYTES)] = { rot, flipH, flipV };
+        }
+      }
+    }
+    const groups = [];
+    if (raw.groups !== undefined && raw.groups !== null) {
+      if (!Array.isArray(raw.groups)) throw new Error("개체 그룹 형식이 올바르지 않습니다.");
+      if (raw.groups.length > MAX_OBJECT_GROUPS_PER_SHEET) {
+        throw new Error("개체 그룹 수가 허용 상한(" + MAX_OBJECT_GROUPS_PER_SHEET + ")을 초과했습니다.");
+      }
+      const byId = new Map();
+      for (const g of raw.groups) {
+        if (!g || typeof g !== "object" || typeof g.id !== "string" || !g.id.trim()) {
+          throw new Error("개체 그룹 항목이 올바르지 않습니다.");
+        }
+        const id = trimUtf8(g.id.trim(), MAX_OBJECT_ID_BYTES);
+        if (byId.has(id)) throw new Error("중복된 개체 그룹 id입니다: " + id);
+        const members = normIds(g.members, "개체 그룹 구성원", MAX_OBJECT_GROUP_MEMBERS);
+        byId.set(id, members);
+        groups.push({ id, members });
+      }
+      const checkDepth = (gid, visiting, depth) => {
+        if (depth > MAX_OBJECT_GROUP_DEPTH) throw new Error("개체 그룹 중첩 깊이 한도(" + MAX_OBJECT_GROUP_DEPTH + ")를 초과했습니다.");
+        if (visiting.has(gid)) throw new Error("개체 그룹에 순환 참조가 있습니다: " + gid);
+        visiting.add(gid);
+        for (const m of byId.get(gid) || []) {
+          if (byId.has(m)) checkDepth(m, visiting, depth + 1);
+        }
+        visiting.delete(gid);
+      };
+      for (const g of groups) checkDepth(g.id, new Set(), 1);
+    }
+    if (!order.length && !hiddenIds.length && Object.keys(transforms).length === 0 && !groups.length) return null;
+    const out = {};
+    if (order.length) out.order = order;
+    if (hiddenIds.length) out.hiddenIds = hiddenIds;
+    if (Object.keys(transforms).length > 0) out.transforms = transforms;
+    if (groups.length) out.groups = groups;
+    return out;
   }
 
   host.__EASYOFFICE_SHEET_LAYOUT_OBJECTS__ = {
     MAX_CHARTS_PER_SHEET, MAX_CHART_SERIES, MAX_IMAGES_PER_SHEET, MAX_IMAGES_WORKBOOK,
     MAX_SHAPES_PER_SHEET, MAX_SHAPES_WORKBOOK, MAX_SHAPE_TEXT_BYTES, SHAPE_KINDS,
+    MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET, MAX_OBJECT_GROUP_MEMBERS, MAX_OBJECT_GROUP_DEPTH,
     MAX_SINGLE_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES, MAX_NOTES_PER_SHEET, MAX_NOTES_WORKBOOK,
     MAX_NOTE_AUTHOR_BYTES, MAX_NOTE_TEXT_BYTES, EMU_PER_PX, DEFAULT_COL_PX,
-    CHART_TYPES, CHART_LEGENDS, editAsOf, emuOffsets, trimUtf8, parseRef1,
-    normalizeChartAnchor, chartsFromJson, parseImageHeader, normalizeImageAnchor, imagesFromJson, shapesFromJson, notesFromJson,
+    CHART_TYPES, CHART_LEGENDS, editAsOf, emuOffsets, trimUtf8, parseRef1, normalizeDeg360, normalizeGradient,
+    normalizeChartAnchor, chartsFromJson, parseImageHeader, normalizeImageAnchor, imagesFromJson, shapesFromJson, objectArrangeFromJson, notesFromJson,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

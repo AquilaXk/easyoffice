@@ -232,4 +232,58 @@ pub const SHEET_ITEMS: &[MenuItemSpec] = &[
     sa!("sheet:watch-window", "조사식 창", "watch-window"),
     sa!("sheet:merge-center", "병합하고 가운데 맞춤", "merge-center"),
     sa!("sheet:merge-across", "전체 병합", "merge-across"),
+    sa!("sheet:select-objects", "개체 선택", "select-objects"),
+    sa!("sheet:select-pane", "선택 창…", "select-pane"),
+    sa!(
+        "sheet:arrange-select-pane",
+        "선택 창…",
+        "arrange-select-pane"
+    ),
+    sa!(
+        "sheet:obj-bring-front",
+        "맨 앞으로 가져오기",
+        "obj-bring-front"
+    ),
+    sa!(
+        "sheet:obj-bring-forward",
+        "앞으로 가져오기",
+        "obj-bring-forward"
+    ),
+    sa!(
+        "sheet:obj-send-backward",
+        "뒤로 보내기",
+        "obj-send-backward"
+    ),
+    sa!("sheet:obj-send-back", "맨 뒤로 보내기", "obj-send-back"),
+    sa!("sheet:obj-align-left", "왼쪽 맞춤", "obj-align-left"),
+    sa!("sheet:obj-align-center", "가운데 맞춤", "obj-align-center"),
+    sa!("sheet:obj-align-right", "오른쪽 맞춤", "obj-align-right"),
+    sa!("sheet:obj-align-top", "위쪽 맞춤", "obj-align-top"),
+    sa!("sheet:obj-align-middle", "중간 맞춤", "obj-align-middle"),
+    sa!("sheet:obj-align-bottom", "아래쪽 맞춤", "obj-align-bottom"),
+    sa!(
+        "sheet:obj-distribute-h",
+        "가로 간격을 동일하게",
+        "obj-distribute-h"
+    ),
+    sa!(
+        "sheet:obj-distribute-v",
+        "세로 간격을 동일하게",
+        "obj-distribute-v"
+    ),
+    sa!("sheet:obj-group", "그룹", "obj-group"),
+    sa!("sheet:obj-ungroup", "그룹 해제", "obj-ungroup"),
+    sa!("sheet:obj-regroup", "다시 그룹", "obj-regroup"),
+    sa!(
+        "sheet:obj-rotate-right",
+        "오른쪽으로 90° 회전",
+        "obj-rotate-right"
+    ),
+    sa!(
+        "sheet:obj-rotate-left",
+        "왼쪽으로 90° 회전",
+        "obj-rotate-left"
+    ),
+    sa!("sheet:obj-flip-h", "좌우 대칭", "obj-flip-h"),
+    sa!("sheet:obj-flip-v", "상하 대칭", "obj-flip-v"),
 ];

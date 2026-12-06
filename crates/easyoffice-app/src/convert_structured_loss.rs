@@ -14,7 +14,14 @@ pub(crate) fn warn_unsaved_sheet_objects(
     for (name, n) in [
         ("차트", count(|st| st.charts.len())),
         ("그림", count(|st| st.images.len())),
-        ("도형", count(|st| st.shapes.len())),
+        (
+            "도형",
+            if label == "ODS" {
+                0
+            } else {
+                count(|st| st.shapes.len())
+            },
+        ),
         ("메모", count(|st| st.notes.len())),
         ("피벗 테이블", count(|st| st.pivots.len())),
         ("시나리오", count(|st| st.what_if.scenarios.len())),

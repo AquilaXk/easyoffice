@@ -61,13 +61,36 @@ fn sheet_shapes_roundtrip_via_ipc_save_decode_structure_and_ods_warning() {
     assert!(decoded.contains(r#""kind":"textBox""#), "{decoded}");
     assert!(decoded.contains(r#""fill":"none""#), "{decoded}");
 
-    // ODS save emits structured loss warning for shapes
+    // ODS save now roundtrips `<table:shapes>` without emitting a shape-loss warning (PD-468)
     let ods_payload = payload.replace(r#""targetFormat": "xlsx""#, r#""targetFormat": "ods""#);
     let ods_res =
         EasyOfficeIpcRouter::dispatch("convert_document_format", &ods_payload).expect("save ods");
     assert!(
-        ods_res.contains("도형 2개는 ODS에 저장하지 않았습니다"),
+        !ods_res.contains("도형 2개는 ODS에 저장하지 않았습니다"),
         "{ods_res}"
+    );
+    let ods_json = StrictJsonValue::parse(&ods_res).expect("parse ods saved");
+    let ods_b64 = ods_json
+        .as_object()
+        .and_then(|o| StrictJsonValue::get_field(o, "convertedBase64"))
+        .and_then(StrictJsonValue::as_str)
+        .expect("ods b64");
+    let ods_decoded = EasyOfficeIpcRouter::dispatch(
+        "convert_document_format",
+        &format!(r#"{{"action":"decode","fileName":"shapes.ods","sourceBase64":"{ods_b64}"}}"#),
+    )
+    .expect("decode ods");
+    assert!(ods_decoded.contains(r#""kind":"diamond""#), "{ods_decoded}");
+    assert!(ods_decoded.contains(r#""text":"승인""#), "{ods_decoded}");
+    assert!(ods_decoded.contains(r#""kind":"textBox""#), "{ods_decoded}");
+
+    // XLS save still emits structured loss warning for shapes
+    let xls_payload = payload.replace(r#""targetFormat": "xlsx""#, r#""targetFormat": "xls""#);
+    let xls_res =
+        EasyOfficeIpcRouter::dispatch("convert_document_format", &xls_payload).expect("save xls");
+    assert!(
+        xls_res.contains("도형 2개는 XLS에 저장하지 않았습니다"),
+        "{xls_res}"
     );
 
     // Hostile unknown shape kind fails closed

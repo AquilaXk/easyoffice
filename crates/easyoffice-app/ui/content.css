@@ -1057,7 +1057,6 @@ html[data-eo-show-tab-marks="true"] #doc-editor .eo-tab:not([data-eo-leader]) { 
 .sheet-chart-layer {
   grid-area: 2 / 2;
   position: relative;
-  z-index: 5;
   pointer-events: none;
   overflow: hidden;
 }

@@ -40,6 +40,19 @@
         "formula-eval", "error-check", "watch-window", "merge-center", "merge-across",
       ].map((act) => ["sheet:" + act, "sheet-act:" + act])
     ),
+    // PD-468: 개체 선택, 선택 창, 정렬(순서·맞춤·그룹화·회전).
+    ...Object.fromEntries(
+      [
+        "select-objects", "select-pane",
+        "obj-bring-front", "obj-bring-forward", "obj-send-backward", "obj-send-back",
+        "obj-align-left", "obj-align-center", "obj-align-right",
+        "obj-align-top", "obj-align-middle", "obj-align-bottom",
+        "obj-distribute-h", "obj-distribute-v",
+        "obj-group", "obj-ungroup", "obj-regroup",
+        "obj-rotate-right", "obj-rotate-left", "obj-flip-h", "obj-flip-v",
+      ].map((act) => ["sheet:" + act, "sheet-act:" + act])
+    ),
+    "sheet:arrange-select-pane": "sheet-act:arrange-select-pane",
     "sheet:freeze-first-row": "sheet-act:freeze-first-row",
     "sheet:freeze-first-col": "sheet-act:freeze-first-col",
     "sheet:freeze-clear": "sheet-act:freeze-clear",

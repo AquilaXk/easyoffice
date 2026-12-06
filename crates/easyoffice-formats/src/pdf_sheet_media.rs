@@ -283,6 +283,9 @@ pub(crate) fn draw_sheet_floating_images(
     );
 
     for img in &styling.images {
+        if styling.object_arrange.is_hidden(&img.id) {
+            continue;
+        }
         let cells = effective_image_two_cell(&img.anchor, grid);
         let Some((x_left, y_bottom, w, h)) = resolve_overlay_rect(
             &img.anchor,
@@ -351,14 +354,23 @@ pub(crate) fn extend_used_bounds(
 ) -> Option<(u32, u32, u32, u32)> {
     let grid = SheetGrid::of(styling);
     for ch in &styling.charts {
+        if styling.object_arrange.is_hidden(&ch.id) {
+            continue;
+        }
         let (fc, fr, _, _, tc, tr, _, _) = ch.anchor.effective_two_cell(&grid);
         used = expand_bounds(used, (fr, fc, tr, tc), max_cells);
     }
     for img in &styling.images {
+        if styling.object_arrange.is_hidden(&img.id) {
+            continue;
+        }
         let (fc, fr, _, _, tc, tr, _, _) = effective_image_two_cell(&img.anchor, &grid);
         used = expand_bounds(used, (fr, fc, tr, tc), max_cells);
     }
     for shape in &styling.shapes {
+        if shape.hidden || styling.object_arrange.is_hidden(&shape.id) {
+            continue;
+        }
         let (fc, fr, _, _, tc, tr, _, _) = effective_image_two_cell(&shape.anchor, &grid);
         used = expand_bounds(used, (fr, fc, tr, tc), max_cells);
     }
