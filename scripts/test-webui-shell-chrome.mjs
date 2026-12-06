@@ -305,6 +305,18 @@ test("no UI file exceeds the line ceiling and the new modules are registered", (
   for (const asset of ["./icons.js", "./window-bridge.js", "./shell.css", "./tokens.css", "./content.css", "./theme.js"]) assert.ok(html.includes(asset), asset);
 });
 
+test("about-license-table and sheet-tc-preview-table expose accessible th[scope=col] headers without altering reference-app chrome", () => {
+  const html = readText(fileURLToPath(new URL("index.html", UI_DIR)));
+  const licenseBlock = html.match(/<table class="about-license-table"[\s\S]*?<\/table>/);
+  assert.ok(licenseBlock, "about-license-table exists");
+  assert.match(licenseBlock[0], /<thead class="visually-hidden"><tr><th scope="col">[^<]+<\/th><th scope="col">[^<]+<\/th><\/tr><\/thead>/, "about-license-table provides visually-hidden column headers");
+  const tcBlock = html.match(/<table id="sheet-tc-preview-table"[\s\S]*?<\/table>/);
+  assert.ok(tcBlock, "sheet-tc-preview-table exists");
+  assert.match(tcBlock[0], /<thead><tr><th scope="col">[^<]+<\/th><\/tr><\/thead>/, "sheet-tc-preview-table provides static column header for accessibility");
+  const tcJs = readText(fileURLToPath(new URL("sheet-text-columns.js", UI_DIR)));
+  assert.match(tcJs, /th\.scope\s*=\s*"col"/, "sheet-text-columns dynamic preview headers set scope=col");
+});
+
 // ---- desktop chrome: right-click guard and platform shortcut labels ---------------------------
 
 const menuLabels = (document) => [...document.querySelectorAll(".md-shortcut")].map((el) => el.textContent);

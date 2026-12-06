@@ -155,6 +155,7 @@
         const tr = document.createElement("tr");
         for (let c = 0; c < plan.maxCols; c += 1) {
           const th = document.createElement("th");
+          th.scope = "col";
           th.textContent = grid.colName(activeSpan.c1 + c);
           tr.appendChild(th);
         }

@@ -49,7 +49,6 @@
 ## 보안 스캔 (PD-436)
 - [ ] tauri가 gtk4로 옮기면 `glib`을 0.20으로 올린다(지금 0.18.5, MEDIUM, tauri→gtk3 경로, 우리 직접 사용 없음)
 - [ ] QA 설정(PD-459): GitHub Discussions 분류에서 `Polls`를 지운다(PD-442 기준 다섯 분류만 남김). GraphQL·REST에 분류 수정·삭제 API가 없어 GitHub 설정에서 QA가 직접 한다
-- [ ] 접근성(SonarCloud Web 규칙): 오픈소스 라이선스 표(`about-license-table`)와 텍스트 나누기 미리 보기 표(`sheet-tc-preview-table`)에 `<th>` 머리글. 화면이 바뀌므로 참조 앱과 대조한 뒤 적용
 
 ## v0.3.0 실기기 점검 (macOS·Windows)
 - [ ] 설치·실행, 앱 정보 버전 0.3.0, 아이콘
