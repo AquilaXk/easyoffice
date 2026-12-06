@@ -127,7 +127,10 @@
 
     function syncMergeButton() {
       const btn = $("btn-slide-compare-merge");
-      if (btn) btn.disabled = !lastDiff || selectedIndices.size === 0;
+      if (!btn) return;
+      const enabled = Boolean(lastDiff && selectedIndices.size > 0);
+      btn.disabled = !enabled;
+      btn.classList?.toggle?.("dialog-btn-primary", enabled);
     }
 
     function renderList() {
@@ -258,6 +261,9 @@
       const nextIdx = Math.max(0, Math.min(getActiveSlideIndex(), deck.length - 1));
       getPanels()?.renderSlideDeck?.(nextIdx);
       noteActivity?.();
+      lastDiff = null;
+      selectedIndices = new Set();
+      syncMergeButton();
       kit.closeDialog(DIALOG);
       say(`슬라이드 결합 완료 (추가 ${added} · 변경 ${modified} · 삭제 ${removed})`);
     }
@@ -265,6 +271,7 @@
     function open() {
       const statusEl = $("slide-compare-status");
       if (statusEl) statusEl.textContent = "";
+      syncMergeButton();
       kit.openDialog(DIALOG);
       $("btn-slide-compare-pick")?.focus?.();
     }
@@ -276,7 +283,17 @@
     }
 
     function bind() {
-      const fileInput = $("slide-compare-file");
+      const dlg = $(DIALOG);
+      let fileInput = $("slide-compare-file");
+      if (!fileInput && dlg) {
+        fileInput = document.createElement("input");
+        fileInput.id = "slide-compare-file";
+        fileInput.type = "file";
+        fileInput.hidden = true;
+        fileInput.setAttribute("accept", ".pptx,.ppsx,.odp");
+        fileInput.setAttribute("aria-label", "비교할 프레젠테이션 파일 선택");
+        dlg.appendChild(fileInput);
+      }
       $("btn-slide-compare-pick")?.addEventListener("click", () => {
         if (fileInput) { fileInput.value = ""; fileInput.click(); }
       });
