@@ -231,6 +231,10 @@
     function insertImageBytes(bytes, mimeOrName) {
       const root = editor();
       if (!root || !utils) return { changed: false, error: "편집 영역을 찾을 수 없습니다" };
+      if (isDocRestricted()) {
+        setFeedback?.("편집 제한이 적용된 문서입니다");
+        return { changed: false, error: "편집 제한이 적용된 문서입니다" };
+      }
       const range = getRange?.() ?? null;
       const tbl = range ? grid.tableAt(root, range.startContainer) : null;
       const cell = tbl?.classList?.contains("doc-inline-table") ? grid.cellIn(tbl, range.startContainer, range.startOffset) : null;
@@ -303,6 +307,10 @@
     }
 
     function openSizeDialog(img) {
+      if (isDocRestricted()) {
+        setFeedback?.("편집 제한이 적용된 문서입니다");
+        return;
+      }
       const dlg = $("doc-image-size-dialog");
       const keep = $("doc-image-keep-ratio");
       if (!dlg || !keep) return;

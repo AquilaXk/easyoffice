@@ -640,4 +640,194 @@ test("Regression: restrict editing blocks editable descendants, form/shape/chart
   h.userClick(byId(h, "btn-doc-restrict-stop"));
   await flushAsyncTurns(8);
   assert.equal(h.editor.dataset.eoProtection, "trackedChanges", "wrong password still refused after undo");
+
+  // Redo after undo must also keep trackedChanges protection & password hash
+  await run(h, "studio-redo");
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.dataset.eoProtection, "trackedChanges", "redo must keep trackedChanges protection");
+  assert.equal(h.editor.dataset.eoTrackChanges, "true", "redo must keep track changes enabled");
+
+  // Unlock with correct password, then Undo/Redo must NOT re-apply protection
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-pass").value = "trackSecret";
+  h.userClick(byId(h, "btn-doc-restrict-stop"));
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.dataset.eoProtection, undefined, "unlocked with correct password");
+  await run(h, "studio-undo");
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.dataset.eoProtection, undefined, "undo after unlock must not re-lock document");
+  await run(h, "studio-redo");
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.dataset.eoProtection, undefined, "redo after unlock must not re-lock document");
+});
+
+test("Regression: restrict editing blocks checklist click, keydown Tab/sub-sup/task, ruler drag, table Tab row-add & col-resize, textbox resize, header/footer edit, track-changes beforeinput, image dblclick/insert, PII scrub, and document-review-track", async () => {
+  const h = await createRunHarness([p("보호 문서 010-1234-5678")]);
+  const reviewPane = h.host.__EASYOFFICE_DOC_REVIEW_PANE__;
+  const notesApi = h.host.__EASYOFFICE_DOC_NOTES_API__;
+  const formApi = h.host.__EASYOFFICE_DOC_FORM_CONTROLS__;
+  const imgApi = h.host.__EASYOFFICE_DOC_IMAGE_API__;
+  const pageFrame = h.host.__EASYOFFICE_DOC_PAGE_FRAME__;
+  const tbFmt = h.host.__EASYOFFICE_DOC_TEXT_BOX_FORMAT__;
+  const docRuns = h.host.__EASYOFFICE_DOC_RUNS_UI__;
+
+  // Checklist item
+  const ul = h.document.createElement("ul");
+  ul.dataset.eoList = "task";
+  const li = h.document.createElement("li");
+  li.dataset.eoList = "task";
+  li.dataset.eoChecked = "false";
+  li.textContent = "할 일";
+  ul.appendChild(li);
+  h.editor.appendChild(ul);
+
+  // Inline table (1x2)
+  const tbl = h.document.createElement("table");
+  tbl.className = "doc-inline-table";
+  const tbody = h.document.createElement("tbody");
+  const tr = h.document.createElement("tr");
+  const td1 = h.document.createElement("td");
+  td1.textContent = "C1";
+  const td2 = h.document.createElement("td");
+  td2.textContent = "C2";
+  td1.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 20, width: 100, height: 20 });
+  td2.getBoundingClientRect = () => ({ left: 100, right: 200, top: 0, bottom: 20, width: 100, height: 20 });
+  tr.appendChild(td1);
+  tr.appendChild(td2);
+  tbody.appendChild(tr);
+  tbl.appendChild(tbody);
+  h.editor.appendChild(tbl);
+
+  // Textbox + empty-string contenteditable descendant + image + text form control
+  const tb = h.document.createElement("div");
+  tb.className = "eo-textbox";
+  tb.setAttribute("contenteditable", "");
+  tb.dataset.eoTbW = "952500";
+  tb.dataset.eoTbH = "476250";
+  tb.style.width = "100px";
+  tb.style.height = "50px";
+  tb.textContent = "상자";
+  h.editor.appendChild(tb);
+
+  const textForm = h.document.createElement("span");
+  formApi.applyControlToElement(textForm, { kind: "text", name: "F1", value: "폼", defaultText: "폼" });
+  h.editor.firstChild.appendChild(textForm);
+
+  const img = addImage(h, "이미지1");
+
+  // Open header edit BEFORE applying readOnly, AND enable track changes BEFORE applying readOnly
+  notesApi.toggleTrackChanges(true);
+  assert.equal(h.editor.dataset.eoTrackChanges, "true");
+  assert.equal(pageFrame.open("header"), true, "header opens before restriction");
+  assert.equal(pageFrame.isEditing(), "header");
+
+  // Apply readOnly restriction -> must close header/footer edit and lock contenteditable=""
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-enable").checked = true;
+  byId(h, "doc-restrict-edit").value = "readOnly";
+  byId(h, "doc-restrict-pass").value = "";
+  h.userClick(byId(h, "btn-doc-restrict-start"));
+  await flushAsyncTurns(10);
+
+  assert.equal(pageFrame.isEditing(), null, "applying readOnly must exit header/footer editing");
+  assert.equal(h.editor.getAttribute("contenteditable"), "false", "editor must stay non-editable after exiting header/footer");
+  assert.equal(tb.getAttribute("contenteditable"), "false", 'contenteditable="" descendant must be disabled in readOnly');
+  assert.equal(pageFrame.open("header"), false, "opening header/footer must be blocked in readOnly");
+  assert.equal(h.editor.getAttribute("contenteditable"), "false", "editor stays non-editable after blocked header open");
+
+  // 1) Checklist click & Ctrl+Alt+Enter & Tab list-level / tab-insert blocked in readOnly
+  li.dispatchEvent({ type: "click", bubbles: true, target: li, offsetX: 8, preventDefault() {} });
+  assert.equal(li.dataset.eoChecked, "false", "checklist click must be blocked in readOnly");
+
+  const liRange = h.document.createRange();
+  liRange.setStart(li.firstChild, 0);
+  liRange.setEnd(li.firstChild, 1);
+  h.host.getSelection().removeAllRanges();
+  h.host.getSelection().addRange(liRange);
+  h.document.dispatchEvent({ type: "selectionchange" });
+  h.editor.dispatchEvent({ type: "keydown", key: "Tab", target: li, preventDefault() {}, stopPropagation() {} });
+  assert.equal(li.dataset.eoListLevel, undefined, "Tab list-indent must be blocked in readOnly");
+  h.editor.dispatchEvent({ type: "keydown", key: "Enter", ctrlKey: true, altKey: true, target: li, preventDefault() {}, stopPropagation() {} });
+  assert.equal(li.dataset.eoChecked, "false", "Ctrl+Alt+Enter task toggle must be blocked in readOnly");
+  h.editor.dispatchEvent({ type: "keydown", key: "=", code: "Equal", ctrlKey: true, target: li, preventDefault() {}, stopPropagation() {} });
+  assert.equal(li.querySelector("span"), null, "Ctrl+= subscript must be blocked in readOnly");
+
+  // 2) Tab in last table cell must NOT add a row in readOnly
+  const td2Range = h.document.createRange();
+  td2Range.setStart(td2.firstChild, 0);
+  td2Range.setEnd(td2.firstChild, 0);
+  h.host.getSelection().removeAllRanges();
+  h.host.getSelection().addRange(td2Range);
+  h.document.dispatchEvent({ type: "selectionchange" });
+  h.editor.dispatchEvent({ type: "keydown", key: "Tab", target: td2, preventDefault() {}, stopPropagation() {} });
+  assert.equal(tbody.children.length, 1, "Tab in last table cell must not add a row in readOnly");
+
+  // 3) Table column border drag blocked in readOnly
+  h.editor.dispatchEvent({ type: "pointerdown", button: 0, clientX: 100, clientY: 10, target: td1, preventDefault() {}, stopPropagation() {} });
+  h.document.dispatchEvent({ type: "pointermove", clientX: 150, clientY: 10 });
+  h.document.dispatchEvent({ type: "pointerup", clientX: 150, clientY: 10 });
+  assert.equal(tbl.querySelector("colgroup"), null, "table column resize drag must be blocked in readOnly");
+
+  // 4) Textbox CSS resize commitSizes must revert and not persist in readOnly
+  tb.style.width = "220px";
+  tb.style.height = "120px";
+  tbFmt.commitSizes(h.editor, docRuns);
+  assert.equal(tb.dataset.eoTbW, "952500", "textbox width EMU must stay unchanged in readOnly");
+  assert.equal(tb.style.width, "100px", "textbox CSS width must revert in readOnly");
+
+  // 5) Track-changes beforeinput must NOT insert <ins> in readOnly
+  const pRange = h.document.createRange();
+  pRange.setStart(h.editor.firstChild.firstChild, 0);
+  pRange.setEnd(h.editor.firstChild.firstChild, 0);
+  h.host.getSelection().removeAllRanges();
+  h.host.getSelection().addRange(pRange);
+  h.document.dispatchEvent({ type: "selectionchange" });
+  h.editor.dispatchEvent({ type: "beforeinput", inputType: "insertText", data: "우회글", target: h.editor.firstChild, preventDefault() {}, stopImmediatePropagation() {} });
+  assert.equal(h.editor.querySelector("ins[data-eo-rev-id]"), null, "beforeinput must not record tracked insertion in readOnly");
+
+  // 6) Image dblclick size dialog & insertImageBytes blocked in readOnly
+  img.dispatchEvent({ type: "dblclick", bubbles: true, target: img });
+  assert.equal(byId(h, "doc-image-size-dialog").open, false, "image dblclick must not open size dialog in readOnly");
+  const insImgRes = imgApi.insertImageBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "x.png");
+  assert.equal(insImgRes.changed, false, "insertImageBytes must be blocked in readOnly");
+
+  // 7) Ruler pin drag blocked in readOnly
+  const leftPin = byId(h, "doc-ruler-left-pin");
+  if (leftPin) {
+    leftPin.dispatchEvent({ type: "pointerdown", clientX: 10, pointerId: 1, preventDefault() {} });
+    leftPin.dispatchEvent({ type: "pointermove", clientX: 90, pointerId: 1 });
+    leftPin.dispatchEvent({ type: "pointerup", clientX: 90, pointerId: 1 });
+    assert.equal(h.editor.firstChild.style.paddingLeft || "", "", "ruler pin drag must be blocked in readOnly");
+  }
+
+  // 8) PII scrub blocked in readOnly
+  const piiTextBefore = h.editor.firstChild.textContent;
+  h.userClick(byId(h, "btn-scrub-pii"));
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.firstChild.textContent, piiTextBefore, "PII scrub must not mutate readOnly document");
+
+  // 9) Ribbon document-review-track (menu review-track) blocked cleanly in readOnly (no IPC summary overwrite)
+  const fb = byId(h, "status-command-feedback");
+  if (fb) fb.textContent = "";
+  await run(h, "review-track");
+  assert.equal(h.editor.dataset.eoTrackChanges, "true", "review-track must not toggle track changes off in readOnly");
+  assert.equal(fb?.textContent, "편집 제한이 적용된 문서입니다");
+
+  // 10) Switch to forms mode while trackChanges is ON: beforeinput inside textForm must NOT wrap with <ins>
+  reviewPane.applyProtectionToEditor(h.document, h.editor, { edit: "forms", enforcement: true });
+  const formRange = h.document.createRange();
+  formRange.setStart(textForm.firstChild, 1);
+  formRange.setEnd(textForm.firstChild, 1);
+  h.host.getSelection().removeAllRanges();
+  h.host.getSelection().addRange(formRange);
+  h.document.dispatchEvent({ type: "selectionchange" });
+  h.editor.dispatchEvent({ type: "beforeinput", inputType: "insertText", data: "X", target: textForm, preventDefault() {}, stopImmediatePropagation() {} });
+  assert.equal(h.editor.querySelector("ins[data-eo-rev-id]"), null, "typing in text form control under forms protection must not trigger tracked <ins>");
+
+  // 11) Cross-module undo of a DOC snapshot while DOC is readOnly must be blocked
+  reviewPane.applyProtectionToEditor(h.document, h.editor, { edit: "readOnly", enforcement: true });
+  byId(h, "app").dataset.module = "SLIDE";
+  assert.equal(reviewPane.isUndoBlocked(h.document, { scope: "workspace", activeModule: "DOC" }, { DOC: { layoutStyle: { eoWordMeta: h.editor.dataset.eoWordMeta } } }), true, "DOC snapshot undo from SLIDE must be blocked while DOC is readOnly");
+  assert.equal(reviewPane.isUndoBlocked(h.document, { scope: "workspace", activeModule: "SLIDE" }, { DOC: { layoutStyle: { eoWordMeta: h.editor.dataset.eoWordMeta } } }), false, "SLIDE snapshot undo from SLIDE must remain allowed while DOC is readOnly");
+  byId(h, "app").dataset.module = "DOC";
 });

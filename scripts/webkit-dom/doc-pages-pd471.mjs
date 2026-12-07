@@ -104,4 +104,83 @@ export const docPagesPd471Steps = [
     const outlineStyle = await page.evaluate(() => getComputedStyle(document.getElementById("doc-editor")).outlineStyle);
     assert.equal(outlineStyle, "dashed");
   }],
+
+  ["DOC: forms restriction allows real WebKit typing only in text form control, and real shape maskWithSelection preserves shape kind (PD-471)", async (page) => {
+    await page.click("#doc-editor p");
+    await page.keyboard.type("양식 테스트 ");
+
+    // Insert a text box and a text form control
+    await docMenu(page, "insert-textbox");
+    await page.waitForSelector("#doc-editor .eo-textbox");
+    await docMenu(page, "insert-form-control");
+    await page.waitForSelector("#doc-form-dialog[open]");
+    await page.evaluate(() => {
+      const kind = document.getElementById("doc-form-kind");
+      kind.value = "text";
+      kind.dispatchEvent(new Event("change", { bubbles: true }));
+      document.getElementById("doc-form-default").value = "초기값";
+      document.getElementById("btn-doc-form-ok").click();
+    });
+    await page.waitForSelector("#doc-form-dialog[open]", { state: "hidden" });
+    await page.waitForSelector('#doc-editor .eo-form-ctrl[data-eo-form="text"]');
+
+    // Enable forms editing restriction
+    await docMenu(page, "doc-restrict-editing");
+    await page.waitForSelector("#doc-restrict-dialog[open]");
+    await page.evaluate(() => {
+      document.getElementById("doc-restrict-enable").checked = true;
+      document.getElementById("doc-restrict-edit").value = "forms";
+      document.getElementById("btn-doc-restrict-start").click();
+    });
+    await page.waitForSelector("#doc-restrict-dialog[open]", { state: "hidden" });
+
+    // Real keyboard typing into textbox must be blocked
+    const tbBefore = await page.locator("#doc-editor .eo-textbox").innerText();
+    await page.click("#doc-editor .eo-textbox");
+    await page.keyboard.type("금지입력");
+    assert.equal(await page.locator("#doc-editor .eo-textbox").innerText(), tbBefore);
+
+    // Real keyboard typing into text form control must succeed
+    await page.click('#doc-editor .eo-form-ctrl[data-eo-form="text"]');
+    await page.keyboard.type("허용입력");
+    const formAfter = await page.locator('#doc-editor .eo-form-ctrl[data-eo-form="text"]').innerText();
+    assert.ok(formAfter.includes("허용입력"), "expected text form control to accept typing, got: " + formAfter);
+
+    // Unlock protection, click editor body, paste image, create real diamond shape via dialog, and mask with selection
+    await docMenu(page, "doc-restrict-editing");
+    await page.waitForSelector("#doc-restrict-dialog[open]");
+    await page.click("#btn-doc-restrict-stop");
+    await page.waitForSelector("#doc-restrict-dialog[open]", { state: "hidden" });
+
+    await page.click("#doc-editor p");
+    const gif1x1 = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    await paste(page, { "text/html": `<p><img src="data:image/gif;base64,${gif1x1}"></p>`, "text/plain": "" });
+    await page.waitForSelector("#doc-editor img.doc-inline-image");
+
+    await page.evaluate(() => {
+      window.__EASYOFFICE_DOC_OBJECT_LAYER__ && document.querySelector('#doc-shape-dialog');
+    });
+    await docMenu(page, "insert-shape");
+    await page.waitForSelector("#doc-shape-dialog[open]");
+    await page.evaluate(() => {
+      const sel = document.getElementById("doc-shape-type");
+      sel.value = "diamond";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      document.getElementById("btn-doc-shape-ok").click();
+    });
+    await page.waitForSelector("#doc-shape-dialog[open]", { state: "hidden" });
+    await page.waitForSelector("#doc-editor figure.eo-doc-shape");
+
+    await page.evaluate(() => {
+      document.getElementById("app").dataset.docFlavor = "pages";
+      document.getElementById("doc-editor").dataset.eoDocFlavor = "pages";
+      const img = document.querySelector("#doc-editor img.doc-inline-image");
+      const fig = document.querySelector("#doc-editor figure.eo-doc-shape");
+      window.__EASYOFFICE_DOC_OBJECT_LAYER__.setMultiSelection([img, fig], document.getElementById("doc-editor"));
+    });
+    await docMenu(page, "image-mask-selection");
+    const maskKind = await page.evaluate(() => document.querySelector("#doc-editor img.doc-inline-image")?.dataset?.eoImageMask);
+    assert.equal(maskKind, "diamond");
+    assert.equal(await page.evaluate(() => document.querySelector("#doc-editor figure.eo-doc-shape")), null);
+  }],
 ];

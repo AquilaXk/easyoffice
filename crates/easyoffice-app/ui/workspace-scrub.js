@@ -297,10 +297,24 @@
     async function runPiiScrub(recordUndo) {
       const piiOut = document.getElementById("pii-result-text");
       if (!piiOut) return;
+      const curMod = getActiveModule();
+      const targetScope = scrubTargetScope(curMod);
+      if (targetScope === "DOC") {
+        const review = host.__EASYOFFICE_DOC_REVIEW_PANE__;
+        const prot = curMod === "DOC" ? null : review?.readActiveDocProtection?.(document, docTabStore, curMod);
+        const blocked = curMod === "DOC"
+          ? Boolean(review?.isEditingBlocked?.(document.getElementById("doc-editor")))
+          : Boolean(prot?.enforcement && (prot.edit === "readOnly" || prot.edit === "comments" || prot.edit === "forms"));
+        if (blocked) {
+          piiOut.textContent = "편집 제한이 적용된 문서입니다";
+          const fb = document.getElementById("status-command-feedback");
+          if (fb) fb.textContent = piiOut.textContent;
+          return;
+        }
+      }
       await sheetController.commitPendingFocusedSheetCell(true);
       const preSnapshot = recordUndo ? captureWorkspaceSnapshot(false) : null;
-      const curMod = getActiveModule();
-      const totalMasked = await scrubByScope(curMod, scrubTargetScope(curMod), preSnapshot);
+      const totalMasked = await scrubByScope(curMod, targetScope, preSnapshot);
       piiOut.textContent =
         totalMasked > 0
           ? PII_RESULT_LABEL + totalMasked + "건 마스킹 완료 (" + curMod + ")"

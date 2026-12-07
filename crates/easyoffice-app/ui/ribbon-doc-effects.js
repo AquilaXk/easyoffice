@@ -15,7 +15,7 @@
   }
 
   function docEffectTrack() {
-    host.__EASYOFFICE_DOC_NOTES_API__?.toggleTrackChanges?.(undefined, { undo: false, feedback: false });
+    return host.__EASYOFFICE_DOC_NOTES_API__?.toggleTrackChanges?.(undefined, { undo: false, feedback: false });
   }
 
   function viewEffectTheme() {

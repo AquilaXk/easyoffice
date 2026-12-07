@@ -16,6 +16,7 @@
     const {
       document,
       invokeIpc,
+      docTabStore,
       sheetDataStore,
       sheetStoreHelpers,
       ribbonIpcPayload,
@@ -123,7 +124,7 @@
         host.__EASYOFFICE_SHEET_PROTECT__.alertBlocked();
         return false;
       }
-      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isUndoBlocked?.(document, target)) {
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isUndoBlocked?.(document, target, docTabStore)) {
         say("편집 제한이 적용된 문서입니다");
         return false;
       }

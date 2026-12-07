@@ -354,6 +354,7 @@
     workspaceHistory = host.__EASYOFFICE_CREATE_WORKSPACE_HISTORY__({
       document,
       invokeIpc,
+      docTabStore,
       sheetDataStore,
       sheetStoreHelpers,
       ribbonIpcPayload,
@@ -610,9 +611,16 @@
     function isDocRestrictedRibbonBlocked(cmdId, mod) {
       if (mod !== "DOC") return false;
       if (!cmdId.startsWith("document-") && !cmdId.startsWith("doc-mod-")) return false;
-      if (cmdId === "document-review-comment" || cmdId === "document-review-track") return false;
+      if (cmdId === "document-review-comment") return false;
       if (cmdId.includes("-view-") || cmdId.endsWith("-review-verify") || cmdId.endsWith("-review-stats") || cmdId.endsWith("-manuscript")) return false;
-      return Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, document.getElementById("doc-editor")));
+      const review = host.__EASYOFFICE_DOC_REVIEW_PANE__;
+      const ed = document.getElementById("doc-editor");
+      if (cmdId === "document-review-track" && review?.isTrackChangesLocked?.(ed) && ed?.dataset?.eoTrackChanges === "true") {
+        const fb = document.getElementById("status-command-feedback");
+        if (fb) fb.textContent = "편집 제한이 적용된 문서입니다";
+        return true;
+      }
+      return Boolean(review?.guardEditing?.(document, ed));
     }
 
     function executeTrackedRibbonCommand(cmdId, options = {}) {

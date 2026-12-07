@@ -101,6 +101,7 @@
   // After a pointer release: a box whose style size is not the size it keeps was resized by the grip. The box goes back to its
   // size and the new one is applied in one undo step; a size past the bounds of the file is cut to them.
   function commitSizes(editor, runs) {
+    const blocked = Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(editor));
     for (const box of editor.querySelectorAll(".eo-textbox")) {
       const kept = sizeOf(box);
       const now = { w: Number.parseFloat(box.style.width) * EMU_PER_PX, h: Number.parseFloat(box.style.height) * EMU_PER_PX };
@@ -109,6 +110,7 @@
       if (Math.abs(next.w - kept.w) < EMU_PER_PX && Math.abs(next.h - kept.h) < EMU_PER_PX) continue;
       box.style.width = Math.round(kept.w * PX_PER_EMU) + "px";
       box.style.height = Math.round(kept.h * PX_PER_EMU) + "px";
+      if (blocked) continue;
       runs.withUndo(() => {
         box.dataset.eoTbW = String(next.w);
         box.dataset.eoTbH = String(next.h);

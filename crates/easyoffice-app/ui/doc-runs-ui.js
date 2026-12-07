@@ -779,10 +779,11 @@
       });
     }
 
+    const docRestricted = () => getActiveModule() === "DOC" && Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, editor()));
     function bindRulerPin(pin, prop) {
       let drag = null;
       pin.addEventListener("pointerdown", (ev) => {
-        const blocks = targetBlocks();
+        const blocks = docRestricted() ? [] : targetBlocks();
         if (blocks.length === 0) return;
         ev.preventDefault?.();
         pin.setPointerCapture?.(ev.pointerId);
@@ -816,11 +817,9 @@
     function handleBeforeInput(ev) {
       if (!pending || ev.isComposing || isComposing?.() || ev.inputType !== "insertText" || !ev.data) return;
       const root = editor();
+      if (getActiveModule() === "DOC" && host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(root)) return dropPending();
       const range = currentRange();
-      if (!root || !range?.collapsed || range.startContainer !== pending.node || range.startOffset !== pending.offset) {
-        dropPending();
-        return;
-      }
+      if (!root || !range?.collapsed || range.startContainer !== pending.node || range.startOffset !== pending.offset) return dropPending();
       ev.preventDefault?.();
       const patch = pending.patch;
       const exec = () => {
@@ -875,7 +874,7 @@
         if (root && target && root.contains(target)) {
           ev.preventDefault?.();
           ev.stopPropagation?.();
-          toggle(ev.shiftKey ? "superscript" : "subscript");
+          if (!docRestricted()) toggle(ev.shiftKey ? "superscript" : "subscript");
           return;
         }
       }
@@ -883,14 +882,14 @@
         const taskItems = paragraphTargets().filter((b) => isItemOf(b, "task"));
         if (taskItems.length === 0) return;
         ev.preventDefault?.();
-        toggleTaskChecked(taskItems);
+        if (!docRestricted()) toggleTaskChecked(taskItems);
         return;
       }
       if (ev.key !== "Tab" || ev.altKey || ev.ctrlKey || ev.metaKey) return;
       const items = paragraphTargets().filter((b) => isListItem(b));
       if (items.length > 0) {
         ev.preventDefault?.();
-        shiftListLevel(ev.shiftKey ? -1 : 1);
+        if (!docRestricted()) shiftListLevel(ev.shiftKey ? -1 : 1);
         return;
       }
       if (ev.shiftKey || getActiveModule() !== "DOC") return;
@@ -898,7 +897,7 @@
       const range = currentRange();
       if (!root || !range || root.dataset?.eoHfEdit || root.dataset?.eoGhostActive === "true") return;
       const startEl = range.startContainer?.nodeType === 1 ? range.startContainer : range.startContainer?.parentElement;
-      if (startEl?.closest?.("table")) return;
+      if (startEl?.closest?.("table") || docRestricted()) return;
       ev.preventDefault?.();
       const exec = () => {
         if (!range.collapsed) {
@@ -941,7 +940,7 @@
           : NaN;
       if (!Number.isFinite(x) || x < -2 || x > 20) return;
       ev.preventDefault?.();
-      toggleTaskChecked([target]);
+      if (!docRestricted()) toggleTaskChecked([target]);
     }
 
     function handleInput(ev) {

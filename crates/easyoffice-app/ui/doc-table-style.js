@@ -328,6 +328,10 @@
       const root = editor();
       const hit = root ? hitColumnBorder(ev, root) : null;
       if (!hit) return;
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, root)) {
+        ev.preventDefault?.();
+        return;
+      }
       ev.preventDefault?.();
       ev.stopPropagation?.();
       const preSnap = captureWorkspaceSnapshot?.(false) ?? null;
@@ -428,7 +432,9 @@
       ensureControls();
       const root = editor();
       root?.addEventListener("pointerdown", onEditorPointerDown);
-      root?.addEventListener("pointermove", (ev) => { if (root.style) root.style.cursor = hitColumnBorder(ev, root) ? "col-resize" : ""; });
+      root?.addEventListener("pointermove", (ev) => {
+        if (root.style) root.style.cursor = !host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(root) && hitColumnBorder(ev, root) ? "col-resize" : "";
+      });
     }
 
     const handles = (cmd) => Object.hasOwn(HWP_COMMAND_LABELS, cmd);

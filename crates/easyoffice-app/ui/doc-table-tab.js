@@ -87,6 +87,8 @@
     // Ref `insertRowAfterLastTableCellByTab`: false when the caret is not in the last cell, or the table is nested.
     function insertRowAfterLastTableCellByTab({ table, from }) {
       if (isNested(table) || readingOrder(table).at(-1) !== from) return false;
+      const root = table.closest?.("#doc-editor");
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(root)) return false;
       const added = withUndo(() => grid.insertRow(table, from, false));
       if (!added.changed) return false;
       const point = startPoint(added.cell);

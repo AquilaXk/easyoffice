@@ -320,7 +320,7 @@
 
     function sync() {
       if (!editor) return;
-      if (editing && !sectionOf(editing)) endEdit();
+      if (editing && (!sectionOf(editing) || host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(editor))) endEdit();
       for (const kind of ALL_KINDS) {
         const section = sectionOf(kind);
         if (!section) continue;
@@ -398,7 +398,8 @@
         setVar("counter-reset", null);
         setVar("--hf-edit-sheet-y", null);
       }
-      editor.setAttribute("contenteditable", kind ? "false" : "true");
+      const restricted = Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(editor));
+      editor.setAttribute("contenteditable", kind || restricted ? "false" : "true");
       scrollOf()?.classList.toggle("hf-editing", Boolean(kind));
       const bar = toolbar();
       if (bar) bar.dataset.hfEditing = kind || "";
@@ -413,6 +414,7 @@
 
     function openSlot(kind, undoable = true) {
       if (!editor || !ALL_KINDS.includes(kind)) return false;
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, editor)) return false;
       if (editor.classList.contains("manuscript-grid")) {
         deps.setFeedback?.(MSG_NOT_PAGED);
         return false;

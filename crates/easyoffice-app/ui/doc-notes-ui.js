@@ -308,6 +308,7 @@
     }
 
     function recordInsertion(text, author, date, options = {}) {
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(editor())) return { changed: false };
       paneDismissed = false;
       const range = options.range || activeRange();
       const res = runMutation((root) => N.recordInsertionDom(root, range, text, author, date), options);
@@ -316,6 +317,7 @@
     }
 
     function recordDeletion(range, authorOrOpts, date, maybeOpts) {
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(editor())) return { changed: false };
       paneDismissed = false;
       const isOpts = authorOrOpts && typeof authorOrOpts === "object" && !("startContainer" in authorOrOpts);
       const author = isOpts ? undefined : authorOrOpts;
@@ -400,6 +402,12 @@
     function onBeforeInput(ev) {
       const root = editor();
       if (!root || !isDocOnly() || root.dataset.eoTrackChanges !== "true" || ev.isComposing) return;
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(root)) {
+        const tgtEl = ev.target?.nodeType === 1 ? ev.target : ev.target?.parentElement;
+        const inAllowedForm = root.dataset.eoProtection === "forms" && Boolean(tgtEl?.closest?.('.eo-form-ctrl[data-eo-form="text"]'));
+        if (!inAllowedForm) ev.preventDefault?.();
+        return;
+      }
       const r = activeRange();
       const checkNode = r?.startContainer || ev.target;
       if (checkNode && N.insideNoteOrMeta(root, checkNode)) return;

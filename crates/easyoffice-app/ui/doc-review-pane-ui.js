@@ -110,20 +110,24 @@
   // ---- Restrict Editing (`편집 제한…`)
 
   function syncEditableDescendants(editor, mode) {
-    const nodes = editor.querySelectorAll?.('[contenteditable="true"], [data-eo-protection-prev-editable]') || [];
+    const nodes = editor.querySelectorAll?.('[contenteditable], [data-eo-protection-prev-editable], .eo-form-ctrl[data-eo-form="text"]') || [];
     const restore = !mode || mode === "trackedChanges";
     for (const el of nodes) {
+      const ce = el.getAttribute?.("contenteditable");
+      const isEditableAttr = ce === "" || ce === "true" || ce === "plaintext-only";
+      const hadPrev = el.dataset.eoProtectionPrevEditable !== undefined;
       const allowForms = mode === "forms" && el.classList?.contains?.("eo-form-ctrl") && el.dataset?.eoForm === "text";
+      if (!isEditableAttr && !hadPrev && !allowForms) continue;
       if (restore || allowForms) {
-        if (el.dataset.eoProtectionPrevEditable !== undefined) {
+        if (hadPrev) {
           el.setAttribute("contenteditable", el.dataset.eoProtectionPrevEditable);
           delete el.dataset.eoProtectionPrevEditable;
         } else if (allowForms) {
           el.setAttribute("contenteditable", "true");
         }
       } else {
-        if (el.dataset.eoProtectionPrevEditable === undefined) {
-          el.dataset.eoProtectionPrevEditable = el.getAttribute("contenteditable") || "true";
+        if (!hadPrev) {
+          el.dataset.eoProtectionPrevEditable = ce || "true";
         }
         el.setAttribute("contenteditable", "false");
       }
@@ -149,11 +153,13 @@
       }
       return;
     }
+    const blocking = prot.edit === "readOnly" || prot.edit === "comments" || prot.edit === "forms";
+    if (blocking) host.__EASYOFFICE_DOC_PAGE_FRAME__?.endEdit?.();
     editor.dataset.eoProtection = prot.edit;
     if (editor.dataset.eoProtectionPrevEditable === undefined) {
       editor.dataset.eoProtectionPrevEditable = editor.getAttribute("contenteditable") || "true";
     }
-    if (prot.edit === "readOnly" || prot.edit === "comments" || prot.edit === "forms") {
+    if (blocking) {
       editor.setAttribute("contenteditable", "false");
     } else if (prot.edit === "trackedChanges") {
       editor.setAttribute("contenteditable", "true");
@@ -182,10 +188,14 @@
     return editor?.dataset?.eoProtection === "trackedChanges";
   }
 
-  function isUndoBlocked(document, target) {
+  function isUndoBlocked(document, target, docTabStore) {
     const shell = document?.getElementById?.("app") || document?.querySelector?.(".app-shell");
     const activeMod = shell?.dataset?.module;
-    if (activeMod && activeMod !== "DOC") return false;
+    if (activeMod && activeMod !== "DOC") {
+      if (target?.activeModule !== "DOC") return false;
+      const prot = readActiveDocProtection(document, docTabStore, activeMod);
+      return Boolean(prot?.enforcement && (prot.edit === "readOnly" || prot.edit === "comments" || prot.edit === "forms"));
+    }
     const editor = document?.getElementById?.("doc-editor");
     if (!isEditingBlocked(editor)) return false;
     return !target || target.scope !== "sheet";
