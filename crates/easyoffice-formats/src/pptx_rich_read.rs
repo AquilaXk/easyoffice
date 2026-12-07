@@ -72,7 +72,33 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
 
     let slide_paths: Vec<String> = ordered_slides.iter().map(|e| e.path.clone()).collect();
     let comment_authors = pcom::read_authors(&entry_map, &mut budget)?;
-    let modern_authors = pcom::read_modern_authors(&entry_map, &mut budget)?;
+    let modern_authors_path = entry_map
+        .get("ppt/_rels/presentation.xml.rels")
+        .and_then(|e| std::str::from_utf8(&e.data).ok())
+        .and_then(|r_xml| {
+            extract_balanced_elements(r_xml, "Relationship")
+                .into_iter()
+                .find_map(|(attrs, _)| {
+                    if extract_attr_from_fragment(attrs, "TargetMode") == Some("External") {
+                        return None;
+                    }
+                    if extract_attr_from_fragment(attrs, "Type") != Some(pcom::MODERN_AUTHORS_REL) {
+                        return None;
+                    }
+                    let target = extract_attr_from_fragment(attrs, "Target")?;
+                    resolve_ppt(
+                        if target.starts_with("ppt/") {
+                            ""
+                        } else {
+                            "ppt"
+                        },
+                        target,
+                    )
+                    .ok()
+                })
+        });
+    let modern_authors =
+        pcom::read_modern_authors(&entry_map, modern_authors_path.as_deref(), &mut budget)?;
     let mut comment_loss = crate::rich_slide_ext::CommentLoss::default();
     let mut consumed_modern: HashSet<String> = HashSet::new();
     for s_entry in ordered_slides {
@@ -118,6 +144,8 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
         }
         let mut comments = Vec::new();
         if let Some(lp) = legacy_comment_path.as_deref() {
+            let unreadable_before = comment_loss.unreadable;
+            let over_limit_before = comment_loss.over_limit;
             comments = pcom::read_comments(
                 &entry_map,
                 lp,
@@ -125,8 +153,18 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
                 &mut comment_loss,
                 &mut budget,
             )?;
+            let legacy_clean = comment_loss.unreadable == unreadable_before
+                && comment_loss.over_limit == over_limit_before;
             for mp in &modern_comment_paths {
-                if pcom::is_modern_comment_part(&entry_map, mp, &mut budget)? {
+                if pcom::merge_modern_comments(
+                    &entry_map,
+                    mp,
+                    &modern_authors,
+                    &mut comments,
+                    &mut comment_loss,
+                    legacy_clean,
+                    &mut budget,
+                )? {
                     consumed_modern.insert(mp.clone());
                 }
             }

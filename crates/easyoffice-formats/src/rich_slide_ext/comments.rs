@@ -53,6 +53,18 @@ pub fn clean_comment_date(raw: &str) -> String {
     }
 }
 
+/// Normalizes an ISO-8601 comment timestamp from modern PPTX (`p188`) or ODF (`dc:date`),
+/// trimming a trailing `Z` and capping fractional seconds to millisecond precision (3 digits).
+pub(crate) fn clean_iso_comment_date(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let no_z = trimmed.strip_suffix('Z').unwrap_or(trimmed);
+    let b = no_z.as_bytes();
+    if b.len() > MAX_COMMENT_DATE_BYTES && b[19] == b'.' && b[20..].iter().all(u8::is_ascii_digit) {
+        return clean_comment_date(&no_z[..MAX_COMMENT_DATE_BYTES]);
+    }
+    clean_comment_date(no_z)
+}
+
 /// An author name a file can carry: one line, no control characters, within [`MAX_COMMENT_AUTHOR_CHARS`]; `None` when
 /// nothing is left. The cut at the limit is trimmed again, so a name that ends in a space after the cut is still a fixed
 /// point of this function (the validator compares a name with its own cleaned form).

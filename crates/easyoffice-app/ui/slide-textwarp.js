@@ -236,12 +236,24 @@
     return ch.codePointAt(0) < 0x80 ? 0.62 : 1;
   }
 
-  function clampVec(x, y) {
+  function clampVec(x, y, fx = 1, fy = 0) {
     const m = Math.hypot(x, y);
-    if (!Number.isFinite(m) || m < 1e-6) return [MIN_GLYPH_SCALE, 0];
+    if (!Number.isFinite(m) || m < 1e-6) return [fx * MIN_GLYPH_SCALE, fy * MIN_GLYPH_SCALE];
     if (m < MIN_GLYPH_SCALE) return [(x / m) * MIN_GLYPH_SCALE, (y / m) * MIN_GLYPH_SCALE];
     if (m > MAX_GLYPH_SCALE) return [(x / m) * MAX_GLYPH_SCALE, (y / m) * MAX_GLYPH_SCALE];
     return [x, y];
+  }
+
+  function nonSingularVertical(a, b, c, d) {
+    const ha = Math.hypot(a, b);
+    if (!(ha > 0)) return [c, d];
+    const nx = -b / ha;
+    const ny = a / ha;
+    const perp = c * nx + d * ny;
+    if (Math.abs(perp) >= MIN_GLYPH_SCALE) return [c, d];
+    const proj = (c * a + d * b) / (ha * ha);
+    const targetPerp = (perp < 0 ? -1 : 1) * MIN_GLYPH_SCALE;
+    return clampVec(proj * a + targetPerp * nx, proj * b + targetPerp * ny, nx, ny);
   }
 
   // Per-glyph 2D affine envelope transforms for multi-boundary ECMA-376 text warp presets (even path counts >= 2).
@@ -301,8 +313,9 @@
         const hy = ((tr[1] + br[1]) - (tl[1] + bl[1])) / 2;
         const vx = bm[0] - tm[0];
         const vy = bm[1] - tm[1];
-        const [a, b] = clampVec(hx / nomW, hy / nomW);
-        const [c, d] = clampVec(vx / safeFont, vy / safeFont);
+        const [a, b] = clampVec(hx / nomW, hy / nomW, 1, 0);
+        const [rawC, rawD] = clampVec(vx / safeFont, vy / safeFont, 0, 1);
+        const [c, d] = nonSingularVertical(a, b, rawC, rawD);
         const e = (tm[0] + bm[0]) / 2;
         const f = (tm[1] + bm[1]) / 2;
         glyphs.push({
@@ -315,6 +328,11 @@
     return glyphs;
   }
 
+  function safeHex6(raw, fallback) {
+    const clean = String(raw ?? "").trim().replace(/^#/, "");
+    return /^[0-9a-fA-F]{6}$/.test(clean) ? clean : fallback;
+  }
+
   function addGradientDef(document, defs, id, fill) {
     if (!fill || fill.kind !== "gradient") return null;
     const rad = ((Number(fill.angleDeg) || 0) * Math.PI) / 180;
@@ -322,8 +340,8 @@
     const grad = svg(document, "linearGradient", {
       id, x1: fix(50 - dx) + "%", y1: fix(50 - dy) + "%", x2: fix(50 + dx) + "%", y2: fix(50 + dy) + "%",
     });
-    grad.appendChild(svg(document, "stop", { offset: "0%", "stop-color": "#" + String(fill.from || "2563EB").replace(/^#/, "") }));
-    grad.appendChild(svg(document, "stop", { offset: "100%", "stop-color": "#" + String(fill.to || "7C3AED").replace(/^#/, "") }));
+    grad.appendChild(svg(document, "stop", { offset: "0%", "stop-color": "#" + safeHex6(fill.from, "2563EB") }));
+    grad.appendChild(svg(document, "stop", { offset: "100%", "stop-color": "#" + safeHex6(fill.to, "7C3AED") }));
     defs.appendChild(grad);
     return `url(#${id})`;
   }

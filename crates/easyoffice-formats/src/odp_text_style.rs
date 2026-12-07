@@ -19,13 +19,18 @@ pub(crate) struct OdfTextStyle {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    pub bold_opt: Option<bool>,
+    pub italic_opt: Option<bool>,
+    pub underline_opt: Option<bool>,
     pub color: Option<String>,
     pub font: Option<String>,
     pub east_font: Option<String>,
     /// Single line-through.
     pub strike: bool,
+    pub strike_opt: Option<bool>,
     /// `fo:letter-spacing` in hundredths of a point; a value outside the `spc` range is dropped.
     pub spacing_cpt: Option<i32>,
+    pub spacing_set: bool,
 }
 
 /// `fo:letter-spacing` as hundredths of a point (`normal` and zero are no spacing).
@@ -38,13 +43,23 @@ impl OdfTextStyle {
     /// The style of one `style:text-properties` element.
     pub(crate) fn read(attrs: &Attrs<'_>) -> Self {
         let line_through = attr(attrs, "style:text-line-through-style");
+        let bold_opt = attr(attrs, "fo:font-weight").map(|v| v == "bold" || v == "700");
+        let italic_opt = attr(attrs, "fo:font-style").map(|v| v == "italic" || v == "oblique");
+        let underline_opt = attr(attrs, "style:text-underline-style").map(|v| v != "none");
+        let strike_opt = line_through.as_deref().map(|v| {
+            v != "none" && attr(attrs, "style:text-line-through-type").is_none_or(|t| t == "single")
+        });
+        let raw_spacing = attr(attrs, "fo:letter-spacing");
         Self {
             font_size_pt: attr(attrs, "fo:font-size")
                 .and_then(|s| parse_length_pt(&s))
                 .map(|pt| pt.clamp(MIN_SLIDE_FONT_PT, MAX_SLIDE_FONT_PT)),
-            bold: attr(attrs, "fo:font-weight").is_some_and(|v| v == "bold" || v == "700"),
-            italic: attr(attrs, "fo:font-style").is_some_and(|v| v == "italic" || v == "oblique"),
-            underline: attr(attrs, "style:text-underline-style").is_some_and(|v| v != "none"),
+            bold: bold_opt.unwrap_or(false),
+            italic: italic_opt.unwrap_or(false),
+            underline: underline_opt.unwrap_or(false),
+            bold_opt,
+            italic_opt,
+            underline_opt,
             color: attr(attrs, "fo:color").and_then(|v| normalize_hex_color(&v)),
             font: attr(attrs, "fo:font-family")
                 .or_else(|| attr(attrs, "style:font-name"))
@@ -52,9 +67,39 @@ impl OdfTextStyle {
             east_font: attr(attrs, "style:font-family-asian")
                 .or_else(|| attr(attrs, "style:font-name-asian"))
                 .and_then(|v| odp_own_face(&v)),
-            strike: line_through.is_some_and(|v| v != "none")
-                && attr(attrs, "style:text-line-through-type").is_none_or(|v| v == "single"),
-            spacing_cpt: attr(attrs, "fo:letter-spacing").and_then(|v| spacing_cpt(&v)),
+            strike: strike_opt.unwrap_or(false),
+            strike_opt,
+            spacing_cpt: raw_spacing.as_deref().and_then(spacing_cpt),
+            spacing_set: raw_spacing.is_some(),
+        }
+    }
+
+    /// Merges a nested child span's explicit properties over this parent style.
+    pub(crate) fn overlay(&self, child: &Self) -> Self {
+        let bold_opt = child.bold_opt.or(self.bold_opt);
+        let italic_opt = child.italic_opt.or(self.italic_opt);
+        let underline_opt = child.underline_opt.or(self.underline_opt);
+        let strike_opt = child.strike_opt.or(self.strike_opt);
+        let (spacing_cpt, spacing_set) = if child.spacing_set {
+            (child.spacing_cpt, true)
+        } else {
+            (self.spacing_cpt, self.spacing_set)
+        };
+        Self {
+            font_size_pt: child.font_size_pt.or(self.font_size_pt),
+            bold: bold_opt.unwrap_or(false),
+            italic: italic_opt.unwrap_or(false),
+            underline: underline_opt.unwrap_or(false),
+            bold_opt,
+            italic_opt,
+            underline_opt,
+            color: child.color.clone().or_else(|| self.color.clone()),
+            font: child.font.clone().or_else(|| self.font.clone()),
+            east_font: child.east_font.clone().or_else(|| self.east_font.clone()),
+            strike: strike_opt.unwrap_or(false),
+            strike_opt,
+            spacing_cpt,
+            spacing_set,
         }
     }
 }

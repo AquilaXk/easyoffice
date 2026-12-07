@@ -29,6 +29,7 @@ mod transition;
 pub(crate) use action::check_actions;
 pub use action::{SlideAction, SlideJump};
 pub use anim_ext::{SHAPE_FILTERS, SPLIT_FILTERS, WHEEL_SPOKES};
+pub(crate) use comments::clean_iso_comment_date;
 pub use comments::{
     clean_comment_author, clean_comment_date, CommentLoss, SlideComment, MAX_COMMENT_AUTHOR_CHARS,
     MAX_COMMENT_TEXT_BYTES, MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,

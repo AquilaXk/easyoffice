@@ -769,3 +769,141 @@ fn p14_extended_transitions_round_trip_across_pptx_and_odp() {
     let safe = OoxmlCodec::unpack_pptx_rich(&hostile).expect("opens");
     assert_eq!(safe.slides[0].transition, SlideTransition::Fade);
 }
+
+fn single_slide(elements: Vec<SlideElement>) -> RichSlideDeck {
+    RichSlideDeck {
+        title: "테스트".into(),
+        slides: vec![RichSlide {
+            title: "슬라이드 1".into(),
+            elements,
+            ..RichSlide::default()
+        }],
+        ..RichSlideDeck::default()
+    }
+}
+
+#[test]
+fn pptx_coexisting_legacy_and_modern_comments_preserve_unique_entries_without_duplicating_mirrors()
+{
+    let mut deck = single_slide(vec![]);
+    deck.slides[0].ext.comments = vec![
+        SlideComment {
+            author: "김하나".into(),
+            text: "공통 메모".into(),
+            date: "2026-12-07T09:15:00.250".into(),
+        },
+        SlideComment {
+            author: "이둘".into(),
+            text: "둘째 메모".into(),
+            date: String::new(),
+        },
+    ];
+    let dual = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack dual");
+
+    // EasyOffice dual-written PPTX deduplicates mirrored entries 1-for-1.
+    let round = OoxmlCodec::unpack_pptx_rich(&dual).expect("unpack dual");
+    assert_eq!(round.slides[0].ext.comments, deck.slides[0].ext.comments);
+    assert_eq!(round.settings.comment_loss.kept, 2);
+    assert_eq!(round.settings.comment_loss.modern_slides, 0);
+
+    // Coexisting legacy + modern where an external presentation app added a modern reply (with 7-digit fractional Z date)
+    // AND legacy also carries an older legacy-only comment: all unique entries survive.
+    let with_modern_reply = repack_mut(&dual, "ppt/comments/modernComment1.xml", |x| {
+        x.replacen(
+            "</p188:txBody></p188:cm>",
+            "</p188:txBody><p188:replyLst><p188:reply id=\"{00000000-0000-4000-9999-000000000009}\" authorId=\"{00000000-0000-4000-8000-000000000002}\" created=\"2026-12-07T10:20:30.1234567Z\"><p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>현대식 답글</a:t></a:r></a:p></p188:txBody></p188:reply></p188:replyLst></p188:cm>",
+            1,
+        )
+    });
+    let mixed = repack_mut(&with_modern_reply, "ppt/comments/comment1.xml", |x| {
+        x.replace(
+            "</p:cmLst>",
+            "<p:cm authorId=\"0\" dt=\"2026-12-06T08:00:00\" idx=\"9\"><p:pos x=\"10\" y=\"10\"/><p:text>구형 전용 메모</p:text></p:cm></p:cmLst>",
+        )
+    });
+    let opened = OoxmlCodec::unpack_pptx_rich(&mixed).expect("unpack mixed");
+    let texts: Vec<&str> = opened.slides[0]
+        .ext
+        .comments
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        vec!["공통 메모", "둘째 메모", "구형 전용 메모", "현대식 답글"]
+    );
+    assert_eq!(
+        opened.slides[0].ext.comments[3].date,
+        "2026-12-07T10:20:30.123"
+    );
+    assert_eq!(opened.settings.comment_loss.kept, 4);
+    assert_eq!(opened.settings.comment_loss.modern_slides, 0);
+}
+
+#[test]
+fn pptx_p14_transition_timing_is_not_wiped_by_minimal_mc_fallback() {
+    let mut deck = single_slide(vec![]);
+    deck.slides[0].transition = SlideTransition::Cube;
+    deck.slides[0].ext.transition_dir = Some(AnimDir::Right);
+    deck.slides[0].ext.transition_ms = Some(1500);
+    deck.slides[0].ext.no_click_advance = true;
+    deck.slides[0].ext.advance_after_ms = Some(4000);
+
+    let pptx = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack");
+    // Strip advClick/advTm from mc:Fallback only, mimicking real external presentation suites.
+    let minimal_fallback = repack_mut(&pptx, "ppt/slides/slide1.xml", |x| {
+        x.replace(
+            "<mc:Fallback><p:transition spd=\"slow\" advClick=\"0\" advTm=\"4000\"><p:fade/></p:transition></mc:Fallback>",
+            "<mc:Fallback><p:transition spd=\"slow\"><p:fade/></p:transition></mc:Fallback>",
+        )
+    });
+    let opened = OoxmlCodec::unpack_pptx_rich(&minimal_fallback).expect("unpack");
+    assert_eq!(opened.slides[0].transition, SlideTransition::Cube);
+    assert_eq!(opened.slides[0].ext.transition_dir, Some(AnimDir::Right));
+    assert_eq!(opened.slides[0].ext.transition_ms, Some(1500));
+    assert!(opened.slides[0].ext.no_click_advance);
+    assert_eq!(opened.slides[0].ext.advance_after_ms, Some(4000));
+}
+
+#[test]
+fn odp_nested_spans_inherit_styles_expand_space_counts_and_skip_inline_annotations() {
+    let deck = single_slide(vec![textbox("t1", "자리표시자")]);
+    let odp = OdfCodec::pack_odp_rich(&deck).expect("pack odp");
+
+    let nested = repack_mut(&odp, "content.xml", |x| {
+        let with_styles = x.replace(
+            "</office:automatic-styles>",
+            "<style:style style:name=\"TOuter\" style:family=\"text\"><style:text-properties fo:font-weight=\"bold\" fo:color=\"#FF0000\"/></style:style><style:style style:name=\"TInner\" style:family=\"text\"><style:text-properties fo:font-style=\"italic\"/></style:style></office:automatic-styles>",
+        );
+        with_styles.replace(
+            "자리표시자",
+            "</text:span><text:span text:style-name=\"TOuter\">앞<text:s text:c=\"3\"/><text:span text:style-name=\"TInner\">중간</text:span>뒤<office:annotation><dc:creator>숨김</dc:creator><text:p>주석본문</text:p></office:annotation></text:span><text:span>",
+        )
+    });
+    let opened = OdfCodec::unpack_odp_rich(&nested).expect("unpack nested odp");
+    let text = match &opened.slides[0].elements[0] {
+        SlideElement::TextBox { text, .. } => text.as_str(),
+        other => panic!("expected textbox, got {other:?}"),
+    };
+    assert!(
+        !text.contains("주석본문"),
+        "inline annotation leaked: {text}"
+    );
+    assert_eq!(text, "앞   중간뒤");
+
+    let fx = opened.slides[0].ext.fx_of("t1").expect("fx");
+    assert_eq!(fx.paragraphs.len(), 1);
+    let runs = &fx.paragraphs[0].runs;
+    assert_eq!(runs.len(), 3, "{runs:?}");
+    assert_eq!(runs[0].text, "앞   ");
+    assert_eq!(runs[0].bold, Some(true));
+    assert_eq!(runs[0].color.as_deref(), Some("FF0000"));
+    assert_eq!(runs[1].text, "중간");
+    assert_eq!(runs[1].bold, Some(true));
+    assert_eq!(runs[1].italic, Some(true));
+    assert_eq!(runs[1].color.as_deref(), Some("FF0000"));
+    assert_eq!(runs[2].text, "뒤");
+    assert_eq!(runs[2].bold, Some(true));
+    assert_eq!(runs[2].italic, None);
+    assert_eq!(runs[2].color.as_deref(), Some("FF0000"));
+}

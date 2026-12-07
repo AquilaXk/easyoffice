@@ -18,11 +18,11 @@ use crate::odp_ext_read::OdpExtStyles;
 use crate::odp_text_style::OdfTextStyle;
 use crate::rich_slide::{parse_length_pt, RichSlide, SlideTextAlign, MAX_SLIDE_TEXT_BYTES};
 use crate::rich_slide_ext::{
-    clean_comment_author, clean_comment_date, CommentLoss, ElementFx, SlideAction, SlideComment,
-    SlideJump, SlideParaFmt, SlideRichParagraph, SlideTextAnchor, SlideTextDir, SlideTextRun,
-    TextColumns, TextWarp, MAX_COLUMN_SPACING_CPT, MAX_COMMENT_TEXT_BYTES, MAX_DECK_COMMENTS,
-    MAX_SLIDE_COMMENTS, MAX_SLIDE_OUTLINE_LEVEL, MAX_SLIDE_RICH_PARAS, MAX_SLIDE_RUNS_PER_PARA,
-    MAX_TEXT_COLUMNS,
+    clean_comment_author, clean_iso_comment_date, CommentLoss, ElementFx, SlideAction,
+    SlideComment, SlideJump, SlideParaFmt, SlideRichParagraph, SlideTextAnchor, SlideTextDir,
+    SlideTextRun, TextColumns, TextWarp, MAX_COLUMN_SPACING_CPT, MAX_COMMENT_TEXT_BYTES,
+    MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS, MAX_SLIDE_OUTLINE_LEVEL, MAX_SLIDE_RICH_PARAS,
+    MAX_SLIDE_RUNS_PER_PARA, MAX_TEXT_COLUMNS,
 };
 use crate::xml_stream::{attr, local_name as loc, Attrs, XmlEvent};
 use crate::XmlSanitizer;
@@ -53,6 +53,13 @@ fn attr_of(attrs: &Attrs<'_>, qualified: &str) -> Option<String> {
         .map(|s| s.into_owned())
 }
 
+/// Space count of an ODF `<text:s text:c="N"/>` element (defaults to 1, capped at 64 Fail-Closed).
+fn space_count(attrs: &Attrs<'_>) -> usize {
+    attr_of(attrs, "text:c")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map_or(1, |n| n.clamp(1, 64))
+}
+
 // ---- Comments (`office:annotation`) ---------------------------------------------------------
 
 /// Emits `<office:annotation>` elements inside `<draw:page>` for a slide's comments.
@@ -64,7 +71,7 @@ pub(crate) fn write_annotations(out: &mut String, comments: &[SlideComment]) {
             XmlSanitizer::escape(&c.author)
         );
         if !c.date.is_empty() {
-            let _ = write!(out, "<dc:date>{}</dc:date>", c.date);
+            let _ = write!(out, "<dc:date>{}</dc:date>", XmlSanitizer::escape(&c.date));
         }
         for line in c.text.split('\n') {
             let _ = write!(out, "<text:p>{}</text:p>", XmlSanitizer::escape(line));
@@ -98,7 +105,7 @@ pub(crate) fn read_annotation(
     };
     for ev in sub {
         match ev {
-            XmlEvent::Start { name, .. } => match loc(name) {
+            XmlEvent::Start { name, attrs } => match loc(name) {
                 "creator" => in_creator = true,
                 "date" => in_date = true,
                 "p" => {
@@ -108,7 +115,11 @@ pub(crate) fn read_annotation(
                     para_count += 1;
                     in_p = true;
                 }
-                "s" if in_p => push_text(" "),
+                "s" if in_p => {
+                    for _ in 0..space_count(attrs) {
+                        push_text(" ");
+                    }
+                }
                 "tab" if in_p => push_text("\t"),
                 "line-break" if in_p => push_text("\n"),
                 _ => {}
@@ -130,14 +141,13 @@ pub(crate) fn read_annotation(
             },
         }
     }
-    let trimmed_date = date.trim().strip_suffix('Z').unwrap_or(date.trim());
     match clean_comment_author(&creator) {
         Some(author) if !too_long && !text.trim().is_empty() => {
             loss.kept += 1;
             out.push(SlideComment {
                 author,
                 text,
-                date: clean_comment_date(trimmed_date),
+                date: clean_iso_comment_date(&date),
             });
         }
         _ => loss.unreadable += 1,
@@ -151,38 +161,38 @@ pub(crate) fn write_action_listeners(out: &mut String, action: SlideAction, page
     if action.is_none() {
         return;
     }
-    out.push_str("<office:event-listeners>");
+    let mut inner = String::new();
     for (event_name, jump) in [("dom:click", action.click), ("dom:mouseover", action.hover)] {
         let Some(jump) = jump else { continue };
         match jump {
             SlideJump::Next => {
                 let _ = write!(
-                    out,
+                    inner,
                     "<presentation:event-listener script:event-name=\"{event_name}\" presentation:action=\"next-page\"/>"
                 );
             }
             SlideJump::Previous => {
                 let _ = write!(
-                    out,
+                    inner,
                     "<presentation:event-listener script:event-name=\"{event_name}\" presentation:action=\"previous-page\"/>"
                 );
             }
             SlideJump::First => {
                 let _ = write!(
-                    out,
+                    inner,
                     "<presentation:event-listener script:event-name=\"{event_name}\" presentation:action=\"first-page\"/>"
                 );
             }
             SlideJump::Last => {
                 let _ = write!(
-                    out,
+                    inner,
                     "<presentation:event-listener script:event-name=\"{event_name}\" presentation:action=\"last-page\"/>"
                 );
             }
             SlideJump::Slide(idx) => {
                 if let Some(page_name) = pages.get(usize::from(idx)) {
                     let _ = write!(
-                        out,
+                        inner,
                         "<presentation:event-listener script:event-name=\"{event_name}\" presentation:action=\"show\" xlink:href=\"#{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onRequest\"/>",
                         XmlSanitizer::escape(page_name)
                     );
@@ -190,7 +200,11 @@ pub(crate) fn write_action_listeners(out: &mut String, action: SlideAction, page
             }
         }
     }
-    out.push_str("</office:event-listeners>");
+    if !inner.is_empty() {
+        out.push_str("<office:event-listeners>");
+        out.push_str(&inner);
+        out.push_str("</office:event-listeners>");
+    }
 }
 
 /// Reads `<presentation:event-listener>` elements from an object's XML subtree (Fail-Closed).
@@ -362,13 +376,32 @@ pub(crate) fn read_text_cols(attrs: &Attrs<'_>) -> Option<TextColumns> {
 
 // ---- Per-Run / Per-Paragraph Rich Text Scanner ---------------------------------------------
 
+const MAX_SPAN_STYLE_DEPTH: usize = 64;
+
+fn effective_style(
+    para_style: Option<&str>,
+    span_stack: &[Option<String>],
+    text_styles: &HashMap<String, OdfTextStyle>,
+) -> Option<OdfTextStyle> {
+    let mut acc: Option<OdfTextStyle> = para_style.and_then(|n| text_styles.get(n)).cloned();
+    for name in span_stack.iter().flatten() {
+        if let Some(child) = text_styles.get(name) {
+            acc = Some(match acc {
+                Some(prev) => prev.overlay(child),
+                None => child.clone(),
+            });
+        }
+    }
+    acc
+}
+
 fn run_from_style(text: String, ts: Option<&OdfTextStyle>) -> SlideTextRun {
     match ts {
         Some(s) => SlideTextRun {
             text,
-            bold: Some(s.bold),
-            italic: Some(s.italic),
-            underline: Some(s.underline),
+            bold: s.bold_opt,
+            italic: s.italic_opt,
+            underline: s.underline_opt,
             color: s.color.clone(),
             font_size_pt: s.font_size_pt.map(|pt| pt.clamp(6.0, 144.0)),
             font: s.font.clone(),
@@ -403,16 +436,17 @@ pub(crate) fn scan_odp_rich_paragraphs(
     let mut paras: Vec<SlideRichParagraph> = Vec::new();
     let mut list_stack: Vec<Option<String>> = Vec::new();
     let mut cur_p: Option<SlideRichParagraph> = None;
-    let mut cur_span_style: Option<String> = None;
+    let mut cur_para_style: Option<String> = None;
+    let mut span_stack: Vec<Option<String>> = Vec::new();
+    let mut span_depth = 0usize;
     let mut cur_span_text = String::new();
-    let mut in_span = false;
     let mut skip_depth = 0usize;
 
     let flush_text = |p: &mut SlideRichParagraph,
                       buf: &mut String,
-                      style_name: Option<&str>,
-                      force_empty: bool| {
-        if (buf.is_empty() && !force_empty) || p.runs.len() >= MAX_SLIDE_RUNS_PER_PARA {
+                      para_st: Option<&str>,
+                      stack: &[Option<String>]| {
+        if buf.is_empty() || p.runs.len() >= MAX_SLIDE_RUNS_PER_PARA {
             buf.clear();
             return;
         }
@@ -424,15 +458,15 @@ pub(crate) fn scan_odp_rich_paragraphs(
             }
             s.truncate(cut);
         }
-        let ts = style_name.and_then(|n| text_styles.get(n));
-        p.runs.push(run_from_style(s, ts));
+        let ts = effective_style(para_st, stack, text_styles);
+        p.runs.push(run_from_style(s, ts.as_ref()));
     };
 
     for ev in sub {
         match ev {
             XmlEvent::Start { name, attrs } => {
                 let ln = loc(name);
-                if skip_depth > 0 || matches!(ln, "desc" | "event-listeners") {
+                if skip_depth > 0 || matches!(ln, "desc" | "event-listeners" | "annotation") {
                     skip_depth += 1;
                     continue;
                 }
@@ -466,22 +500,42 @@ pub(crate) fn scan_odp_rich_paragraphs(
                             para: (!fmt.is_default()).then_some(fmt),
                             runs: Vec::new(),
                         });
-                        cur_span_style = None;
+                        cur_para_style = p_style;
+                        span_stack.clear();
+                        span_depth = 0;
                         cur_span_text.clear();
-                        in_span = false;
                     }
                     "span" if cur_p.is_some() => {
                         if let Some(p) = cur_p.as_mut() {
-                            if !cur_span_text.is_empty() {
-                                flush_text(p, &mut cur_span_text, None, false);
+                            flush_text(
+                                p,
+                                &mut cur_span_text,
+                                cur_para_style.as_deref(),
+                                &span_stack,
+                            );
+                        }
+                        span_depth += 1;
+                        if span_depth <= MAX_SPAN_STYLE_DEPTH {
+                            span_stack.push(attr_of(attrs, "text:style-name"));
+                        }
+                    }
+                    "s" if cur_p.is_some() => {
+                        for _ in 0..space_count(attrs) {
+                            if cur_span_text.len() < MAX_SLIDE_TEXT_BYTES {
+                                cur_span_text.push(' ');
                             }
                         }
-                        cur_span_style = attr_of(attrs, "text:style-name");
-                        in_span = true;
                     }
-                    "s" if cur_p.is_some() => cur_span_text.push(' '),
-                    "tab" if cur_p.is_some() => cur_span_text.push('\t'),
-                    "line-break" if cur_p.is_some() => cur_span_text.push('\n'),
+                    "tab" if cur_p.is_some() => {
+                        if cur_span_text.len() < MAX_SLIDE_TEXT_BYTES {
+                            cur_span_text.push('\t');
+                        }
+                    }
+                    "line-break" if cur_p.is_some() => {
+                        if cur_span_text.len() < MAX_SLIDE_TEXT_BYTES {
+                            cur_span_text.push('\n');
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -500,22 +554,33 @@ pub(crate) fn scan_odp_rich_paragraphs(
                     "list" => {
                         list_stack.pop();
                     }
-                    "span" if cur_p.is_some() && in_span => {
+                    "span" if cur_p.is_some() && span_depth > 0 => {
                         if let Some(p) = cur_p.as_mut() {
-                            let st = cur_span_style.take();
-                            flush_text(p, &mut cur_span_text, st.as_deref(), true);
+                            flush_text(
+                                p,
+                                &mut cur_span_text,
+                                cur_para_style.as_deref(),
+                                &span_stack,
+                            );
                         }
-                        in_span = false;
+                        if span_depth <= MAX_SPAN_STYLE_DEPTH {
+                            span_stack.pop();
+                        }
+                        span_depth -= 1;
                     }
                     "p" | "h" if cur_p.is_some() => {
                         if let Some(mut p) = cur_p.take() {
-                            if !cur_span_text.is_empty() {
-                                let st = cur_span_style.take();
-                                flush_text(&mut p, &mut cur_span_text, st.as_deref(), false);
-                            }
+                            flush_text(
+                                &mut p,
+                                &mut cur_span_text,
+                                cur_para_style.as_deref(),
+                                &span_stack,
+                            );
                             paras.push(p);
                         }
-                        in_span = false;
+                        cur_para_style = None;
+                        span_stack.clear();
+                        span_depth = 0;
                     }
                     _ => {}
                 }
@@ -616,7 +681,10 @@ fn format_warp_adj(adj: &[(String, i32)]) -> String {
     if adj.is_empty() {
         return String::new();
     }
-    let body: Vec<String> = adj.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let body: Vec<String> = adj
+        .iter()
+        .map(|(k, v)| format!("{}={v}", XmlSanitizer::escape(k)))
+        .collect();
     format!(" loext:text-warp-adj=\"{}\"", body.join(";"))
 }
 
@@ -755,18 +823,34 @@ pub(crate) fn parse_text_runs(
         false,
     );
     let mut in_p = false;
+    let mut skip_depth = 0usize;
     for ev in events {
         match ev {
-            XmlEvent::Start { name, attrs } => match loc(name) {
-                "p" | "h" => {
-                    in_p = true;
-                    cur.clear();
-                    if align.is_none() {
-                        if let Some(pn) = attr_of(attrs, "text:style-name") {
-                            align = paras_align.get(&pn).copied();
+            XmlEvent::Start { name, attrs } => {
+                let ln = loc(name);
+                if skip_depth > 0 || matches!(ln, "desc" | "event-listeners" | "annotation") {
+                    skip_depth += 1;
+                    continue;
+                }
+                match ln {
+                    "p" | "h" => {
+                        in_p = true;
+                        cur.clear();
+                        if align.is_none() {
+                            if let Some(pn) = attr_of(attrs, "text:style-name") {
+                                align = paras_align.get(&pn).copied();
+                            }
+                        }
+                        if !ts_set {
+                            if let Some(tn) = attr_of(attrs, "text:style-name") {
+                                if let Some(s) = text_styles.get(&tn) {
+                                    ts = s.clone();
+                                    ts_set = true;
+                                }
+                            }
                         }
                     }
-                    if !ts_set {
+                    "span" if in_p && !ts_set => {
                         if let Some(tn) = attr_of(attrs, "text:style-name") {
                             if let Some(s) = text_styles.get(&tn) {
                                 ts = s.clone();
@@ -774,24 +858,32 @@ pub(crate) fn parse_text_runs(
                             }
                         }
                     }
-                }
-                "span" if in_p && !ts_set => {
-                    if let Some(tn) = attr_of(attrs, "text:style-name") {
-                        if let Some(s) = text_styles.get(&tn) {
-                            ts = s.clone();
-                            ts_set = true;
+                    "s" if in_p => {
+                        for _ in 0..space_count(attrs) {
+                            if cur.len() < MAX_SLIDE_TEXT_BYTES {
+                                cur.push(' ');
+                            }
                         }
                     }
+                    "tab" if in_p && cur.len() < MAX_SLIDE_TEXT_BYTES => cur.push('\t'),
+                    "line-break" if in_p && cur.len() < MAX_SLIDE_TEXT_BYTES => cur.push('\n'),
+                    _ => {}
                 }
-                "s" if in_p => cur.push(' '),
-                "tab" if in_p => cur.push('\t'),
-                "line-break" if in_p => cur.push('\n'),
-                _ => {}
-            },
-            XmlEvent::Text(t) if in_p => cur.push_str(t),
-            XmlEvent::End(name) if matches!(loc(name), "p" | "h") && in_p => {
-                in_p = false;
-                paras.push(std::mem::take(&mut cur));
+            }
+            XmlEvent::Text(t) if skip_depth == 0 && in_p => {
+                if cur.len() < MAX_SLIDE_TEXT_BYTES {
+                    cur.push_str(t);
+                }
+            }
+            XmlEvent::End(name) => {
+                if skip_depth > 0 {
+                    skip_depth -= 1;
+                    continue;
+                }
+                if matches!(loc(name), "p" | "h") && in_p {
+                    in_p = false;
+                    paras.push(std::mem::take(&mut cur));
+                }
             }
             _ => {}
         }

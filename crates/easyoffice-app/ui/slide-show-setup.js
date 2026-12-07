@@ -6,6 +6,7 @@
   // transition effects, directional sides, click advance (`noClickAdvance` off), and auto-advance timing (`advanceAfterMs`).
   // The show drives playback via `slide-show-timing.js` and the transition rules in `styles.css`.
   const AXIS_EFFECTS = new Set(["split", "randomBar", "doors", "window"]);
+  const LR_ONLY_EFFECTS = new Set(["flip", "gallery"]);
   const NO_DIRECTION = new Set(["none", "fade", "zoom", "ripple", "honeycomb", "flash"]);
   const MAX_SECONDS = 86400;
   const MAX_TRANSITION_MS = 60000; // the file engine's limit for the run time of a transition (PD-443)
@@ -49,6 +50,7 @@
     function syncDirection() {
       const effect = kit.val("slide-trans-effect");
       const axis = AXIS_EFFECTS.has(effect);
+      const lrOnly = LR_ONLY_EFFECTS.has(effect);
       // A select is drawn as a `.custom-select` wrapper, so the wrapper is what is shown or hidden.
       const show = (id, on) => {
         const el = $(id);
@@ -60,6 +62,19 @@
       };
       show("slide-trans-dir", !axis);
       show("slide-trans-axis", axis);
+      const dirEl = $("slide-trans-dir");
+      if (dirEl) {
+        const wrap = dirEl.parentElement?.classList?.contains("custom-select") ? dirEl.parentElement : null;
+        for (const v of ["top", "bottom"]) {
+          const opt = dirEl.querySelector(`option[value="${v}"]`);
+          if (opt) opt.disabled = lrOnly;
+          const row = wrap?.querySelector(`.custom-select-option[data-value="${v}"]`);
+          if (row) row.disabled = lrOnly;
+        }
+        if (lrOnly && (dirEl.value === "top" || dirEl.value === "bottom")) {
+          kit.setSelect("slide-trans-dir", "left");
+        }
+      }
     }
 
     // ---- 전환 ▸ 타이밍: 소리와 기간 (PD-443) -----------------------------------------------------------------------------------
@@ -130,7 +145,8 @@
     function transitionFields() {
       const effect = kit.val("slide-trans-effect");
       const seconds = Math.min(MAX_SECONDS, Math.max(0, Number(kit.val("slide-trans-seconds")) || 0));
-      const dir = AXIS_EFFECTS.has(effect) ? kit.val("slide-trans-axis") : kit.val("slide-trans-dir");
+      let dir = AXIS_EFFECTS.has(effect) ? kit.val("slide-trans-axis") : kit.val("slide-trans-dir");
+      if (LR_ONLY_EFFECTS.has(effect) && dir !== "right") dir = "left";
       return {
         transition: codec.normalizeTransition(effect),
         transitionDir: NO_DIRECTION.has(effect) ? undefined : dir,

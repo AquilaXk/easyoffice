@@ -205,8 +205,11 @@ pub(crate) struct TransitionRead {
 
 impl TransitionRead {
     /// The `p:transition` start tag: the timing attributes. A value past [`MAX_ADVANCE_MS`] or not a number is dropped.
-    /// The `mc:Fallback` copy of the transition has no `p14:dur`, so a duration read before it stays.
+    /// Once `mc:Choice` has locked a `p14:*` transition, the `mc:Fallback` start tag does not overwrite its timing.
     pub(crate) fn on_start(&mut self, attrs: &Attrs<'_>) {
+        if self.locked_p14 {
+            return;
+        }
         if let Some(v) = attr(attrs, "p14:dur") {
             self.duration_ms = v
                 .trim()
@@ -223,6 +226,9 @@ impl TransitionRead {
     /// A child of `p:transition`: the effect and its side. An effect the editor does not offer changes nothing.
     pub(crate) fn on_child(&mut self, local: &str, attrs: &Attrs<'_>) {
         if local == "snd" {
+            if self.locked_p14 && self.sound.is_some() {
+                return;
+            }
             self.sound = Some((
                 attr(attrs, "name").map(|v| v.into_owned()),
                 attr(attrs, "r:embed").map(|v| v.into_owned()),

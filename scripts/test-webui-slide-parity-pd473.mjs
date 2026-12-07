@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadUiModule } from "./test-support/load-ui-module.mjs";
@@ -36,6 +37,15 @@ test("envelopeGlyphs deforms glyphs to match top and bottom boundaries across al
       }
       assert.ok(Math.hypot(item.a, item.b) >= 0.11 && Math.hypot(item.a, item.b) <= 6.01, `${name} x-scale`);
       assert.ok(Math.hypot(item.c, item.d) >= 0.11 && Math.hypot(item.c, item.d) <= 6.01, `${name} y-scale`);
+      const det = item.a * item.d - item.b * item.c;
+      assert.ok(Math.abs(det) >= 0.01, `${name} non-singular matrix (det=${det})`);
+    }
+    for (const adjVal of [0, 50000, 100000]) {
+      const edge = warp.envelopeGlyphs(name, 300, 120, { adj: adjVal, adj1: adjVal, adj2: adjVal }, "ABCDE", 24);
+      for (const item of edge) {
+        const det = item.a * item.d - item.b * item.c;
+        assert.ok(Math.abs(det) >= 0.01, `${name} adj=${adjVal} non-singular (det=${det})`);
+      }
     }
   }
 
@@ -101,14 +111,21 @@ test("all 10 extended p14:* slide transitions work in dialog, codec, and undo/re
   assert.equal(codec.normalizeTransition("notATransition"), "none");
 
   const effectSel = h.document.getElementById("slide-trans-effect");
+  const ribbonSel = h.document.getElementById("slide-transition-select");
   const dirSel = h.document.getElementById("slide-trans-dir");
   const axisSel = h.document.getElementById("slide-trans-axis");
   const optionValues = [...effectSel.children].map((o) => o.value);
+  const ribbonValues = [...ribbonSel.children].map((o) => o.value);
+  assert.deepEqual(ribbonValues, optionValues, "ribbon #slide-transition-select matches dialog #slide-trans-effect");
   for (const name of P14_TRANSITIONS) {
     assert.ok(optionValues.includes(name), `option ${name} present in #slide-trans-effect`);
   }
 
-  // Open transition dialog and verify direction/axis/none control states.
+  // CSS 3D transition keyframes must not use invalid `perspective(...) none` syntax.
+  const stylesCss = readFileSync(UI("styles.css"), "utf8");
+  assert.doesNotMatch(stylesCss, /perspective\([^)]*\)\s+none\b/, "styles.css has no invalid perspective() none transform");
+
+  // Open transition dialog and verify direction/axis/none/lr-only control states.
   h.host.__EASYOFFICE_SLIDE_RUN_ACT__("transition-dialog");
   const setEffect = (val) => {
     effectSel.value = val;
@@ -119,6 +136,13 @@ test("all 10 extended p14:* slide transitions work in dialog, codec, and undo/re
   assert.equal(dirSel.hidden, false);
   assert.equal(dirSel.disabled, false);
   assert.equal(axisSel.hidden, true);
+  assert.equal(dirSel.querySelector('option[value="top"]').disabled, false);
+
+  dirSel.value = "top";
+  setEffect("flip");
+  assert.equal(dirSel.querySelector('option[value="top"]').disabled, true);
+  assert.equal(dirSel.querySelector('option[value="bottom"]').disabled, true);
+  assert.equal(dirSel.value, "left", "flip clamps unsupported vertical direction to left");
 
   setEffect("doors");
   assert.equal(axisSel.hidden, false);
@@ -128,13 +152,14 @@ test("all 10 extended p14:* slide transitions work in dialog, codec, and undo/re
   setEffect("honeycomb");
   assert.equal(dirSel.disabled, true);
 
-  // Apply cube transition with direction bottom and verify undo/redo.
+  // Apply cube transition with direction bottom and verify ribbon select + undo/redo.
   setEffect("cube");
   dirSel.value = "bottom";
   h.document.getElementById("btn-slide-trans-ok").click();
   const canvas = h.host.__EASYOFFICE_SLIDE_CANVAS__;
   assert.equal(canvas.currentSlide().transition, "cube");
   assert.equal(canvas.currentSlide().transitionDir, "bottom");
+  assert.equal(ribbonSel.value, "cube", "ribbon select reflects applied p14 transition");
 
   // Undo restores previous transition ("none"), redo restores "cube".
   h.document.querySelector('[data-studio-menu-cmd="studio-undo"]').click();

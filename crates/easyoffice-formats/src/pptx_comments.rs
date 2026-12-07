@@ -13,8 +13,8 @@ use crate::decode_budget::DecodeBudget;
 use crate::ooxml_presentation::{utf8_entry, PML_NS};
 use crate::rich_slide::RichSlideDeck;
 use crate::rich_slide_ext::{
-    clean_comment_author, clean_comment_date, CommentLoss, SlideComment, MAX_COMMENT_TEXT_BYTES,
-    MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,
+    clean_comment_author, clean_comment_date, clean_iso_comment_date, CommentLoss, SlideComment,
+    MAX_COMMENT_TEXT_BYTES, MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,
 };
 use crate::rtf_xml_helpers::{extract_attr_from_fragment, extract_balanced_elements};
 use crate::xml_stream::{attr, local_name, XmlEvent, XmlReader};
@@ -135,7 +135,7 @@ pub(crate) fn slide_modern_comment_parts(deck: &RichSlideDeck) -> Vec<(usize, St
             let created = if c.date.is_empty() {
                 String::new()
             } else {
-                format!(" created=\"{}\"", c.date)
+                format!(" created=\"{}\"", XmlSanitizer::escape(&c.date))
             };
             let _ = write!(
                 xml,
@@ -220,7 +220,7 @@ pub(crate) fn slide_comment_parts(deck: &RichSlideDeck) -> Vec<(usize, String)> 
             let dt = if c.date.is_empty() {
                 String::new()
             } else {
-                format!(" dt=\"{}\"", c.date)
+                format!(" dt=\"{}\"", XmlSanitizer::escape(&c.date))
             };
             let _ = write!(
                 xml,
@@ -264,15 +264,20 @@ fn authors_of(xml: &str) -> HashMap<u32, String> {
         .collect()
 }
 
-/// The modern authors of the package (`ppt/authors.xml`) by string id (`{GUID}`).
+/// The modern authors of the package (`ppt/authors.xml` or custom rel target) by string id (`{GUID}`).
 pub(crate) fn read_modern_authors(
     entries: &HashMap<&str, &ZipArchiveEntry>,
+    authors_path: Option<&str>,
     budget: &mut DecodeBudget,
 ) -> Result<HashMap<String, String>, EasyOfficeError> {
-    let Some(entry) = entries.get(MODERN_AUTHORS_PATH) else {
+    let path = authors_path.unwrap_or(MODERN_AUTHORS_PATH);
+    let Some(entry) = entries
+        .get(path)
+        .or_else(|| entries.get(MODERN_AUTHORS_PATH))
+    else {
         return Ok(HashMap::new());
     };
-    let xml = utf8_entry(entry, MODERN_AUTHORS_PATH)?;
+    let xml = utf8_entry(entry, path)?;
     budget.charge(xml.len(), "PPTX 현대식 메모 작성자 XML")?;
     let mut reader = XmlReader::unbounded(xml);
     let mut authors = HashMap::new();
@@ -309,18 +314,54 @@ pub(crate) fn unconsumed_modern_slides(
     u32::try_from(unconsumed).unwrap_or(u32::MAX)
 }
 
-/// True when the part at `path` is a valid `p188:cmLst` modern comment part (used when legacy comments are also present).
-pub(crate) fn is_modern_comment_part(
+/// Merges a slide's modern comment part (`p188:cmLst`) into `out` when legacy comments were already read.
+/// Returns `true` when the part used the `p188` schema and was consumed.
+/// Identical `(author, text)` mirrors from dual-written files are deduplicated 1-for-1; when `merge_extras`
+/// is true (legacy part was clean), any modern-only comments or replies are appended within limits.
+pub(crate) fn merge_modern_comments(
     entries: &HashMap<&str, &ZipArchiveEntry>,
     path: &str,
+    authors: &HashMap<String, String>,
+    out: &mut Vec<SlideComment>,
+    loss: &mut CommentLoss,
+    merge_extras: bool,
     budget: &mut DecodeBudget,
 ) -> Result<bool, EasyOfficeError> {
-    let Some(entry) = entries.get(path) else {
+    let mut modern = Vec::new();
+    let mut modern_loss = CommentLoss::default();
+    if !read_modern_comments(
+        entries,
+        path,
+        authors,
+        &mut modern,
+        &mut modern_loss,
+        budget,
+    )? {
         return Ok(false);
-    };
-    let xml = utf8_entry(entry, path)?;
-    budget.charge(xml.len(), "PPTX 현대식 메모 XML")?;
-    Ok(is_p188_cm_lst(xml))
+    }
+    if !merge_extras {
+        return Ok(true);
+    }
+    let mut seen: HashMap<(String, String), usize> = HashMap::with_capacity(out.len());
+    for c in out.iter() {
+        *seen.entry((c.author.clone(), c.text.clone())).or_insert(0) += 1;
+    }
+    for c in modern {
+        let key = (c.author.clone(), c.text.clone());
+        if let Some(count) = seen.get_mut(&key).filter(|n| **n > 0) {
+            *count -= 1;
+            continue;
+        }
+        if out.len() >= MAX_SLIDE_COMMENTS || loss.kept as usize >= MAX_DECK_COMMENTS {
+            loss.over_limit += 1;
+        } else {
+            loss.kept += 1;
+            out.push(c);
+        }
+    }
+    loss.over_limit += modern_loss.over_limit;
+    loss.unreadable += modern_loss.unreadable;
+    Ok(true)
 }
 
 fn is_p188_cm_lst(xml: &str) -> bool {
@@ -392,11 +433,10 @@ impl OpenModernComment {
         match resolved {
             Some(author) if !self.too_long && !self.text.trim().is_empty() => {
                 loss.kept += 1;
-                let trimmed = self.date.strip_suffix('Z').unwrap_or(&self.date);
                 out.push(SlideComment {
                     author: author.clone(),
                     text: self.text,
-                    date: clean_comment_date(trimmed),
+                    date: clean_iso_comment_date(&self.date),
                 });
             }
             _ => loss.unreadable += 1,
