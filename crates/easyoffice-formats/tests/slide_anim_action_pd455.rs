@@ -284,7 +284,7 @@ fn the_validator_refuses_a_class_or_an_option_an_effect_does_not_take() {
 }
 
 #[test]
-fn an_odp_save_leaves_the_new_effects_and_actions_out_and_says_so() {
+fn an_odp_save_round_trips_the_new_effects_and_actions_without_loss_warnings() {
     let mut d = deck_with(vec![
         anim(AnimClass::Entrance, AnimEffect::Fade, 0),
         anim(AnimClass::Entrance, AnimEffect::Wheel, 4),
@@ -295,22 +295,19 @@ fn an_odp_save_leaves_the_new_effects_and_actions_out_and_says_so() {
         hover: None,
     };
     let warnings = odp_unsaved_extras_warnings(&d);
-    assert!(
-        warnings.iter().any(|w| w.contains("애니메이션 2개")),
-        "{warnings:?}"
-    );
-    assert!(
-        warnings.iter().any(|w| w.contains("동작 1개")),
-        "{warnings:?}"
-    );
+    assert!(warnings.is_empty(), "{warnings:?}");
     let bytes = OdfCodec::pack_odp_rich(&d).expect("odp");
     let back = OdfCodec::unpack_odp_rich(&bytes).expect("read");
     let effects: Vec<AnimEffect> = back.slides[0].ext.anims.iter().map(|a| a.effect).collect();
-    assert_eq!(effects, vec![AnimEffect::Fade]);
-    assert!(back.slides[0]
-        .ext
-        .fx_of("t1")
-        .is_none_or(|f| f.action.is_none()));
+    assert_eq!(
+        effects,
+        vec![AnimEffect::Fade, AnimEffect::Wheel, AnimEffect::Pulse]
+    );
+    assert_eq!(back.slides[0].ext.anims[1].option, 4);
+    assert_eq!(
+        back.slides[0].ext.fx_of("t1").expect("fx").action.click,
+        Some(SlideJump::Next)
+    );
 }
 
 fn two_slide_deck(action: SlideAction) -> RichSlideDeck {

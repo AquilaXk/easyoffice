@@ -62,19 +62,9 @@ impl AnimEffect {
         }
     }
 
-    /// An effect an ODP can hold (the presentation preset names of the ODF animation vocabulary the editor writes); the others
-    /// are left out of an ODP save, which says so.
+    /// An effect an ODP can hold (every non-motion-path effect maps to an ODF animation preset).
     pub const fn in_odp(self) -> bool {
-        matches!(
-            self,
-            Self::Appear
-                | Self::Fade
-                | Self::Fly
-                | Self::Wipe
-                | Self::Zoom
-                | Self::Spin
-                | Self::GrowShrink
-                | Self::MotionPath
-        )
+        let _ = self;
+        true
     }
 }

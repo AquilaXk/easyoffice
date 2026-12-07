@@ -204,8 +204,15 @@ fn a_deck_with_columns_outside_the_limits_is_refused_on_save() {
 }
 
 #[test]
-fn an_odp_save_says_the_columns_are_not_kept() {
-    let with = odp_unsaved_extras_warnings(&deck(ext_with(Some(cols(2, 3_600)))));
-    assert!(with.iter().any(|w| w.contains("텍스트 열 2개")), "{with:?}");
+fn an_odp_save_keeps_the_columns_without_loss_warnings() {
+    let d = deck(ext_with(Some(cols(2, 3_600))));
+    let with = odp_unsaved_extras_warnings(&d);
+    assert!(with.is_empty(), "{with:?}");
+    let bytes = easyoffice_formats::OdfCodec::pack_odp_rich(&d).expect("odp pack");
+    let back = easyoffice_formats::OdfCodec::unpack_odp_rich(&bytes).expect("odp unpack");
+    assert_eq!(
+        back.slides[0].ext.fx_of("t1").and_then(|f| f.text_cols),
+        Some(cols(2, 3_600))
+    );
     assert!(odp_unsaved_extras_warnings(&deck(SlideExt::default())).is_empty());
 }

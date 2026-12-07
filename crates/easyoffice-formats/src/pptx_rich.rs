@@ -687,6 +687,10 @@ pub fn pack_pptx_rich(
     let mut comment_parts: HashMap<usize, String> = crate::pptx_comments::slide_comment_parts(deck)
         .into_iter()
         .collect();
+    let mut modern_comment_parts: HashMap<usize, String> =
+        crate::pptx_comments::slide_modern_comment_parts(deck)
+            .into_iter()
+            .collect();
 
     for (idx, slide) in deck.slides.iter().enumerate() {
         let n = idx + 1;
@@ -829,7 +833,19 @@ pub fn pack_pptx_rich(
                 "comments",
                 format!("../comments/comment{n}.xml"),
             ));
+            next_rel += 1;
             slide_entries.push((format!("ppt/comments/comment{n}.xml"), xml.into_bytes()));
+        }
+        if let Some(mxml) = modern_comment_parts.remove(&n) {
+            s_rels.push((
+                format!("rId{next_rel}"),
+                crate::pptx_comments::MODERN_COMMENTS_REL,
+                format!("../comments/modernComment{n}.xml"),
+            ));
+            slide_entries.push((
+                format!("ppt/comments/modernComment{n}.xml"),
+                mxml.into_bytes(),
+            ));
         }
         slide_entries.push((
             format!("ppt/slides/_rels/slide{n}.xml.rels"),

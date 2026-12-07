@@ -119,25 +119,38 @@ fn a_direction_or_place_outside_the_lists_refuses_the_save() {
 }
 
 #[test]
-fn the_comments_of_a_slide_come_back_from_pptx_and_an_odp_save_says_it_leaves_them_out() {
+fn the_comments_of_a_slide_come_back_from_pptx_and_odp() {
     let comments = r#","comments":[{"author":"김하나","text":"첫 메모\n둘째 줄","date":"2026-12-04T10:30:00"},{"author":"이둘","text":"다른 메모","date":""}]"#;
-    let deck = decoded("pptx", &save_req("pptx", "blank", "", comments));
-    let list = field(&slide0(&deck), "comments")
-        .as_array()
-        .unwrap()
-        .to_vec();
-    assert_eq!(list.len(), 2);
-    let first = list[0].as_object().unwrap();
-    assert_eq!(field(first, "author").as_str(), Some("김하나"));
-    assert_eq!(field(first, "text").as_str(), Some("첫 메모\n둘째 줄"));
-    assert_eq!(field(first, "date").as_str(), Some("2026-12-04T10:30:00"));
-    assert_eq!(
-        field(list[1].as_object().unwrap(), "date").as_str(),
-        Some("")
-    );
-    let odp = saved(&save_req("odp", "blank", "", comments));
-    let warnings = format!("{:?}", field(&odp, "warnings"));
-    assert!(warnings.contains("메모 2개"), "{warnings}");
+    for target in ["pptx", "odp"] {
+        let save = saved(&save_req(target, "blank", "", comments));
+        if target == "odp" {
+            let warnings = format!("{:?}", field(&save, "warnings"));
+            assert!(!warnings.contains("메모"), "{warnings}");
+        }
+        let deck = decoded(target, &save_req(target, "blank", "", comments));
+        let list = field(&slide0(&deck), "comments")
+            .as_array()
+            .unwrap()
+            .to_vec();
+        assert_eq!(list.len(), 2, "{target}");
+        let first = list[0].as_object().unwrap();
+        assert_eq!(field(first, "author").as_str(), Some("김하나"), "{target}");
+        assert_eq!(
+            field(first, "text").as_str(),
+            Some("첫 메모\n둘째 줄"),
+            "{target}"
+        );
+        assert_eq!(
+            field(first, "date").as_str(),
+            Some("2026-12-04T10:30:00"),
+            "{target}"
+        );
+        assert_eq!(
+            field(list[1].as_object().unwrap(), "date").as_str(),
+            Some(""),
+            "{target}"
+        );
+    }
 }
 
 #[test]

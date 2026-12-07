@@ -56,7 +56,7 @@ pub use text_fx::{
     MAX_PATH_COORD, MAX_REFLECTION_DIST_PT, MAX_WARP_ADJ, MAX_WARP_ADJUSTS, TEXT_WARP_PRESETS,
 };
 use transition::validate_transition_timing;
-pub use transition::MAX_TRANSITION_MS;
+pub use transition::{SlideTransition, MAX_TRANSITION_MS};
 
 pub const MAX_SLIDE_GROUPS: usize = 64;
 pub const MAX_GROUP_NESTING: usize = 8;
@@ -490,62 +490,6 @@ pub struct SlideExt {
     pub bullet_levels: Vec<u8>,
     /// The 메모 of the slide in the order they were written, PD-449 (see `rich_slide_ext/comments.rs`).
     pub comments: Vec<SlideComment>,
-}
-
-/// Slide transition effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SlideTransition {
-    #[default]
-    None,
-    Fade,
-    Push,
-    Zoom,
-    Wipe,
-    Split,
-    Cover,
-    Pull,
-    RandomBar,
-}
-
-impl SlideTransition {
-    /// Every transition the editor offers, in the order of its list.
-    pub const ALL: [Self; 9] = [
-        Self::None,
-        Self::Fade,
-        Self::Push,
-        Self::Wipe,
-        Self::Split,
-        Self::Cover,
-        Self::Pull,
-        Self::Zoom,
-        Self::RandomBar,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Fade => "fade",
-            Self::Push => "push",
-            Self::Zoom => "zoom",
-            Self::Wipe => "wipe",
-            Self::Split => "split",
-            Self::Cover => "cover",
-            Self::Pull => "pull",
-            Self::RandomBar => "randomBar",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        let t = s.trim();
-        Self::ALL
-            .into_iter()
-            .find(|v| v.as_str().eq_ignore_ascii_case(t))
-    }
-
-    /// True when the effect has a side it comes from (`p:push`, `p:wipe`, `p:cover`, `p:pull` carry `dir`).
-    pub const fn has_side(self) -> bool {
-        matches!(self, Self::Push | Self::Wipe | Self::Cover | Self::Pull)
-    }
 }
 
 /// Longest wait before an automatic advance (one day in milliseconds).

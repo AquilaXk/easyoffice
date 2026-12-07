@@ -10,14 +10,19 @@ use crate::odp_ext_write::{
 };
 use crate::odp_media::plugin_xml;
 use crate::odp_parity_ext::{odp_crop_attr, page_names, presentation_settings_xml};
+use crate::odp_rich_extras::{
+    shape_warp_attrs, text_body_attrs, text_cols_child, textbox_warp_xml, write_action_listeners,
+    write_annotations,
+};
 pub use crate::odp_rich_read::unpack_odp_rich;
-use crate::odp_text_style::char_attrs;
+use crate::odp_text_style::char_attrs_raw;
 use crate::odp_transition::{sound_xml, transition_attrs};
 use crate::pptx_master::{odp_layout_boxes_pt, slide_placeholder_visibility};
 use crate::rich_image_writers::MediaParts;
 use crate::rich_slide::{RichSlideDeck, SlideBox, SlideElement, SlideMasterLayout, SlideTextAlign};
 use crate::rich_slide_ext::{
     hex6, ElementFx, SlideBullet, SlideElementFill, SlideExt, SlideNode, SlideParaFmt,
+    MAX_SLIDE_OUTLINE_LEVEL,
 };
 use crate::rich_slide_media::ClipParts;
 use crate::rich_slide_table::{cover_map, CellCover};
@@ -32,6 +37,8 @@ const ODP_CONTENT_NS: &str = concat!(
     "xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" ",
     "xmlns:xlink=\"http://www.w3.org/1999/xlink\" ",
     "xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" ",
+    "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" ",
+    "xmlns:script=\"urn:oasis:names:tc:opendocument:xmlns:script:1.0\" ",
     "xmlns:presentation=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\" ",
     "xmlns:smil=\"urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0\" ",
     "xmlns:anim=\"urn:oasis:names:tc:opendocument:xmlns:animation:1.0\""
@@ -139,7 +146,16 @@ impl StyleGen {
             self.auto_xml
                 .push_str(&odp_crop_attr(fx.and_then(|f| f.crop), r));
         }
-        self.auto_xml.push_str("/></style:style>");
+        self.auto_xml.push_str(&text_body_attrs(fx));
+        let cols_xml = text_cols_child(fx);
+        if cols_xml.is_empty() {
+            self.auto_xml.push_str("/></style:style>");
+        } else {
+            let _ = write!(
+                self.auto_xml,
+                ">{cols_xml}</style:graphic-properties></style:style>"
+            );
+        }
         id
     }
 
@@ -148,6 +164,47 @@ impl StyleGen {
         let xml = list_style_xml(&id, bullet)?;
         self.auto_xml.push_str(&xml);
         Some(id)
+    }
+
+    fn add_para_style(&mut self, align: SlideTextAlign, para: Option<&SlideParaFmt>) -> String {
+        let pid = self.next_id("P");
+        let attrs = para_attrs(align, para);
+        let _ = write!(
+            self.auto_xml,
+            "<style:style style:name=\"{pid}\" style:family=\"paragraph\"><style:paragraph-properties{attrs}/></style:style>"
+        );
+        pid
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "ODP text style emitter takes font size, BIU flags, color, Latin/East Asian faces, strike, and spacing"
+    )]
+    fn add_text_style(
+        &mut self,
+        font_pt: f64,
+        biu: (bool, bool, bool),
+        color: Option<&str>,
+        latin: Option<&str>,
+        east: Option<&str>,
+        strike: bool,
+        spacing_cpt: Option<i32>,
+    ) -> String {
+        let tid = self.next_id("T");
+        let fw = if biu.0 { "bold" } else { "normal" };
+        let fs = if biu.1 { "italic" } else { "normal" };
+        let ul = if biu.2 { "solid" } else { "none" };
+        let clr = color
+            .map(|h| format!(" fo:color=\"#{}\"", hex6(h)))
+            .unwrap_or_default();
+        let latin = XmlSanitizer::escape(latin.unwrap_or("맑은 고딕"));
+        let east = XmlSanitizer::escape(east.unwrap_or("맑은 고딕"));
+        let chars = char_attrs_raw(strike, spacing_cpt);
+        let _ = write!(
+            self.auto_xml,
+            "<style:style style:name=\"{tid}\" style:family=\"text\"><style:text-properties style:font-name=\"{latin}\" fo:font-family=\"{latin}\" style:font-name-asian=\"{east}\" style:font-family-asian=\"{east}\" fo:font-size=\"{font_pt:.2}pt\" style:font-size-asian=\"{font_pt:.2}pt\" fo:font-weight=\"{fw}\" style:font-weight-asian=\"{fw}\" fo:font-style=\"{fs}\" style:font-style-asian=\"{fs}\" style:text-underline-style=\"{ul}\"{clr}{chars}/></style:style>"
+        );
+        tid
     }
 
     fn add_para_text(
@@ -159,26 +216,15 @@ impl StyleGen {
         para: Option<&SlideParaFmt>,
         fx: Option<&ElementFx>,
     ) -> (String, String) {
-        let pid = self.next_id("P");
-        let attrs = para_attrs(align, para);
-        let _ = write!(self.auto_xml, "<style:style style:name=\"{pid}\" style:family=\"paragraph\"><style:paragraph-properties{attrs}/></style:style>");
-
-        let tid = self.next_id("T");
-        let fw = if biu.0 { "bold" } else { "normal" };
-        let fs = if biu.1 { "italic" } else { "normal" };
-        let ul = if biu.2 { "solid" } else { "none" };
-        let clr = color
-            .map(|h| format!(" fo:color=\"#{h}\""))
-            .unwrap_or_default();
-        let latin = XmlSanitizer::escape(fx.and_then(|f| f.font.as_deref()).unwrap_or("맑은 고딕"));
-        let east = XmlSanitizer::escape(
-            fx.and_then(|f| f.east_font.as_deref())
-                .unwrap_or("맑은 고딕"),
-        );
-        let chars = char_attrs(fx);
-        let _ = write!(
-            self.auto_xml,
-            "<style:style style:name=\"{tid}\" style:family=\"text\"><style:text-properties style:font-name=\"{latin}\" fo:font-family=\"{latin}\" style:font-name-asian=\"{east}\" style:font-family-asian=\"{east}\" fo:font-size=\"{font_pt:.2}pt\" style:font-size-asian=\"{font_pt:.2}pt\" fo:font-weight=\"{fw}\" style:font-weight-asian=\"{fw}\" fo:font-style=\"{fs}\" style:font-style-asian=\"{fs}\" style:text-underline-style=\"{ul}\"{clr}{chars}/></style:style>"
+        let pid = self.add_para_style(align, para);
+        let tid = self.add_text_style(
+            font_pt,
+            biu,
+            color,
+            fx.and_then(|f| f.font.as_deref()),
+            fx.and_then(|f| f.east_font.as_deref()),
+            fx.is_some_and(|f| f.strike),
+            fx.and_then(|f| f.spacing_cpt),
         );
         (pid, tid)
     }
@@ -217,6 +263,8 @@ struct PageEmit<'a> {
     ext: &'a SlideExt,
     /// ODF ids of the elements and groups an animation points at.
     ids: &'a HashMap<String, String>,
+    /// Page names of all slides in deck order (for `presentation:event-listener` slide jumps).
+    pages: &'a [String],
 }
 
 impl PageEmit<'_> {
@@ -251,6 +299,80 @@ impl PageEmit<'_> {
         fx: Option<&ElementFx>,
     ) {
         let (align, pt, biu, color) = look;
+        if let Some(rich) = fx.filter(|f| !f.paragraphs.is_empty()) {
+            let def_latin = rich.font.as_deref();
+            let def_east = rich.east_font.as_deref();
+            for p in &rich.paragraphs {
+                let p_align = p.align.unwrap_or(align);
+                let p_fmt = p.para.as_ref().or(para);
+                let pid = self.sg.add_para_style(p_align, p_fmt);
+                let list = p_fmt.and_then(|f| self.sg.add_list(f.bullet));
+                if let Some(l) = &list {
+                    let _ = write!(
+                        self.body,
+                        "<text:list text:style-name=\"{l}\"><text:list-item>"
+                    );
+                }
+                let lvl = p.level.min(MAX_SLIDE_OUTLINE_LEVEL);
+                if lvl > 0 {
+                    let _ = write!(
+                        self.body,
+                        "<text:h text:outline-level=\"{}\" text:style-name=\"{pid}\">",
+                        lvl + 1
+                    );
+                } else {
+                    let _ = write!(self.body, "<text:p text:style-name=\"{pid}\">");
+                }
+                if p.runs.is_empty() {
+                    let tid = self.sg.add_text_style(
+                        pt,
+                        biu,
+                        color,
+                        def_latin,
+                        def_east,
+                        rich.strike,
+                        rich.spacing_cpt,
+                    );
+                    let _ = write!(
+                        self.body,
+                        "<text:span text:style-name=\"{tid}\"></text:span>"
+                    );
+                } else {
+                    for run in &p.runs {
+                        let tid = self.sg.add_text_style(
+                            run.font_size_pt.unwrap_or(pt),
+                            (
+                                run.bold.unwrap_or(biu.0),
+                                run.italic.unwrap_or(biu.1),
+                                run.underline.unwrap_or(biu.2),
+                            ),
+                            run.color.as_deref().or(color),
+                            run.font.as_deref().or(def_latin),
+                            run.east_font.as_deref().or(def_east),
+                            run.strike.unwrap_or(rich.strike),
+                            run.spacing_cpt.or(rich.spacing_cpt),
+                        );
+                        let _ = write!(self.body, "<text:span text:style-name=\"{tid}\">");
+                        for (i, seg) in run.text.split('\n').enumerate() {
+                            if i > 0 {
+                                self.body.push_str("<text:line-break/>");
+                            }
+                            self.body.push_str(&XmlSanitizer::escape(seg));
+                        }
+                        self.body.push_str("</text:span>");
+                    }
+                }
+                if lvl > 0 {
+                    self.body.push_str("</text:h>");
+                } else {
+                    self.body.push_str("</text:p>");
+                }
+                if list.is_some() {
+                    self.body.push_str("</text:list-item></text:list>");
+                }
+            }
+            return;
+        }
         let (pid, tid) = self.sg.add_para_text(align, pt, biu, color, para, fx);
         let list = para.and_then(|p| self.sg.add_list(p.bullet));
         push_styled_paras(&mut self.body, text, (&pid, &tid), list.as_deref());
@@ -305,7 +427,15 @@ impl PageEmit<'_> {
                     para,
                     fx,
                 );
-                self.body.push_str("</draw:text-box></draw:frame>");
+                self.body.push_str("</draw:text-box>");
+                self.body.push_str(&textbox_warp_xml(
+                    fx.and_then(|f| f.text_fx.as_ref())
+                        .and_then(|t| t.warp.as_ref()),
+                ));
+                if let Some(act) = fx.map(|f| f.action) {
+                    write_action_listeners(&mut self.body, act, self.pages);
+                }
+                self.body.push_str("</draw:frame>");
             }
             SlideElement::Shape {
                 id,
@@ -338,9 +468,13 @@ impl PageEmit<'_> {
                         f.flip_h, f.flip_v
                     )
                 });
+                let warp = shape_warp_attrs(
+                    fx.and_then(|f| f.text_fx.as_ref())
+                        .and_then(|t| t.warp.as_ref()),
+                );
                 let _ = write!(
                     self.body,
-                    "<draw:custom-shape draw:name=\"{}\"{idx} draw:style-name=\"{gid}\" {}><draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{}\"{mirror}/>",
+                    "<draw:custom-shape draw:name=\"{}\"{idx} draw:style-name=\"{gid}\" {}><draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{}\"{mirror}{warp}/>",
                     self.name_of(id), place_attrs(*rect, fx), shape_type.odf_type()
                 );
                 self.texts(
@@ -360,6 +494,9 @@ impl PageEmit<'_> {
                         "<svg:desc>{}</svg:desc>",
                         XmlSanitizer::escape(alt)
                     );
+                }
+                if let Some(act) = fx.map(|f| f.action) {
+                    write_action_listeners(&mut self.body, act, self.pages);
                 }
                 self.body.push_str("</draw:custom-shape>");
             }
@@ -406,9 +543,13 @@ impl PageEmit<'_> {
                     .unwrap_or_default();
                 let _ = write!(
                     self.body,
-                    "<draw:frame draw:name=\"{}\"{idx}{style} {}>{plugin}<draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/><svg:desc>{}</svg:desc></draw:frame>",
+                    "<draw:frame draw:name=\"{}\"{idx}{style} {}>{plugin}<draw:image xlink:href=\"{}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/><svg:desc>{}</svg:desc>",
                     self.name_of(id), place_attrs(*rect, fx), mref.path, XmlSanitizer::escape(desc)
                 );
+                if let Some(act) = fx.map(|f| f.action) {
+                    write_action_listeners(&mut self.body, act, self.pages);
+                }
+                self.body.push_str("</draw:frame>");
             }
             SlideElement::Table {
                 id,
@@ -464,7 +605,11 @@ impl PageEmit<'_> {
                     }
                     self.body.push_str("</table:table-row>");
                 }
-                self.body.push_str("</table:table></draw:frame>");
+                self.body.push_str("</table:table>");
+                if let Some(act) = fx.map(|f| f.action) {
+                    write_action_listeners(&mut self.body, act, self.pages);
+                }
+                self.body.push_str("</draw:frame>");
             }
             SlideElement::Chart {
                 id,
@@ -487,9 +632,13 @@ impl PageEmit<'_> {
                     .unwrap_or_default();
                 let _ = write!(
                     self.body,
-                    "<draw:frame draw:name=\"{}\"{idx} {}><draw:object xlink:href=\"./Object {c_num}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>{desc}</draw:frame>",
+                    "<draw:frame draw:name=\"{}\"{idx} {}><draw:object xlink:href=\"./Object {c_num}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>{desc}",
                     self.name_of(id), place_attrs(*rect, None)
                 );
+                if let Some(act) = fx.map(|f| f.action) {
+                    write_action_listeners(&mut self.body, act, self.pages);
+                }
+                self.body.push_str("</draw:frame>");
             }
         }
     }
@@ -612,6 +761,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
             charts: &mut charts,
             ext: &slide.ext,
             ids: &ids,
+            pages: &pages,
         };
         for node in slide.ext.layout(&slide.elements) {
             em.node(&node, &slide.elements);
@@ -619,6 +769,7 @@ pub fn pack_odp_rich(deck: &RichSlideDeck) -> Result<Vec<u8>, EasyOfficeError> {
         em.footer(deck.stage_dimensions_emu());
         body = em.body;
         push_timeline(&mut body, &slide.ext.anims, &ids);
+        write_annotations(&mut body, &slide.ext.comments);
         if !slide.notes.is_empty() {
             body.push_str("<presentation:notes><draw:frame><draw:text-box>");
             for line in slide.notes.split('\n') {

@@ -200,16 +200,26 @@ select:focus-visible,
 /* Slide transitions of the show (`W3C CSS Transforms` / `ECMA-376-1` §19.5, `PD-398` / `PD-415`). Directional
    slides translate by 150% from the side, fade animates opacity, and zoom scales from 0.2; `data-dir` encodes the
    OOXML target direction (`l` enters from the right). */
-.slide-show-frame { --tx: 150%; --ty: 0%; --inset-from: 0 0 0 100%; --bars-from: 0 50% 0 50%; }
-.slide-show-frame[data-dir="r"] { --tx: -150%; --inset-from: 0 100% 0 0; }
-.slide-show-frame[data-dir="u"] { --tx: 0%; --ty: 150%; --inset-from: 100% 0 0 0; --bars-from: 50% 0 50% 0; }
-.slide-show-frame[data-dir="d"] { --tx: 0%; --ty: -150%; --inset-from: 0 0 100% 0; --bars-from: 50% 0 50% 0; }
+.slide-show-frame { --tx: 150%; --ty: 0%; --inset-from: 0 0 0 100%; --bars-from: 0 50% 0 50%; --rot-y: 85deg; --rot-x: 0deg; --flip-y: 180deg; }
+.slide-show-frame[data-dir="r"] { --tx: -150%; --inset-from: 0 100% 0 0; --rot-y: -85deg; --flip-y: -180deg; }
+.slide-show-frame[data-dir="u"] { --tx: 0%; --ty: 150%; --inset-from: 100% 0 0 0; --bars-from: 50% 0 50% 0; --rot-y: 0deg; --rot-x: -85deg; }
+.slide-show-frame[data-dir="d"] { --tx: 0%; --ty: -150%; --inset-from: 0 0 100% 0; --bars-from: 50% 0 50% 0; --rot-y: 0deg; --rot-x: 85deg; }
 @keyframes slide-show-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slide-show-push { from { transform: translate(var(--tx), var(--ty)); } to { transform: none; } }
 @keyframes slide-show-wipe { from { clip-path: inset(var(--inset-from)); } to { clip-path: inset(0 0 0 0); } }
 @keyframes slide-show-split { from { clip-path: inset(var(--bars-from)); } to { clip-path: inset(0 0 0 0); } }
 @keyframes slide-show-zoom { from { transform: scale(0.2); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes slide-show-bars { from { opacity: 0; } 20% { opacity: 1; } 35% { opacity: 0.2; } 55% { opacity: 1; } 70% { opacity: 0.4; } to { opacity: 1; } }
+@keyframes slide-show-cube { from { transform: perspective(1200px) rotateY(var(--rot-y)) rotateX(var(--rot-x)) scale(0.86); opacity: 0.2; } to { transform: perspective(1200px) none; opacity: 1; } }
+@keyframes slide-show-rotate { from { transform: perspective(1200px) translate(calc(var(--tx) * 0.25), calc(var(--ty) * 0.25)) rotateY(var(--rot-y)) rotateX(var(--rot-x)); opacity: 0.15; } to { transform: perspective(1200px) none; opacity: 1; } }
+@keyframes slide-show-flip { from { transform: perspective(1200px) rotateY(var(--flip-y)) scale(0.88); opacity: 0.15; } to { transform: perspective(1200px) none; opacity: 1; } }
+@keyframes slide-show-gallery { from { transform: perspective(1200px) translateX(calc(var(--tx) * 0.45)) rotateY(calc(var(--rot-y) * -0.45)) scale(0.82); opacity: 0.25; } to { transform: perspective(1200px) none; opacity: 1; } }
+@keyframes slide-show-doors { from { transform: perspective(1200px) scale(0.85); clip-path: inset(var(--bars-from)); opacity: 0.25; } to { transform: perspective(1200px) none; clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes slide-show-window { from { transform: perspective(1200px) scale(1.14); clip-path: inset(var(--bars-from)); opacity: 0.25; } to { transform: perspective(1200px) none; clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes slide-show-vortex { from { transform: perspective(1200px) rotate(180deg) rotateY(var(--rot-y)) scale(0.35); opacity: 0; } to { transform: perspective(1200px) none; opacity: 1; } }
+@keyframes slide-show-ripple { from { clip-path: circle(4% at 50% 50%); transform: scale(1.04); opacity: 0.3; } 60% { transform: scale(0.99); } to { clip-path: circle(100% at 50% 50%); transform: none; opacity: 1; } }
+@keyframes slide-show-honeycomb { from { clip-path: polygon(50% 35%, 63% 43%, 63% 57%, 50% 65%, 37% 57%, 37% 43%); transform: scale(0.75); opacity: 0.15; } to { clip-path: polygon(50% -60%, 160% 0%, 160% 100%, 50% 160%, -60% 100%, -60% 0%); transform: none; opacity: 1; } }
+@keyframes slide-show-flash { from { filter: brightness(2.8); opacity: 0; } 45% { filter: brightness(2.0); opacity: 1; } to { filter: none; opacity: 1; } }
 /* Motion is opt-in: reduced-motion users get no transitions or hint fade. */
 @media (prefers-reduced-motion: no-preference) {
   /* `--slide-trans-dur` is the run time the slide sets (`p14:dur`, PD-443); a slide without one runs 0.4 s. */
@@ -219,6 +229,16 @@ select:focus-visible,
   .slide-show-frame[data-transition="split"] { animation: slide-show-split var(--slide-trans-dur, 0.4s) ease; }
   .slide-show-frame[data-transition="zoom"] { animation: slide-show-zoom var(--slide-trans-dur, 0.4s) ease; }
   .slide-show-frame[data-transition="randomBar"] { animation: slide-show-bars var(--slide-trans-dur, 0.4s) steps(6, end); }
+  .slide-show-frame[data-transition="cube"] { animation: slide-show-cube var(--slide-trans-dur, 0.6s) ease; }
+  .slide-show-frame[data-transition="rotate"] { animation: slide-show-rotate var(--slide-trans-dur, 0.6s) ease; }
+  .slide-show-frame[data-transition="flip"] { animation: slide-show-flip var(--slide-trans-dur, 0.6s) ease; }
+  .slide-show-frame[data-transition="gallery"] { animation: slide-show-gallery var(--slide-trans-dur, 0.6s) ease; }
+  .slide-show-frame[data-transition="doors"] { animation: slide-show-doors var(--slide-trans-dur, 0.6s) ease; }
+  .slide-show-frame[data-transition="window"] { animation: slide-show-window var(--slide-trans-dur, 0.6s) ease; }
+  .slide-show-frame[data-transition="vortex"] { animation: slide-show-vortex var(--slide-trans-dur, 0.7s) ease; }
+  .slide-show-frame[data-transition="ripple"] { animation: slide-show-ripple var(--slide-trans-dur, 0.7s) ease; }
+  .slide-show-frame[data-transition="honeycomb"] { animation: slide-show-honeycomb var(--slide-trans-dur, 0.7s) ease; }
+  .slide-show-frame[data-transition="flash"] { animation: slide-show-flash var(--slide-trans-dur, 0.5s) ease; }
 }
 /* 전환·애니메이션 미리 보기 (PD-443): the slide of the show drawn over the stage, once. */
 .slide-preview-layer { position: absolute; inset: 0; z-index: 30; overflow: hidden; background: var(--doc-paper); cursor: default; }

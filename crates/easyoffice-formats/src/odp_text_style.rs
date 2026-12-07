@@ -59,18 +59,15 @@ impl OdfTextStyle {
     }
 }
 
-/// `style:text-line-through-*` and `fo:letter-spacing` attributes of the element's text (each with a leading space).
-pub(crate) fn char_attrs(fx: Option<&ElementFx>) -> String {
-    let Some(fx) = fx else {
-        return String::new();
-    };
+/// `style:text-line-through-*` and `fo:letter-spacing` attributes for a run or element (each with a leading space).
+pub(crate) fn char_attrs_raw(strike: bool, spacing_cpt: Option<i32>) -> String {
     let mut out = String::new();
-    if fx.strike {
+    if strike {
         out.push_str(
             " style:text-line-through-style=\"solid\" style:text-line-through-type=\"single\"",
         );
     }
-    if let Some(cpt) = fx.spacing_cpt.filter(|v| *v != 0) {
+    if let Some(cpt) = spacing_cpt.filter(|v| *v != 0) {
         let cpt = cpt.clamp(-MAX_SPACING_CPT, MAX_SPACING_CPT);
         let _ = write!(
             out,

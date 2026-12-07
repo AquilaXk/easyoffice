@@ -207,11 +207,17 @@ fn names_parse_back_and_foreign_names_do_not() {
 }
 
 #[test]
-fn an_odp_save_says_the_direction_and_place_are_not_kept() {
-    let with = odp_unsaved_extras_warnings(&deck(ext_with(Some(SlideTextDir::Rotate90), None)));
-    assert!(
-        with.iter().any(|w| w.contains("글 방향·세로 맞춤 2개")),
-        "{with:?}"
-    );
+fn an_odp_save_keeps_the_direction_and_place_without_loss_warnings() {
+    let d = deck(ext_with(
+        Some(SlideTextDir::Rotate90),
+        Some(SlideTextAnchor::Bottom),
+    ));
+    let with = odp_unsaved_extras_warnings(&d);
+    assert!(with.is_empty(), "{with:?}");
+    let bytes = easyoffice_formats::OdfCodec::pack_odp_rich(&d).expect("odp pack");
+    let back = easyoffice_formats::OdfCodec::unpack_odp_rich(&bytes).expect("odp unpack");
+    let fx = back.slides[0].ext.fx_of("t1").expect("t1 fx");
+    assert_eq!(fx.text_dir, Some(SlideTextDir::Rotate90));
+    assert_eq!(fx.text_anchor, Some(SlideTextAnchor::Bottom));
     assert!(odp_unsaved_extras_warnings(&deck(SlideExt::default())).is_empty());
 }

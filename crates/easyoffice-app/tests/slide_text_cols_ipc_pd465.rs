@@ -105,11 +105,23 @@ fn columns_outside_the_limits_refuse_the_save() {
 }
 
 #[test]
-fn an_odp_save_says_the_columns_are_left_out() {
-    let el = text(r#","textCols":{"count":2,"spacingCpt":0}"#);
+fn an_odp_save_round_trips_columns_without_loss_warnings() {
+    let el = text(r#","textCols":{"count":2,"spacingCpt":3600}"#);
     let odp = saved(&save_req("odp", &el));
     let warnings = format!("{:?}", field(&odp, "warnings"));
-    assert!(warnings.contains("텍스트 열 1개"), "{warnings}");
+    assert!(!warnings.contains("텍스트 열"), "{warnings}");
+    let round = first_element(&decoded(&save_req("odp", &el)));
+    let tc = StrictJsonValue::get_field(&round, "textCols")
+        .and_then(|v| v.as_object())
+        .expect("textCols in ODP");
+    assert_eq!(
+        StrictJsonValue::get_field(tc, "count").and_then(|v| v.as_u64()),
+        Some(2)
+    );
+    assert_eq!(
+        StrictJsonValue::get_field(tc, "spacingCpt").and_then(|v| v.as_u64()),
+        Some(3600)
+    );
 }
 
 #[test]

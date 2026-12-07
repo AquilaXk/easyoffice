@@ -1,0 +1,771 @@
+//! PD-473: ODP full parity (7 new animations + options, `presentation:event-listener` actions,
+//! `office:annotation` comments, `style:writing-mode` / `draw:textarea-vertical-align` /
+//! `style:columns`, per-run rich paragraphs, Fontwork text warp), PPTX modern comments
+//! (`ppt/authors.xml`, `ppt/comments/modernComment*.xml`), and `p14:*` 3D/extended slide
+//! transitions across PPTX, ODP, and hostile inputs.
+
+use easyoffice_formats::{
+    odp_unsaved_extras_warnings, AnimClass, AnimDir, AnimEffect, AnimStart, OdfCodec, OoxmlCodec,
+    RichSlide, RichSlideDeck, SlideAction, SlideAnim, SlideBox, SlideBullet, SlideComment,
+    SlideElement, SlideExt, SlideJump, SlideParaFmt, SlideRichParagraph, SlideShapeType,
+    SlideTextAlign, SlideTextAnchor, SlideTextDir, SlideTextRun, SlideTransition, TextColumns,
+    TextEffects, TextGlow, TextWarp, ZipArchiveCodec, ZipSecurityPolicy, MAX_COMMENT_TEXT_BYTES,
+    MAX_SLIDE_COMMENTS, TEXT_WARP_PRESETS,
+};
+
+fn box_at(x: f64, y: f64) -> SlideBox {
+    SlideBox {
+        x,
+        y,
+        w: 320.0,
+        h: 120.0,
+    }
+}
+
+fn textbox(id: &str, text: &str) -> SlideElement {
+    SlideElement::TextBox {
+        id: id.into(),
+        rect: box_at(40.0, 60.0),
+        text: text.into(),
+        font_size_pt: 20.0,
+        bold: false,
+        italic: false,
+        underline: false,
+        align: SlideTextAlign::Left,
+        color: Some("112233".into()),
+        fill: None,
+        role: None,
+    }
+}
+
+fn shape(id: &str, shape_type: SlideShapeType, text: &str) -> SlideElement {
+    SlideElement::Shape {
+        id: id.into(),
+        rect: box_at(400.0, 60.0),
+        shape_type,
+        text: text.into(),
+        fill: Some("EEF2FF".into()),
+        stroke: Some("2563EB".into()),
+        stroke_width_pt: 1.5,
+        color: Some("111111".into()),
+        font_size_pt: 16.0,
+        bold: false,
+        italic: false,
+        underline: false,
+        align: SlideTextAlign::Center,
+    }
+}
+
+fn zip_part(bytes: &[u8], path: &str) -> Option<String> {
+    ZipArchiveCodec::unpack(bytes, &ZipSecurityPolicy::default())
+        .expect("unpack")
+        .into_iter()
+        .find(|e| e.path == path)
+        .map(|e| String::from_utf8(e.data).expect("utf8"))
+}
+
+fn repack_mut(bytes: &[u8], path: &str, f: impl Fn(&str) -> String) -> Vec<u8> {
+    let entries: Vec<(String, Vec<u8>)> =
+        ZipArchiveCodec::unpack(bytes, &ZipSecurityPolicy::default())
+            .expect("unpack")
+            .into_iter()
+            .map(|e| {
+                if e.path == path {
+                    let s = String::from_utf8(e.data).expect("utf8");
+                    (e.path, f(&s).into_bytes())
+                } else {
+                    (e.path, e.data)
+                }
+            })
+            .collect();
+    ZipArchiveCodec::pack(&entries).expect("repack")
+}
+
+#[test]
+fn odp_round_trips_all_seven_new_animations_and_options() {
+    let cases = [
+        (AnimClass::Entrance, AnimEffect::Shape, 0),
+        (AnimClass::Entrance, AnimEffect::Shape, 1),
+        (AnimClass::Entrance, AnimEffect::Shape, 2),
+        (AnimClass::Entrance, AnimEffect::Shape, 3),
+        (AnimClass::Exit, AnimEffect::Shape, 2),
+        (AnimClass::Entrance, AnimEffect::Wheel, 1),
+        (AnimClass::Entrance, AnimEffect::Wheel, 2),
+        (AnimClass::Entrance, AnimEffect::Wheel, 3),
+        (AnimClass::Entrance, AnimEffect::Wheel, 4),
+        (AnimClass::Exit, AnimEffect::Wheel, 8),
+        (AnimClass::Entrance, AnimEffect::Split, 0),
+        (AnimClass::Entrance, AnimEffect::Split, 1),
+        (AnimClass::Entrance, AnimEffect::Split, 2),
+        (AnimClass::Exit, AnimEffect::Split, 3),
+        (AnimClass::Entrance, AnimEffect::Float, 0),
+        (AnimClass::Exit, AnimEffect::Float, 0),
+        (AnimClass::Emphasis, AnimEffect::Pulse, 0),
+        (AnimClass::Emphasis, AnimEffect::LineColor, 0),
+        (AnimClass::Emphasis, AnimEffect::Teeter, 0),
+    ];
+    let anims: Vec<SlideAnim> = cases
+        .iter()
+        .map(|&(class, effect, option)| SlideAnim {
+            target: "t1".into(),
+            class,
+            effect,
+            start: AnimStart::OnClick,
+            duration_ms: 750,
+            delay_ms: 100,
+            direction: AnimDir::Bottom,
+            option,
+            path: None,
+            trigger: None,
+            sound: None,
+        })
+        .collect();
+    let deck = RichSlideDeck {
+        title: "ODP 애니메이션".into(),
+        slides: vec![RichSlide {
+            title: "애니메이션".into(),
+            elements: vec![textbox("t1", "효과")],
+            ext: SlideExt {
+                anims,
+                ..SlideExt::default()
+            },
+            ..RichSlide::default()
+        }],
+        ..RichSlideDeck::default()
+    };
+    assert!(odp_unsaved_extras_warnings(&deck).is_empty());
+    let odp = OdfCodec::pack_odp_rich(&deck).expect("pack odp");
+    let back = OdfCodec::unpack_odp_rich(&odp).expect("unpack odp");
+    let got: Vec<(AnimClass, AnimEffect, u8)> = back.slides[0]
+        .ext
+        .anims
+        .iter()
+        .map(|a| (a.class, a.effect, a.option))
+        .collect();
+    assert_eq!(got, cases);
+
+    // Hostile wheel subtype falls back to valid default (4 spokes).
+    let evil = repack_mut(&odp, "content.xml", |x| {
+        x.replace(
+            "presentation:preset-sub-type=\"8\"",
+            "presentation:preset-sub-type=\"99\"",
+        )
+    });
+    let safe = OdfCodec::unpack_odp_rich(&evil).expect("opens");
+    assert_eq!(safe.slides[0].ext.anims[9].option, 4);
+}
+
+#[test]
+fn odp_round_trips_actions_and_blocks_hostile_event_listeners() {
+    let mut s0 = RichSlide {
+        title: "공통".into(),
+        elements: vec![
+            textbox("t1", "다음/점프"),
+            shape("s1", SlideShapeType::Rect, "이전/끝"),
+        ],
+        ..RichSlide::default()
+    };
+    s0.ext.fx_mut("t1").action = SlideAction {
+        click: Some(SlideJump::Slide(2)),
+        hover: Some(SlideJump::Next),
+    };
+    s0.ext.fx_mut("s1").action = SlideAction {
+        click: Some(SlideJump::First),
+        hover: Some(SlideJump::Last),
+    };
+    let s1 = RichSlide {
+        title: "공통".into(),
+        ..RichSlide::default()
+    };
+    let mut s2 = RichSlide {
+        title: "공통".into(),
+        elements: vec![textbox("t2", "뒤로")],
+        ..RichSlide::default()
+    };
+    s2.ext.fx_mut("t2").action = SlideAction {
+        click: Some(SlideJump::Previous),
+        hover: Some(SlideJump::Slide(0)),
+    };
+    let deck = RichSlideDeck {
+        title: "동작".into(),
+        slides: vec![s0, s1, s2],
+        ..RichSlideDeck::default()
+    };
+    assert!(odp_unsaved_extras_warnings(&deck).is_empty());
+    let odp = OdfCodec::pack_odp_rich(&deck).expect("pack odp");
+    let xml = zip_part(&odp, "content.xml").expect("content.xml");
+    assert!(xml.contains("presentation:event-listener"), "{xml}");
+    let back = OdfCodec::unpack_odp_rich(&odp).expect("unpack odp");
+    assert_eq!(
+        back.slides[0].ext.fx_of("t1").expect("t1").action,
+        SlideAction {
+            click: Some(SlideJump::Slide(2)),
+            hover: Some(SlideJump::Next),
+        }
+    );
+    assert_eq!(
+        back.slides[0].ext.fx_of("s1").expect("s1").action,
+        SlideAction {
+            click: Some(SlideJump::First),
+            hover: Some(SlideJump::Last),
+        }
+    );
+    assert_eq!(
+        back.slides[2].ext.fx_of("t2").expect("t2").action,
+        SlideAction {
+            click: Some(SlideJump::Previous),
+            hover: Some(SlideJump::Slide(0)),
+        }
+    );
+
+    // Hostile actions (`execute`, external URL, missing slide target) are dropped fail-closed.
+    let evil = repack_mut(&odp, "content.xml", |x| {
+        x.replace(
+            "presentation:action=\"first-page\"",
+            "presentation:action=\"execute\" xlink:href=\"file:///bin/sh\"",
+        )
+        .replace(
+            "presentation:action=\"last-page\"",
+            "presentation:action=\"show\" xlink:href=\"https://evil.example/x\"",
+        )
+        .replace(
+            "presentation:action=\"previous-page\"",
+            "presentation:action=\"show\" xlink:href=\"#no-such-page\"",
+        )
+    });
+    let safe = OdfCodec::unpack_odp_rich(&evil).expect("opens");
+    assert!(safe.slides[0]
+        .ext
+        .fx_of("s1")
+        .is_none_or(|f| f.action.is_none()));
+    assert_eq!(
+        safe.slides[2].ext.fx_of("t2").expect("t2").action.click,
+        None
+    );
+}
+
+#[test]
+fn odp_round_trips_comments_and_bounds_hostile_annotations() {
+    let deck = RichSlideDeck {
+        title: "메모".into(),
+        slides: vec![RichSlide {
+            title: "첫 장".into(),
+            ext: SlideExt {
+                comments: vec![
+                    SlideComment {
+                        author: "김하나".into(),
+                        text: "첫 줄\n둘째 줄".into(),
+                        date: "2026-12-07T10:30:00".into(),
+                    },
+                    SlideComment {
+                        author: "이둘".into(),
+                        text: "검토 완료".into(),
+                        date: String::new(),
+                    },
+                ],
+                ..SlideExt::default()
+            },
+            ..RichSlide::default()
+        }],
+        ..RichSlideDeck::default()
+    };
+    assert!(odp_unsaved_extras_warnings(&deck).is_empty());
+    let odp = OdfCodec::pack_odp_rich(&deck).expect("pack odp");
+    let xml = zip_part(&odp, "content.xml").expect("content.xml");
+    assert!(xml.contains("<office:annotation "), "{xml}");
+    let back = OdfCodec::unpack_odp_rich(&odp).expect("unpack odp");
+    assert_eq!(back.slides[0].ext.comments, deck.slides[0].ext.comments);
+    assert!(back.settings.comment_loss.warnings().is_empty());
+
+    // Hostile flood + unreadable annotations are bounded fail-closed.
+    let one =
+        "<office:annotation><dc:creator>홍길동</dc:creator><text:p>x</text:p></office:annotation>";
+    let bad = format!(
+        "<office:annotation><dc:creator></dc:creator><text:p>무명</text:p></office:annotation>\
+         <office:annotation><dc:creator>홍</dc:creator><text:p>{}</text:p></office:annotation>",
+        "a".repeat(MAX_COMMENT_TEXT_BYTES + 10)
+    );
+    let evil = repack_mut(&odp, "content.xml", |x| {
+        x.replace(
+            "</draw:page>",
+            &format!("{bad}{}</draw:page>", one.repeat(MAX_SLIDE_COMMENTS + 5)),
+        )
+    });
+    let safe = OdfCodec::unpack_odp_rich(&evil).expect("opens");
+    assert_eq!(safe.slides[0].ext.comments.len(), MAX_SLIDE_COMMENTS);
+    assert_eq!(safe.settings.comment_loss.unreadable, 2);
+    assert_eq!(safe.settings.comment_loss.over_limit, 7);
+}
+
+#[test]
+fn odp_round_trips_text_dir_anchor_columns_and_rejects_hostile_values() {
+    for dir in [
+        SlideTextDir::Rotate90,
+        SlideTextDir::Rotate270,
+        SlideTextDir::Stacked,
+    ] {
+        for anchor in [
+            SlideTextAnchor::Top,
+            SlideTextAnchor::Middle,
+            SlideTextAnchor::Bottom,
+        ] {
+            let mut s = RichSlide {
+                title: "서식".into(),
+                elements: vec![
+                    textbox("t1", "글상자"),
+                    shape("s1", SlideShapeType::RoundRect, "도형"),
+                ],
+                ..RichSlide::default()
+            };
+            for id in ["t1", "s1"] {
+                let fx = s.ext.fx_mut(id);
+                fx.text_dir = Some(dir);
+                fx.text_anchor = Some(anchor);
+                fx.text_cols = Some(TextColumns {
+                    count: 3,
+                    spacing_cpt: 1_800,
+                });
+            }
+            let deck = RichSlideDeck {
+                title: "텍스트 본문".into(),
+                slides: vec![s],
+                ..RichSlideDeck::default()
+            };
+            assert!(odp_unsaved_extras_warnings(&deck).is_empty());
+            let odp = OdfCodec::pack_odp_rich(&deck).expect("pack odp");
+            let back = OdfCodec::unpack_odp_rich(&odp).expect("unpack odp");
+            for id in ["t1", "s1"] {
+                let fx = back.slides[0].ext.fx_of(id).expect(id);
+                assert_eq!(fx.text_dir, Some(dir), "{id} {dir:?}");
+                let expected_anchor = if id == "s1" && anchor == SlideTextAnchor::Middle {
+                    None
+                } else {
+                    Some(anchor)
+                };
+                assert_eq!(fx.text_anchor, expected_anchor, "{id} {anchor:?}");
+                assert_eq!(
+                    fx.text_cols,
+                    Some(TextColumns {
+                        count: 3,
+                        spacing_cpt: 1_800
+                    }),
+                    "{id}"
+                );
+            }
+        }
+    }
+
+    // Hostile column count and gap fail closed.
+    let mut s = RichSlide {
+        title: "악의".into(),
+        elements: vec![textbox("t1", "열")],
+        ..RichSlide::default()
+    };
+    s.ext.fx_mut("t1").text_cols = Some(TextColumns {
+        count: 2,
+        spacing_cpt: 1_200,
+    });
+    let odp = OdfCodec::pack_odp_rich(&RichSlideDeck {
+        title: "열".into(),
+        slides: vec![s],
+        ..RichSlideDeck::default()
+    })
+    .expect("pack");
+    let bad_count = repack_mut(&odp, "content.xml", |x| {
+        x.replace("fo:column-count=\"2\"", "fo:column-count=\"99\"")
+    });
+    assert_eq!(
+        OdfCodec::unpack_odp_rich(&bad_count).expect("opens").slides[0]
+            .ext
+            .fx_of("t1")
+            .and_then(|f| f.text_cols),
+        None
+    );
+    let bad_gap = repack_mut(&odp, "content.xml", |x| {
+        x.replace("fo:column-gap=\"12.00pt\"", "fo:column-gap=\"99999pt\"")
+    });
+    assert_eq!(
+        OdfCodec::unpack_odp_rich(&bad_gap).expect("opens").slides[0]
+            .ext
+            .fx_of("t1")
+            .and_then(|f| f.text_cols),
+        Some(TextColumns {
+            count: 2,
+            spacing_cpt: 0
+        })
+    );
+}
+
+#[test]
+fn odp_round_trips_per_run_rich_paragraphs_and_cross_format_with_pptx() {
+    let mut s = RichSlide {
+        title: "런 서식".into(),
+        elements: vec![textbox("t1", "일반 굵은빨강 취소선\n둘째 문단")],
+        ..RichSlide::default()
+    };
+    s.ext.fx_mut("t1").paragraphs = vec![
+        SlideRichParagraph {
+            level: 0,
+            align: Some(SlideTextAlign::Left),
+            para: None,
+            runs: vec![
+                SlideTextRun {
+                    text: "일반 ".into(),
+                    bold: Some(false),
+                    italic: Some(false),
+                    underline: Some(false),
+                    color: Some("112233".into()),
+                    font_size_pt: Some(20.0),
+                    font: None,
+                    east_font: None,
+                    strike: Some(false),
+                    spacing_cpt: Some(0),
+                },
+                SlideTextRun {
+                    text: "굵은빨강 ".into(),
+                    bold: Some(true),
+                    italic: Some(true),
+                    underline: Some(true),
+                    color: Some("DC2626".into()),
+                    font_size_pt: Some(28.0),
+                    font: Some("Georgia".into()),
+                    east_font: None,
+                    strike: Some(false),
+                    spacing_cpt: Some(300),
+                },
+                SlideTextRun {
+                    text: "취소선".into(),
+                    bold: Some(false),
+                    italic: Some(false),
+                    underline: Some(false),
+                    color: Some("112233".into()),
+                    font_size_pt: Some(20.0),
+                    font: None,
+                    east_font: None,
+                    strike: Some(true),
+                    spacing_cpt: Some(-150),
+                },
+            ],
+        },
+        SlideRichParagraph {
+            level: 2,
+            align: Some(SlideTextAlign::Right),
+            para: Some(SlideParaFmt {
+                bullet: SlideBullet::Char('•'),
+                ..SlideParaFmt::default()
+            }),
+            runs: vec![SlideTextRun {
+                text: "둘째 문단".into(),
+                bold: Some(false),
+                italic: Some(false),
+                underline: Some(false),
+                color: Some("2563EB".into()),
+                font_size_pt: Some(16.0),
+                font: None,
+                east_font: None,
+                strike: Some(false),
+                spacing_cpt: Some(0),
+            }],
+        },
+    ];
+    let deck = RichSlideDeck {
+        title: "런".into(),
+        slides: vec![s],
+        ..RichSlideDeck::default()
+    };
+    let odp = OdfCodec::pack_odp_rich(&deck).expect("pack odp");
+    let from_odp = OdfCodec::unpack_odp_rich(&odp).expect("unpack odp");
+    let paras = &from_odp.slides[0].ext.fx_of("t1").expect("t1").paragraphs;
+    assert_eq!(paras.len(), 2);
+    assert_eq!(paras[0].runs.len(), 3);
+    assert_eq!(paras[0].runs[1].bold, Some(true));
+    assert_eq!(paras[0].runs[1].italic, Some(true));
+    assert_eq!(paras[0].runs[1].underline, Some(true));
+    assert_eq!(paras[0].runs[1].color.as_deref(), Some("DC2626"));
+    assert_eq!(paras[0].runs[1].font_size_pt, Some(28.0));
+    assert_eq!(paras[0].runs[1].font.as_deref(), Some("Georgia"));
+    assert_eq!(paras[0].runs[1].spacing_cpt, Some(300));
+    assert_eq!(paras[0].runs[2].strike, Some(true));
+    assert_eq!(paras[0].runs[2].spacing_cpt, Some(-150));
+    assert_eq!(paras[1].level, 2);
+    assert_eq!(paras[1].align, Some(SlideTextAlign::Right));
+    assert_eq!(
+        paras[1].para.map(|p| p.bullet),
+        Some(SlideBullet::Char('•'))
+    );
+
+    // Cross-format ODP -> PPTX -> ODP preserves runs.
+    let pptx = OoxmlCodec::pack_pptx_rich(&from_odp, false).expect("pack pptx");
+    let from_pptx = OoxmlCodec::unpack_pptx_rich(&pptx).expect("unpack pptx");
+    let p2 = &from_pptx.slides[0].ext.fx_of("t1").expect("t1").paragraphs;
+    assert_eq!(p2[0].runs[1].color.as_deref(), Some("DC2626"));
+    assert_eq!(p2[0].runs[2].strike, Some(true));
+    assert_eq!(p2[1].level, 2);
+}
+
+#[test]
+fn odp_round_trips_all_40_text_warp_presets_and_updates_warnings() {
+    for &preset in &TEXT_WARP_PRESETS {
+        let warp = TextWarp::checked(preset, &[("adj".into(), 25_000)]).expect(preset);
+        let mut s = RichSlide {
+            title: preset.into(),
+            elements: vec![
+                textbox("t1", "변형"),
+                shape("s1", SlideShapeType::Ellipse, "타원 변형"),
+            ],
+            ..RichSlide::default()
+        };
+        for id in ["t1", "s1"] {
+            s.ext.fx_mut(id).text_fx = Some(TextEffects {
+                warp: Some(warp.clone()),
+                ..TextEffects::default()
+            });
+        }
+        let deck = RichSlideDeck {
+            title: "변형".into(),
+            slides: vec![s],
+            ..RichSlideDeck::default()
+        };
+        assert!(
+            odp_unsaved_extras_warnings(&deck).is_empty(),
+            "pure warp {preset} should save to ODP without warning"
+        );
+        let odp = OdfCodec::pack_odp_rich(&deck).expect("pack odp");
+        let back = OdfCodec::unpack_odp_rich(&odp).expect("unpack odp");
+        assert_eq!(
+            back.slides[0]
+                .ext
+                .fx_of("t1")
+                .and_then(|f| f.text_fx.as_ref())
+                .and_then(|t| t.warp.as_ref()),
+            Some(&warp),
+            "textbox {preset}"
+        );
+        assert_eq!(
+            back.slides[0]
+                .ext
+                .fx_of("s1")
+                .and_then(|f| f.text_fx.as_ref())
+                .and_then(|t| t.warp.as_ref()),
+            Some(&warp),
+            "shape {preset}"
+        );
+        // Shape type is preserved alongside warp.
+        assert!(matches!(
+            back.slides[0].elements[1],
+            SlideElement::Shape {
+                shape_type: SlideShapeType::Ellipse,
+                ..
+            }
+        ));
+    }
+
+    // Non-warp WordArt effect (glow) still warns honestly on ODP save.
+    let mut s = RichSlide {
+        title: "네온".into(),
+        elements: vec![textbox("t1", "빛")],
+        ..RichSlide::default()
+    };
+    s.ext.fx_mut("t1").text_fx = Some(TextEffects {
+        glow: Some(TextGlow {
+            color: "FFC000".into(),
+            radius_pt: 8.0,
+            alpha_pct: 60,
+        }),
+        ..TextEffects::default()
+    });
+    let w = odp_unsaved_extras_warnings(&RichSlideDeck {
+        title: "네온".into(),
+        slides: vec![s],
+        ..RichSlideDeck::default()
+    });
+    assert!(w.iter().any(|m| m.contains("워드아트")), "{w:?}");
+}
+
+#[test]
+fn pptx_modern_comments_round_trip_without_loss_warnings_and_handle_replies_and_hostile_inputs() {
+    let deck = RichSlideDeck {
+        title: "현대식 메모".into(),
+        slides: vec![
+            RichSlide {
+                title: "1".into(),
+                ext: SlideExt {
+                    comments: vec![
+                        SlideComment {
+                            author: "김하나".into(),
+                            text: "첫 스레드\n줄바꿈".into(),
+                            date: "2026-12-07T09:15:00.250".into(),
+                        },
+                        SlideComment {
+                            author: "이둘".into(),
+                            text: "답글 내용".into(),
+                            date: "2026-12-07T09:20:00".into(),
+                        },
+                    ],
+                    ..SlideExt::default()
+                },
+                ..RichSlide::default()
+            },
+            RichSlide {
+                title: "2".into(),
+                ..RichSlide::default()
+            },
+        ],
+        ..RichSlideDeck::default()
+    };
+    let pptx = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack pptx");
+    // Package writes both modern (`ppt/authors.xml`, `ppt/comments/modernComment1.xml`) and legacy parts.
+    assert!(zip_part(&pptx, "ppt/authors.xml").is_some());
+    assert!(zip_part(&pptx, "ppt/comments/modernComment1.xml").is_some());
+    assert!(zip_part(&pptx, "ppt/comments/comment1.xml").is_some());
+
+    // Strip legacy comments & legacy authors so ONLY modern comments remain (real modern PPTX shape).
+    let modern_only_entries: Vec<(String, Vec<u8>)> =
+        ZipArchiveCodec::unpack(&pptx, &ZipSecurityPolicy::default())
+            .expect("unpack")
+            .into_iter()
+            .filter(|e| {
+                e.path != "ppt/commentAuthors.xml" && e.path != "ppt/comments/comment1.xml"
+            })
+            .map(|e| {
+                if e.path == "ppt/slides/_rels/slide1.xml.rels" {
+                    let xml = String::from_utf8(e.data).expect("utf8");
+                    let filtered = xml.replace(
+                        "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments/comment1.xml\"/>",
+                        "",
+                    );
+                    (e.path, filtered.into_bytes())
+                } else {
+                    (e.path, e.data)
+                }
+            })
+            .collect();
+    let modern_only = ZipArchiveCodec::pack(&modern_only_entries).expect("repack modern-only");
+    let opened = OoxmlCodec::unpack_pptx_rich(&modern_only).expect("unpack modern-only");
+    assert_eq!(opened.slides[0].ext.comments, deck.slides[0].ext.comments);
+    assert_eq!(opened.settings.comment_loss.modern_slides, 0);
+    assert!(
+        opened.settings.comment_loss.warnings().is_empty(),
+        "{:?}",
+        opened.settings.comment_loss.warnings()
+    );
+
+    // Threaded `<p188:replyLst><p188:reply>` and Z-suffixed `created` timestamp are read cleanly.
+    let with_reply = repack_mut(&modern_only, "ppt/comments/modernComment1.xml", |x| {
+        x.replace(
+            "created=\"2026-12-07T09:15:00.250\"",
+            "created=\"2026-12-07T09:15:00.250Z\"",
+        )
+        .replacen(
+            "</p188:txBody></p188:cm>",
+            "</p188:txBody><p188:replyLst><p188:reply id=\"{00000000-0000-4000-9999-000000000001}\" authorId=\"{00000000-0000-4000-8000-000000000002}\" created=\"2026-12-07T10:00:00Z\"><p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>중첩 답글</a:t></a:r></a:p></p188:txBody></p188:reply></p188:replyLst></p188:cm>",
+            1,
+        )
+    });
+    let opened_reply = OoxmlCodec::unpack_pptx_rich(&with_reply).expect("unpack reply");
+    assert_eq!(opened_reply.slides[0].ext.comments.len(), 3);
+    assert_eq!(
+        opened_reply.slides[0].ext.comments[0].date,
+        "2026-12-07T09:15:00.250"
+    );
+    assert_eq!(opened_reply.slides[0].ext.comments[1].author, "이둘");
+    assert_eq!(opened_reply.slides[0].ext.comments[1].text, "중첩 답글");
+    assert_eq!(
+        opened_reply.slides[0].ext.comments[1].date,
+        "2026-12-07T10:00:00"
+    );
+
+    // Hostile modern comments: unknown author + over-limit flood.
+    let flood_item = "<p188:cm id=\"{1}\" authorId=\"{00000000-0000-4000-8000-000000000001}\"><p188:txBody><a:p><a:r><a:t>f</a:t></a:r></a:p></p188:txBody></p188:cm>";
+    let hostile = repack_mut(&modern_only, "ppt/comments/modernComment1.xml", |x| {
+        x.replace(
+            "authorId=\"{00000000-0000-4000-8000-000000000001}\"",
+            "authorId=\"{unknown}\"",
+        )
+        .replace(
+            "</p188:cmLst>",
+            &format!(
+                "{}</p188:cmLst>",
+                flood_item.repeat(MAX_SLIDE_COMMENTS + 10)
+            ),
+        )
+    });
+    let opened_hostile = OoxmlCodec::unpack_pptx_rich(&hostile).expect("opens");
+    assert_eq!(
+        opened_hostile.slides[0].ext.comments.len(),
+        MAX_SLIDE_COMMENTS
+    );
+    assert_eq!(opened_hostile.settings.comment_loss.unreadable, 1);
+    assert_eq!(opened_hostile.settings.comment_loss.over_limit, 11);
+    assert_eq!(opened_hostile.settings.comment_loss.modern_slides, 0);
+}
+
+#[test]
+fn p14_extended_transitions_round_trip_across_pptx_and_odp() {
+    let cases = [
+        (SlideTransition::Cube, Some(AnimDir::Bottom), Some(1200)),
+        (SlideTransition::Rotate, Some(AnimDir::Right), Some(900)),
+        (SlideTransition::Flip, Some(AnimDir::Right), Some(750)),
+        (SlideTransition::Gallery, Some(AnimDir::Left), None),
+        (SlideTransition::Doors, Some(AnimDir::Top), Some(800)),
+        (SlideTransition::Window, Some(AnimDir::Left), Some(600)),
+        (SlideTransition::Vortex, Some(AnimDir::Top), Some(1500)),
+        (SlideTransition::Ripple, None, Some(1000)),
+        (SlideTransition::Honeycomb, None, Some(1100)),
+        (SlideTransition::Flash, None, Some(500)),
+    ];
+    let slides: Vec<RichSlide> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, &(tr, dir, ms))| RichSlide {
+            title: format!("전환 {i}"),
+            transition: tr,
+            ext: SlideExt {
+                transition_dir: dir,
+                transition_ms: ms,
+                advance_after_ms: Some(3000),
+                ..SlideExt::default()
+            },
+            ..RichSlide::default()
+        })
+        .collect();
+    let deck = RichSlideDeck {
+        title: "확장 전환".into(),
+        slides,
+        ..RichSlideDeck::default()
+    };
+
+    let pptx = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack pptx");
+    let s1 = zip_part(&pptx, "ppt/slides/slide1.xml").expect("slide1");
+    assert!(
+        s1.contains("Requires=\"p14\"")
+            && s1.contains("<p14:prism dir=\"d\" isContent=\"0\" isInverted=\"0\"/>")
+            && s1.contains("<mc:Fallback><p:transition"),
+        "{s1}"
+    );
+    let from_pptx = OoxmlCodec::unpack_pptx_rich(&pptx).expect("unpack pptx");
+    for (i, &(tr, dir, ms)) in cases.iter().enumerate() {
+        assert_eq!(from_pptx.slides[i].transition, tr, "pptx slide {i}");
+        assert_eq!(from_pptx.slides[i].ext.transition_dir, dir, "pptx dir {i}");
+        assert_eq!(from_pptx.slides[i].ext.transition_ms, ms, "pptx ms {i}");
+    }
+
+    let odp = OdfCodec::pack_odp_rich(&from_pptx).expect("pack odp");
+    let from_odp = OdfCodec::unpack_odp_rich(&odp).expect("unpack odp");
+    for (i, &(tr, dir, ms)) in cases.iter().enumerate() {
+        assert_eq!(from_odp.slides[i].transition, tr, "odp slide {i}");
+        assert_eq!(from_odp.slides[i].ext.transition_dir, dir, "odp dir {i}");
+        assert_eq!(from_odp.slides[i].ext.transition_ms, ms, "odp ms {i}");
+    }
+    assert!(odp_unsaved_extras_warnings(&deck).is_empty());
+
+    // Hostile unknown p14 transition falls back gracefully without crashing.
+    let hostile = repack_mut(&pptx, "ppt/slides/slide1.xml", |x| {
+        x.replace(
+            "<p14:prism dir=\"d\" isContent=\"0\" isInverted=\"0\"/>",
+            "<p14:unknownAlien dir=\"z\"/>",
+        )
+    });
+    let safe = OoxmlCodec::unpack_pptx_rich(&hostile).expect("opens");
+    assert_eq!(safe.slides[0].transition, SlideTransition::Fade);
+}

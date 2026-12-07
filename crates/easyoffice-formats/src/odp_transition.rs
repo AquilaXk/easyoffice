@@ -97,6 +97,62 @@ pub(crate) fn transition_attrs(
                 }
             ),
         ),
+        SlideTransition::Cube => (
+            "fade",
+            format!("smil:type=\"cube\" smil:subtype=\"{side}\""),
+        ),
+        SlideTransition::Rotate => (
+            "fade",
+            format!("smil:type=\"rotate3d\" smil:subtype=\"{side}\""),
+        ),
+        SlideTransition::Flip => {
+            let lr = if dir == Some(AnimDir::Right) {
+                "fromLeft"
+            } else {
+                "fromRight"
+            };
+            ("fade", format!("smil:type=\"flip\" smil:subtype=\"{lr}\""))
+        }
+        SlideTransition::Gallery => {
+            let lr = if dir == Some(AnimDir::Right) {
+                "fromLeft"
+            } else {
+                "fromRight"
+            };
+            (
+                "fade",
+                format!("smil:type=\"gallery\" smil:subtype=\"{lr}\""),
+            )
+        }
+        SlideTransition::Doors => (
+            "fade",
+            format!(
+                "smil:type=\"doors\" smil:subtype=\"{}\"",
+                if vertical(dir) {
+                    "vertical"
+                } else {
+                    "horizontal"
+                }
+            ),
+        ),
+        SlideTransition::Window => (
+            "fade",
+            format!(
+                "smil:type=\"window\" smil:subtype=\"{}\"",
+                if vertical(dir) {
+                    "vertical"
+                } else {
+                    "horizontal"
+                }
+            ),
+        ),
+        SlideTransition::Vortex => (
+            "fade",
+            format!("smil:type=\"vortex\" smil:subtype=\"{side}\""),
+        ),
+        SlideTransition::Ripple => ("fade", "smil:type=\"ripple\"".to_string()),
+        SlideTransition::Honeycomb => ("fade", "smil:type=\"honeycomb\"".to_string()),
+        SlideTransition::Flash => ("fade", "smil:type=\"flash\"".to_string()),
     };
     let mut out = format!("presentation:transition-type=\"{kind}\"");
     if !smil.is_empty() {
@@ -217,6 +273,22 @@ impl OdpTransition {
             "barwipe" => (SlideTransition::Wipe, axis),
             "barndoorwipe" => (SlideTransition::Split, axis),
             "randombarwipe" => (SlideTransition::RandomBar, axis),
+            "cube" => (SlideTransition::Cube, side),
+            "rotate3d" => (SlideTransition::Rotate, side),
+            "flip" => (
+                SlideTransition::Flip,
+                side.filter(|d| matches!(d, AnimDir::Left | AnimDir::Right)),
+            ),
+            "gallery" => (
+                SlideTransition::Gallery,
+                side.filter(|d| matches!(d, AnimDir::Left | AnimDir::Right)),
+            ),
+            "doors" => (SlideTransition::Doors, axis),
+            "window" => (SlideTransition::Window, axis),
+            "vortex" => (SlideTransition::Vortex, side),
+            "ripple" => (SlideTransition::Ripple, None),
+            "honeycomb" => (SlideTransition::Honeycomb, None),
+            "flash" => (SlideTransition::Flash, None),
             _ => (SlideTransition::None, None),
         };
         Self {

@@ -1,13 +1,12 @@
-//! PresentationML comments (`ppt/comments/comment<N>.xml` with `p:cmLst`, `ppt/commentAuthors.xml` with `p:cmAuthorLst`) of the
-//! 메모 of a slide, PD-449. The writer plans the author list of the whole deck and the `idx` each author's comments carry; the
-//! reader keeps what the editor can hold: a comment with an author that is not in the author list, an empty text or a text over
-//! the limit is left out (it cannot be shown whole), and a list over the limits refuses the file (Fail-Closed).
+//! PresentationML comments — both legacy (`ppt/comments/comment<N>.xml` `p:cmLst`, `ppt/commentAuthors.xml` `p:cmAuthorLst`,
+//! ECMA-376 Part 1 §19.4) and modern threaded comments (`ppt/comments/modernComment<N>.xml` `p188:cmLst`, `ppt/authors.xml`
+//! `p188:authorLst`, `[MS-PPTX]` §2.5.43–2.5.56), PD-449 & PD-473.
 //!
-//! Reuse (구현 원칙 3단계): (1) no maintained Rust crate reads PresentationML comments; (2) the element scanner, the sanitizer and
-//! the relationship writer of the deck are used as they are; (3) the element and attribute names are ECMA-376 Part 1 19.4
-//! (`p:cm`, `p:cmAuthor`, `p:pos`, `p:text`), the legacy format every presentation program reads.
+//! Reuse (구현 원칙 3단계): (1) no maintained Rust crate reads PresentationML legacy or modern comments; (2) the XML stream
+//! reader, the sanitizer, the decode budget and the relationship writer of the deck are used as they are; (3) element and
+//! attribute names follow ECMA-376 Part 1 §19.4 and `[MS-PPTX]` `p188`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::decode_budget::DecodeBudget;
@@ -26,45 +25,135 @@ pub(crate) const COMMENT_AUTHORS_CT: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml";
 pub(crate) const COMMENTS_CT: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.comments+xml";
+pub(crate) const MODERN_AUTHORS_PATH: &str = "ppt/authors.xml";
+pub(crate) const MODERN_AUTHORS_CT: &str = "application/vnd.ms-powerpoint.authors+xml";
+pub(crate) const MODERN_COMMENTS_CT: &str = "application/vnd.ms-powerpoint.comments+xml";
+pub(crate) const MODERN_AUTHORS_REL: &str =
+    "http://schemas.microsoft.com/office/2018/10/relationships/authors";
+pub(crate) const MODERN_COMMENTS_REL: &str =
+    "http://schemas.microsoft.com/office/2018/10/relationships/comments";
+const P188_NS: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
+const DML_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 /// Presentation programs colour the authors of a deck by cycling through eight colours (`clrIdx`).
 const AUTHOR_COLORS: usize = 8;
 
-/// The content type overrides of the comment parts of `deck`: the author list and each slide's comments.
+/// The content type overrides of the comment parts of `deck`: legacy and modern author lists and each slide's comments.
 pub(crate) fn content_types(deck: &RichSlideDeck) -> String {
     let mut ct = String::new();
     if !author_counts(deck).is_empty() {
         let _ = write!(
             ct,
-            "<Override PartName=\"/{COMMENT_AUTHORS_PATH}\" ContentType=\"{COMMENT_AUTHORS_CT}\"/>"
+            "<Override PartName=\"/{COMMENT_AUTHORS_PATH}\" ContentType=\"{COMMENT_AUTHORS_CT}\"/><Override PartName=\"/{MODERN_AUTHORS_PATH}\" ContentType=\"{MODERN_AUTHORS_CT}\"/>"
         );
     }
     for (n, _) in slide_comment_parts(deck) {
         let _ = write!(
             ct,
-            "<Override PartName=\"/ppt/comments/comment{n}.xml\" ContentType=\"{COMMENTS_CT}\"/>"
+            "<Override PartName=\"/ppt/comments/comment{n}.xml\" ContentType=\"{COMMENTS_CT}\"/><Override PartName=\"/ppt/comments/modernComment{n}.xml\" ContentType=\"{MODERN_COMMENTS_CT}\"/>"
         );
     }
     ct
 }
 
-/// The relationship of the presentation to its author list; none when the deck has no comment.
+/// The relationships of the presentation to its legacy and modern author lists; none when the deck has no comment.
 pub(crate) fn presentation_rels(deck: &RichSlideDeck) -> Vec<(String, &'static str, String)> {
-    authors_xml(deck)
-        .map(|_| {
-            vec![(
-                "rIdCommentAuthors1".to_string(),
-                "commentAuthors",
-                "commentAuthors.xml".to_string(),
-            )]
-        })
-        .unwrap_or_default()
+    if author_counts(deck).is_empty() {
+        return Vec::new();
+    }
+    vec![
+        (
+            "rIdCommentAuthors1".to_string(),
+            "commentAuthors",
+            "commentAuthors.xml".to_string(),
+        ),
+        (
+            "rIdModernAuthors1".to_string(),
+            MODERN_AUTHORS_REL,
+            "authors.xml".to_string(),
+        ),
+    ]
 }
 
-/// The author list part of `deck`, ready for the package; none when the deck has no comment.
+/// The legacy and modern author list parts of `deck`, ready for the package; none when the deck has no comment.
 pub(crate) fn author_entries(deck: &RichSlideDeck) -> Vec<(String, Vec<u8>)> {
-    authors_xml(deck)
-        .map(|xml| vec![(COMMENT_AUTHORS_PATH.to_string(), xml.into_bytes())])
-        .unwrap_or_default()
+    let mut entries = Vec::new();
+    if let Some(xml) = authors_xml(deck) {
+        entries.push((COMMENT_AUTHORS_PATH.to_string(), xml.into_bytes()));
+    }
+    if let Some(xml) = modern_authors_xml(deck) {
+        entries.push((MODERN_AUTHORS_PATH.to_string(), xml.into_bytes()));
+    }
+    entries
+}
+
+fn author_guid(id: usize) -> String {
+    format!("{{00000000-0000-4000-8000-{:012X}}}", id + 1)
+}
+
+/// `ppt/authors.xml` (`p188:authorLst`), or `None` when the deck has no comment.
+pub(crate) fn modern_authors_xml(deck: &RichSlideDeck) -> Option<String> {
+    let counts = author_counts(deck);
+    if counts.is_empty() {
+        return None;
+    }
+    let mut xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p188:authorLst xmlns:p188=\"{P188_NS}\">"
+    );
+    for (id, (name, _)) in counts.iter().enumerate() {
+        let guid = author_guid(id);
+        let _ = write!(
+            xml,
+            "<p188:author id=\"{guid}\" name=\"{}\" initials=\"{}\" userId=\"author{id}@easyoffice.local\" providerId=\"None\"/>",
+            XmlSanitizer::escape(name),
+            XmlSanitizer::escape(&initials(name)),
+        );
+    }
+    xml.push_str("</p188:authorLst>");
+    Some(xml)
+}
+
+/// The modern comment part (`p188:cmLst`) of every slide that has comments, as `(slide number, xml)`.
+pub(crate) fn slide_modern_comment_parts(deck: &RichSlideDeck) -> Vec<(usize, String)> {
+    let ids: HashMap<&str, usize> = author_counts(deck)
+        .into_iter()
+        .enumerate()
+        .map(|(id, (name, _))| (name, id))
+        .collect();
+    let mut seq = 0usize;
+    let mut parts = Vec::new();
+    for (i, slide) in deck.slides.iter().enumerate() {
+        if slide.ext.comments.is_empty() {
+            continue;
+        }
+        let mut xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p188:cmLst xmlns:a=\"{DML_NS}\" xmlns:p188=\"{P188_NS}\">"
+        );
+        for c in &slide.ext.comments {
+            seq += 1;
+            let cid = format!("{{00000000-0000-4000-9000-{seq:012X}}}");
+            let aid = author_guid(ids[c.author.as_str()]);
+            let created = if c.date.is_empty() {
+                String::new()
+            } else {
+                format!(" created=\"{}\"", c.date)
+            };
+            let _ = write!(
+                xml,
+                "<p188:cm id=\"{cid}\" authorId=\"{aid}\"{created}><p188:pos x=\"10\" y=\"10\"/><p188:txBody><a:bodyPr/><a:lstStyle/>"
+            );
+            for line in c.text.split('\n') {
+                let _ = write!(
+                    xml,
+                    "<a:p><a:r><a:t>{}</a:t></a:r></a:p>",
+                    XmlSanitizer::escape(line)
+                );
+            }
+            xml.push_str("</p188:txBody></p188:cm>");
+        }
+        xml.push_str("</p188:cmLst>");
+        parts.push((i + 1, xml));
+    }
+    parts
 }
 
 /// The authors of a deck in the order they first appear, with how many comments each wrote.
@@ -175,17 +264,76 @@ fn authors_of(xml: &str) -> HashMap<u32, String> {
         .collect()
 }
 
-/// The starting loss of a package: one for each slide that carries modern (threaded) comments (`ppt/comments/modernComment*`),
-/// which the editor does not read.
-pub(crate) fn comment_loss_of_package(entries: &HashMap<&str, &ZipArchiveEntry>) -> CommentLoss {
-    let modern = entries
-        .keys()
-        .filter(|path| path.starts_with("ppt/comments/modernComment"))
-        .count();
-    CommentLoss {
-        modern_slides: u32::try_from(modern).unwrap_or(u32::MAX),
-        ..CommentLoss::default()
+/// The modern authors of the package (`ppt/authors.xml`) by string id (`{GUID}`).
+pub(crate) fn read_modern_authors(
+    entries: &HashMap<&str, &ZipArchiveEntry>,
+    budget: &mut DecodeBudget,
+) -> Result<HashMap<String, String>, EasyOfficeError> {
+    let Some(entry) = entries.get(MODERN_AUTHORS_PATH) else {
+        return Ok(HashMap::new());
+    };
+    let xml = utf8_entry(entry, MODERN_AUTHORS_PATH)?;
+    budget.charge(xml.len(), "PPTX 현대식 메모 작성자 XML")?;
+    let mut reader = XmlReader::unbounded(xml);
+    let mut authors = HashMap::new();
+    while let Some(event) = reader.next_event()? {
+        let XmlEvent::Start { name, attrs } = event else {
+            continue;
+        };
+        if local_name(name) != "author" || authors.len() >= MAX_DECK_COMMENTS {
+            continue;
+        }
+        let Some(id) = attr(&attrs, "id")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+        else {
+            continue;
+        };
+        let Some(name) = attr(&attrs, "name").and_then(|v| clean_comment_author(&v)) else {
+            continue;
+        };
+        authors.insert(id, name);
     }
+    Ok(authors)
+}
+
+/// Counts `ppt/comments/modernComment*` parts that were not consumed by any slide (unlinked or foreign schema).
+pub(crate) fn unconsumed_modern_slides(
+    entries: &HashMap<&str, &ZipArchiveEntry>,
+    consumed: &HashSet<String>,
+) -> u32 {
+    let unconsumed = entries
+        .keys()
+        .filter(|path| path.starts_with("ppt/comments/modernComment") && !consumed.contains(**path))
+        .count();
+    u32::try_from(unconsumed).unwrap_or(u32::MAX)
+}
+
+/// True when the part at `path` is a valid `p188:cmLst` modern comment part (used when legacy comments are also present).
+pub(crate) fn is_modern_comment_part(
+    entries: &HashMap<&str, &ZipArchiveEntry>,
+    path: &str,
+    budget: &mut DecodeBudget,
+) -> Result<bool, EasyOfficeError> {
+    let Some(entry) = entries.get(path) else {
+        return Ok(false);
+    };
+    let xml = utf8_entry(entry, path)?;
+    budget.charge(xml.len(), "PPTX 현대식 메모 XML")?;
+    Ok(is_p188_cm_lst(xml))
+}
+
+fn is_p188_cm_lst(xml: &str) -> bool {
+    if !xml.contains(P188_NS) {
+        return false;
+    }
+    let mut reader = XmlReader::unbounded(xml);
+    while let Ok(Some(ev)) = reader.next_event() {
+        if let XmlEvent::Start { name, .. } = ev {
+            return local_name(name) == "cmLst";
+        }
+    }
+    false
 }
 
 /// The comment being read: its author and date from `p:cm`, and the text of its `p:text`, kept only up to the limit.
@@ -207,6 +355,166 @@ impl OpenComment {
             self.text.push(c);
         }
     }
+}
+
+/// One modern comment or reply (`p188:cm` / `p188:reply`) being streamed.
+#[derive(Default)]
+struct OpenModernComment {
+    author_id: Option<String>,
+    date: String,
+    text: String,
+    para_count: usize,
+    too_long: bool,
+}
+
+impl OpenModernComment {
+    fn push_text(&mut self, piece: &str) {
+        for c in piece.chars().filter(|c| !c.is_control() || *c == '\n') {
+            if self.text.len() + c.len_utf8() > MAX_COMMENT_TEXT_BYTES {
+                self.too_long = true;
+                return;
+            }
+            self.text.push(c);
+        }
+    }
+
+    fn finish(
+        self,
+        authors: &HashMap<String, String>,
+        out: &mut Vec<SlideComment>,
+        loss: &mut CommentLoss,
+    ) {
+        if out.len() >= MAX_SLIDE_COMMENTS || loss.kept as usize >= MAX_DECK_COMMENTS {
+            loss.over_limit += 1;
+            return;
+        }
+        let resolved = self.author_id.as_deref().and_then(|id| authors.get(id));
+        match resolved {
+            Some(author) if !self.too_long && !self.text.trim().is_empty() => {
+                loss.kept += 1;
+                let trimmed = self.date.strip_suffix('Z').unwrap_or(&self.date);
+                out.push(SlideComment {
+                    author: author.clone(),
+                    text: self.text,
+                    date: clean_comment_date(trimmed),
+                });
+            }
+            _ => loss.unreadable += 1,
+        }
+    }
+}
+
+/// Streams a `p188:cmLst` modern comment part into `out` (appending comments and replies in order).
+/// Returns `true` when the part used the `p188` modern comments schema and was consumed.
+pub(crate) fn read_modern_comments(
+    entries: &HashMap<&str, &ZipArchiveEntry>,
+    path: &str,
+    authors: &HashMap<String, String>,
+    out: &mut Vec<SlideComment>,
+    loss: &mut CommentLoss,
+    budget: &mut DecodeBudget,
+) -> Result<bool, EasyOfficeError> {
+    let Some(entry) = entries.get(path) else {
+        return Ok(false);
+    };
+    let xml = utf8_entry(entry, path)?;
+    budget.charge(xml.len(), "PPTX 현대식 메모 XML")?;
+    if !is_p188_cm_lst(xml) {
+        return Ok(false);
+    }
+    let mut reader = XmlReader::unbounded(xml);
+    let mut open_cm: Option<OpenModernComment> = None;
+    let mut open_reply: Option<OpenModernComment> = None;
+    let (mut in_tx, mut in_t) = (false, false);
+    while let Some(event) = reader.next_event()? {
+        match event {
+            XmlEvent::Start { name, attrs } => match local_name(name) {
+                "cm" if open_cm.is_none() => {
+                    let cur = OpenModernComment {
+                        author_id: attr(&attrs, "authorId")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty()),
+                        date: attr(&attrs, "created")
+                            .map(|d| d.into_owned())
+                            .unwrap_or_default(),
+                        ..OpenModernComment::default()
+                    };
+                    if reader.last_start_was_empty() {
+                        cur.finish(authors, out, loss);
+                    } else {
+                        open_cm = Some(cur);
+                    }
+                }
+                "replyLst" => {
+                    if let Some(c) = open_cm.take() {
+                        c.finish(authors, out, loss);
+                    }
+                }
+                "reply" if open_reply.is_none() => {
+                    if let Some(c) = open_cm.take() {
+                        c.finish(authors, out, loss);
+                    }
+                    let cur = OpenModernComment {
+                        author_id: attr(&attrs, "authorId")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty()),
+                        date: attr(&attrs, "created")
+                            .map(|d| d.into_owned())
+                            .unwrap_or_default(),
+                        ..OpenModernComment::default()
+                    };
+                    if reader.last_start_was_empty() {
+                        cur.finish(authors, out, loss);
+                    } else {
+                        open_reply = Some(cur);
+                    }
+                }
+                "txBody" if open_reply.is_some() || open_cm.is_some() => {
+                    in_tx = !reader.last_start_was_empty();
+                }
+                "p" if in_tx => {
+                    if let Some(cur) = open_reply.as_mut().or(open_cm.as_mut()) {
+                        if cur.para_count > 0 {
+                            cur.push_text("\n");
+                        }
+                        cur.para_count += 1;
+                    }
+                }
+                "br" if in_tx => {
+                    if let Some(cur) = open_reply.as_mut().or(open_cm.as_mut()) {
+                        cur.push_text("\n");
+                    }
+                }
+                "t" if in_tx => in_t = !reader.last_start_was_empty(),
+                _ => {}
+            },
+            XmlEvent::Text(piece) if in_t => {
+                if let Some(cur) = open_reply.as_mut().or(open_cm.as_mut()) {
+                    cur.push_text(&piece);
+                }
+            }
+            XmlEvent::End(name) => match local_name(name) {
+                "t" => in_t = false,
+                "txBody" => {
+                    in_tx = false;
+                    in_t = false;
+                }
+                "reply" => {
+                    if let Some(r) = open_reply.take() {
+                        r.finish(authors, out, loss);
+                    }
+                }
+                "cm" => {
+                    if let Some(c) = open_cm.take() {
+                        c.finish(authors, out, loss);
+                    }
+                }
+                _ => {}
+            },
+            XmlEvent::Text(_) => {}
+        }
+    }
+    Ok(true)
 }
 
 /// Counts a finished comment: kept while the slide and the deck have room, else counted as over the limit (and not stored);

@@ -504,4 +504,29 @@ export const slideParitySteps = [
     assert.equal(await page.evaluate(() => document.getElementById("slide-trans-dialog").open), true, "61 seconds keeps the dialog open");
     assert.match(await page.textContent("#slide-trans-status"), /0~60초/);
   }],
+
+  ["PD-473: envelope text warp deforms glyph heights in WebKit and p14 3D transitions animate in preview", async (page) => {
+    await addBox(page, { text: "ABCDEFG", fontSizePt: 36, wordArt: { warp: { preset: "textFadeRight", adj: {} } } });
+    await page.waitForSelector('#slide-canvas-layer .slide-warp[data-warp-mode="envelope"] .slide-warp-glyph');
+    const heights = await page.evaluate(() => {
+      const gs = [...document.querySelectorAll("#slide-canvas-layer .slide-warp .slide-warp-glyph")];
+      return gs.map((g) => g.getBoundingClientRect().height);
+    });
+    assert.equal(heights.length, 7);
+    assert.ok(heights[0] > heights[6] + 4, `left glyph taller than right glyph in textFadeRight: ${JSON.stringify(heights)}`);
+
+    await act(page, "transition-dialog");
+    await page.waitForSelector("#slide-trans-dialog[open]");
+    await page.selectOption("#slide-trans-effect", "cube");
+    await page.fill("#slide-trans-duration", "1.2");
+    await page.click("#btn-slide-trans-ok");
+    await act(page, "transition-preview");
+    await page.waitForSelector("#slide-stage-box .slide-preview-layer .slide-show-frame");
+    const anim = await page.evaluate(() => {
+      const frame = document.querySelector("#slide-stage-box .slide-preview-layer .slide-show-frame");
+      return { transition: frame.dataset.transition, name: getComputedStyle(frame).animationName };
+    });
+    assert.deepEqual(anim, { transition: "cube", name: "slide-show-cube" });
+    await page.waitForSelector("#slide-stage-box .slide-preview-layer", { state: "detached", timeout: 6000 });
+  }],
 ];

@@ -15,6 +15,10 @@ use crate::odp_parity_ext::{
     parse_odp_crop, read_custom_shows, read_odp_settings_xml, read_presentation_settings,
     UNTITLED_PAGE_PREFIX,
 };
+use crate::odp_rich_extras::{
+    apply_odp_text_extras, parse_text_runs, read_action_listeners, read_annotation,
+    resolve_odp_actions, RawOdpAction,
+};
 use crate::odp_text_style::OdfTextStyle;
 use crate::odp_transition::{read_sound, OdpTransition};
 use crate::pptx_ext_read::{finish_ext, ExtAccum, Member, PendingGroup};
@@ -26,8 +30,9 @@ use crate::rich_slide::{
     DEFAULT_SLIDE_FONT_PT, DEFAULT_SLIDE_STROKE_PT, MAX_SLIDES_PER_DECK, MAX_SLIDE_STROKE_PT,
     MAX_SLIDE_TABLE_COLS, MAX_SLIDE_TABLE_ROWS,
 };
-use crate::rich_slide_ext::MAX_CUSTOM_SHOWS;
-use crate::rich_slide_ext::{charge_background, ElementFx, SlideOutline};
+use crate::rich_slide_ext::{
+    charge_background, CommentLoss, ElementFx, SlideComment, SlideOutline, MAX_CUSTOM_SHOWS,
+};
 use crate::rich_slide_media::{media_poster, ClipReads, MediaClip};
 use crate::rich_slide_table::{scan_spans, ODF};
 use crate::rtf_xml_helpers::{extract_attr, extract_tag_bodies};
@@ -191,60 +196,8 @@ struct OdpPageCtx<'a> {
     clips: &'a mut ClipReads,
     /// The clip of the picture frame just read, taken by the caller with the element (PD-404).
     pending_clip: Option<MediaClip>,
+    comment_loss: &'a mut CommentLoss,
     budget: &'a mut DecodeBudget,
-}
-
-fn parse_text_runs(
-    events: &[XmlEvent<'_>],
-    styles: &OdpStyleMaps,
-) -> (Vec<String>, Option<SlideTextAlign>, OdfTextStyle) {
-    let (mut paras, mut cur, mut align, mut ts) =
-        (Vec::new(), String::new(), None, OdfTextStyle::default());
-    let mut in_p = false;
-    for ev in events {
-        match ev {
-            XmlEvent::Start { name, attrs } => match loc(name) {
-                "p" | "h" => {
-                    in_p = true;
-                    cur.clear();
-                    if align.is_none() {
-                        if let Some(pn) =
-                            attr(attrs, "text:style-name").or_else(|| attr(attrs, "style-name"))
-                        {
-                            align = styles.paras.get(pn.as_ref()).copied();
-                        }
-                    }
-                    if let Some(tn) =
-                        attr(attrs, "text:style-name").or_else(|| attr(attrs, "style-name"))
-                    {
-                        if let Some(s) = styles.texts.get(tn.as_ref()) {
-                            ts = s.clone();
-                        }
-                    }
-                }
-                "span" if in_p => {
-                    if let Some(tn) =
-                        attr(attrs, "text:style-name").or_else(|| attr(attrs, "style-name"))
-                    {
-                        if let Some(s) = styles.texts.get(tn.as_ref()) {
-                            ts = s.clone();
-                        }
-                    }
-                }
-                "s" if in_p => cur.push(' '),
-                "tab" if in_p => cur.push('\t'),
-                "line-break" if in_p => cur.push('\n'),
-                _ => {}
-            },
-            XmlEvent::Text(t) if in_p => cur.push_str(t),
-            XmlEvent::End(name) if matches!(loc(name), "p" | "h") && in_p => {
-                in_p = false;
-                paras.push(std::mem::take(&mut cur));
-            }
-            _ => {}
-        }
-    }
-    (paras, align, ts)
 }
 
 enum OdpItem {
@@ -457,7 +410,7 @@ fn parse_odp_frame(
         })));
     }
     if has_tb {
-        let (paras, align, ts) = parse_text_runs(events, ctx.styles);
+        let (paras, align, ts) = parse_text_runs(events, &ctx.styles.paras, &ctx.styles.texts);
         if let Some(class @ ("date-time" | "footer" | "page-number")) = ph_class.as_deref() {
             return Ok(Some(OdpItem::Footer {
                 class: class.to_string(),
@@ -534,7 +487,7 @@ fn parse_odp_shape(
             }
         }
     }
-    let (paras, align, ts) = parse_text_runs(events, ctx.styles);
+    let (paras, align, ts) = parse_text_runs(events, &ctx.styles.paras, &ctx.styles.texts);
     Ok(Some(SlideElement::Shape {
         id,
         rect,
@@ -560,6 +513,8 @@ struct PageAcc {
     loose: Vec<String>,
     els: Vec<SlideElement>,
     notes: String,
+    comments: Vec<SlideComment>,
+    pending_actions: Vec<(usize, RawOdpAction)>,
     total_el: usize,
     total_img_b: usize,
     x: ExtAccum,
@@ -587,9 +542,9 @@ fn element_fx(
     sub: &[XmlEvent<'_>],
     el: &SlideElement,
     ctx: &OdpPageCtx<'_>,
-) -> (ElementFx, Option<String>) {
+) -> (ElementFx, Option<String>, RawOdpAction) {
     let Some(XmlEvent::Start { attrs, .. }) = sub.first() else {
-        return (ElementFx::default(), None);
+        return (ElementFx::default(), None, RawOdpAction::default());
     };
     let odf_id = attr(attrs, "draw:id")
         .or_else(|| attr(attrs, "xml:id"))
@@ -641,6 +596,15 @@ fn element_fx(
             if let Some(ts) = first_ts {
                 ts.apply_to(&mut fx);
             }
+            apply_odp_text_extras(
+                &mut fx,
+                sub,
+                el,
+                &g,
+                &ctx.styles.paras,
+                &ctx.styles.x,
+                &ctx.styles.texts,
+            );
         }
         SlideElement::TextBox { .. } => {
             fx.outline = line;
@@ -649,6 +613,15 @@ fn element_fx(
             if let Some(ts) = first_ts {
                 ts.apply_to(&mut fx);
             }
+            apply_odp_text_extras(
+                &mut fx,
+                sub,
+                el,
+                &g,
+                &ctx.styles.paras,
+                &ctx.styles.x,
+                &ctx.styles.texts,
+            );
         }
         SlideElement::Image { rect, .. } => {
             (fx.flip_h, fx.flip_v) = g.flip;
@@ -671,7 +644,7 @@ fn element_fx(
     if !matches!(el, SlideElement::Image { .. }) {
         fx.alt = crate::odp_ext_read::scan_svg_desc(sub);
     }
-    (fx, odf_id)
+    (fx, odf_id, read_action_listeners(sub))
 }
 
 fn walk_children(
@@ -700,7 +673,7 @@ fn walk_children(
         let sub = &inner[start..i];
         match tag {
             "notes" => {
-                let (np, _, _) = parse_text_runs(sub, ctx.styles);
+                let (np, _, _) = parse_text_runs(sub, &ctx.styles.paras, &ctx.styles.texts);
                 let nt = np
                     .into_iter()
                     .filter(|s| !s.trim().is_empty())
@@ -710,6 +683,7 @@ fn walk_children(
                     acc.notes = nt;
                 }
             }
+            "annotation" => read_annotation(sub, &mut acc.comments, ctx.comment_loss),
             "par" => parse_timeline(sub, &mut acc.x.anims)?,
             "g" => walk_group(sub, ctx, acc, depth)?,
             _ => place_shape(tag, sub, ctx, acc)?,
@@ -751,7 +725,7 @@ fn place_shape(
         _ => None,
     };
     if let Some(el) = maybe {
-        let (mut fx, odf_id) = element_fx(sub, &el, ctx);
+        let (mut fx, odf_id, raw_action) = element_fx(sub, &el, ctx);
         if matches!(el, SlideElement::Image { .. }) {
             fx.media = ctx.pending_clip.take();
         }
@@ -759,6 +733,9 @@ fn place_shape(
         let idx = acc.els.len() - 1;
         if !fx.is_default() {
             acc.x.fx.push((idx, fx));
+        }
+        if !raw_action.is_none() {
+            acc.pending_actions.push((idx, raw_action));
         }
         if let Some(id) = odf_id {
             acc.x.spids.insert(id, Member::El(idx));
@@ -844,6 +821,8 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
     let mut clips = ClipReads::default();
     let mut seen_bg = std::collections::HashSet::new();
     let mut slides = Vec::new();
+    let mut comment_loss = CommentLoss::default();
+    let mut all_pending_actions: Vec<(usize, usize, RawOdpAction)> = Vec::new();
     let (mut page_names, mut raw_shows) = (Vec::<String>::new(), Vec::<(String, String)>::new());
 
     while let Some(ev) = reader.next_event()? {
@@ -903,6 +882,7 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
                         media_cache: &mut media_cache,
                         clips: &mut clips,
                         pending_clip: None,
+                        comment_loss: &mut comment_loss,
                         budget: &mut budget,
                     };
                     let mut acc = PageAcc {
@@ -946,6 +926,11 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
                     };
                     acc.bullets.extend(acc.loose);
                     let mut ext = finish_ext(acc.x, &mut acc.els, page.hidden)?;
+                    ext.comments = acc.comments;
+                    let slide_idx = slides.len();
+                    for (el_id, act) in acc.pending_actions {
+                        all_pending_actions.push((slide_idx, el_id, act));
+                    }
                     ext.transition_dir = transition.dir;
                     ext.advance_after_ms = transition.advance_after_ms;
                     ext.transition_ms = transition.duration_ms;
@@ -968,8 +953,10 @@ pub fn unpack_odp_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> {
             }
         }
     }
+    resolve_odp_actions(&mut slides, all_pending_actions, &page_names);
     let mut settings = crate::DeckSettings {
         media_dropped: clips.dropped,
+        comment_loss,
         properties: crate::ooxml_shared_parts::read_odf_meta_properties(meta_xml.as_deref(), true),
         ..Default::default()
     };

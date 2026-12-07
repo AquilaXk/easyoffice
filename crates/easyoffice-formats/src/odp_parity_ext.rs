@@ -31,7 +31,18 @@ pub(crate) const UNTITLED_PAGE_PREFIX: &str = "eo-page-";
 /// Names of the pages (`draw:page@draw:name`) in order. A deck with custom shows needs one name per page that is unique and has
 /// no comma (`presentation:pages` is a comma separated list of them); any other deck keeps the slide titles.
 pub(crate) fn page_names(deck: &crate::RichSlideDeck) -> Vec<String> {
-    if deck.settings.custom_shows.is_empty() {
+    let has_slide_jump = deck.slides.iter().any(|s| {
+        s.ext.fx.iter().any(|f| {
+            matches!(
+                f.action.click,
+                Some(crate::rich_slide_ext::SlideJump::Slide(_))
+            ) || matches!(
+                f.action.hover,
+                Some(crate::rich_slide_ext::SlideJump::Slide(_))
+            )
+        })
+    });
+    if deck.settings.custom_shows.is_empty() && !has_slide_jump {
         return deck.slides.iter().map(|s| s.title.clone()).collect();
     }
     let mut taken = std::collections::HashSet::new();

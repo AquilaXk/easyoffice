@@ -111,6 +111,11 @@ export const STANDARD_IDENTIFIERS_B64 = [
   "aHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9vZmZpY2UvMjAwNi9lbmNyeXB0aW9u",
   "aHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9vZmZpY2UvMjAwNi9rZXlFbmNyeXB0b3IvcGFzc3dvcmQ=",
   "aHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9vZmZpY2UvMjAwNi9rZXlFbmNyeXB0b3IvY2VydGlmaWNhdGU=",
+  "YXBwbGljYXRpb24vdm5kLm1zLXBvd2VycG9pbnQuYXV0aG9ycyt4bWw=",
+  "YXBwbGljYXRpb24vdm5kLm1zLXBvd2VycG9pbnQuY29tbWVudHMreG1s",
+  "aHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9vZmZpY2UvMjAxOC8xMC9yZWxhdGlvbnNoaXBzL2F1dGhvcnM=",
+  "aHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9vZmZpY2UvMjAxOC8xMC9yZWxhdGlvbnNoaXBzL2NvbW1lbnRz",
+  "aHR0cDovL3NjaGVtYXMubWljcm9zb2Z0LmNvbS9vZmZpY2UvcG93ZXJwb2ludC8yMDE4LzgvbWFpbg==",
 ];
 
 // A file that adapts a published implementation names it in its leading comment block (license and

@@ -6,13 +6,15 @@
 use std::collections::HashMap;
 
 use crate::odp_ext_write::DOT_NAME;
+use crate::odp_rich_extras::{read_text_anchor, read_text_cols, read_text_dir};
 use crate::pptx_ext_read::{ExtAccum, RawAnim};
 use crate::rich_document::normalize_hex_color;
 use crate::rich_slide::{parse_length_pt, SlideBox};
 use crate::rich_slide_ext::{
     AnimClass, AnimDir, AnimEffect, AnimStart, SlideBullet, SlideDash, SlideDate, SlideNumberStyle,
-    SlideParaFmt, SlideShadow, DEFAULT_ANIM_MS, MAX_ANIM_MS, MAX_LINE_SPACING_PCT,
-    MAX_PARA_SPACE_PT, MAX_SHADOW_PT, MAX_SLIDE_ANIMS, MIN_LINE_SPACING_PCT,
+    SlideParaFmt, SlideShadow, SlideTextAnchor, SlideTextDir, TextColumns, DEFAULT_ANIM_MS,
+    MAX_ANIM_MS, MAX_LINE_SPACING_PCT, MAX_PARA_SPACE_PT, MAX_SHADOW_PT, MAX_SLIDE_ANIMS,
+    MIN_LINE_SPACING_PCT,
 };
 use crate::xml_stream::{attr, Attrs, XmlEvent};
 use crate::EasyOfficeError;
@@ -66,6 +68,9 @@ pub(crate) struct GraphicFx {
     dash: Option<String>,
     pub shadow: Option<SlideShadow>,
     pub flip: (bool, bool),
+    pub text_dir: Option<SlideTextDir>,
+    pub text_anchor: Option<SlideTextAnchor>,
+    pub text_cols: Option<TextColumns>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -251,6 +256,13 @@ impl OdpExtStyles {
                 "graphic-properties" if family == "graphic" => {
                     self.graphics.insert(name.clone(), graphic_fx(attrs));
                 }
+                "columns" if family == "graphic" => {
+                    if let (Some(cols), Some(g)) =
+                        (read_text_cols(attrs), self.graphics.get_mut(&name))
+                    {
+                        g.text_cols = Some(cols);
+                    }
+                }
                 "paragraph-properties" if family == "paragraph" => {
                     let len = |k: &str| {
                         attr_of(attrs, k)
@@ -335,6 +347,9 @@ fn graphic_fx(attrs: &Attrs<'_>) -> GraphicFx {
         dash,
         shadow,
         flip: (mirror.contains("horizontal"), mirror.contains("vertical")),
+        text_dir: read_text_dir(attrs),
+        text_anchor: read_text_anchor(attrs),
+        text_cols: None,
     }
 }
 
@@ -446,7 +461,7 @@ fn clock_ms(raw: &str) -> Option<u32> {
     (ms.is_finite() && ms >= 0.0).then(|| (ms.round() as u64).min(u64::from(MAX_ANIM_MS)) as u32)
 }
 
-fn effect_of(preset: &str) -> Option<(AnimClass, AnimEffect)> {
+fn effect_of(preset: &str) -> Option<(AnimClass, AnimEffect, Option<u8>)> {
     let (class, rest) = if let Some(r) = preset.strip_prefix("ooo-entrance-") {
         (AnimClass::Entrance, r)
     } else if let Some(r) = preset.strip_prefix("ooo-emphasis-") {
@@ -454,17 +469,61 @@ fn effect_of(preset: &str) -> Option<(AnimClass, AnimEffect)> {
     } else {
         (AnimClass::Exit, preset.strip_prefix("ooo-exit-")?)
     };
-    let effect = match (class, rest) {
-        (AnimClass::Entrance, "appear") | (AnimClass::Exit, "disappear") => AnimEffect::Appear,
-        (AnimClass::Entrance, "fade-in") | (AnimClass::Exit, "fade-out") => AnimEffect::Fade,
-        (AnimClass::Entrance, "fly-in") | (AnimClass::Exit, "fly-out") => AnimEffect::Fly,
-        (AnimClass::Entrance | AnimClass::Exit, "wipe") => AnimEffect::Wipe,
-        (AnimClass::Entrance | AnimClass::Exit, "zoom") => AnimEffect::Zoom,
-        (AnimClass::Emphasis, "spin") => AnimEffect::Spin,
-        (AnimClass::Emphasis, "grow-and-shrink") => AnimEffect::GrowShrink,
+    let (effect, opt) = match (class, rest) {
+        (AnimClass::Entrance, "appear") | (AnimClass::Exit, "disappear") => {
+            (AnimEffect::Appear, None)
+        }
+        (AnimClass::Entrance, "fade-in") | (AnimClass::Exit, "fade-out") => {
+            (AnimEffect::Fade, None)
+        }
+        (AnimClass::Entrance, "fly-in") | (AnimClass::Exit, "fly-out") => (AnimEffect::Fly, None),
+        (AnimClass::Entrance | AnimClass::Exit, "wipe") => (AnimEffect::Wipe, None),
+        (AnimClass::Entrance | AnimClass::Exit, "zoom") => (AnimEffect::Zoom, None),
+        (AnimClass::Entrance | AnimClass::Exit, "circle") => (AnimEffect::Shape, Some(0)),
+        (AnimClass::Entrance | AnimClass::Exit, "box") => (AnimEffect::Shape, Some(1)),
+        (AnimClass::Entrance | AnimClass::Exit, "diamond") => (AnimEffect::Shape, Some(2)),
+        (AnimClass::Entrance | AnimClass::Exit, "plus") => (AnimEffect::Shape, Some(3)),
+        (AnimClass::Entrance | AnimClass::Exit, "wheel") => (AnimEffect::Wheel, None),
+        (AnimClass::Entrance | AnimClass::Exit, "split") => (AnimEffect::Split, None),
+        (AnimClass::Entrance, "ascend" | "float") | (AnimClass::Exit, "descend" | "float") => {
+            (AnimEffect::Float, None)
+        }
+        (AnimClass::Emphasis, "spin") => (AnimEffect::Spin, None),
+        (AnimClass::Emphasis, "grow-and-shrink") => (AnimEffect::GrowShrink, None),
+        (AnimClass::Emphasis, "flash-bulb" | "pulse") => (AnimEffect::Pulse, None),
+        (AnimClass::Emphasis, "line-color") => (AnimEffect::LineColor, None),
+        (AnimClass::Emphasis, "teeter") => (AnimEffect::Teeter, None),
         _ => return None,
     };
-    Some((class, effect))
+    Some((class, effect, opt))
+}
+
+fn option_of(class: AnimClass, effect: AnimEffect, fixed: Option<u8>, sub: Option<&str>) -> u8 {
+    if let Some(v) = fixed {
+        return v;
+    }
+    let candidate = match effect {
+        AnimEffect::Wheel => match sub {
+            Some("1" | "oneBlade") => 1,
+            Some("2" | "twoBladeVertical" | "twoBladeHorizontal") => 2,
+            Some("3" | "threeBlade") => 3,
+            Some("8" | "eightBlade") => 8,
+            _ => 4,
+        },
+        AnimEffect::Split => match sub {
+            Some("horizontal-in") => 0,
+            Some("horizontal-out") => 1,
+            Some("vertical-in") => 2,
+            Some("vertical-out") => 3,
+            _ => effect.default_option(class),
+        },
+        _ => effect.default_option(class),
+    };
+    if effect.option_ok(candidate) {
+        candidate
+    } else {
+        effect.default_option(class)
+    }
 }
 
 /// Effects of the page's `anim:par` timeline that the editor can play; others are left out. More than
@@ -500,14 +559,15 @@ pub(crate) fn parse_timeline(
                     };
                     let class_effect =
                         attr_of(attrs, "presentation:preset-id").and_then(|p| effect_of(&p));
-                    if let (Some(start), Some((class, effect))) = (start, class_effect) {
-                        let direction =
-                            match attr_of(attrs, "presentation:preset-sub-type").as_deref() {
-                                Some("from-left") => AnimDir::Left,
-                                Some("from-right") => AnimDir::Right,
-                                Some("from-top") => AnimDir::Top,
-                                _ => AnimDir::Bottom,
-                            };
+                    if let (Some(start), Some((class, effect, fixed_opt))) = (start, class_effect) {
+                        let sub = attr_of(attrs, "presentation:preset-sub-type");
+                        let direction = match sub.as_deref() {
+                            Some("from-left") => AnimDir::Left,
+                            Some("from-right") => AnimDir::Right,
+                            Some("from-top") => AnimDir::Top,
+                            _ => AnimDir::Bottom,
+                        };
+                        let option = option_of(class, effect, fixed_opt, sub.as_deref());
                         let delay = attr_of(attrs, "smil:begin")
                             .and_then(|v| clock_ms(&v))
                             .unwrap_or(0);
@@ -517,7 +577,7 @@ pub(crate) fn parse_timeline(
                             effect,
                             start,
                             direction,
-                            option: 0,
+                            option,
                             duration_ms: 0,
                             delay_ms: delay,
                             path: None,

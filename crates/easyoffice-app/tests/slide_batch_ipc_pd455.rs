@@ -141,28 +141,42 @@ fn an_effect_class_or_option_outside_the_lists_refuses_the_save() {
 }
 
 #[test]
-fn the_jumps_of_an_object_come_back_from_pptx_and_an_odp_save_says_it_leaves_them_out() {
+fn the_jumps_of_an_object_come_back_from_pptx_and_odp() {
     let el = text(r#","actionClick":"last","actionHover":"slide:2""#);
-    let deck = decoded("pptx", &save_req("pptx", &el, ""));
-    let els = field(&slide0(&deck), "elements")
-        .as_array()
-        .unwrap()
-        .to_vec();
-    let t = els[0].as_object().unwrap();
-    assert_eq!(field(t, "actionClick").as_str(), Some("last"));
-    assert_eq!(field(t, "actionHover").as_str(), Some("slide:2"));
+    for target in ["pptx", "odp"] {
+        let req = save_req(target, &el, &anim("entrance", "wheel", ""));
+        let save = saved(&req);
+        if target == "odp" {
+            let warnings = format!("{:?}", field(&save, "warnings"));
+            assert!(
+                !warnings.contains("동작") && !warnings.contains("애니메이션"),
+                "{warnings}"
+            );
+        }
+        let deck = decoded(target, &req);
+        let s0 = slide0(&deck);
+        let els = field(&s0, "elements").as_array().unwrap().to_vec();
+        let t = els[0].as_object().unwrap();
+        assert_eq!(field(t, "actionClick").as_str(), Some("last"), "{target}");
+        assert_eq!(
+            field(t, "actionHover").as_str(),
+            Some("slide:2"),
+            "{target}"
+        );
+        let anims = field(&s0, "anims").as_array().unwrap().to_vec();
+        assert_eq!(anims.len(), 1, "{target}");
+        assert_eq!(
+            field(anims[0].as_object().unwrap(), "effect").as_str(),
+            Some("wheel"),
+            "{target}"
+        );
+    }
     let plain = decoded("pptx", &save_req("pptx", &text(""), ""));
     let els = field(&slide0(&plain), "elements")
         .as_array()
         .unwrap()
         .to_vec();
     assert!(StrictJsonValue::get_field(els[0].as_object().unwrap(), "actionClick").is_none());
-    let odp = saved(&save_req("odp", &el, &anim("entrance", "wheel", "")));
-    let warnings = format!("{:?}", field(&odp, "warnings"));
-    assert!(
-        warnings.contains("동작 1개") && warnings.contains("애니메이션 1개"),
-        "{warnings}"
-    );
 }
 
 #[test]

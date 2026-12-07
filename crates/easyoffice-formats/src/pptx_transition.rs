@@ -24,7 +24,14 @@ fn side(dir: Option<AnimDir>) -> &'static str {
     }
 }
 
-/// The axis of the split and the bars: left and right run across (`vert`), top and bottom down (`horz`).
+fn side_lr(dir: Option<AnimDir>) -> &'static str {
+    match dir {
+        Some(AnimDir::Right) => "r",
+        _ => "l",
+    }
+}
+
+/// The axis of the split, bars, doors, and window: left and right run across (`vert`), top and bottom down (`horz`).
 fn axis(dir: Option<AnimDir>) -> &'static str {
     match dir.unwrap_or(AnimDir::Left) {
         AnimDir::Left | AnimDir::Right => "vert",
@@ -77,15 +84,26 @@ pub(crate) fn transition_xml(
     {
         return String::new();
     }
-    let Some(ms) = ext.transition_ms.map(|v| v.min(MAX_TRANSITION_MS)) else {
+    let ms = ext.transition_ms.map(|v| v.min(MAX_TRANSITION_MS));
+    if ms.is_none() && !transition.is_p14() {
         return transition_element(transition, ext, "", sound_xml);
+    }
+    let (choice, fallback) = match ms {
+        Some(ms) => (
+            format!(" spd=\"{}\" p14:dur=\"{ms}\"", speed_word(ms)),
+            format!(" spd=\"{}\"", speed_word(ms)),
+        ),
+        None => (String::new(), String::new()),
     };
-    let choice = format!(" spd=\"{}\" p14:dur=\"{ms}\"", speed_word(ms));
-    let fallback = format!(" spd=\"{}\"", speed_word(ms));
+    let fb_transition = if transition.is_p14() {
+        SlideTransition::Fade
+    } else {
+        transition
+    };
     format!(
         "<mc:AlternateContent xmlns:mc=\"{MC_NS}\"><mc:Choice xmlns:p14=\"{P14_NS}\" Requires=\"p14\">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>",
         transition_element(transition, ext, &choice, sound_xml),
-        transition_element(transition, ext, &fallback, sound_xml),
+        transition_element(fb_transition, ext, &fallback, sound_xml),
     )
 }
 
@@ -132,6 +150,38 @@ fn transition_element(
         SlideTransition::RandomBar => {
             let _ = write!(out, "<p:randomBar dir=\"{}\"/>", axis(dir));
         }
+        SlideTransition::Cube => {
+            let _ = write!(
+                out,
+                "<p14:prism dir=\"{}\" isContent=\"0\" isInverted=\"0\"/>",
+                side(dir)
+            );
+        }
+        SlideTransition::Rotate => {
+            let _ = write!(
+                out,
+                "<p14:prism dir=\"{}\" isContent=\"1\" isInverted=\"0\"/>",
+                side(dir)
+            );
+        }
+        SlideTransition::Flip => {
+            let _ = write!(out, "<p14:flip dir=\"{}\"/>", side_lr(dir));
+        }
+        SlideTransition::Gallery => {
+            let _ = write!(out, "<p14:gallery dir=\"{}\"/>", side_lr(dir));
+        }
+        SlideTransition::Doors => {
+            let _ = write!(out, "<p14:doors dir=\"{}\"/>", axis(dir));
+        }
+        SlideTransition::Window => {
+            let _ = write!(out, "<p14:window dir=\"{}\"/>", axis(dir));
+        }
+        SlideTransition::Vortex => {
+            let _ = write!(out, "<p14:vortex dir=\"{}\"/>", side(dir));
+        }
+        SlideTransition::Ripple => out.push_str("<p14:ripple dir=\"center\"/>"),
+        SlideTransition::Honeycomb => out.push_str("<p14:honeycomb/>"),
+        SlideTransition::Flash => out.push_str("<p14:flash/>"),
     }
     out.push_str(sound_xml);
     out.push_str("</p:transition>");
@@ -149,6 +199,8 @@ pub(crate) struct TransitionRead {
     pub duration_ms: Option<u32>,
     /// `name` and `r:embed` of the `p:snd` of `p:sndAc > p:stSnd`.
     pub sound: Option<(Option<String>, Option<String>)>,
+    /// Set once a `p14:*` transition inside `mc:Choice` has been read so `mc:Fallback` does not overwrite it.
+    locked_p14: bool,
 }
 
 impl TransitionRead {
@@ -177,7 +229,10 @@ impl TransitionRead {
             ));
             return;
         }
-        self.transition = match local {
+        if self.locked_p14 {
+            return;
+        }
+        let next = match local {
             "fade" => SlideTransition::Fade,
             "zoom" => SlideTransition::Zoom,
             "push" => SlideTransition::Push,
@@ -186,12 +241,38 @@ impl TransitionRead {
             "pull" => SlideTransition::Pull,
             "split" => SlideTransition::Split,
             "randomBar" => SlideTransition::RandomBar,
+            "prism" => {
+                if attr(attrs, "isContent").is_some_and(|v| v == "1" || v == "true") {
+                    SlideTransition::Rotate
+                } else {
+                    SlideTransition::Cube
+                }
+            }
+            "flip" => SlideTransition::Flip,
+            "gallery" => SlideTransition::Gallery,
+            "doors" => SlideTransition::Doors,
+            "window" => SlideTransition::Window,
+            "vortex" => SlideTransition::Vortex,
+            "ripple" => SlideTransition::Ripple,
+            "honeycomb" => SlideTransition::Honeycomb,
+            "flash" => SlideTransition::Flash,
             _ => return,
         };
+        self.transition = next;
+        if next.is_p14() {
+            self.locked_p14 = true;
+        }
         let dir = attr(attrs, "dir");
         self.dir = match self.transition {
             SlideTransition::Split => axis_dir(attr(attrs, "orient").as_deref()),
-            SlideTransition::RandomBar => axis_dir(dir.as_deref()),
+            SlideTransition::RandomBar | SlideTransition::Doors | SlideTransition::Window => {
+                axis_dir(dir.as_deref())
+            }
+            SlideTransition::Flip | SlideTransition::Gallery => match dir.as_deref() {
+                Some("r") => Some(AnimDir::Right),
+                Some("l") => Some(AnimDir::Left),
+                _ => None,
+            },
             t if t.has_side() => dir.as_deref().and_then(side_dir),
             _ => None,
         };

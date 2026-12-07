@@ -72,14 +72,17 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
 
     let slide_paths: Vec<String> = ordered_slides.iter().map(|e| e.path.clone()).collect();
     let comment_authors = pcom::read_authors(&entry_map, &mut budget)?;
-    let mut comment_loss = pcom::comment_loss_of_package(&entry_map);
+    let modern_authors = pcom::read_modern_authors(&entry_map, &mut budget)?;
+    let mut comment_loss = crate::rich_slide_ext::CommentLoss::default();
+    let mut consumed_modern: HashSet<String> = HashSet::new();
     for s_entry in ordered_slides {
         let s_xml = utf8_entry(s_entry, &s_entry.path)?;
         budget.charge(s_xml.len(), "PPTX 슬라이드 XML")?;
         let (dir, file) = s_entry.path.rsplit_once('/').unwrap_or(("", &s_entry.path));
         let rels_path = format!("{dir}/_rels/{file}.rels");
         let (mut slide_rels, mut layout_path, mut notes) = (HashMap::new(), None, String::new());
-        let mut comments = Vec::new();
+        let mut legacy_comment_path: Option<String> = None;
+        let mut modern_comment_paths: Vec<String> = Vec::new();
         if let Some(&re) = entry_map.get(rels_path.as_str()) {
             let r_xml = utf8_entry(re, &rels_path)?;
             for (attrs, _) in extract_balanced_elements(r_xml, "Relationship") {
@@ -105,16 +108,40 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
                         }
                     }
                 }
-                if rt.ends_with("/comments") && comments.is_empty() {
-                    comments = pcom::read_comments(
-                        &entry_map,
-                        &tp,
-                        &comment_authors,
-                        &mut comment_loss,
-                        &mut budget,
-                    )?;
+                if rt == pcom::MODERN_COMMENTS_REL {
+                    modern_comment_paths.push(tp.clone());
+                } else if rt.ends_with("/comments") && legacy_comment_path.is_none() {
+                    legacy_comment_path = Some(tp.clone());
                 }
                 slide_rels.insert(id.to_string(), tp);
+            }
+        }
+        let mut comments = Vec::new();
+        if let Some(lp) = legacy_comment_path.as_deref() {
+            comments = pcom::read_comments(
+                &entry_map,
+                lp,
+                &comment_authors,
+                &mut comment_loss,
+                &mut budget,
+            )?;
+            for mp in &modern_comment_paths {
+                if pcom::is_modern_comment_part(&entry_map, mp, &mut budget)? {
+                    consumed_modern.insert(mp.clone());
+                }
+            }
+        } else {
+            for mp in &modern_comment_paths {
+                if pcom::read_modern_comments(
+                    &entry_map,
+                    mp,
+                    &modern_authors,
+                    &mut comments,
+                    &mut comment_loss,
+                    &mut budget,
+                )? {
+                    consumed_modern.insert(mp.clone());
+                }
             }
         }
         if notes.is_empty() {
@@ -303,6 +330,7 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
     (settings.custom_shows, settings.sections) =
         crate::pptx_show_lists::read_show_lists(pres_xml, &paths, &pres_rels)?;
     settings.media_dropped = clips.dropped;
+    comment_loss.modern_slides = pcom::unconsumed_modern_slides(&entry_map, &consumed_modern);
     settings.comment_loss = comment_loss;
     settings.properties =
         crate::ooxml_shared_parts::read_core_properties(text_of("docProps/core.xml"), true);

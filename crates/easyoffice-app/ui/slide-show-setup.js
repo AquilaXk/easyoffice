@@ -5,8 +5,8 @@
   // 쇼 설정 stores deck-wide show controls (`showLoop`, `manualAdvance`), while 화면 전환 stores per-slide
   // transition effects, directional sides, click advance (`noClickAdvance` off), and auto-advance timing (`advanceAfterMs`).
   // The show drives playback via `slide-show-timing.js` and the transition rules in `styles.css`.
-  const AXIS_EFFECTS = new Set(["split", "randomBar"]);
-  const NO_DIRECTION = new Set(["none", "fade", "zoom"]);
+  const AXIS_EFFECTS = new Set(["split", "randomBar", "doors", "window"]);
+  const NO_DIRECTION = new Set(["none", "fade", "zoom", "ripple", "honeycomb", "flash"]);
   const MAX_SECONDS = 86400;
   const MAX_TRANSITION_MS = 60000; // the file engine's limit for the run time of a transition (PD-443)
   const SHOW_DIALOG = "slide-show-dialog";

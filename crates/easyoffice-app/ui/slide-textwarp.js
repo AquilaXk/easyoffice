@@ -19,11 +19,15 @@
   const SAMPLES = 48;
   const MIN_BOX = 1;
   const MAX_BOX = 100000;
+  const MAX_WARP_CHARS = 512;
+  const MIN_GLYPH_SCALE = 0.12;
+  const MAX_GLYPH_SCALE = 6;
   const BASELINE_DROP = 0.35;
   const LINE_FACTOR = 1.2;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const XLINK_NS = "http://www.w3.org/1999/xlink";
   const NUMBER = /^-?\d+(?:\.\d+)?$/;
+  const NARROW_ASCII = /^[ilI1.,:;'|!\-`()[\]]$/;
   let uid = 0;
 
   const presets = () => host.__EASYOFFICE_TEXTWARP_DATA__ ?? {};
@@ -226,22 +230,154 @@
     return node;
   };
 
+  function charWeight(ch) {
+    if (/\s/.test(ch)) return 0.38;
+    if (NARROW_ASCII.test(ch)) return 0.42;
+    return ch.codePointAt(0) < 0x80 ? 0.62 : 1;
+  }
+
+  function clampVec(x, y) {
+    const m = Math.hypot(x, y);
+    if (!Number.isFinite(m) || m < 1e-6) return [MIN_GLYPH_SCALE, 0];
+    if (m < MIN_GLYPH_SCALE) return [(x / m) * MIN_GLYPH_SCALE, (y / m) * MIN_GLYPH_SCALE];
+    if (m > MAX_GLYPH_SCALE) return [(x / m) * MAX_GLYPH_SCALE, (y / m) * MAX_GLYPH_SCALE];
+    return [x, y];
+  }
+
+  // Per-glyph 2D affine envelope transforms for multi-boundary ECMA-376 text warp presets (even path counts >= 2).
+  // Maps each glyph cell [0..adv] x [0..fontPx] to the local quadrilateral between the top and bottom envelope curves.
+  // Returns null for single-path or 3-path follow-path presets (`textArchUp`, `textArchDown`, `textCircle`, `textButton`).
+  function envelopeGlyphs(preset, w, h, adj, text, fontPx) {
+    const ev = evaluate(preset, w, h, adj);
+    const paths = ev?.spec.paths.map((cmds) => flatten(cmds, ev.env)).filter((p) => p.pts.length > 1);
+    if (!paths || paths.length < 2 || paths.length % 2 !== 0) return null;
+    const curves = paths.map((p) => curveOf(p.pts));
+    const bands = paths.length / 2;
+    const lines = String(text ?? "").split("\n");
+    const glyphs = [];
+    const safeFont = Math.max(1, finite(fontPx) || 18);
+    let budget = MAX_WARP_CHARS;
+
+    const sampleBand = (bandIdx, frac, u) => {
+      const top = curves[bandIdx * 2](u);
+      const bot = curves[bandIdx * 2 + 1](u);
+      return [top[0] + (bot[0] - top[0]) * frac, top[1] + (bot[1] - top[1]) * frac];
+    };
+
+    for (let k = 0; k < lines.length && budget > 0; k += 1) {
+      const chars = Array.from(lines[k]).slice(0, budget);
+      budget -= chars.length;
+      if (chars.length === 0) continue;
+      const weights = chars.map(charWeight);
+      const totalW = weights.reduce((s, v) => s + v, 0);
+      if (!(totalW > 0)) continue;
+      let bandIdx = 0, topFrac = 0, botFrac = 1;
+      if (bands === 1) {
+        topFrac = k / lines.length;
+        botFrac = (k + 1) / lines.length;
+      } else {
+        const pos = (k / lines.length) * bands;
+        bandIdx = Math.min(bands - 1, Math.floor(pos));
+        const span = lines.length > bands ? lines.length / bands : 1;
+        const localIdx = k - Math.floor((bandIdx * lines.length) / bands);
+        topFrac = Math.min(1, localIdx / span);
+        botFrac = Math.min(1, (localIdx + 1) / span);
+      }
+      let acc = 0;
+      for (let j = 0; j < chars.length; j += 1) {
+        const u0 = acc / totalW;
+        const u1 = (acc + weights[j]) / totalW;
+        const uMid = (u0 + u1) / 2;
+        acc += weights[j];
+        if (/\s/.test(chars[j])) continue;
+        const tl = sampleBand(bandIdx, topFrac, u0);
+        const tr = sampleBand(bandIdx, topFrac, u1);
+        const bl = sampleBand(bandIdx, botFrac, u0);
+        const br = sampleBand(bandIdx, botFrac, u1);
+        const tm = sampleBand(bandIdx, topFrac, uMid);
+        const bm = sampleBand(bandIdx, botFrac, uMid);
+        const nomW = Math.max(1, weights[j] * safeFont);
+        const hx = ((tr[0] + br[0]) - (tl[0] + bl[0])) / 2;
+        const hy = ((tr[1] + br[1]) - (tl[1] + bl[1])) / 2;
+        const vx = bm[0] - tm[0];
+        const vy = bm[1] - tm[1];
+        const [a, b] = clampVec(hx / nomW, hy / nomW);
+        const [c, d] = clampVec(vx / safeFont, vy / safeFont);
+        const e = (tm[0] + bm[0]) / 2;
+        const f = (tm[1] + bm[1]) / 2;
+        glyphs.push({
+          ch: chars[j], line: k, index: j,
+          a: fix(a), b: fix(b), c: fix(c), d: fix(d), e: fix(e), f: fix(f),
+          height: fix(Math.hypot(vx, vy)), topY: fix(tm[1]), botY: fix(bm[1]),
+        });
+      }
+    }
+    return glyphs;
+  }
+
+  function addGradientDef(document, defs, id, fill) {
+    if (!fill || fill.kind !== "gradient") return null;
+    const rad = ((Number(fill.angleDeg) || 0) * Math.PI) / 180;
+    const dx = Math.cos(rad) * 50, dy = Math.sin(rad) * 50;
+    const grad = svg(document, "linearGradient", {
+      id, x1: fix(50 - dx) + "%", y1: fix(50 - dy) + "%", x2: fix(50 + dx) + "%", y2: fix(50 + dy) + "%",
+    });
+    grad.appendChild(svg(document, "stop", { offset: "0%", "stop-color": "#" + String(fill.from || "2563EB").replace(/^#/, "") }));
+    grad.appendChild(svg(document, "stop", { offset: "100%", "stop-color": "#" + String(fill.to || "7C3AED").replace(/^#/, "") }));
+    defs.appendChild(grad);
+    return `url(#${id})`;
+  }
+
   // The `svg` of `text` (a line per `\n`) warped to `preset` in a `w` x `h` box (the units of the slide, points); the text takes the
   // color and the typeface of the element it sits in (`currentColor`, `inherit`). Null when the preset gives no path.
-  function build(document, { preset, adj, w, h, text, fontPt }) {
+  function build(document, { preset, adj, w, h, text, fontPt, fill }) {
     const lines = String(text ?? "").split("\n");
-    const paths = baselines(preset, w, h, adj, lines.length, fontPt);
+    const safeFont = Math.max(1, finite(fontPt) || 18);
+    const glyphs = envelopeGlyphs(preset, w, h, adj, text, safeFont);
+    if (glyphs && glyphs.length > 0) {
+      const root = svg(document, "svg", {
+        viewBox: `0 0 ${fix(w)} ${fix(h)}`, class: "slide-warp", "data-warp-mode": "envelope",
+        "aria-hidden": "true", preserveAspectRatio: "none",
+      });
+      const defs = svg(document, "defs");
+      root.appendChild(defs);
+      uid += 1;
+      const segId = `eo-warp-seg-${uid}`;
+      defs.appendChild(svg(document, "path", { id: segId, d: "M-5000 0L5000 0" }));
+      const paint = addGradientDef(document, defs, `eo-warp-grad-${uid}`, fill) || "currentColor";
+      for (const g of glyphs) {
+        const group = svg(document, "g", {
+          class: "slide-warp-glyph",
+          transform: `matrix(${g.a} ${g.b} ${g.c} ${g.d} ${g.e} ${g.f})`,
+        });
+        const t = svg(document, "text", {
+          "font-size": safeFont, fill: paint, "text-anchor": "middle", "dominant-baseline": "central",
+        });
+        const run = svg(document, "textPath", { href: "#" + segId, startOffset: "50%" });
+        if (typeof run.setAttributeNS === "function") run.setAttributeNS(XLINK_NS, "xlink:href", "#" + segId);
+        run.textContent = g.ch;
+        t.appendChild(run);
+        group.appendChild(t);
+        root.appendChild(group);
+      }
+      return root;
+    }
+    const paths = baselines(preset, w, h, adj, lines.length, safeFont);
     if (!paths) return null;
-    const root = svg(document, "svg", { viewBox: `0 0 ${fix(w)} ${fix(h)}`, class: "slide-warp", "aria-hidden": "true", preserveAspectRatio: "none" });
+    const root = svg(document, "svg", {
+      viewBox: `0 0 ${fix(w)} ${fix(h)}`, class: "slide-warp", "data-warp-mode": "path",
+      "aria-hidden": "true", preserveAspectRatio: "none",
+    });
     const defs = svg(document, "defs");
     root.appendChild(defs);
     uid += 1;
+    const paint = addGradientDef(document, defs, `eo-warp-grad-${uid}`, fill) || "currentColor";
     lines.forEach((line, k) => {
       const id = `eo-warp-${uid}-${k}`;
       defs.appendChild(svg(document, "path", { id, d: paths[k] }));
-      const t = svg(document, "text", { "font-size": fontPt, fill: "currentColor", "text-anchor": "middle" });
+      const t = svg(document, "text", { "font-size": safeFont, fill: paint, "text-anchor": "middle" });
       const run = svg(document, "textPath", { href: "#" + id, startOffset: Math.round(paths.anchor * 1000) / 10 + "%" });
-      run.setAttributeNS(XLINK_NS, "xlink:href", "#" + id);
+      if (typeof run.setAttributeNS === "function") run.setAttributeNS(XLINK_NS, "xlink:href", "#" + id);
       run.textContent = line;
       t.appendChild(run);
       root.appendChild(t);
@@ -249,5 +385,5 @@
     return root;
   }
 
-  host.__EASYOFFICE_SLIDE_TEXTWARP__ = { names, evaluate, formula, builtins, flatten, baselines, build, arc, MAX_ADJ };
+  host.__EASYOFFICE_SLIDE_TEXTWARP__ = { names, evaluate, formula, builtins, flatten, baselines, envelopeGlyphs, build, arc, MAX_ADJ };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

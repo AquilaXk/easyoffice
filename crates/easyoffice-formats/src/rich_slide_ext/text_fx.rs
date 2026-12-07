@@ -212,8 +212,10 @@ impl SlideMath {
 /// Most equations a deck keeps: the word processor's bound on a document, for the same reason (every one is read and drawn).
 pub const MAX_DECK_EQUATIONS: usize = 2_000;
 
-/// What a save to ODP leaves out of a deck, one warning for each kind: the motion paths and the triggers (the ODP timeline has
-/// neither), the WordArt of the text, and the equations, which are saved as their linear text. Empty when there is none.
+/// What a save to ODP leaves out of a deck, one warning for each kind: sections (ODF has no section list),
+/// motion paths and triggers (the ODP timeline has neither), non-warp WordArt glyph effects (outline, shadow,
+/// reflection, glow, gradient fill, 3D extrusion — pure text warp is saved as Fontwork), and equations, which
+/// are saved as their linear text. Empty when there is none.
 pub fn odp_unsaved_extras_warnings(deck: &crate::RichSlideDeck) -> Vec<String> {
     let (mut paths, mut triggers, mut art, mut equations) = (0usize, 0usize, 0usize, 0usize);
     for slide in &deck.slides {
@@ -224,45 +226,29 @@ pub fn odp_unsaved_extras_warnings(deck: &crate::RichSlideDeck) -> Vec<String> {
             .iter()
             .filter(|a| a.trigger.is_some())
             .count();
-        art += slide.ext.fx.iter().filter(|f| f.text_fx.is_some()).count();
+        art += slide
+            .ext
+            .fx
+            .iter()
+            .filter(|f| {
+                f.text_fx.as_ref().is_some_and(|t| {
+                    t.outline.is_some()
+                        || t.shadow.is_some()
+                        || t.reflection.is_some()
+                        || t.glow.is_some()
+                        || t.fill.is_some()
+                        || t.extrusion_pt.is_some()
+                })
+            })
+            .count();
         equations += slide.ext.fx.iter().filter(|f| f.math.is_some()).count();
     }
     let sections = deck.settings.sections.len();
-    let new_effects = deck
-        .slides
-        .iter()
-        .flat_map(|s| &s.ext.anims)
-        .filter(|a| !a.effect.in_odp())
-        .count();
-    let actions = deck
-        .slides
-        .iter()
-        .flat_map(|s| &s.ext.fx)
-        .filter(|f| !f.action.is_none())
-        .count();
-    let comments: usize = deck.slides.iter().map(|s| s.ext.comments.len()).sum();
-    let text_body = deck
-        .slides
-        .iter()
-        .flat_map(|s| &s.ext.fx)
-        .filter(|f| f.text_dir.is_some() || f.text_anchor.is_some())
-        .count();
-    let columns = deck
-        .slides
-        .iter()
-        .flat_map(|s| &s.ext.fx)
-        .filter(|f| f.text_cols.is_some())
-        .count();
     [
-        (columns, "텍스트 열 {}개는 ODP에 저장하지 않아 한 열로 저장했습니다. PPTX로 저장하면 남습니다."),
-        (new_effects, "도형·바퀴·분할·올라오기·펄스·색 윤곽선·흔들기 애니메이션 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
-        (actions, "동작 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
-        (comments, "메모 {}개는 ODP에 저장하지 않아 뺐습니다. PPTX로 저장하면 남습니다."),
-        (text_body, "글 방향·세로 맞춤 {}개는 ODP에 저장하지 않아 뺐습니다. PPTX로 저장하면 남습니다."),
         (sections, "구역 {}개는 ODP에 저장하는 표준 방법이 없어 뺐습니다. PPTX로 저장하면 남습니다."),
         (paths, "애니메이션 이동 경로 {}개는 ODP에 저장하지 못해 뺐습니다. PPTX로 저장하면 남습니다."),
         (triggers, "애니메이션 트리거 {}개는 ODP에 저장하지 못해 그 효과를 뺐습니다. PPTX로 저장하면 남습니다."),
-        (art, "워드아트(글자 변환·윤곽선·그림자·반사·네온) {}개는 ODP에 저장하지 못해 일반 글자로 저장했습니다."),
+        (art, "워드아트(윤곽선·그림자·반사·네온) {}개는 ODP에 저장하지 못해 일반 글자로 저장했습니다."),
         (equations, "수식 {}개는 ODP에 수식으로 저장하지 못해 글로만 저장했습니다. PPTX로 저장하면 남습니다."),
     ]
     .into_iter()

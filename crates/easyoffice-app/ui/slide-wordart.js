@@ -127,7 +127,7 @@
     if (!node) return;
     const css = cssOf(art, stage);
     const warp = art.warp ? host.__EASYOFFICE_SLIDE_TEXTWARP__?.build(document, {
-      preset: art.warp.preset, adj: art.warp.adj, w: el.w, h: el.h, text: el.text, fontPt: el.fontSizePt || 18,
+      preset: art.warp.preset, adj: art.warp.adj, w: el.w, h: el.h, text: el.text, fontPt: el.fontSizePt || 18, fill: art.fill,
     }) : null;
     // The reflection is of the whole box: it falls outside the box, under the text.
     if (css.reflect) card.style.webkitBoxReflect = css.reflect;
@@ -166,6 +166,10 @@
       filters.push(`drop-shadow(${unit(art.shadow.distPt * Math.cos(rad))} ${unit(art.shadow.distPt * Math.sin(rad))} ${unit(art.shadow.blurPt)} ${rgba(art.shadow.color, art.shadow.alphaPct)})`);
     }
     if (art.glow) for (let i = 0; i < GLOW_LAYERS; i += 1) filters.push(`drop-shadow(0 0 ${round2((art.glow.radiusPt / stage.w) * 100)}cqw ${rgba(art.glow.color, art.glow.alphaPct)})`);
+    if (art.extrusionPt > 0) {
+      const layers = Math.min(6, Math.max(2, Math.round(art.extrusionPt / 3)));
+      for (let k = 1; k <= layers; k += 1) filters.push(`drop-shadow(${round2((k / stage.w) * 100)}cqw ${round2((k / stage.w) * 100)}cqw 0 rgba(15, 23, 42, 0.3))`);
+    }
     layer.style.filter = filters.join(" ");
     layer.appendChild(warp);
     // The real text stays in the box for editing, hidden while the warped drawing is shown (see `content.css`).

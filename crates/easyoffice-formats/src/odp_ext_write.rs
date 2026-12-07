@@ -279,13 +279,59 @@ fn preset_name(a: &SlideAnim) -> &'static str {
         (AnimClass::Entrance, AnimEffect::Fly) => "ooo-entrance-fly-in",
         (AnimClass::Entrance, AnimEffect::Wipe) => "ooo-entrance-wipe",
         (AnimClass::Entrance, AnimEffect::Zoom) => "ooo-entrance-zoom",
+        (AnimClass::Entrance, AnimEffect::Shape) => match a.option {
+            1 => "ooo-entrance-box",
+            2 => "ooo-entrance-diamond",
+            3 => "ooo-entrance-plus",
+            _ => "ooo-entrance-circle",
+        },
+        (AnimClass::Entrance, AnimEffect::Wheel) => "ooo-entrance-wheel",
+        (AnimClass::Entrance, AnimEffect::Split) => "ooo-entrance-split",
+        (AnimClass::Entrance, AnimEffect::Float) => "ooo-entrance-ascend",
         (AnimClass::Exit, AnimEffect::Appear) => "ooo-exit-disappear",
         (AnimClass::Exit, AnimEffect::Fade) => "ooo-exit-fade-out",
         (AnimClass::Exit, AnimEffect::Fly) => "ooo-exit-fly-out",
         (AnimClass::Exit, AnimEffect::Wipe) => "ooo-exit-wipe",
         (AnimClass::Exit, AnimEffect::Zoom) => "ooo-exit-zoom",
+        (AnimClass::Exit, AnimEffect::Shape) => match a.option {
+            1 => "ooo-exit-box",
+            2 => "ooo-exit-diamond",
+            3 => "ooo-exit-plus",
+            _ => "ooo-exit-circle",
+        },
+        (AnimClass::Exit, AnimEffect::Wheel) => "ooo-exit-wheel",
+        (AnimClass::Exit, AnimEffect::Split) => "ooo-exit-split",
+        (AnimClass::Exit, AnimEffect::Float) => "ooo-exit-descend",
         (_, AnimEffect::Spin) => "ooo-emphasis-spin",
+        (_, AnimEffect::Pulse) => "ooo-emphasis-flash-bulb",
+        (_, AnimEffect::LineColor) => "ooo-emphasis-line-color",
+        (_, AnimEffect::Teeter) => "ooo-emphasis-teeter",
         _ => "ooo-emphasis-grow-and-shrink",
+    }
+}
+
+fn preset_sub_type(a: &SlideAnim) -> Option<&'static str> {
+    match a.effect {
+        AnimEffect::Fly | AnimEffect::Wipe => Some(dir_attr(a.direction)),
+        AnimEffect::Shape => Some(if a.class == AnimClass::Entrance {
+            "in"
+        } else {
+            "out"
+        }),
+        AnimEffect::Wheel => Some(match a.option {
+            1 => "1",
+            2 => "2",
+            3 => "3",
+            8 => "8",
+            _ => "4",
+        }),
+        AnimEffect::Split => Some(match a.option {
+            0 => "horizontal-in",
+            1 => "horizontal-out",
+            2 => "vertical-in",
+            _ => "vertical-out",
+        }),
+        _ => None,
     }
 }
 
@@ -341,14 +387,70 @@ fn behaviors(out: &mut String, t: &str, a: &SlideAnim) {
     match a.effect {
         // Never reaches here: `push_timeline` leaves the motion paths out.
         AnimEffect::Appear | AnimEffect::MotionPath => {}
-        // Never reaches here either: `push_timeline` leaves the effects `in_odp` says no to out.
-        AnimEffect::Shape
-        | AnimEffect::Wheel
-        | AnimEffect::Split
-        | AnimEffect::Float
-        | AnimEffect::Pulse
-        | AnimEffect::LineColor
-        | AnimEffect::Teeter => {}
+        AnimEffect::Shape => {
+            let (kind, sub) = match a.option {
+                1 => ("irisWipe", "rectangle"),
+                2 => ("irisWipe", "diamond"),
+                3 => ("fourBoxWipe", "cornersIn"),
+                _ => ("ellipseWipe", "circle"),
+            };
+            filter(out, kind, sub);
+        }
+        AnimEffect::Wheel => {
+            let sub = match a.option {
+                1 => "oneBlade",
+                2 => "twoBladeVertical",
+                3 => "threeBlade",
+                8 => "eightBlade",
+                _ => "fourBlade",
+            };
+            filter(out, "pinWheelWipe", sub);
+        }
+        AnimEffect::Split => {
+            let (sub, rev) = match a.option {
+                0 => ("horizontal", true),
+                1 => ("horizontal", false),
+                2 => ("vertical", true),
+                _ => ("vertical", false),
+            };
+            let mode = if entering { "" } else { " smil:mode=\"out\"" };
+            let dir = if rev {
+                " smil:direction=\"reverse\""
+            } else {
+                ""
+            };
+            let _ = write!(
+                out,
+                "<anim:transitionFilter smil:dur=\"{}\" smil:targetElement=\"{t}\" smil:type=\"barnDoorWipe\" smil:subtype=\"{sub}\"{dir}{mode}/>",
+                clock(dur)
+            );
+        }
+        AnimEffect::Float => {
+            let yv = if entering { "y+0.1;y" } else { "y;y+0.1" };
+            animate(out, t, dur, "y", yv);
+            filter(out, "fade", "crossfade");
+        }
+        AnimEffect::Pulse => {
+            let _ = write!(
+                out,
+                "<anim:animateTransform smil:dur=\"{}\" smil:autoReverse=\"true\" smil:fill=\"hold\" smil:targetElement=\"{t}\" smil:by=\"1.05,1.05\" smil:attributeName=\"transform\" svg:type=\"scale\"/>",
+                clock(dur)
+            );
+        }
+        AnimEffect::LineColor => {
+            let _ = write!(
+                out,
+                "<anim:animateColor smil:dur=\"{}\" smil:autoReverse=\"true\" smil:fill=\"hold\" smil:targetElement=\"{t}\" smil:attributeName=\"stroke-color\" smil:to=\"#ED7D31\"/>",
+                clock(dur)
+            );
+        }
+        AnimEffect::Teeter => {
+            let _ = write!(
+                out,
+                "<anim:animateTransform smil:dur=\"{}\" smil:autoReverse=\"true\" smil:fill=\"hold\" smil:targetElement=\"{t}\" smil:by=\"3\" smil:attributeName=\"transform\" svg:type=\"rotate\"/>",
+                clock(dur)
+            );
+        }
         AnimEffect::Fade => filter(out, "fade", "crossfade"),
         AnimEffect::Wipe => filter(out, "barWipe", wipe_subtype(a.direction)),
         AnimEffect::Fly => {
@@ -435,14 +537,9 @@ pub(crate) fn push_timeline(out: &mut String, anims: &[SlideAnim], ids: &HashMap
                     AnimClass::Exit => "exit",
                     AnimClass::Path => continue,
                 };
-                let sub = if matches!(a.effect, AnimEffect::Fly | AnimEffect::Wipe) {
-                    format!(
-                        " presentation:preset-sub-type=\"{}\"",
-                        dir_attr(a.direction)
-                    )
-                } else {
-                    String::new()
-                };
+                let sub = preset_sub_type(a)
+                    .map(|s| format!(" presentation:preset-sub-type=\"{s}\""))
+                    .unwrap_or_default();
                 let _ = write!(out, "<anim:par smil:begin=\"{}\" smil:fill=\"hold\" presentation:node-type=\"{node}\" presentation:preset-class=\"{class}\" presentation:preset-id=\"{}\"{sub}>", clock(a.delay_ms), preset_name(a));
                 behaviors(out, t, a);
                 out.push_str("</anim:par>");
