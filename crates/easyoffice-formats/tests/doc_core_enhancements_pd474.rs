@@ -703,10 +703,10 @@ fn bubble_multi_series_and_line_before_bar_combo_and_table_sectpr_regressions() 
     assert_eq!(parsed_combo.kind, ChartKind::Combo);
     assert_eq!(parsed_combo.series.len(), 2);
 
-    // 3. w:sectPr inside a table cell (tbl_depth > 0) must NOT create a bogus section setup.
+    // 3. w:sectPr inside a table cell (tbl_depth > 0) must NOT create a bogus section setup or leak titlePg.
     let tbl_sect_docx = minimal_docx_with_body(concat!(
         "<w:tbl><w:tr><w:tc><w:p><w:pPr>",
-        "<w:sectPr><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/></w:sectPr>",
+        "<w:sectPr><w:titlePg/><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/></w:sectPr>",
         "</w:pPr><w:r><w:t>셀 본문</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
     ));
     let (tbl_back, _) = decode_rich(&tbl_sect_docx, "tbl_sect.docx");
@@ -715,6 +715,10 @@ fn bubble_multi_series_and_line_before_bar_combo_and_table_sectpr_regressions() 
         "w:sectPr inside table must not populate section_setups"
     );
     assert_eq!(tbl_back.page_frame.paper, None);
+    assert!(
+        !tbl_back.page_frame.first_page_different,
+        "w:titlePg inside table cell w:sectPr must not leak"
+    );
 }
 
 #[test]
@@ -890,5 +894,94 @@ fn odt_per_section_empty_first_para_toc_non_para_starts_and_parent_master_inheri
         chart_back.page_frame.effective_section(1).0,
         Some(landscape),
         "Chart section start must keep landscape"
+    );
+
+    // 3. Empty paragraph with master-page-name followed by non-empty paragraph with its OWN
+    // master-page-name must supersede (clear) pending_master_page so the next plain paragraph does
+    // NOT receive a phantom section break.
+    let supersede_content = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
+        "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" ",
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" office:version=\"1.2\">",
+        "<office:automatic-styles>",
+        "<style:style style:name=\"P_Land\" style:family=\"paragraph\" style:master-page-name=\"Landscape\"/>",
+        "<style:style style:name=\"P_Std\" style:family=\"paragraph\" style:master-page-name=\"Standard\"/>",
+        "</office:automatic-styles>",
+        "<office:body><office:text>",
+        "<text:p text:style-name=\"P_Land\"/>",
+        "<text:p text:style-name=\"P_Std\">첫 문단</text:p>",
+        "<text:p>둘째 문단</text:p>",
+        "</office:text></office:body></office:document-content>"
+    );
+    let supersede_odt = ZipArchiveCodec::pack_compressed(&[
+        (
+            "mimetype",
+            b"application/vnd.oasis.opendocument.text".to_vec(),
+        ),
+        ("styles.xml", styles_xml.as_bytes().to_vec()),
+        ("content.xml", supersede_content.as_bytes().to_vec()),
+    ])
+    .expect("pack supersede odt");
+    let (sup_back, _) = decode_rich(&supersede_odt, "supersede.odt");
+    assert_eq!(sup_back.page_frame.paper, Some(portrait));
+    assert!(
+        sup_back.page_frame.section_setups.is_empty(),
+        "superseded pending_master_page must not leak as a phantom section break onto the next paragraph"
+    );
+    assert!(
+        sup_back
+            .blocks
+            .iter()
+            .all(|b| !matches!(b, RichBlock::Paragraph(p) if p.section_break.is_some())),
+        "plain second paragraph must not get a phantom section break"
+    );
+
+    // 4. ODT section 0 mirrored (Duplex) + section 1 non-mirrored (all) must NOT inherit Duplex.
+    let mirrored_styles = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
+        "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" ",
+        "xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" office:version=\"1.2\">",
+        "<office:automatic-styles>",
+        "<style:page-layout style:name=\"pm1\" style:page-usage=\"mirrored\"><style:page-layout-properties fo:page-width=\"595.3pt\" fo:page-height=\"841.9pt\" fo:margin-top=\"72pt\" fo:margin-bottom=\"72pt\" fo:margin-left=\"72pt\" fo:margin-right=\"72pt\"/></style:page-layout>",
+        "<style:page-layout style:name=\"pm2\" style:page-usage=\"all\"><style:page-layout-properties fo:page-width=\"595.3pt\" fo:page-height=\"841.9pt\" fo:margin-top=\"72pt\" fo:margin-bottom=\"72pt\" fo:margin-left=\"72pt\" fo:margin-right=\"72pt\"/></style:page-layout>",
+        "</office:automatic-styles>",
+        "<office:master-styles>",
+        "<style:master-page style:name=\"Standard\" style:page-layout-name=\"pm1\"/>",
+        "<style:master-page style:name=\"Plain\" style:page-layout-name=\"pm2\"/>",
+        "</office:master-styles></office:document-styles>"
+    );
+    let mirrored_content = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
+        "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" ",
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" office:version=\"1.2\">",
+        "<office:automatic-styles>",
+        "<style:style style:name=\"P_Plain\" style:family=\"paragraph\" style:master-page-name=\"Plain\"/>",
+        "</office:automatic-styles>",
+        "<office:body><office:text>",
+        "<text:p>맞쪽 구역</text:p>",
+        "<text:p text:style-name=\"P_Plain\">단면 구역</text:p>",
+        "</office:text></office:body></office:document-content>"
+    );
+    let mirrored_odt = ZipArchiveCodec::pack_compressed(&[
+        (
+            "mimetype",
+            b"application/vnd.oasis.opendocument.text".to_vec(),
+        ),
+        ("styles.xml", mirrored_styles.as_bytes().to_vec()),
+        ("content.xml", mirrored_content.as_bytes().to_vec()),
+    ])
+    .expect("pack mirrored odt");
+    let (mir_back, _) = decode_rich(&mirrored_odt, "mirrored.odt");
+    assert_eq!(
+        mir_back.page_frame.effective_section(0).2.kind,
+        easyoffice_formats::RichBindingKind::Duplex
+    );
+    assert_eq!(
+        mir_back.page_frame.effective_section(1).2.kind,
+        easyoffice_formats::RichBindingKind::Single,
+        "section 1 with non-mirrored master page must NOT inherit Duplex from section 0"
     );
 }

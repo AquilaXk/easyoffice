@@ -361,7 +361,9 @@ impl DocxWalker {
                     });
                 }
             }
-            "w:titlePg" => self.section_title_pg |= toggle_on(attr(attrs, "w:val").as_deref()),
+            "w:titlePg" if self.in_sect_pr => {
+                self.section_title_pg |= toggle_on(attr(attrs, "w:val").as_deref());
+            }
             "w:fldSimple" if self.frame_mode => {
                 self.simple_field = attr(attrs, "w:instr")
                     .and_then(|i| field_of_instruction(&i))
@@ -500,7 +502,7 @@ impl DocxWalker {
     }
 
     fn on_end(&mut self, name: &str, resolver: &Resolver<'_>) -> Result<(), EasyOfficeError> {
-        if name != "w:sectPr" || self.tbl_depth == 0 {
+        if self.tbl_depth == 0 {
             self.page_look.on_end(name);
         }
         match name {

@@ -418,6 +418,16 @@ test("PD-474 reviewer fixes: section binding single/0 override, toolbar turn/nex
     { name: "목표: 연간", values: [120, 180] },
   ]);
 
+  // 3b. Trailing comma or blank series values must NOT inject bogus 0 into series
+  ext.openChartDialog(comboFig);
+  byId(h, "doc-chart-series").value = "매출: 국내: 100, 150, \n빈계열: \n목표: 연간: 120, , 180";
+  click(h, "btn-doc-chart-ok");
+  const savedAfterTrail = h.host.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(h.editor).find((b) => b.type === "chart");
+  assert.deepEqual(savedAfterTrail.series, [
+    { name: "매출: 국내", values: [100, 150] },
+    { name: "목표: 연간", values: [120, 180] },
+  ], "trailing commas and blank value lines must not fabricate 0 values");
+
   // 6. Mail merge .xlsx strict limit & truncation warning fail-closed + 65-col overflow fail-closed
   const mmData = h.host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
   let capturedReq = null;
@@ -481,6 +491,19 @@ test("PD-474 reviewer fixes: section binding single/0 override, toolbar turn/nex
   assert.equal(byId(h, "doc-mailmerge-sheet-row").hidden, true, "CSV load must keep sheet selector hidden");
   const csvVals = Array.from(byId(h, "doc-mailmerge-rows").querySelectorAll(".doc-mm-val")).map((i) => i.value);
   assert.ok(csvVals.includes("최수빈"), "CSV record must remain active");
+
+  // 7c. Async .xlsx load race: late response after applyMailMergeDialog closes dialog must be discarded
+  let resolveAfterApply;
+  h.host.__EASYOFFICE_INVOKE_BACKEND__ = () => new Promise((r) => { resolveAfterApply = r; });
+  ext.openMailMergeDialog(() => {});
+  const pendingAfterApply = ext.loadMergeXlsxBytes(new Uint8Array([80, 75, 3, 4]), "slow2.xlsx");
+  click(h, "btn-doc-mailmerge-apply");
+  resolveAfterApply({
+    status: "OK",
+    module: "SHEET",
+    sheets: [{ name: "적용후시트", cells: [{ ref: "A1", raw: "이름" }, { ref: "A2", raw: "닫힌뒤오염" }] }],
+  });
+  assert.equal(await pendingAfterApply, false, "late xlsx load after apply close must be discarded");
 
   // 8a. Math insert clamps stale text offset so shortened text node does NOT throw IndexSizeError
   const mathApi = h.host.__EASYOFFICE_DOC_MATH_EDIT__;

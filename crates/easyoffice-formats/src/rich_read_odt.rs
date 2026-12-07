@@ -849,12 +849,8 @@ impl<'a> OdtWalker<'a> {
                 }
             }
         } else {
-            if let Some(mp) = p
-                .style
-                .master_page_name
-                .take()
-                .or_else(|| self.pending_master_page.take())
-            {
+            let pending = self.pending_master_page.take();
+            if let Some(mp) = p.style.master_page_name.take().or(pending) {
                 self.record_section_master_page(mp);
             }
             self.text_budget.charge_block(0, "ODT 문단")?;

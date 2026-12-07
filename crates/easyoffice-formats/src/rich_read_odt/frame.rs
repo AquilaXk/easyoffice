@@ -182,7 +182,16 @@ fn read_odt_layouts(xml: &str) -> Result<HashMap<String, OdtLayout>, EasyOfficeE
                 name: "style:page-layout",
                 attrs,
             } => {
-                open = attr(&attrs, "style:name").map(|n| (n.into_owned(), OdtLayout::default()));
+                let mirrored = attr(&attrs, "style:page-usage").as_deref() == Some("mirrored");
+                open = attr(&attrs, "style:name").map(|n| {
+                    (
+                        n.into_owned(),
+                        OdtLayout {
+                            mirrored,
+                            ..OdtLayout::default()
+                        },
+                    )
+                });
             }
             XmlEvent::Start {
                 name: "style:header-style",
@@ -204,7 +213,7 @@ fn read_odt_layouts(xml: &str) -> Result<HashMap<String, OdtLayout>, EasyOfficeE
                     layout.margin_right = length("fo:margin-right");
                     layout.page_width = length("fo:page-width");
                     layout.page_height = length("fo:page-height");
-                    layout.mirrored =
+                    layout.mirrored |=
                         attr(&attrs, "style:page-usage").as_deref() == Some("mirrored");
                     layout.page_color = attr(&attrs, "fo:background-color")
                         .as_deref()
@@ -598,9 +607,7 @@ fn apply_odt_section_master_pages(
         if orig_pos == 0 {
             frame.paper = setup.paper;
             frame.margins = setup.margins;
-            if let Some(b) = setup.binding {
-                frame.binding = b;
-            }
+            frame.binding = setup.binding.unwrap_or_default();
             frame.page_border = setup.page_border.clone().flatten();
             setups[0] = setup;
             continue;
@@ -642,6 +649,13 @@ fn apply_odt_section_master_pages(
             || s.page_border != s0.page_border
     });
     if differs {
+        if frame.binding != RichBinding::default() {
+            for sec in &mut setups {
+                if sec.binding.is_none() {
+                    sec.binding = Some(RichBinding::default());
+                }
+            }
+        }
         frame.section_setups = setups;
     }
 }

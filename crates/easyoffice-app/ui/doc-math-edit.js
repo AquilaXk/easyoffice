@@ -384,10 +384,11 @@
   }
 
   async function applyEquation(kit) {
-    const { env, target, point, mode, font } = dialogState;
+    const { env, target, point, mode, font, openSeq: seq } = dialogState;
     const stId = statusId();
     if (!line.port) return kit.note(stId, MSG_NO_LIBRARY);
     const answered = await ask(line.port);
+    if (dialogState.openSeq !== seq) return;
     if (!answered) return kit.note(stId, MSG_REFUSED);
     if (!answered.latex.trim()) return kit.note(stId, MSG_EMPTY);
     const made = host.__EASYOFFICE_DOC_MATH_CONVERT__.mathmlToOmml(answered.mathml);

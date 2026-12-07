@@ -298,6 +298,7 @@
         return;
       }
       const run = pendingMailMergeRun;
+      mergeLoadSeq += 1;
       pendingMailMergeRun = null;
       closeDialog?.("doc-mailmerge-dialog");
       run?.(values);
@@ -327,6 +328,7 @@
         else templateNodes.push(child);
       }
       if (templateNodes.length === 0) return;
+      mergeLoadSeq += 1;
       pendingMailMergeRun = null;
       closeDialog?.("doc-mailmerge-dialog");
       withDocStyleUndo(() => {
@@ -347,6 +349,7 @@
     function insertMergeTokenField() {
       const firstKey = String($("doc-mailmerge-rows")?.querySelector(".doc-mm-key")?.value || "").trim() || "필드";
       const token = "{{" + firstKey + "}}";
+      mergeLoadSeq += 1;
       closeDialog?.("doc-mailmerge-dialog");
       withDocStyleUndo(() => {
         if (!insertTextAtSelection(token)) {
@@ -569,7 +572,7 @@
         const idx = t.lastIndexOf(":");
         if (idx < 0) continue;
         const name = t.slice(0, idx).trim();
-        const values = t.slice(idx + 1).split(",").map((v) => Number(v.trim())).filter(Number.isFinite);
+        const values = t.slice(idx + 1).split(",").map((v) => v.trim()).filter(Boolean).map(Number).filter(Number.isFinite);
         if (name && values.length > 0) series.push({ name, values });
       }
       return series;
