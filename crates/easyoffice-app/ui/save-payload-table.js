@@ -184,7 +184,7 @@
       const data = img.dataset || {};
       const stored = utils.getDocImage(data.eoImageId);
       if (!stored) continue;
-      const entry = { row, col, format: stored.format, base64: stored.base64, alt: String(data.eoImageAlt ?? ""), ...host.__EASYOFFICE_DOC_WORD_MODEL__?.imageFlags(img) };
+      const entry = { row, col, format: stored.format, base64: stored.base64, alt: cleanAltText(data.eoImageAlt), ...host.__EASYOFFICE_DOC_WORD_MODEL__?.imageFlags(img) };
       const w = Number(data.eoImageWidthEmu);
       const h = Number(data.eoImageHeightEmu);
       if (w > 0 && h > 0) Object.assign(entry, { widthEmu: w, heightEmu: h });
@@ -322,8 +322,24 @@
     return block;
   }
 
+  function cleanAltText(raw, maxBytes = 1024) {
+    const s = String(raw ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+    if (!s) return "";
+    let out = "";
+    let used = 0;
+    for (const ch of s) {
+      const cp = ch.codePointAt(0);
+      const b = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+      if (used + b > maxBytes) break;
+      out += ch;
+      used += b;
+    }
+    return out;
+  }
+
   host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__ = {
     evaluateDocTableFormulas,
     buildTableBlock,
+    cleanAltText,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

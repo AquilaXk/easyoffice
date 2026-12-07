@@ -37,20 +37,20 @@
       return Number.isFinite(num) && num < 0 && core().isNegativeRedOnlyFormat(numFmt);
     }
 
-    // Returns `{ ok, hasContent }`; `ok` is false when the collector is full.
+    // Returns `{ ok, hasContent, capped }`; `ok` is false when the collector is full.
     function collectCells(collector, sheet, scanned) {
       const map = cellsOf(sheet);
       let hasContent = false;
       for (const ref of Object.keys(map)) {
-        if (scanned.count >= core().LIMITS.cells) return { ok: true, hasContent };
+        if (scanned.count >= core().LIMITS.cells) return { ok: true, hasContent, capped: true };
         scanned.count += 1;
         const entry = map[ref];
         if (!hasContent && String(entry?.value ?? entry?.formula ?? "").trim() !== "") hasContent = true;
         const ratio = contrastOf(entry);
-        if (ratio && !collector.add({ rule: "contrast", where: `${sheet} ${ref} (대비 ${ratio}:1)`, target: { sheet, ref } })) return { ok: false, hasContent };
-        if (isNegativeRedOnlyCell(entry) && !collector.add({ rule: "negativeRedOnly", where: `${sheet} ${ref}`, target: { sheet, ref } })) return { ok: false, hasContent };
+        if (ratio && !collector.add({ rule: "contrast", where: `${sheet} ${ref} (대비 ${ratio}:1)`, target: { sheet, ref } })) return { ok: false, hasContent, capped: false };
+        if (isNegativeRedOnlyCell(entry) && !collector.add({ rule: "negativeRedOnly", where: `${sheet} ${ref}`, target: { sheet, ref } })) return { ok: false, hasContent, capped: false };
       }
-      return { ok: true, hasContent };
+      return { ok: true, hasContent, capped: false };
     }
 
     function collectObjects(collector, sheet) {
@@ -91,7 +91,7 @@
         if (!obj.ok) return;
         const cells = collectCells(collector, sheet, scanned);
         if (!cells.ok) return;
-        if (sheets.length > 1 && !obj.hasObjects && !cells.hasContent) {
+        if (sheets.length > 1 && !obj.hasObjects && !cells.hasContent && !cells.capped) {
           if (!collector.add({ rule: "emptySheet", where: `${sheet} (빈 시트)`, target: { sheet } })) return;
         }
       }

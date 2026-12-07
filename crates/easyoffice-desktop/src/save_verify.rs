@@ -885,6 +885,72 @@ mod tests {
             .expect("hayro-syntax must decrypt EasyOffice AES-256 R6 PDF");
         assert_eq!(parsed.pages().len(), 1);
 
+        // PDF 1.5 with /ObjStm + /XRef also round-trips through encrypt -> hayro decrypt and decrypt -> hayro plain.
+        let obj1 = b"<< /Type /Catalog /Pages 2 0 R >>";
+        let obj2 = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+        let obj3 = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>";
+        let hdr = format!(
+            "1 0 2 {} 3 {}\n",
+            obj1.len() + 1,
+            obj1.len() + obj2.len() + 2
+        );
+        let mut stm = hdr.as_bytes().to_vec();
+        stm.extend_from_slice(obj1);
+        stm.push(b'\n');
+        stm.extend_from_slice(obj2);
+        stm.push(b'\n');
+        stm.extend_from_slice(obj3);
+        let mut pdf15 = b"%PDF-1.5\n%\xE2\xE3\xCF\xD3\n".to_vec();
+        let o4 = pdf15.len();
+        pdf15.extend_from_slice(
+            b"4 0 obj\n<< /Length 22 >>\nstream\nBT (OBJSTM_HAYRO) Tj ET\nendstream\nendobj\n",
+        );
+        let o5 = pdf15.len();
+        pdf15.extend_from_slice(
+            format!(
+                "5 0 obj\n<< /Type /ObjStm /N 3 /First {} /Length {} >>\nstream\n",
+                hdr.len(),
+                stm.len()
+            )
+            .as_bytes(),
+        );
+        pdf15.extend_from_slice(&stm);
+        pdf15.extend_from_slice(b"\nendstream\nendobj\n");
+        let ox = pdf15.len();
+        let mut xdata = Vec::new();
+        for (t, f2, f3) in [
+            (0u8, 0u32, 255u8),
+            (2, 5, 0),
+            (2, 5, 1),
+            (2, 5, 2),
+            (1, o4 as u32, 0),
+            (1, o5 as u32, 0),
+            (1, ox as u32, 0),
+        ] {
+            xdata.push(t);
+            xdata.extend_from_slice(&f2.to_be_bytes());
+            xdata.push(f3);
+        }
+        pdf15.extend_from_slice(
+            format!(
+                "6 0 obj\n<< /Type /XRef /Size 7 /W [1 4 1] /Root 1 0 R /Length {} >>\nstream\n",
+                xdata.len()
+            )
+            .as_bytes(),
+        );
+        pdf15.extend_from_slice(&xdata);
+        pdf15
+            .extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{ox}\n%%EOF\n").as_bytes());
+        let enc15 = encrypt_pdf_aes256(&pdf15, "ObjStmHayro#1").unwrap();
+        let hayro_enc15 =
+            hayro_syntax::Pdf::new_with_password(Arc::new(enc15.clone()), "ObjStmHayro#1")
+                .expect("hayro-syntax must open encrypted PDF 1.5 ObjStm");
+        assert_eq!(hayro_enc15.pages().len(), 1);
+        let dec15 = easyoffice_formats::decrypt_pdf(&enc15, "ObjStmHayro#1").unwrap();
+        let hayro_dec15 = hayro_syntax::Pdf::new(Arc::new(dec15))
+            .expect("hayro-syntax must open decrypted PDF 1.5 ObjStm");
+        assert_eq!(hayro_dec15.pages().len(), 1);
+
         // Legacy weak RC4 encrypted PDF fails closed at save verification.
         let legacy_rc4 = b"%PDF-1.4\n\
 1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\

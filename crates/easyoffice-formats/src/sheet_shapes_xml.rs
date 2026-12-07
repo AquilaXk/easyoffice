@@ -536,9 +536,10 @@ impl RawShapeState {
             .descr
             .as_deref()
             .or(descr_opt)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| truncate_utf8(s, MAX_ALT_TEXT_BYTES))
+            .map(|s| {
+                let clean: String = s.trim().chars().filter(|c| !c.is_control()).collect();
+                truncate_utf8(&clean, MAX_ALT_TEXT_BYTES)
+            })
             .unwrap_or_default();
         Ok(SheetFloatingShape {
             id: format!("shape-{}", idx + 1),

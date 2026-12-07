@@ -222,7 +222,7 @@ pub(crate) fn parse_shapes(
                     "도형 대체 텍스트 길이가 허용 상한({MAX_ALT_TEXT_BYTES}바이트)을 초과했습니다."
                 )));
             }
-            Some(s) => s.trim().to_string(),
+            Some(s) => s.trim().chars().filter(|c| !c.is_control()).collect(),
         };
         let text = opt_str(obj, "text", "도형 텍스트")?
             .unwrap_or("")

@@ -271,8 +271,8 @@ fn parse_text_box(item: &JsonObject, budget: &mut Budget) -> Result<RichTextBox,
             )));
         }
         Some(s) => {
-            let trimmed = s.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_string())
+            let cleaned: String = s.trim().chars().filter(|c| !c.is_control()).collect();
+            (!cleaned.is_empty()).then_some(cleaned)
         }
     };
     RichTextBox {

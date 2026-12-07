@@ -311,8 +311,10 @@ struct ActiveOdsShape {
     hidden: bool,
     has_text_box: bool,
     in_p: bool,
+    in_desc: bool,
     para_count: u32,
     text: String,
+    alt: String,
 }
 
 impl ActiveOdsShape {
@@ -349,8 +351,10 @@ impl ActiveOdsShape {
             hidden: attrs.get("draw:display").as_deref() == Some("none"),
             has_text_box: false,
             in_p: false,
+            in_desc: false,
             para_count: 0,
             text: String::new(),
+            alt: String::new(),
         }
     }
 }
@@ -573,14 +577,36 @@ pub(crate) fn read_shapes(
                     a.in_p = true;
                 }
             }
+            XmlEvent::Start {
+                name: "svg:desc", ..
+            } => {
+                if let Some(a) = active.as_mut() {
+                    a.in_desc = true;
+                    a.alt.clear();
+                }
+            }
+            XmlEvent::End("svg:desc") => {
+                if let Some(a) = active.as_mut() {
+                    a.in_desc = false;
+                }
+            }
             XmlEvent::Text(t) => {
-                if let Some(a) = active.as_mut().filter(|a| a.in_p) {
-                    if a.text.len().saturating_add(t.len()) > MAX_SHAPE_TEXT_BYTES {
-                        return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
-                            "ODS 도형 텍스트 길이가 허용 상한({MAX_SHAPE_TEXT_BYTES}바이트)을 초과했습니다."
-                        )));
+                if let Some(a) = active.as_mut() {
+                    if a.in_p {
+                        if a.text.len().saturating_add(t.len()) > MAX_SHAPE_TEXT_BYTES {
+                            return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                                "ODS 도형 텍스트 길이가 허용 상한({MAX_SHAPE_TEXT_BYTES}바이트)을 초과했습니다."
+                            )));
+                        }
+                        a.text.push_str(&t);
+                    } else if a.in_desc {
+                        let clean: String = t.chars().filter(|c| !c.is_control()).collect();
+                        let remain =
+                            crate::rich_image::MAX_ALT_TEXT_BYTES.saturating_sub(a.alt.len());
+                        if remain > 0 && !clean.is_empty() {
+                            a.alt.push_str(&truncate_utf8(&clean, remain));
+                        }
                     }
-                    a.text.push_str(&t);
                 }
             }
             XmlEvent::End("text:p") => {
@@ -681,7 +707,7 @@ pub(crate) fn read_shapes(
                 st.shapes.push(SheetFloatingShape {
                     id,
                     name: shape_name,
-                    alt: String::new(),
+                    alt: a.alt.trim().to_string(),
                     kind,
                     text: a.text,
                     fill_rgb,

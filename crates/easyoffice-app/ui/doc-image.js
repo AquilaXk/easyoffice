@@ -355,7 +355,8 @@
       const nextWEmu = wMm === openedWMm && exactWEmu > 0 ? exactWEmu : wMm * EMU_PER_MM;
       const nextHEmu = hMm === openedHMm && exactHEmu > 0 ? exactHEmu : hMm * EMU_PER_MM;
       const altInput = $("doc-image-alt");
-      const nextAlt = altInput ? String(altInput.value || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024) : null;
+      const cleanAlt = host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__?.cleanAltText;
+      const nextAlt = altInput ? (cleanAlt ? cleanAlt(altInput.value) : String(altInput.value || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024)) : null;
       const target = dialogTarget;
       withUndo(() => {
         applyImageSizeEmu(target, nextWEmu, nextHEmu);

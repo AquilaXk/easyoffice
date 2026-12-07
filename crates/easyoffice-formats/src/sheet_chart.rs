@@ -449,6 +449,7 @@ impl SheetChart {
             && self.id.len() <= MAX_CHART_TEXT_BYTES
             && self.title.len() <= MAX_CHART_TEXT_BYTES
             && self.alt.len() <= MAX_ALT_TEXT_BYTES
+            && !self.alt.chars().any(char::is_control)
             && self.data_range.len() <= MAX_CHART_TEXT_BYTES
             && self.series.len() <= MAX_SERIES_PER_CHART
             && self.anchor.within_bounds()

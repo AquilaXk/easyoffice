@@ -598,13 +598,11 @@ pub(crate) fn read_sheet_drawings(
                     _ => None,
                 };
                 if let Some(mut chart) = parsed_chart {
-                    if let Some(d) = raw_anchor
-                        .descr
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        chart.alt = truncate_utf8(d, MAX_ALT_TEXT_BYTES);
+                    if let Some(d) = raw_anchor.descr.as_deref() {
+                        let clean: String = d.trim().chars().filter(|c| !c.is_control()).collect();
+                        if !clean.is_empty() {
+                            chart.alt = truncate_utf8(&clean, MAX_ALT_TEXT_BYTES);
+                        }
                     }
                     let cid_str = chart.id.clone();
                     used_ids.insert(cid_str.clone());

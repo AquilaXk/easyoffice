@@ -91,7 +91,8 @@
     const name = cleanObjectName(raw.name);
     if (name) out.name = name;
     if (typeof raw.alt === "string") {
-      const alt = raw.alt.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
+      const cleanAlt = host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__?.cleanAltText;
+      const alt = cleanAlt ? cleanAlt(raw.alt) : raw.alt.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
       if (alt) out.alt = alt;
     }
     if (raw.hidden === true) out.hidden = true;

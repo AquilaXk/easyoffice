@@ -116,6 +116,24 @@
   const DEFAULT_SECTION_NAME = /^(?:기본\s*(?:구역|섹션)|제목\s*없는\s*(?:구역|섹션)|default\s*section|untitled\s*section|(?:구역|섹션|section)\s*\d+)$/i;
   const DEFAULT_CONTROL_TITLE = /^(?:check|dropdown|text|컨트롤|필드)\s*\d*$/i;
   const RED_BRACKET_RE = /^\[(?:red|빨강|color\s*3)\]$/i;
+  const COND_BRACKET_RE = /^\[(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d+)?)\]$/;
+  const MAX_ALT_TEXT_BYTES = 1024;
+
+  // Strips control chars, trims, and bounds to `maxBytes` UTF-8 bytes without splitting code points.
+  function cleanAltText(raw, maxBytes = MAX_ALT_TEXT_BYTES) {
+    const s = String(raw ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+    if (!s) return "";
+    let out = "";
+    let used = 0;
+    for (const ch of s) {
+      const cp = ch.codePointAt(0);
+      const b = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+      if (used + b > maxBytes) break;
+      out += ch;
+      used += b;
+    }
+    return out;
+  }
 
   // `[r, g, b]` (0..255) of `#rgb`, `#rrggbb`, `rrggbb` or `rgb(r, g, b)`; null for anything else (a name, a transparent or
   // half-transparent color): such a text is not judged, never guessed.
@@ -181,42 +199,15 @@
     return !text || DEFAULT_CONTROL_TITLE.test(text);
   };
 
-  // True when a custom number format's negative section (2nd `;`-separated part) specifies red color without `-` or `(...)`.
-  function isNegativeRedOnlyFormat(fmt) {
-    const raw = String(fmt ?? "").slice(0, MAX_NUMFMT_SCAN);
-    if (!raw.includes(";")) return false;
-    let inQuote = false;
-    let secStart = -1;
-    let secEnd = raw.length;
-    let secIdx = 0;
-    for (let i = 0; i < raw.length; i += 1) {
-      const ch = raw[i];
-      if (ch === "\\" && !inQuote) {
-        i += 1;
-        continue;
-      }
-      if (ch === '"') {
-        inQuote = !inQuote;
-        continue;
-      }
-      if (ch === ";" && !inQuote) {
-        secIdx += 1;
-        if (secIdx === 1) secStart = i + 1;
-        else if (secIdx === 2) {
-          secEnd = i;
-          break;
-        }
-      }
-    }
-    if (secStart < 0) return false;
-    const neg = raw.slice(secStart, secEnd);
+  function inspectNumFmtSection(sec) {
     let hasRed = false;
     let hasSign = false;
     let openParen = false;
     let closeParen = false;
+    let cond = null;
     let quoted = false;
-    for (let i = 0; i < neg.length; i += 1) {
-      const ch = neg[i];
+    for (let i = 0; i < sec.length; i += 1) {
+      const ch = sec[i];
       if (ch === '"') {
         quoted = !quoted;
         continue;
@@ -227,7 +218,7 @@
           continue;
         }
         if (ch === "\\") {
-          const next = neg[i + 1] || "";
+          const next = sec[i + 1] || "";
           if (next === "-") hasSign = true;
           else if (next === "(") openParen = true;
           else if (next === ")") closeParen = true;
@@ -235,9 +226,18 @@
           continue;
         }
         if (ch === "[") {
-          const end = neg.indexOf("]", i + 1);
+          const end = sec.indexOf("]", i + 1);
           if (end < 0) break;
-          if (RED_BRACKET_RE.test(neg.slice(i, end + 1))) hasRed = true;
+          const token = sec.slice(i, end + 1);
+          if (RED_BRACKET_RE.test(token)) hasRed = true;
+          else {
+            const cm = COND_BRACKET_RE.exec(token);
+            if (cm) {
+              const op = cm[1];
+              const val = Number(cm[2]);
+              cond = (op === "<" || op === "<=") && val <= 0 ? "neg" : "other";
+            }
+          }
           i = end;
           continue;
         }
@@ -246,7 +246,37 @@
       else if (ch === "(") openParen = true;
       else if (ch === ")") closeParen = true;
     }
-    return hasRed && !hasSign && !(openParen && closeParen);
+    return { redOnly: hasRed && !hasSign && !(openParen && closeParen), cond };
+  }
+
+  // True when a custom number format renders negative values in red without `-` or `(...)`.
+  function isNegativeRedOnlyFormat(fmt) {
+    const raw = String(fmt ?? "").slice(0, MAX_NUMFMT_SCAN);
+    const sections = [];
+    let start = 0;
+    let inQuote = false;
+    for (let i = 0; i < raw.length && sections.length < 4; i += 1) {
+      const ch = raw[i];
+      if (ch === "\\" && !inQuote) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        inQuote = !inQuote;
+        continue;
+      }
+      if (ch === ";" && !inQuote) {
+        sections.push(raw.slice(start, i));
+        start = i + 1;
+      }
+    }
+    if (sections.length < 4) sections.push(raw.slice(start));
+    const parsed = sections.map(inspectNumFmtSection);
+    if (parsed.some((p) => p.cond === "neg")) {
+      return parsed.some((p) => p.cond === "neg" && p.redOnly);
+    }
+    if (parsed.length < 2 || parsed[1].cond === "other") return false;
+    return parsed[1].redOnly;
   }
 
   // The slides (0-based) whose non-blank title another slide has too, as `Map(title -> [index...])` of the repeated ones.
@@ -300,7 +330,7 @@
 
   host.__EASYOFFICE_A11Y_CORE__ = Object.freeze({
     SEVERITY, SEVERITY_ORDER, WHY_HEADING, HOW_HEADING, RULES, LIMITS, HEADING_MIN_BLOCKS,
-    parseColor, contrastRatio, lowContrast, cssSizePt, isBoldWeight, altProblem, isDefaultSheetName,
+    parseColor, contrastRatio, lowContrast, cssSizePt, isBoldWeight, altProblem, cleanAltText, isDefaultSheetName,
     isDefaultSectionName, isMissingControlTitle, isNegativeRedOnlyFormat, repeatedTitles, firstReadingInversion,
     createCollector, buildReport,
   });

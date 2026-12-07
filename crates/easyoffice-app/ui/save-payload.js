@@ -359,7 +359,7 @@
       };
       if (fill) tb.fill = fill;
       if (outlineColor) tb.outlineColor = outlineColor;
-      const alt = String(ds.eoAlt || "").trim().slice(0, 1024);
+      const alt = host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__.cleanAltText(ds.eoAlt);
       if (alt) tb.alt = alt;
       blocks.push({ type: "paragraph", runs: [{ text: "" }], textBoxes: [tb] });
     }
@@ -450,7 +450,7 @@
       const utils = host.__EASYOFFICE_SHEET_UTILS__;
       const data = node.dataset || {};
       const stored = utils ? utils.getDocImage(data.eoImageId) : null;
-      const alt = String(data.eoImageAlt ?? "");
+      const alt = host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__.cleanAltText(data.eoImageAlt);
       if (!stored) {
         // The bytes are gone (for example after a crash recovery): keep the alternative text.
         blocks.push({ type: "paragraph", runs: [{ text: alt || "[그림]" }] });

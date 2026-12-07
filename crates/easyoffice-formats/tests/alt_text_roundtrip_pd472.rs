@@ -71,7 +71,8 @@ fn sheet_shape_and_chart_alt_text_roundtrip_and_hostile_bounds_fail_closed() {
         ..SheetStyling::default()
     };
     let sheets = vec![sample_sheet()];
-    let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &[styling]).expect("pack xlsx");
+    let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], std::slice::from_ref(&styling))
+        .expect("pack xlsx");
     let (_, styles) = OoxmlCodec::unpack_xlsx_with_styling(&xlsx).expect("unpack xlsx");
     assert_eq!(styles[0].1.shapes.len(), 1);
     assert_eq!(styles[0].1.shapes[0].alt, "1분기 목표 달성 강조 도형");
@@ -80,6 +81,36 @@ fn sheet_shape_and_chart_alt_text_roundtrip_and_hostile_bounds_fail_closed() {
         styles[0].1.charts[0].alt,
         "1월 매출 120을 나타내는 세로 막대 차트"
     );
+
+    // ODS sheet shape round-trips alt text via <svg:desc>.
+    let ods = OdfCodec::pack_ods_multi_styled(&sheets, &[styling]).expect("pack ods");
+    let (_, ods_styles) = OdfCodec::unpack_ods_with_styling(&ods).expect("unpack ods");
+    assert_eq!(ods_styles[0].1.shapes.len(), 1);
+    assert_eq!(ods_styles[0].1.shapes[0].alt, "1분기 목표 달성 강조 도형");
+
+    // Control characters in shape/chart alt fail closed.
+    let mut ctrl_shape = shape.clone();
+    ctrl_shape.alt = "bad\u{0007}alt".to_string();
+    assert!(OoxmlCodec::pack_xlsx_multi_styled(
+        &sheets,
+        &[],
+        &[SheetStyling {
+            shapes: vec![ctrl_shape],
+            ..SheetStyling::default()
+        }],
+    )
+    .is_err());
+    let mut ctrl_chart = chart.clone();
+    ctrl_chart.alt = "bad\u{0007}chart".to_string();
+    assert!(OoxmlCodec::pack_xlsx_multi_styled(
+        &sheets,
+        &[],
+        &[SheetStyling {
+            charts: vec![ctrl_chart],
+            ..SheetStyling::default()
+        }],
+    )
+    .is_err());
 
     let mut bad_shape = shape;
     bad_shape.alt = "가".repeat(MAX_ALT_TEXT_BYTES);

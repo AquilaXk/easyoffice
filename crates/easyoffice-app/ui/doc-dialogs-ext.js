@@ -348,7 +348,8 @@
       fig.dataset.eoShapeTextColor = spec.textColor;
       fig.dataset.eoShapeW = String(spec.wMm);
       fig.dataset.eoShapeH = String(spec.hMm);
-      const alt = String(spec.alt || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
+      const cleanAlt = host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__?.cleanAltText;
+      const alt = cleanAlt ? cleanAlt(spec.alt) : String(spec.alt || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
       if (alt) {
         fig.dataset.eoAlt = alt;
         fig.setAttribute("aria-label", alt);
@@ -452,7 +453,8 @@
       fig.dataset.eoChartLegend = spec.legend;
       fig.dataset.eoChartCats = spec.rawCats;
       fig.dataset.eoChartSeries = spec.rawSeries;
-      const alt = String(spec.alt || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
+      const cleanAlt = host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__?.cleanAltText;
+      const alt = cleanAlt ? cleanAlt(spec.alt) : String(spec.alt || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
       if (alt) {
         fig.dataset.eoAlt = alt;
         fig.setAttribute("aria-label", alt);

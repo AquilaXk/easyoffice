@@ -3,10 +3,12 @@
 //! Converts between parsed [`PdfObjValue`] graphs and canonical PDF bytes while applying AES-256-CBC
 //! encryption/decryption to indirect object strings and streams with strict depth and byte budgets.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use super::super::pdf_object_graph::{
-    dict_get, dict_name_eq, PdfObjValue, MAX_PDF_NESTING_DEPTH, MAX_PDF_STRING_BYTES,
+    dict_get, dict_name_eq, resolve_value, PdfIndirectObject, PdfObjValue, MAX_PDF_NESTING_DEPTH,
+    MAX_PDF_STRING_BYTES,
 };
 use super::algo::{aes256_cbc_decrypt_pdf, aes256_cbc_encrypt_pdf};
 use crate::{EasyOfficeError, FormatDetector};
@@ -158,24 +160,38 @@ pub(super) fn encode_pdf_hex_ascii(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Checks if a stream dictionary declares `/Filter /Crypt` with `/DecodeParms << /Name /Identity >>`.
-pub(super) fn is_crypt_identity_stream(entries: &[(String, PdfObjValue)]) -> bool {
-    let is_crypt_filter = match dict_get(entries, "/Filter") {
+/// Checks if a stream dictionary has `/Crypt` as its leading `/Filter` (resolving indirect refs).
+pub(super) fn has_leading_crypt_filter(
+    entries: &[(String, PdfObjValue)],
+    objects: &HashMap<(u32, u16), PdfIndirectObject>,
+) -> bool {
+    match dict_get(entries, "/Filter").and_then(|v| resolve_value(v, objects)) {
         Some(PdfObjValue::Name(n)) => n == "/Crypt",
-        Some(PdfObjValue::Array(arr)) => {
-            matches!(arr.first(), Some(PdfObjValue::Name(n)) if n == "/Crypt")
-        }
+        Some(PdfObjValue::Array(arr)) => arr
+            .first()
+            .and_then(|v| resolve_value(v, objects))
+            .is_some_and(|v| matches!(v, PdfObjValue::Name(n) if n == "/Crypt")),
         _ => false,
-    };
-    if !is_crypt_filter {
+    }
+}
+
+/// Checks if a stream dictionary declares `/Filter /Crypt` with `/DecodeParms << /Name /Identity >>`.
+pub(super) fn is_crypt_identity_stream(
+    entries: &[(String, PdfObjValue)],
+    objects: &HashMap<(u32, u16), PdfIndirectObject>,
+) -> bool {
+    if !has_leading_crypt_filter(entries, objects) {
         return false;
     }
-    let parms = match dict_get(entries, "/DecodeParms") {
+    let parms = match dict_get(entries, "/DecodeParms").and_then(|v| resolve_value(v, objects)) {
         Some(PdfObjValue::Dict(d)) => Some(d.as_slice()),
-        Some(PdfObjValue::Array(arr)) => match arr.first() {
-            Some(PdfObjValue::Dict(d)) => Some(d.as_slice()),
-            _ => None,
-        },
+        Some(PdfObjValue::Array(arr)) => arr
+            .first()
+            .and_then(|v| resolve_value(v, objects))
+            .and_then(|v| match v {
+                PdfObjValue::Dict(d) => Some(d.as_slice()),
+                _ => None,
+            }),
         _ => None,
     };
     match parms {
@@ -336,6 +352,7 @@ pub(super) fn write_pdf_value(
 pub(super) struct RewrittenObject {
     pub(super) obj_num: u32,
     pub(super) gen_num: u16,
+    pub(super) order_seq: usize,
     pub(super) val: PdfObjValue,
     pub(super) stream: Option<Vec<u8>>,
 }
@@ -365,19 +382,30 @@ pub(super) fn set_dict_length(
 /// Emits a complete PDF document with classic sparse `xref` subsections, `trailer`, `startxref`, and `%%EOF`.
 pub(super) fn emit_pdf_document(
     header: &[u8],
-    mut objects: Vec<RewrittenObject>,
+    objects: Vec<RewrittenObject>,
     mut trailer_entries: Vec<(String, PdfObjValue)>,
 ) -> Result<Vec<u8>, EasyOfficeError> {
-    objects.sort_by_key(|o| (o.obj_num, o.gen_num));
+    // Classic xref permits each object number at most once; keep the latest revision per obj_num.
+    let mut latest: HashMap<u32, RewrittenObject> = HashMap::with_capacity(objects.len());
+    for obj in objects {
+        if obj.obj_num == 0 {
+            continue;
+        }
+        match latest.get(&obj.obj_num) {
+            Some(prev) if (prev.order_seq, prev.gen_num) > (obj.order_seq, obj.gen_num) => {}
+            _ => {
+                latest.insert(obj.obj_num, obj);
+            }
+        }
+    }
+    let mut objects: Vec<RewrittenObject> = latest.into_values().collect();
+    objects.sort_by_key(|o| o.obj_num);
     let mut out = Vec::with_capacity(header.len() + 1024);
     out.extend_from_slice(header);
 
     let mut offsets: Vec<(u32, u16, usize)> = Vec::with_capacity(objects.len());
     let mut max_obj_num = 0u32;
     for obj in &objects {
-        if obj.obj_num == 0 {
-            continue;
-        }
         if obj.obj_num > max_obj_num {
             max_obj_num = obj.obj_num;
         }

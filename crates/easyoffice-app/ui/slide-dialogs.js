@@ -187,7 +187,7 @@
         fill: codec.normalizeHex6(kit.val("slide-shape-fill"), "2563EB"),
         stroke: codec.normalizeHex6(kit.val("slide-shape-stroke"), "1D4ED8"),
         strokeWidthPt: Number(kit.val("slide-shape-stroke-width") ?? 2),
-        alt: kit.val("slide-shape-alt").trim(),
+        alt: (host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || ((v) => String(v || "").trim()))(kit.val("slide-shape-alt")),
       };
       const targetId = editingElId;
       const stub = pendingStubKind;
@@ -284,7 +284,7 @@
         legend: kit.val("slide-chart-legend") || "right",
         categories,
         series,
-        alt: kit.val("slide-chart-alt").trim(),
+        alt: (host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || ((v) => String(v || "").trim()))(kit.val("slide-chart-alt")),
       };
       const targetId = editingElId;
       const stub = pendingStubKind;

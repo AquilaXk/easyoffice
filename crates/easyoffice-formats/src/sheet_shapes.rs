@@ -180,6 +180,7 @@ impl SheetFloatingShape {
             && self.id.len() <= MAX_SHAPE_ID_BYTES
             && self.name.len() <= MAX_SHAPE_NAME_BYTES
             && self.alt.len() <= MAX_ALT_TEXT_BYTES
+            && !self.alt.chars().any(char::is_control)
             && self.text.len() <= MAX_SHAPE_TEXT_BYTES
             && self.fill_rgb.is_none_or(|c| c <= 0xFF_FFFF)
             && self.gradient.is_none_or(SheetShapeGradient::within_bounds)

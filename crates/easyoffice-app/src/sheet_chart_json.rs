@@ -243,7 +243,7 @@ pub(crate) fn parse_charts(
                         easyoffice_formats::MAX_ALT_TEXT_BYTES
                     )));
                 }
-                s.trim().to_string()
+                s.trim().chars().filter(|c| !c.is_control()).collect()
             }
             Some(_) => return Err(bad("alt")),
         };

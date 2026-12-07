@@ -488,9 +488,13 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                 "wp:wrapTopAndBottom" => look.wrap = RichImageWrap::TopBottom,
                 "wp:docPr" if look.format.alt.is_none() => {
                     if let Some(d) = attr(attrs, "descr") {
-                        let t = d.trim();
-                        if !t.is_empty() && t.len() <= crate::rich_image::MAX_ALT_TEXT_BYTES {
-                            look.format.alt = Some(t.to_string());
+                        let clean: String = d.trim().chars().filter(|c| !c.is_control()).collect();
+                        let mut cut = clean.len().min(crate::rich_image::MAX_ALT_TEXT_BYTES);
+                        while !clean.is_char_boundary(cut) {
+                            cut -= 1;
+                        }
+                        if cut > 0 {
+                            look.format.alt = Some(clean[..cut].to_string());
                         }
                     }
                 }
@@ -545,9 +549,14 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                         .map(|emu| emu_to_eighths(u64::from(emu)));
                     if look.format.alt.is_none() {
                         if let Some(a) = attr(attrs, "alt") {
-                            let t = a.trim();
-                            if !t.is_empty() && t.len() <= crate::rich_image::MAX_ALT_TEXT_BYTES {
-                                look.format.alt = Some(t.to_string());
+                            let clean: String =
+                                a.trim().chars().filter(|c| !c.is_control()).collect();
+                            let mut cut = clean.len().min(crate::rich_image::MAX_ALT_TEXT_BYTES);
+                            while !clean.is_char_boundary(cut) {
+                                cut -= 1;
+                            }
+                            if cut > 0 {
+                                look.format.alt = Some(clean[..cut].to_string());
                             }
                         }
                     }

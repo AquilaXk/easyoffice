@@ -674,18 +674,19 @@ pub async fn pdf_edit_save(
     };
     let pages = session.page_count();
     let engine = ChildEngine::new(pdf_job::pdf_font_dirs(&app)).map_err(IpcError::new)?;
-    let built = tauri::async_runtime::spawn_blocking(move || session.render(None, &engine))
-        .await
-        .map_err(worker_failed)?
-        .map_err(IpcError::new)?;
-    let Built {
-        mut bytes,
-        warnings,
-    } = built;
-    if let Some(pw) = open_password.filter(|p| !p.is_empty()) {
-        bytes = easyoffice_formats::encrypt_pdf_aes256(&bytes, &pw)
-            .map_err(|err| IpcError::new(err.to_string()))?;
-    }
+    let password = open_password.filter(|p| !p.is_empty());
+    let built = tauri::async_runtime::spawn_blocking(move || {
+        let mut built = session.render(None, &engine)?;
+        if let Some(pw) = password {
+            built.bytes = easyoffice_formats::encrypt_pdf_aes256(&built.bytes, &pw)
+                .map_err(|err| err.to_string())?;
+        }
+        Ok::<Built, String>(built)
+    })
+    .await
+    .map_err(worker_failed)?
+    .map_err(IpcError::new)?;
+    let Built { bytes, warnings } = built;
     let name = target.file_name().map_or_else(
         || "edited.pdf".to_string(),
         |n| n.to_string_lossy().into_owned(),

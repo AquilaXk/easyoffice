@@ -148,7 +148,9 @@
     for (const [key, value] of Object.entries(boxData(look))) if (value) data[key] = value;
     if (fill) data.eoTbFill = fill;
     if (box.border === true) data.eoTbBorder = "1";
-    if (typeof box.alt === "string" && box.alt.trim()) data.eoAlt = box.alt.trim().slice(0, 1024);
+    const cleanAlt = host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__?.cleanAltText;
+    const altVal = typeof box.alt === "string" ? (cleanAlt ? cleanAlt(box.alt) : box.alt.trim().slice(0, 1024)) : "";
+    if (altVal) data.eoAlt = altVal;
     return el("div", { class: "eo-textbox", contenteditable: "true" }, data, children, style);
   }
 
@@ -207,7 +209,9 @@
     if (look.eighths) entry.outlineEighths = look.eighths;
     if (look.dash) entry.outlineDash = look.dash;
     if (look.direction) entry.direction = look.direction;
-    if (typeof d.eoAlt === "string" && d.eoAlt.trim()) entry.alt = d.eoAlt.trim().slice(0, 1024);
+    const cleanAlt = host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__?.cleanAltText;
+    const altOut = typeof d.eoAlt === "string" ? (cleanAlt ? cleanAlt(d.eoAlt) : d.eoAlt.trim().slice(0, 1024)) : "";
+    if (altOut) entry.alt = altOut;
     entry.paragraphs = collect(box)
       .filter((b) => b.type === "paragraph")
       .slice(0, 64)

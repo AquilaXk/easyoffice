@@ -56,6 +56,11 @@ test("core helpers: section names, control titles and red-only negative number f
   assert.equal(c.isNegativeRedOnlyFormat("#,##0;[Color 3]#,##0"), true);
   assert.equal(c.isNegativeRedOnlyFormat("#,##0;[Red][$-412]#,##0"), true, "locale tag hyphen does not count as minus sign");
   assert.equal(c.isNegativeRedOnlyFormat("#,##0_);[Red]#,##0_)"), true, "padding _) does not count as visible parentheses");
+  assert.equal(c.isNegativeRedOnlyFormat("[Red][<0]#,##0"), true, "conditional [<0] section 0 red-only is detected");
+  assert.equal(c.isNegativeRedOnlyFormat("[>=0]#,##0;[<0][Red]#,##0"), true, "explicit [<0] negative section is detected");
+  assert.equal(c.isNegativeRedOnlyFormat("[>=100]#,##0;[>0][Red]#,##0"), false, "positive [>0] 2nd section is not misclassified as negative");
+  assert.equal(c.isNegativeRedOnlyFormat("[<0]#,##0;[Red]#,##0"), false, "2nd section is non-negative when section 0 owns [<0]");
+  assert.equal(c.isNegativeRedOnlyFormat("[<0][Red]-#,##0"), false, "conditional [<0] with minus sign is safe");
   assert.equal(c.isNegativeRedOnlyFormat("#,##0;[Red]-#,##0"), false);
   assert.equal(c.isNegativeRedOnlyFormat("#,##0_);[Red](#,##0)"), false);
   assert.equal(c.isNegativeRedOnlyFormat('#,##0;[Red]"-"#,##0'), false);
@@ -63,6 +68,13 @@ test("core helpers: section names, control titles and red-only negative number f
   assert.equal(c.isNegativeRedOnlyFormat("#,##0"), false);
   assert.equal(c.isNegativeRedOnlyFormat('"#;#[Red]0"0'), false, "semicolon inside quotes is not a section break");
   assert.equal(c.isNegativeRedOnlyFormat("0;" + "x".repeat(1000) + "[Red]0"), false, "hostile format scan is bounded");
+
+  // Multi-byte UTF-8 alt text clipping matches Rust's 1,024-byte cap without splitting code points.
+  const longKo = "가".repeat(400); // 1,200 UTF-8 bytes
+  const clipped = c.cleanAltText("  " + longKo + "\u0007  ");
+  assert.equal(clipped.length, 341, "341 * 3 = 1023 <= 1024 UTF-8 bytes");
+  assert.ok(new TextEncoder().encode(clipped).length <= 1024);
+  assert.equal(c.cleanAltText("a\u0000b\tc"), "abc");
 });
 
 test("document: picture alt dialog quick fix, shape/chart alt text and content control title", async () => {
@@ -198,4 +210,29 @@ test("sheet: shape/chart alt text, negative red-only format and empty sheet rule
   const singleCol = core(h).createCollector();
   single.collect(singleCol);
   assert.equal(singleCol.findings.length, 0);
+
+  // When cell scan hits LIMITS.cells on an earlier sheet, a later non-empty sheet is NOT falsely flagged as emptySheet.
+  const origLimits = core(h).LIMITS;
+  const savedCore = h.host.__EASYOFFICE_A11Y_CORE__;
+  h.host.__EASYOFFICE_A11Y_CORE__ = Object.freeze({ ...savedCore, LIMITS: Object.freeze({ ...origLimits, cells: 2 }) });
+  try {
+    const cappedApi = h.host.__EASYOFFICE_CREATE_SHEET_A11Y__(
+      {
+        sheetDataStore: {
+          첫시트: { A1: { value: "1" }, A2: { value: "2" } },
+          둘째시트: { A1: { value: "내용있음" } },
+        },
+        getActiveSheetName: () => "첫시트",
+        snapshotDomSheetCells: null,
+        switchSheet: async () => {},
+        selectRange: () => {},
+      },
+      {},
+    );
+    const cappedCol = h.host.__EASYOFFICE_A11Y_CORE__.createCollector();
+    cappedApi.collect(cappedCol);
+    assert.equal(cappedCol.findings.some((f) => f.rule === "emptySheet"), false, "budget-capped non-empty sheet must not report emptySheet");
+  } finally {
+    h.host.__EASYOFFICE_A11Y_CORE__ = savedCore;
+  }
 });

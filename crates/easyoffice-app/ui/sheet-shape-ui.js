@@ -219,7 +219,10 @@
         anchor: anchorFromContentRect(gx, gy, w, h),
       };
       if (spec?.gradient) created.gradient = spec.gradient;
-      if (typeof spec?.alt === "string" && spec.alt.trim()) created.alt = layoutApi.trimUtf8(spec.alt.trim(), 1024);
+      if (typeof spec?.alt === "string" && spec.alt.trim()) {
+        const clean = spec.alt.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+        if (clean) created.alt = layoutApi.trimUtf8(clean, 1024);
+      }
       if (spec?.rot) created.rot = ((Math.round(Number(spec.rot)) % 360) + 360) % 360;
       if (spec?.flipH === true) created.flipH = true;
       if (spec?.flipV === true) created.flipV = true;
@@ -317,7 +320,7 @@
       const fontSizePt = clamp(Math.round(Number.parseFloat(kit.val("sheet-shape-font-size")) || 11), 6, 144);
       const bold = kit.checked("sheet-shape-bold");
       const italic = kit.checked("sheet-shape-italic");
-      const alt = layoutApi.trimUtf8(kit.val("sheet-shape-alt").trim(), 1024);
+      const alt = layoutApi.trimUtf8(kit.val("sheet-shape-alt").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim(), 1024);
       const w = Math.round(Number(kit.val("sheet-shape-width")));
       const h = Math.round(Number(kit.val("sheet-shape-height")));
       if (!Number.isFinite(w) || w < MIN_DRAG_PX || w > MAX_SIZE_PX || !Number.isFinite(h) || h < MIN_DRAG_PX || h > MAX_SIZE_PX) {

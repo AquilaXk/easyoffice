@@ -164,7 +164,7 @@
       const title = kit.val("sheet-chart-heading").trim().slice(0, 160);
       const legend = DIALOG_LEGENDS.has(kit.val("sheet-chart-legend")) ? kit.val("sheet-chart-legend") : "right";
       const switchRowCol = kit.checked("sheet-chart-switch");
-      const alt = layoutApi.trimUtf8(kit.val("sheet-chart-alt").trim(), 1024);
+      const alt = layoutApi.trimUtf8(kit.val("sheet-chart-alt").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim(), 1024);
 
       const parsedBox = svgApi.parseSheetRangeRef(dataRange, sheet);
       if (!parsedBox) {

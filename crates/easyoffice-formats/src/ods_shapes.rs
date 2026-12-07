@@ -282,12 +282,17 @@ impl OdsShapeStyles {
         for line in sh.text.split('\n') {
             let _ = write!(paras, "<text:p>{}</text:p>", XmlSanitizer::escape(line));
         }
+        let desc_xml = if sh.alt.is_empty() {
+            String::new()
+        } else {
+            format!("<svg:desc>{}</svg:desc>", XmlSanitizer::escape(&sh.alt))
+        };
         if sh.kind == SheetShapeKind::TextBox {
             let _ = write!(
                 out,
                 "<draw:frame draw:style-name=\"{sname}\" draw:name=\"{}\" \
                  svg:x=\"{x_pt:.2}pt\" svg:y=\"{y_pt:.2}pt\" svg:width=\"{w_pt:.2}pt\" svg:height=\"{h_pt:.2}pt\"{tf_attr}{disp_attr}>\
-                 <draw:text-box>{paras}</draw:text-box></draw:frame>",
+                 <draw:text-box>{paras}</draw:text-box>{desc_xml}</draw:frame>",
                 XmlSanitizer::escape(name),
             );
         } else {
@@ -295,7 +300,7 @@ impl OdsShapeStyles {
                 out,
                 "<draw:custom-shape draw:style-name=\"{sname}\" draw:name=\"{}\" \
                  svg:x=\"{x_pt:.2}pt\" svg:y=\"{y_pt:.2}pt\" svg:width=\"{w_pt:.2}pt\" svg:height=\"{h_pt:.2}pt\"{tf_attr}{disp_attr}>\
-                 {paras}<draw:enhanced-geometry draw:type=\"{}\"/></draw:custom-shape>",
+                 {paras}<draw:enhanced-geometry draw:type=\"{}\"/>{desc_xml}</draw:custom-shape>",
                 XmlSanitizer::escape(name),
                 odf_shape_type(sh.kind),
             );
