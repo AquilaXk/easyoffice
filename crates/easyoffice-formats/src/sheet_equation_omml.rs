@@ -91,11 +91,7 @@ impl OmmlCapture {
         if self.overflow {
             return;
         }
-        let prefixed = if full_name.contains(':') {
-            full_name.to_string()
-        } else {
-            format!("m:{local}")
-        };
+        let prefixed = format!("m:{local}");
         if !self.push_bounded("<") || !self.push_bounded(&prefixed) {
             return;
         }
@@ -103,10 +99,11 @@ impl OmmlCapture {
             if k == "xmlns" || k.starts_with("xmlns:") {
                 continue;
             }
-            let attr_name = if k.contains(':') {
-                k.to_string()
+            let attr_local = k.rsplit(':').next().unwrap_or(k);
+            let attr_name = if attr_local == "val" || !k.contains(':') {
+                format!("m:{attr_local}")
             } else {
-                format!("m:{k}")
+                k.to_string()
             };
             let escaped = XmlSanitizer::escape(&crate::xml_stream::unescape_cow(v));
             if !self.push_bounded(" ")
@@ -135,11 +132,7 @@ impl OmmlCapture {
         }
         let local = full_name.rsplit(':').next().unwrap_or(full_name);
         if !self.overflow {
-            let prefixed = if full_name.contains(':') {
-                full_name.to_string()
-            } else {
-                format!("m:{local}")
-            };
+            let prefixed = format!("m:{local}");
             let _ = self.push_bounded("</");
             let _ = self.push_bounded(&prefixed);
             let _ = self.push_bounded(">");

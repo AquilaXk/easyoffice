@@ -43,6 +43,7 @@
       snapshotDomSheetCells,
       refreshWindowFromModel,
       switchSheet,
+      recalculateActiveSheetFormulas,
       enqueueWorkspaceHistoryOp,
       drainInFlightSheetWork,
       sheetHistory,
@@ -53,6 +54,8 @@
 
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
     const refs = host.__EASYOFFICE_SHEET_REFS__;
+    const tabNames = () => host.__EASYOFFICE_SHEET_TAB_NAMES__;
+    const chartData = () => host.__EASYOFFICE_SHEET_CHART_DATA__;
     const chartSvg = () => host.__EASYOFFICE_SHEET_CHART_SVG__;
     const $ = (id) => document.getElementById(id);
 
@@ -61,14 +64,11 @@
 
     const toolMeta = (id) => TOOLS.find((t) => t.id === id) || TOOLS[0];
 
-    function uniqueSheetName(base) {
-      const taken = new Set(Object.keys(sheetDataStore).map((k) => k.toLowerCase()));
-      if (!taken.has(base.toLowerCase())) return base;
-      for (let i = 2; i < 10000; i += 1) {
-        const cand = `${base} ${i}`;
-        if (!taken.has(cand.toLowerCase())) return cand;
-      }
-      return `${base} ${Date.now().toString(36)}`;
+    function nextSheetName(base) {
+      const names = Object.keys(sheetDataStore);
+      const api = tabNames();
+      if (api?.uniqueName) return api.uniqueName(base, names);
+      return "분석 결과";
     }
 
     function syncFields() {
@@ -188,11 +188,23 @@
       let startRow = 1;
       let startCol = 1;
       const activeSheet = getActiveSheetName();
+      let targetRangeSheet = activeSheet;
       if (targetMode === "range") {
-        const p = refs.parseRef(String(spec.outputRange || "").trim().replaceAll("$", "").split(":")[0]);
-        if (!p) return { ok: false, error: "출력 범위가 올바르지 않습니다." };
-        startRow = p.row;
-        startCol = p.col;
+        const rawOut = String(spec.outputRange || "").trim();
+        const box = chartData()?.parseSheetRangeRef?.(rawOut, activeSheet);
+        if (box) {
+          if (!Object.prototype.hasOwnProperty.call(sheetDataStore, box.sheet)) {
+            return { ok: false, error: `출력 시트 '${box.sheet}'을(를) 찾을 수 없습니다.` };
+          }
+          targetRangeSheet = box.sheet;
+          startRow = box.r1;
+          startCol = box.c1;
+        } else {
+          const p = refs.parseRef(rawOut.replaceAll("$", "").split(":")[0]);
+          if (!p) return { ok: false, error: "출력 범위가 올바르지 않습니다." };
+          startRow = p.row;
+          startCol = p.col;
+        }
       }
 
       const answer = await engine.run(req, { dialogId: DIALOG });
@@ -206,11 +218,17 @@
         if (guard && !guard.guardStructure()) {
           return { ok: false, error: "통합 문서 구조가 보호되어 새 시트를 추가할 수 없습니다." };
         }
-        const targetSheet = uniqueSheetName(answer.title || meta.label || "분석 결과");
+        const maxSheets = tabNames()?.MAX_SHEETS || 256;
+        if (Object.keys(sheetDataStore).length >= maxSheets) {
+          return { ok: false, error: `시트는 ${maxSheets}개까지 만들 수 있습니다.` };
+        }
         const built = buildOutputCells(answer.rows, 1, 1);
+        let targetSheet = "";
         await enqueueWorkspaceHistoryOp(async () => {
           await drainInFlightSheetWork();
           commitIfEditing?.();
+          if (Object.keys(sheetDataStore).length >= maxSheets) return;
+          targetSheet = nextSheetName(answer.title || meta.label || "분석 결과");
           const change = sheetHistory.begin({ addsSheets: true, parts: ["sheetRowCounts", "sheetOrder", "sheetLayout"] });
           sheetDataStore[targetSheet] = built.cells;
           sheetRowCounts[targetSheet] = Math.max(24, built.maxRow + 4);
@@ -223,6 +241,7 @@
           });
           sheetHistory.commit(change);
         });
+        if (!targetSheet) return { ok: false, error: `시트는 ${maxSheets}개까지 만들 수 있습니다.` };
         await switchSheet?.(targetSheet);
         host.__EASYOFFICE_SHEET_CHART_UI__?.syncLayer?.();
         say(`데이터 분석 완료: ${meta.label}`);
@@ -230,11 +249,16 @@
       }
 
       const built = buildOutputCells(answer.rows, startRow, startCol);
-      if (guard?.isOn(activeSheet)) {
-        const curMap = sheetDataStore[activeSheet] || {};
+      const allowChart = !(
+        guard?.isOn(targetRangeSheet) &&
+        (!Array.isArray(layoutApi.protectOf(targetRangeSheet)?.deny) ||
+          layoutApi.protectOf(targetRangeSheet).deny.includes("objects"))
+      );
+      if (guard?.isOn(targetRangeSheet)) {
+        const curMap = sheetDataStore[targetRangeSheet] || {};
         for (let r = startRow; r <= built.maxRow; r += 1) {
           for (let c = startCol; c <= built.maxCol; c += 1) {
-            if (!guard.cellEditable(activeSheet, r, c, curMap[refs.refOf(r, c)]?.style)) {
+            if (!guard.cellEditable(targetRangeSheet, r, c, curMap[refs.refOf(r, c)]?.style)) {
               guard.alertBlocked?.();
               return { ok: false, error: "보호된 셀에는 결과를 기록할 수 없습니다." };
             }
@@ -246,10 +270,11 @@
         await drainInFlightSheetWork();
         commitIfEditing?.();
         const change = sheetHistory.begin({
-          range: { r1: startRow, c1: startCol, r2: built.maxRow, c2: built.maxCol },
+          bySheet: { [targetRangeSheet]: Object.keys(built.cells) },
+          range: targetRangeSheet === getActiveSheetName() ? { r1: startRow, c1: startCol, r2: built.maxRow, c2: built.maxCol } : undefined,
           parts: ["sheetRowCounts", "sheetLayout"],
         });
-        const map = sheetDataStore[activeSheet] || (sheetDataStore[activeSheet] = {});
+        const map = sheetDataStore[targetRangeSheet] || (sheetDataStore[targetRangeSheet] = {});
         for (let r = startRow; r <= built.maxRow; r += 1) {
           for (let c = startCol; c <= built.maxCol; c += 1) {
             const ref = refs.refOf(r, c);
@@ -257,15 +282,20 @@
             else delete map[ref];
           }
         }
-        sheetRowCounts[activeSheet] = Math.max(sheetRowCounts[activeSheet] || 24, built.maxRow + 4);
-        const chart = maybeCreateChart(activeSheet, answer, startRow, startCol, built.maxCol);
-        if (chart) layoutApi.setCharts(activeSheet, [...layoutApi.chartsOf(activeSheet), chart]);
+        sheetRowCounts[targetRangeSheet] = Math.max(sheetRowCounts[targetRangeSheet] || 24, built.maxRow + 4);
+        const chart = allowChart ? maybeCreateChart(targetRangeSheet, answer, startRow, startCol, built.maxCol) : null;
+        if (chart) layoutApi.setCharts(targetRangeSheet, [...layoutApi.chartsOf(targetRangeSheet), chart]);
         sheetHistory.commit(change);
       });
-      refreshWindowFromModel?.();
+      if (targetRangeSheet !== getActiveSheetName()) {
+        await switchSheet?.(targetRangeSheet);
+      } else {
+        refreshWindowFromModel?.();
+      }
+      await recalculateActiveSheetFormulas?.({ force: "sheet", updateFocusedDisplay: true });
       host.__EASYOFFICE_SHEET_CHART_UI__?.syncLayer?.();
       say(`데이터 분석 완료: ${meta.label}`);
-      return { ok: true, sheetName: activeSheet, rows: answer.rows.length };
+      return { ok: true, sheetName: targetRangeSheet, rows: answer.rows.length };
     }
 
     function open() {

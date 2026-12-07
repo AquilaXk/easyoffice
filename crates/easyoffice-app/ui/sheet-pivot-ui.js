@@ -754,6 +754,7 @@
           sheet,
           layoutApi.pivotsOf(sheet).filter((x) => x.name !== held.name)
         );
+        host.__EASYOFFICE_SHEET_PIVOT_CHART__?.onPivotDeleted?.(held.name);
         sheetHistory.commit(change);
         await repaintActiveSheet();
         say("피벗 테이블 삭제");
@@ -788,6 +789,7 @@
           sheet,
           layoutApi.pivotsOf(sheet).map((x) => (x === held ? { ...held, name: to } : x))
         );
+        host.__EASYOFFICE_SHEET_PIVOT_CHART__?.onPivotRenamed?.(held.name, to);
         sheetHistory.commit(change);
         syncBar();
         host.__EASYOFFICE_SHEET_SLICER__?.syncLayer?.();

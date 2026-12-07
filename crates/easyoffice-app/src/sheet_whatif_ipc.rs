@@ -544,8 +544,9 @@ fn data_analysis_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, Ea
                     out.push('}');
                 }
                 AnalysisCell::Number(v) => {
+                    let clean = if *v == 0.0 { 0.0 } else { *v };
                     out.push_str("{\"n\":");
-                    out.push_str(&v.to_string());
+                    out.push_str(&clean.to_string());
                     out.push('}');
                 }
             }

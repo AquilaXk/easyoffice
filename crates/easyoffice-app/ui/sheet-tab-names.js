@@ -87,5 +87,25 @@
     }
   }
 
-  host.__EASYOFFICE_SHEET_TAB_NAMES__ = { MAX_NAME_UNITS, MAX_SHEETS, labelOf, problemOf, messageOf, isTaken, checkName, nextDefault, copyName };
+  // Generates a workbook-valid unique sheet name from an arbitrary title (sanitizing forbidden
+  // `: \ / ? * [ ]` and control characters, clamping to 31 UTF-16 units, avoiding `History` & duplicates).
+  function uniqueName(rawBase, names) {
+    let base = String(rawBase ?? "")
+      .replace(/[:\\/?*[\]\p{Cc}]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^'+|'+$/g, "");
+    if (!base || asciiFold(base) === "history") base = "시트";
+    const first = clampUtf16Units(base, MAX_NAME_UNITS).trim().replace(/^'+|'+$/g, "") || "시트";
+    if (!isTaken(first, names) && !problemOf(first)) return first;
+    for (let n = 2; n < 10000; n += 1) {
+      const suffix = " " + n;
+      const prefix = clampUtf16Units(base, MAX_NAME_UNITS - suffix.length).trim().replace(/^'+|'+$/g, "") || "시트";
+      const candidate = prefix + suffix;
+      if (!isTaken(candidate, names) && !problemOf(candidate)) return candidate;
+    }
+    return nextDefault(names);
+  }
+
+  host.__EASYOFFICE_SHEET_TAB_NAMES__ = { MAX_NAME_UNITS, MAX_SHEETS, labelOf, problemOf, messageOf, isTaken, checkName, nextDefault, copyName, uniqueName };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

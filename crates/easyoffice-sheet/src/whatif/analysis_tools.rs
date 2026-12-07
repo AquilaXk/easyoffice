@@ -521,10 +521,39 @@ pub(super) fn regression(
     for (j, lbl) in x_labels.into_iter().enumerate() {
         push_coef(&mut rows, lbl, slopes[j], j);
     }
+    let chart_hint = if req.chart_output {
+        rows.push(vec![]);
+        rows.push(vec![h("잔차 출력")]);
+        let header_row = rows.len() as u32;
+        rows.push(vec![
+            h("관측치"),
+            h(&y_series.label),
+            h("예측 Y"),
+            h("잔차"),
+        ]);
+        for (i, &yi) in y_series.values.iter().enumerate() {
+            let mut pred = intercept;
+            for (j, &mj) in slopes.iter().enumerate() {
+                pred += mj * xs[i][j];
+            }
+            rows.push(vec![n((i + 1) as f64), n(yi), n(pred), n(yi - pred)]);
+        }
+        let last_row = (rows.len() - 1) as u32;
+        Some(AnalysisChartHint {
+            chart_type: "line",
+            title: "회귀 선 적합도".into(),
+            r1: header_row,
+            c1: 0,
+            r2: last_row,
+            c2: 2,
+        })
+    } else {
+        None
+    };
     Ok(AnalysisOutput {
         title: "회귀 분석".into(),
         rows,
-        chart_hint: None,
+        chart_hint,
     })
 }
 
@@ -720,6 +749,11 @@ pub(super) fn t_test_two_sample(
     cancel: Option<&AtomicBool>,
 ) -> Result<AnalysisOutput, WhatIfError> {
     let alpha = check_alpha(req.alpha)?;
+    if !req.hypothesized_mean_diff.is_finite() {
+        return Err(WhatIfError::Invalid(
+            "가설 평균차는 유한한 숫자여야 합니다.".into(),
+        ));
+    }
     let r2 = req
         .input_range_2
         .as_ref()
@@ -803,6 +837,11 @@ pub(super) fn t_test_paired(
     cancel: Option<&AtomicBool>,
 ) -> Result<AnalysisOutput, WhatIfError> {
     let alpha = check_alpha(req.alpha)?;
+    if !req.hypothesized_mean_diff.is_finite() {
+        return Err(WhatIfError::Invalid(
+            "가설 평균차는 유한한 숫자여야 합니다.".into(),
+        ));
+    }
     let r2 = req
         .input_range_2
         .as_ref()

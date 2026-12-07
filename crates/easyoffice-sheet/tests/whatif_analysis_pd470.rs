@@ -110,17 +110,14 @@ fn descriptive_anova_corr_cov_regression_and_tests_produce_accurate_statistics()
     .unwrap();
     assert!((num_at(&cov.rows, 1, 1) - 35.0 / 12.0).abs() < 1e-9);
 
-    // 5. Multiple linear regression Y ~ X1 + X2 (intercept ~ 5, b1 ~ 2, b2 ~ 3, R^2 > 0.999)
-    let reg = run_analysis(
-        &wb,
-        &req(
-            AnalysisTool::Regression,
-            rect("Data", 0, 2, 6, 2),
-            Some(rect("Data", 0, 0, 6, 1)),
-        ),
-        None,
-    )
-    .unwrap();
+    // 5. Multiple linear regression Y ~ X1 + X2 (intercept ~ 5, b1 ~ 2, b2 ~ 3, R^2 > 0.999) + chartOutput
+    let mut reg_req = req(
+        AnalysisTool::Regression,
+        rect("Data", 0, 2, 6, 2),
+        Some(rect("Data", 0, 0, 6, 1)),
+    );
+    reg_req.chart_output = true;
+    let reg = run_analysis(&wb, &reg_req, None).unwrap();
     let r_sq = num_at(&reg.rows, 4, 1);
     let b0 = num_at(&reg.rows, 16, 1);
     let b1 = num_at(&reg.rows, 17, 1);
@@ -129,6 +126,12 @@ fn descriptive_anova_corr_cov_regression_and_tests_produce_accurate_statistics()
     assert!((b0 - 5.0).abs() < 0.2, "b0={b0}");
     assert!((b1 - 2.0).abs() < 0.1, "b1={b1}");
     assert!((b2 - 3.0).abs() < 0.1, "b2={b2}");
+    let reg_hint = reg
+        .chart_hint
+        .as_ref()
+        .expect("regression chart_output emits chart_hint");
+    assert_eq!(reg_hint.chart_type, "line");
+    assert!(reg_hint.r2 > reg_hint.r1 && (reg_hint.r2 as usize) < reg.rows.len());
 
     // 6. Histogram with chart output
     let mut h_req = req(AnalysisTool::Histogram, rect("Data", 0, 0, 6, 0), None);
@@ -212,6 +215,18 @@ fn analysis_enforces_fail_closed_limits_and_cancellation() {
     bad_damp.damping = -0.1;
     assert!(matches!(
         run_analysis(&wb, &bad_damp, None),
+        Err(WhatIfError::Invalid(_))
+    ));
+
+    // Non-finite hypothesized mean diff fails closed
+    let mut bad_diff = req(
+        AnalysisTool::TTestEqual,
+        rect("Data", 0, 0, 6, 0),
+        Some(rect("Data", 0, 2, 6, 2)),
+    );
+    bad_diff.hypothesized_mean_diff = f64::NAN;
+    assert!(matches!(
+        run_analysis(&wb, &bad_diff, None),
         Err(WhatIfError::Invalid(_))
     ));
 

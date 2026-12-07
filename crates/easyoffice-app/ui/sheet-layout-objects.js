@@ -337,12 +337,18 @@
     let widthPx = Math.max(1, Math.round(Number(raw.widthPx) || 0));
     let heightPx = Math.max(1, Math.round(Number(raw.heightPx) || 0));
     if (typeof raw.data === "string" && raw.data.length > 0) {
-      const u8 = utils.base64ToBytes(raw.data);
+      const cleanB64 = raw.data.replace(/\s+/g, "");
+      if (!cleanB64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanB64)) {
+        throw new Error("배경 그림 Base64 데이터가 올바르지 않습니다.");
+      }
+      const u8 = utils.base64ToBytes(cleanB64);
       if (u8.length === 0 || u8.length > MAX_SINGLE_IMAGE_BYTES) throw new Error("배경 그림 크기가 허용 범위를 벗어났습니다.");
       const hdr = parseImageHeader(u8);
       if (!hdr) throw new Error("손상되었거나 지원하지 않는 배경 그림 데이터입니다.");
+      const areaErr = utils.imageAreaProblem?.(hdr);
+      if (areaErr) throw new Error(areaErr);
       mime = hdr.format === "jpg" ? "image/jpeg" : "image/png";
-      imageId = utils.registerDocImage(raw.data, hdr.format);
+      imageId = utils.registerDocImage(cleanB64, hdr.format);
       widthPx = hdr.widthPx;
       heightPx = hdr.heightPx;
     } else if (!imageId) {

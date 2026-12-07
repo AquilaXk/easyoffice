@@ -396,3 +396,151 @@ test("데이터 분석: dispatches dataAnalysis IPC, writes result sheet & optio
   const tabs = [...h.document.querySelectorAll(".sheet-tab-btn[data-sheet-tab]")].map((b) => b.dataset.sheetTab);
   assert.equal(tabs.includes("기술 통계법"), false);
 });
+
+test("PD-470 보강: 분석 시트 이름 정제(: 제거)·범위 출력 보호·피벗 이름변경/삭제 연동·테마 효과·배경 화소 상한·역순 예측", async () => {
+  const h = await openSheet((body) => {
+    if (body.op === "dataAnalysis") {
+      return {
+        title: "분산 분석: 일원 배치법",
+        rows: [
+          [{ h: "요약" }, { h: "값" }],
+          [{ t: "F 비" }, { n: 12.5 }],
+        ],
+        chartHint: { chartType: "line", title: "선 적합도", r1: 0, c1: 0, r2: 1, c2: 1 },
+      };
+    }
+    return { status: "ok" };
+  });
+  const win = h.document.defaultView;
+  const tabNames = win.__EASYOFFICE_SHEET_TAB_NAMES__;
+  const layoutApi = win.__EASYOFFICE_SHEET_LAYOUT__;
+
+  // 1. Data Analysis title with forbidden ':' is sanitized to a workbook-valid sheet name
+  const anovaRes = await win.__EASYOFFICE_SHEET_ANALYSIS__.runAnalysis({
+    tool: "anovaSingle",
+    inputRange: "A1:C5",
+    labels: true,
+    alpha: 0.05,
+    outputMode: "newSheet",
+  });
+  await flushAsyncTurns(20);
+  assert.equal(anovaRes.ok, true);
+  assert.equal(anovaRes.sheetName.includes(":"), false, "colon must be stripped from sheet name");
+  assert.equal(tabNames.problemOf(anovaRes.sheetName), null, "generated sheet name must pass workbook rules");
+
+  // Switch back to Sheet1 and verify range output with Sheet1!E1 + object protection guard
+  h.userClick(h.document.querySelector('.sheet-tab-btn[data-sheet-tab="Sheet1"]'));
+  await flushAsyncTurns(15);
+  layoutApi.setProtect("Sheet1", { on: true, deny: ["objects"] });
+  const rangeRes = await win.__EASYOFFICE_SHEET_ANALYSIS__.runAnalysis({
+    tool: "anovaSingle",
+    inputRange: "A1:C5",
+    labels: true,
+    alpha: 0.05,
+    outputMode: "range",
+    outputRange: "Sheet1!E1",
+  });
+  assert.equal(rangeRes.ok, false, "locked cells reject range output");
+  layoutApi.setProtect("Sheet1", null);
+  const rangeOk = await win.__EASYOFFICE_SHEET_ANALYSIS__.runAnalysis({
+    tool: "anovaSingle",
+    inputRange: "A1:C5",
+    labels: true,
+    alpha: 0.05,
+    outputMode: "range",
+    outputRange: "Sheet1!E1",
+  });
+  await flushAsyncTurns(20);
+  assert.equal(rangeOk.ok, true);
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="F2"]')?.textContent, "12.5");
+
+  // 2. Pivot Table rename & delete propagate to linked Pivot Chart in 1-step undo
+  layoutApi.setCharts("Sheet1", []);
+  layoutApi.setPivots("Sheet1", [
+    {
+      name: "PivotTable1",
+      cacheId: 1,
+      sourceSheet: "Sheet1",
+      sourceRange: "A1:B4",
+      hasHeader: true,
+      location: "D1:E4",
+      fieldNames: ["항목", "매출"],
+      rowFields: [0],
+      colFields: [],
+      filterFields: [],
+      valueFields: [{ col: 1, agg: "sum", label: "합계: 매출" }],
+      filters: [],
+      slicers: [],
+    },
+  ]);
+  const pcRes = await win.__EASYOFFICE_SHEET_PIVOT_CHART__.insertPivotChart({
+    pivotName: "PivotTable1",
+    chartType: "column",
+    title: "매출",
+    legend: "right",
+  });
+  assert.equal(pcRes.ok, true);
+  win.__EASYOFFICE_SHEET_PIVOT_CHART__.onPivotRenamed("PivotTable1", "매출요약");
+  assert.equal(layoutApi.chartsOf("Sheet1")[0].pivotSource, "매출요약");
+  win.__EASYOFFICE_SHEET_PIVOT_CHART__.onPivotDeleted("매출요약");
+  assert.equal(layoutApi.chartsOf("Sheet1")[0].pivotSource, undefined);
+
+  // 3. Theme effect preset persists and applies strokeWidthPt to newly inserted shapes; custom theme preserved
+  const themeApi = win.__EASYOFFICE_SHEET_THEME__;
+  await themeApi.applyThemeSelection({ colorId: "office", fontId: "malgun", effectId: "intense" });
+  assert.equal(themeApi.getEffect().strokeWidthPt, 2.25);
+  const shapeRes = await win.__EASYOFFICE_SHEET_SHAPES__.insertShape({ kind: "rect", text: "효과" });
+  assert.equal(shapeRes.ok, true);
+  assert.equal(shapeRes.shape.strokeWidthPt, 2.25);
+  const customColors = ["ffffff", "000000", "eeeeee", "112233", "123456", "234567", "345678", "456789", "56789a", "6789ab", "0563c1", "954f72"];
+  win.__EASYOFFICE_SHEET_TABLE_STYLE__.setTheme(customColors);
+  themeApi.open();
+  assert.equal(get(h, "sheet-theme-colors").value, "custom");
+  h.userClick(get(h, "btn-sheet-theme-ok"));
+  await flushAsyncTurns(20);
+  assert.equal(win.__EASYOFFICE_SHEET_TABLE_STYLE__.themeColors()[4], "123456", "custom theme color preserved");
+
+  // 4. Background rejects >50M pixel bomb PNG header fail-closed
+  const bombBytes = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0xc3, 0x50, // width = 50000
+    0x00, 0x00, 0xc3, 0x50, // height = 50000 -> 2.5B pixels > 50M
+    0x08, 0x06, 0x00, 0x00, 0x00,
+  ]);
+  const bombB64 = Buffer.from(bombBytes).toString("base64");
+  const bombRes = await win.__EASYOFFICE_SHEET_BG__.setBackground("Sheet1", { mime: "image/png", data: bombB64 });
+  assert.equal(bombRes.ok, false, "decompression bomb PNG rejected");
+
+  // 5. Forecast rejects 2D range & invalid manual seasonality, sorts descending timeline ascending
+  const fcApi = win.__EASYOFFICE_SHEET_FORECAST__;
+  assert.equal((await fcApi.createForecastSheet({ timelineRange: "A1:B4", valuesRange: "B1:B4", steps: 2 })).ok, false);
+  assert.equal(
+    (await fcApi.createForecastSheet({ timelineRange: "A1:A4", valuesRange: "B1:B4", steps: 2, seasonMode: "manual", seasonLength: "-1" })).ok,
+    false
+  );
+  const setCell = (ref, val) => {
+    h.document.querySelector(`#pane-sheet td[data-cell="${ref}"]`).textContent = val;
+  };
+  setCell("A1", "월");
+  setCell("B1", "매출");
+  setCell("A2", "4");
+  setCell("B2", "400");
+  setCell("A3", "3");
+  setCell("B3", "300");
+  setCell("A4", "2");
+  setCell("B4", "200");
+  setCell("A5", "1");
+  setCell("B5", "100");
+  const descFc = await fcApi.createForecastSheet({ timelineRange: "A1:A5", valuesRange: "B1:B5", steps: 2 });
+  await flushAsyncTurns(20);
+  assert.equal(descFc.ok, true);
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="A2"]')?.textContent, "1");
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="A6"]')?.textContent, "5");
+
+  // 6. Page layout bar updates live when page setup orientation changes
+  await act(h, "view-page-layout");
+  layoutApi.setPage(descFc.sheetName, { paper: "A4", orientation: "landscape" });
+  await flushAsyncTurns(10);
+  assert.match(get(h, "sheet-page-layout-info").textContent, /가로/);
+});

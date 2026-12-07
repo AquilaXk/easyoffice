@@ -121,11 +121,16 @@
           try {
             const raw = String(reader.result || "");
             const comma = raw.indexOf(",");
-            const base64 = comma >= 0 ? raw.slice(comma + 1) : raw;
+            const base64 = (comma >= 0 ? raw.slice(comma + 1) : raw).replace(/\s+/g, "");
+            if (!base64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+              return reject(new Error("배경 그림 Base64 데이터가 올바르지 않습니다."));
+            }
             const u8 = utils.base64ToBytes(base64);
             if (!u8.length || u8.length > MAX_BYTES) return reject(new Error("배경 그림 크기가 허용 범위를 벗어났습니다."));
             const hdr = layoutApi.parseImageHeader(u8);
             if (!hdr) return reject(new Error("PNG 또는 JPEG 그림만 배경으로 설정할 수 있습니다."));
+            const areaErr = utils.imageAreaProblem?.(hdr);
+            if (areaErr) return reject(new Error(areaErr));
             const mime = hdr.format === "jpg" ? "image/jpeg" : "image/png";
             resolve({ mime, data: base64, widthPx: hdr.widthPx, heightPx: hdr.heightPx });
           } catch (err) {

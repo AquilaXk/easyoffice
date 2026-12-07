@@ -63,20 +63,18 @@
 
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
     const refs = host.__EASYOFFICE_SHEET_REFS__;
+    const tabNames = () => host.__EASYOFFICE_SHEET_TAB_NAMES__;
     const chartData = () => host.__EASYOFFICE_SHEET_CHART_DATA__;
     const chartSvg = () => host.__EASYOFFICE_SHEET_CHART_SVG__;
     const $ = (id) => document.getElementById(id);
 
     let bound = false;
 
-    function uniqueSheetName(base) {
-      const taken = new Set(Object.keys(sheetDataStore).map((k) => k.toLowerCase()));
-      if (!taken.has(base.toLowerCase())) return base;
-      for (let i = 2; i < 10000; i += 1) {
-        const cand = `${base} ${i}`;
-        if (!taken.has(cand.toLowerCase())) return cand;
-      }
-      return `${base} ${Date.now().toString(36)}`;
+    function nextSheetName(base) {
+      const names = Object.keys(sheetDataStore);
+      const api = tabNames();
+      if (api?.uniqueName) return api.uniqueName(base, names);
+      return base;
     }
 
     function detectRanges(sheet) {
@@ -148,6 +146,9 @@
       const tBox = cd.parseSheetRangeRef(spec.timelineRange, sourceSheet);
       const vBox = cd.parseSheetRangeRef(spec.valuesRange, sourceSheet);
       if (!tBox || !vBox) return { ok: false, error: "타임라인과 값 범위가 올바르지 않습니다." };
+      if ((tBox.r2 > tBox.r1 && tBox.c2 > tBox.c1) || (vBox.r2 > vBox.r1 && vBox.c2 > vBox.c1)) {
+        return { ok: false, error: "타임라인과 값 범위는 각각 단일 행 또는 단일 열이어야 합니다." };
+      }
       const tCells = extractVector(tBox);
       const vCells = extractVector(vBox);
       if (tCells.length !== vCells.length) {
@@ -165,7 +166,14 @@
       if (confOn && (!Number.isFinite(confPct) || confPct < 1 || confPct > 99)) {
         return { ok: false, error: "신뢰 수준은 1~99 사이 값이어야 합니다." };
       }
-      const seasonArg = spec.seasonMode === "manual" ? Math.max(0, Math.min(64, Math.trunc(Number(spec.seasonLength) || 0))) : 1;
+      let seasonArg = 1;
+      if (spec.seasonMode === "manual") {
+        const rawSeason = Number(String(spec.seasonLength ?? "").trim());
+        if (!Number.isInteger(rawSeason) || rawSeason < 0 || rawSeason > 64) {
+          return { ok: false, error: "수동 계절성 주기는 0~64 사이 정수여야 합니다." };
+        }
+        seasonArg = rawSeason;
+      }
       const completionArg = spec.missingMode === "0" ? 0 : 1;
       const aggArg = Math.max(1, Math.min(7, Math.trunc(Number(spec.aggregation) || 1)));
 
@@ -194,10 +202,15 @@
       if (validValCount < 2) {
         return { ok: false, error: "유효한 숫자 값이 2개 이상 필요합니다." };
       }
+      pairs.sort((a, b) => a.t - b.t);
       const stepDelta = inferStep(pairs.map((p) => p.t));
       const guard = host.__EASYOFFICE_SHEET_PROTECT__;
       if (guard && !guard.guardStructure()) {
         return { ok: false, error: "통합 문서 구조가 보호되어 새 시트를 추가할 수 없습니다." };
+      }
+      const maxSheets = tabNames()?.MAX_SHEETS || 256;
+      if (Object.keys(sheetDataStore).length >= maxSheets) {
+        return { ok: false, error: `시트는 ${maxSheets}개까지 만들 수 있습니다.` };
       }
 
       const cells = {};
@@ -276,11 +289,13 @@
       const totalRows = histEndRow + steps;
       const lastColLetter = confOn ? "E" : "C";
       const chartType = spec.chartType === "column" ? "column" : "line";
-      const newSheet = uniqueSheetName("예측 시트");
+      let newSheet = "";
 
       await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
+        if (Object.keys(sheetDataStore).length >= maxSheets) return;
+        newSheet = nextSheetName("예측 시트");
         const change = sheetHistory.begin({ addsSheets: true, parts: ["sheetRowCounts", "sheetOrder", "sheetLayout"] });
         sheetDataStore[newSheet] = cells;
         sheetRowCounts[newSheet] = Math.max(24, totalRows + 4);
@@ -314,6 +329,7 @@
         });
         sheetHistory.commit(change);
       });
+      if (!newSheet) return { ok: false, error: `시트는 ${maxSheets}개까지 만들 수 있습니다.` };
 
       await switchSheet?.(newSheet);
       await recalculateActiveSheetFormulas?.({ force: "sheet", updateFocusedDisplay: true });
@@ -344,7 +360,7 @@
       kit.setChecked("sheet-forecast-conf-on", true);
       kit.setVal("sheet-forecast-conf-pct", "95");
       kit.setSelect("sheet-forecast-season-mode", "auto");
-      kit.setVal("sheet-forecast-season-len", "1");
+      kit.setVal("sheet-forecast-season-len", "0");
       kit.setSelect("sheet-forecast-missing", "1");
       kit.setSelect("sheet-forecast-agg", "1");
       kit.setChecked("sheet-forecast-stats", false);

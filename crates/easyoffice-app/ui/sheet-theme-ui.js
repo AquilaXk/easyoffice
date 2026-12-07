@@ -96,13 +96,23 @@
     const $ = (id) => document.getElementById(id);
 
     let bound = false;
+    let activeEffectId = EFFECT_PRESETS[0].id;
 
     const findScheme = (list, id) => list.find((item) => item.id === id) || list[0];
+    const getEffect = () => findScheme(EFFECT_PRESETS, activeEffectId);
+
+    function currentCustomColors() {
+      const cur = tableStyle()?.getTheme?.();
+      if (!Array.isArray(cur) || cur.length !== 12) return null;
+      const hit = COLOR_SCHEMES.find((s) => s.colors.every((hex, i) => hex === String(cur[i] || "").toLowerCase()));
+      return hit ? null : cur.map((hex) => String(hex).toLowerCase());
+    }
 
     function detectColorId() {
       const cur = tableStyle()?.themeColors?.() || COLOR_SCHEMES[0].colors;
       const hit = COLOR_SCHEMES.find((s) => s.colors.every((hex, i) => hex === String(cur[i] || "").toLowerCase()));
-      return hit ? hit.id : COLOR_SCHEMES[0].id;
+      if (hit) return hit.id;
+      return currentCustomColors() ? "custom" : COLOR_SCHEMES[0].id;
     }
 
     function detectFontId() {
@@ -112,8 +122,16 @@
       return hit ? hit.id : FONT_SCHEMES[0].id;
     }
 
+    function resolveColorScheme(colorId) {
+      if (colorId === "custom") {
+        const custom = currentCustomColors();
+        if (custom) return { id: "custom", name: "현재 통합 문서 색", colors: custom };
+      }
+      return findScheme(COLOR_SCHEMES, colorId);
+    }
+
     function renderPreview(colorId, fontId, effectId) {
-      const cs = findScheme(COLOR_SCHEMES, colorId);
+      const cs = resolveColorScheme(colorId);
       const fs = findScheme(FONT_SCHEMES, fontId);
       const ef = findScheme(EFFECT_PRESETS, effectId);
       const box = $("sheet-theme-preview");
@@ -137,11 +155,12 @@
     }
 
     async function applyThemeSelection({ colorId, fontId, effectId }) {
-      const cs = findScheme(COLOR_SCHEMES, colorId);
+      const cs = resolveColorScheme(colorId);
       const fs = findScheme(FONT_SCHEMES, fontId);
       const ef = findScheme(EFFECT_PRESETS, effectId);
       const nextColors = cs.id === "office" ? null : [...cs.colors];
       const nextFont = fs.fontName === "맑은 고딕" && fs.sizePt === 11 ? null : { name: fs.fontName, size: fs.sizePt };
+      activeEffectId = ef.id;
       await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
@@ -159,8 +178,11 @@
 
     function open() {
       ensureBound();
+      const custom = currentCustomColors();
+      const colorOpts = COLOR_SCHEMES.map((c) => [c.id, c.name]);
+      if (custom) colorOpts.unshift(["custom", "현재 통합 문서 색"]);
       kit.fillOptions("sheet-theme-preset", THEMES.map((t) => [t.id, t.name]));
-      kit.fillOptions("sheet-theme-colors", COLOR_SCHEMES.map((c) => [c.id, c.name]));
+      kit.fillOptions("sheet-theme-colors", colorOpts);
       kit.fillOptions("sheet-theme-fonts", FONT_SCHEMES.map((f) => [f.id, f.name]));
       kit.fillOptions("sheet-theme-effects", EFFECT_PRESETS.map((e) => [e.id, e.name]));
       const colorId = detectColorId();
@@ -169,9 +191,9 @@
       kit.setSelect("sheet-theme-preset", preset.id);
       kit.setSelect("sheet-theme-colors", colorId);
       kit.setSelect("sheet-theme-fonts", fontId);
-      kit.setSelect("sheet-theme-effects", preset.effectId);
+      kit.setSelect("sheet-theme-effects", activeEffectId);
       kit.note("sheet-theme-status", "");
-      renderPreview(colorId, fontId, preset.effectId);
+      renderPreview(colorId, fontId, activeEffectId);
       if (!kit.openDialog(DIALOG)) return false;
       $("btn-sheet-theme-ok")?.focus?.();
       return true;
@@ -207,7 +229,7 @@
       "sheet-theme": () => Promise.resolve(open()),
     };
 
-    const api = { bind: ensureBound, actions, open, applyThemeSelection, THEMES, COLOR_SCHEMES, FONT_SCHEMES, EFFECT_PRESETS };
+    const api = { bind: ensureBound, actions, open, applyThemeSelection, getEffect, THEMES, COLOR_SCHEMES, FONT_SCHEMES, EFFECT_PRESETS };
     host.__EASYOFFICE_SHEET_THEME__ = api;
     return api;
   }

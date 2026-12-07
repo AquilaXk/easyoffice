@@ -273,7 +273,10 @@
         const layout = keepProtections ? host.__EASYOFFICE_SHEET_PROTECT__.keepProtection(snap, currentSheets) : snap.sheetLayout;
         host.__EASYOFFICE_SHEET_LAYOUT__.replaceAll(layout);
       }
-      if ("workbookTheme" in snap) host.__EASYOFFICE_SHEET_TABLE_STYLE__?.setTheme(snap.workbookTheme ?? null);
+      if ("workbookTheme" in snap) {
+        host.__EASYOFFICE_SHEET_TABLE_STYLE__?.setTheme(snap.workbookTheme ?? null);
+        host.__EASYOFFICE_SHEET_CHART_UI__?.syncLayer?.();
+      }
       if ("date1904" in snap) host.__EASYOFFICE_SHEET_UTILS__?.setDate1904?.(snap.date1904);
       if ("defaultFont" in snap) host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.restore(snap.defaultFont, document);
       else if (snap.scope !== "sheet") host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.restore(null, document);

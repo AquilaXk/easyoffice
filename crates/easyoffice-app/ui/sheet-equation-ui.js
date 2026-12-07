@@ -67,8 +67,8 @@
       });
     }
 
-    async function updateEquationOmml(shapeId, omml, plainText) {
-      const sheet = getActiveSheetName();
+    async function updateEquationOmml(shapeId, omml, plainText, targetSheet = null) {
+      const sheet = targetSheet || getActiveSheetName();
       if (isProtected(sheet, true)) return false;
       let cleanOmml;
       try {
@@ -77,22 +77,25 @@
         say(err?.message || "수식 형식이 올바르지 않습니다.");
         return false;
       }
-      const current = layoutApi.shapesOf(sheet);
-      const idx = current.findIndex((s) => s.id === shapeId);
-      if (idx < 0) return false;
-      const next = current.slice();
-      next[idx] = {
-        ...current[idx],
-        mathOmml: cleanOmml,
-        text: layoutApi.trimUtf8(String(plainText || ""), layoutApi.MAX_SHAPE_TEXT_BYTES),
-      };
+      let updated = false;
       await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
+        const current = layoutApi.shapesOf(sheet);
+        const idx = current.findIndex((s) => s.id === shapeId);
+        if (idx < 0) return;
+        const next = current.slice();
+        next[idx] = {
+          ...current[idx],
+          mathOmml: cleanOmml,
+          text: layoutApi.trimUtf8(String(plainText || ""), layoutApi.MAX_SHAPE_TEXT_BYTES),
+        };
         const step = sheetHistory.begin({ parts: ["sheetLayout"] });
         layoutApi.setShapes(sheet, next);
         sheetHistory.commit(step);
+        updated = true;
       });
+      if (!updated) return false;
       say("수식 변경");
       focusAnchor?.();
       return true;
@@ -130,7 +133,7 @@
       }
       edit.openFor(document, latex, (made) => {
         if (!made?.omml) return;
-        void updateEquationOmml(shapeId, made.omml, made.text);
+        void updateEquationOmml(shapeId, made.omml, made.text, sheet);
       });
       return true;
     }

@@ -112,6 +112,37 @@
       }
     }
 
+    function onPivotRenamed(oldName, newName) {
+      if (!oldName || !newName || oldName === newName) return;
+      const all = layoutApi.getAll();
+      for (const chartSheet of Object.keys(all)) {
+        const charts = layoutApi.chartsOf(chartSheet);
+        if (!charts.some((c) => c.pivotSource === oldName)) continue;
+        layoutApi.setCharts(
+          chartSheet,
+          charts.map((c) => (c.pivotSource === oldName ? { ...c, pivotSource: newName } : c))
+        );
+      }
+    }
+
+    function onPivotDeleted(pivotName) {
+      if (!pivotName) return;
+      const all = layoutApi.getAll();
+      for (const chartSheet of Object.keys(all)) {
+        const charts = layoutApi.chartsOf(chartSheet);
+        if (!charts.some((c) => c.pivotSource === pivotName)) continue;
+        layoutApi.setCharts(
+          chartSheet,
+          charts.map((c) => {
+            if (c.pivotSource !== pivotName) return c;
+            const copy = { ...c };
+            delete copy.pivotSource;
+            return copy;
+          })
+        );
+      }
+    }
+
     async function insertPivotChart({ pivotName, chartType, title, legend, switchRowCol }) {
       const sheet = getActiveSheetName();
       if (isProtected(sheet, true)) return { ok: false, error: "보호된 시트에서는 피벗 차트를 삽입할 수 없습니다." };
@@ -119,45 +150,54 @@
       if (!found) {
         return { ok: false, error: "연결할 피벗 테이블을 찾지 못했습니다." };
       }
-      const current = layoutApi.chartsOf(sheet);
-      if (current.length >= layoutApi.MAX_CHARTS_PER_SHEET) {
+      if (layoutApi.chartsOf(sheet).length >= layoutApi.MAX_CHARTS_PER_SHEET) {
         return { ok: false, error: "시트당 차트 수 한도(" + layoutApi.MAX_CHARTS_PER_SHEET + "개)를 초과했습니다." };
       }
       snapshotDomSheetCells?.();
       const dataRange = pivotChartDataRange(found.sheet, found.pivot);
       if (!dataRange) return { ok: false, error: "피벗 테이블 범위가 올바르지 않습니다." };
-      const box = layoutApi.pivotBox(found.pivot);
-      const baseLeft = (found.sheet === sheet ? grid.colLeft(Math.min(grid.MAX_COLS, box.c2 + 1)) : grid.colLeft(2)) + 16 + (current.length % 4) * 24;
-      const baseTop = (found.sheet === sheet ? grid.rowTop(box.r1) : grid.rowTop(2)) + 4 + (current.length % 4) * 20;
-      const anchor = {
-        ...grid.anchorAt(baseLeft, baseTop, 420, 260),
-        left: baseLeft,
-        top: baseTop,
-        width: 420,
-        height: 260,
-        editAs: "twoCell",
-      };
-      const created = svgApi().createChartModel({
-        sheetName: sheet,
-        sheetDataStore,
-        existingCharts: current,
-        spec: {
-          chartType: chartType || "column",
-          dataRange,
-          title: String(title || found.pivot.name).trim().slice(0, 160),
-          legend: legend || "right",
-          switchRowCol: Boolean(switchRowCol),
-        },
-        anchorFromRect: () => anchor,
-      });
-      created.pivotSource = found.pivot.name;
+      let created = null;
+      let limitError = "";
       await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
+        const current = layoutApi.chartsOf(sheet);
+        if (current.length >= layoutApi.MAX_CHARTS_PER_SHEET) {
+          limitError = "시트당 차트 수 한도(" + layoutApi.MAX_CHARTS_PER_SHEET + "개)를 초과했습니다.";
+          return;
+        }
+        const liveFound = allPivots().find((p) => p.pivot.name === pivotName) || found;
+        const liveRange = pivotChartDataRange(liveFound.sheet, liveFound.pivot) || dataRange;
+        const box = layoutApi.pivotBox(liveFound.pivot);
+        const baseLeft = (liveFound.sheet === sheet ? grid.colLeft(Math.min(grid.MAX_COLS, box.c2 + 1)) : grid.colLeft(2)) + 16 + (current.length % 4) * 24;
+        const baseTop = (liveFound.sheet === sheet ? grid.rowTop(box.r1) : grid.rowTop(2)) + 4 + (current.length % 4) * 20;
+        const anchor = {
+          ...grid.anchorAt(baseLeft, baseTop, 420, 260),
+          left: baseLeft,
+          top: baseTop,
+          width: 420,
+          height: 260,
+          editAs: "twoCell",
+        };
+        created = svgApi().createChartModel({
+          sheetName: sheet,
+          sheetDataStore,
+          existingCharts: current,
+          spec: {
+            chartType: chartType || "column",
+            dataRange: liveRange,
+            title: String(title || liveFound.pivot.name).trim().slice(0, 160),
+            legend: legend || "right",
+            switchRowCol: Boolean(switchRowCol),
+          },
+          anchorFromRect: () => anchor,
+        });
+        created.pivotSource = liveFound.pivot.name;
         const step = sheetHistory.begin({ parts: ["sheetLayout"] });
         layoutApi.setCharts(sheet, [...current, created]);
         sheetHistory.commit(step);
       });
+      if (limitError || !created) return { ok: false, error: limitError || "피벗 차트를 삽입하지 못했습니다." };
       say("피벗 차트 삽입");
       return { ok: true, chart: created };
     }
@@ -217,7 +257,7 @@
       "insert-pivot-chart": () => Promise.resolve(openDialogForPivot(null)),
     };
 
-    const api = { bind: ensureBound, actions, openDialogForPivot, insertPivotChart, syncLinkedCharts };
+    const api = { bind: ensureBound, actions, openDialogForPivot, insertPivotChart, syncLinkedCharts, onPivotRenamed, onPivotDeleted };
     host.__EASYOFFICE_SHEET_PIVOT_CHART__ = api;
     return api;
   }

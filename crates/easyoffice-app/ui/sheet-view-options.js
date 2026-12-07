@@ -32,6 +32,13 @@
     const viewState = host.__EASYOFFICE_SHEET_VIEW_STATE__;
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
 
+    layoutApi?.onChange?.(() => {
+      const sheet = getActiveSheetName();
+      if ((viewState?.viewMode ? viewState.viewMode(sheet) : "normal") === "pageLayout") {
+        syncPageLayoutBar(sheet, true);
+      }
+    });
+
     function say(text) {
       const fb = document.getElementById("status-command-feedback");
       if (fb) fb.textContent = text;

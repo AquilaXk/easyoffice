@@ -181,3 +181,67 @@ fn hostile_pivot_source_and_omml_are_rejected_fail_closed() {
         Err(EasyOfficeError::ResourceBudgetExceeded(_))
     ));
 }
+
+#[test]
+fn hostile_background_path_outside_xl_is_rejected_and_non_m_omml_prefix_reads() {
+    use easyoffice_formats::{ZipArchiveCodec, ZipSecurityPolicy};
+
+    // Build a valid XLSX with a background + equation shape, then rewrite:
+    // (a) background rel target to `../../docProps/evil.png` (outside `xl/`)
+    // (b) drawing OMML prefix `m:` -> `math:`
+    let bg = RichImage::new(tiny_png(), "").unwrap();
+    let mut st = SheetStyling {
+        background: Some(bg),
+        ..SheetStyling::default()
+    };
+    st.shapes.push(SheetFloatingShape {
+        id: "shape-eq-1".to_string(),
+        name: "수식 1".to_string(),
+        kind: SheetShapeKind::TextBox,
+        text: "E=mc".to_string(),
+        math_omml: Some(SAMPLE_OMML.to_string()),
+        ..SheetFloatingShape::default()
+    });
+    let sheets = vec![("Sheet1".to_string(), vec![(0, 0, "1".to_string())])];
+    let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &[st]).unwrap();
+    let unpacked_entries = ZipArchiveCodec::unpack(&xlsx, &ZipSecurityPolicy::default()).unwrap();
+    let mut entries: Vec<(String, Vec<u8>)> = unpacked_entries
+        .into_iter()
+        .map(|e| (e.path, e.data))
+        .collect();
+
+    // Place a valid PNG outside `xl/` and point `rIdBg1` at it.
+    entries.push(("docProps/evil.png".to_string(), tiny_png()));
+    for (name, bytes) in &mut entries {
+        if name == "xl/worksheets/_rels/sheet1.xml.rels" {
+            let xml = String::from_utf8(bytes.clone()).unwrap();
+            let tampered = xml.replace("../media/image1.png", "../../docProps/evil.png");
+            *bytes = tampered.into_bytes();
+        } else if name.starts_with("xl/drawings/drawing") && name.ends_with(".xml") {
+            let xml = String::from_utf8(bytes.clone()).unwrap();
+            let renamed = xml
+                .replace("xmlns:m=", "xmlns:math=")
+                .replace("<m:", "<math:")
+                .replace("</m:", "</math:")
+                .replace(" m:val=", " math:val=");
+            *bytes = renamed.into_bytes();
+        }
+    }
+    let tampered_xlsx = ZipArchiveCodec::pack_compressed(&entries).unwrap();
+    let unpacked = OoxmlCodec::unpack_xlsx_styling(&tampered_xlsx).unwrap();
+    let s0 = &unpacked[0].1;
+    assert!(
+        s0.background.is_none(),
+        "background outside xl/ must be rejected"
+    );
+    assert_eq!(s0.images_rejected, 1);
+    assert_eq!(s0.shapes.len(), 1);
+    assert!(
+        s0.shapes[0]
+            .math_omml
+            .as_deref()
+            .is_some_and(|m| m.starts_with("<m:oMath") && m.contains("mc")),
+        "non-m: OMML prefix should normalize to <m:oMath>, got {:?}",
+        s0.shapes[0].math_omml
+    );
+}

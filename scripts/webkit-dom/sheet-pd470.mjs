@@ -89,7 +89,7 @@ export const sheetPd470Steps = [
     });
     await page.waitForSelector("#sheet-chart-layer .sheet-chart-card svg");
 
-    // Switch back to Sheet1 and run Data Analysis (descriptive + histogram with chart)
+    // Switch back to Sheet1 and run Data Analysis (descriptive + regression with chartOutput + ANOVA sanitized sheet name)
     await page.click('.sheet-tab-btn[data-sheet-tab="Sheet1"]');
     await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="B2"]')?.textContent === "100");
 
@@ -101,6 +101,30 @@ export const sheetPd470Steps = [
     await page.waitForFunction(() => {
       const b2 = document.querySelector('#pane-sheet td[data-cell="B2"]');
       return b2 && Math.abs(Number(b2.textContent) - 130) < 1e-6;
+    });
+
+    // Regression with chartOutput=true (2-range input) creates fitted line chart on live engine
+    await page.click('.sheet-tab-btn[data-sheet-tab="Sheet1"]');
+    await page.waitForFunction(() => document.querySelector('#pane-sheet td[data-cell="B2"]')?.textContent === "100");
+    await sheetAct(page, "data-analysis");
+    await page.waitForSelector("#sheet-analysis-dialog[open]");
+    await page.selectOption("#sheet-analysis-tool", "regression");
+    await page.fill("#sheet-analysis-input1", "B1:B5");
+    await page.fill("#sheet-analysis-input2", "A1:A5");
+    await page.check("#sheet-analysis-chart");
+    await page.click("#btn-sheet-analysis-ok");
+    await page.waitForSelector("#sheet-chart-layer .sheet-chart-card svg");
+
+    // ANOVA (colon title) produces valid colon-free sheet tab name
+    await page.click('.sheet-tab-btn[data-sheet-tab="Sheet1"]');
+    await sheetAct(page, "data-analysis");
+    await page.waitForSelector("#sheet-analysis-dialog[open]");
+    await page.selectOption("#sheet-analysis-tool", "anovaSingle");
+    await page.fill("#sheet-analysis-input1", "A1:B5");
+    await page.click("#btn-sheet-analysis-ok");
+    await page.waitForFunction(() => {
+      const tabs = [...document.querySelectorAll(".sheet-tab-btn[data-sheet-tab]")].map((el) => el.dataset.sheetTab);
+      return tabs.some((t) => t.startsWith("분산 분석") && !t.includes(":"));
     });
 
     // 6. Pivot Chart linked to a PivotTable

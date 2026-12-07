@@ -209,7 +209,9 @@
         text: layoutApi.trimUtf8(spec?.text ?? (isTb ? "텍스트" : ""), layoutApi.MAX_SHAPE_TEXT_BYTES),
         fill: spec?.fill !== undefined ? spec.fill : isTb ? "#FFFFFF" : "#D9E1F2",
         stroke: spec?.stroke !== undefined ? spec.stroke : "#4472C4",
-        strokeWidthPt: Number.isFinite(Number(spec?.strokeWidthPt)) ? Number(spec.strokeWidthPt) : 1.25,
+        strokeWidthPt: Number.isFinite(Number(spec?.strokeWidthPt))
+          ? Number(spec.strokeWidthPt)
+          : host.__EASYOFFICE_SHEET_THEME__?.getEffect?.()?.strokeWidthPt ?? 1.25,
         textColor: spec?.textColor || "#1F2937",
         fontSizePt: clamp(Math.round(Number(spec?.fontSizePt) || 11), 6, 144),
         bold: spec?.bold === true,

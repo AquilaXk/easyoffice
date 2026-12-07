@@ -799,17 +799,9 @@ pub(crate) fn read_sheet_background(
         return Ok((None, 0));
     };
     let rels = rels_for_part_types(entries, sheet_part)?;
-    let Some((ty, target)) = rels.get(&rid) else {
-        return Ok((None, 1));
-    };
-    if ty != IMAGE_REL_TYPE {
-        return Ok((None, 1));
-    }
     let sheet_dir = sheet_part.rsplit_once('/').map_or("", |(d, _)| d);
-    let Some(media_path) = resolve_zip_target(sheet_dir, target) else {
-        return Ok((None, 1));
-    };
-    let Some(&raw_bytes) = entries.get(media_path.as_str()) else {
+    let Some((_, raw_bytes)) = resolve_rel_bytes(&rels, IMAGE_REL_TYPE, sheet_dir, &rid, entries)
+    else {
         return Ok((None, 1));
     };
     if raw_bytes.is_empty()
