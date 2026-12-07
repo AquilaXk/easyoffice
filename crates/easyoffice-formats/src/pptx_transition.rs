@@ -188,6 +188,14 @@ fn transition_element(
     out
 }
 
+fn parse_p14_dur(attrs: &Attrs<'_>) -> Option<u32> {
+    attr(attrs, "p14:dur")?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|ms| *ms <= MAX_TRANSITION_MS)
+}
+
 /// What the reader collects from one `p:transition` element.
 #[derive(Default)]
 pub(crate) struct TransitionRead {
@@ -199,23 +207,40 @@ pub(crate) struct TransitionRead {
     pub duration_ms: Option<u32>,
     /// `name` and `r:embed` of the `p:snd` of `p:sndAc > p:stSnd`.
     pub sound: Option<(Option<String>, Option<String>)>,
-    /// Set once a `p14:*` transition inside `mc:Choice` has been read so `mc:Fallback` does not overwrite it.
-    locked_p14: bool,
+    /// True after the first `p:transition` start tag (`mc:Choice`) has been read.
+    seen_start: bool,
+    /// True while reading a subsequent `p:transition` (`mc:Fallback`) after `mc:Choice`.
+    in_fallback: bool,
+    /// True once a supported transition effect has been read so `mc:Fallback` does not replace it.
+    locked_effect: bool,
+    /// True when `mc:Choice` already produced a supported effect and the current `mc:Fallback` is ignored.
+    ignore_fallback: bool,
 }
 
 impl TransitionRead {
     /// The `p:transition` start tag: the timing attributes. A value past [`MAX_ADVANCE_MS`] or not a number is dropped.
-    /// Once `mc:Choice` has locked a `p14:*` transition, the `mc:Fallback` start tag does not overwrite its timing.
+    /// After the first `p:transition` (`mc:Choice`) has been read, a subsequent `mc:Fallback` start tag does not
+    /// overwrite `no_click_advance`, `advance_after_ms`, or `duration_ms`; when `mc:Choice` already yielded a
+    /// supported effect, the entire `mc:Fallback` branch is ignored.
     pub(crate) fn on_start(&mut self, attrs: &Attrs<'_>) {
-        if self.locked_p14 {
+        if self.seen_start {
+            self.in_fallback = true;
+            if self.locked_effect {
+                self.ignore_fallback = true;
+                return;
+            }
+            if self.duration_ms.is_none() {
+                if let Some(ms) = parse_p14_dur(attrs) {
+                    self.duration_ms = Some(ms);
+                }
+            }
             return;
         }
-        if let Some(v) = attr(attrs, "p14:dur") {
-            self.duration_ms = v
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|ms| *ms <= MAX_TRANSITION_MS);
+        self.seen_start = true;
+        self.in_fallback = false;
+        self.ignore_fallback = false;
+        if let Some(ms) = parse_p14_dur(attrs) {
+            self.duration_ms = Some(ms);
         }
         self.no_click_advance = attr(attrs, "advClick").is_some_and(|v| v == "0" || v == "false");
         self.advance_after_ms = attr(attrs, "advTm")
@@ -225,8 +250,11 @@ impl TransitionRead {
 
     /// A child of `p:transition`: the effect and its side. An effect the editor does not offer changes nothing.
     pub(crate) fn on_child(&mut self, local: &str, attrs: &Attrs<'_>) {
+        if self.ignore_fallback {
+            return;
+        }
         if local == "snd" {
-            if self.locked_p14 && self.sound.is_some() {
+            if self.in_fallback && self.sound.is_some() {
                 return;
             }
             self.sound = Some((
@@ -235,7 +263,7 @@ impl TransitionRead {
             ));
             return;
         }
-        if self.locked_p14 {
+        if self.locked_effect {
             return;
         }
         let next = match local {
@@ -265,9 +293,7 @@ impl TransitionRead {
             _ => return,
         };
         self.transition = next;
-        if next.is_p14() {
-            self.locked_p14 = true;
-        }
+        self.locked_effect = true;
         let dir = attr(attrs, "dir");
         self.dir = match self.transition {
             SlideTransition::Split => axis_dir(attr(attrs, "orient").as_deref()),
@@ -388,6 +414,44 @@ mod tests {
         assert_eq!(tr.duration_ms, Some(1500));
         assert_eq!(tr.transition, SlideTransition::Wipe);
         assert_eq!(tr.dir, Some(AnimDir::Bottom));
+    }
+
+    #[test]
+    fn choice_timing_and_effect_survive_minimal_or_conflicting_fallback() {
+        let doc = concat!(
+            "<p:sld xmlns:p=\"p\" xmlns:p14=\"q\">",
+            "<mc:AlternateContent>",
+            "<mc:Choice><p:transition p14:dur=\"1500\" advClick=\"0\" advTm=\"4000\"><p:fade/></p:transition></mc:Choice>",
+            "<mc:Fallback><p:transition spd=\"slow\" p14:dur=\"500\"><p:push dir=\"r\"/></p:transition></mc:Fallback>",
+            "</mc:AlternateContent></p:sld>"
+        );
+        let mut reader = crate::xml_stream::XmlReader::new(doc);
+        let mut tr = TransitionRead::default();
+        let mut inside = false;
+        while let Some(ev) = reader.next_event().expect("well formed") {
+            match ev {
+                crate::xml_stream::XmlEvent::Start { name, attrs } => {
+                    let local = crate::xml_stream::local_name(name);
+                    if local == "transition" {
+                        inside = true;
+                        tr.on_start(&attrs);
+                    } else if inside {
+                        tr.on_child(local, &attrs);
+                    }
+                }
+                crate::xml_stream::XmlEvent::End(name)
+                    if crate::xml_stream::local_name(name) == "transition" =>
+                {
+                    inside = false;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(tr.transition, SlideTransition::Fade);
+        assert_eq!(tr.dir, None);
+        assert_eq!(tr.duration_ms, Some(1500));
+        assert!(tr.no_click_advance);
+        assert_eq!(tr.advance_after_ms, Some(4000));
     }
 
     #[test]

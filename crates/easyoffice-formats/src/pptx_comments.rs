@@ -17,7 +17,7 @@ use crate::rich_slide_ext::{
     MAX_COMMENT_TEXT_BYTES, MAX_DECK_COMMENTS, MAX_SLIDE_COMMENTS,
 };
 use crate::rtf_xml_helpers::{extract_attr_from_fragment, extract_balanced_elements};
-use crate::xml_stream::{attr, local_name, XmlEvent, XmlReader};
+use crate::xml_stream::{attr, local_name, Attrs, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, XmlSanitizer, ZipArchiveEntry};
 
 pub(crate) const COMMENT_AUTHORS_PATH: &str = "ppt/commentAuthors.xml";
@@ -406,9 +406,22 @@ struct OpenModernComment {
     text: String,
     para_count: usize,
     too_long: bool,
+    replies: Vec<OpenModernComment>,
 }
 
 impl OpenModernComment {
+    fn from_attrs(attrs: &Attrs<'_>) -> Self {
+        Self {
+            author_id: attr(attrs, "authorId")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            date: attr(attrs, "created")
+                .map(|d| d.into_owned())
+                .unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+
     fn push_text(&mut self, piece: &str) {
         for c in piece.chars().filter(|c| !c.is_control() || *c == '\n') {
             if self.text.len() + c.len_utf8() > MAX_COMMENT_TEXT_BYTES {
@@ -444,6 +457,24 @@ impl OpenModernComment {
     }
 }
 
+fn push_modern_reply(
+    open_cm: &mut Option<OpenModernComment>,
+    reply: OpenModernComment,
+    authors: &HashMap<String, String>,
+    out: &mut Vec<SlideComment>,
+    loss: &mut CommentLoss,
+) {
+    if let Some(cm) = open_cm.as_mut() {
+        if cm.replies.len() >= MAX_SLIDE_COMMENTS {
+            loss.over_limit += 1;
+        } else {
+            cm.replies.push(reply);
+        }
+    } else {
+        reply.finish(authors, out, loss);
+    }
+}
+
 /// Streams a `p188:cmLst` modern comment part into `out` (appending comments and replies in order).
 /// Returns `true` when the part used the `p188` modern comments schema and was consumed.
 pub(crate) fn read_modern_comments(
@@ -470,41 +501,17 @@ pub(crate) fn read_modern_comments(
         match event {
             XmlEvent::Start { name, attrs } => match local_name(name) {
                 "cm" if open_cm.is_none() => {
-                    let cur = OpenModernComment {
-                        author_id: attr(&attrs, "authorId")
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty()),
-                        date: attr(&attrs, "created")
-                            .map(|d| d.into_owned())
-                            .unwrap_or_default(),
-                        ..OpenModernComment::default()
-                    };
+                    let cur = OpenModernComment::from_attrs(&attrs);
                     if reader.last_start_was_empty() {
                         cur.finish(authors, out, loss);
                     } else {
                         open_cm = Some(cur);
                     }
                 }
-                "replyLst" => {
-                    if let Some(c) = open_cm.take() {
-                        c.finish(authors, out, loss);
-                    }
-                }
                 "reply" if open_reply.is_none() => {
-                    if let Some(c) = open_cm.take() {
-                        c.finish(authors, out, loss);
-                    }
-                    let cur = OpenModernComment {
-                        author_id: attr(&attrs, "authorId")
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty()),
-                        date: attr(&attrs, "created")
-                            .map(|d| d.into_owned())
-                            .unwrap_or_default(),
-                        ..OpenModernComment::default()
-                    };
+                    let cur = OpenModernComment::from_attrs(&attrs);
                     if reader.last_start_was_empty() {
-                        cur.finish(authors, out, loss);
+                        push_modern_reply(&mut open_cm, cur, authors, out, loss);
                     } else {
                         open_reply = Some(cur);
                     }
@@ -540,13 +547,24 @@ pub(crate) fn read_modern_comments(
                     in_t = false;
                 }
                 "reply" => {
+                    in_tx = false;
+                    in_t = false;
                     if let Some(r) = open_reply.take() {
-                        r.finish(authors, out, loss);
+                        push_modern_reply(&mut open_cm, r, authors, out, loss);
                     }
                 }
                 "cm" => {
-                    if let Some(c) = open_cm.take() {
+                    in_tx = false;
+                    in_t = false;
+                    if let Some(r) = open_reply.take() {
+                        push_modern_reply(&mut open_cm, r, authors, out, loss);
+                    }
+                    if let Some(mut c) = open_cm.take() {
+                        let replies = std::mem::take(&mut c.replies);
                         c.finish(authors, out, loss);
+                        for r in replies {
+                            r.finish(authors, out, loss);
+                        }
                     }
                 }
                 _ => {}

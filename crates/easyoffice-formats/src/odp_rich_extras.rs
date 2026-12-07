@@ -80,6 +80,26 @@ pub(crate) fn write_annotations(out: &mut String, comments: &[SlideComment]) {
     }
 }
 
+const MAX_ANNOTATION_CREATOR_BYTES: usize = 512;
+const MAX_ANNOTATION_DATE_BYTES: usize = 64;
+
+/// Appends `src` to `dst` without exceeding `max_bytes`, stopping on a UTF-8 character boundary.
+fn push_bounded(dst: &mut String, src: &str, max_bytes: usize) {
+    let rem = max_bytes.saturating_sub(dst.len());
+    if rem == 0 || src.is_empty() {
+        return;
+    }
+    if src.len() <= rem {
+        dst.push_str(src);
+        return;
+    }
+    let mut cut = rem;
+    while cut > 0 && !src.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    dst.push_str(&src[..cut]);
+}
+
 /// Reads one `<office:annotation>` subtree into `out`, applying the same Fail-Closed bounds
 /// and `CommentLoss` accounting as the PPTX comment reader.
 pub(crate) fn read_annotation(
@@ -125,10 +145,10 @@ pub(crate) fn read_annotation(
                 _ => {}
             },
             XmlEvent::Text(t) => {
-                if in_creator && creator.len() < 512 {
-                    creator.push_str(t);
-                } else if in_date && date.len() < 64 {
-                    date.push_str(t);
+                if in_creator {
+                    push_bounded(&mut creator, t, MAX_ANNOTATION_CREATOR_BYTES);
+                } else if in_date {
+                    push_bounded(&mut date, t, MAX_ANNOTATION_DATE_BYTES);
                 } else if in_p {
                     push_text(t);
                 }
@@ -450,14 +470,7 @@ pub(crate) fn scan_odp_rich_paragraphs(
             buf.clear();
             return;
         }
-        let mut s = std::mem::take(buf);
-        if s.len() > MAX_SLIDE_TEXT_BYTES {
-            let mut cut = MAX_SLIDE_TEXT_BYTES;
-            while !s.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            s.truncate(cut);
-        }
+        let s = std::mem::take(buf);
         let ts = effective_style(para_st, stack, text_styles);
         p.runs.push(run_from_style(s, ts.as_ref()));
     };
@@ -540,9 +553,7 @@ pub(crate) fn scan_odp_rich_paragraphs(
                 }
             }
             XmlEvent::Text(t) if skip_depth == 0 && cur_p.is_some() => {
-                if cur_span_text.len() < MAX_SLIDE_TEXT_BYTES {
-                    cur_span_text.push_str(t);
-                }
+                push_bounded(&mut cur_span_text, t, MAX_SLIDE_TEXT_BYTES);
             }
             XmlEvent::End(name) => {
                 let ln = loc(name);
@@ -871,9 +882,7 @@ pub(crate) fn parse_text_runs(
                 }
             }
             XmlEvent::Text(t) if skip_depth == 0 && in_p => {
-                if cur.len() < MAX_SLIDE_TEXT_BYTES {
-                    cur.push_str(t);
-                }
+                push_bounded(&mut cur, t, MAX_SLIDE_TEXT_BYTES);
             }
             XmlEvent::End(name) => {
                 if skip_depth > 0 {
@@ -889,4 +898,41 @@ pub(crate) fn parse_text_runs(
         }
     }
     (paras, align, ts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_bounded_cuts_at_utf8_char_boundary() {
+        let mut dst = String::new();
+        push_bounded(&mut dst, "가나다라", 5);
+        assert_eq!(dst, "가");
+        push_bounded(&mut dst, "마", 5);
+        assert_eq!(dst, "가");
+        push_bounded(&mut dst, "ab", 5);
+        assert_eq!(dst, "가ab");
+        push_bounded(&mut dst, "c", 5);
+        assert_eq!(dst, "가ab");
+    }
+
+    #[test]
+    fn read_annotation_bounds_oversized_creator_and_date_nodes() {
+        let huge_creator = "작".repeat(500);
+        let huge_date = format!("2026-12-07T10:00:00.{}", "0".repeat(500));
+        let xml = format!(
+            "<office:annotation><dc:creator>{huge_creator}</dc:creator><dc:date>{huge_date}</dc:date><text:p>본문</text:p></office:annotation>"
+        );
+        let mut reader = crate::xml_stream::XmlReader::new(&xml);
+        let start = reader.next_event().expect("start").expect("event");
+        let sub = reader.collect_subtree(start).expect("subtree");
+        let mut out = Vec::new();
+        let mut loss = CommentLoss::default();
+        read_annotation(&sub, &mut out, &mut loss);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].author.chars().count(), 64);
+        assert_eq!(out[0].text, "본문");
+        assert_eq!(out[0].date, "2026-12-07T10:00:00.000");
+    }
 }

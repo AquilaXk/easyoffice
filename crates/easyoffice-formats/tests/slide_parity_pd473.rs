@@ -907,3 +907,202 @@ fn odp_nested_spans_inherit_styles_expand_space_counts_and_skip_inline_annotatio
     assert_eq!(runs[2].italic, None);
     assert_eq!(runs[2].color.as_deref(), Some("FF0000"));
 }
+
+#[test]
+fn pptx_modern_comments_preserve_parent_body_when_reply_lst_precedes_tx_body() {
+    // `[MS-PPTX]` §2.16.3.3 CT_Comment sequence: pos -> replyLst -> txBody.
+    let mut deck = single_slide(vec![]);
+    deck.slides[0].ext.comments = vec![
+        SlideComment {
+            author: "김하나".into(),
+            text: "부모 본문".into(),
+            date: "2026-12-07T09:15:00.250".into(),
+        },
+        SlideComment {
+            author: "이둘".into(),
+            text: "보조 작성자 등록".into(),
+            date: String::new(),
+        },
+    ];
+    let packed = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack");
+    // Strip legacy comment relationship so the reader consumes modernComment1.xml directly.
+    let modern_only_entries: Vec<(String, Vec<u8>)> =
+        ZipArchiveCodec::unpack(&packed, &ZipSecurityPolicy::default())
+            .expect("unpack zip")
+            .into_iter()
+            .filter(|e| e.path != "ppt/comments/comment1.xml")
+            .map(|e| {
+                if e.path == "ppt/slides/_rels/slide1.xml.rels" {
+                    let xml = String::from_utf8(e.data).expect("utf8");
+                    let filtered = xml.replace(
+                        "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments/comment1.xml\"/>",
+                        "",
+                    );
+                    (e.path, filtered.into_bytes())
+                } else {
+                    (e.path, e.data)
+                }
+            })
+            .collect();
+    let modern_only = ZipArchiveCodec::pack(&modern_only_entries).expect("repack modern-only");
+
+    let standard_order_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<p188:cmLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" ",
+        "xmlns:p188=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\">",
+        "<p188:cm id=\"{00000000-0000-4000-9000-000000000001}\" ",
+        "authorId=\"{00000000-0000-4000-8000-000000000001}\" created=\"2026-12-07T09:15:00.250Z\">",
+        "<p188:pos x=\"10\" y=\"10\"/>",
+        "<p188:replyLst>",
+        "<p188:reply id=\"{00000000-0000-4000-9999-000000000001}\" ",
+        "authorId=\"{00000000-0000-4000-8000-000000000002}\" created=\"2026-12-07T10:00:00Z\">",
+        "<p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>답글 1</a:t></a:r></a:p></p188:txBody>",
+        "</p188:reply>",
+        "<p188:reply id=\"{00000000-0000-4000-9999-000000000002}\" ",
+        "authorId=\"{00000000-0000-4000-8000-000000000001}\" created=\"2026-12-07T10:05:00Z\">",
+        "<p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>답글 2</a:t></a:r></a:p></p188:txBody>",
+        "</p188:reply>",
+        "</p188:replyLst>",
+        "<p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>부모 본문</a:t></a:r></a:p></p188:txBody>",
+        "</p188:cm></p188:cmLst>"
+    );
+    let standard = repack_mut(&modern_only, "ppt/comments/modernComment1.xml", |_| {
+        standard_order_xml.to_string()
+    });
+    let opened = OoxmlCodec::unpack_pptx_rich(&standard).expect("unpack standard order");
+    assert_eq!(opened.slides[0].ext.comments.len(), 3);
+    assert_eq!(opened.slides[0].ext.comments[0].author, "김하나");
+    assert_eq!(opened.slides[0].ext.comments[0].text, "부모 본문");
+    assert_eq!(
+        opened.slides[0].ext.comments[0].date,
+        "2026-12-07T09:15:00.250"
+    );
+    assert_eq!(opened.slides[0].ext.comments[1].author, "이둘");
+    assert_eq!(opened.slides[0].ext.comments[1].text, "답글 1");
+    assert_eq!(opened.slides[0].ext.comments[2].author, "김하나");
+    assert_eq!(opened.slides[0].ext.comments[2].text, "답글 2");
+    assert_eq!(opened.settings.comment_loss.kept, 3);
+    assert_eq!(opened.settings.comment_loss.unreadable, 0);
+    assert_eq!(opened.settings.comment_loss.over_limit, 0);
+
+    // Reply flood inside a single cm with replyLst preceding txBody stays bounded and preserves parent first.
+    let one_reply = "<p188:reply id=\"{r}\" authorId=\"{00000000-0000-4000-8000-000000000002}\" created=\"2026-12-07T10:00:00Z\"><p188:txBody><a:p><a:r><a:t>폭주 답글</a:t></a:r></a:p></p188:txBody></p188:reply>";
+    let flood_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p188:cmLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p188=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\"><p188:cm id=\"{{c}}\" authorId=\"{{00000000-0000-4000-8000-000000000001}}\"><p188:pos x=\"10\" y=\"10\"/><p188:replyLst>{}</p188:replyLst><p188:txBody><a:p><a:r><a:t>부모 본문</a:t></a:r></a:p></p188:txBody></p188:cm></p188:cmLst>",
+        one_reply.repeat(MAX_SLIDE_COMMENTS + 5)
+    );
+    let flooded = repack_mut(&modern_only, "ppt/comments/modernComment1.xml", |_| {
+        flood_xml.clone()
+    });
+    let opened_flood = OoxmlCodec::unpack_pptx_rich(&flooded).expect("unpack reply flood");
+    assert_eq!(
+        opened_flood.slides[0].ext.comments.len(),
+        MAX_SLIDE_COMMENTS
+    );
+    assert_eq!(opened_flood.slides[0].ext.comments[0].text, "부모 본문");
+    assert_eq!(
+        opened_flood.settings.comment_loss.kept as usize,
+        MAX_SLIDE_COMMENTS
+    );
+    assert_eq!(opened_flood.settings.comment_loss.unreadable, 0);
+    assert_eq!(opened_flood.settings.comment_loss.over_limit, 6);
+}
+
+#[test]
+fn pptx_basic_transition_with_p14_dur_keeps_timing_and_effect_across_minimal_mc_fallback() {
+    let mut deck = RichSlideDeck {
+        title: "기본 전환 폴백".into(),
+        slides: vec![
+            RichSlide {
+                title: "Fade".into(),
+                transition: SlideTransition::Fade,
+                ext: SlideExt {
+                    transition_ms: Some(1500),
+                    no_click_advance: true,
+                    advance_after_ms: Some(4000),
+                    ..SlideExt::default()
+                },
+                ..RichSlide::default()
+            },
+            RichSlide {
+                title: "Wipe".into(),
+                transition: SlideTransition::Wipe,
+                ext: SlideExt {
+                    transition_dir: Some(AnimDir::Bottom),
+                    transition_ms: Some(2000),
+                    no_click_advance: true,
+                    advance_after_ms: Some(5000),
+                    ..SlideExt::default()
+                },
+                ..RichSlide::default()
+            },
+        ],
+        ..RichSlideDeck::default()
+    };
+    let pptx = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack");
+    let stripped1 = repack_mut(&pptx, "ppt/slides/slide1.xml", |x| {
+        x.replace(
+            "<mc:Fallback><p:transition spd=\"slow\" advClick=\"0\" advTm=\"4000\"><p:fade/></p:transition></mc:Fallback>",
+            "<mc:Fallback><p:transition spd=\"slow\"><p:fade/></p:transition></mc:Fallback>",
+        )
+    });
+    let stripped = repack_mut(&stripped1, "ppt/slides/slide2.xml", |x| {
+        x.replace(
+            "<mc:Fallback><p:transition spd=\"slow\" advClick=\"0\" advTm=\"5000\"><p:wipe dir=\"d\"/></p:transition></mc:Fallback>",
+            "<mc:Fallback><p:transition spd=\"slow\"><p:fade/></p:transition></mc:Fallback>",
+        )
+    });
+    let opened = OoxmlCodec::unpack_pptx_rich(&stripped).expect("unpack");
+    assert_eq!(opened.slides[0].transition, SlideTransition::Fade);
+    assert_eq!(opened.slides[0].ext.transition_ms, Some(1500));
+    assert!(opened.slides[0].ext.no_click_advance);
+    assert_eq!(opened.slides[0].ext.advance_after_ms, Some(4000));
+
+    assert_eq!(opened.slides[1].transition, SlideTransition::Wipe);
+    assert_eq!(opened.slides[1].ext.transition_dir, Some(AnimDir::Bottom));
+    assert_eq!(opened.slides[1].ext.transition_ms, Some(2000));
+    assert!(opened.slides[1].ext.no_click_advance);
+    assert_eq!(opened.slides[1].ext.advance_after_ms, Some(5000));
+
+    // Timing-only transition with p14:dur also preserves advClick/advTm across minimal fallback.
+    deck.slides.truncate(1);
+    deck.slides[0].transition = SlideTransition::None;
+    let timing_pptx = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack timing");
+    let timing_minimal = repack_mut(&timing_pptx, "ppt/slides/slide1.xml", |x| {
+        x.replace(
+            "<mc:Fallback><p:transition spd=\"slow\" advClick=\"0\" advTm=\"4000\"></p:transition></mc:Fallback>",
+            "<mc:Fallback><p:transition spd=\"slow\"></p:transition></mc:Fallback>",
+        )
+    });
+    let opened_timing = OoxmlCodec::unpack_pptx_rich(&timing_minimal).expect("unpack timing");
+    assert_eq!(opened_timing.slides[0].transition, SlideTransition::None);
+    assert_eq!(opened_timing.slides[0].ext.transition_ms, Some(1500));
+    assert!(opened_timing.slides[0].ext.no_click_advance);
+    assert_eq!(opened_timing.slides[0].ext.advance_after_ms, Some(4000));
+}
+
+#[test]
+fn odp_single_oversized_utf8_text_node_is_bounded_on_char_boundary() {
+    let deck = single_slide(vec![textbox("t1", "자리표시자")]);
+    let odp = OdfCodec::pack_odp_rich(&deck).expect("pack odp");
+    // 12,000 Korean chars = 36,000 UTF-8 bytes (> MAX_SLIDE_TEXT_BYTES = 32,768).
+    let huge_utf8 = "한".repeat(12_000);
+    let huge_odp = repack_mut(&odp, "content.xml", |x| x.replace("자리표시자", &huge_utf8));
+    let opened = OdfCodec::unpack_odp_rich(&huge_odp).expect("bounded utf8 text unpacks cleanly");
+    let text = match &opened.slides[0].elements[0] {
+        SlideElement::TextBox { text, .. } => text.as_str(),
+        other => panic!("expected textbox, got {other:?}"),
+    };
+    // 32,768 / 3 = 10,922 chars = 32,766 bytes.
+    assert_eq!(text.len(), 32_766);
+    assert!(text.chars().all(|c| c == '한'));
+    if let Some(fx) = opened.slides[0].ext.fx_of("t1") {
+        let run_bytes: usize = fx
+            .paragraphs
+            .iter()
+            .flat_map(|p| p.runs.iter())
+            .map(|r| r.text.len())
+            .sum();
+        assert_eq!(run_bytes, 32_766);
+    }
+}
