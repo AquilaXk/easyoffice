@@ -178,6 +178,7 @@ pub(crate) fn docx_settings(
     tab_stop_twips: u32,
     hyphenation: Option<crate::RichHyphenation>,
     page_color: bool,
+    protection: Option<&crate::RichDocumentProtection>,
 ) -> (String, String, String) {
     let mut flags = String::new();
     // `displayBackgroundShape` comes before `mirrorMargins` in `CT_Settings`.
@@ -191,6 +192,9 @@ pub(crate) fn docx_settings(
     }
     if track_changes {
         flags.push_str("<w:trackRevisions/>");
+    }
+    if let Some(prot) = protection.and_then(|p| p.clone().checked()) {
+        flags.push_str(&prot.docx_settings_xml());
     }
     flags.push_str(&format!("<w:defaultTabStop w:val=\"{tab_stop_twips}\"/>"));
     if let Some(h) = hyphenation

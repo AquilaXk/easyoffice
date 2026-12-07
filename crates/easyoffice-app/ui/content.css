@@ -1253,3 +1253,27 @@ html[data-eo-show-tab-marks="true"] #doc-editor .eo-tab:not([data-eo-leader]) { 
 #pane-sheet[data-page-layout="on"] .sheet-frame { box-shadow: var(--shadow-dialog); background: var(--ui-surface); }
 #sheet-bg-preview { min-height: var(--dialog-preview-height); border: var(--control-border-width) solid var(--color-border-dark); background-color: var(--ui-surface); background-image: var(--sheet-bg-preview-url, none); background-repeat: repeat; background-position: 0 0; }
 .sheet-pivot-chart-badge { flex: 0 0 auto; font-size: var(--font-size-xs); color: var(--accent-strong); background: var(--ui-accent-bg-light); padding: 0 var(--space-1); border-radius: var(--radius-xs); }
+/* DOC & Pages object layer, Pages layout view, markup display modes, reviewing pane orient, envelopes/labels (PD-471). */
+.eo-doc-obj-hidden { display: none !important; }
+.eo-doc-obj-selected { outline: 1px solid var(--accent-strong); outline-offset: 1px; }
+.eo-doc-obj-locked { opacity: 0.92; }
+#doc-editor[data-eo-layout-guides="true"] { outline: 1px dashed var(--doc-guide-stroke, #4a6fa5); outline-offset: -12px; }
+#doc-editor[data-eo-layout-guides="true"] section[data-eo-hf],
+#doc-editor[data-eo-layout-guides="true"] .eo-textbox,
+#doc-editor[data-eo-layout-guides="true"] figure.eo-doc-shape,
+#doc-editor[data-eo-layout-guides="true"] figure.eo-doc-chart,
+#doc-editor[data-eo-layout-guides="true"] table { outline: 1px dashed var(--doc-guide-stroke, #4a6fa5); }
+#doc-editor[data-eo-markup-mode="none"] del[data-eo-rev-id] { display: none; }
+#doc-editor[data-eo-markup-mode="none"] ins[data-eo-rev-id] { text-decoration: none; background: transparent; color: inherit; }
+#doc-editor[data-eo-markup-mode="original"] ins[data-eo-rev-id] { display: none; }
+#doc-editor[data-eo-markup-mode="original"] del[data-eo-rev-id] { text-decoration: none; background: transparent; color: inherit; }
+#doc-editor[data-eo-markup-mode="simple"] del[data-eo-rev-id] { display: none; }
+#doc-editor[data-eo-markup-mode="simple"] ins[data-eo-rev-id] { text-decoration: none; background: transparent; color: inherit; }
+#doc-editor[data-eo-markup-mode="simple"] p:has(ins[data-eo-rev-id], del[data-eo-rev-id]) { border-left: 2px solid var(--ui-danger); padding-left: 6px; }
+#doc-review-pane[data-eo-review-orient="horizontal"] { width: 100%; max-height: 220px; border-left: none; border-top: 1px solid var(--ui-border); }
+.eo-envelope-block { border: 1px solid var(--ui-border-strong); padding: 16px; margin-bottom: 16px; }
+.eo-envelope-from { font-size: 9pt; margin-bottom: 24px; }
+.eo-envelope-to { font-size: 12pt; margin-left: 30%; }
+.eo-label-sheet { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.eo-label-sheet td { border: 1px dashed var(--ui-border); padding: 8px; vertical-align: top; }
+#doc-select-list { max-height: 240px; overflow-y: auto; }

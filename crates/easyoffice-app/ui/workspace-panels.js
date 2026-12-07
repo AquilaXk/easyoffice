@@ -80,6 +80,9 @@
     host.__EASYOFFICE_DOC_WORD_COLUMNS__?.sync(editor);
     host.__EASYOFFICE_DOC_HYPHENATION__?.sync(editor);
     host.__EASYOFFICE_DOC_PAGE_LOOK__?.syncColor(editor);
+    const wm = host.__EASYOFFICE_SAVE_DOC_META__?.readWordMeta?.(editor.dataset.eoWordMeta);
+    if (wm?.docTheme) host.__EASYOFFICE_DOC_DESIGN__?.applyThemeVisualToEditor?.(editor, wm.docTheme);
+    host.__EASYOFFICE_DOC_REVIEW_PANE__?.applyProtectionToEditor?.(editor.ownerDocument || host.document, editor, wm?.docProtection || null);
   }
 
   const { serializeDomChildren, restoreDomChildren, releaseDocImageUrls } = host.__EASYOFFICE_SHEET_UTILS__;

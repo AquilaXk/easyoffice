@@ -53,6 +53,7 @@ pub(crate) fn write_image_fields(out: &mut String, img: &RichImage) {
     if let Some(y) = layout.pos_y_emu {
         let _ = write!(out, ",\"posYEmu\":{y}");
     }
+    super::convert_structured_design::write_image_arrange_fields(out, img.arrange());
 }
 
 /// `"wrap"`, `"crop"`, `"rotation"`, `"posXEmu"` and `"posYEmu"` of a picture: out-of-range values reject the save.
@@ -201,6 +202,7 @@ pub(super) fn parse_image_budgeted(
         image.set_display_emu(w as u64, h as u64)?;
     }
     image.set_layout(parse_image_layout(obj)?)?;
+    image.set_arrange(super::convert_structured_design::parse_image_arrange(obj)?)?;
     Ok(image)
 }
 

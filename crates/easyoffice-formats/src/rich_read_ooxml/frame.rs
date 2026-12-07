@@ -11,7 +11,7 @@ use crate::rich_xml::toggle_on;
 use crate::xml_stream::{attr, Attrs, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, RichBlock, RichPageFrame, RichParagraph};
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct DocxSettings {
     pub(crate) even_and_odd_headers: bool,
     pub(crate) mirror_margins: bool,
@@ -28,6 +28,8 @@ pub(crate) struct DocxSettings {
     pub(crate) do_not_hyphenate_caps: bool,
     pub(crate) hyphenation_zone: Option<u32>,
     pub(crate) consecutive_hyphen_limit: Option<u16>,
+    /// `w:documentProtection` (PD-471).
+    pub(crate) protection: Option<crate::RichDocumentProtection>,
 }
 
 /// Parses `w:cols` attributes into [`RichColumns`] (`None` when single-column).
@@ -81,6 +83,9 @@ pub(super) fn read_word_settings(settings: Option<&str>) -> Result<DocxSettings,
                         .and_then(|v| v.trim().parse::<u16>().ok())
                         .filter(|l| *l <= MAX_HYPHEN_LIMIT);
                 }
+                "w:documentProtection" => {
+                    s.protection = crate::RichDocumentProtection::from_docx_attrs(&attrs);
+                }
                 _ => {}
             }
         }
@@ -132,7 +137,7 @@ pub(super) fn read_page_frame_with_targets(
     media: &DocxMedia<'_>,
     refs: &[FrameRef],
     first_section_title_pg: bool,
-    settings: DocxSettings,
+    settings: &DocxSettings,
 ) -> Result<(RichPageFrame, Vec<String>), EasyOfficeError> {
     let mut frame = RichPageFrame {
         first_page_different: first_section_title_pg,
@@ -229,6 +234,6 @@ pub(super) fn read_page_frame(
         media,
         refs,
         first_section_title_pg,
-        settings,
+        &settings,
     )
 }

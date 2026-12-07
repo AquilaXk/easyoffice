@@ -23,9 +23,11 @@
     if (el) el.textContent = text;
   };
 
-  // The picture takes `layout`: its data, its class, transform, clipPath, and floating offsets.
+  // The picture takes `layout`: its data, its class, transform, clipPath, zIndex, and floating offsets.
   function applyLayout(img, layout) {
-    for (const key of ["eoImageWrap", "eoImageCrop", "eoImageRotation", "eoImagePosX", "eoImagePosY"]) delete img.dataset[key];
+    for (const key of ["eoImageWrap", "eoImageCrop", "eoImageRotation", "eoImagePosX", "eoImagePosY", "eoImageMask", "eoObjZ", "eoObjLocked", "eoObjHidden", "eoObjGroup"]) {
+      delete img.dataset[key];
+    }
     Object.assign(img.dataset, M().imageData(layout));
     const visual = M().imageVisual(layout);
     img.className = visual.className;
@@ -33,6 +35,7 @@
     img.style.clipPath = visual.clipPath;
     img.style.marginLeft = visual.marginLeft || "";
     img.style.marginTop = visual.marginTop || "";
+    img.style.zIndex = visual.zIndex || "";
   }
 
   function setPosition(env, xEmu, yEmu) {
@@ -58,6 +61,10 @@
   function change(env, change, message) {
     const img = selectedPicture(env);
     if (!img) return false;
+    if (img.dataset?.eoObjLocked === "1") {
+      feedback(env.document, "잠긴 개체는 수정할 수 없습니다");
+      return false;
+    }
     const layout = M().imageLayoutOf(img);
     change(layout);
     env.runs.withUndo(() => {
@@ -139,7 +146,7 @@
   // `doc-image.js` binds the handles of the selection frame to this (`handle` is the span that was pressed).
   function onHandleDown(document, handle, ev) {
     const img = api()?.selected?.();
-    if (!img) return;
+    if (!img || img.dataset?.eoObjLocked === "1") return;
     if (handle.dataset.rotateHandle !== undefined) dragRotation(document, img, ev);
     else if (document.getElementById("doc-image-resizer")?.classList.contains("is-cropping")) dragCrop(document, img, handle.dataset.cropDir, ev);
   }
@@ -168,10 +175,14 @@
   commands?.register("image-mask-remove", (env) => {
     const img = selectedPicture(env);
     if (!img) return;
-    const { left, top, right, bottom } = M().imageLayoutOf(img).crop;
-    if (!(left || top || right || bottom)) return feedback(env.document, "가린 부분이 없습니다");
+    const layout = M().imageLayoutOf(img);
+    const { left, top, right, bottom } = layout.crop;
+    if (!(left || top || right || bottom) && !layout.maskShape) return feedback(env.document, "가린 부분이 없습니다");
     env.document.getElementById("doc-image-resizer")?.classList.remove("is-cropping");
-    change(env, (layout) => (layout.crop = { left: 0, top: 0, right: 0, bottom: 0 }), "마스크 해제");
+    change(env, (next) => {
+      next.crop = { left: 0, top: 0, right: 0, bottom: 0 };
+      delete next.maskShape;
+    }, "마스크 해제");
   });
   commands?.register("image-original-size", (env) => {
     const img = selectedPicture(env);

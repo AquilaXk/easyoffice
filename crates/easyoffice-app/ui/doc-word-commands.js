@@ -10,10 +10,15 @@
   const handlers = new Map();
 
   const PAGES_COMMANDS = new Set([
-    "insert-datetime", "insert-bookmark", "layout-watermark", "home-highlight", "text-case-none", "text-case-all", "text-case-small", "text-case-title",
+    "insert-datetime", "insert-bookmark", "insert-textbox", "layout-watermark", "home-highlight", "text-case-none", "text-case-all", "text-case-small", "text-case-title",
     "text-case-upper", "text-case-lower",
     "image-wrap-inline", "image-wrap-square", "image-wrap-topBottom", "image-wrap-top-bottom", "image-wrap-behind", "image-wrap-front",
     "image-crop", "image-rotate-right", "image-rotate-left", "image-mask-edit", "image-mask-remove", "image-original-size",
+    "image-mask-shape", "image-mask-selection",
+    "doc-obj-front", "doc-obj-forward", "doc-obj-backward", "doc-obj-back", "doc-obj-select-pane",
+    "doc-obj-align-left", "doc-obj-align-center", "doc-obj-align-right", "doc-obj-align-top", "doc-obj-align-middle", "doc-obj-align-bottom",
+    "doc-obj-dist-h", "doc-obj-dist-v", "doc-obj-group", "doc-obj-ungroup", "doc-obj-regroup", "doc-obj-lock",
+    "pages-layout-view",
     "section-break-next-page", "view-page-thumbnails", "pages-template-save",
     "para-tabs", "layout-columns-dialog", "insert-dropcap-none", "insert-dropcap-drop", "insert-dropcap-margin", "insert-dropcap-options",
   ]);

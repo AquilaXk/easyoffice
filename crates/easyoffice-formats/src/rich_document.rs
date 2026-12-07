@@ -521,6 +521,10 @@ pub struct RichDocument {
     pub styles: Vec<crate::rich_word_blocks::RichStyleDef>,
     /// The sources of the citations (PD-457); only DOCX carries them.
     pub bibliography: Option<crate::rich_bibliography::RichBibliography>,
+    /// Document theme (`word/theme/theme1.xml`, PD-471); only DOCX carries it.
+    pub theme: Option<Box<crate::rich_doc_design::RichDocTheme>>,
+    /// Document edit restriction (`word/settings.xml` `<w:documentProtection>`, PD-471); only DOCX carries it.
+    pub protection: Option<Box<crate::rich_doc_design::RichDocumentProtection>>,
 }
 
 /// The headings of the header and footer appendix, and the prefixes it puts before first-page and even-page text.

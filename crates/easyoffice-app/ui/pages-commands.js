@@ -47,6 +47,12 @@
     { id: "format:case-small", title: "대문자: 작은 대문자", keys: "", section: "포맷", english: "capitalization small caps" },
     { id: "format:case-title", title: "대문자: 첫 글자만 대문자", keys: "", section: "포맷", english: "capitalization title case" },
     { id: "arrange:watermark", title: "워터마크…", keys: "", section: "정렬", english: "watermark" },
+    { id: "insert:doc-textbox", title: "텍스트 상자", keys: "", section: "삽입", english: "text box" },
+    { id: "format:image-mask-shape", title: "도형으로 마스크…", keys: "", section: "포맷", english: "mask with shape" },
+    { id: "format:image-mask-selection", title: "선택 항목으로 마스크", keys: "", section: "포맷", english: "mask with selection" },
+    { id: "arrange:front", title: "맨 앞으로 가져오기", keys: "⇧⌘F", section: "정렬", english: "bring to front" },
+    { id: "arrange:back", title: "맨 뒤로 보내기", keys: "⇧⌘B", section: "정렬", english: "send to back" },
+    { id: "view:pages-layout", title: "레이아웃 보기", keys: "⇧⌘L", section: "보기", english: "show layout" },
     { id: "tool:bench-run", title: "문서 엔진 성능 진단", keys: "", section: "도구", english: "benchmark" },
   ]);
   // The key bindings with `flavor: "pages"` (`ribbon-catalog.js`) by action name, each running the native menu item of the same command.

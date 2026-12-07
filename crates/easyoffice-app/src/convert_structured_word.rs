@@ -361,4 +361,5 @@ pub(crate) fn write_doc_word(out: &mut String, doc: &RichDocument) {
     crate::page_look_json::write_page_look(out, &doc.page_frame);
     super::convert_structured_blocks::write_doc_blocks(out, doc);
     super::convert_structured_bibliography::write_bibliography(out, doc);
+    super::convert_structured_design::write_doc_design(out, doc);
 }

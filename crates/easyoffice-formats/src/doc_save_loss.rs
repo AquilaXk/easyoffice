@@ -111,7 +111,9 @@ fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
                     }
             }
             RichBlock::Table(t) => usize::from(!keeps_fields_and_headers && t.header_rows > 0),
-            RichBlock::Image(image) => usize::from(!image.layout().is_default()),
+            RichBlock::Image(image) => {
+                usize::from(!image.layout().is_default() || !image.arrange().is_default())
+            }
         })
         .sum();
     // DOCX and ODT write the page color and the page border (PD-446); the engine's PDF too, except the pages it makes
@@ -132,6 +134,8 @@ fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
         + usize::from(doc.page_frame.line_numbers.is_some())
         + usize::from(doc.page_frame.watermark.is_some())
         + usize::from(!keeps_hyphenation && doc.page_frame.hyphenation.is_some_and(|h| h.auto))
+        + usize::from(doc.theme.is_some())
+        + usize::from(doc.protection.is_some())
 }
 
 /// Counts what saving `doc` as `format` does not write; only the formats that cannot hold it lose anything.

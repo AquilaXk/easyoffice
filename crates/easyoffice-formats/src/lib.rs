@@ -96,6 +96,7 @@ mod rich_char_fx_hwpx;
 mod rich_char_open_type;
 mod rich_char_spacing;
 mod rich_defaults;
+pub mod rich_doc_design;
 pub mod rich_document;
 mod rich_font_face;
 pub mod rich_form_controls;
@@ -200,6 +201,10 @@ pub use rich_char_fx::{TextFx, MAX_PACKED_FX, MAX_TEXT_OUTLINE_QPT};
 pub use rich_char_open_type::{OpenType, MAX_PACKED_OPEN_TYPE};
 pub use rich_char_spacing::{letter_spacing, MAX_LETTER_SPACING_TWIPS};
 pub use rich_defaults::RichDefaults;
+pub use rich_doc_design::{
+    RichDocTheme, RichDocumentProtection, RichEditRestriction, RichImageArrange, RichImageMask,
+    MAX_DOC_IMAGE_Z_INDEX, MAX_DOC_OBJECT_GROUP_ID,
+};
 pub use rich_document::{
     evaluate_table_formulas, frame_paragraph, normalize_hex_color, safe_bookmark_name,
     safe_field_code, safe_link_target, RichAlignment, RichBinding, RichBindingKind, RichBlock,

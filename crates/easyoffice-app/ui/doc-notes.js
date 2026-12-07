@@ -10,6 +10,7 @@
   const BODY_BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "PRE", "DIV"]);
   const MAX_NOTES = 2048, MAX_COMMENTS = 2048, MAX_REVISIONS = 8192, MAX_TEXT_CHARS = 65536;
   const DEFAULT_AUTHOR = "작성자";
+  const currentDefaultAuthor = () => host.__EASYOFFICE_DOC_OPTIONS__?.userName?.() || DEFAULT_AUTHOR;
   const nowIso = () => new Date().toISOString();
   const sanitizeMeta = (raw, fallback, maxLen = 256) => String(raw ?? "").trim().slice(0, maxLen) || fallback;
   const tagOf = (el) => (el?.tagName || "").toUpperCase();
@@ -230,7 +231,7 @@
     }
     const article = doc.createElement("article");
     article.dataset.eoCommentId = String(id);
-    article.dataset.eoAuthor = sanitizeMeta(author, DEFAULT_AUTHOR, 128);
+    article.dataset.eoAuthor = sanitizeMeta(author, currentDefaultAuthor(), 128);
     article.dataset.eoDate = sanitizeMeta(date, nowIso(), 64);
     article.textContent = cleanText;
     ensureCommentsSection(root).appendChild(article);
@@ -348,7 +349,7 @@
     const isolated = host.__EASYOFFICE_DOC_RUNS__?.isolateRangeText(root, range);
     if (!isolated?.texts.length) return { changed: false };
     const doc = root.ownerDocument;
-    const revAuthor = sanitizeMeta(author, DEFAULT_AUTHOR, 128);
+    const revAuthor = sanitizeMeta(author, currentDefaultAuthor(), 128);
     const revDate = sanitizeMeta(date, nowIso(), 64);
     const block = enclosingBodyBlock(root, isolated.container) || isolated.container;
     let revId = 0;
@@ -398,7 +399,7 @@
       if (!t.data.length) { const parent = t.parentElement; const idx = childIdx(t); t.remove(); return { changed: true, caret: { node: parent, offset: idx } }; }
       return { changed: true, caret: { node: t, offset: start } };
     }
-    const revAuthor = sanitizeMeta(author, DEFAULT_AUTHOR, 128);
+    const revAuthor = sanitizeMeta(author, currentDefaultAuthor(), 128);
     const revDate = sanitizeMeta(date, nowIso(), 64);
     const deleted = t.data.slice(start, end);
     const beforeStr = t.data.slice(0, start);
@@ -432,7 +433,7 @@
     const str = String(text ?? "").slice(0, MAX_TEXT_CHARS);
     if (!root || !str.length) return { changed: false };
     const doc = root.ownerDocument;
-    const revAuthor = sanitizeMeta(author, DEFAULT_AUTHOR, 128);
+    const revAuthor = sanitizeMeta(author, currentDefaultAuthor(), 128);
     const revDate = sanitizeMeta(date, nowIso(), 64);
     let working = range;
     if (working && !working.collapsed && root.contains(working.startContainer) && !insideNoteOrMeta(root, working.startContainer)) {

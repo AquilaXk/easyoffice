@@ -35,6 +35,8 @@ pub(crate) mod convert_structured_bibliography;
 pub(crate) mod convert_structured_blocks;
 #[path = "convert_structured_defaults.rs"]
 pub(crate) mod convert_structured_defaults;
+#[path = "convert_structured_design.rs"]
+pub(crate) mod convert_structured_design;
 #[path = "convert_structured_notes.rs"]
 pub(crate) mod convert_structured_notes;
 #[path = "convert_structured_table.rs"]
@@ -264,6 +266,8 @@ pub(crate) fn parse_structured_content(
             defaults: convert_structured_defaults::parse_doc_defaults(entries)?,
             styles: convert_structured_blocks::parse_doc_styles(entries)?,
             bibliography: convert_structured_bibliography::parse_bibliography(entries)?,
+            theme: convert_structured_design::parse_doc_theme(entries)?.map(Box::new),
+            protection: convert_structured_design::parse_doc_protection(entries)?.map(Box::new),
         };
         check_document_images(&doc)?;
         let content = StructuredContent::Document(doc, parse_pdf_options(entries)?);

@@ -5,6 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::rich_doc_design::RichImageArrange;
 use crate::rich_document::{RichBlock, RichDocument};
 use crate::rich_image_layout::RichImageLayout;
 use crate::rich_image_probe::{probe_jpeg, probe_png, sniff_format};
@@ -46,6 +47,7 @@ pub struct RichImage {
     height_emu: u64,
     alt: String,
     layout: RichImageLayout,
+    arrange: RichImageArrange,
 }
 
 impl fmt::Debug for RichImage {
@@ -123,6 +125,7 @@ impl RichImage {
             height_emu,
             alt: truncate_alt(alt.into()),
             layout: RichImageLayout::default(),
+            arrange: RichImageArrange::default(),
         })
     }
 
@@ -136,6 +139,21 @@ impl RichImage {
         self.layout = layout.checked().ok_or_else(|| {
             EasyOfficeError::InvalidArgument(
                 "그림 자르기·회전 값이 허용 범위를 벗어났습니다.".to_string(),
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Object-layer arrangement and shape mask metadata of the picture.
+    pub fn arrange(&self) -> RichImageArrange {
+        self.arrange
+    }
+
+    /// Sets the shape mask, z-index, lock, visibility and logical group metadata; out-of-range values are refused.
+    pub fn set_arrange(&mut self, arrange: RichImageArrange) -> Result<(), EasyOfficeError> {
+        self.arrange = arrange.checked().ok_or_else(|| {
+            EasyOfficeError::InvalidArgument(
+                "그림 정렬·마스크 값이 허용 범위를 벗어났습니다.".to_string(),
             )
         })?;
         Ok(())

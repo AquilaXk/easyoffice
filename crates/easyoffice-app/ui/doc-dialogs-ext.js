@@ -23,7 +23,9 @@
   }
 
   function replaceTokensInText(text, valueMap) {
-    return String(text || "").replace(MAIL_MERGE_TOKEN_RE, (full, rawKey) => {
+    const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
+    const afterRules = mmData?.evalMailRules ? mmData.evalMailRules(text, valueMap) : String(text || "");
+    return afterRules.replace(MAIL_MERGE_TOKEN_RE, (full, rawKey) => {
       const key = String(rawKey || "").trim();
       return Object.hasOwn(valueMap, key) ? valueMap[key] : full;
     });
@@ -225,7 +227,14 @@
       }
       const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
       const cap = mmData?.MAX_BATCH_MERGE_RECORDS || 100;
-      const slice = mergeRecords.slice(0, cap);
+      const docText = String(editor.textContent || "");
+      const slice = mergeRecords
+        .filter((rec) => !(mmData?.shouldSkipRecord?.(docText, rec)))
+        .slice(0, cap);
+      if (slice.length === 0) {
+        if (st) st.textContent = "조건에 맞는 병합 레코드가 없습니다.";
+        return;
+      }
       const preserved = [];
       const templateNodes = [];
       for (const child of Array.from(editor.children || [])) {

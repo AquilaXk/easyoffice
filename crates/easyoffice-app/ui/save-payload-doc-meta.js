@@ -40,7 +40,39 @@
   const BORDER_SIDES = ["top", "right", "bottom", "left"];
   const PAGE_BORDER_EFFECTS = ["none", "shadow", "threeD"];
   const HEX_COLOR = /^[0-9A-Fa-f]{6}$/;
+  const STYLE_SETS = ["default", "simple", "modern", "formal", "shaded"];
+  const PARA_SPACINGS = ["none", "compact", "tight", "open", "relaxed", "double"];
+  const THEME_EFFECTS = ["office", "subtle", "moderate", "intense"];
+  const EDIT_RESTRICTIONS = ["readOnly", "comments", "trackedChanges", "forms"];
+  const SAFE_TOKEN_RE = /^[A-Za-z0-9+/=_-]+$/;
   const cleanPageColor = (value) => (typeof value === "string" && HEX_COLOR.test(value) ? value.toUpperCase() : "");
+  function cleanDocTheme(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const name = noControls(raw.name, false).trim().slice(0, 64);
+    const majorFont = noControls(raw.majorFont, false).trim().slice(0, 128);
+    const minorFont = noControls(raw.minorFont, false).trim().slice(0, 128);
+    if (!name || !majorFont || !minorFont || !Array.isArray(raw.colors) || raw.colors.length !== 12) return null;
+    const colors = [];
+    for (const c of raw.colors) {
+      const hex = cleanPageColor(String(c ?? "").replace(/^#/, ""));
+      if (!hex) return null;
+      colors.push(hex);
+    }
+    const out = { name, colors, majorFont, minorFont };
+    if (STYLE_SETS.includes(raw.styleSet)) out.styleSet = raw.styleSet;
+    if (PARA_SPACINGS.includes(raw.paraSpacing)) out.paraSpacing = raw.paraSpacing;
+    if (THEME_EFFECTS.includes(raw.effect)) out.effect = raw.effect;
+    return out;
+  }
+  function cleanDocProtection(raw) {
+    if (!raw || typeof raw !== "object" || !EDIT_RESTRICTIONS.includes(raw.edit)) return null;
+    const out = { edit: raw.edit, enforcement: raw.enforcement === true };
+    if (typeof raw.passwordHash === "string" && raw.passwordHash.length > 0 && raw.passwordHash.length <= 128 && SAFE_TOKEN_RE.test(raw.passwordHash)) {
+      out.passwordHash = raw.passwordHash;
+      if (typeof raw.salt === "string" && raw.salt.length > 0 && raw.salt.length <= 64 && SAFE_TOKEN_RE.test(raw.salt)) out.salt = raw.salt;
+    }
+    return out;
+  }
   function cleanPageBorder(raw) {
     if (!raw || typeof raw !== "object") return null;
     const styles = host.__EASYOFFICE_DOC_WORD_BLOCKS__?.BORDER_STYLES ?? ["single", "double", "dotted", "dashed"];
@@ -121,6 +153,11 @@
     // PD-457: the sources of the citations and the style of the bibliography (`doc-cite-model.js` checks them).
     const bibliography = host.__EASYOFFICE_DOC_CITE_MODEL__?.clean(raw.bibliography);
     if (bibliography) meta.bibliography = bibliography;
+    // PD-471: document theme (`word/theme/theme1.xml`) and edit restriction (`w:documentProtection`).
+    const docTheme = cleanDocTheme(raw.docTheme);
+    if (docTheme) meta.docTheme = docTheme;
+    const docProtection = cleanDocProtection(raw.docProtection);
+    if (docProtection) meta.docProtection = docProtection;
     return meta;
   }
 
@@ -136,6 +173,8 @@
     if (meta.pageBorder) out.pageBorder = pageBorderPayload(meta.pageBorder);
     if (meta.styles) out.styles = meta.styles;
     if (meta.bibliography) out.bibliography = meta.bibliography;
+    if (meta.docTheme) out.docTheme = meta.docTheme;
+    if (meta.docProtection) out.docProtection = meta.docProtection;
     if (meta.columns) {
       out.docColumnGap = meta.columns.gap;
       if (meta.columns.sep) out.docColumnSeparator = true;
@@ -158,7 +197,7 @@
     const own = title && title !== stem && title !== "문서" ? { title } : {};
     const first = (res?.blocks ?? []).find((b) => b.type === "paragraph" && b.columns?.count >= 2);
     const columns = first && { gap: first.columns.gapTwips, sep: first.columnLook?.separator === true, narrow: first.columnLook?.narrow ?? "none" };
-    return packWordMeta({ props: { ...res?.properties, ...own }, lineNumbers: res?.lineNumbers, watermark: res?.watermark, hyphenation: res?.hyphenation, pageColor: res?.pageColor, pageBorder: res?.pageBorder, styles: res?.styles, columns, bibliography: res?.bibliography });
+    return packWordMeta({ props: { ...res?.properties, ...own }, lineNumbers: res?.lineNumbers, watermark: res?.watermark, hyphenation: res?.hyphenation, pageColor: res?.pageColor, pageBorder: res?.pageBorder, styles: res?.styles, columns, bibliography: res?.bibliography, docTheme: res?.docTheme, docProtection: res?.docProtection });
   }
 
   function collectDocAnnotations(root) {

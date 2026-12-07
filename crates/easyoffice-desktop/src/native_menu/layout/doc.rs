@@ -18,9 +18,43 @@ pub const DOC_HYPHENATION: &str = "@doc-hyphenation";
 pub const DOC_NOTE_NAV: &str = "@doc-note-nav";
 pub const DOC_TOC_ADD: &str = "@doc-toc-add";
 pub const DOC_CITE_STYLE: &str = "@doc-cite-style";
+pub const DOC_ARRANGE: &str = "@doc-arrange";
+pub const DOC_MARKUP: &str = "@doc-markup";
 
 /// Submenus belonging to the word-processor (`DOC`) native menu bar.
-pub const DOC_SUBMENUS: [TokenSubmenu; 10] = [
+pub const DOC_SUBMENUS: [TokenSubmenu; 12] = [
+    TokenSubmenu {
+        token: DOC_ARRANGE,
+        title: "정렬",
+        lines: &[
+            "page:doc-obj-front",
+            "page:doc-obj-forward",
+            "page:doc-obj-backward",
+            "page:doc-obj-back",
+            "page:doc-obj-select-pane",
+            SEPARATOR,
+            "page:doc-obj-align-left",
+            "page:doc-obj-align-center",
+            "page:doc-obj-align-right",
+            "page:doc-obj-dist-h",
+            "page:doc-obj-dist-v",
+            SEPARATOR,
+            "page:doc-obj-group",
+            "page:doc-obj-ungroup",
+            "page:doc-obj-regroup",
+            "page:doc-obj-lock",
+        ],
+    },
+    TokenSubmenu {
+        token: DOC_MARKUP,
+        title: "변경 내용 표시",
+        lines: &[
+            "tool:doc-markup-all",
+            "tool:doc-markup-simple",
+            "tool:doc-markup-none",
+            "tool:doc-markup-original",
+        ],
+    },
     TokenSubmenu {
         token: DOC_CITE_STYLE,
         title: "인용 스타일",
@@ -243,6 +277,11 @@ const INSERT_DOC: MenuSpec = menu(
         "insert:toc-update",
         DOC_TOC_ADD,
         "insert:mailmerge",
+        "insert:doc-envelopes",
+        "insert:doc-labels",
+        "insert:doc-address-block",
+        "insert:doc-greeting-line",
+        "insert:doc-mail-rules",
     ],
 );
 
@@ -298,6 +337,8 @@ const PAGE_DOC: MenuSpec = menu(
         "page:doc-watermark",
         "page:doc-page-color",
         "page:doc-page-border",
+        "page:doc-design",
+        DOC_ARRANGE,
     ],
 );
 
@@ -345,6 +386,10 @@ const TOOL_DOC: MenuSpec = menu(
         "tool:doc-review-next",
         "tool:review-accept-all",
         "tool:review-reject-all",
+        "tool:doc-review-pane",
+        "tool:doc-review-pane-h",
+        DOC_MARKUP,
+        "tool:doc-restrict-editing",
         "tool:review-comment",
         "tool:review-stats",
         "tool:doc-compare",

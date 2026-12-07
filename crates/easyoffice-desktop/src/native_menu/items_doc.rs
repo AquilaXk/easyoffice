@@ -205,4 +205,60 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
         "table-from-text"
     ),
     sc!("table:doc-to-text", "표를 텍스트로 변환…", "table-to-text"),
+    // PD-471: 디자인·개체 정렬·봉투/레이블/필드/규칙·검토 창/편집 제한
+    sc!("page:doc-design", "테마·문서 서식…", "doc-design"),
+    sc!("page:doc-obj-front", "맨 앞으로 가져오기", "doc-obj-front"),
+    sc!("page:doc-obj-forward", "앞으로 가져오기", "doc-obj-forward"),
+    sc!("page:doc-obj-backward", "뒤로 보내기", "doc-obj-backward"),
+    sc!("page:doc-obj-back", "맨 뒤로 보내기", "doc-obj-back"),
+    sc!(
+        "page:doc-obj-select-pane",
+        "선택 창…",
+        "doc-obj-select-pane"
+    ),
+    sc!("page:doc-obj-align-left", "왼쪽 맞춤", "doc-obj-align-left"),
+    sc!(
+        "page:doc-obj-align-center",
+        "가운데 맞춤",
+        "doc-obj-align-center"
+    ),
+    sc!(
+        "page:doc-obj-align-right",
+        "오른쪽 맞춤",
+        "doc-obj-align-right"
+    ),
+    sc!("page:doc-obj-dist-h", "가로 간격 동일", "doc-obj-dist-h"),
+    sc!("page:doc-obj-dist-v", "세로 간격 동일", "doc-obj-dist-v"),
+    sc!("page:doc-obj-group", "그룹", "doc-obj-group"),
+    sc!("page:doc-obj-ungroup", "그룹 해제", "doc-obj-ungroup"),
+    sc!("page:doc-obj-regroup", "다시 그룹", "doc-obj-regroup"),
+    sc!("page:doc-obj-lock", "잠금", "doc-obj-lock"),
+    sc!("insert:doc-envelopes", "봉투…", "doc-envelopes"),
+    sc!("insert:doc-labels", "레이블…", "doc-labels"),
+    sc!(
+        "insert:doc-address-block",
+        "주소 블록…",
+        "doc-address-block"
+    ),
+    sc!("insert:doc-greeting-line", "인사말…", "doc-greeting-line"),
+    sc!("insert:doc-mail-rules", "규칙…", "doc-mail-rules"),
+    sc!("tool:doc-review-pane", "검토 창", "doc-review-pane-toggle"),
+    sc!(
+        "tool:doc-review-pane-h",
+        "검토 창(가로)",
+        "doc-review-pane-horizontal"
+    ),
+    sc!("tool:doc-markup-all", "모든 변경 내용", "doc-markup-all"),
+    sc!(
+        "tool:doc-markup-simple",
+        "단순 변경 내용",
+        "doc-markup-simple"
+    ),
+    sc!("tool:doc-markup-none", "변경 내용 없음", "doc-markup-none"),
+    sc!("tool:doc-markup-original", "원본", "doc-markup-original"),
+    sc!(
+        "tool:doc-restrict-editing",
+        "편집 제한…",
+        "doc-restrict-editing"
+    ),
 ];

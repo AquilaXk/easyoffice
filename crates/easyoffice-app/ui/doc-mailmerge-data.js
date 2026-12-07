@@ -112,9 +112,49 @@
     return { fields, records };
   }
 
+  function evalRuleCond(actual, op, expected) {
+    const a = String(actual ?? "").trim();
+    const b = String(expected ?? "").trim();
+    if (op === "==") return a === b;
+    if (op === "!=") return a !== b;
+    if (op === "empty") return a === "";
+    if (op === "notEmpty") return a !== "";
+    if (op === "contains") return b !== "" && a.includes(b);
+    return false;
+  }
+
+  function evalMailRules(text, record) {
+    const map = record || {};
+    let out = String(text || "");
+    // {{GREETING:prefix|field|suffix|fallback}}
+    out = out.replace(/\{\{GREETING:([^|}]*)\|([^|}]*)\|([^|}]*)\|([^}]*)\}\}/g, (_, pre, fld, suf, fallback) => {
+      const val = String(map[String(fld || "").trim()] ?? "").trim();
+      if (!val) return String(fallback || "");
+      return [pre, val + suf].filter((s) => String(s || "").trim() !== "").join(" ");
+    });
+    // {{IF field|op|expected|trueText|falseText}}
+    out = out.replace(/\{\{IF:([^|}]*)\|([^|}]*)\|([^|}]*)\|([^|}]*)\|([^}]*)\}\}/g, (_, fld, op, exp, tTxt, fTxt) => {
+      const actual = map[String(fld || "").trim()] ?? "";
+      return evalRuleCond(actual, String(op || "").trim(), exp) ? String(tTxt || "") : String(fTxt || "");
+    });
+    // {{SKIPIF:field|op|expected}} and {{NEXT}} leave no visible text after evaluation
+    out = out.replace(/\{\{SKIPIF:[^}]*\}\}/g, "").replace(/\{\{NEXT\}\}/g, "");
+    return out;
+  }
+
+  function shouldSkipRecord(docText, record) {
+    const map = record || {};
+    const re = /\{\{SKIPIF:([^|}]*)\|([^|}]*)\|([^}]*)\}\}/g;
+    for (const m of String(docText || "").matchAll(re)) {
+      const actual = map[String(m[1] || "").trim()] ?? "";
+      if (evalRuleCond(actual, String(m[2] || "").trim(), m[3])) return true;
+    }
+    return false;
+  }
+
   function formatRecordPreview(docText, record, replaceFn) {
     const sample = String(docText || "").trim().slice(0, 600);
-    return replaceFn(sample, record || {});
+    return replaceFn(evalMailRules(sample, record || {}), record || {});
   }
 
   host.__EASYOFFICE_DOC_MAILMERGE_DATA__ = {
@@ -123,6 +163,8 @@
     MAX_COLS,
     MAX_BATCH_MERGE_RECORDS,
     parseDataSourceText,
+    evalMailRules,
+    shouldSkipRecord,
     formatRecordPreview,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

@@ -183,9 +183,15 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
         &mut walker.text_budget,
     )?;
     let settings = read_word_settings(checked_part(&parts, "word/settings.xml"))?;
-    let theme = match checked_part(&parts, "word/theme/theme1.xml") {
+    let protection = settings.protection.clone();
+    let theme_xml = checked_part(&parts, "word/theme/theme1.xml");
+    let theme = match theme_xml {
         Some(xml) => defaults::ThemeFonts::read(xml)?,
         None => defaults::ThemeFonts::default(),
+    };
+    let doc_theme = match theme_xml {
+        Some(xml) => crate::rich_doc_design::read_docx_theme(xml)?,
+        None => None,
     };
     let defaults = defaults::read_doc_defaults(
         checked_part(&parts, "word/styles.xml"),
@@ -199,7 +205,7 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
         &media,
         &walker.frame_refs,
         walker.title_pg,
-        settings,
+        &settings,
     )?;
     let binding = binding_of(
         walker.first_gutter,
@@ -243,6 +249,8 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
             properties,
             styles: word_blocks::custom_styles(&styles),
             bibliography,
+            theme: doc_theme.map(Box::new),
+            protection: protection.map(Box::new),
         },
         warnings,
     ))

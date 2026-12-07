@@ -117,6 +117,8 @@ fn the_template_section_mask_and_thumbnail_items_sit_where_the_reference_menus_h
         image.lines,
         [
             "format:image-mask-edit",
+            "format:image-mask-shape",
+            "format:image-mask-selection",
             "format:image-mask-remove",
             "-",
             "format:image-original-size"
@@ -127,9 +129,12 @@ fn the_template_section_mask_and_thumbnail_items_sit_where_the_reference_menus_h
         ("file:pages-template-save", "템플릿으로 별도 저장…"),
         ("insert:section-break", "섹션 나누기"),
         ("format:image-mask-edit", "마스크 편집"),
+        ("format:image-mask-shape", "도형으로 마스크…"),
+        ("format:image-mask-selection", "선택 항목으로 마스크"),
         ("format:image-mask-remove", "마스크 해제"),
         ("format:image-original-size", "원본 크기"),
         ("view:page-thumbnails", "페이지 썸네일"),
+        ("view:pages-layout", "레이아웃 보기"),
     ] {
         assert_eq!(label_for(MenuKind::Pages, spec(id)), label, "{id}");
     }

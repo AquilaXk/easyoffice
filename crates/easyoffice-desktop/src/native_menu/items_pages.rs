@@ -77,6 +77,34 @@ pub const PAGES_ITEMS: &[MenuItemSpec] = &[
         "페이지 썸네일",
         "view-page-thumbnails"
     ),
+    sc!("view:pages-layout", "레이아웃 보기", "pages-layout-view"),
+    sc!(
+        "format:image-mask-shape",
+        "도형으로 마스크…",
+        "image-mask-shape"
+    ),
+    sc!(
+        "format:image-mask-selection",
+        "선택 항목으로 마스크",
+        "image-mask-selection"
+    ),
+    sc!("arrange:front", "맨 앞으로 가져오기", "doc-obj-front"),
+    sc!("arrange:forward", "앞으로 가져오기", "doc-obj-forward"),
+    sc!("arrange:backward", "뒤로 보내기", "doc-obj-backward"),
+    sc!("arrange:back", "맨 뒤로 보내기", "doc-obj-back"),
+    sc!("arrange:select-pane", "선택 창…", "doc-obj-select-pane"),
+    sc!("arrange:align-left", "왼쪽 맞춤", "doc-obj-align-left"),
+    sc!(
+        "arrange:align-center",
+        "가운데 맞춤",
+        "doc-obj-align-center"
+    ),
+    sc!("arrange:align-right", "오른쪽 맞춤", "doc-obj-align-right"),
+    sc!("arrange:dist-h", "가로로 배분", "doc-obj-dist-h"),
+    sc!("arrange:dist-v", "세로로 배분", "doc-obj-dist-v"),
+    sc!("arrange:group", "그룹화", "doc-obj-group"),
+    sc!("arrange:ungroup", "그룹 해제", "doc-obj-ungroup"),
+    sc!("arrange:lock", "잠금", "doc-obj-lock"),
 ];
 
 /// The text the Pages window shows for an item of the shared table.

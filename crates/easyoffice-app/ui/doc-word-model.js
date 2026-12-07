@@ -130,14 +130,36 @@
   // ---- pictures: wrap, crop and rotation (the data of `img.doc-inline-image`; the engine keeps the same three)
 
   const IMAGE_WRAPS = ["inline", "square", "topBottom", "behind", "front"];
+  const MASK_SHAPES = ["ellipse", "roundRect", "triangle", "diamond", "star5", "hexagon", "rtTriangle"];
+  const MASK_CLIP_PATHS = Object.freeze({
+    ellipse: "ellipse(50% 50% at 50% 50%)",
+    roundRect: "inset(0% round 14%)",
+    triangle: "polygon(50% 0%, 100% 100%, 0% 100%)",
+    diamond: "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)",
+    star5: "polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%)",
+    hexagon: "polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%)",
+    rtTriangle: "polygon(0% 0%, 100% 100%, 0% 100%)",
+  });
   const MAX_CROP_SIDE = 99000;
   const MAX_POS_EMU = 20000000;
+  const MAX_Z_INDEX = 10000;
+  const MAX_GROUP_ID = 256;
   const EMU_PER_PX = 9525;
   const isCropSide = (v) => Number.isInteger(v) && v >= 0 && v <= MAX_CROP_SIDE;
   const parsePosEmu = (raw) => {
     if (raw === undefined || raw === null || raw === "") return undefined;
     const n = Number(raw);
     return Number.isInteger(n) && n >= -MAX_POS_EMU && n <= MAX_POS_EMU ? n : undefined;
+  };
+  const parseZIndex = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n !== 0 && n >= -MAX_Z_INDEX && n <= MAX_Z_INDEX ? n : undefined;
+  };
+  const parseGroupId = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 1 && n <= MAX_GROUP_ID ? n : undefined;
   };
 
   // The layout a picture element holds, each part checked; a part that is not valid reads as its default.
@@ -150,51 +172,77 @@
     const rotation = Number(data.eoImageRotation);
     const posXEmu = wrap === "inline" ? undefined : parsePosEmu(data.eoImagePosX);
     const posYEmu = wrap === "inline" ? undefined : parsePosEmu(data.eoImagePosY);
+    const maskShape = MASK_SHAPES.includes(data.eoImageMask) ? data.eoImageMask : undefined;
+    const zIndex = parseZIndex(data.eoObjZ);
+    const locked = data.eoObjLocked === "1";
+    const hidden = data.eoObjHidden === "1";
+    const groupId = parseGroupId(data.eoObjGroup);
     return {
       wrap,
       crop: valid ? { left, top, right, bottom } : { left: 0, top: 0, right: 0, bottom: 0 },
       rotation: Number.isInteger(rotation) && rotation > 0 && rotation < 360 ? rotation : 0,
       ...(posXEmu !== undefined ? { posXEmu } : {}),
       ...(posYEmu !== undefined ? { posYEmu } : {}),
+      ...(maskShape ? { maskShape } : {}),
+      ...(zIndex !== undefined ? { zIndex } : {}),
+      ...(locked ? { locked: true } : {}),
+      ...(hidden ? { hidden: true } : {}),
+      ...(groupId !== undefined ? { groupId } : {}),
     };
   }
 
-  // The payload keys of a picture (`wrap`, `crop`, `rotation`, `posXEmu`, `posYEmu`): only what differs from default.
+  // The payload keys of a picture (`wrap`, `crop`, `rotation`, `posXEmu`, `posYEmu`, arrange): only what differs from default.
   function imageFlags(node) {
-    const { wrap, crop, rotation, posXEmu, posYEmu } = imageLayoutOf(node);
+    const { wrap, crop, rotation, posXEmu, posYEmu, maskShape, zIndex, locked, hidden, groupId } = imageLayoutOf(node);
     const out = {};
     if (wrap !== "inline") out.wrap = wrap;
     if (crop.left || crop.top || crop.right || crop.bottom) out.crop = crop;
     if (rotation) out.rotation = rotation;
     if (posXEmu !== undefined) out.posXEmu = posXEmu;
     if (posYEmu !== undefined) out.posYEmu = posYEmu;
+    if (maskShape) out.maskShape = maskShape;
+    if (zIndex !== undefined) out.zIndex = zIndex;
+    if (locked) out.locked = true;
+    if (hidden) out.hidden = true;
+    if (groupId !== undefined) out.groupId = groupId;
     return out;
   }
 
   const permille = (v) => String(Math.round(v) / 1000) + "%";
 
-  // How a layout looks in the editor: wrap class, crop clipPath, rotation transform, and floating margin offset.
+  // How a layout looks in the editor: wrap class, crop/mask clipPath, rotation transform, zIndex, visibility, and floating offset.
   function imageVisual(layout) {
-    const { wrap, crop, rotation, posXEmu, posYEmu } = layout;
+    const { wrap, crop, rotation, posXEmu, posYEmu, maskShape, zIndex, hidden } = layout;
     const cut = crop.left || crop.top || crop.right || crop.bottom;
+    const clipPath = maskShape
+      ? MASK_CLIP_PATHS[maskShape] || ""
+      : cut
+        ? "inset(" + [crop.top, crop.right, crop.bottom, crop.left].map(permille).join(" ") + ")"
+        : "";
     return {
-      className: "doc-inline-image" + (wrap === "inline" ? "" : " eo-wrap-" + wrap),
+      className: "doc-inline-image" + (wrap === "inline" ? "" : " eo-wrap-" + wrap) + (hidden ? " eo-doc-obj-hidden" : ""),
       transform: rotation ? "rotate(" + rotation + "deg)" : "",
-      clipPath: cut ? "inset(" + [crop.top, crop.right, crop.bottom, crop.left].map(permille).join(" ") + ")" : "",
+      clipPath,
       marginLeft: wrap !== "inline" && posXEmu !== undefined ? Math.round(posXEmu / EMU_PER_PX) + "px" : "",
       marginTop: wrap !== "inline" && posYEmu !== undefined ? Math.round(posYEmu / EMU_PER_PX) + "px" : "",
+      zIndex: zIndex !== undefined ? String(zIndex) : "",
     };
   }
 
   // The data of a layout on a picture element or a spec (`target.dataset` / `spec.data`); the defaults leave no data.
   function imageData(layout) {
     const data = {};
-    const { wrap, crop, rotation, posXEmu, posYEmu } = layout;
+    const { wrap, crop, rotation, posXEmu, posYEmu, maskShape, zIndex, locked, hidden, groupId } = layout;
     if (wrap !== "inline") data.eoImageWrap = wrap;
     if (crop.left || crop.top || crop.right || crop.bottom) data.eoImageCrop = [crop.left, crop.top, crop.right, crop.bottom].join(",");
     if (rotation) data.eoImageRotation = String(rotation);
     if (wrap !== "inline" && posXEmu !== undefined) data.eoImagePosX = String(posXEmu);
     if (wrap !== "inline" && posYEmu !== undefined) data.eoImagePosY = String(posYEmu);
+    if (maskShape) data.eoImageMask = maskShape;
+    if (zIndex !== undefined) data.eoObjZ = String(zIndex);
+    if (locked) data.eoObjLocked = "1";
+    if (hidden) data.eoObjHidden = "1";
+    if (groupId !== undefined) data.eoObjGroup = String(groupId);
     return data;
   }
 
@@ -208,6 +256,11 @@
         eoImageRotation: String(block.rotation ?? 0),
         ...(block.posXEmu !== undefined ? { eoImagePosX: String(block.posXEmu) } : {}),
         ...(block.posYEmu !== undefined ? { eoImagePosY: String(block.posYEmu) } : {}),
+        ...(block.maskShape ? { eoImageMask: String(block.maskShape) } : {}),
+        ...(block.zIndex !== undefined ? { eoObjZ: String(block.zIndex) } : {}),
+        ...(block.locked ? { eoObjLocked: "1" } : {}),
+        ...(block.hidden ? { eoObjHidden: "1" } : {}),
+        ...(block.groupId !== undefined ? { eoObjGroup: String(block.groupId) } : {}),
       },
     };
     const layout = imageLayoutOf(holder);
@@ -218,11 +271,13 @@
     if (visual.clipPath) spec.style.clipPath = visual.clipPath;
     if (visual.marginLeft) spec.style.marginLeft = visual.marginLeft;
     if (visual.marginTop) spec.style.marginTop = visual.marginTop;
+    if (visual.zIndex) spec.style.zIndex = visual.zIndex;
     return spec;
   }
 
   host.__EASYOFFICE_DOC_WORD_MODEL__ = {
-    FIELD_CLASS, SECTION_BREAKS, IMAGE_WRAPS, MAX_CROP_SIDE, MAX_POS_EMU, isBookmarkName, isFieldCode, runSpecs, paragraph, table, carry, sameMarks, applyMarks, bookmarkRun, paragraphFlags, tableFlags,
+    FIELD_CLASS, SECTION_BREAKS, IMAGE_WRAPS, MASK_SHAPES, MASK_CLIP_PATHS, MAX_CROP_SIDE, MAX_POS_EMU, MAX_Z_INDEX, MAX_GROUP_ID,
+    isBookmarkName, isFieldCode, runSpecs, paragraph, table, carry, sameMarks, applyMarks, bookmarkRun, paragraphFlags, tableFlags,
     imageLayoutOf, imageFlags, imageVisual, imageData, image,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

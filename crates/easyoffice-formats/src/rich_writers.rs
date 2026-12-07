@@ -456,9 +456,15 @@ pub(crate) fn docx_rich_entries(
         defaults.tab_stop_twips,
         pf.hyphenation,
         pf.page_color.is_some(),
+        doc.protection.as_deref(),
     );
     frame.relationships.push_str(&settings.1);
     frame.content_types.push_str(&settings.2);
+    let theme_xml = crate::rich_doc_design::register_docx_theme(
+        doc.theme.as_deref(),
+        &mut frame.relationships,
+        &mut frame.content_types,
+    );
     let last_cols_xml = docx_cols_xml(
         last_para_cols.0,
         last_para_cols.1,
@@ -548,6 +554,13 @@ pub(crate) fn docx_rich_entries(
     }
     // The settings part holds fixed flags only, so it needs no scan.
     entries.push((DOCX_SETTINGS_PART.to_string(), settings.0.into_bytes()));
+    if let Some(xml) = theme_xml {
+        XmlSanitizer::validate_safe_xml(&xml)?;
+        entries.push((
+            crate::rich_doc_design::DOCX_THEME_PART.to_string(),
+            xml.into_bytes(),
+        ));
+    }
     entries.extend(note_parts.entries);
     entries.extend(frame_entries);
     entries.extend(bibliography_entries);

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use crate::bytes_hash::{hash_bytes, random_seed};
+use crate::rich_doc_design::DOCX_BASE_RELATIVE_HEIGHT;
 use crate::rich_image::{RichImage, EMU_PER_POINT};
 use crate::rich_image_layout::{drawing_angle_of_degrees, RichImageWrap};
 use crate::{RichImageFormat, XmlSanitizer};
@@ -127,6 +128,7 @@ pub(crate) fn docx_image_paragraph(img: &RichImage, number: usize, rel_id: &str)
     let (cx, cy) = img.display_emu();
     let alt = XmlSanitizer::escape(img.alt());
     let layout = img.layout();
+    let arrange = img.arrange();
     let crop = layout.crop;
     let src_rect = if crop.is_none() {
         String::new()
@@ -145,18 +147,25 @@ pub(crate) fn docx_image_paragraph(img: &RichImage, number: usize, rel_id: &str)
             drawing_angle_of_degrees(layout.rotation_degrees)
         )
     };
+    let prst = arrange
+        .mask_shape
+        .map_or("rect", crate::rich_doc_design::RichImageMask::ooxml_prst);
+    let hidden_attr = if arrange.hidden { " hidden=\"1\"" } else { "" };
+    let title_attr = arrange
+        .group_id
+        .map_or(String::new(), |g| format!(" title=\"eo-grp:{g}\""));
     let picture = format!(
         concat!(
             "<wp:extent cx=\"{cx}\" cy=\"{cy}\"/>",
             "{effect}",
             "{wrap}",
-            "<wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{alt}\"/>",
+            "<wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{alt}\"{title_attr}{hidden_attr}/>",
             "<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>",
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
             "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"image{n}.{ext}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
             "<pic:blipFill><a:blip r:embed=\"{rid}\"/>{src_rect}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
             "<pic:spPr><a:xfrm{rot}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>",
-            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>",
+            "<a:prstGeom prst=\"{prst}\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>",
             "</a:graphicData></a:graphic>"
         ),
         cx = cx,
@@ -174,10 +183,13 @@ pub(crate) fn docx_image_paragraph(img: &RichImage, number: usize, rel_id: &str)
         },
         n = number,
         alt = alt,
+        title_attr = title_attr,
+        hidden_attr = hidden_attr,
         ext = img.format().extension(),
         rid = rel_id,
         src_rect = src_rect,
         rot = rot,
+        prst = prst,
     );
     let frame = if layout.wrap == RichImageWrap::Inline {
         format!("<wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">{picture}</wp:inline>")
@@ -190,14 +202,20 @@ pub(crate) fn docx_image_paragraph(img: &RichImage, number: usize, rel_id: &str)
             "<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>{}</wp:posOffset></wp:positionV>",
             layout.pos_y_emu.unwrap_or(0)
         );
+        let rel_height = arrange
+            .z_index
+            .map_or(DOCX_BASE_RELATIVE_HEIGHT as u64, |z| {
+                (DOCX_BASE_RELATIVE_HEIGHT + i64::from(z)) as u64
+            });
         format!(
             concat!(
                 "<wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" relativeHeight=\"{height}\" ",
-                "behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>",
+                "behindDoc=\"{behind}\" locked=\"{locked}\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>",
                 "{pos_h}{pos_v}{picture}</wp:anchor>"
             ),
-            height = 251_658_240 + number,
+            height = rel_height,
             behind = u8::from(layout.wrap == RichImageWrap::Behind),
+            locked = u8::from(arrange.locked),
             pos_h = pos_h,
             pos_v = pos_v,
             picture = picture,

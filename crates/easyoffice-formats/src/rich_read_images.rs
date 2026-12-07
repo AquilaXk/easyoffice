@@ -7,11 +7,14 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use crate::rich_doc_design::{
+    RichImageArrange, RichImageMask, DOCX_BASE_RELATIVE_HEIGHT, MAX_DOC_IMAGE_Z_INDEX,
+    MAX_DOC_OBJECT_GROUP_ID,
+};
 use crate::rich_document::safe_link_target;
 use crate::rich_image_layout::{
     degrees_of_drawing_angle, RichImageCrop, RichImageLayout, RichImageWrap,
 };
-use crate::rich_xml::toggle_on;
 use crate::xml_stream::{attr, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, RichImage, XmlSanitizer, ZipArchiveEntry};
 
@@ -170,9 +173,25 @@ struct DrawingFields<'e> {
     /// Floating position offsets (`wp:positionH/wp:posOffset`, `wp:positionV/wp:posOffset` in EMU; PD-429).
     pos_x_emu: Option<i64>,
     pos_y_emu: Option<i64>,
+    mask_shape: Option<RichImageMask>,
+    z_index: Option<i32>,
+    locked: bool,
+    hidden: bool,
+    group_id: Option<u16>,
 }
 
 impl DrawingFields<'_> {
+    fn arrange(&self) -> RichImageArrange {
+        RichImageArrange {
+            mask_shape: self.mask_shape,
+            z_index: if self.anchored { self.z_index } else { None },
+            locked: self.anchored && self.locked,
+            hidden: self.hidden,
+            group_id: self.group_id,
+        }
+        .checked()
+        .unwrap_or_default()
+    }
     /// The picture's wrap, crop, rotation and floating position offsets; out-of-range values fall back safely.
     fn layout(&self) -> RichImageLayout {
         let wrap = if !self.anchored {
@@ -240,7 +259,24 @@ fn scan_drawing<'e>(events: &[XmlEvent<'e>]) -> DrawingFields<'e> {
             XmlEvent::Start { name, attrs } => match *name {
                 "wp:anchor" => {
                     fields.anchored = true;
-                    fields.behind = toggle_on(attr(attrs, "behindDoc").as_deref());
+                    fields.behind = attr(attrs, "behindDoc")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                    fields.locked = attr(attrs, "locked")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                    if let Some(rh) =
+                        attr(attrs, "relativeHeight").and_then(|v| v.trim().parse::<i64>().ok())
+                    {
+                        let delta = rh - DOCX_BASE_RELATIVE_HEIGHT;
+                        if delta != 0
+                            && (-i64::from(MAX_DOC_IMAGE_Z_INDEX)
+                                ..=i64::from(MAX_DOC_IMAGE_Z_INDEX))
+                                .contains(&delta)
+                        {
+                            fields.z_index = Some(delta as i32);
+                        }
+                    }
                 }
                 "wp:positionH" => pos_axis = 1,
                 "wp:positionV" => pos_axis = 2,
@@ -274,7 +310,30 @@ fn scan_drawing<'e>(events: &[XmlEvent<'e>]) -> DrawingFields<'e> {
                     );
                 }
                 "a:blip" if fields.embed.is_none() => fields.embed = attr(attrs, "r:embed"),
-                "wp:docPr" if fields.alt.is_none() => fields.alt = attr(attrs, "descr"),
+                "a:prstGeom" if fields.mask_shape.is_none() => {
+                    fields.mask_shape = attr(attrs, "prst")
+                        .as_deref()
+                        .and_then(RichImageMask::from_ooxml_prst);
+                }
+                "wp:docPr" => {
+                    if fields.alt.is_none() {
+                        fields.alt = attr(attrs, "descr");
+                    }
+                    if attr(attrs, "hidden")
+                        .as_deref()
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                    {
+                        fields.hidden = true;
+                    }
+                    if fields.group_id.is_none() {
+                        fields.group_id = attr(attrs, "title")
+                            .and_then(|t| {
+                                t.strip_prefix("eo-grp:")
+                                    .and_then(|s| s.parse::<u16>().ok())
+                            })
+                            .filter(|g| (1..=MAX_DOC_OBJECT_GROUP_ID).contains(g));
+                    }
+                }
                 "wp:extent" if fields.extent.is_none() => {
                     let side = |key| attr(attrs, key).and_then(|v| v.trim().parse::<u64>().ok());
                     fields.extent = side("cx").zip(side("cy"));
@@ -303,6 +362,7 @@ pub(crate) fn drawing_picture(events: &[XmlEvent<'_>], media: &DocxMedia<'_>) ->
                 let _ = img.set_display_emu(cx, cy);
             }
             let _ = img.set_layout(fields.layout());
+            let _ = img.set_arrange(fields.arrange());
             img
         });
     match built {

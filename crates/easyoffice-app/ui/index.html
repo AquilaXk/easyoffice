@@ -245,6 +245,7 @@
               <div class="md-item" data-kinds="DOC PAGES SHEET SLIDE PDF" data-studio-menu-cmd="view-outline" role="menuitem" tabindex="-1"><span class="md-label">문서 개요…</span></div>
               <div class="md-item" data-kinds="PAGES" data-pages-inspector-toggle="true" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">포맷 속성</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="view-page-thumbnails" role="menuitem" tabindex="-1"><span class="md-label">페이지 썸네일</span></div>
+              <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="pages-layout-view" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">레이아웃 보기</span><span class="md-shortcut" data-shortcut-mac="⇧⌘L">Ctrl+Shift+L</span></div>
               <div class="md-sep"></div>
               <div class="md-sub" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">테마</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
@@ -275,6 +276,7 @@
               <div class="md-item" data-kinds="DOC HWP" data-studio-menu-cmd="insert-image" role="menuitem" tabindex="-1"><span class="md-label">그림</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="insert-image" role="menuitem" tabindex="-1"><span class="md-label">이미지</span></div>
               <div class="md-item" data-kinds="DOC PAGES" data-studio-menu-cmd="insert-chart" role="menuitem" tabindex="-1"><span class="md-label">차트</span></div>
+              <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="insert-textbox" role="menuitem" tabindex="-1"><span class="md-label">텍스트 상자</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="insert-table" role="menuitem" tabindex="-1"><span class="md-label">표 삽입</span></div>
               <div class="md-sep" data-kinds="PAGES"></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="insert-link" role="menuitem" tabindex="-1"><span class="md-label">링크</span><span class="md-shortcut">Ctrl+K</span></div>
@@ -357,6 +359,11 @@
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="mod-header" role="menuitem" tabindex="-1"><span class="md-label">머리말</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="mod-footer" role="menuitem" tabindex="-1"><span class="md-label">꼬리말</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-mod-mailmerge" role="menuitem" tabindex="-1"><span class="md-label">편지 병합</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-envelopes" role="menuitem" tabindex="-1"><span class="md-label">봉투…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-labels" role="menuitem" tabindex="-1"><span class="md-label">레이블…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-address-block" role="menuitem" tabindex="-1"><span class="md-label">주소 블록…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-greeting-line" role="menuitem" tabindex="-1"><span class="md-label">인사말…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-mail-rules" role="menuitem" tabindex="-1"><span class="md-label">규칙…</span></div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="hwp-mod-field" role="menuitem" tabindex="-1"><span class="md-label">필드 입력</span></div>
             </div>
           </div>
@@ -549,6 +556,8 @@
                 <span class="md-label">이미지</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="이미지">
                   <div class="md-item" data-studio-menu-cmd="image-mask-edit" role="menuitem" tabindex="-1"><span class="md-label">마스크 편집</span></div>
+                  <div class="md-item" data-studio-menu-cmd="image-mask-shape" role="menuitem" tabindex="-1"><span class="md-label">도형으로 마스크…</span></div>
+                  <div class="md-item" data-studio-menu-cmd="image-mask-selection" role="menuitem" tabindex="-1"><span class="md-label">선택 항목으로 마스크</span></div>
                   <div class="md-item" data-studio-menu-cmd="image-mask-remove" role="menuitem" tabindex="-1"><span class="md-label">마스크 해제</span></div>
                   <div class="md-sep"></div>
                   <div class="md-item" data-studio-menu-cmd="image-original-size" role="menuitem" tabindex="-1"><span class="md-label">원본 크기</span></div>
@@ -877,6 +886,22 @@
               <div class="md-item" data-studio-menu-cmd="image-rotate-right" role="menuitem" tabindex="-1"><span class="md-label">오른쪽으로 90° 회전</span></div>
               <div class="md-item" data-studio-menu-cmd="image-rotate-left" role="menuitem" tabindex="-1"><span class="md-label">왼쪽으로 90° 회전</span></div>
               <div class="md-sep"></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-front" role="menuitem" tabindex="-1"><span class="md-label">맨 앞으로 가져오기</span><span class="md-shortcut" data-shortcut-mac="⇧⌘F">Ctrl+Shift+F</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-forward" role="menuitem" tabindex="-1"><span class="md-label">앞으로 가져오기</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-backward" role="menuitem" tabindex="-1"><span class="md-label">뒤로 보내기</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-back" role="menuitem" tabindex="-1"><span class="md-label">맨 뒤로 보내기</span><span class="md-shortcut" data-shortcut-mac="⇧⌘B">Ctrl+Shift+B</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-select-pane" role="menuitem" tabindex="-1"><span class="md-label">선택 창…</span></div>
+              <div class="md-sep"></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-align-left" role="menuitem" tabindex="-1"><span class="md-label">왼쪽 맞춤</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-align-center" role="menuitem" tabindex="-1"><span class="md-label">가운데 맞춤</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-align-right" role="menuitem" tabindex="-1"><span class="md-label">오른쪽 맞춤</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-dist-h" role="menuitem" tabindex="-1"><span class="md-label">가로로 배분</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-dist-v" role="menuitem" tabindex="-1"><span class="md-label">세로로 배분</span></div>
+              <div class="md-sep"></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-group" role="menuitem" tabindex="-1"><span class="md-label">그룹화</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-ungroup" role="menuitem" tabindex="-1"><span class="md-label">그룹 해제</span></div>
+              <div class="md-item" data-studio-menu-cmd="doc-obj-lock" role="menuitem" tabindex="-1"><span class="md-label">잠금</span></div>
+              <div class="md-sep"></div>
               <div class="md-item" data-studio-menu-cmd="layout-watermark" role="menuitem" tabindex="-1"><span class="md-label">워터마크…</span></div>
             </div>
           </div>
@@ -931,6 +956,28 @@
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="layout-watermark" role="menuitem" tabindex="-1"><span class="md-label">워터마크…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="layout-page-color" role="menuitem" tabindex="-1"><span class="md-label">페이지 색…</span></div>
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="layout-page-border" role="menuitem" tabindex="-1"><span class="md-label">페이지 테두리…</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-design" role="menuitem" tabindex="-1"><span class="md-label">테마·문서 서식…</span></div>
+              <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">정렬</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="정렬">
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-front" role="menuitem" tabindex="-1"><span class="md-label">맨 앞으로 가져오기</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-forward" role="menuitem" tabindex="-1"><span class="md-label">앞으로 가져오기</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-backward" role="menuitem" tabindex="-1"><span class="md-label">뒤로 보내기</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-back" role="menuitem" tabindex="-1"><span class="md-label">맨 뒤로 보내기</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-select-pane" role="menuitem" tabindex="-1"><span class="md-label">선택 창…</span></div>
+                  <div class="md-sep"></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-align-left" role="menuitem" tabindex="-1"><span class="md-label">왼쪽 맞춤</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-align-center" role="menuitem" tabindex="-1"><span class="md-label">가운데 맞춤</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-align-right" role="menuitem" tabindex="-1"><span class="md-label">오른쪽 맞춤</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-dist-h" role="menuitem" tabindex="-1"><span class="md-label">가로 간격 동일</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-dist-v" role="menuitem" tabindex="-1"><span class="md-label">세로 간격 동일</span></div>
+                  <div class="md-sep"></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-group" role="menuitem" tabindex="-1"><span class="md-label">그룹</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-ungroup" role="menuitem" tabindex="-1"><span class="md-label">그룹 해제</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-regroup" role="menuitem" tabindex="-1"><span class="md-label">다시 그룹</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-obj-lock" role="menuitem" tabindex="-1"><span class="md-label">잠금</span></div>
+                </div>
+              </div>
               <div class="md-sep"></div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="hwp-mod-header" role="menuitem" tabindex="-1"><span class="md-label">행정 공문서 두문·결재란</span></div>
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="hwp-mod-manuscript" role="menuitem" tabindex="-1"><span class="md-label">200자 원고지 매수 검산</span></div>
@@ -1191,6 +1238,18 @@
               <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="review-next" role="menuitem" tabindex="-1"><span class="md-label">다음 변경 내용</span></div>
               <div class="md-item" data-kinds="DOC PAGES" data-studio-menu-cmd="review-accept-all" role="menuitem" tabindex="-1"><span class="md-label">모든 변경 내용 수락</span></div>
               <div class="md-item" data-kinds="DOC PAGES" data-studio-menu-cmd="review-reject-all" role="menuitem" tabindex="-1"><span class="md-label">모든 변경 내용 거부</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-review-pane-toggle" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">검토 창</span></div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-review-pane-horizontal" role="menuitem" tabindex="-1"><span class="md-label">검토 창(가로)</span></div>
+              <div class="md-sub" data-kinds="DOC" role="menuitem" aria-haspopup="menu" tabindex="-1">
+                <span class="md-label">변경 내용 표시</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
+                <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="변경 내용 표시">
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-markup-all" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="md-label">모든 변경 내용</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-markup-simple" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">단순 변경 내용</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-markup-none" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">변경 내용 없음</span></div>
+                  <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-markup-original" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="md-label">원본</span></div>
+                </div>
+              </div>
+              <div class="md-item" data-kinds="DOC" data-studio-menu-cmd="doc-restrict-editing" role="menuitem" tabindex="-1"><span class="md-label">편집 제한…</span></div>
               <div class="md-item" data-kinds="DOC SHEET SLIDE" data-studio-menu-cmd="review-comment" role="menuitem" tabindex="-1"><span class="md-label">새 메모</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="comment-delete" role="menuitem" tabindex="-1"><span class="md-label">삭제</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="comment-prev" role="menuitem" tabindex="-1"><span class="md-label">이전</span></div>
@@ -1547,7 +1606,8 @@
               </div>
               <aside id="doc-review-pane" class="doc-review-pane" aria-labelledby="doc-review-title" hidden>
                 <div class="doc-review-head">
-                  <span id="doc-review-title" class="doc-review-title">메모</span>
+                  <span id="doc-review-title" class="doc-review-title">검토 창</span>
+                  <span id="doc-review-summary" class="dialog-unit"></span>
                   <button id="btn-doc-review-close" type="button" class="dialog-btn doc-review-close">닫기</button>
                 </div>
                 <div id="doc-review-list" class="doc-review-list"></div>
@@ -2417,6 +2477,7 @@
             <button id="btn-status-reading-next" class="statusbar-zoom-btn" type="button" data-icon="chevron-right" title="다음" aria-label="다음"></button>
             <button id="btn-status-reading-menu" class="statusbar-mode-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="status-reading-menu">메뉴</button>
           </span>
+          <span id="status-doc-protection" class="statusbar-sheet-mode" hidden></span>
           <span id="status-command-feedback">준비 완료</span>
         </span>
         <span class="statusbar-zoom-group" aria-label="화면 배율 조절">
@@ -2979,9 +3040,13 @@
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="doc-opt-title">옵션</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-tabs" role="tablist" aria-label="옵션">
-          <button type="button" class="dialog-tab active" role="tab" aria-selected="true">표시</button>
+          <button type="button" class="dialog-tab active" role="tab" aria-selected="true" data-opt-tab="display">표시</button>
+          <button type="button" class="dialog-tab" role="tab" aria-selected="false" data-opt-tab="general">일반</button>
+          <button type="button" class="dialog-tab" role="tab" aria-selected="false" data-opt-tab="proofing">언어 교정</button>
+          <button type="button" class="dialog-tab" role="tab" aria-selected="false" data-opt-tab="save">저장</button>
+          <button type="button" class="dialog-tab" role="tab" aria-selected="false" data-opt-tab="advanced">고급</button>
         </div>
-        <div class="dialog-body" role="tabpanel">
+        <div class="dialog-body" role="tabpanel" aria-label="표시" data-opt-panel="display">
           <fieldset class="dialog-group">
             <legend>항상 화면에 이러한 서식 표시</legend>
             <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-tab-marks" type="checkbox" /><span>탭 문자</span></label></div>
@@ -2993,8 +3058,192 @@
             <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-print-background" type="checkbox" /><span>배경색 및 이미지 인쇄</span></label></div>
           </fieldset>
         </div>
+        <div class="dialog-body" role="tabpanel" aria-label="일반" data-opt-panel="general" hidden>
+          <div class="dialog-stack">
+            <div class="dialog-row"><label class="dialog-label" for="doc-opt-user-name">사용자 이름</label><input id="doc-opt-user-name" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" /></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-opt-user-initials">이니셜</label><input id="doc-opt-user-initials" class="dialog-input" type="text" maxlength="16" autocomplete="off" /></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-mini-toolbar" type="checkbox" /><span>선택 시 미니 도구 모음 표시</span></label></div>
+          </div>
+        </div>
+        <div class="dialog-body" role="tabpanel" aria-label="언어 교정" data-opt-panel="proofing" hidden>
+          <div class="dialog-stack">
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-ac-quotes" type="checkbox" /><span>직선 따옴표를 둥근 따옴표로 바꾸기</span></label></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-ac-arrows" type="checkbox" /><span>기호 및 분수 자동 바꾸기</span></label></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-ac-cap" type="checkbox" /><span>문장의 첫 글자를 대문자로</span></label></div>
+          </div>
+        </div>
+        <div class="dialog-body" role="tabpanel" aria-label="저장" data-opt-panel="save" hidden>
+          <div class="dialog-stack">
+            <div class="dialog-row"><label class="dialog-label" for="doc-opt-save-fmt">다음 형식으로 파일 저장</label><select id="doc-opt-save-fmt" class="sb-combo dialog-select"><option value="docx">문서 (*.docx)</option><option value="odt">OpenDocument 텍스트 (*.odt)</option><option value="hwpx">HWPX 문서 (*.hwpx)</option><option value="rtf">서식 있는 텍스트 (*.rtf)</option></select></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-opt-autorecover-min">자동 복구 저장 간격</label><input id="doc-opt-autorecover-min" class="dialog-input" type="number" min="1" max="120" step="1" /><span class="dialog-unit">분</span></div>
+          </div>
+        </div>
+        <div class="dialog-body" role="tabpanel" aria-label="고급" data-opt-panel="advanced" hidden>
+          <div class="dialog-stack">
+            <div class="dialog-row"><label class="dialog-label" for="doc-opt-ruler-unit">측정 단위 표시</label><select id="doc-opt-ruler-unit" class="sb-combo dialog-select"><option value="cm">센티미터</option><option value="mm">밀리미터</option><option value="in">인치</option><option value="pt">포인트</option></select></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-opt-paste-mode">기본 붙여넣기</label><select id="doc-opt-paste-mode" class="sb-combo dialog-select"><option value="keep">원본 서식 유지</option><option value="merge">서식 병합</option><option value="text">텍스트만 유지</option></select></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-opt-drag-edit" type="checkbox" /><span>끌어서 텍스트 편집 허용</span></label></div>
+          </div>
+        </div>
         <div class="dialog-footer">
           <button id="btn-doc-opt-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-select-dialog" class="tool-dialog" aria-labelledby="doc-select-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-select-title">선택 창</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row">
+            <button id="btn-doc-select-front" type="button" class="dialog-btn">앞으로</button>
+            <button id="btn-doc-select-back" type="button" class="dialog-btn">뒤로</button>
+            <button id="btn-doc-select-show-all" type="button" class="dialog-btn">모두 표시</button>
+            <button id="btn-doc-select-hide-all" type="button" class="dialog-btn">모두 숨기기</button>
+          </div>
+          <div id="doc-select-list" class="dialog-stack" role="list" aria-label="문서 개체 목록"></div>
+          <div class="dialog-status-row"><span id="doc-select-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button type="button" class="dialog-btn dialog-btn-primary" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-mask-shape-dialog" class="tool-dialog" aria-labelledby="doc-mask-shape-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-mask-shape-title">도형으로 마스크</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="doc-mask-shape-select">도형</label><select id="doc-mask-shape-select" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-status-row"><span id="doc-mask-shape-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-mask-shape-ok" type="button" class="dialog-btn dialog-btn-primary">적용</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-design-dialog" class="tool-dialog" aria-labelledby="doc-design-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-design-title">디자인</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="doc-design-theme">테마</label><select id="doc-design-theme" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-design-style-set">스타일 집합</label><select id="doc-design-style-set" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-design-colors">색</label><select id="doc-design-colors" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-design-fonts">글꼴</label><select id="doc-design-fonts" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-design-spacing">단락 간격</label><select id="doc-design-spacing" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-design-effect">효과</label><select id="doc-design-effect" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-status-row"><span id="doc-design-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-design-default" type="button" class="dialog-btn">기본값으로 설정</button>
+          <button id="btn-doc-design-ok" type="button" class="dialog-btn dialog-btn-primary">적용</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-restrict-dialog" class="tool-dialog" aria-labelledby="doc-restrict-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-restrict-title">편집 제한</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <fieldset class="dialog-group">
+            <legend>편집 제한</legend>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-restrict-enable" type="checkbox" /><span>이 문서에서 허용되는 편집 유형</span></label></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-restrict-edit">허용 유형</label><select id="doc-restrict-edit" class="sb-combo dialog-select"><option value="readOnly">변경 내용 없음(읽기 전용)</option><option value="comments">메모</option><option value="trackedChanges">변경 내용 추적</option><option value="forms">양식 채우기</option></select></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-restrict-pass">암호(선택)</label><input id="doc-restrict-pass" class="dialog-text-input" type="password" maxlength="128" autocomplete="off" /></div>
+          </fieldset>
+          <div class="dialog-status-row"><span id="doc-restrict-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-restrict-start" type="button" class="dialog-btn dialog-btn-primary">예, 보호 적용 시작</button>
+          <button id="btn-doc-restrict-stop" type="button" class="dialog-btn dialog-btn-primary" hidden>보호 중지</button>
+          <button type="button" class="dialog-btn" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-envelope-label-dialog" class="tool-dialog" aria-labelledby="doc-env-lbl-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-env-lbl-title">봉투 및 레이블</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-tabs" role="tablist" aria-label="봉투 및 레이블">
+          <button type="button" class="dialog-tab active" role="tab" aria-selected="true" data-tab="envelope">봉투</button>
+          <button type="button" class="dialog-tab" role="tab" aria-selected="false" data-tab="label">레이블</button>
+        </div>
+        <div id="doc-env-pane" class="dialog-body" role="tabpanel">
+          <div class="dialog-row"><label class="dialog-label" for="doc-env-to">수신인 주소</label><input id="doc-env-to" class="dialog-text-input" type="text" maxlength="256" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-env-from">보내는 사람 주소</label><input id="doc-env-from" class="dialog-text-input" type="text" maxlength="256" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-env-size">봉투 크기</label><select id="doc-env-size" class="sb-combo dialog-select"></select></div>
+        </div>
+        <div id="doc-lbl-pane" class="dialog-body" role="tabpanel" hidden>
+          <div class="dialog-row"><label class="dialog-label" for="doc-lbl-text">주소</label><input id="doc-lbl-text" class="dialog-text-input" type="text" maxlength="256" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-lbl-preset">레이블 규격</label><select id="doc-lbl-preset" class="sb-combo dialog-select"></select></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-env-lbl-ok" type="button" class="dialog-btn dialog-btn-primary">문서에 추가</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-address-block-dialog" class="tool-dialog" aria-labelledby="doc-addr-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-addr-title">주소 블록 삽입</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <fieldset class="dialog-group">
+            <legend>표시 요소</legend>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-addr-inc-name" type="checkbox" checked /><span>수신인 이름 포함</span></label></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-addr-inc-org" type="checkbox" checked /><span>회사 이름 포함</span></label></div>
+            <div class="dialog-row"><label class="dialog-checkbox"><input id="doc-addr-inc-addr" type="checkbox" checked /><span>우편 주소 포함</span></label></div>
+          </fieldset>
+          <fieldset class="dialog-group">
+            <legend>필드 일치</legend>
+            <div class="dialog-row"><label class="dialog-label" for="doc-addr-map-name">이름</label><input id="doc-addr-map-name" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" /></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-addr-map-org">회사</label><input id="doc-addr-map-org" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" /></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-addr-map-addr">주소</label><input id="doc-addr-map-addr" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" /></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-addr-map-zip">우편번호</label><input id="doc-addr-map-zip" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" /></div>
+          </fieldset>
+          <div class="dialog-status-row"><span id="doc-addr-preview" class="dialog-unit"></span></div>
+          <div class="dialog-status-row"><span id="doc-addr-status" class="dialog-status" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-addr-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-greeting-dialog" class="tool-dialog" aria-labelledby="doc-greet-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-greet-title">인사말 삽입</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="doc-greet-prefix">인사말</label><select id="doc-greet-prefix" class="sb-combo dialog-select"><option value="친애하는">친애하는</option><option value="안녕하세요,">안녕하세요,</option><option value="">(없음)</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-greet-field">이름 필드</label><input id="doc-greet-field" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-greet-suffix">맺음말</label><select id="doc-greet-suffix" class="sb-combo dialog-select"><option value="님께,">님께,</option><option value=" 귀하">귀하</option><option value=",">,</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-greet-fallback">기본 인사말</label><input id="doc-greet-fallback" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" /></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-greeting-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="doc-mail-rules-dialog" class="tool-dialog" aria-labelledby="doc-mail-rules-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="doc-mail-rules-title">규칙</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="doc-rule-kind">규칙 유형</label><select id="doc-rule-kind" class="sb-combo dialog-select"><option value="if">If…Then…Else…</option><option value="next">다음 레코드</option><option value="skipif">조건에 맞으면 레코드 건너뛰기</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-rule-field">필드 이름</label><input id="doc-rule-field" class="dialog-text-input" type="text" maxlength="64" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-rule-op">비교</label><select id="doc-rule-op" class="sb-combo dialog-select"><option value="==">같음</option><option value="!=">같지 않음</option><option value="empty">비어 있음</option><option value="notEmpty">비어 있지 않음</option><option value="contains">포함</option></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-rule-compare">비교 값</label><input id="doc-rule-compare" class="dialog-text-input" type="text" maxlength="128" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-rule-true">참 텍스트</label><input id="doc-rule-true" class="dialog-text-input" type="text" maxlength="128" autocomplete="off" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-rule-false">거짓 텍스트</label><input id="doc-rule-false" class="dialog-text-input" type="text" maxlength="128" autocomplete="off" /></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-doc-mail-rule-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -6166,6 +6415,10 @@
     <script src="./doc-word-layout.js"></script>
     <script src="./doc-page-look.js"></script>
     <script src="./doc-options.js"></script>
+    <script src="./doc-object-layer.js"></script>
+    <script src="./doc-design-ui.js"></script>
+    <script src="./doc-review-pane-ui.js"></script>
+    <script src="./doc-mailings-ui.js"></script>
     <script src="./doc-hyphenation.js"></script>
     <script src="./office-props.js"></script>
     <script src="./office-password.js"></script>
