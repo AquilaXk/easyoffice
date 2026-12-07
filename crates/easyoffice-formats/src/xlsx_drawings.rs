@@ -25,6 +25,8 @@ use crate::sheet_styling::sheet_shapes::{
 
 #[path = "xlsx_drawings/group.rs"]
 mod group;
+#[path = "xlsx_drawings/sheet_tail.rs"]
+mod sheet_tail;
 #[path = "xlsx_drawings/writer.rs"]
 mod writer;
 use crate::sheet_styling::xlsx_charts::{local_name, parse_chart_xml, CHART_REL_TYPE};
@@ -32,6 +34,7 @@ use crate::sheet_styling::xlsx_parts::resolve_zip_target;
 use crate::xml_stream::{unescape_cow, XmlEvent, XmlReader};
 use crate::{EasyOfficeError, OoxmlCodec};
 use group::{parse_grp_sp_children, record_group_membership};
+use sheet_tail::{rel_id_attr, sheet_post_data_tail};
 pub(crate) use writer::DrawingWriter;
 use writer::{emit_picture_el, write_two_cell_bounds};
 
@@ -97,64 +100,6 @@ fn rels_for_part_types(
     Ok(out)
 }
 
-fn classify_sheet_data_tag_prefix(before: &str) -> Option<bool> {
-    let bytes = before.as_bytes();
-    let mut i = bytes.len();
-    if i > 0 && bytes[i - 1] == b':' {
-        i -= 1;
-        let prefix_end = i;
-        while i > 0
-            && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'_' | b'-' | b'.'))
-        {
-            i -= 1;
-        }
-        if i == prefix_end {
-            return None;
-        }
-    }
-    if i >= 2 && bytes[i - 2] == b'<' && bytes[i - 1] == b'/' {
-        Some(true)
-    } else if i >= 1 && bytes[i - 1] == b'<' {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-/// Returns the worksheet XML slice immediately following `</[prefix:]sheetData>` or
-/// `<[prefix:]sheetData .../>` so post-data elements (`<drawing>`, `<picture>`) can be scanned
-/// without burning `MAX_DRAWING_XML_EVENTS` on large `<sheetData>` bodies.
-fn sheet_post_data_tail(sheet_xml: &str) -> &str {
-    for (idx, _) in sheet_xml.rmatch_indices("sheetData") {
-        let Some(is_closing) = classify_sheet_data_tag_prefix(&sheet_xml[..idx]) else {
-            continue;
-        };
-        let after = &sheet_xml[idx + "sheetData".len()..];
-        let Some(first) = after.as_bytes().first().copied() else {
-            continue;
-        };
-        if !(first == b'>' || first == b'/' || first.is_ascii_whitespace()) {
-            continue;
-        }
-        let Some(gt) = after.find('>') else {
-            continue;
-        };
-        let inside = &after[..gt];
-        if inside.contains('<') {
-            continue;
-        }
-        let matched = if is_closing {
-            inside.bytes().all(|b| b.is_ascii_whitespace())
-        } else {
-            inside.as_bytes().last() == Some(&b'/')
-        };
-        if matched {
-            return &after[gt + 1..];
-        }
-    }
-    sheet_xml
-}
-
 fn sheet_drawing_rids(sheet_xml: &str) -> Result<Vec<String>, EasyOfficeError> {
     let tail = sheet_post_data_tail(sheet_xml);
     if !tail.contains("drawing") {
@@ -169,12 +114,7 @@ fn sheet_drawing_rids(sheet_xml: &str) -> Result<Vec<String>, EasyOfficeError> {
         if local_name(name) != "drawing" {
             continue;
         }
-        ids.push(
-            attrs
-                .get("r:id")
-                .or_else(|| attrs.get("id"))
-                .map_or_else(String::new, |v| v.into_owned()),
-        );
+        ids.push(rel_id_attr(&attrs).unwrap_or_default());
         if ids.len() > MAX_CHARTS_PER_SHEET + MAX_SHEET_IMAGES_PER_SHEET {
             return Err(EasyOfficeError::ResourceBudgetExceeded(
                 "시트 드로잉 관계 수가 허용 상한을 초과했습니다.".to_string(),
@@ -837,17 +777,7 @@ pub(crate) fn read_sheet_background(
             continue;
         };
         if local_name(name) == "picture" {
-            rid = attrs
-                .get("r:id")
-                .or_else(|| attrs.get("id"))
-                .or_else(|| {
-                    attrs
-                        .iter_raw()
-                        .find(|(k, _)| local_name(k) == "id")
-                        .map(|(_, v)| unescape_cow(v))
-                })
-                .map(|s| s.into_owned())
-                .filter(|s| !s.trim().is_empty());
+            rid = rel_id_attr(&attrs);
             break;
         }
     }
@@ -913,6 +843,18 @@ mod tests {
                 "<x:worksheet><x:sheetData  /><x:picture r:id=\"rId1\"/></x:worksheet>"
             ),
             "<x:picture r:id=\"rId1\"/></x:worksheet>"
+        );
+        assert_eq!(
+            sheet_post_data_tail(
+                "<worksheet><sheetData><row/></sheetData><picture r:id=\"rId1\"/><!-- </sheetData> --></worksheet>"
+            ),
+            "<picture r:id=\"rId1\"/><!-- </sheetData> --></worksheet>"
+        );
+        assert_eq!(
+            sheet_post_data_tail(
+                "<worksheet><!-- <sheetData/> --><sheetData><row><c t=\"inlineStr\"><is><t><![CDATA[</sheetData>]]></t></is></c></row></sheetData><picture r:id=\"rId1\"/><extLst><ext><![CDATA[<sheetData/>]]></ext></extLst></worksheet>"
+            ),
+            "<picture r:id=\"rId1\"/><extLst><ext><![CDATA[<sheetData/>]]></ext></extLst></worksheet>"
         );
     }
 }

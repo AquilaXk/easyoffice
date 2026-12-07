@@ -319,3 +319,47 @@ fn correlation_covariance_and_paired_ttest_align_rows_when_blanks_differ() {
     );
     assert!(matches!(mismatched, Err(WhatIfError::Invalid(_))));
 }
+
+#[test]
+fn correlation_and_covariance_by_rows_with_sparse_overlap_emit_div0_cleanly() {
+    let mut wb = WorkbookEngine::new();
+    let s = wb.add_sheet("RowSparse");
+    // Row 0 ("R1"): [10, "", 40, 50]
+    // Row 1 ("R2"): [20, 999, 80, 100]  -> overlaps with R1 at cols 1, 3, 4 => r = 1.0
+    // Row 2 ("R3"): ["", 7, "", ""]     -> 0 overlap with R1 (#DIV/0!), 1 overlap with R2 (corr #DIV/0!, cov 0.0)
+    s.set_cell("A1", "R1").unwrap();
+    s.set_cell("B1", "10").unwrap();
+    s.set_cell("D1", "40").unwrap();
+    s.set_cell("E1", "50").unwrap();
+
+    s.set_cell("A2", "R2").unwrap();
+    s.set_cell("B2", "20").unwrap();
+    s.set_cell("C2", "999").unwrap();
+    s.set_cell("D2", "80").unwrap();
+    s.set_cell("E2", "100").unwrap();
+
+    s.set_cell("A3", "R3").unwrap();
+    s.set_cell("C3", "7").unwrap();
+
+    let mut corr_req = req(
+        AnalysisTool::Correlation,
+        rect("RowSparse", 0, 0, 2, 4),
+        None,
+    );
+    corr_req.by_rows = true;
+    let corr = run_analysis(&wb, &corr_req, None).unwrap();
+    assert!((num_at(&corr.rows, 2, 1) - 1.0).abs() < 1e-12); // R2 vs R1
+    assert_eq!(corr.rows[3][1], AnalysisCell::Text("#DIV/0!".into())); // R3 vs R1 (0 pairs)
+    assert_eq!(corr.rows[3][2], AnalysisCell::Text("#DIV/0!".into())); // R3 vs R2 (1 pair)
+
+    let mut cov_req = req(
+        AnalysisTool::Covariance,
+        rect("RowSparse", 0, 0, 2, 4),
+        None,
+    );
+    cov_req.by_rows = true;
+    let cov = run_analysis(&wb, &cov_req, None).unwrap();
+    assert!((num_at(&cov.rows, 2, 1) - 5200.0 / 9.0).abs() < 1e-9);
+    assert_eq!(cov.rows[3][1], AnalysisCell::Text("#DIV/0!".into())); // 0 overlapping pairs
+    assert!((num_at(&cov.rows, 3, 2) - 0.0).abs() < 1e-12); // 1 overlapping pair => population cov 0
+}

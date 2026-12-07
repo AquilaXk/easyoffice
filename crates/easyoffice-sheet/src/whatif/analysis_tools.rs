@@ -305,7 +305,7 @@ pub(super) fn correlation(
                 let pm = aligned_pair_moments(&vars[i].values, &vars[j].values);
                 let denom = (pm.sxx * pm.syy).sqrt();
                 row.push(if pm.count >= 2 && denom > 0.0 {
-                    n(pm.sxy / denom)
+                    n((pm.sxy / denom).clamp(-1.0, 1.0))
                 } else {
                     t("#DIV/0!")
                 });
@@ -885,7 +885,7 @@ pub(super) fn t_test_paired(
         dy2 += dy * dy;
     }
     let corr = if dx2 * dy2 > 0.0 {
-        num / (dx2 * dy2).sqrt()
+        (num / (dx2 * dy2).sqrt()).clamp(-1.0, 1.0)
     } else {
         f64::NAN
     };

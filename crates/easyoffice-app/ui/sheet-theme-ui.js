@@ -123,7 +123,7 @@
         ? null
         : {
             id: "custom",
-            name: `현재 통합 문서 글꼴 (${cur.name})`,
+            name: `현재 통합 문서 글꼴 (${cur.name} ${cur.size}pt)`,
             fontName: cur.name,
             sizePt: cur.size,
             colPx: cur.colPx,
@@ -183,7 +183,9 @@
       const ef = findScheme(EFFECT_PRESETS, effectId);
       const nextColors = cs.id === "office" ? null : [...cs.colors];
       const nextFont = fs.fontName === "맑은 고딕" && fs.sizePt === 11 ? null : { name: fs.fontName, size: fs.sizePt };
-      const nextColPx = fs.id === "custom" && Number.isInteger(fs.colPx) ? fs.colPx : defaultFont()?.STANDARD_COL_PX;
+      const curFont = defaultFont()?.get?.();
+      const keepsWorkbookColPx = curFont && curFont.name === fs.fontName && curFont.size === fs.sizePt && Number.isInteger(curFont.colPx);
+      const nextColPx = keepsWorkbookColPx ? curFont.colPx : defaultFont()?.STANDARD_COL_PX;
       activeEffectId = ef.id;
       await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();

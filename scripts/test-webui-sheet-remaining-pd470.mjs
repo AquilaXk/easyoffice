@@ -709,4 +709,107 @@ test("PD-470 리뷰 결함 회귀: 범위 출력 빈 구분행 Undo 복원·비�
   assert.equal(defaultFont.get()?.name, "Arial");
   assert.equal(defaultFont.get()?.size, 12);
   assert.equal(defaultFont.get()?.colPx, 80);
+
+  // 6. Custom font preserved even after switching to a preset then back to "custom" before OK
+  themeApi.open();
+  get(h, "sheet-theme-preset").value = "facet";
+  get(h, "sheet-theme-preset").dispatchEvent({ type: "change", target: get(h, "sheet-theme-preset") });
+  assert.equal(get(h, "sheet-theme-fonts").value, "noto");
+  get(h, "sheet-theme-fonts").value = "custom";
+  get(h, "sheet-theme-fonts").dispatchEvent({ type: "change", target: get(h, "sheet-theme-fonts") });
+  h.userClick(get(h, "btn-sheet-theme-ok"));
+  await flushAsyncTurns(25);
+  assert.equal(defaultFont.get()?.name, "Arial");
+  assert.equal(defaultFont.get()?.size, 12);
+  assert.equal(defaultFont.get()?.colPx, 80);
+
+  // 7. Preset font with engine-computed custom colPx (e.g. Calibri 11pt, 64px) keeps colPx when only colors change
+  defaultFont.set({ name: "Calibri", size: 11 }, 64, h.document);
+  themeApi.open();
+  assert.equal(get(h, "sheet-theme-fonts").value, "calibri");
+  get(h, "sheet-theme-colors").value = "ion";
+  get(h, "sheet-theme-colors").dispatchEvent({ type: "change", target: get(h, "sheet-theme-colors") });
+  h.userClick(get(h, "btn-sheet-theme-ok"));
+  await flushAsyncTurns(25);
+  assert.equal(defaultFont.get()?.name, "Calibri");
+  assert.equal(defaultFont.get()?.size, 11);
+  assert.equal(defaultFont.get()?.colPx, 64, "unchanged preset font must preserve workbook colPx");
+});
+
+test("PD-470 리뷰 추가 경계: 교차 시트 범위 출력 Undo·시트 끝 차트 힌트 안전 커밋·비문자 숫자 입력 거부", async () => {
+  const h = await openSheet((body) => {
+    if (body.op === "dataAnalysis") {
+      return {
+        title: "이동 평균",
+        rows: [
+          [{ h: "데이터" }, { h: "예측" }],
+          [],
+          [{ n: 10 }, { n: 10 }],
+          [{ n: 20 }, { n: 15 }],
+        ],
+        chartHint: { chartType: "line", title: "이동 평균", r1: 0, c1: 0, r2: 3, c2: 1 },
+      };
+    }
+    return { status: "ok" };
+  });
+  const win = h.document.defaultView;
+  const analysisApi = win.__EASYOFFICE_SHEET_ANALYSIS__;
+
+  // Non-string/non-number array input must be rejected fail-closed
+  const arrRes = await analysisApi.runAnalysis({
+    tool: "anovaSingle",
+    inputRange: "A1:B4",
+    alpha: [0.05],
+  });
+  assert.equal(arrRes.ok, false, "array numeric param must fail closed");
+  assert.equal(h.requests.length, 0);
+
+  // Cross-sheet outputMode: "range" (from Sheet1 to Sheet2!E1) restores blank separator row cell on Ctrl+Z
+  h.userClick(get(h, "btn-add-sheet-tab"));
+  await flushAsyncTurns(15);
+  const sheet2Tab = [...h.document.querySelectorAll(".sheet-tab-btn[data-sheet-tab]")]
+    .map((b) => b.dataset.sheetTab)
+    .find((name) => name !== "Sheet1");
+  assert.ok(sheet2Tab, "second sheet exists");
+  h.userClick(h.document.querySelector(`.sheet-tab-btn[data-sheet-tab="${sheet2Tab}"]`));
+  await flushAsyncTurns(15);
+  h.document.querySelector('#pane-sheet td[data-cell="E2"]').textContent = "타시트구분행기존값";
+  await flushAsyncTurns(10);
+
+  // Switch back to Sheet1 before running analysis targeting Sheet2!E1
+  h.userClick(h.document.querySelector('.sheet-tab-btn[data-sheet-tab="Sheet1"]'));
+  await flushAsyncTurns(15);
+  const crossRes = await analysisApi.runAnalysis({
+    tool: "movingAverage",
+    inputRange: "A1:A4",
+    interval: "2",
+    outputMode: "range",
+    outputRange: `${sheet2Tab}!E1`,
+  });
+  await flushAsyncTurns(20);
+  assert.equal(crossRes.ok, true, `crossRes=${JSON.stringify(crossRes)} sheet2Tab=${JSON.stringify(sheet2Tab)}`);
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="E2"]')?.textContent, "");
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="F3"]')?.textContent, "10");
+
+  await undo(h);
+  // Undo switches back to Sheet1 and restores Sheet2!E2
+  h.userClick(h.document.querySelector(`.sheet-tab-btn[data-sheet-tab="${sheet2Tab}"]`));
+  await flushAsyncTurns(15);
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="E2"]')?.textContent, "타시트구분행기존값");
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="F3"]')?.textContent, "");
+
+  // Near-MAX_ROWS outputMode: "range" with chartOutput=true must not throw mid-transaction or lose undo
+  h.userClick(h.document.querySelector('.sheet-tab-btn[data-sheet-tab="Sheet1"]'));
+  await flushAsyncTurns(15);
+  const edgeRes = await analysisApi.runAnalysis({
+    tool: "movingAverage",
+    inputRange: "A1:A4",
+    interval: "2",
+    chartOutput: true,
+    outputMode: "range",
+    outputRange: "Sheet1!A1048575",
+  });
+  await flushAsyncTurns(20);
+  assert.equal(edgeRes.ok, true, "near-MAX_ROWS range output with chartHint must succeed cleanly");
+  await undo(h);
 });

@@ -305,7 +305,7 @@ fn sheet_background_reads_past_prefixed_large_sheet_data_and_spaced_empty_sheet_
     );
 
     // Case 2: Self-closing `<sheetData />` with space before `/>`
-    let mut entries_spaced = base_entries;
+    let mut entries_spaced = base_entries.clone();
     for (name, bytes) in &mut entries_spaced {
         if name == "xl/worksheets/sheet1.xml" {
             let xml = String::from_utf8(bytes.clone()).unwrap();
@@ -323,6 +323,30 @@ fn sheet_background_reads_past_prefixed_large_sheet_data_and_spaced_empty_sheet_
             .background
             .as_ref()
             .expect("background after spaced <sheetData />")
+            .bytes(),
+        bg.bytes()
+    );
+
+    // Case 3: Trailing XML comment containing `</sheetData>` after `<picture rel:id="..."/>`
+    let mut entries_comment = base_entries;
+    for (name, bytes) in &mut entries_comment {
+        if name == "xl/worksheets/sheet1.xml" {
+            let xml = String::from_utf8(bytes.clone()).unwrap();
+            let rebuilt = xml
+                .replace("xmlns:r=", "xmlns:rel=")
+                .replace(" r:id=", " rel:id=")
+                .replace("</worksheet>", "<!-- archived </sheetData> --></worksheet>");
+            *bytes = rebuilt.into_bytes();
+        }
+    }
+    let packed_comment = ZipArchiveCodec::pack_compressed(&entries_comment).unwrap();
+    let unpacked_comment = OoxmlCodec::unpack_xlsx_styling(&packed_comment).unwrap();
+    assert_eq!(
+        unpacked_comment[0]
+            .1
+            .background
+            .as_ref()
+            .expect("background preserved despite trailing </sheetData> comment and rel:id prefix")
             .bytes(),
         bg.bytes()
     );

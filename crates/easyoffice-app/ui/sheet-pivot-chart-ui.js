@@ -162,12 +162,20 @@
       await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
+        if (isProtected(sheet, true)) {
+          limitError = "보호된 시트에서는 피벗 차트를 삽입할 수 없습니다.";
+          return;
+        }
         const current = layoutApi.chartsOf(sheet);
         if (current.length >= layoutApi.MAX_CHARTS_PER_SHEET) {
           limitError = "시트당 차트 수 한도(" + layoutApi.MAX_CHARTS_PER_SHEET + "개)를 초과했습니다.";
           return;
         }
-        const liveFound = allPivots().find((p) => p.pivot.name === pivotName) || found;
+        const liveFound = allPivots().find((p) => p.pivot.name === pivotName);
+        if (!liveFound) {
+          limitError = "연결할 피벗 테이블을 찾지 못했습니다.";
+          return;
+        }
         const liveRange = pivotChartDataRange(liveFound.sheet, liveFound.pivot) || dataRange;
         const box = layoutApi.pivotBox(liveFound.pivot);
         const baseLeft = (liveFound.sheet === sheet ? grid.colLeft(Math.min(grid.MAX_COLS, box.c2 + 1)) : grid.colLeft(2)) + 16 + (current.length % 4) * 24;

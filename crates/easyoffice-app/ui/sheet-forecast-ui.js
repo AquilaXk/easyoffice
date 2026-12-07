@@ -296,15 +296,12 @@
         await drainInFlightSheetWork();
         commitIfEditing?.();
         if (Object.keys(sheetDataStore).length >= maxSheets) return;
-        newSheet = nextSheetName("예측 시트");
-        const change = sheetHistory.begin({ addsSheets: true, parts: ["sheetRowCounts", "sheetOrder", "sheetLayout"] });
-        sheetDataStore[newSheet] = cells;
-        sheetRowCounts[newSheet] = Math.max(24, totalRows + 4);
+        const candidateSheet = nextSheetName("예측 시트");
         const chartLeft = grid.colLeft(includeStats ? 10 : 7);
         const chartTop = grid.rowTop(2);
         const chart = chartSvg().createChartModel({
-          sheetName: newSheet,
-          sheetDataStore,
+          sheetName: candidateSheet,
+          sheetDataStore: { [candidateSheet]: cells },
           existingCharts: [],
           spec: {
             chartType,
@@ -322,6 +319,10 @@
             editAs: "twoCell",
           }),
         });
+        newSheet = candidateSheet;
+        const change = sheetHistory.begin({ addsSheets: true, parts: ["sheetRowCounts", "sheetOrder", "sheetLayout"] });
+        sheetDataStore[newSheet] = cells;
+        sheetRowCounts[newSheet] = Math.max(24, totalRows + 4);
         layoutApi.setCharts(newSheet, [chart]);
         host.__EASYOFFICE_SHEET_TAB_STRIP__?.render({
           document,

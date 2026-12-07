@@ -130,34 +130,38 @@
       const hint = answer?.chartHint;
       if (!hint || typeof hint !== "object") return null;
       const r1 = startRow + Math.max(0, Math.trunc(Number(hint.r1) || 0));
-      const r2 = startRow + Math.max(0, Math.trunc(Number(hint.r2) || 0));
+      const r2 = Math.min(grid.MAX_ROWS, startRow + Math.max(0, Math.trunc(Number(hint.r2) || 0)));
       const c1 = startCol + Math.max(0, Math.trunc(Number(hint.c1) || 0));
-      const c2 = startCol + Math.max(0, Math.trunc(Number(hint.c2) || 0));
-      if (r2 <= r1 || c2 <= c1) return null;
+      const c2 = Math.min(grid.MAX_COLS, startCol + Math.max(0, Math.trunc(Number(hint.c2) || 0)));
+      if (r1 > grid.MAX_ROWS || c1 > grid.MAX_COLS || r2 <= r1 || c2 <= c1) return null;
       const existing = layoutApi.chartsOf(targetSheet);
       if (existing.length >= layoutApi.MAX_CHARTS_PER_SHEET) return null;
       const chartLeft = grid.colLeft(Math.min(grid.MAX_COLS, maxCol + 2));
       const chartTop = grid.rowTop(startRow);
-      return chartSvg().createChartModel({
-        sheetName: targetSheet,
-        sheetDataStore,
-        existingCharts: existing,
-        spec: {
-          chartType: hint.chartType === "column" ? "column" : "line",
-          dataRange: `${refs.refOf(r1, c1)}:${refs.refOf(r2, c2)}`,
-          title: String(hint.title || answer.title || "분석 차트"),
-          legend: "bottom",
-          switchRowCol: false,
-        },
-        anchorFromRect: () => ({
-          ...grid.anchorAt(chartLeft, chartTop, 440, 260),
-          left: chartLeft,
-          top: chartTop,
-          width: 440,
-          height: 260,
-          editAs: "twoCell",
-        }),
-      });
+      try {
+        return chartSvg().createChartModel({
+          sheetName: targetSheet,
+          sheetDataStore,
+          existingCharts: existing,
+          spec: {
+            chartType: hint.chartType === "column" ? "column" : "line",
+            dataRange: `${refs.refOf(r1, c1)}:${refs.refOf(r2, c2)}`,
+            title: String(hint.title || answer.title || "분석 차트"),
+            legend: "bottom",
+            switchRowCol: false,
+          },
+          anchorFromRect: () => ({
+            ...grid.anchorAt(chartLeft, chartTop, 440, 260),
+            left: chartLeft,
+            top: chartTop,
+            width: 440,
+            height: 260,
+            editAs: "twoCell",
+          }),
+        });
+      } catch {
+        return null;
+      }
     }
 
     function parseFiniteParam(raw, { integer = false } = {}) {
@@ -166,8 +170,8 @@
         if (integer && !Number.isInteger(raw)) return null;
         return raw;
       }
-      if (raw === null || raw === undefined) return null;
-      const text = String(raw).trim();
+      if (typeof raw !== "string") return null;
+      const text = raw.trim();
       if (!text) return null;
       const v = Number(text);
       if (!Number.isFinite(v)) return null;
@@ -259,10 +263,18 @@
         }
         const built = buildOutputCells(answer.rows, 1, 1);
         let targetSheet = "";
+        let newSheetError = "";
         await enqueueWorkspaceHistoryOp(async () => {
           await drainInFlightSheetWork();
           commitIfEditing?.();
-          if (Object.keys(sheetDataStore).length >= maxSheets) return;
+          if (guard && !guard.guardStructure()) {
+            newSheetError = "통합 문서 구조가 보호되어 새 시트를 추가할 수 없습니다.";
+            return;
+          }
+          if (Object.keys(sheetDataStore).length >= maxSheets) {
+            newSheetError = `시트는 ${maxSheets}개까지 만들 수 있습니다.`;
+            return;
+          }
           targetSheet = nextSheetName(answer.title || meta.label || "분석 결과");
           const change = sheetHistory.begin({ addsSheets: true, parts: ["sheetRowCounts", "sheetOrder", "sheetLayout"] });
           sheetDataStore[targetSheet] = built.cells;
@@ -276,7 +288,7 @@
           });
           sheetHistory.commit(change);
         });
-        if (!targetSheet) return { ok: false, error: `시트는 ${maxSheets}개까지 만들 수 있습니다.` };
+        if (!targetSheet) return { ok: false, error: newSheetError || `시트는 ${maxSheets}개까지 만들 수 있습니다.` };
         await switchSheet?.(targetSheet);
         host.__EASYOFFICE_SHEET_CHART_UI__?.syncLayer?.();
         say(`데이터 분석 완료: ${meta.label}`);
