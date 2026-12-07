@@ -276,6 +276,8 @@ pub fn unpack_pptx_rich(bytes: &[u8]) -> Result<RichSlideDeck, EasyOfficeError> 
                     }
                     if ln == "transition" {
                         in_tr = false;
+                    } else if in_tr {
+                        tr.on_child_end();
                     }
                     if sp_d == Some(d) && ln == "spTree" {
                         sp_d = None;

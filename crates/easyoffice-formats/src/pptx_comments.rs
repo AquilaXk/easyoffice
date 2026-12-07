@@ -406,7 +406,7 @@ struct OpenModernComment {
     text: String,
     para_count: usize,
     too_long: bool,
-    replies: Vec<OpenModernComment>,
+    replies: Vec<SlideComment>,
 }
 
 impl OpenModernComment {
@@ -432,6 +432,18 @@ impl OpenModernComment {
         }
     }
 
+    fn into_comment(self, authors: &HashMap<String, String>) -> Option<SlideComment> {
+        let author = self.author_id.as_deref().and_then(|id| authors.get(id))?;
+        if self.too_long || self.text.trim().is_empty() {
+            return None;
+        }
+        Some(SlideComment {
+            author: author.clone(),
+            text: self.text,
+            date: clean_iso_comment_date(&self.date),
+        })
+    }
+
     fn finish(
         self,
         authors: &HashMap<String, String>,
@@ -442,18 +454,22 @@ impl OpenModernComment {
             loss.over_limit += 1;
             return;
         }
-        let resolved = self.author_id.as_deref().and_then(|id| authors.get(id));
-        match resolved {
-            Some(author) if !self.too_long && !self.text.trim().is_empty() => {
+        match self.into_comment(authors) {
+            Some(comment) => {
                 loss.kept += 1;
-                out.push(SlideComment {
-                    author: author.clone(),
-                    text: self.text,
-                    date: clean_iso_comment_date(&self.date),
-                });
+                out.push(comment);
             }
-            _ => loss.unreadable += 1,
+            None => loss.unreadable += 1,
         }
+    }
+}
+
+fn push_slide_comment(comment: SlideComment, out: &mut Vec<SlideComment>, loss: &mut CommentLoss) {
+    if out.len() >= MAX_SLIDE_COMMENTS || loss.kept as usize >= MAX_DECK_COMMENTS {
+        loss.over_limit += 1;
+    } else {
+        loss.kept += 1;
+        out.push(comment);
     }
 }
 
@@ -465,10 +481,16 @@ fn push_modern_reply(
     loss: &mut CommentLoss,
 ) {
     if let Some(cm) = open_cm.as_mut() {
-        if cm.replies.len() >= MAX_SLIDE_COMMENTS {
+        let remaining = MAX_SLIDE_COMMENTS
+            .saturating_sub(out.len())
+            .min(MAX_DECK_COMMENTS.saturating_sub(loss.kept as usize));
+        if cm.replies.len() >= remaining {
             loss.over_limit += 1;
-        } else {
-            cm.replies.push(reply);
+            return;
+        }
+        match reply.into_comment(authors) {
+            Some(comment) => cm.replies.push(comment),
+            None => loss.unreadable += 1,
         }
     } else {
         reply.finish(authors, out, loss);
@@ -496,30 +518,43 @@ pub(crate) fn read_modern_comments(
     let mut reader = XmlReader::unbounded(xml);
     let mut open_cm: Option<OpenModernComment> = None;
     let mut open_reply: Option<OpenModernComment> = None;
+    let (mut nested_cm, mut nested_reply) = (0usize, 0usize);
     let (mut in_tx, mut in_t) = (false, false);
     while let Some(event) = reader.next_event()? {
         match event {
             XmlEvent::Start { name, attrs } => match local_name(name) {
-                "cm" if open_cm.is_none() => {
-                    let cur = OpenModernComment::from_attrs(&attrs);
-                    if reader.last_start_was_empty() {
-                        cur.finish(authors, out, loss);
+                "cm" => {
+                    if open_cm.is_none() {
+                        let cur = OpenModernComment::from_attrs(&attrs);
+                        if reader.last_start_was_empty() {
+                            cur.finish(authors, out, loss);
+                        } else {
+                            open_cm = Some(cur);
+                        }
                     } else {
-                        open_cm = Some(cur);
+                        nested_cm += 1;
                     }
                 }
-                "reply" if open_reply.is_none() => {
-                    let cur = OpenModernComment::from_attrs(&attrs);
-                    if reader.last_start_was_empty() {
-                        push_modern_reply(&mut open_cm, cur, authors, out, loss);
+                "reply" if nested_cm == 0 => {
+                    if open_reply.is_none() {
+                        let cur = OpenModernComment::from_attrs(&attrs);
+                        if reader.last_start_was_empty() {
+                            push_modern_reply(&mut open_cm, cur, authors, out, loss);
+                        } else {
+                            open_reply = Some(cur);
+                        }
                     } else {
-                        open_reply = Some(cur);
+                        nested_reply += 1;
                     }
                 }
-                "txBody" if open_reply.is_some() || open_cm.is_some() => {
+                "txBody"
+                    if nested_cm == 0
+                        && nested_reply == 0
+                        && (open_reply.is_some() || open_cm.is_some()) =>
+                {
                     in_tx = !reader.last_start_was_empty();
                 }
-                "p" if in_tx => {
+                "p" if in_tx && nested_cm == 0 && nested_reply == 0 => {
                     if let Some(cur) = open_reply.as_mut().or(open_cm.as_mut()) {
                         if cur.para_count > 0 {
                             cur.push_text("\n");
@@ -527,43 +562,54 @@ pub(crate) fn read_modern_comments(
                         cur.para_count += 1;
                     }
                 }
-                "br" if in_tx => {
+                "br" if in_tx && nested_cm == 0 && nested_reply == 0 => {
                     if let Some(cur) = open_reply.as_mut().or(open_cm.as_mut()) {
                         cur.push_text("\n");
                     }
                 }
-                "t" if in_tx => in_t = !reader.last_start_was_empty(),
+                "t" if in_tx && nested_cm == 0 && nested_reply == 0 => {
+                    in_t = !reader.last_start_was_empty();
+                }
                 _ => {}
             },
-            XmlEvent::Text(piece) if in_t => {
+            XmlEvent::Text(piece) if in_t && nested_cm == 0 && nested_reply == 0 => {
                 if let Some(cur) = open_reply.as_mut().or(open_cm.as_mut()) {
                     cur.push_text(&piece);
                 }
             }
             XmlEvent::End(name) => match local_name(name) {
-                "t" => in_t = false,
-                "txBody" => {
+                "t" if nested_cm == 0 && nested_reply == 0 => in_t = false,
+                "txBody" if nested_cm == 0 && nested_reply == 0 => {
                     in_tx = false;
                     in_t = false;
                 }
-                "reply" => {
-                    in_tx = false;
-                    in_t = false;
-                    if let Some(r) = open_reply.take() {
-                        push_modern_reply(&mut open_cm, r, authors, out, loss);
+                "reply" if nested_cm == 0 => {
+                    if nested_reply > 0 {
+                        nested_reply -= 1;
+                    } else {
+                        in_tx = false;
+                        in_t = false;
+                        if let Some(r) = open_reply.take() {
+                            push_modern_reply(&mut open_cm, r, authors, out, loss);
+                        }
                     }
                 }
                 "cm" => {
-                    in_tx = false;
-                    in_t = false;
-                    if let Some(r) = open_reply.take() {
-                        push_modern_reply(&mut open_cm, r, authors, out, loss);
-                    }
-                    if let Some(mut c) = open_cm.take() {
-                        let replies = std::mem::take(&mut c.replies);
-                        c.finish(authors, out, loss);
-                        for r in replies {
-                            r.finish(authors, out, loss);
+                    if nested_cm > 0 {
+                        nested_cm -= 1;
+                    } else {
+                        in_tx = false;
+                        in_t = false;
+                        nested_reply = 0;
+                        if let Some(r) = open_reply.take() {
+                            push_modern_reply(&mut open_cm, r, authors, out, loss);
+                        }
+                        if let Some(mut c) = open_cm.take() {
+                            let replies = std::mem::take(&mut c.replies);
+                            c.finish(authors, out, loss);
+                            for r in replies {
+                                push_slide_comment(r, out, loss);
+                            }
                         }
                     }
                 }

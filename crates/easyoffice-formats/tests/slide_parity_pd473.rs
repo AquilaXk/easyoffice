@@ -1106,3 +1106,170 @@ fn odp_single_oversized_utf8_text_node_is_bounded_on_char_boundary() {
         assert_eq!(run_bytes, 32_766);
     }
 }
+
+#[test]
+fn pptx_modern_comments_unreadable_replies_do_not_starve_valid_replies_and_merge_with_legacy() {
+    let mut deck = single_slide(vec![]);
+    deck.slides[0].ext.comments = vec![
+        SlideComment {
+            author: "김하나".into(),
+            text: "부모 본문".into(),
+            date: "2026-12-07T09:15:00.250".into(),
+        },
+        SlideComment {
+            author: "이둘".into(),
+            text: "보조 작성자".into(),
+            date: String::new(),
+        },
+    ];
+    let dual = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack dual");
+
+    // 1) Coexisting legacy + modern where replyLst precedes txBody deduplicates parent 1-for-1 and appends replies.
+    let standard_coexist_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<p188:cmLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" ",
+        "xmlns:p188=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\">",
+        "<p188:cm id=\"{c1}\" authorId=\"{00000000-0000-4000-8000-000000000001}\" created=\"2026-12-07T09:15:00.250Z\">",
+        "<p188:pos x=\"10\" y=\"10\"/>",
+        "<p188:replyLst>",
+        "<p188:reply id=\"{r1}\" authorId=\"{00000000-0000-4000-8000-000000000002}\" created=\"2026-12-07T10:00:00Z\">",
+        "<p188:txBody><a:p><a:r><a:t>선행 답글</a:t></a:r></a:p></p188:txBody>",
+        "</p188:reply>",
+        "</p188:replyLst>",
+        "<p188:txBody><a:p><a:r><a:t>부모 본문</a:t></a:r></a:p></p188:txBody>",
+        "</p188:cm></p188:cmLst>"
+    );
+    let dual_standard = repack_mut(&dual, "ppt/comments/modernComment1.xml", |_| {
+        standard_coexist_xml.to_string()
+    });
+    let opened_dual = OoxmlCodec::unpack_pptx_rich(&dual_standard).expect("unpack dual standard");
+    let texts: Vec<&str> = opened_dual.slides[0]
+        .ext
+        .comments
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect();
+    assert_eq!(texts, vec!["부모 본문", "보조 작성자", "선행 답글"]);
+    assert_eq!(opened_dual.settings.comment_loss.kept, 3);
+    assert_eq!(opened_dual.settings.comment_loss.unreadable, 0);
+    assert_eq!(opened_dual.settings.comment_loss.over_limit, 0);
+
+    // Strip legacy comments to test modern-only reader directly.
+    let modern_only_entries: Vec<(String, Vec<u8>)> =
+        ZipArchiveCodec::unpack(&dual, &ZipSecurityPolicy::default())
+            .expect("unpack zip")
+            .into_iter()
+            .filter(|e| e.path != "ppt/comments/comment1.xml")
+            .map(|e| {
+                if e.path == "ppt/slides/_rels/slide1.xml.rels" {
+                    let xml = String::from_utf8(e.data).expect("utf8");
+                    let filtered = xml.replace(
+                        "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments/comment1.xml\"/>",
+                        "",
+                    );
+                    (e.path, filtered.into_bytes())
+                } else {
+                    (e.path, e.data)
+                }
+            })
+            .collect();
+    let modern_only = ZipArchiveCodec::pack(&modern_only_entries).expect("repack modern-only");
+
+    // 2) 10 unreadable replies before (MAX_SLIDE_COMMENTS - 1) valid replies must NOT starve valid replies.
+    let bad_reply = "<p188:reply id=\"{bad}\" authorId=\"{unknown}\"><p188:txBody><a:p><a:r><a:t>무효</a:t></a:r></a:p></p188:txBody></p188:reply>";
+    let good_reply = "<p188:reply id=\"{ok}\" authorId=\"{00000000-0000-4000-8000-000000000002}\"><p188:txBody><a:p><a:r><a:t>유효 답글</a:t></a:r></a:p></p188:txBody></p188:reply>";
+    let mixed_replies_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p188:cmLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:p188=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\"><p188:cm id=\"{{c}}\" authorId=\"{{00000000-0000-4000-8000-000000000001}}\"><p188:pos x=\"10\" y=\"10\"/><p188:replyLst>{}{}</p188:replyLst><p188:txBody><a:p><a:r><a:t>부모 본문</a:t></a:r></a:p></p188:txBody></p188:cm></p188:cmLst>",
+        bad_reply.repeat(10),
+        good_reply.repeat(MAX_SLIDE_COMMENTS - 1),
+    );
+    let starved = repack_mut(&modern_only, "ppt/comments/modernComment1.xml", |_| {
+        mixed_replies_xml.clone()
+    });
+    let opened_starved = OoxmlCodec::unpack_pptx_rich(&starved).expect("unpack starved");
+    assert_eq!(
+        opened_starved.slides[0].ext.comments.len(),
+        MAX_SLIDE_COMMENTS
+    );
+    assert_eq!(opened_starved.slides[0].ext.comments[0].text, "부모 본문");
+    assert_eq!(opened_starved.settings.comment_loss.unreadable, 10);
+    assert_eq!(opened_starved.settings.comment_loss.over_limit, 0);
+
+    // 3) Malformed nested empty <p188:cm/> inside outer <p188:cm> does not prematurely close outer comment.
+    let nested_cm_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<p188:cmLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" ",
+        "xmlns:p188=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\">",
+        "<p188:cm id=\"{outer}\" authorId=\"{00000000-0000-4000-8000-000000000001}\">",
+        "<p188:cm id=\"{inner}\"/>",
+        "<p188:txBody><a:p><a:r><a:t>바깥 본문</a:t></a:r></a:p></p188:txBody>",
+        "</p188:cm></p188:cmLst>"
+    );
+    let nested = repack_mut(&modern_only, "ppt/comments/modernComment1.xml", |_| {
+        nested_cm_xml.to_string()
+    });
+    let opened_nested = OoxmlCodec::unpack_pptx_rich(&nested).expect("unpack nested");
+    assert_eq!(opened_nested.slides[0].ext.comments.len(), 1);
+    assert_eq!(opened_nested.slides[0].ext.comments[0].text, "바깥 본문");
+}
+
+#[test]
+fn pptx_mc_transition_timing_only_choice_and_multi_choice_fallback() {
+    let mut deck = single_slide(vec![]);
+    deck.slides[0].transition = SlideTransition::Fade;
+    deck.slides[0].ext.transition_ms = Some(1500);
+    deck.slides[0].ext.no_click_advance = true;
+    deck.slides[0].ext.advance_after_ms = Some(4000);
+    let base_pptx = OoxmlCodec::pack_pptx_rich(&deck, false).expect("pack");
+
+    // 1) Timing-only Choice (None) with p14:dur must NOT be overwritten by Fallback's <p:fade/>.
+    let timing_only = repack_mut(&base_pptx, "ppt/slides/slide1.xml", |x| {
+        x.replace(
+            "<p:transition spd=\"slow\" p14:dur=\"1500\" advClick=\"0\" advTm=\"4000\"><p:fade/></p:transition>",
+            "<p:transition spd=\"slow\" p14:dur=\"1500\" advClick=\"0\" advTm=\"4000\"/>",
+        )
+    });
+    let opened_none = OoxmlCodec::unpack_pptx_rich(&timing_only).expect("unpack timing-only");
+    assert_eq!(opened_none.slides[0].transition, SlideTransition::None);
+    assert_eq!(opened_none.slides[0].ext.transition_ms, Some(1500));
+    assert!(opened_none.slides[0].ext.no_click_advance);
+    assert_eq!(opened_none.slides[0].ext.advance_after_ms, Some(4000));
+
+    // 2) 3-branch MC (unsupported p159 Choice -> supported p14 Choice with timing -> Fallback):
+    //    winning second Choice's effect, dir, p14:dur, advClick, advTm survive and Fallback is ignored.
+    let multi_choice_xml = concat!(
+        "<mc:Choice xmlns:p159=\"urn:example:p159\" Requires=\"p159\">",
+        "<p:transition spd=\"slow\"><p159:morph option=\"byObject\"/></p:transition></mc:Choice>",
+        "<mc:Choice xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" Requires=\"p14\">",
+        "<p:transition spd=\"slow\" p14:dur=\"1500\" advClick=\"0\" advTm=\"4000\"><p14:vortex dir=\"l\"/></p:transition></mc:Choice>",
+        "<mc:Fallback><p:transition spd=\"slow\" advTm=\"9999\"><p:fade/></p:transition></mc:Fallback>"
+    );
+    let multi_choice = repack_mut(&base_pptx, "ppt/slides/slide1.xml", |x| {
+        let start = x.find("<mc:Choice").expect("choice start");
+        let end = x.find("</mc:AlternateContent>").expect("ac end");
+        format!("{}{multi_choice_xml}{}", &x[..start], &x[end..])
+    });
+    let opened_multi = OoxmlCodec::unpack_pptx_rich(&multi_choice).expect("unpack multi-choice");
+    assert_eq!(opened_multi.slides[0].transition, SlideTransition::Vortex);
+    assert_eq!(
+        opened_multi.slides[0].ext.transition_dir,
+        Some(AnimDir::Left)
+    );
+    assert_eq!(opened_multi.slides[0].ext.transition_ms, Some(1500));
+    assert!(opened_multi.slides[0].ext.no_click_advance);
+    assert_eq!(opened_multi.slides[0].ext.advance_after_ms, Some(4000));
+
+    // 3) Supported Choice with trailing <p:extLst> must still ignore conflicting Fallback.
+    let with_ext_lst = repack_mut(&base_pptx, "ppt/slides/slide1.xml", |x| {
+        x.replace(
+            "<p:fade/></p:transition></mc:Choice><mc:Fallback><p:transition spd=\"slow\" advClick=\"0\" advTm=\"4000\"><p:fade/></p:transition></mc:Fallback>",
+            "<p:fade/><p:extLst><p:ext uri=\"{0000}\"><p15:custom/></p:ext></p:extLst></p:transition></mc:Choice><mc:Fallback><p:transition spd=\"slow\"><p:push dir=\"r\"/></p:transition></mc:Fallback>",
+        )
+    });
+    let opened_ext = OoxmlCodec::unpack_pptx_rich(&with_ext_lst).expect("unpack extLst");
+    assert_eq!(opened_ext.slides[0].transition, SlideTransition::Fade);
+    assert_eq!(opened_ext.slides[0].ext.transition_dir, None);
+    assert_eq!(opened_ext.slides[0].ext.transition_ms, Some(1500));
+    assert!(opened_ext.slides[0].ext.no_click_advance);
+    assert_eq!(opened_ext.slides[0].ext.advance_after_ms, Some(4000));
+}
