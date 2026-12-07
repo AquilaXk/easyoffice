@@ -644,13 +644,23 @@ pub(crate) fn push_odt_paragraph(
     text_styles: &mut StyleTable<OdtTextKey>,
     notes_ctx: &mut OdtNotesContext,
 ) {
-    push_odt_paragraph_with_master(body, p, None, para_styles, text_styles, notes_ctx);
+    let mut unused_toc_masters = Vec::new();
+    push_odt_paragraph_with_master(
+        body,
+        p,
+        None,
+        &mut unused_toc_masters,
+        para_styles,
+        text_styles,
+        notes_ctx,
+    );
 }
 
 pub(crate) fn push_odt_paragraph_with_master(
     body: &mut String,
     p: &RichParagraph,
     master_page: Option<usize>,
+    toc_master_styles: &mut Vec<(String, String, usize)>,
     para_styles: &mut StyleTable<OdtParaKey>,
     text_styles: &mut StyleTable<OdtTextKey>,
     notes_ctx: &mut OdtNotesContext,
@@ -673,7 +683,19 @@ pub(crate) fn push_odt_paragraph_with_master(
         master_page,
     };
     let style_attr = if let Some(role) = p.toc {
-        format!(" text:style-name=\"{}\"", odt_toc_paragraph_style(role, p))
+        let base = odt_toc_paragraph_style(role, p);
+        if let Some(n) = master_page {
+            let derived = format!("{base}_20_Sec{n}");
+            if !toc_master_styles
+                .iter()
+                .any(|(name, _, _)| *name == derived)
+            {
+                toc_master_styles.push((derived.clone(), base, n));
+            }
+            format!(" text:style-name=\"{derived}\"")
+        } else {
+            format!(" text:style-name=\"{base}\"")
+        }
     } else if key == OdtParaKey::default() {
         String::new()
     } else {

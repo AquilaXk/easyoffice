@@ -129,6 +129,7 @@ const PROD_APP_SCRIPTS = [
   "../crates/easyoffice-app/ui/doc-form-controls.js",
   "../crates/easyoffice-app/ui/doc-mailmerge-data.js",
   "../crates/easyoffice-app/ui/doc-dialogs-ext.js",
+  "../crates/easyoffice-app/ui/split-compare.js",
   "../crates/easyoffice-app/ui/doc-notes.js",
   "../crates/easyoffice-app/ui/doc-review-nav.js",
   "../crates/easyoffice-app/ui/doc-notes-ui.js",

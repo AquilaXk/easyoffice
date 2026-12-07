@@ -441,6 +441,7 @@ const JS_ASSETS: &[(&str, &str, &str)] = ui_js_table![
     "slide-themes.js",
     "slide-view-color.js",
     "slide-wordart.js",
+    "split-compare.js",
     "text-case-core.js",
     "theme.js",
     "toolbar-scroll.js",

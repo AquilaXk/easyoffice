@@ -325,7 +325,7 @@ impl DocxWalker {
         self.page_look
             .on_start(name, attrs, self.in_sect_pr, word_blocks::border_line);
         match name {
-            "w:sectPr" => {
+            "w:sectPr" if self.tbl_depth == 0 => {
                 self.section_margins = None;
                 self.section_paper = None;
                 self.section_gutter = 0;
@@ -340,17 +340,17 @@ impl DocxWalker {
                     .and_then(RichSectionBreak::from_wire_name);
             }
             "w:lnNumType" if self.in_sect_pr => self.read_line_numbers(attrs),
-            "w:pgMar" => {
+            "w:pgMar" if self.in_sect_pr => {
                 self.section_margins = page_margins(attrs);
                 self.section_gutter = page_gutter(attrs);
             }
-            "w:pgSz" => self.section_paper = page_paper(attrs),
-            "w:cols" => {
+            "w:pgSz" if self.in_sect_pr => self.section_paper = page_paper(attrs),
+            "w:cols" if self.in_sect_pr => {
                 self.section_cols = parse_docx_cols(attrs);
                 self.col_look.begin(attrs);
             }
             "w:col" if self.in_sect_pr => self.col_look.push_width(attrs),
-            "w:headerReference" | "w:footerReference" => {
+            "w:headerReference" | "w:footerReference" if self.in_sect_pr => {
                 if let Some(rel_id) = attr(attrs, "r:id") {
                     self.frame_refs.push(FrameRef {
                         header: name == "w:headerReference",
@@ -500,7 +500,9 @@ impl DocxWalker {
     }
 
     fn on_end(&mut self, name: &str, resolver: &Resolver<'_>) -> Result<(), EasyOfficeError> {
-        self.page_look.on_end(name);
+        if name != "w:sectPr" || self.tbl_depth == 0 {
+            self.page_look.on_end(name);
+        }
         match name {
             "mc:AlternateContent" => {
                 self.alt_choice_matched.pop();
@@ -528,7 +530,7 @@ impl DocxWalker {
                 self.simple_field = None;
                 self.field_code = None;
             }
-            "w:sectPr" => {
+            "w:sectPr" if self.tbl_depth == 0 => {
                 self.in_sect_pr = false;
                 let ordinal = self.section_types.len();
                 self.section_types.push(self.section_type.take());

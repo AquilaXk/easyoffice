@@ -82,7 +82,7 @@
 | 삽입 ▸ 일러스트레이션 | 도형 | 도형 | 같음 | ui/doc-dialogs-ext.js, PD-427 | 7종 |
 | 삽입 ▸ 일러스트레이션 | 아이콘·3D 모델 | — | 범위 밖 | | 오픈소스 오피스 공통 기능 아님 |
 | 삽입 ▸ 일러스트레이션 | 다이어그램 개체(SmartArt) | — | 범위 밖 | | 편집 지원이 오픈소스 오피스 공통 기능 아님 |
-| 삽입 ▸ 일러스트레이션 | 차트 | 차트 | 같음 | ui/doc-dialogs-ext.js, ui/save-payload.js, rich_doc_chart.rs, PD-427, PD-474 | 4종(세로 막대·가로 막대·꺾은선·원). DOCX `word/charts/chart*.xml` 네이티브 기록·읽기(외부 `c:strCache`/`c:numCache` 포함), 비DOCX 형식 표 폴백 |
+| 삽입 ▸ 일러스트레이션 | 차트 | 차트 | 같음 | ui/doc-dialogs-ext.js, ui/save-payload.js, rich_doc_chart.rs, PD-427, PD-474 | 10종(묶은 세로 막대형·묶은 가로 막대형·꺾은선형·원형·분산형·도넛형·방사형·거품형·주식형·콤보). DOCX `word/charts/chart*.xml` 네이티브 기록·읽기(외부 `c:strCache`/`c:numCache` 포함), 비DOCX 형식 표 폴백 |
 | 삽입 ▸ 일러스트레이션 | 스크린샷 | — | 범위 밖 | | 오픈소스 오피스 공통 기능 아님 |
 | 삽입 ▸ 추가 기능 | 추가 기능 가져오기 | — | 범위 밖 | | 상점·계정 연동 |
 | 삽입 ▸ 미디어 | 온라인 비디오 | — | 범위 밖 | | 네트워크 연결 정책 |

@@ -183,12 +183,17 @@
     const cells = Array.isArray(sheet?.cells) ? sheet.cells : [];
     const rowMap = new Map();
     let maxCol = 0;
+    let colOverflow = false;
     for (const cell of cells) {
       if (!cell || typeof cell !== "object") continue;
       const pos = parseA1Ref(cell.ref);
-      if (!pos || pos.col >= MAX_COLS) continue;
+      if (!pos) continue;
       const val = cellText(cell);
       if (val === "") continue;
+      if (pos.col >= MAX_COLS) {
+        colOverflow = true;
+        continue;
+      }
       let arr = rowMap.get(pos.row);
       if (!arr) {
         arr = [];
@@ -198,7 +203,7 @@
       if (pos.col + 1 > maxCol) maxCol = pos.col + 1;
     }
     const rowNums = Array.from(rowMap.keys()).sort((a, b) => a - b);
-    return { rowMap, rowNums, maxCol };
+    return { rowMap, rowNums, maxCol, colOverflow };
   }
 
   function parseWorkbookSheets(sheets, requestedSheet) {
@@ -221,7 +226,10 @@
         }
       }
     }
-    const { rowMap, rowNums, maxCol } = parsed;
+    const { rowMap, rowNums, maxCol, colOverflow } = parsed;
+    if (colOverflow) {
+      return { error: "열 수가 상한(" + MAX_COLS + "열)을 초과했습니다.", sheetNames, activeSheet: sheetNames[idx] };
+    }
     if (rowNums.length < 2) {
       return { error: "머리글 행과 1건 이상의 데이터 행이 필요합니다.", sheetNames, activeSheet: sheetNames[idx] };
     }
@@ -256,10 +264,16 @@
         sourceBase64,
         maxRows: MAX_RECORDS + 2,
         maxCols: MAX_COLS,
+        strictGridLimits: true,
       };
       const res = await invoke("convert_document_format", JSON.stringify(req));
       if (res?.status !== "OK" || res?.module !== "SHEET" || !Array.isArray(res.sheets)) {
         return { error: res?.error || "통합 문서를 읽지 못했습니다." };
+      }
+      const truncated = Array.isArray(res.warnings)
+        && res.warnings.some((w) => /편집기 격자.*가져오지 않았습니다/.test(String(w)));
+      if (truncated) {
+        return { error: "데이터 원본이 허용 한도(" + MAX_RECORDS + "건 / " + MAX_COLS + "열)를 초과했습니다." };
       }
       return { sheets: res.sheets };
     } catch (err) {

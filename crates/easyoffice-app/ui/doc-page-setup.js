@@ -425,7 +425,11 @@
       const docMeta = host.__EASYOFFICE_SAVE_DOC_META__;
       activeSectionIndex = docMeta?.sectionIndexOfCaret?.(editor) ?? 0;
       const meta = docMeta?.readWordMeta?.(editor.dataset.eoWordMeta);
-      const hasSectionOverride = Boolean(meta?.sectionSetups?.[activeSectionIndex]?.paper || meta?.sectionSetups?.[activeSectionIndex]?.margins);
+      const hasSectionOverride = Boolean(
+        meta?.sectionSetups?.[activeSectionIndex]?.paper
+        || meta?.sectionSetups?.[activeSectionIndex]?.margins
+        || meta?.sectionSetups?.[activeSectionIndex]?.binding,
+      );
       kit.setSelect("doc-ps-apply-to", !isHwp() && !isPages() && (activeSectionIndex > 0 || hasSectionOverride) ? "section" : "whole");
       original = sectionSetupOf(editor, activeSectionIndex);
       populate(original);
@@ -485,6 +489,8 @@
           };
           if ((setup.gutter ?? 0) > 0 || (setup.binding ?? 0) > 0) {
             entry.binding = { kind: BINDING_KINDS[setup.binding] || "single", gutter: setup.gutter ?? 0 };
+          } else if (baseBound || setups.some((s, k) => k !== activeSectionIndex && s.binding && (s.binding.kind !== "single" || s.binding.gutter > 0))) {
+            entry.binding = { kind: "single", gutter: 0 };
           } else {
             delete entry.binding;
           }
@@ -524,16 +530,53 @@
       return true;
     }
 
+    function activeToolbarSection(editor) {
+      if (isHwp() || isPages()) return { secIdx: 0, perSection: false };
+      const docMeta = host.__EASYOFFICE_SAVE_DOC_META__;
+      const meta = docMeta?.readWordMeta?.(editor.dataset.eoWordMeta);
+      if (!Array.isArray(meta?.sectionSetups) || !meta.sectionSetups.some((s) => s?.paper || s?.margins)) {
+        return { secIdx: 0, perSection: false };
+      }
+      return { secIdx: docMeta?.sectionIndexOfCaret?.(editor) ?? 0, perSection: true };
+    }
+
     // Applies `next` (a setup) as the page's, unless it leaves no body, in which case the reason is on the status line.
-    function change(next, label) {
+    function change(next, label, secIdx = null) {
       const mod = activeMod();
       const ed = byId("doc-editor");
-      const refused = violation(next, mod, mod !== "HWP" && ed?.dataset?.eoDocFlavor === "pages");
+      const pages = mod !== "HWP" && ed?.dataset?.eoDocFlavor === "pages";
+      const refused = violation(next, mod, pages);
       if (refused) {
         setFeedback?.(refused);
         return false;
       }
-      applyToEditor(ed, next);
+      const docMeta = host.__EASYOFFICE_SAVE_DOC_META__;
+      const meta = !isHwp() && !pages && docMeta ? docMeta.readWordMeta(ed?.dataset?.eoWordMeta) : null;
+      if (meta && Array.isArray(meta.sectionSetups) && meta.sectionSetups.some((s) => s?.paper || s?.margins)) {
+        const targetIdx = Number.isInteger(secIdx) && secIdx >= 0 ? secIdx : (docMeta.sectionIndexOfCaret?.(ed) ?? 0);
+        const base = current(ed);
+        const count = Math.max(meta.sectionSetups.length, docMeta.sectionCountOf(ed), targetIdx + 1);
+        const setups = meta.sectionSetups.map((s) => ({ ...s }));
+        while (setups.length < count) setups.push({});
+        const basePaper = { width: base.width, height: base.height };
+        const baseMargins = { top: base.top, bottom: base.bottom, header: base.header, footer: base.footer, left: base.left, right: base.right };
+        for (let k = 0; k < setups.length; k += 1) {
+          if (k === targetIdx) continue;
+          if (!setups[k].paper) setups[k].paper = { ...basePaper };
+          if (!setups[k].margins) setups[k].margins = { ...baseMargins };
+        }
+        setups[targetIdx] = {
+          ...setups[targetIdx],
+          paper: { width: next.width, height: next.height },
+          margins: { top: next.top, bottom: next.bottom, header: next.header, footer: next.footer, left: next.left, right: next.right },
+        };
+        meta.sectionSetups = setups;
+        const packed = docMeta.packWordMeta(meta);
+        if (packed) ed.dataset.eoWordMeta = packed;
+        if (targetIdx === 0) applyToEditor(ed, next);
+      } else {
+        applyToEditor(ed, next);
+      }
       setFeedback?.(label);
       return true;
     }
@@ -542,18 +585,20 @@
     function turn() {
       const editor = byId("doc-editor");
       if (!editor || editor.classList.contains("manuscript-grid")) return false;
-      const now = current(editor);
-      return change({ ...now, width: now.height, height: now.width }, "용지 방향");
+      const { secIdx, perSection } = activeToolbarSection(editor);
+      const now = perSection ? sectionSetupOf(editor, secIdx) : current(editor);
+      return change({ ...now, width: now.height, height: now.width }, "용지 방향", perSection ? secIdx : null);
     }
 
     // 여백: the next margin set after the one the page has (the second when it has none of them).
     function nextMargins() {
       const editor = byId("doc-editor");
       if (!editor || editor.classList.contains("manuscript-grid")) return false;
-      const now = current(editor);
+      const { secIdx, perSection } = activeToolbarSection(editor);
+      const now = perSection ? sectionSetupOf(editor, secIdx) : current(editor);
       const presets = [defaultSide(), MARGIN_PRESETS[1], MARGIN_PRESETS[2]];
       const at = presets.findIndex((set) => MARGIN_KEYS.every((key) => set[key] === now[key]));
-      return change({ ...now, ...presets[at >= 0 ? (at + 1) % presets.length : 1] }, "여백");
+      return change({ ...now, ...presets[at >= 0 ? (at + 1) % presets.length : 1] }, "여백", perSection ? secIdx : null);
     }
 
     function bind() {

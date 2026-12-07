@@ -312,3 +312,199 @@ test("PD-474 regressions: multi-exponent ink LaTeX, section-0 이 구역 isolati
   assert.deepEqual(saved.categories, ["Q1, 2026", "Q2, 2026"]);
   assert.deepEqual(saved.series, [{ name: "매출: 국내", values: [100, 150] }]);
 });
+
+test("PD-474 reviewer fixes: section binding single/0 override, toolbar turn/nextMargins sectionSetups sync, 10-kind chart edit, mailmerge strict limits/race/clear, and math clamp/edit-block", async () => {
+  const h = await createRunHarness([p("1구역 본문"), p("2구역 본문")]);
+  h.editor.children[0].dataset.eoSectionBreak = "nextPage";
+  const meta = h.host.__EASYOFFICE_SAVE_DOC_META__;
+  const psCore = h.host.__EASYOFFICE_DOC_PAGE_SETUP_CORE__;
+  const psApi = h.host.__EASYOFFICE_CREATE_DOC_PAGE_SETUP__({
+    document: h.document,
+    activeMod: () => "DOC",
+    withUndo: (fn) => fn(),
+    setFeedback: () => {},
+  });
+
+  // 1. Section 0 has duplex binding + 10mm gutter; Section 1 explicitly clears binding to single/0.
+  const baseWithGutter = {
+    width: 11906, height: 16838,
+    top: 1440, bottom: 1440, header: 720, footer: 720, left: 1440, right: 1440,
+    binding: 1, gutter: 567,
+  };
+  psCore.applyToEditor(h.editor, baseWithGutter);
+  await caretIn(h, h.editor.children[1], 0);
+  assert.equal(psApi.open(), true);
+  byId(h, "doc-ps-apply-to").value = "section";
+  byId(h, "doc-ps-multi").value = "0";
+  byId(h, "doc-ps-gutter-pos").value = "0";
+  byId(h, "doc-ps-gutter").value = "0";
+  assert.equal(psApi.apply(), true);
+  const annAfterBinding = meta.collectDocAnnotations(h.editor);
+  assert.equal(annAfterBinding.sectionSetups.length, 2);
+  assert.equal(annAfterBinding.sectionSetups[0].binding.kind, "duplex");
+  assert.equal(annAfterBinding.sectionSetups[0].binding.gutter, 567);
+  assert.deepEqual(
+    annAfterBinding.sectionSetups[1].binding,
+    { kind: "single", gutter: 0 },
+    "section 1 explicit single/0 binding must survive save payload",
+  );
+  const reopenedBinding = meta.wordMetaPayload(meta.wordMetaOfOpen({ sectionSetups: annAfterBinding.sectionSetups }, "b.docx"));
+  assert.deepEqual(reopenedBinding.sectionSetups[1].binding, { kind: "single", gutter: 0 });
+
+  // 2. Toolbar turn() & nextMargins() must sync sectionSetups[0] (and active section when caret is in section 1)
+  await caretIn(h, h.editor.children[0], 0);
+  assert.equal(psApi.turn(), true);
+  const afterTurn0 = meta.collectDocAnnotations(h.editor);
+  assert.equal(psCore.parse(h.editor.dataset.eoPage).width, 16838);
+  assert.equal(afterTurn0.sectionSetups[0].paper.width, 16838, "sectionSetups[0] must match toolbar landscape turn");
+  assert.equal(afterTurn0.sectionSetups[0].paper.height, 11906);
+  assert.equal(afterTurn0.sectionSetups[1].paper.width, 11906, "section 1 stays portrait");
+
+  const prevLeft0 = afterTurn0.sectionSetups[0].margins.left;
+  assert.equal(psApi.nextMargins(), true);
+  const afterMargins0 = meta.collectDocAnnotations(h.editor);
+  assert.notEqual(afterMargins0.sectionSetups[0].margins.left, prevLeft0, "sectionSetups[0] margins must sync");
+  assert.equal(afterMargins0.sectionSetups[0].margins.left, psCore.parse(h.editor.dataset.eoPage).left);
+
+  await caretIn(h, h.editor.children[1], 0);
+  assert.equal(psApi.turn(), true);
+  const afterTurn1 = meta.collectDocAnnotations(h.editor);
+  assert.equal(afterTurn1.sectionSetups[1].paper.width, 16838, "section 1 turns to landscape");
+  assert.equal(afterTurn1.sectionSetups[0].paper.width, 16838, "section 0 remains unchanged");
+
+  // 3. Non-4-kind chart edit (combo/bubble/stock/scatter/doughnut/radar) preserves chartType & comma/colon names
+  const chartTypeSelect = byId(h, "doc-chart-type");
+  const optValues = Array.from(chartTypeSelect.options || chartTypeSelect.children || []).map((o) => o.value);
+  for (const k of ["column", "bar", "line", "pie", "scatter", "doughnut", "radar", "bubble", "stock", "combo"]) {
+    assert.ok(optValues.includes(k), `#doc-chart-type must include ${k}`);
+  }
+  const ext = h.host.__EASYOFFICE_CREATE_DOC_DIALOGS_EXT__({
+    document: h.document,
+    closeDialog: () => {},
+    openToolDialog: () => {},
+    withDocStyleUndo: (fn) => fn(),
+    computeSmartStats: () => {},
+    renderModuleOutline: () => {},
+    getActiveModule: () => "DOC",
+    getDocRuns: () => h.host.__EASYOFFICE_DOC_RUNS_UI__,
+    setFeedback: () => {},
+  });
+  const comboBlock = {
+    type: "chart",
+    chartType: "combo",
+    title: "복합 실적",
+    legend: "left",
+    categories: ["Q1, 2026", "Q2, 2026"],
+    series: [
+      { name: "매출: 국내", values: [100, 150] },
+      { name: "목표: 연간", values: [120, 180] },
+    ],
+  };
+  const comboNodes = h.host.__EASYOFFICE_FILE_OPEN_UTILS__.buildEditorNodes([comboBlock]);
+  const comboFig = h.document.createElement("figure");
+  comboFig.className = "eo-doc-chart";
+  Object.assign(comboFig.dataset, comboNodes[0].data);
+  h.editor.appendChild(comboFig);
+  ext.openChartDialog(comboFig);
+  assert.equal(byId(h, "doc-chart-type").value, "combo");
+  byId(h, "doc-chart-title-input").value = "복합 실적 (수정)";
+  click(h, "btn-doc-chart-ok");
+  const savedCombo = h.host.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(h.editor).find((b) => b.type === "chart");
+  assert.equal(savedCombo.chartType, "combo", "non-4-kind chartType must not collapse to column");
+  assert.equal(savedCombo.title, "복합 실적 (수정)");
+  assert.deepEqual(savedCombo.categories, ["Q1, 2026", "Q2, 2026"]);
+  assert.deepEqual(savedCombo.series, [
+    { name: "매출: 국내", values: [100, 150] },
+    { name: "목표: 연간", values: [120, 180] },
+  ]);
+
+  // 6. Mail merge .xlsx strict limit & truncation warning fail-closed + 65-col overflow fail-closed
+  const mmData = h.host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
+  let capturedReq = null;
+  const truncRes = await mmData.decodeXlsxForMailMerge(
+    new Uint8Array([80, 75, 3, 4]),
+    "big600.xlsx",
+    async (_cmd, raw) => {
+      capturedReq = JSON.parse(raw);
+      return {
+        status: "OK",
+        module: "SHEET",
+        warnings: ["편집기 격자(최대 502행 × 64열) 밖의 셀 98개는 가져오지 않았습니다."],
+        sheets: [{ name: "Sheet1", cells: [{ ref: "A1", raw: "이름" }, { ref: "A2", raw: "김" }] }],
+      };
+    },
+    () => "UEsDBA==",
+    () => "",
+  );
+  assert.equal(capturedReq.strictGridLimits, true, "decodeXlsxForMailMerge must request strictGridLimits");
+  assert.ok(truncRes.error, "grid truncation warning must fail closed");
+  const col65 = mmData.parseWorkbookSheets([{
+    name: "Wide",
+    cells: [{ ref: "A1", raw: "이름" }, { ref: "A2", raw: "김" }, { ref: "BM1", raw: "초과열" }],
+  }]);
+  assert.ok(col65.error, "65th column (BM) must fail closed");
+
+  // 7a. Switching to empty sheet clears previous mergeRecords & rows so stale records cannot merge
+  const coverPlusData = [
+    { name: "표지", cells: [{ ref: "A1", raw: "안내" }] },
+    {
+      name: "수신자",
+      cells: [
+        { ref: "A1", raw: "이름" },
+        { ref: "A2", raw: "정하늘" },
+        { ref: "A3", raw: "한지우" },
+      ],
+    },
+  ];
+  assert.equal(ext.loadMergeWorkbookSheets(coverPlusData, ""), true);
+  assert.equal(byId(h, "doc-mailmerge-nav").hidden, false);
+  assert.equal(byId(h, "btn-doc-mailmerge-all").hidden, false);
+  assert.equal(ext.loadMergeWorkbookSheets(coverPlusData, "표지"), false);
+  assert.equal(byId(h, "doc-mailmerge-nav").hidden, true, "nav must hide after empty sheet switch");
+  assert.equal(byId(h, "btn-doc-mailmerge-all").hidden, true, "batch merge must hide after empty sheet switch");
+  const clearedVals = Array.from(byId(h, "doc-mailmerge-rows").querySelectorAll(".doc-mm-val")).map((i) => i.value);
+  assert.ok(clearedVals.every((v) => v === ""), "stale field values must be cleared");
+  click(h, "btn-doc-mailmerge-all");
+  assert.match(byId(h, "doc-mailmerge-status").textContent, /연결된 데이터 원본이 없습니다/);
+
+  // 7b. Async .xlsx load race: late response after CSV switch must NOT overwrite CSV records
+  let resolveLateXlsx;
+  h.host.__EASYOFFICE_INVOKE_BACKEND__ = () => new Promise((r) => { resolveLateXlsx = r; });
+  const pendingXlsx = ext.loadMergeXlsxBytes(new Uint8Array([80, 75, 3, 4]), "slow.xlsx");
+  assert.equal(ext.loadMergeDataText("이름,부서\n최수빈,인사팀", "fast.csv"), true);
+  resolveLateXlsx({
+    status: "OK",
+    module: "SHEET",
+    sheets: [{ name: "늦은시트", cells: [{ ref: "A1", raw: "이름" }, { ref: "A2", raw: "덮어쓰기금지" }] }],
+  });
+  assert.equal(await pendingXlsx, false, "stale async xlsx load must be discarded");
+  assert.equal(byId(h, "doc-mailmerge-sheet-row").hidden, true, "CSV load must keep sheet selector hidden");
+  const csvVals = Array.from(byId(h, "doc-mailmerge-rows").querySelectorAll(".doc-mm-val")).map((i) => i.value);
+  assert.ok(csvVals.includes("최수빈"), "CSV record must remain active");
+
+  // 8a. Math insert clamps stale text offset so shortened text node does NOT throw IndexSizeError
+  const mathApi = h.host.__EASYOFFICE_DOC_MATH_EDIT__;
+  const mathEnv = { module: "DOC", editor: h.editor, document: h.document, runs: h.host.__EASYOFFICE_DOC_RUNS_UI__ };
+  await caretIn(h, h.editor.children[0], 5);
+  assert.equal(mathApi.openInkDialog(mathEnv), true);
+  h.editor.children[0].firstChild.nodeValue = "가";
+  byId(h, "doc-math-ink-latex").value = "x^2";
+  click(h, "btn-doc-ink-ok");
+  await flushAsyncTurns(4);
+  assert.equal(h.editor.querySelectorAll(".eo-math").length, 1, "clamped offset inserts without IndexSizeError");
+
+  // 8b. Math commit re-checks edit restriction (guardEditing) at commit time
+  await caretIn(h, h.editor.children[0], 0);
+  assert.equal(mathApi.openInkDialog(mathEnv), true);
+  const origReview = h.host.__EASYOFFICE_DOC_REVIEW_PANE__;
+  h.host.__EASYOFFICE_DOC_REVIEW_PANE__ = { guardEditing: () => true };
+  try {
+    byId(h, "doc-math-ink-latex").value = "y^2";
+    click(h, "btn-doc-ink-ok");
+    await flushAsyncTurns(4);
+    assert.equal(h.editor.querySelectorAll(".eo-math").length, 1, "edit restriction must block commit");
+    assert.match(byId(h, "doc-math-ink-status").textContent, /편집이 제한/);
+  } finally {
+    h.host.__EASYOFFICE_DOC_REVIEW_PANE__ = origReview;
+  }
+});

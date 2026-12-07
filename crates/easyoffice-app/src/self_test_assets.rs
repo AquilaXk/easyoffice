@@ -101,6 +101,10 @@ pub(super) const WEBUI_ASSET_MARKERS: &[(&str, &str)] = &[
         "__EASYOFFICE_CREATE_DOC_DIALOGS_EXT__",
     ),
     (
+        include_str!("../ui/split-compare.js"),
+        "__EASYOFFICE_SPLIT_COMPARE__",
+    ),
+    (
         include_str!("../ui/workspace-scrub.js"),
         "__EASYOFFICE_CREATE_WORKSPACE_SCRUB__",
     ),

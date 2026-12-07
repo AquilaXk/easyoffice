@@ -180,7 +180,12 @@ impl RichDocChart {
         };
         for group in plot_groups(self.kind, n_series) {
             let _ = write!(xml, "<{}>{}", group.tag, group.header);
-            for idx in group.series {
+            let series_range = if self.kind == ChartKind::Bubble {
+                0..n_series
+            } else {
+                group.series
+            };
+            for idx in series_range {
                 let Some(ser) = self.series.get(idx) else {
                     break;
                 };
@@ -427,6 +432,11 @@ pub(crate) fn parse_docx_chart_xml(
                     "t" | "v" if title_d > 0 => {
                         txt = DocChartText::Title;
                         buf.clear();
+                    }
+                    "barChart" | "bar3DChart"
+                        if plot_d > 0 && kind == Some(ChartKind::Line) && !series.is_empty() =>
+                    {
+                        kind = Some(ChartKind::Combo);
                     }
                     "barChart" | "bar3DChart" if plot_d > 0 && kind.is_none() => {
                         kind = Some(ChartKind::Column);

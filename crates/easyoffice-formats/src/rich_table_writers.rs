@@ -433,9 +433,10 @@ fn push_odt_cell_content(body: &mut String, cell: &str, cell_links: &[TableCellL
     }
 }
 
-pub(crate) fn push_odt_table(
+pub(crate) fn push_odt_table_with_style(
     body: &mut String,
     table: &RichTable,
+    table_style: Option<&str>,
     table_styles: &mut OdtTableStyles,
     para_styles: &mut StyleTable<OdtParaKey>,
     text_styles: &mut StyleTable<OdtTextKey>,
@@ -452,7 +453,11 @@ pub(crate) fn push_odt_table(
     let mut image_cursor = 0usize;
     let mut para_cursor = 0usize;
     let cols = table.column_count().max(1);
-    body.push_str("<table:table>");
+    if let Some(style_name) = table_style {
+        body.push_str(&format!("<table:table table:style-name=\"{style_name}\">"));
+    } else {
+        body.push_str("<table:table>");
+    }
     if let Some(widths) = col_widths {
         let mut idx = 0usize;
         while idx < widths.len() {

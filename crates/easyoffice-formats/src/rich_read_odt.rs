@@ -388,6 +388,8 @@ struct OdtWalker<'a> {
     link: Option<String>,
     /// The last paragraph that held no text asked for a page break; the next one carries it.
     pending_page_break: bool,
+    /// Pending `style:master-page-name` carried from an empty paragraph or table start to the next emitted block.
+    pending_master_page: Option<String>,
     /// Header and footer text: a page-number field is kept as a field run.
     frame_mode: bool,
     in_field: bool,
@@ -451,6 +453,7 @@ impl<'a> OdtWalker<'a> {
             text_budget: DecodeBudget::new(),
             link: None,
             pending_page_break: false,
+            pending_master_page: None,
             frame_mode: false,
             in_field: false,
             notes: OdtNotesState::default(),
@@ -545,6 +548,14 @@ impl<'a> OdtWalker<'a> {
                 if self.tbl_depth == 1 {
                     self.table.reset();
                     self.table_state.reset();
+                    if let Some(mp) = attr(attrs, "table:style-name")
+                        .and_then(|n| self.styles.get(n.as_ref()))
+                        .and_then(|s| s.master_page_name.clone())
+                    {
+                        if !self.frame_mode {
+                            self.pending_master_page = Some(mp);
+                        }
+                    }
                 }
             }
             "table:table-column" if self.tbl_depth == 1 => {
@@ -722,6 +733,9 @@ impl<'a> OdtWalker<'a> {
             "table:table" => {
                 self.tbl_depth = self.tbl_depth.saturating_sub(1);
                 if self.tbl_depth == 0 && !self.table.is_empty() {
+                    if let Some(mp) = self.pending_master_page.take() {
+                        self.record_section_master_page(mp);
+                    }
                     self.text_budget.charge_block(0, "ODT 표")?;
                     let (mut table, dropped) =
                         std::mem::take(&mut self.table).finish(&mut self.text_budget)?;
@@ -788,6 +802,14 @@ impl<'a> OdtWalker<'a> {
         Ok(())
     }
 
+    fn record_section_master_page(&mut self, mp: String) {
+        if !self.frame_mode
+            && self.section_master_pages.len() <= crate::rich_word_features::MAX_SECTION_BREAKS
+        {
+            self.section_master_pages.push((self.blocks.len(), mp));
+        }
+    }
+
     fn finish_paragraph(&mut self) -> Result<(), EasyOfficeError> {
         let Some(mut p) = self.paras.pop() else {
             return Ok(());
@@ -821,14 +843,19 @@ impl<'a> OdtWalker<'a> {
             });
         } else if text.trim().is_empty() && !has_special_run {
             self.pending_page_break |= p.style.page_break_before;
-        } else {
             if let Some(mp) = p.style.master_page_name.take() {
-                if !self.frame_mode
-                    && self.section_master_pages.len()
-                        <= crate::rich_word_features::MAX_SECTION_BREAKS
-                {
-                    self.section_master_pages.push((self.blocks.len(), mp));
+                if !self.frame_mode {
+                    self.pending_master_page = Some(mp);
                 }
+            }
+        } else {
+            if let Some(mp) = p
+                .style
+                .master_page_name
+                .take()
+                .or_else(|| self.pending_master_page.take())
+            {
+                self.record_section_master_page(mp);
             }
             self.text_budget.charge_block(0, "ODT 문단")?;
             let (list, task_checked, list_level, list_number) = if p.outline > 0 || p.toc.is_some()
@@ -877,7 +904,10 @@ impl<'a> OdtWalker<'a> {
                 ..RichParagraph::default()
             }));
         }
-        if self.tbl_depth == 0 {
+        if self.tbl_depth == 0 && !images.is_empty() {
+            if let Some(mp) = self.pending_master_page.take() {
+                self.record_section_master_page(mp);
+            }
             self.blocks.extend(images.into_iter().map(RichBlock::Image));
         }
         self.span_fmts.clear();

@@ -83,7 +83,7 @@
       const entry = {};
       if (s.paper) entry.paper = s.paper;
       if (s.margins) entry.margins = s.margins;
-      if (s.binding && (s.binding.kind !== "single" || s.binding.gutter > 0)) entry.binding = s.binding;
+      if (s.binding) entry.binding = s.binding;
       if (Object.hasOwn(s, "pageBorder")) entry.pageBorder = s.pageBorder ? pageBorderPayload(s.pageBorder) : null;
       return entry;
     });

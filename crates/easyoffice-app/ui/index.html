@@ -5453,10 +5453,16 @@
           <div class="dialog-row">
             <label class="dialog-label" for="doc-chart-type">종류</label>
             <select id="doc-chart-type" class="sb-combo dialog-select">
-              <option value="column" selected>세로 막대형</option>
-              <option value="bar">가로 막대형</option>
+              <option value="column" selected>묶은 세로 막대형</option>
+              <option value="bar">묶은 가로 막대형</option>
               <option value="line">꺾은선형</option>
               <option value="pie">원형</option>
+              <option value="scatter">분산형</option>
+              <option value="doughnut">도넛형</option>
+              <option value="radar">방사형</option>
+              <option value="bubble">거품형</option>
+              <option value="stock">주식형</option>
+              <option value="combo">콤보</option>
             </select>
             <label class="dialog-label" for="doc-chart-legend">범례</label>
             <select id="doc-chart-legend" class="sb-combo dialog-select">
@@ -6546,6 +6552,7 @@
     <script src="./doc-form-controls.js"></script>
     <script src="./doc-mailmerge-data.js"></script>
     <script src="./doc-dialogs-ext.js"></script>
+    <script src="./split-compare.js"></script>
     <script src="./workspace-tools.js"></script>
     <script src="./workspace-panels.js"></script>
     <script src="./sheet-pivot-model.js"></script>

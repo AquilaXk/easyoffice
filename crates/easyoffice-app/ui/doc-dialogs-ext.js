@@ -93,8 +93,10 @@
     let mergeRecords = [];
     let mergeRecordIdx = 0;
     let mergePreviewOn = false;
+    let mergeLoadSeq = 0;
     let editingShapeFig = null;
     let editingChartFig = null;
+    let editingChartOriginalType = "";
     let bound = false;
 
     function addMergeFieldRow(name, val) {
@@ -156,7 +158,21 @@
       box.textContent = mmData?.formatRecordPreview ? mmData.formatRecordPreview(editorText, map, replaceTokensInText) : replaceTokensInText(editorText, map);
     }
 
+    function clearMergeRecords() {
+      mergeRecords = [];
+      mergeRecordIdx = 0;
+      const list = $("doc-mailmerge-rows");
+      if (list) {
+        list.replaceChildren();
+        const tokens = collectMergeTokens($("doc-editor"));
+        const keys = tokens.length > 0 ? tokens : DEFAULT_MERGE_FIELDS;
+        for (const key of keys) addMergeFieldRow(key, "");
+      }
+      syncMergeRecordUi();
+    }
+
     function loadMergeDataText(rawText, fileName) {
+      mergeLoadSeq += 1;
       const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
       const res = mmData?.parseDataSourceText?.(rawText, fileName);
       const st = $("doc-mailmerge-status");
@@ -195,7 +211,12 @@
       row.hidden = false;
     }
 
-    function loadMergeWorkbookSheets(sheets, sheetName) {
+    function loadMergeWorkbookSheets(sheets, sheetName, outerSeq) {
+      if (Number.isInteger(outerSeq)) {
+        if (outerSeq !== mergeLoadSeq) return false;
+      } else {
+        mergeLoadSeq += 1;
+      }
       const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
       const res = mmData?.parseWorkbookSheets?.(sheets, sheetName);
       const st = $("doc-mailmerge-status");
@@ -204,6 +225,7 @@
         syncMergeSheetUi(res.sheetNames, res.activeSheet);
       }
       if (!res || res.error) {
+        clearMergeRecords();
         if (st) st.textContent = res?.error || "시트 데이터를 읽지 못했습니다.";
         return false;
       }
@@ -214,7 +236,8 @@
       return true;
     }
 
-    async function loadMergeXlsxBytes(bytes, fileName) {
+    async function loadMergeXlsxBytes(bytes, fileName, outerSeq) {
+      const seq = Number.isInteger(outerSeq) ? outerSeq : (mergeLoadSeq += 1);
       const st = $("doc-mailmerge-status");
       const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
       const decoded = await mmData?.decodeXlsxForMailMerge?.(
@@ -224,15 +247,17 @@
         host.__EASYOFFICE_SHEET_UTILS__?.bytesToBase64,
         host.btoa,
       );
+      if (seq !== mergeLoadSeq) return false;
       if (!decoded || decoded.error) {
         if (st) st.textContent = decoded?.error || "통합 문서를 읽지 못했습니다.";
         return false;
       }
-      return loadMergeWorkbookSheets(decoded.sheets, "");
+      return loadMergeWorkbookSheets(decoded.sheets, "", seq);
     }
 
     function openMailMergeDialog(onSubmit) {
       bind();
+      mergeLoadSeq += 1;
       pendingMailMergeRun = onSubmit;
       mergePreviewOn = false;
       const editor = $("doc-editor");
@@ -488,21 +513,73 @@
       setFeedback?.(target ? "도형 서식 수정 완료" : "도형 삽입 완료");
     }
 
-    function parseChartInputs() {
-      const rawCats = $("doc-chart-categories")?.value || $("doc-chart-categories")?.textContent || "";
-      const categories = String(rawCats)
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const rawSeries = $("doc-chart-series")?.value || $("doc-chart-series")?.textContent || "";
+    function readChartJson(ds) {
+      if (!ds?.eoChartJson) return null;
+      try {
+        const parsed = JSON.parse(ds.eoChartJson);
+        if (!Array.isArray(parsed?.categories) || !Array.isArray(parsed?.series)) return null;
+        const categories = parsed.categories.map((c) => String(c ?? "").trim()).filter(Boolean).slice(0, 256);
+        const series = parsed.series.slice(0, 32).map((s, idx) => ({
+          name: String(s?.name ?? "").trim() || ("계열 " + (idx + 1)),
+          values: Array.isArray(s?.values) ? s.values.slice(0, 256).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [],
+        })).filter((s) => s.values.length > 0);
+        return categories.length > 0 && series.length > 0 ? { categories, series } : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function formatChartCategories(categories) {
+      return categories.map((c) => (/[,"]/.test(c) ? "\"" + c.replace(/"/g, "\"\"") + "\"" : c)).join(", ");
+    }
+
+    function parseChartCategories(raw) {
+      const s = String(raw || "");
+      const out = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < s.length; i += 1) {
+        const ch = s[i];
+        if (inQuotes) {
+          if (ch === "\"") {
+            if (s[i + 1] === "\"") { cur += "\""; i += 1; }
+            else inQuotes = false;
+          } else cur += ch;
+        } else if (ch === "\"" && cur.trim() === "") {
+          inQuotes = true;
+          cur = "";
+        } else if (ch === ",") {
+          const item = cur.trim();
+          if (item) out.push(item);
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      const last = cur.trim();
+      if (last) out.push(last);
+      return out;
+    }
+
+    function parseChartSeries(raw) {
       const series = [];
-      for (const line of String(rawSeries).split("\n")) {
-        const idx = line.indexOf(":");
+      for (const line of String(raw || "").split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t) continue;
+        const idx = t.lastIndexOf(":");
         if (idx < 0) continue;
-        const name = line.slice(0, idx).trim();
-        const values = line.slice(idx + 1).split(",").map((v) => Number(v.trim())).filter(Number.isFinite);
+        const name = t.slice(0, idx).trim();
+        const values = t.slice(idx + 1).split(",").map((v) => Number(v.trim())).filter(Number.isFinite);
         if (name && values.length > 0) series.push({ name, values });
       }
+      return series;
+    }
+
+    function parseChartInputs() {
+      const rawCats = $("doc-chart-categories")?.value || $("doc-chart-categories")?.textContent || "";
+      const categories = parseChartCategories(rawCats);
+      const rawSeries = $("doc-chart-series")?.value || $("doc-chart-series")?.textContent || "";
+      const series = parseChartSeries(rawSeries);
       return { categories, series, rawCats: String(rawCats).trim(), rawSeries: String(rawSeries).trim() };
     }
 
@@ -588,12 +665,26 @@
       if (isDocEditBlocked()) return;
       editingChartFig = existingFig?.classList?.contains?.("eo-doc-chart") ? existingFig : null;
       const ds = editingChartFig?.dataset || {};
-      if ($("doc-chart-type")) $("doc-chart-type").value = ds.eoChart || "column";
+      const typeSel = $("doc-chart-type");
+      const origType = ds.eoChart || "column";
+      editingChartOriginalType = editingChartFig ? origType : "";
+      if (typeSel) {
+        typeSel.value = origType;
+        if (typeSel.value !== origType) {
+          const opts = Array.from(typeSel.options || typeSel.children || []);
+          if (!opts.some((o) => o.value === origType)) typeSel.value = opts[0]?.value || "column";
+        }
+      }
       if ($("doc-chart-legend")) $("doc-chart-legend").value = CHART_LEGENDS.has(ds.eoChartLegend) ? ds.eoChartLegend : "right";
       if ($("doc-chart-title-input")) $("doc-chart-title-input").value = ds.eoChartTitle || (editingChartFig ? editingChartFig.querySelector(".eo-doc-chart-title")?.textContent || "차트" : "분기별 실적");
-      if ($("doc-chart-categories")) $("doc-chart-categories").value = ds.eoChartCats || "1분기, 2분기, 3분기";
+      const structured = readChartJson(ds);
+      const catsText = structured ? formatChartCategories(structured.categories) : (ds.eoChartCats || "1분기, 2분기, 3분기");
+      const seriesText = structured
+        ? structured.series.map((s) => s.name + ": " + s.values.join(", ")).join("\n")
+        : (ds.eoChartSeries || "실적: 40, 65, 90");
+      if ($("doc-chart-categories")) $("doc-chart-categories").value = catsText;
       const seriesEl = $("doc-chart-series");
-      if (seriesEl) seriesEl.value = ds.eoChartSeries || seriesEl.value || seriesEl.textContent || "실적: 40, 65, 90";
+      if (seriesEl) seriesEl.value = editingChartFig ? seriesText : (seriesEl.value || seriesEl.textContent || seriesText);
       if ($("doc-chart-alt")) $("doc-chart-alt").value = ds.eoAlt || "";
       const delBtn = $("btn-doc-chart-delete");
       if (delBtn) delBtn.hidden = !editingChartFig;
@@ -607,10 +698,16 @@
       const editor = $("doc-editor");
       if (!editor || isDocEditBlocked()) {
         editingChartFig = null;
+        editingChartOriginalType = "";
         closeDialog?.("doc-chart-dialog");
         return;
       }
-      const chartType = $("doc-chart-type")?.value || "column";
+      const typeSel = $("doc-chart-type");
+      const selVal = typeSel?.value || "";
+      const hasOrigOption = editingChartOriginalType && Array.from(typeSel?.options || typeSel?.children || []).some((o) => o.value === editingChartOriginalType);
+      const chartType = selVal && (hasOrigOption || !editingChartOriginalType || selVal !== (typeSel?.options?.[0]?.value || "column"))
+        ? selVal
+        : (editingChartOriginalType || "column");
       const legendRaw = $("doc-chart-legend")?.value || "right";
       const legend = CHART_LEGENDS.has(legendRaw) ? legendRaw : "right";
       const title = String($("doc-chart-title-input")?.value || "").trim() || "차트";
@@ -622,6 +719,7 @@
       }
       const target = editingChartFig;
       editingChartFig = null;
+      editingChartOriginalType = "";
       closeDialog?.("doc-chart-dialog");
       withDocStyleUndo(() => {
         const alt = String($("doc-chart-alt")?.value || "").trim().slice(0, 1024);
@@ -702,13 +800,19 @@
           if (st) st.textContent = "데이터 원본 크기가 2 MiB 한도를 초과했습니다.";
           return;
         }
+        const seq = (mergeLoadSeq += 1);
         try {
           if (String(file.name || "").toLowerCase().endsWith(".xlsx")) {
-            await loadMergeXlsxBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+            const buf = new Uint8Array(await file.arrayBuffer());
+            if (seq !== mergeLoadSeq) return;
+            await loadMergeXlsxBytes(buf, file.name, seq);
           } else {
-            loadMergeDataText(await file.text(), file.name);
+            const text = await file.text();
+            if (seq !== mergeLoadSeq) return;
+            loadMergeDataText(text, file.name);
           }
         } catch {
+          if (seq !== mergeLoadSeq) return;
           const st = $("doc-mailmerge-status");
           if (st) st.textContent = "데이터 원본을 읽지 못했습니다.";
         }
@@ -788,6 +892,7 @@
         $(id)?.addEventListener("keydown", (ev) => submitOnEnter(ev, applyChartDialog))
       );
       const cancelMm = () => {
+        mergeLoadSeq += 1;
         pendingMailMergeRun = null;
         closeDialog?.("doc-mailmerge-dialog");
       };
@@ -806,7 +911,10 @@
         syncShapeSwatch(id);
       }
       $("doc-mailmerge-dialog")?.querySelectorAll?.("[data-dialog-close]").forEach((b) => b.addEventListener("click", cancelMm));
-      $("doc-mailmerge-dialog")?.addEventListener("close", () => { pendingMailMergeRun = null; });
+      $("doc-mailmerge-dialog")?.addEventListener("close", () => {
+        mergeLoadSeq += 1;
+        pendingMailMergeRun = null;
+      });
       host.__EASYOFFICE_DOC_FORM_CONTROLS__?.bindEditorInteractions?.(document, { document, runs: typeof getDocRuns === "function" ? getDocRuns() : null });
       const editorEl = $("doc-editor");
       if (editorEl && typeof host.MutationObserver === "function" && editorEl.dataset.eoChartWatch !== "1") {
@@ -832,35 +940,9 @@
       for (const fig of root.querySelectorAll("figure.eo-doc-chart")) {
         if (fig.querySelector("svg")) continue;
         const ds = fig.dataset || {};
-        let cats = [];
-        let series = [];
-        if (ds.eoChartJson) {
-          try {
-            const parsed = JSON.parse(ds.eoChartJson);
-            if (Array.isArray(parsed?.categories) && Array.isArray(parsed?.series)) {
-              cats = parsed.categories.map((c) => String(c ?? "").trim()).filter(Boolean).slice(0, 256);
-              series = parsed.series.slice(0, 32).map((s, idx) => ({
-                name: String(s?.name ?? "").trim() || ("계열 " + (idx + 1)),
-                values: Array.isArray(s?.values) ? s.values.slice(0, 256).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [],
-              })).filter((s) => s.values.length > 0);
-            }
-          } catch {}
-        }
-        if (cats.length === 0 || series.length === 0) {
-          cats = String(ds.eoChartCats || "").split(",").map((s) => s.trim()).filter(Boolean);
-          series = [];
-          for (const line of String(ds.eoChartSeries || "").split(/\r?\n/)) {
-            const t = line.trim();
-            if (!t) continue;
-            const sep = t.indexOf(":");
-            const name = (sep >= 0 ? t.slice(0, sep).trim() : "계열") || "계열";
-            const values = (sep >= 0 ? t.slice(sep + 1) : t).split(",").map((v) => {
-              const n = Number(v.trim());
-              return Number.isFinite(n) ? n : 0;
-            });
-            if (values.length > 0) series.push({ name, values });
-          }
-        }
+        const structured = readChartJson(ds);
+        const cats = structured ? structured.categories : parseChartCategories(ds.eoChartCats || "");
+        const series = structured ? structured.series : parseChartSeries(ds.eoChartSeries || "");
         if (cats.length === 0 || series.length === 0) continue;
         renderDocChartInto(fig, {
           chartType: ds.eoChart || "column",
@@ -868,8 +950,8 @@
           title: ds.eoChartTitle || "차트",
           categories: cats,
           series,
-          rawCats: cats.join(", "),
-          rawSeries: ds.eoChartSeries || "",
+          rawCats: formatChartCategories(cats),
+          rawSeries: ds.eoChartSeries || series.map((s) => s.name + ": " + s.values.join(", ")).join("\n"),
           alt: ds.eoAlt || "",
         });
       }
@@ -890,108 +972,5 @@
     };
   }
 
-  function buildSplitCompareBody(document, mod, ctx) {
-    const body = document.createElement("div");
-    body.className = "split-compare-body";
-    if (mod === "DOC" || mod === "HWP") {
-      const editor = document.getElementById("doc-editor");
-      for (const el of Array.from(editor?.children || [])) {
-        if (ctx.isNonParagraphStudioContainer(el)) continue;
-        const tag = String(el.tagName || "").toUpperCase();
-        if (tag === "TABLE") {
-          const tbl = document.createElement("table");
-          tbl.className = "split-compare-table";
-          for (const srcTr of Array.from(el.querySelectorAll("tr")).slice(0, 20)) {
-            const tr = document.createElement("tr");
-            for (const srcCell of Array.from(srcTr.children).slice(0, 8)) {
-              const td = document.createElement("td");
-              td.textContent = (srcCell.textContent || "").trim();
-              tr.appendChild(td);
-            }
-            tbl.appendChild(tr);
-          }
-          body.appendChild(tbl);
-          continue;
-        }
-        const txt = (el.textContent || "").trim();
-        if (!txt) continue;
-        const p = document.createElement(/^H[1-6]$/.test(tag) ? tag.toLowerCase() : "p");
-        p.textContent = txt;
-        body.appendChild(p);
-      }
-      return body;
-    }
-    if (mod === "SHEET") {
-      const sName = ctx.getActiveSheetName();
-      const map = ctx.sheetDataStore[sName] || {};
-      const tbl = document.createElement("table");
-      tbl.className = "split-compare-table";
-      const utils = host.__EASYOFFICE_SHEET_UTILS__;
-      let maxR = 1, maxC = 1;
-      for (const ref of Object.keys(map)) {
-        const at = ctx.parseCellRefParts?.(ref) || host.__EASYOFFICE_SHEET_GRID_UTILS__?.parseRef?.(ref);
-        if (at) { maxR = Math.min(25, Math.max(maxR, at.row)); maxC = Math.min(8, Math.max(maxC, at.col)); }
-      }
-      for (let r = 1; r <= maxR; r += 1) {
-        const tr = document.createElement("tr");
-        for (let c = 1; c <= maxC; c += 1) {
-          const td = document.createElement("td");
-          const col = utils?.colIndexToLetters ? utils.colIndexToLetters(c - 1) : String.fromCharCode(64 + c);
-          const ent = map[col + r];
-          td.textContent = ent ? String(ent.value ?? ent.formula ?? "") : "";
-          tr.appendChild(td);
-        }
-        tbl.appendChild(tr);
-      }
-      body.appendChild(tbl);
-      return body;
-    }
-    if (mod === "SLIDE") {
-      ctx.slideDeckState.forEach((s, idx) => {
-        const card = document.createElement("div");
-        const h = document.createElement("div");
-        h.className = "split-compare-heading";
-        h.textContent = (idx + 1) + ". " + (s.title || "제목 없음");
-        card.appendChild(h);
-        const sub = [s.lower, s.notes].filter(Boolean).join(" · ");
-        if (sub) {
-          const p = document.createElement("p");
-          p.textContent = sub;
-          card.appendChild(p);
-        }
-        body.appendChild(card);
-      });
-      return body;
-    }
-    const text = String(ctx.extractEditableDocumentText() || "");
-    for (const line of text.split("\n").slice(0, 60)) {
-      if (!line.trim()) continue;
-      const p = document.createElement("p");
-      p.textContent = line;
-      body.appendChild(p);
-    }
-    return body;
-  }
-
-  function syncSplitComparePane(document, stage, ctx) {
-    if (!stage) return;
-    const existing = stage.querySelector(".split-compare-pane");
-    if (stage.dataset.splitView !== "true") {
-      if (existing) existing.remove();
-      return;
-    }
-    const mod = ctx.getActiveModule();
-    const pane = existing || document.createElement("aside");
-    pane.className = "split-compare-pane";
-    pane.dataset.splitCompare = "true";
-    const heading = document.createElement("div");
-    heading.className = "split-compare-heading";
-    const docName = ctx.getWindowBridge?.()?.getDocumentName(mod) || "";
-    heading.textContent = mod === "SHEET" ? ctx.getActiveSheetName() : (docName || document.querySelector("#doc-editor h1")?.textContent?.trim() || "분할 보기");
-    pane.replaceChildren(heading, buildSplitCompareBody(document, mod, ctx));
-    if (!existing) stage.appendChild(pane);
-  }
-
-  host.__EASYOFFICE_SPLIT_COMPARE__ = { syncSplitComparePane };
   host.__EASYOFFICE_CREATE_DOC_DIALOGS_EXT__ = createDocDialogsExt;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

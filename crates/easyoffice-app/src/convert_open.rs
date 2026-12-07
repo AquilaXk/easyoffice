@@ -529,9 +529,14 @@ fn decode_response(
         source_bytes,
         max_rows,
         max_cols,
+        false,
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "decode response carries decoded content, styling, slide deck, grid limits, and strict flag"
+)]
 fn decode_response_with_deck(
     decoded: &DecodedDocument,
     styling: &[(String, SheetStyling)],
@@ -540,6 +545,7 @@ fn decode_response_with_deck(
     source_bytes: usize,
     max_rows: Option<u32>,
     max_cols: Option<u32>,
+    strict_grid_limits: bool,
 ) -> Result<String, EasyOfficeError> {
     let mut warnings = decoded.warnings.clone();
     let (kind, count) = match &decoded.content {
@@ -547,6 +553,13 @@ fn decode_response_with_deck(
         DecodedContent::Workbook(sheets) => {
             let dropped = cells_outside_grid(sheets, max_rows, max_cols);
             if dropped > 0 {
+                if strict_grid_limits {
+                    return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                        "데이터 원본이 허용 한도(최대 {}행 × {}열)를 초과했습니다.",
+                        max_rows.map_or("무제한".to_string(), |m| m.to_string()),
+                        max_cols.map_or("무제한".to_string(), |m| m.to_string()),
+                    )));
+                }
                 warnings.push(format!(
                     "편집기 격자(최대 {}행 × {}열) 밖의 셀 {dropped}개는 가져오지 않았습니다.",
                     max_rows.map_or("무제한".to_string(), |m| m.to_string()),
@@ -848,6 +861,9 @@ impl EasyOfficeIpcRouter {
             }
             let max_rows = limit(entries, "maxRows")?;
             let max_cols = limit(entries, "maxCols")?;
+            let strict_grid_limits = StrictJsonValue::get_field(entries, "strictGridLimits")
+                .and_then(StrictJsonValue::as_bool)
+                .unwrap_or(false);
             let (decoded, styling, slide_deck, was_encrypted, decrypted_pdf_bytes) =
                 match decode_source_with_password(&bytes, source_hint, open_pw)? {
                     PasswordDecodeOutcome::PromptJson(json) => return Ok(json.to_string()),
@@ -867,6 +883,7 @@ impl EasyOfficeIpcRouter {
                 bytes.len(),
                 max_rows,
                 max_cols,
+                strict_grid_limits,
             )?;
             if was_encrypted && out.ends_with('}') {
                 out.pop();

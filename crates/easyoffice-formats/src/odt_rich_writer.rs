@@ -8,13 +8,15 @@ use crate::odt_notes_writer::OdtNotesContext;
 use crate::rich_defaults::RichDefaults;
 use crate::rich_document::frame_paragraph;
 use crate::rich_image::check_document_images;
-use crate::rich_image_writers::{odt_image_paragraph, MediaParts, ODT_PICTURE_NAMESPACES};
+use crate::rich_image_writers::{
+    odt_image_paragraph_with_style, MediaParts, ODT_PICTURE_NAMESPACES,
+};
 use crate::rich_list_writers::{level_of, odt_list_styles_xml, plan_lists, OdtListWriter};
 use crate::rich_page_frame::{
     odt_master_pages, odt_pt, odt_styles_xml, split_horizontal_zones, OdtMasterInput,
 };
 use crate::rich_run_writers::{odt_font_face_decls, odt_text_style_xml, OdtTextKey};
-use crate::rich_table_writers::{push_odt_table, OdtTableStyles};
+use crate::rich_table_writers::{push_odt_table_with_style, OdtTableStyles};
 use crate::rich_toc_writers::{is_toc_block, odt_toc_styles_xml, TocScope};
 use crate::rich_writers::{
     odt_para_style_xml, push_odt_paragraph, push_odt_paragraph_with_master, OdtParaKey, StyleTable,
@@ -102,6 +104,8 @@ pub(crate) fn odt_rich_entries(
     let mut cur_page_section = 0usize;
     let mut pending_section: Option<usize> = None;
     let mut extra_section_indices: Vec<usize> = Vec::new();
+    let mut toc_master_styles: Vec<(String, String, usize)> = Vec::new();
+    let mut table_master_styles: Vec<usize> = Vec::new();
     let mut next_master = |pending: &mut Option<usize>| -> Option<usize> {
         let sec_idx = pending.take()?;
         extra_section_indices.push(sec_idx);
@@ -138,6 +142,7 @@ pub(crate) fn odt_rich_entries(
                     &mut body,
                     p,
                     next_master(&mut pending_section),
+                    &mut toc_master_styles,
                     &mut para_styles,
                     &mut text_styles,
                     &mut notes_ctx,
@@ -158,6 +163,7 @@ pub(crate) fn odt_rich_entries(
                     &mut body,
                     p,
                     next_master(&mut pending_section),
+                    &mut toc_master_styles,
                     &mut para_styles,
                     &mut text_styles,
                     &mut notes_ctx,
@@ -169,33 +175,55 @@ pub(crate) fn odt_rich_entries(
                     }
                 }
             }
-            RichBlock::Table(table) => push_odt_table(
-                &mut body,
-                table,
-                &mut table_styles,
-                &mut para_styles,
-                &mut text_styles,
-                &mut media,
-            ),
+            RichBlock::Table(table) => {
+                let tbl_style = next_master(&mut pending_section).map(|n| {
+                    table_master_styles.push(n);
+                    format!("TblSec{n}")
+                });
+                push_odt_table_with_style(
+                    &mut body,
+                    table,
+                    tbl_style.as_deref(),
+                    &mut table_styles,
+                    &mut para_styles,
+                    &mut text_styles,
+                    &mut media,
+                );
+            }
             RichBlock::Image(img) => {
                 let picture = media.add(ODT_MEDIA_DIR, img);
-                body.push_str(&odt_image_paragraph(img, picture.ordinal, &picture.path));
+                let img_style = next_master(&mut pending_section).map(|n| {
+                    let key = OdtParaKey {
+                        master_page: Some(n),
+                        ..OdtParaKey::default()
+                    };
+                    format!("P{}", para_styles.intern(&key))
+                });
+                body.push_str(&odt_image_paragraph_with_style(
+                    img,
+                    picture.ordinal,
+                    &picture.path,
+                    img_style.as_deref(),
+                ));
             }
             RichBlock::Chart(chart) => {
                 let title_para = crate::RichParagraph {
                     runs: vec![crate::RichRun::plain(chart.fallback_title())],
                     ..crate::RichParagraph::default()
                 };
-                push_odt_paragraph(
+                push_odt_paragraph_with_master(
                     &mut body,
                     &title_para,
+                    next_master(&mut pending_section),
+                    &mut toc_master_styles,
                     &mut para_styles,
                     &mut text_styles,
                     &mut notes_ctx,
                 );
-                push_odt_table(
+                push_odt_table_with_style(
                     &mut body,
                     &chart.fallback_table(),
+                    None,
                     &mut table_styles,
                     &mut para_styles,
                     &mut text_styles,
@@ -223,6 +251,16 @@ pub(crate) fn odt_rich_entries(
     styles.push_str(ODT_TABLE_CELL_P_STYLE);
     if doc.blocks.iter().any(is_toc_block) {
         styles.push_str(&odt_toc_styles_xml());
+    }
+    for (derived, base, n) in &toc_master_styles {
+        styles.push_str(&format!(
+            "<style:style style:name=\"{derived}\" style:family=\"paragraph\" style:parent-style-name=\"{base}\" style:master-page-name=\"Section{n}\"/>"
+        ));
+    }
+    for &n in &table_master_styles {
+        styles.push_str(&format!(
+            "<style:style style:name=\"TblSec{n}\" style:family=\"table\" style:master-page-name=\"Section{n}\"/>"
+        ));
     }
     styles.push_str(&run_styles);
     for (number, cols) in section_styles.iter().enumerate() {

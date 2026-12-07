@@ -214,3 +214,66 @@ fn doc_chart_left_legend_and_section_default_gutter_override_round_trip_via_ipc(
         Some("left")
     );
 }
+
+#[test]
+fn xlsx_mail_merge_strict_grid_limits_reject_600_rows_and_65_cols_fail_closed() {
+    // Build a 600-row xlsx workbook (exceeds 500 records / 502 maxRows)
+    let mut cells_600 = String::from("[{\"ref\":\"A1\",\"raw\":\"이름\"}");
+    for r in 2..=600 {
+        cells_600.push_str(&format!(",{{\"ref\":\"A{r}\",\"raw\":\"수신자{r}\"}}"));
+    }
+    cells_600.push(']');
+    let req_600 = format!(
+        "{{\"sourceFormat\":\"xlsx\",\"targetFormat\":\"xlsx\",\"title\":\"big600\",\"sheets\":[{{\"name\":\"목록\",\"cells\":{cells_600}}}]}}"
+    );
+    let saved_600 = dispatch(&req_600);
+    let b64_600 = field(&saved_600, "convertedBase64")
+        .and_then(StrictJsonValue::as_str)
+        .expect("b64_600");
+
+    // Strict mode MUST reject fail-closed
+    let strict_err = EasyOfficeIpcRouter::dispatch(
+        "convert_document_format",
+        &format!(
+            "{{\"action\":\"decode\",\"fileName\":\"big600.xlsx\",\"sourceBase64\":\"{b64_600}\",\"maxRows\":502,\"maxCols\":64,\"strictGridLimits\":true}}"
+        ),
+    );
+    assert!(
+        strict_err.is_err(),
+        "600-row xlsx with strictGridLimits:true must fail closed"
+    );
+
+    // Non-strict mode still succeeds with the grid truncation warning
+    let non_strict = dispatch(&format!(
+        "{{\"action\":\"decode\",\"fileName\":\"big600.xlsx\",\"sourceBase64\":\"{b64_600}\",\"maxRows\":502,\"maxCols\":64}}"
+    ));
+    let warnings = field(&non_strict, "warnings")
+        .and_then(StrictJsonValue::as_array)
+        .expect("warnings");
+    assert!(warnings.iter().any(|w| {
+        w.as_str()
+            .is_some_and(|s| s.contains("편집기 격자") && s.contains("가져오지 않았습니다"))
+    }));
+
+    // Build a 65-column xlsx workbook (column BM = index 64, exceeds maxCols: 64)
+    let req_65 = concat!(
+        "{\"sourceFormat\":\"xlsx\",\"targetFormat\":\"xlsx\",\"title\":\"wide65\",",
+        "\"sheets\":[{\"name\":\"목록\",\"cells\":[",
+        "{\"ref\":\"A1\",\"raw\":\"이름\"},{\"ref\":\"A2\",\"raw\":\"김민수\"},{\"ref\":\"BM1\",\"raw\":\"초과열\"}",
+        "]}]}"
+    );
+    let saved_65 = dispatch(req_65);
+    let b64_65 = field(&saved_65, "convertedBase64")
+        .and_then(StrictJsonValue::as_str)
+        .expect("b64_65");
+    let strict_65_err = EasyOfficeIpcRouter::dispatch(
+        "convert_document_format",
+        &format!(
+            "{{\"action\":\"decode\",\"fileName\":\"wide65.xlsx\",\"sourceBase64\":\"{b64_65}\",\"maxRows\":502,\"maxCols\":64,\"strictGridLimits\":true}}"
+        ),
+    );
+    assert!(
+        strict_65_err.is_err(),
+        "65-column xlsx with strictGridLimits:true must fail closed"
+    );
+}

@@ -188,8 +188,18 @@
 
   function insertSpan(span, point) {
     const { container: at, offset } = point;
-    if (at.nodeType === 3) at.parentNode.insertBefore(span, offset > 0 ? at.splitText(offset) : at);
-    else at.insertBefore(span, at.childNodes[offset] ?? null);
+    const raw = Number.isInteger(offset) ? offset : 0;
+    if (at.nodeType === 3) {
+      const len = String(at.nodeValue ?? at.data ?? "").length;
+      const clamped = Math.max(0, Math.min(raw, len));
+      if (clamped === 0) at.parentNode.insertBefore(span, at);
+      else if (clamped >= len) at.parentNode.insertBefore(span, at.nextSibling ?? null);
+      else at.parentNode.insertBefore(span, at.splitText(clamped));
+    } else {
+      const count = at.childNodes?.length ?? 0;
+      const clamped = Math.max(0, Math.min(raw, count));
+      at.insertBefore(span, at.childNodes[clamped] ?? null);
+    }
   }
 
   function statusId() {
@@ -344,6 +354,12 @@
   }
 
   function commitEquationResult(env, made, target, point, font) {
+    if (isEditBlocked(env)) {
+      return "이 문서는 편집이 제한되어 있습니다";
+    }
+    if (target && !env.editor.contains(target)) {
+      return MSG_BODY_ONLY;
+    }
     if (!target && env.editor.querySelectorAll(".eo-math").length >= MAX_EQUATIONS) {
       return "수식은 문서에 " + MAX_EQUATIONS + "개까지 넣을 수 있습니다";
     }

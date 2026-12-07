@@ -617,5 +617,278 @@ fn docx_native_chart_supports_combo_bubble_stock_and_unequal_series_lengths() {
             .unwrap_or_else(|| panic!("{kind:?} chart must round-trip"));
         assert_eq!(got.kind, kind);
         assert_eq!(got.legend, ChartLegendPos::Left);
+        assert_eq!(got.series.len(), 2, "{kind:?} must preserve all series");
     }
+}
+
+#[test]
+fn bubble_multi_series_and_line_before_bar_combo_and_table_sectpr_regressions() {
+    // 1. Bubble chart with 3 series must round-trip all 3 series without dropping half.
+    let bubble = RichDocChart {
+        kind: ChartKind::Bubble,
+        title: "거품 다중 계열".into(),
+        legend: ChartLegendPos::Right,
+        categories: vec!["10".into(), "20".into()],
+        series: (1..=3)
+            .map(|i| RichDocChartSeries {
+                name: format!("계열{i}"),
+                values: vec![
+                    RichDocChartValue::new((i * 10) as f64).unwrap(),
+                    RichDocChartValue::new((i * 15) as f64).unwrap(),
+                ],
+            })
+            .collect(),
+        alt: None,
+        width_emu: DEFAULT_DOC_CHART_WIDTH_EMU,
+        height_emu: DEFAULT_DOC_CHART_HEIGHT_EMU,
+    };
+    let doc = RichDocument {
+        blocks: vec![RichBlock::Chart(Box::new(bubble))],
+        ..RichDocument::default()
+    };
+    let bytes =
+        UniversalFormatConverter::encode_rich(&doc, DocumentFormat::Docx, None).expect("encode");
+    let (back, warnings) = decode_rich(&bytes, "bubble3.docx");
+    assert!(warnings.is_empty(), "warnings: {warnings:?}");
+    let got = back
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            RichBlock::Chart(c) => Some(c.as_ref()),
+            _ => None,
+        })
+        .expect("bubble chart");
+    assert_eq!(got.kind, ChartKind::Bubble);
+    assert_eq!(got.series.len(), 3, "all 3 Bubble series must round-trip");
+    assert_eq!(got.series[2].name, "계열3");
+    assert_eq!(got.series[2].values[1].get(), 45.0);
+
+    // 2. <c:lineChart> followed by <c:barChart> in a DOCX chart part must be recognized as ChartKind::Combo.
+    let line_then_bar = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">",
+        "<c:chart><c:plotArea>",
+        "<c:lineChart><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>추세</c:v></c:tx>",
+        "<c:cat><c:strLit><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>A</c:v></c:pt><c:pt idx=\"1\"><c:v>B</c:v></c:pt></c:strLit></c:cat>",
+        "<c:val><c:numLit><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>10</c:v></c:pt><c:pt idx=\"1\"><c:v>20</c:v></c:pt></c:numLit></c:val>",
+        "</c:ser></c:lineChart>",
+        "<c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"1\"/><c:order val=\"1\"/><c:tx><c:v>실적</c:v></c:tx>",
+        "<c:cat><c:strLit><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>A</c:v></c:pt><c:pt idx=\"1\"><c:v>B</c:v></c:pt></c:strLit></c:cat>",
+        "<c:val><c:numLit><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>15</c:v></c:pt><c:pt idx=\"1\"><c:v>25</c:v></c:pt></c:numLit></c:val>",
+        "</c:ser></c:barChart>",
+        "</c:plotArea></c:chart></c:chartSpace>"
+    );
+    let mut entries = ZipArchiveCodec::unpack(&bytes, &ZipSecurityPolicy::default()).expect("zip");
+    for e in &mut entries {
+        if e.path == "word/charts/chart1.xml" {
+            e.data = line_then_bar.as_bytes().to_vec();
+        }
+    }
+    let combo_docx = ZipArchiveCodec::pack_compressed(
+        &entries
+            .into_iter()
+            .map(|e| (e.path, e.data))
+            .collect::<Vec<_>>(),
+    )
+    .expect("repack combo docx");
+    let (combo_back, _) = decode_rich(&combo_docx, "line_then_bar.docx");
+    let parsed_combo = combo_back
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            RichBlock::Chart(c) => Some(c.as_ref()),
+            _ => None,
+        })
+        .expect("combo chart");
+    assert_eq!(parsed_combo.kind, ChartKind::Combo);
+    assert_eq!(parsed_combo.series.len(), 2);
+
+    // 3. w:sectPr inside a table cell (tbl_depth > 0) must NOT create a bogus section setup.
+    let tbl_sect_docx = minimal_docx_with_body(concat!(
+        "<w:tbl><w:tr><w:tc><w:p><w:pPr>",
+        "<w:sectPr><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/></w:sectPr>",
+        "</w:pPr><w:r><w:t>셀 본문</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+    ));
+    let (tbl_back, _) = decode_rich(&tbl_sect_docx, "tbl_sect.docx");
+    assert!(
+        tbl_back.page_frame.section_setups.is_empty(),
+        "w:sectPr inside table must not populate section_setups"
+    );
+    assert_eq!(tbl_back.page_frame.paper, None);
+}
+
+#[test]
+fn odt_per_section_empty_first_para_toc_non_para_starts_and_parent_master_inheritance() {
+    let portrait = RichPaper::A4;
+    let landscape = RichPaper {
+        width: 16_838,
+        height: 11_906,
+    };
+
+    // 1. ODT empty first paragraph carries master-page-name="Landscape" -> carried over to first real paragraph.
+    let styles_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
+        "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" ",
+        "xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" office:version=\"1.2\">",
+        "<office:styles>",
+        "<style:style style:name=\"Standard\" style:family=\"paragraph\" style:master-page-name=\"Standard\"/>",
+        "</office:styles>",
+        "<office:automatic-styles>",
+        "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"595.3pt\" fo:page-height=\"841.9pt\" fo:margin-top=\"72pt\" fo:margin-bottom=\"72pt\" fo:margin-left=\"72pt\" fo:margin-right=\"72pt\"/></style:page-layout>",
+        "<style:page-layout style:name=\"pm2\"><style:page-layout-properties fo:page-width=\"841.9pt\" fo:page-height=\"595.3pt\" fo:margin-top=\"36pt\" fo:margin-bottom=\"36pt\" fo:margin-left=\"36pt\" fo:margin-right=\"36pt\"/></style:page-layout>",
+        "</office:automatic-styles>",
+        "<office:master-styles>",
+        "<style:master-page style:name=\"Standard\" style:page-layout-name=\"pm1\"/>",
+        "<style:master-page style:name=\"Landscape\" style:page-layout-name=\"pm2\"/>",
+        "</office:master-styles></office:document-styles>"
+    );
+    let empty_first_content = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
+        "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" ",
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" office:version=\"1.2\">",
+        "<office:automatic-styles>",
+        "<style:style style:name=\"P1\" style:family=\"paragraph\" style:master-page-name=\"Landscape\"/>",
+        "<style:style style:name=\"P2\" style:family=\"paragraph\" style:parent-style-name=\"Standard\"/>",
+        "</office:automatic-styles>",
+        "<office:body><office:text>",
+        "<text:p text:style-name=\"P1\"/>",
+        "<text:p text:style-name=\"P2\">본문 1</text:p>",
+        "<text:p text:style-name=\"P2\">본문 2</text:p>",
+        "</office:text></office:body></office:document-content>"
+    );
+    let odt_empty_first = ZipArchiveCodec::pack_compressed(&[
+        (
+            "mimetype",
+            b"application/vnd.oasis.opendocument.text".to_vec(),
+        ),
+        ("styles.xml", styles_xml.as_bytes().to_vec()),
+        ("content.xml", empty_first_content.as_bytes().to_vec()),
+    ])
+    .expect("pack odt");
+    let (ef_back, _) = decode_rich(&odt_empty_first, "empty_first.odt");
+    assert_eq!(
+        ef_back.page_frame.paper,
+        Some(landscape),
+        "empty first paragraph master-page-name must carry over to first real block"
+    );
+    assert!(
+        ef_back.page_frame.section_setups.is_empty(),
+        "parent-style Standard master-page-name must not generate fake section breaks"
+    );
+    assert!(
+        ef_back
+            .blocks
+            .iter()
+            .all(|b| !matches!(b, RichBlock::Paragraph(p) if p.section_break.is_some())),
+        "no fake section_break on child-style paragraphs"
+    );
+
+    // 2. ODT section 1 starting with TOC, Table, Image, or Chart must preserve distinct section paper.
+    let make_doc = |sec1_block: RichBlock| RichDocument {
+        title: "ODT 구역 시작".into(),
+        page_frame: RichPageFrame {
+            paper: Some(portrait),
+            margins: Some(RichPageMargins::DOC_DEFAULT),
+            section_setups: vec![
+                RichSectionSetup {
+                    paper: Some(portrait),
+                    margins: Some(RichPageMargins::DOC_DEFAULT),
+                    ..RichSectionSetup::default()
+                },
+                RichSectionSetup {
+                    paper: Some(landscape),
+                    margins: Some(RichPageMargins::DOC_DEFAULT),
+                    ..RichSectionSetup::default()
+                },
+            ],
+            ..RichPageFrame::default()
+        },
+        blocks: vec![
+            RichBlock::Paragraph(RichParagraph {
+                runs: vec![RichRun::plain("1구역")],
+                section_break: Some(RichSectionBreak::NextPage),
+                ..RichParagraph::default()
+            }),
+            sec1_block,
+        ],
+        ..RichDocument::default()
+    };
+
+    // 2a. TOC start
+    let toc_doc = make_doc(RichBlock::Paragraph(RichParagraph {
+        runs: vec![RichRun::plain("목차")],
+        toc: Some(easyoffice_formats::RichToc::Title),
+        ..RichParagraph::default()
+    }));
+    let toc_odt = UniversalFormatConverter::encode_rich(&toc_doc, DocumentFormat::Odt, None)
+        .expect("toc odt");
+    let (toc_back, _) = decode_rich(&toc_odt, "toc_sec.odt");
+    assert_eq!(toc_back.page_frame.effective_section(0).0, Some(portrait));
+    assert_eq!(
+        toc_back.page_frame.effective_section(1).0,
+        Some(landscape),
+        "TOC section start must keep landscape"
+    );
+    assert!(toc_back.blocks.iter().any(|b| matches!(b, RichBlock::Paragraph(p) if p.toc == Some(easyoffice_formats::RichToc::Title))));
+
+    // 2b. Table start
+    let tbl_doc = make_doc(RichBlock::Table(easyoffice_formats::RichTable {
+        rows: vec![vec!["셀".to_string()]],
+        ..easyoffice_formats::RichTable::default()
+    }));
+    let tbl_odt = UniversalFormatConverter::encode_rich(&tbl_doc, DocumentFormat::Odt, None)
+        .expect("tbl odt");
+    let (tbl_back, _) = decode_rich(&tbl_odt, "tbl_sec.odt");
+    assert_eq!(tbl_back.page_frame.effective_section(0).0, Some(portrait));
+    assert_eq!(
+        tbl_back.page_frame.effective_section(1).0,
+        Some(landscape),
+        "Table section start must keep landscape"
+    );
+
+    // 2c. Image start (valid 1x1 PNG)
+    let png_1x1: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let img = easyoffice_formats::RichImage::new(png_1x1.to_vec(), "점").expect("png");
+    let img_doc = make_doc(RichBlock::Image(img));
+    let img_odt = UniversalFormatConverter::encode_rich(&img_doc, DocumentFormat::Odt, None)
+        .expect("img odt");
+    let (img_back, _) = decode_rich(&img_odt, "img_sec.odt");
+    assert_eq!(img_back.page_frame.effective_section(0).0, Some(portrait));
+    assert_eq!(
+        img_back.page_frame.effective_section(1).0,
+        Some(landscape),
+        "Image section start must keep landscape"
+    );
+
+    // 2d. Chart start
+    let chart_doc = make_doc(RichBlock::Chart(Box::new(RichDocChart {
+        kind: ChartKind::Column,
+        title: "구역 차트".into(),
+        legend: ChartLegendPos::Right,
+        categories: vec!["A".into()],
+        series: vec![RichDocChartSeries {
+            name: "S".into(),
+            values: vec![RichDocChartValue::new(10.0).unwrap()],
+        }],
+        alt: None,
+        width_emu: DEFAULT_DOC_CHART_WIDTH_EMU,
+        height_emu: DEFAULT_DOC_CHART_HEIGHT_EMU,
+    })));
+    let chart_odt = UniversalFormatConverter::encode_rich(&chart_doc, DocumentFormat::Odt, None)
+        .expect("chart odt");
+    let (chart_back, _) = decode_rich(&chart_odt, "chart_sec.odt");
+    assert_eq!(chart_back.page_frame.effective_section(0).0, Some(portrait));
+    assert_eq!(
+        chart_back.page_frame.effective_section(1).0,
+        Some(landscape),
+        "Chart section start must keep landscape"
+    );
 }

@@ -254,18 +254,29 @@ fn emu_to_points_text(emu: u64) -> String {
 
 /// An ODT paragraph holding one as-character picture frame (carrying positive `draw:z-index` when set).
 pub(crate) fn odt_image_paragraph(img: &RichImage, number: usize, href: &str) -> String {
+    odt_image_paragraph_with_style(img, number, href, None)
+}
+
+pub(crate) fn odt_image_paragraph_with_style(
+    img: &RichImage,
+    number: usize,
+    href: &str,
+    style_name: Option<&str>,
+) -> String {
     let (cx, cy) = img.display_emu();
     let z_attr = img
         .arrange()
         .z_index
         .filter(|&z| z > 0)
         .map_or(String::new(), |z| format!(" draw:z-index=\"{z}\""));
+    let style_attr = style_name.map_or_else(String::new, |s| format!(" text:style-name=\"{s}\""));
     format!(
         concat!(
-            "<text:p><draw:frame draw:name=\"image{n}\" text:anchor-type=\"as-char\"{z_attr} svg:width=\"{w}\" svg:height=\"{h}\">",
+            "<text:p{style_attr}><draw:frame draw:name=\"image{n}\" text:anchor-type=\"as-char\"{z_attr} svg:width=\"{w}\" svg:height=\"{h}\">",
             "<draw:image xlink:href=\"{href}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>",
             "<svg:desc>{alt}</svg:desc></draw:frame></text:p>"
         ),
+        style_attr = style_attr,
         n = number,
         z_attr = z_attr,
         w = emu_to_points_text(cx),
