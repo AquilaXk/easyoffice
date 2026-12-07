@@ -1254,6 +1254,7 @@ html[data-eo-show-tab-marks="true"] #doc-editor .eo-tab:not([data-eo-leader]) { 
 #sheet-bg-preview { min-height: var(--dialog-preview-height); border: var(--control-border-width) solid var(--color-border-dark); background-color: var(--ui-surface); background-image: var(--sheet-bg-preview-url, none); background-repeat: repeat; background-position: 0 0; }
 .sheet-pivot-chart-badge { flex: 0 0 auto; font-size: var(--font-size-xs); color: var(--accent-strong); background: var(--ui-accent-bg-light); padding: 0 var(--space-1); border-radius: var(--radius-xs); }
 /* DOC & Pages object layer, Pages layout view, markup display modes, reviewing pane orient, envelopes/labels (PD-471). */
+#doc-editor [data-eo-obj-z] { position: relative; }
 .eo-doc-obj-hidden { display: none !important; }
 .eo-doc-obj-selected { outline: 1px solid var(--accent-strong); outline-offset: 1px; }
 .eo-doc-obj-locked { opacity: 0.92; }

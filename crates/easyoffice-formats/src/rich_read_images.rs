@@ -185,7 +185,7 @@ impl DrawingFields<'_> {
         RichImageArrange {
             mask_shape: self.mask_shape,
             z_index: if self.anchored { self.z_index } else { None },
-            locked: self.anchored && self.locked,
+            locked: self.locked,
             hidden: self.hidden,
             group_id: self.group_id,
         }
@@ -265,10 +265,10 @@ fn scan_drawing<'e>(events: &[XmlEvent<'e>]) -> DrawingFields<'e> {
                     fields.locked = attr(attrs, "locked")
                         .as_deref()
                         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-                    if let Some(rh) =
-                        attr(attrs, "relativeHeight").and_then(|v| v.trim().parse::<i64>().ok())
+                    if let Some(delta) = attr(attrs, "relativeHeight")
+                        .and_then(|v| v.trim().parse::<i64>().ok())
+                        .and_then(|rh| rh.checked_sub(DOCX_BASE_RELATIVE_HEIGHT))
                     {
-                        let delta = rh - DOCX_BASE_RELATIVE_HEIGHT;
                         if delta != 0
                             && (-i64::from(MAX_DOC_IMAGE_Z_INDEX)
                                 ..=i64::from(MAX_DOC_IMAGE_Z_INDEX))
@@ -314,6 +314,16 @@ fn scan_drawing<'e>(events: &[XmlEvent<'e>]) -> DrawingFields<'e> {
                     fields.mask_shape = attr(attrs, "prst")
                         .as_deref()
                         .and_then(RichImageMask::from_ooxml_prst);
+                }
+                "a:picLocks" => {
+                    let on = |k| {
+                        attr(attrs, k)
+                            .as_deref()
+                            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                    };
+                    if on("noMove") || on("noResize") {
+                        fields.locked = true;
+                    }
                 }
                 "wp:docPr" => {
                     if fields.alt.is_none() {

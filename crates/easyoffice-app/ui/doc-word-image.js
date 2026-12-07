@@ -25,12 +25,13 @@
 
   // The picture takes `layout`: its data, its class, transform, clipPath, zIndex, and floating offsets.
   function applyLayout(img, layout) {
+    const wasSelected = Boolean(img.classList?.contains?.("eo-doc-obj-selected"));
     for (const key of ["eoImageWrap", "eoImageCrop", "eoImageRotation", "eoImagePosX", "eoImagePosY", "eoImageMask", "eoObjZ", "eoObjLocked", "eoObjHidden", "eoObjGroup"]) {
       delete img.dataset[key];
     }
     Object.assign(img.dataset, M().imageData(layout));
     const visual = M().imageVisual(layout);
-    img.className = visual.className;
+    img.className = visual.className + (wasSelected ? " eo-doc-obj-selected" : "");
     img.style.transform = visual.transform;
     img.style.clipPath = visual.clipPath;
     img.style.marginLeft = visual.marginLeft || "";

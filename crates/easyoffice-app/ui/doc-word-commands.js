@@ -22,6 +22,12 @@
     "section-break-next-page", "view-page-thumbnails", "pages-template-save",
     "para-tabs", "layout-columns-dialog", "insert-dropcap-none", "insert-dropcap-drop", "insert-dropcap-margin", "insert-dropcap-options",
   ]);
+  const ALLOW_WHEN_RESTRICTED = new Set([
+    "doc-restrict-editing", "doc-review-pane-toggle", "doc-review-pane-horizontal",
+    "doc-markup-all", "doc-markup-simple", "doc-markup-none", "doc-markup-original",
+    "doc-obj-select-pane", "pages-layout-view", "view-reading", "view-page-thumbnails",
+    "doc-options", "doc-properties", "doc-compare", "doc-encrypt",
+  ]);
   const isPagesWindow = (env) => env.module === "DOC" && env.editor?.dataset?.eoDocFlavor === "pages";
   const isWordWindow = (env) => env.module === "DOC" && env.editor?.dataset?.eoDocFlavor !== "pages";
 
@@ -38,7 +44,14 @@
     }
     const handler = handlers.get(cmd);
     if (!handler) return false;
-    if (isWordWindow(env) || (isPagesWindow(env) && PAGES_COMMANDS.has(cmd))) handler(env);
+    if (isWordWindow(env) || (isPagesWindow(env) && PAGES_COMMANDS.has(cmd))) {
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(env?.editor) && !ALLOW_WHEN_RESTRICTED.has(cmd)) {
+        const fb = env?.document?.getElementById?.("status-command-feedback");
+        if (fb) fb.textContent = "편집 제한이 적용된 문서입니다";
+        return true;
+      }
+      handler(env);
+    }
     return true;
   }
 

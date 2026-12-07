@@ -154,6 +154,11 @@ pub(crate) fn docx_image_paragraph(img: &RichImage, number: usize, rel_id: &str)
     let title_attr = arrange
         .group_id
         .map_or(String::new(), |g| format!(" title=\"eo-grp:{g}\""));
+    let pic_locks = if arrange.locked {
+        "<pic:cNvPicPr><a:picLocks noChangeAspect=\"1\" noMove=\"1\" noResize=\"1\"/></pic:cNvPicPr>"
+    } else {
+        "<pic:cNvPicPr/>"
+    };
     let picture = format!(
         concat!(
             "<wp:extent cx=\"{cx}\" cy=\"{cy}\"/>",
@@ -162,7 +167,7 @@ pub(crate) fn docx_image_paragraph(img: &RichImage, number: usize, rel_id: &str)
             "<wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{alt}\"{title_attr}{hidden_attr}/>",
             "<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>",
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
-            "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"image{n}.{ext}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>",
+            "<pic:pic><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"image{n}.{ext}\" descr=\"{alt}\"/>{pic_locks}</pic:nvPicPr>",
             "<pic:blipFill><a:blip r:embed=\"{rid}\"/>{src_rect}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>",
             "<pic:spPr><a:xfrm{rot}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>",
             "<a:prstGeom prst=\"{prst}\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>",
@@ -185,6 +190,7 @@ pub(crate) fn docx_image_paragraph(img: &RichImage, number: usize, rel_id: &str)
         alt = alt,
         title_attr = title_attr,
         hidden_attr = hidden_attr,
+        pic_locks = pic_locks,
         ext = img.format().extension(),
         rid = rel_id,
         src_rect = src_rect,
@@ -246,16 +252,22 @@ fn emu_to_points_text(emu: u64) -> String {
     )
 }
 
-/// An ODT paragraph holding one as-character picture frame.
+/// An ODT paragraph holding one as-character picture frame (carrying positive `draw:z-index` when set).
 pub(crate) fn odt_image_paragraph(img: &RichImage, number: usize, href: &str) -> String {
     let (cx, cy) = img.display_emu();
+    let z_attr = img
+        .arrange()
+        .z_index
+        .filter(|&z| z > 0)
+        .map_or(String::new(), |z| format!(" draw:z-index=\"{z}\""));
     format!(
         concat!(
-            "<text:p><draw:frame draw:name=\"image{n}\" text:anchor-type=\"as-char\" svg:width=\"{w}\" svg:height=\"{h}\">",
+            "<text:p><draw:frame draw:name=\"image{n}\" text:anchor-type=\"as-char\"{z_attr} svg:width=\"{w}\" svg:height=\"{h}\">",
             "<draw:image xlink:href=\"{href}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>",
             "<svg:desc>{alt}</svg:desc></draw:frame></text:p>"
         ),
         n = number,
+        z_attr = z_attr,
         w = emu_to_points_text(cx),
         h = emu_to_points_text(cy),
         href = XmlSanitizer::escape(href),

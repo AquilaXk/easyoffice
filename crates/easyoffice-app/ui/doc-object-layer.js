@@ -41,6 +41,23 @@
   let selectedSet = new Set();
   let lastGroupMembers = [];
   let objIdSeq = 1;
+  const boundEditors = new WeakSet();
+
+  function bindEditorSelection(editor) {
+    if (!editor || boundEditors.has(editor)) return;
+    boundEditors.add(editor);
+    editor.addEventListener("click", (ev) => {
+      const hit = ev.target?.closest?.(OBJ_SELECTOR);
+      if (!hit || !editor.contains(hit)) return;
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+        if (selectedSet.has(hit)) selectedSet.delete(hit);
+        else selectedSet.add(hit);
+        setMultiSelection(Array.from(selectedSet), editor);
+      } else {
+        setPrimarySelection(hit);
+      }
+    });
+  }
 
   const feedback = (document, text) => {
     const el = document?.getElementById?.("status-command-feedback");
@@ -89,15 +106,21 @@
   function activeObjects(env) {
     const editor = env.editor;
     if (!editor) return [];
+    bindEditorSelection(editor);
     const all = listObjects(editor).map((o) => o.el);
     const live = new Set(all);
     for (const el of Array.from(selectedSet)) {
       if (!live.has(el)) selectedSet.delete(el);
     }
     const selImg = imgApi()?.selected?.();
-    if (selImg && live.has(selImg)) selectedSet.add(selImg);
-    const tb = tbApi()?.boxAtCaret?.(env);
-    if (tb && live.has(tb)) selectedSet.add(tb);
+    if (selImg && live.has(selImg)) {
+      if (selectedSet.size === 0 || (selectedSet.size === 1 && Array.from(selectedSet)[0].tagName === "IMG")) {
+        selectedSet.clear();
+      }
+      selectedSet.add(selImg);
+    }
+    const tb = env.runs ? tbApi()?.boxAtCaret?.(env) : null;
+    if (tb && live.has(tb) && selectedSet.size === 0) selectedSet.add(tb);
     // Expand to group peers when a grouped member is selected.
     const out = new Set(selectedSet);
     for (const el of Array.from(selectedSet)) {
@@ -114,7 +137,7 @@
     selectedSet.clear();
     if (!el) return;
     selectedSet.add(el);
-    if (el.tagName === "IMG") imgApi()?.select?.(el);
+    if (el.tagName === "IMG") imgApi()?.selectImage?.(el);
     for (const prev of el.closest?.("#doc-editor")?.querySelectorAll?.(".eo-doc-obj-selected") || []) {
       prev.classList.remove("eo-doc-obj-selected");
     }
@@ -128,7 +151,7 @@
     }
     for (const el of els) el.classList.add("eo-doc-obj-selected");
     const firstImg = els.find((e) => e.tagName === "IMG");
-    if (firstImg) imgApi()?.select?.(firstImg);
+    if (firstImg) imgApi()?.selectImage?.(firstImg);
   }
 
   function hasLocked(els) {
@@ -309,14 +332,15 @@
     const status = document.getElementById("doc-select-status");
     if (!list) return;
     const items = listObjects(env.editor).sort((a, b) => (b.z !== a.z ? b.z - a.z : b.domIdx - a.domIdx));
-    const rows = items.map((item, idx) => {
+    const rows = items.map((item) => {
       const row = document.createElement("div");
       row.className = "slide-select-row";
       row.dataset.objId = item.id;
       const chk = document.createElement("input");
       chk.type = "checkbox";
       chk.checked = selectedSet.has(item.el);
-      chk.setAttribute("aria-label", objectLabel(item.el, idx) + " 선택");
+      const label = objectLabel(item.el, item.domIdx);
+      chk.setAttribute("aria-label", label + " 선택");
       chk.addEventListener("change", () => {
         if (chk.checked) selectedSet.add(item.el);
         else selectedSet.delete(item.el);
@@ -326,7 +350,7 @@
       nameBtn.type = "button";
       nameBtn.className = "dialog-btn";
       const grp = item.el.dataset.eoObjGroup ? ` [그룹 ${item.el.dataset.eoObjGroup}]` : "";
-      nameBtn.textContent = objectLabel(item.el, idx) + grp;
+      nameBtn.textContent = label + grp;
       nameBtn.addEventListener("click", () => {
         setPrimarySelection(item.el);
         renderSelectPane(env, document);
@@ -428,15 +452,7 @@
     const document = env0.document;
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
     let env = env0;
-    const sel = document.getElementById("doc-mask-shape-select");
-    if (sel && sel.children.length === 0) {
-      for (const [val, label] of MASK_LABELS) {
-        const opt = document.createElement("option");
-        opt.value = val;
-        opt.textContent = label;
-        sel.appendChild(opt);
-      }
-    }
+    kit.fillOptions("doc-mask-shape-select", MASK_LABELS);
     document.getElementById("btn-doc-mask-shape-ok")?.addEventListener("click", () => {
       const img = imgApi()?.selected?.() || env.editor?.querySelector?.("img.doc-inline-image");
       if (!img) {
@@ -448,6 +464,8 @@
         kit.closeDialog("doc-mask-shape-dialog");
         const label = MASK_LABELS.find(([k]) => k === chosen)?.[1] || chosen;
         feedback(document, "도형으로 마스크: " + label);
+      } else if (img.dataset?.eoObjLocked === "1") {
+        kit.note("doc-mask-shape-status", "잠긴 개체는 수정할 수 없습니다");
       }
     });
     return (e) => {
@@ -531,6 +549,8 @@
   });
   commands?.register("image-mask-selection", (env) => maskWithSelection(env));
   commands?.register("pages-layout-view", (env) => toggleLayoutView(env));
+
+  bindEditorSelection(host.document?.getElementById?.("doc-editor"));
 
   host.__EASYOFFICE_DOC_OBJECT_LAYER__ = {
     listObjects,

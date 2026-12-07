@@ -227,11 +227,27 @@ pub(super) struct Frame {
     pub(super) href: String,
     pub(super) alt: String,
     pub(super) size_emu: Option<(u64, u64)>,
+    pub(super) z_index: Option<i32>,
+}
+
+impl Frame {
+    pub(super) fn apply_to(&self, image: &mut crate::RichImage) {
+        if let Some((w, h)) = self.size_emu {
+            let _ = image.set_display_emu(w, h);
+        }
+        if self.z_index.is_some() {
+            let _ = image.set_arrange(crate::RichImageArrange {
+                z_index: self.z_index,
+                ..crate::RichImageArrange::default()
+            });
+        }
+    }
 }
 
 pub(super) fn read_frame(events: &[XmlEvent<'_>]) -> Option<Frame> {
     let mut href = None;
     let mut size_emu = None;
+    let mut z_index = None;
     let (mut desc, mut title) = (String::new(), String::new());
     let mut capture: Option<&str> = None;
     for (idx, event) in events.iter().enumerate() {
@@ -247,6 +263,9 @@ pub(super) fn read_frame(events: &[XmlEvent<'_>]) -> Option<Frame> {
                     size_emu = side("svg:width")
                         .zip(side("svg:height"))
                         .map(|(w, h)| (w.round() as u64, h.round() as u64));
+                    z_index = attr(attrs, "draw:z-index")
+                        .and_then(|v| v.trim().parse::<i32>().ok())
+                        .filter(|z| (1..=crate::MAX_DOC_IMAGE_Z_INDEX).contains(z));
                 }
                 "draw:image" if href.is_none() => {
                     href = attr(attrs, "xlink:href").map(Cow::into_owned);
@@ -269,5 +288,6 @@ pub(super) fn read_frame(events: &[XmlEvent<'_>]) -> Option<Frame> {
         href: href?,
         alt,
         size_emu,
+        z_index,
     })
 }

@@ -210,9 +210,9 @@
 
   const permille = (v) => String(Math.round(v) / 1000) + "%";
 
-  // How a layout looks in the editor: wrap class, crop/mask clipPath, rotation transform, zIndex, visibility, and floating offset.
+  // How a layout looks in the editor: wrap class, crop/mask clipPath, rotation transform, zIndex, visibility, lock, and floating offset.
   function imageVisual(layout) {
-    const { wrap, crop, rotation, posXEmu, posYEmu, maskShape, zIndex, hidden } = layout;
+    const { wrap, crop, rotation, posXEmu, posYEmu, maskShape, zIndex, locked, hidden } = layout;
     const cut = crop.left || crop.top || crop.right || crop.bottom;
     const clipPath = maskShape
       ? MASK_CLIP_PATHS[maskShape] || ""
@@ -220,7 +220,11 @@
         ? "inset(" + [crop.top, crop.right, crop.bottom, crop.left].map(permille).join(" ") + ")"
         : "";
     return {
-      className: "doc-inline-image" + (wrap === "inline" ? "" : " eo-wrap-" + wrap) + (hidden ? " eo-doc-obj-hidden" : ""),
+      className:
+        "doc-inline-image"
+        + (wrap === "inline" ? "" : " eo-wrap-" + wrap)
+        + (hidden ? " eo-doc-obj-hidden" : "")
+        + (locked ? " eo-doc-obj-locked" : ""),
       transform: rotation ? "rotate(" + rotation + "deg)" : "",
       clipPath,
       marginLeft: wrap !== "inline" && posXEmu !== undefined ? Math.round(posXEmu / EMU_PER_PX) + "px" : "",

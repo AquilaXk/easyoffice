@@ -77,8 +77,11 @@
     const sameOrient = (pane.dataset.eoReviewOrient || "vertical") === nextOrient;
     const nextOpen = pane.hidden || !sameOrient;
     pane.dataset.eoReviewOrient = nextOrient;
+    if (nextOpen) pane.dataset.eoReviewPinned = "1";
+    else delete pane.dataset.eoReviewPinned;
     pane.hidden = !nextOpen;
     if (nextOpen) {
+      host.__EASYOFFICE_DOC_NOTES_API__?.syncAll?.();
       updateReviewPaneSummary(document, env.editor);
       if (list && list.children.length === 0) {
         const empty = document.createElement("p");
@@ -140,6 +143,21 @@
     }
   }
 
+  function isEditingBlocked(editor) {
+    const mode = editor?.dataset?.eoProtection;
+    return mode === "readOnly" || mode === "comments" || mode === "forms";
+  }
+
+  function isTrackChangesLocked(editor) {
+    return editor?.dataset?.eoProtection === "trackedChanges";
+  }
+
+  function isUndoBlocked(document, target) {
+    const editor = document?.getElementById?.("doc-editor");
+    if (!isEditingBlocked(editor)) return false;
+    return !target || target.scope !== "sheet";
+  }
+
   function readProtection(editor) {
     return metaApi()?.readWordMeta?.(editor?.dataset?.eoWordMeta)?.docProtection || null;
   }
@@ -147,16 +165,14 @@
   function writeProtection(env, prot) {
     const editor = env.editor;
     const M = metaApi();
-    env.runs.withUndo(() => {
-      const cur = M.readWordMeta(editor.dataset.eoWordMeta);
-      if (prot) cur.docProtection = prot;
-      else delete cur.docProtection;
-      const packed = M.packWordMeta(cur);
-      if (packed) editor.dataset.eoWordMeta = packed;
-      else delete editor.dataset.eoWordMeta;
-      applyProtectionToEditor(env.document, editor, prot);
-      return { changed: true };
-    });
+    const cur = M.readWordMeta(editor.dataset.eoWordMeta);
+    if (prot) cur.docProtection = prot;
+    else delete cur.docProtection;
+    const packed = M.packWordMeta(cur);
+    if (packed) editor.dataset.eoWordMeta = packed;
+    else delete editor.dataset.eoWordMeta;
+    applyProtectionToEditor(env.document, editor, prot);
+    env.runs?.onMutated?.();
   }
 
   function installRestrictDialog(env0) {
@@ -235,5 +251,8 @@
     applyProtectionToEditor,
     updateReviewPaneSummary,
     setMarkupMode,
+    isEditingBlocked,
+    isTrackChangesLocked,
+    isUndoBlocked,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

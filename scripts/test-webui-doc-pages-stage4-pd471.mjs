@@ -262,3 +262,98 @@ test("Pages window: textbox, mask with shape, mask with selection, and layout vi
   await run(h, "pages-layout-view");
   assert.equal(h.editor.dataset.eoLayoutGuides, "false");
 });
+
+test("Regression: selection pane selects image API, locked image refuses delete/mask, click selects shape, restrict editing blocks commands/paste/undo/track-off", async () => {
+  const h = await createRunHarness([p("보호 본문")]);
+  const a = addImage(h, "그림1");
+  const fig = h.document.createElement("figure");
+  fig.className = "eo-doc-shape";
+  fig.dataset.eoShapeKind = "ellipse";
+  h.editor.appendChild(fig);
+
+  // Selection pane name button calls doc-image selectImage() and preserves eo-doc-obj-selected
+  await run(h, "doc-obj-select-pane");
+  const rows = Array.from(byId(h, "doc-select-list").children);
+  assert.equal(rows.length, 2);
+  const imgRow = rows.find((r) => r.textContent.includes("그림1"));
+  assert.ok(imgRow, "image row present");
+  h.userClick(imgRow.querySelectorAll("button")[0]);
+  await flushAsyncTurns(4);
+  assert.equal(h.host.__EASYOFFICE_DOC_IMAGE_API__.selected(), a, "selection pane must select image in doc-image API");
+  assert.equal(a.classList.contains("eo-doc-obj-selected"), true);
+
+  // Locking an image preserves eo-doc-obj-locked and refuses Backspace delete and shape mask
+  await run(h, "doc-obj-lock");
+  assert.equal(a.dataset.eoObjLocked, "1");
+  assert.equal(a.classList.contains("eo-doc-obj-locked"), true);
+  h.document.dispatchEvent({ type: "keydown", key: "Backspace", preventDefault() {}, stopPropagation() {} });
+  assert.equal(h.editor.contains(a), true, "locked image cannot be deleted with Backspace");
+  await run(h, "image-mask-shape");
+  h.userClick(byId(h, "btn-doc-mask-shape-ok"));
+  await flushAsyncTurns(4);
+  assert.equal(byId(h, "doc-mask-shape-dialog").open, true, "mask dialog stays open on locked image");
+  assert.ok(byId(h, "doc-mask-shape-status").textContent.includes("잠긴 개체"));
+  byId(h, "doc-mask-shape-dialog").close();
+
+  // Direct click on shape selects it into activeObjects
+  fig.dispatchEvent({ type: "click", bubbles: true, target: fig });
+  assert.equal(h.host.__EASYOFFICE_DOC_OBJECT_LAYER__.activeObjects({ editor: h.editor }).includes(fig), true);
+
+  // Reviewing pane shows real revision cards AND summary counts together
+  const ins = h.document.createElement("ins");
+  ins.dataset.eoRevId = "1";
+  ins.dataset.eoRevAuthor = "작성자";
+  ins.textContent = "추가된 내용";
+  h.editor.firstChild.appendChild(ins);
+  await run(h, "doc-review-pane-toggle");
+  assert.equal(byId(h, "doc-review-pane").hidden, false);
+  assert.ok(byId(h, "doc-review-summary").textContent.includes("삽입 1"));
+  assert.ok(byId(h, "doc-review-list").textContent.includes("추가된 내용"), "review pane must render actual revision cards");
+  h.userClick(byId(h, "btn-doc-review-close"));
+  await flushAsyncTurns(4);
+  assert.equal(byId(h, "doc-review-pane").hidden, true);
+  assert.equal(studioItem(h.document, "doc-review-pane-toggle").getAttribute("aria-checked"), "false");
+
+  // Mailings rule dialog strips delimiter injection characters
+  await run(h, "doc-mail-rules");
+  byId(h, "doc-rule-kind").value = "if";
+  byId(h, "doc-rule-field").value = "등급|악성";
+  byId(h, "doc-rule-op").value = "==";
+  byId(h, "doc-rule-compare").value = "VIP}";
+  byId(h, "doc-rule-true").value = "예|1";
+  byId(h, "doc-rule-false").value = "아니오";
+  h.userClick(byId(h, "btn-doc-mail-rule-ok"));
+  await flushAsyncTurns(6);
+  assert.ok(h.editor.textContent.includes("{{IF:등급악성|==|VIP|예1|아니오}}"));
+
+  // Restrict editing (readOnly with password) blocks mutating commands and cannot be bypassed by Undo
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-enable").checked = true;
+  byId(h, "doc-restrict-edit").value = "readOnly";
+  byId(h, "doc-restrict-pass").value = "pass99";
+  h.userClick(byId(h, "btn-doc-restrict-start"));
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.dataset.eoProtection, "readOnly");
+
+  // Mutating command (doc-envelopes) is blocked
+  await run(h, "doc-envelopes");
+  assert.equal(byId(h, "doc-envelope-label-dialog").open, false, "readOnly blocks mutating commands");
+  assert.equal(h.host.__EASYOFFICE_DOC_REVIEW_PANE__.isUndoBlocked(h.document, { scope: "workspace" }), true);
+
+  // Unlock and verify trackedChanges restriction refuses turning track changes OFF
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-pass").value = "pass99";
+  h.userClick(byId(h, "btn-doc-restrict-stop"));
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.dataset.eoProtection, undefined);
+
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-enable").checked = true;
+  byId(h, "doc-restrict-edit").value = "trackedChanges";
+  byId(h, "doc-restrict-pass").value = "";
+  h.userClick(byId(h, "btn-doc-restrict-start"));
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.dataset.eoTrackChanges, "true");
+  const toggleRes = h.host.__EASYOFFICE_DOC_NOTES_API__?.toggleTrackChanges?.(false);
+  if (toggleRes) assert.equal(toggleRes.enabled, true, "trackedChanges protection refuses disabling tracking");
+});

@@ -650,6 +650,16 @@
       return pasteExternalHtml(merged, text, fallbackRange, transform);
     }
 
+    function defaultPasteMode() {
+      return host.__EASYOFFICE_DOC_OPTIONS__?.getAll?.().defaultPasteMode || "keep";
+    }
+
+    function pasteBlocked(root) {
+      if (!host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(root)) return false;
+      setFeedback?.("편집 제한이 적용된 문서입니다");
+      return true;
+    }
+
     // Ref `onPaste`.
     function onPaste(event) {
       if (!isDocModule()) return;
@@ -657,6 +667,7 @@
       const data = event.clipboardData;
       if (!root || !data) return;
       event.preventDefault?.();
+      if (pasteBlocked(root)) return;
       const html = data.getData("text/html") || "";
       const text = data.getData("text/plain") || "";
       const rtf = data.getData("text/rtf") || "";
@@ -665,6 +676,11 @@
       // A header, footer or note takes the plain text only.
       if (caretNode && root.contains(caretNode) && zoneOf(root, caretNode)) {
         if (text) pasteText(text);
+        return;
+      }
+      const mode = defaultPasteMode();
+      if (mode === "text" && text) {
+        pasteText(text, MSG_TEXT_ONLY_DONE);
         return;
       }
       // A picture file on the clipboard becomes a picture.
@@ -677,7 +693,8 @@
           }
         }
       }
-      void pasteHtmlOrText(html, text, rtf, { requireLiveCaret: imagesNeedAsync(html, rtf) });
+      const transform = mode === "merge" ? host.__EASYOFFICE_DOC_PASTE_MODEL__?.mergeFormatting : null;
+      void pasteHtmlOrText(html, text, rtf, { requireLiveCaret: imagesNeedAsync(html, rtf), transform });
     }
 
     function imagesNeedAsync(html, rtf) {
@@ -687,7 +704,10 @@
 
     async function pasteFromClipboard(fallbackRange, fallbackReadText) {
       const root = editor();
-      if (!root || !isDocModule()) return false;
+      if (!root || !isDocModule() || pasteBlocked(root)) return false;
+      const mode = defaultPasteMode();
+      if (mode === "text") return pasteTextOnly(fallbackRange, fallbackReadText);
+      const transform = mode === "merge" ? host.__EASYOFFICE_DOC_PASTE_MODEL__?.mergeFormatting : null;
       const { range } = activeEditorRange(root, fallbackRange);
       const inZone = Boolean(range && zoneOf(root, range.startContainer));
       const limits = host.__EASYOFFICE_DOC_PASTE_MODEL__.LIMITS;
@@ -717,7 +737,7 @@
               const html = await htmlBlob.text();
               const rtfBlob = types.includes("text/rtf") ? await item.getType("text/rtf") : null;
               const rtf = rtfBlob && rtfBlob.size <= images.LIMITS.MAX_RTF_CHARS ? await rtfBlob.text() : "";
-              if (html || plain) return await pasteHtmlOrText(html, plain, rtf, { fallbackRange: range });
+              if (html || plain) return await pasteHtmlOrText(html, plain, rtf, { fallbackRange: range, transform });
             }
             if (plain) return pasteText(plain, MSG_DONE, range);
           }
@@ -736,7 +756,7 @@
     // 붙여넣기 옵션 > 텍스트만 유지: the clipboard's plain text only, in the look of the place it goes to.
     async function pasteTextOnly(fallbackRange, fallbackReadText) {
       const root = editor();
-      if (!root || !isDocModule()) return false;
+      if (!root || !isDocModule() || pasteBlocked(root)) return false;
       const { range } = activeEditorRange(root, fallbackRange);
       let text = "";
       try {
@@ -849,7 +869,7 @@
     // The paste options of the menu: read the clipboard now, paste as `kind`.
     async function pasteWith(kind, fallbackRange, fallbackReadText) {
       const root = editor();
-      if (!root || !isDocModule()) return false;
+      if (!root || !isDocModule() || pasteBlocked(root)) return false;
       const { range } = activeEditorRange(root, fallbackRange);
       return pasteFormats(await readClipboardFormats(fallbackReadText), kind, range);
     }

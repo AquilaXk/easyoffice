@@ -270,7 +270,11 @@
     }
 
     // 원본 크기: the picture takes the pixel size of its file (the dialog's own reset). A size past the dialog's range is not applied.
+    const isDocRestricted = () => Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(editor()));
+
     function restoreOriginalSize(img) {
+      if (isDocRestricted()) return { error: "편집 제한이 적용된 문서입니다" };
+      if (img?.dataset?.eoObjLocked === "1") return { error: "잠긴 개체는 수정할 수 없습니다" };
       const nat = img && editor()?.contains(img) ? naturalDimensionsPx(img) : null;
       if (!nat) return { error: "원본 크기를 알 수 없습니다" };
       const wMm = (nat.widthPx * EMU_PER_PX) / EMU_PER_MM;
@@ -316,6 +320,16 @@
       const hInput = $("doc-image-height-mm");
       const keep = $("doc-image-keep-ratio");
       if (!dialogTarget || !editor()?.contains(dialogTarget) || !wInput || !hInput) return;
+      if (isDocRestricted()) {
+        setFeedback?.("편집 제한이 적용된 문서입니다");
+        dlg?.close?.();
+        return;
+      }
+      if (dialogTarget.dataset?.eoObjLocked === "1") {
+        setFeedback?.("잠긴 개체는 수정할 수 없습니다");
+        dlg?.close?.();
+        return;
+      }
       let wMm = Number(wInput.value);
       let hMm = Number(hInput.value);
       if (keep?.checked) {
@@ -338,6 +352,14 @@
 
     function startHandleDrag(ev, dir) {
       if (!selectedImg || !editor()?.contains(selectedImg)) return;
+      if (isDocRestricted()) {
+        setFeedback?.("편집 제한이 적용된 문서입니다");
+        return;
+      }
+      if (selectedImg.dataset?.eoObjLocked === "1") {
+        setFeedback?.("잠긴 개체는 수정할 수 없습니다");
+        return;
+      }
       ev.preventDefault?.();
       ev.stopPropagation?.();
       const target = selectedImg;
@@ -389,6 +411,14 @@
       if (!selectedImg || !root?.contains(selectedImg) || document.querySelector("dialog[open]")) return;
       ev.preventDefault?.();
       ev.stopPropagation?.();
+      if (isDocRestricted()) {
+        setFeedback?.("편집 제한이 적용된 문서입니다");
+        return;
+      }
+      if (selectedImg.dataset?.eoObjLocked === "1") {
+        setFeedback?.("잠긴 개체는 삭제할 수 없습니다");
+        return;
+      }
       const target = selectedImg;
       withUndo(() => {
         const parent = target.parentElement;

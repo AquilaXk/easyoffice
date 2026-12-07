@@ -187,6 +187,26 @@ impl RichDocTheme {
             let h = normalize_hex_color(hex).unwrap_or_else(|| "000000".to_string());
             clr.push_str(&format!("<{tag}><a:srgbClr val=\"{h}\"/></{tag}>"));
         }
+        let ext_lst = if self.style_set.is_some()
+            || self.para_spacing.is_some()
+            || self.effect.is_some()
+        {
+            let mut attrs = String::new();
+            if let Some(ref s) = self.style_set {
+                attrs.push_str(&format!(" styleSet=\"{}\"", XmlSanitizer::escape(s)));
+            }
+            if let Some(ref s) = self.para_spacing {
+                attrs.push_str(&format!(" paraSpacing=\"{}\"", XmlSanitizer::escape(s)));
+            }
+            if let Some(ref s) = self.effect {
+                attrs.push_str(&format!(" effect=\"{}\"", XmlSanitizer::escape(s)));
+            }
+            format!(
+                "<a:extLst><a:ext uri=\"urn:easyoffice:doc-design:1\"><eoDocDesign xmlns=\"urn:easyoffice:doc-design:1\"{attrs}/></a:ext></a:extLst>"
+            )
+        } else {
+            String::new()
+        };
         let xml = format!(
             concat!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
@@ -204,12 +224,14 @@ impl RichDocTheme {
                 "<a:bgFillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:bgFillStyleLst>",
                 "</a:fmtScheme>",
                 "</a:themeElements>",
+                "{ext_lst}",
                 "</a:theme>"
             ),
             name = name_esc,
             clr = clr,
             major = major_esc,
             minor = minor_esc,
+            ext_lst = ext_lst,
         );
         let rel = format!(
             "<Relationship Id=\"{DOCX_THEME_REL_ID}\" Type=\"{DOCX_THEME_REL_TYPE}\" Target=\"theme/theme1.xml\"/>"
@@ -237,13 +259,21 @@ pub(crate) fn register_docx_theme(
 pub fn read_docx_theme(xml: &str) -> Result<Option<RichDocTheme>, EasyOfficeError> {
     let mut name = String::new();
     let mut colors: [Option<String>; 12] = Default::default();
+    let mut in_theme_elements = false;
+    let mut in_primary_clr_scheme = false;
+    let mut clr_scheme_done = false;
     let mut active_slot: Option<usize> = None;
     let mut in_major = false;
     let mut in_minor = false;
     let mut major_ea = String::new();
+    let mut major_hang = String::new();
     let mut major_latin = String::new();
     let mut minor_ea = String::new();
+    let mut minor_hang = String::new();
     let mut minor_latin = String::new();
+    let mut style_set: Option<String> = None;
+    let mut para_spacing: Option<String> = None;
+    let mut effect: Option<String> = None;
 
     for event in XmlReader::new(xml) {
         match event? {
@@ -252,41 +282,77 @@ pub fn read_docx_theme(xml: &str) -> Result<Option<RichDocTheme>, EasyOfficeErro
                     if let Some(n) = attr(&attrs, "name") {
                         name = n.into_owned();
                     }
-                } else if let Some(slot) = CLR_SLOT_NAMES.iter().position(|&t| t == tag) {
-                    active_slot = Some(slot);
-                } else if let Some(slot) = active_slot {
-                    if tag == "a:srgbClr" || tag == "a:sysClr" {
-                        let raw = if tag == "a:srgbClr" {
-                            attr(&attrs, "val")
-                        } else {
-                            attr(&attrs, "lastClr")
-                        };
-                        if let Some(hex) = raw.as_deref().and_then(normalize_hex_color) {
-                            colors[slot] = Some(hex);
+                } else if tag == "a:themeElements" {
+                    in_theme_elements = true;
+                } else if tag == "a:clrScheme" && in_theme_elements && !clr_scheme_done {
+                    in_primary_clr_scheme = true;
+                } else if in_primary_clr_scheme {
+                    if let Some(slot) = CLR_SLOT_NAMES.iter().position(|&t| t == tag) {
+                        active_slot = Some(slot);
+                    } else if let Some(slot) = active_slot {
+                        if tag == "a:srgbClr" || tag == "a:sysClr" {
+                            let raw = if tag == "a:srgbClr" {
+                                attr(&attrs, "val")
+                            } else {
+                                attr(&attrs, "lastClr")
+                            };
+                            if let Some(hex) = raw.as_deref().and_then(normalize_hex_color) {
+                                colors[slot] = Some(hex);
+                            }
                         }
                     }
-                } else if tag == "a:majorFont" {
+                } else if tag == "a:majorFont" && in_theme_elements {
                     in_major = true;
-                } else if tag == "a:minorFont" {
+                } else if tag == "a:minorFont" && in_theme_elements {
                     in_minor = true;
-                } else if (in_major || in_minor) && (tag == "a:ea" || tag == "a:latin") {
+                } else if (in_major || in_minor)
+                    && (tag == "a:ea" || tag == "a:latin" || tag == "a:font")
+                {
                     if let Some(tf) = attr(&attrs, "typeface").filter(|v| !v.trim().is_empty()) {
                         match (in_major, tag) {
                             (true, "a:ea") if major_ea.is_empty() => major_ea = tf.into_owned(),
+                            (true, "a:font")
+                                if major_hang.is_empty()
+                                    && attr(&attrs, "script").as_deref() == Some("Hang") =>
+                            {
+                                major_hang = tf.into_owned()
+                            }
                             (true, "a:latin") if major_latin.is_empty() => {
                                 major_latin = tf.into_owned()
                             }
                             (false, "a:ea") if minor_ea.is_empty() => minor_ea = tf.into_owned(),
+                            (false, "a:font")
+                                if minor_hang.is_empty()
+                                    && attr(&attrs, "script").as_deref() == Some("Hang") =>
+                            {
+                                minor_hang = tf.into_owned()
+                            }
                             (false, "a:latin") if minor_latin.is_empty() => {
                                 minor_latin = tf.into_owned()
                             }
                             _ => {}
                         }
                     }
+                } else if tag == "eoDocDesign" {
+                    style_set = attr(&attrs, "styleSet")
+                        .map(std::borrow::Cow::into_owned)
+                        .filter(|s| ALLOWED_STYLE_SETS.contains(&s.as_str()));
+                    para_spacing = attr(&attrs, "paraSpacing")
+                        .map(std::borrow::Cow::into_owned)
+                        .filter(|s| ALLOWED_PARA_SPACINGS.contains(&s.as_str()));
+                    effect = attr(&attrs, "effect")
+                        .map(std::borrow::Cow::into_owned)
+                        .filter(|s| ALLOWED_THEME_EFFECTS.contains(&s.as_str()));
                 }
             }
             XmlEvent::End(tag) => {
-                if CLR_SLOT_NAMES.contains(&tag) {
+                if tag == "a:themeElements" {
+                    in_theme_elements = false;
+                } else if tag == "a:clrScheme" && in_primary_clr_scheme {
+                    in_primary_clr_scheme = false;
+                    clr_scheme_done = true;
+                    active_slot = None;
+                } else if CLR_SLOT_NAMES.contains(&tag) {
                     active_slot = None;
                 } else if tag == "a:majorFont" {
                     in_major = false;
@@ -304,6 +370,8 @@ pub fn read_docx_theme(xml: &str) -> Result<Option<RichDocTheme>, EasyOfficeErro
     let resolved: [String; 12] = std::array::from_fn(|i| colors[i].clone().unwrap_or_default());
     let major_font = if !major_ea.is_empty() {
         major_ea
+    } else if !major_hang.is_empty() {
+        major_hang
     } else if !major_latin.is_empty() {
         major_latin
     } else {
@@ -311,6 +379,8 @@ pub fn read_docx_theme(xml: &str) -> Result<Option<RichDocTheme>, EasyOfficeErro
     };
     let minor_font = if !minor_ea.is_empty() {
         minor_ea
+    } else if !minor_hang.is_empty() {
+        minor_hang
     } else if !minor_latin.is_empty() {
         minor_latin
     } else {
@@ -326,9 +396,9 @@ pub fn read_docx_theme(xml: &str) -> Result<Option<RichDocTheme>, EasyOfficeErro
         colors: resolved,
         major_font,
         minor_font,
-        style_set: None,
-        para_spacing: None,
-        effect: None,
+        style_set,
+        para_spacing,
+        effect,
     }
     .checked())
 }
@@ -417,17 +487,22 @@ impl RichDocumentProtection {
     }
 
     /// Parses `<w:documentProtection .../>` attributes from `word/settings.xml`.
+    /// Malformed `w:hash`/`w:salt` attributes fail closed (`None`) instead of stripping the password hash.
     pub(crate) fn from_docx_attrs(attrs: &Attrs<'_>) -> Option<Self> {
         let edit = attr(attrs, "w:edit").and_then(|v| RichEditRestriction::from_wire_name(&v))?;
         let enforcement = attr(attrs, "w:enforcement")
             .as_deref()
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-        let password_hash = attr(attrs, "w:hash")
-            .map(std::borrow::Cow::into_owned)
-            .filter(|h| valid_token(h, MAX_PROTECTION_HASH_CHARS));
-        let salt = attr(attrs, "w:salt")
-            .map(std::borrow::Cow::into_owned)
-            .filter(|s| valid_token(s, MAX_PROTECTION_SALT_CHARS));
+        let password_hash = match attr(attrs, "w:hash") {
+            None => None,
+            Some(raw) if valid_token(&raw, MAX_PROTECTION_HASH_CHARS) => Some(raw.into_owned()),
+            Some(_) => return None,
+        };
+        let salt = match attr(attrs, "w:salt") {
+            None => None,
+            Some(raw) if valid_token(&raw, MAX_PROTECTION_SALT_CHARS) => Some(raw.into_owned()),
+            Some(_) => return None,
+        };
         Self {
             edit,
             enforcement,

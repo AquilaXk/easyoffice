@@ -133,28 +133,19 @@
     }
   }
 
-  function fillSelect(document, id, items) {
-    const sel = document.getElementById(id);
-    if (!sel || sel.children.length > 0) return;
-    for (const item of items) {
-      const opt = document.createElement("option");
-      opt.value = item.id;
-      opt.textContent = item.name;
-      sel.appendChild(opt);
-    }
-  }
+  const toOptionPairs = (items) => items.map((item) => [item.id, item.name]);
 
   function install(env0) {
     const document = env0.document;
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
     let env = env0;
 
-    fillSelect(document, "doc-design-theme", THEMES);
-    fillSelect(document, "doc-design-style-set", STYLE_SETS);
-    fillSelect(document, "doc-design-colors", COLOR_SCHEMES);
-    fillSelect(document, "doc-design-fonts", FONT_SCHEMES);
-    fillSelect(document, "doc-design-spacing", PARA_SPACINGS);
-    fillSelect(document, "doc-design-effect", EFFECTS);
+    kit.fillOptions("doc-design-theme", toOptionPairs(THEMES));
+    kit.fillOptions("doc-design-style-set", toOptionPairs(STYLE_SETS));
+    kit.fillOptions("doc-design-colors", toOptionPairs(COLOR_SCHEMES));
+    kit.fillOptions("doc-design-fonts", toOptionPairs(FONT_SCHEMES));
+    kit.fillOptions("doc-design-spacing", toOptionPairs(PARA_SPACINGS));
+    kit.fillOptions("doc-design-effect", toOptionPairs(EFFECTS));
 
     const buildFromForm = () => {
       const theme = byIdIn(THEMES, kit.val("doc-design-theme"));

@@ -98,6 +98,9 @@ fn docx_roundtrips_theme_protection_and_image_arrange_metadata() {
     assert_eq!(theme.colors[4], "4F5BD5");
     assert_eq!(theme.major_font, "맑은 고딕");
     assert_eq!(theme.minor_font, "나눔고딕");
+    assert_eq!(theme.style_set.as_deref(), Some("modern"));
+    assert_eq!(theme.para_spacing.as_deref(), Some("open"));
+    assert_eq!(theme.effect.as_deref(), Some("subtle"));
 
     let prot = reopened.protection.expect("protection round-tripped");
     assert_eq!(prot.edit, RichEditRestriction::ReadOnly);
@@ -203,4 +206,140 @@ fn hostile_theme_protection_and_arrange_bounds_fail_closed() {
         salt: None,
     };
     assert!(bad_prot.checked().is_none());
+}
+
+#[test]
+fn inline_image_lock_roundtrips_in_docx_and_z_index_roundtrips_in_odt() {
+    let mut inline_img = RichImage::new(tiny_png(), "잠긴 인라인").expect("png");
+    inline_img
+        .set_arrange(RichImageArrange {
+            locked: true,
+            ..RichImageArrange::default()
+        })
+        .expect("locked arrange");
+    let docx_doc = RichDocument {
+        blocks: vec![RichBlock::Image(inline_img)],
+        ..RichDocument::default()
+    };
+    let docx_bytes = UniversalFormatConverter::encode_rich(&docx_doc, DocumentFormat::Docx, None)
+        .expect("encode docx");
+    let reopened_docx = decode_docx(&docx_bytes);
+    let pic = reopened_docx
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            RichBlock::Image(i) => Some(i),
+            _ => None,
+        })
+        .expect("inline image present");
+    assert_eq!(pic.layout().wrap, RichImageWrap::Inline);
+    assert!(
+        pic.arrange().locked,
+        "inline image lock must survive DOCX round-trip via a:picLocks"
+    );
+
+    let mut odt_img = RichImage::new(tiny_png(), "ODT 순서").expect("png");
+    odt_img
+        .set_arrange(RichImageArrange {
+            z_index: Some(9),
+            ..RichImageArrange::default()
+        })
+        .expect("z arrange");
+    let odt_doc = RichDocument {
+        blocks: vec![RichBlock::Image(odt_img)],
+        ..RichDocument::default()
+    };
+    assert_eq!(
+        doc_save_loss(&odt_doc, DocumentFormat::Odt).word_features,
+        0,
+        "positive z_index alone is preserved by ODT draw:z-index"
+    );
+    let odt_bytes = UniversalFormatConverter::encode_rich(&odt_doc, DocumentFormat::Odt, None)
+        .expect("encode odt");
+    let decoded_odt =
+        UniversalFormatConverter::decode_rich(&odt_bytes, Some("z.odt")).expect("decode odt");
+    let DecodedContent::Document(reopened_odt) = decoded_odt.content else {
+        panic!("expected ODT document");
+    };
+    let odt_pic = reopened_odt
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            RichBlock::Image(i) => Some(i),
+            _ => None,
+        })
+        .expect("odt image present");
+    assert_eq!(odt_pic.arrange().z_index, Some(9));
+}
+
+#[test]
+fn hostile_docx_relative_height_min_extra_clr_scheme_and_malformed_protection_fail_closed() {
+    use easyoffice_formats::{ZipArchiveCodec, ZipArchiveEntry, ZipSecurityPolicy};
+
+    let mut img = RichImage::new(tiny_png(), "overflow").expect("png");
+    img.set_layout(RichImageLayout {
+        wrap: RichImageWrap::InFront,
+        ..RichImageLayout::default()
+    })
+    .expect("layout");
+    let doc = RichDocument {
+        blocks: vec![RichBlock::Image(img)],
+        theme: Some(Box::new(sample_theme())),
+        protection: Some(Box::new(RichDocumentProtection {
+            edit: RichEditRestriction::ReadOnly,
+            enforcement: true,
+            password_hash: Some("a".repeat(64)),
+            salt: Some("b".repeat(32)),
+        })),
+        ..RichDocument::default()
+    };
+    let base = UniversalFormatConverter::encode_rich(&doc, DocumentFormat::Docx, None)
+        .expect("encode base docx");
+    let mut entries: Vec<ZipArchiveEntry> =
+        ZipArchiveCodec::unpack(&base, &ZipSecurityPolicy::default()).expect("unpack zip");
+    for entry in &mut entries {
+        if entry.path == "word/document.xml" {
+            let xml = String::from_utf8(entry.data.clone()).expect("utf8");
+            entry.data = xml
+                .replace(
+                    "relativeHeight=\"251658240\"",
+                    "relativeHeight=\"-9223372036854775808\"",
+                )
+                .into_bytes();
+        } else if entry.path == "word/theme/theme1.xml" {
+            let xml = String::from_utf8(entry.data.clone()).expect("utf8");
+            let with_extra = xml
+                .replace("<a:ea typeface=\"맑은 고딕\"/>", "<a:ea typeface=\"\"/><a:font script=\"Hang\" typeface=\"맑은 고딕\"/>")
+                .replace(
+                    "</a:theme>",
+                    "<a:extraClrSchemeLst><a:extraClrScheme><a:clrScheme name=\"Trap\"><a:accent1><a:srgbClr val=\"FF0000\"/></a:accent1></a:clrScheme></a:extraClrScheme></a:extraClrSchemeLst></a:theme>",
+                );
+            entry.data = with_extra.into_bytes();
+        } else if entry.path == "word/settings.xml" {
+            let xml = String::from_utf8(entry.data.clone()).expect("utf8");
+            entry.data = xml.replace(&"a".repeat(64), "bad$invalid").into_bytes();
+        }
+    }
+    let packed: Vec<(String, Vec<u8>)> = entries.into_iter().map(|e| (e.path, e.data)).collect();
+    let mutated = ZipArchiveCodec::pack(&packed).expect("rewrite zip");
+    let reopened = decode_docx(&mutated);
+
+    // i64::MIN relativeHeight must not panic and must yield z_index == None.
+    let pic = reopened
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            RichBlock::Image(i) => Some(i),
+            _ => None,
+        })
+        .expect("image decoded without panic");
+    assert_eq!(pic.arrange().z_index, None);
+
+    // extraClrSchemeLst must not overwrite primary accent1; Hang script font must resolve.
+    let theme = reopened.theme.expect("theme decoded");
+    assert_eq!(theme.colors[4], "4F5BD5");
+    assert_eq!(theme.major_font, "맑은 고딕");
+
+    // Malformed w:hash must fail closed (None), never downgrade to passwordless protection.
+    assert!(reopened.protection.is_none());
 }

@@ -123,6 +123,10 @@
         host.__EASYOFFICE_SHEET_PROTECT__.alertBlocked();
         return false;
       }
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isUndoBlocked?.(document, target)) {
+        say("편집 제한이 적용된 문서입니다");
+        return false;
+      }
       bumpEpoch();
       const current = captureWorkspaceSnapshot(Boolean(target.isRibbon), target.layoutOnly === true);
       current.ribbonModule = target.ribbonModule;

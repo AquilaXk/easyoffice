@@ -106,9 +106,11 @@
       const root = editor();
       if (!pane || !list) return;
       const trackOn = root?.dataset?.eoTrackChanges === "true";
+      const pinned = pane.dataset.eoReviewPinned === "1";
       const hasAny = comments.length > 0 || revisions.length > 0 || trackOn;
-      if (!hasAny) paneDismissed = false;
-      if (!isDocOnly() || !hasAny || paneDismissed) {
+      if (pinned) paneDismissed = false;
+      else if (!hasAny) paneDismissed = false;
+      if (!isDocOnly() || (!hasAny && !pinned) || paneDismissed) {
         pane.hidden = true;
         list.replaceChildren();
         return;
@@ -117,8 +119,10 @@
       if (title) {
         if (comments.length > 0 && (revisions.length > 0 || trackOn)) title.textContent = "메모 · 변경 내용";
         else if (revisions.length > 0 || trackOn) title.textContent = "변경 내용";
-        else title.textContent = "메모";
+        else if (comments.length > 0) title.textContent = "메모";
+        else title.textContent = "검토 창";
       }
+      host.__EASYOFFICE_DOC_REVIEW_PANE__?.updateReviewPaneSummary?.(document, root);
       const cards = [];
       for (const c of comments) {
         const card = document.createElement("div");
@@ -157,7 +161,14 @@
         card.appendChild(actions);
         cards.push(card);
       }
-      list.replaceChildren(...cards);
+      if (cards.length === 0 && pinned) {
+        const empty = document.createElement("p");
+        empty.className = "doc-review-text";
+        empty.textContent = "검토 항목 0건";
+        list.replaceChildren(empty);
+      } else {
+        list.replaceChildren(...cards);
+      }
     }
 
     function listRevisions(root) {
@@ -259,6 +270,14 @@
       if (!root) return { changed: false, enabled: false };
       const cur = root.dataset.eoTrackChanges === "true";
       const next = typeof force === "boolean" ? force : !cur;
+      if (!next && host.__EASYOFFICE_DOC_REVIEW_PANE__?.isTrackChangesLocked?.(root)) {
+        if (options.feedback !== false) setFeedback?.("편집 제한이 적용된 문서입니다");
+        return { changed: false, enabled: cur };
+      }
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(root)) {
+        if (options.feedback !== false) setFeedback?.("편집 제한이 적용된 문서입니다");
+        return { changed: false, enabled: cur };
+      }
       if (next) paneDismissed = false;
       if (next === cur) {
         syncAll();
@@ -293,25 +312,36 @@
       return res;
     }
 
+    function revisionEditBlocked(options) {
+      const root = editor();
+      if (!root?.dataset?.eoProtection) return false;
+      if (options?.feedback !== false) setFeedback?.("편집 제한이 적용된 문서입니다");
+      return true;
+    }
+
     function acceptRevision(id, options = {}) {
+      if (revisionEditBlocked(options)) return { changed: false };
       const res = runMutation((root) => N.resolveRevisionsDom(root, id, true), options);
       if (res.changed && options.feedback !== false) setFeedback?.("수락");
       return res;
     }
 
     function rejectRevision(id, options = {}) {
+      if (revisionEditBlocked(options)) return { changed: false };
       const res = runMutation((root) => N.resolveRevisionsDom(root, id, false), options);
       if (res.changed && options.feedback !== false) setFeedback?.("거부");
       return res;
     }
 
     function acceptAllRevisions(options = {}) {
+      if (revisionEditBlocked(options)) return { changed: false };
       const res = runMutation((root) => N.resolveRevisionsDom(root, null, true), options);
       if (res.changed && options.feedback !== false) setFeedback?.("모든 변경 내용 수락");
       return res;
     }
 
     function rejectAllRevisions(options = {}) {
+      if (revisionEditBlocked(options)) return { changed: false };
       const res = runMutation((root) => N.resolveRevisionsDom(root, null, false), options);
       if (res.changed && options.feedback !== false) setFeedback?.("모든 변경 내용 거부");
       return res;
@@ -509,7 +539,13 @@
       document.getElementById("btn-doc-review-close")?.addEventListener("click", () => {
         paneDismissed = true;
         const pane = document.getElementById("doc-review-pane");
-        if (pane) pane.hidden = true;
+        if (pane) {
+          delete pane.dataset.eoReviewPinned;
+          pane.hidden = true;
+        }
+        for (const item of document.querySelectorAll('.md-item[data-studio-menu-cmd="doc-review-pane-toggle"]')) {
+          item.setAttribute("aria-checked", "false");
+        }
       });
       document.getElementById("doc-review-pane")?.addEventListener("click", onReviewPaneClick);
       syncAll();

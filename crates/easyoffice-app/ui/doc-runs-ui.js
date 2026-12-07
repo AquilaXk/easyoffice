@@ -969,7 +969,7 @@
     return {
       bind, applyPatch, toggle, setSize, bumpSize, setFont, setColor, toggleColor, getState, syncToolbar,
       shiftIndent, setBlockIndent, setAlign, setLineSpacing, setLineSpacingRule, lineSpecOf, showLineSpacing, setSpacing, toggleList, toggleTaskChecked, shiftListLevel, setStyle, styleNameOf, syncStyleOptions, syncRuler, resolveRulerScale, handleBeforeInput, handleSelectionChange,
-      currentRange, withUndo,
+      currentRange, withUndo, onMutated,
       getPending: () => pending,
       getLastRange: () => lastRange,
       setLastRange: (r) => { lastRange = r ? plainRange(r) : null; },

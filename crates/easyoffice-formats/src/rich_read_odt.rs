@@ -718,10 +718,7 @@ impl<'a> OdtWalker<'a> {
                 return Ok(());
             }
         };
-        if let Some((w, h)) = frame.size_emu {
-            // An out-of-range size keeps the default derived from the pixels.
-            let _ = image.set_display_emu(w, h);
-        }
+        frame.apply_to(&mut image);
         if self.tbl_depth == 1 {
             self.table_state.cell_images.push(image);
         } else if let Some(top) = self.paras.last_mut() {

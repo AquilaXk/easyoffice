@@ -112,7 +112,17 @@ fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
             }
             RichBlock::Table(t) => usize::from(!keeps_fields_and_headers && t.header_rows > 0),
             RichBlock::Image(image) => {
-                usize::from(!image.layout().is_default() || !image.arrange().is_default())
+                let arrange = image.arrange();
+                let arrange_lost = if matches!(format, DocumentFormat::Odt) {
+                    arrange.mask_shape.is_some()
+                        || arrange.locked
+                        || arrange.hidden
+                        || arrange.group_id.is_some()
+                        || arrange.z_index.is_some_and(|z| z < 0)
+                } else {
+                    !arrange.is_default()
+                };
+                usize::from(!image.layout().is_default() || arrange_lost)
             }
         })
         .sum();

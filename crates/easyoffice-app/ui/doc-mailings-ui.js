@@ -112,16 +112,7 @@
     return true;
   }
 
-  function fillOptions(document, id, items) {
-    const sel = document.getElementById(id);
-    if (!sel || sel.children.length > 0) return;
-    for (const item of items) {
-      const opt = document.createElement("option");
-      opt.value = item.id;
-      opt.textContent = item.name;
-      sel.appendChild(opt);
-    }
-  }
+  const cleanRulePart = (v) => String(v ?? "").replace(/[|{}]/g, "");
 
   // ---- 봉투 및 레이블 대화상자 (`#doc-envelope-label-dialog`)
 
@@ -131,8 +122,8 @@
     let env = env0;
     let activeTab = "envelope";
 
-    fillOptions(document, "doc-env-size", ENVELOPE_SIZES);
-    fillOptions(document, "doc-lbl-preset", LABEL_PRESETS);
+    kit.fillOptions("doc-env-size", ENVELOPE_SIZES.map((item) => [item.id, item.name]));
+    kit.fillOptions("doc-lbl-preset", LABEL_PRESETS.map((item) => [item.id, item.name]));
 
     const switchTab = (tab) => {
       activeTab = tab === "label" ? "label" : "envelope";
@@ -233,10 +224,10 @@
     let env = env0;
 
     document.getElementById("btn-doc-greeting-ok")?.addEventListener("click", () => {
-      const pre = kit.val("doc-greet-prefix");
-      const fld = kit.val("doc-greet-field").trim() || "성명";
-      const suf = kit.val("doc-greet-suffix");
-      const fallback = kit.val("doc-greet-fallback").trim() || "고객님께,";
+      const pre = cleanRulePart(kit.val("doc-greet-prefix"));
+      const fld = cleanRulePart(kit.val("doc-greet-field")).trim() || "성명";
+      const suf = cleanRulePart(kit.val("doc-greet-suffix"));
+      const fallback = cleanRulePart(kit.val("doc-greet-fallback")).trim() || "고객님께,";
       const token = `{{GREETING:${pre}|${fld}|${suf}|${fallback}}}`;
       insertTextBlock(env, [token]);
       kit.closeDialog("doc-greeting-dialog");
@@ -260,11 +251,11 @@
 
     document.getElementById("btn-doc-mail-rule-ok")?.addEventListener("click", () => {
       const kind = kit.val("doc-rule-kind") || "if";
-      const fld = kit.val("doc-rule-field").trim() || "성명";
-      const op = kit.val("doc-rule-op") || "==";
-      const cmp = kit.val("doc-rule-compare");
-      const tTxt = kit.val("doc-rule-true");
-      const fTxt = kit.val("doc-rule-false");
+      const fld = cleanRulePart(kit.val("doc-rule-field")).trim() || "성명";
+      const op = cleanRulePart(kit.val("doc-rule-op")) || "==";
+      const cmp = cleanRulePart(kit.val("doc-rule-compare"));
+      const tTxt = cleanRulePart(kit.val("doc-rule-true"));
+      const fTxt = cleanRulePart(kit.val("doc-rule-false"));
       let token = "{{NEXT}}";
       if (kind === "if") token = `{{IF:${fld}|${op}|${cmp}|${tTxt}|${fTxt}}}`;
       else if (kind === "skipif") token = `{{SKIPIF:${fld}|${op}|${cmp}}}`;
