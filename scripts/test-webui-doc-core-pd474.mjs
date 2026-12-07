@@ -226,4 +226,89 @@ test("F5: mail merge parses multi-sheet xlsx workbooks, switches sheets, and fai
   assert.equal(byId(h, "doc-mailmerge-sheet-row").hidden, false);
   assert.equal(byId(h, "doc-mailmerge-sheet").value, "고객목록");
   assert.match(byId(h, "doc-mailmerge-status").textContent, /레코드 2건/);
+
+  // Multi-sheet workbook where Sheet 1 is empty/cover and Sheet 2 holds recipients must auto-select Sheet 2 and keep selector open
+  const coverPlusData = [
+    { name: "표지", cells: [{ ref: "A1", raw: "안내" }] },
+    {
+      name: "수신자",
+      cells: [
+        { ref: "A1", display: "", raw: "이름" },
+        { ref: "B1", raw: "부서" },
+        { ref: "A2", display: "", raw: "정하늘" },
+        { ref: "B2", raw: "기획팀" },
+      ],
+    },
+  ];
+  assert.equal(ext.loadMergeWorkbookSheets(coverPlusData, ""), true);
+  assert.equal(byId(h, "doc-mailmerge-sheet-row").hidden, false);
+  assert.equal(byId(h, "doc-mailmerge-sheet").value, "수신자");
+  assert.match(byId(h, "doc-mailmerge-status").textContent, /수신자/);
+  // Switching back to empty sheet fails cleanly WITHOUT hiding the sheet selector
+  assert.equal(ext.loadMergeWorkbookSheets(coverPlusData, "표지"), false);
+  assert.equal(byId(h, "doc-mailmerge-sheet-row").hidden, false);
+});
+
+test("PD-474 regressions: multi-exponent ink LaTeX, section-0 이 구역 isolation, and chart comma/colon/left-legend round-trip", async () => {
+  const h = await createRunHarness([p("1구역 본문"), p("2구역 본문")]);
+  h.editor.children[0].dataset.eoSectionBreak = "nextPage";
+  const env = { module: "DOC", editor: h.editor, document: h.document, runs: h.host.__EASYOFFICE_DOC_RUNS_UI__ };
+  const mathApi = h.host.__EASYOFFICE_DOC_MATH_EDIT__;
+  const convert = h.host.__EASYOFFICE_DOC_MATH_CONVERT__;
+
+  // 1. Ink LaTeX parser must handle multiple exponents cleanly (including 3-stroke default "x^2 + y^2") and fail closed on deep nesting
+  for (const expr of ["x^2 + y^2", "a^2 + b^2 = c^2", "a + b^2", "\\sqrt[3]{x} + \\alpha"]) {
+    const mml = mathApi.simpleLatexToMathMl(expr);
+    assert.ok(mml, `valid MathML for ${expr}`);
+    const omml = convert.mathmlToOmml(mml);
+    assert.ok(omml && omml.omml.startsWith("<m:oMath"), `valid OMML for ${expr}`);
+  }
+  assert.match(mathApi.simpleLatexToMathMl("x^2 + y^2"), /<msup><mi>x<\/mi><mn>2<\/mn><\/msup><mo>\+<\/mo><msup><mi>y<\/mi><mn>2<\/mn><\/msup>/);
+  assert.equal(mathApi.simpleLatexToMathMl("{".repeat(30) + "x" + "}".repeat(30)), null, "deep nesting fails closed");
+
+  // 2. Applying section-0 이 구역 page border must NOT bleed onto section 1
+  const border0 = {
+    top: { style: "single", eighths: 8, color: "1F4E79", space: 12 },
+    bottom: { style: "single", eighths: 8, color: "1F4E79", space: 12 },
+    fromText: false,
+    effect: "none",
+  };
+  h.host.__EASYOFFICE_DOC_PAGE_LOOK__.applyBorder(env, border0, "section", 0);
+  const meta = h.host.__EASYOFFICE_SAVE_DOC_META__;
+  const payload = meta.collectDocAnnotations(h.editor);
+  assert.equal(payload.sectionSetups.length, 2);
+  assert.equal(payload.sectionSetups[0].pageBorder.top.eighths, 8);
+  assert.equal(payload.sectionSetups[1].pageBorder, null, "section 1 must keep explicit null border");
+
+  // 3. Chart with legend="left", commas in categories, and colons in series names round-trips losslessly
+  const specialChart = {
+    type: "chart",
+    chartType: "column",
+    title: "지역별 실적",
+    legend: "left",
+    categories: ["Q1, 2026", "Q2, 2026"],
+    series: [{ name: "매출: 국내", values: [100, 150] }],
+  };
+  const nodes = h.host.__EASYOFFICE_FILE_OPEN_UTILS__.buildEditorNodes([specialChart]);
+  const fig = h.document.createElement("figure");
+  fig.className = "eo-doc-chart";
+  Object.assign(fig.dataset, nodes[0].data);
+  h.editor.appendChild(fig);
+  const ext = h.host.__EASYOFFICE_CREATE_DOC_DIALOGS_EXT__({
+    document: h.document,
+    closeDialog: () => {},
+    openToolDialog: () => {},
+    withDocStyleUndo: (fn) => fn(),
+    computeSmartStats: () => {},
+    renderModuleOutline: () => {},
+    getActiveModule: () => "DOC",
+    getDocRuns: () => h.host.__EASYOFFICE_DOC_RUNS_UI__,
+    setFeedback: () => {},
+  });
+  ext.hydrateDocCharts(h.editor);
+  assert.equal(fig.dataset.eoChartLegend, "left");
+  const saved = h.host.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(h.editor).find((b) => b.type === "chart");
+  assert.equal(saved.legend, "left");
+  assert.deepEqual(saved.categories, ["Q1, 2026", "Q2, 2026"]);
+  assert.deepEqual(saved.series, [{ name: "매출: 국내", values: [100, 150] }]);
 });

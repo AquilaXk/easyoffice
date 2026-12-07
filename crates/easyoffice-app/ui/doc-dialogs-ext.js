@@ -5,7 +5,7 @@
   const MAIL_MERGE_TOKEN_TEST_RE = /\{\{([^}]+)\}\}/;
   const DEFAULT_MERGE_FIELDS = ["성명", "기관명", "일자"];
   const SHAPE_KINDS = new Set(["roundRect", "rect", "callout", "ellipse", "triangle", "diamond", "rightArrow"]);
-  const CHART_LEGENDS = new Set(["right", "bottom", "top", "none"]);
+  const CHART_LEGENDS = new Set(["right", "bottom", "top", "left", "none"]);
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   function collectMergeTokens(docEditor) {
@@ -199,14 +199,16 @@
       const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
       const res = mmData?.parseWorkbookSheets?.(sheets, sheetName);
       const st = $("doc-mailmerge-status");
+      if (res?.sheetNames?.length > 0) {
+        mergeWorkbookSheets = sheets;
+        syncMergeSheetUi(res.sheetNames, res.activeSheet);
+      }
       if (!res || res.error) {
         if (st) st.textContent = res?.error || "시트 데이터를 읽지 못했습니다.";
         return false;
       }
-      mergeWorkbookSheets = sheets;
       mergeRecords = res.records;
       mergeRecordIdx = 0;
-      syncMergeSheetUi(res.sheetNames, res.activeSheet);
       syncMergeRecordUi();
       if (st) st.textContent = "레코드 " + mergeRecords.length + "건 불러옴 (" + res.activeSheet + ")";
       return true;
@@ -511,6 +513,7 @@
       fig.dataset.eoChartLegend = spec.legend;
       fig.dataset.eoChartCats = spec.rawCats;
       fig.dataset.eoChartSeries = spec.rawSeries;
+      fig.dataset.eoChartJson = JSON.stringify({ categories: spec.categories, series: spec.series });
       const cleanAlt = host.__EASYOFFICE_A11Y_CORE__?.cleanAltText || host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__?.cleanAltText;
       const alt = cleanAlt ? cleanAlt(spec.alt) : String(spec.alt || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
       if (alt) {
@@ -829,18 +832,34 @@
       for (const fig of root.querySelectorAll("figure.eo-doc-chart")) {
         if (fig.querySelector("svg")) continue;
         const ds = fig.dataset || {};
-        const cats = String(ds.eoChartCats || "").split(",").map((s) => s.trim()).filter(Boolean);
-        const series = [];
-        for (const line of String(ds.eoChartSeries || "").split(/\r?\n/)) {
-          const t = line.trim();
-          if (!t) continue;
-          const sep = t.indexOf(":");
-          const name = (sep >= 0 ? t.slice(0, sep).trim() : "계열") || "계열";
-          const values = (sep >= 0 ? t.slice(sep + 1) : t).split(",").map((v) => {
-            const n = Number(v.trim());
-            return Number.isFinite(n) ? n : 0;
-          });
-          if (values.length > 0) series.push({ name, values });
+        let cats = [];
+        let series = [];
+        if (ds.eoChartJson) {
+          try {
+            const parsed = JSON.parse(ds.eoChartJson);
+            if (Array.isArray(parsed?.categories) && Array.isArray(parsed?.series)) {
+              cats = parsed.categories.map((c) => String(c ?? "").trim()).filter(Boolean).slice(0, 256);
+              series = parsed.series.slice(0, 32).map((s, idx) => ({
+                name: String(s?.name ?? "").trim() || ("계열 " + (idx + 1)),
+                values: Array.isArray(s?.values) ? s.values.slice(0, 256).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [],
+              })).filter((s) => s.values.length > 0);
+            }
+          } catch {}
+        }
+        if (cats.length === 0 || series.length === 0) {
+          cats = String(ds.eoChartCats || "").split(",").map((s) => s.trim()).filter(Boolean);
+          series = [];
+          for (const line of String(ds.eoChartSeries || "").split(/\r?\n/)) {
+            const t = line.trim();
+            if (!t) continue;
+            const sep = t.indexOf(":");
+            const name = (sep >= 0 ? t.slice(0, sep).trim() : "계열") || "계열";
+            const values = (sep >= 0 ? t.slice(sep + 1) : t).split(",").map((v) => {
+              const n = Number(v.trim());
+              return Number.isFinite(n) ? n : 0;
+            });
+            if (values.length > 0) series.push({ name, values });
+          }
         }
         if (cats.length === 0 || series.length === 0) continue;
         renderDocChartInto(fig, {

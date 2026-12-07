@@ -824,9 +824,8 @@ impl<'a> OdtWalker<'a> {
         } else {
             if let Some(mp) = p.style.master_page_name.take() {
                 if !self.frame_mode
-                    && !self.blocks.is_empty()
                     && self.section_master_pages.len()
-                        < crate::rich_word_features::MAX_SECTION_BREAKS
+                        <= crate::rich_word_features::MAX_SECTION_BREAKS
                 {
                     self.section_master_pages.push((self.blocks.len(), mp));
                 }

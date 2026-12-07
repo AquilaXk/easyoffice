@@ -100,8 +100,13 @@ pub(crate) fn odt_rich_entries(
     let mut section_styles: Vec<RichColumns> = Vec::new();
     let multi_section_pages = page.has_distinct_section_setups();
     let mut cur_page_section = 0usize;
-    let mut pending_master_page: Option<usize> = None;
+    let mut pending_section: Option<usize> = None;
     let mut extra_section_indices: Vec<usize> = Vec::new();
+    let mut next_master = |pending: &mut Option<usize>| -> Option<usize> {
+        let sec_idx = pending.take()?;
+        extra_section_indices.push(sec_idx);
+        Some(extra_section_indices.len() + 1)
+    };
     for (index, block) in doc.blocks.iter().enumerate() {
         toc_scope.enter(&mut body, &doc.blocks, index);
         if let RichBlock::Paragraph(p) = block {
@@ -132,7 +137,7 @@ pub(crate) fn odt_rich_entries(
                 push_odt_paragraph_with_master(
                     &mut body,
                     p,
-                    pending_master_page.take(),
+                    next_master(&mut pending_section),
                     &mut para_styles,
                     &mut text_styles,
                     &mut notes_ctx,
@@ -140,8 +145,7 @@ pub(crate) fn odt_rich_entries(
                 if p.section_break.is_some() {
                     cur_page_section += 1;
                     if multi_section_pages {
-                        extra_section_indices.push(cur_page_section);
-                        pending_master_page = Some(extra_section_indices.len() + 1);
+                        pending_section = Some(cur_page_section);
                     }
                 }
                 continue;
@@ -153,7 +157,7 @@ pub(crate) fn odt_rich_entries(
                 push_odt_paragraph_with_master(
                     &mut body,
                     p,
-                    pending_master_page.take(),
+                    next_master(&mut pending_section),
                     &mut para_styles,
                     &mut text_styles,
                     &mut notes_ctx,
@@ -161,8 +165,7 @@ pub(crate) fn odt_rich_entries(
                 if p.section_break.is_some() {
                     cur_page_section += 1;
                     if multi_section_pages {
-                        extra_section_indices.push(cur_page_section);
-                        pending_master_page = Some(extra_section_indices.len() + 1);
+                        pending_section = Some(cur_page_section);
                     }
                 }
             }

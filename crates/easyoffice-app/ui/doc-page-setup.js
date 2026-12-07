@@ -467,9 +467,16 @@
           const count = Math.max(docMeta.sectionCountOf(editor), activeSectionIndex + 1);
           const setups = Array.isArray(meta.sectionSetups) ? meta.sectionSetups.map((s) => ({ ...s })) : [];
           while (setups.length < count) setups.push({});
-          if (activeSectionIndex > 0 && !setups[0].paper && !setups[0].margins) {
-            setups[0].paper = { width: base.width, height: base.height };
-            setups[0].margins = { top: base.top, bottom: base.bottom, header: base.header, footer: base.footer, left: base.left, right: base.right };
+          const basePaper = { width: base.width, height: base.height };
+          const baseMargins = { top: base.top, bottom: base.bottom, header: base.header, footer: base.footer, left: base.left, right: base.right };
+          const baseBound = (base.gutter ?? 0) > 0 || (base.binding ?? 0) > 0
+            ? { kind: BINDING_KINDS[base.binding] || "single", gutter: base.gutter ?? 0 }
+            : null;
+          for (let k = 0; k < setups.length; k += 1) {
+            if (k === activeSectionIndex) continue;
+            if (!setups[k].paper) setups[k].paper = { ...basePaper };
+            if (!setups[k].margins) setups[k].margins = { ...baseMargins };
+            if (!setups[k].binding && baseBound) setups[k].binding = { ...baseBound };
           }
           const entry = {
             ...setups[activeSectionIndex],

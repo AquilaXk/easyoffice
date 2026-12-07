@@ -162,3 +162,55 @@ fn xlsx_workbook_decodes_multi_sheet_recipients_for_mail_merge_ipc() {
         Some("VIP")
     );
 }
+
+#[test]
+fn doc_chart_left_legend_and_section_default_gutter_override_round_trip_via_ipc() {
+    let payload = concat!(
+        "{\"sourceFormat\":\"docx\",\"targetFormat\":\"docx\",\"title\":\"회귀\",",
+        "\"pageSetup\":{\"paper\":{\"width\":11906,\"height\":16838},",
+        "\"margins\":{\"top\":1440,\"bottom\":1440,\"header\":720,\"footer\":720,\"left\":1440,\"right\":1440},",
+        "\"binding\":{\"kind\":\"single\",\"gutter\":720}},",
+        "\"sectionSetups\":[",
+        "{\"binding\":{\"kind\":\"single\",\"gutter\":720}},",
+        "{\"binding\":{\"kind\":\"single\",\"gutter\":0}}",
+        "],",
+        "\"blocks\":[",
+        "{\"type\":\"paragraph\",\"runs\":[{\"text\":\"1구역\"}],\"sectionBreak\":\"nextPage\"},",
+        "{\"type\":\"chart\",\"chartType\":\"combo\",\"title\":\"복합\",\"legend\":\"left\",",
+        "\"categories\":[\"Q1, 2026\",\"Q2, 2026\"],",
+        "\"series\":[{\"name\":\"매출: 국내\",\"values\":[10,20]},{\"name\":\"목표\",\"values\":[12,18]}]}",
+        "]}"
+    );
+    let saved = dispatch(payload);
+    let b64 = field(&saved, "convertedBase64")
+        .and_then(StrictJsonValue::as_str)
+        .expect("convertedBase64");
+    let opened = dispatch(&format!(
+        "{{\"action\":\"decode\",\"fileName\":\"reg.docx\",\"sourceBase64\":\"{b64}\"}}"
+    ));
+    let setups = field(&opened, "sectionSetups")
+        .and_then(StrictJsonValue::as_array)
+        .expect("sectionSetups");
+    assert_eq!(setups.len(), 2);
+    let b1 = field(&setups[1], "binding").expect("sec 1 explicit default binding");
+    assert_eq!(
+        field(b1, "gutter").and_then(StrictJsonValue::as_u64),
+        Some(0)
+    );
+
+    let blocks = field(&opened, "blocks")
+        .and_then(StrictJsonValue::as_array)
+        .expect("blocks");
+    let chart = blocks
+        .iter()
+        .find(|b| field(b, "type").and_then(StrictJsonValue::as_str) == Some("chart"))
+        .expect("chart");
+    assert_eq!(
+        field(chart, "chartType").and_then(StrictJsonValue::as_str),
+        Some("combo")
+    );
+    assert_eq!(
+        field(chart, "legend").and_then(StrictJsonValue::as_str),
+        Some("left")
+    );
+}

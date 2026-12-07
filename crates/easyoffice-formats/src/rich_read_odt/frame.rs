@@ -598,21 +598,20 @@ fn apply_odt_section_master_pages(
     });
     let mut offset = 0usize;
     for (orig_pos, setup) in valid {
+        if orig_pos == 0 {
+            frame.paper = setup.paper;
+            frame.margins = setup.margins;
+            if let Some(b) = setup.binding {
+                frame.binding = b;
+            }
+            frame.page_border = setup.page_border.clone().flatten();
+            setups[0] = setup;
+            continue;
+        }
         let idx = orig_pos.saturating_add(offset).min(blocks.len());
-        if idx > 0 {
-            if let Some(RichBlock::Paragraph(p)) = blocks.get_mut(idx - 1) {
-                if p.section_break.is_none() {
-                    p.section_break = Some(RichSectionBreak::NextPage);
-                } else {
-                    blocks.insert(
-                        idx,
-                        RichBlock::Paragraph(RichParagraph {
-                            section_break: Some(RichSectionBreak::NextPage),
-                            ..RichParagraph::default()
-                        }),
-                    );
-                    offset += 1;
-                }
+        if let Some(RichBlock::Paragraph(p)) = blocks.get_mut(idx - 1) {
+            if p.section_break.is_none() {
+                p.section_break = Some(RichSectionBreak::NextPage);
             } else {
                 blocks.insert(
                     idx,
@@ -623,14 +622,27 @@ fn apply_odt_section_master_pages(
                 );
                 offset += 1;
             }
+        } else {
+            blocks.insert(
+                idx,
+                RichBlock::Paragraph(RichParagraph {
+                    section_break: Some(RichSectionBreak::NextPage),
+                    ..RichParagraph::default()
+                }),
+            );
+            offset += 1;
         }
         setups.push(setup);
     }
+    if setups.len() <= 1 {
+        return;
+    }
+    let s0 = &setups[0];
     let differs = setups.iter().skip(1).any(|s| {
-        s.paper.or(frame.paper) != frame.paper
-            || s.margins.or(frame.margins) != frame.margins
-            || s.binding.unwrap_or(frame.binding) != frame.binding
-            || s.page_border.as_ref().and_then(|o| o.as_ref()) != frame.page_border.as_ref()
+        s.paper != s0.paper
+            || s.margins != s0.margins
+            || s.binding != s0.binding
+            || s.page_border != s0.page_border
     });
     if differs {
         frame.section_setups = setups;

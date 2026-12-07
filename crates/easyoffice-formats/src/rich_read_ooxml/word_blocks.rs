@@ -460,7 +460,8 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
         border: true,
         format: RichBoxFormat::default(),
     };
-    let (mut behind, mut none_wrap, mut in_ln, mut seen_shape) = (false, false, 0usize, false);
+    let (mut behind, mut none_wrap, mut in_ln, mut in_solid_fill, mut no_fill, mut seen_shape) =
+        (false, false, 0usize, 0usize, false, false);
     // The content of the box is not its look: what lies between `w:txbxContent` and its end is skipped (the shape's own `w10:wrap`
     // and the `a:bodyPr` of a drawing come after it).
     let mut in_content = 0usize;
@@ -515,7 +516,9 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                         look.format.outline_eighths = Some(emu_to_eighths(w));
                     }
                 }
+                "a:solidFill" => in_solid_fill += 1,
                 "a:noFill" if in_ln > 0 => look.border = false,
+                "a:noFill" if in_ln == 0 => no_fill = true,
                 "a:prstDash" if in_ln > 0 => {
                     look.format.outline_dash =
                         dash_of(attr(attrs, "val").as_deref().unwrap_or("solid"));
@@ -524,7 +527,9 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                     look.format.outline_color =
                         attr(attrs, "val").as_deref().and_then(normalize_hex_color)
                 }
-                "a:srgbClr" if in_ln == 0 && look.fill.is_none() => {
+                "a:srgbClr"
+                    if in_ln == 0 && in_solid_fill > 0 && !no_fill && look.fill.is_none() =>
+                {
                     look.fill = attr(attrs, "val").as_deref().and_then(normalize_hex_color)
                 }
                 "a:bodyPr" | "wps:bodyPr" => {
@@ -575,6 +580,7 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                 _ => {}
             },
             XmlEvent::End("a:ln") => in_ln = in_ln.saturating_sub(1),
+            XmlEvent::End("a:solidFill") => in_solid_fill = in_solid_fill.saturating_sub(1),
             _ => {}
         }
     }

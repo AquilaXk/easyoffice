@@ -389,3 +389,233 @@ fn docx_chart_budget_rejects_excess_charts_fail_closed() {
         "expected ResourceBudgetExceeded, got {err:?}"
     );
 }
+
+#[test]
+fn section_0_override_only_and_docx_missing_sec0_paper_and_odt_first_para_master_stay_distinct() {
+    let portrait = RichPaper::A4;
+    let landscape = RichPaper {
+        width: 16_838,
+        height: 11_906,
+    };
+    let border0 = simple_border("1F4E79", 8);
+
+    // 1. Section 0 overrides paper/border while section 1 inherits frame defaults: ODT must still keep them distinct.
+    let doc_sec0_override = RichDocument {
+        title: "1구역만 재정의".into(),
+        page_frame: RichPageFrame {
+            paper: Some(portrait),
+            margins: Some(RichPageMargins::DOC_DEFAULT),
+            page_border: None,
+            section_setups: vec![
+                RichSectionSetup {
+                    paper: Some(landscape),
+                    margins: Some(RichPageMargins::DOC_DEFAULT),
+                    binding: None,
+                    page_border: Some(Some(border0)),
+                },
+                RichSectionSetup::default(),
+            ],
+            ..RichPageFrame::default()
+        },
+        blocks: vec![
+            RichBlock::Paragraph(RichParagraph {
+                runs: vec![RichRun::plain("1구역 가로+테두리")],
+                section_break: Some(RichSectionBreak::NextPage),
+                ..RichParagraph::default()
+            }),
+            RichBlock::Paragraph(RichParagraph {
+                runs: vec![RichRun::plain("2구역 세로+무테두리")],
+                ..RichParagraph::default()
+            }),
+        ],
+        ..RichDocument::default()
+    };
+    assert!(doc_sec0_override.page_frame.has_distinct_section_setups());
+    let odt = UniversalFormatConverter::encode_rich(&doc_sec0_override, DocumentFormat::Odt, None)
+        .expect("odt");
+    let (odt_back, _) = decode_rich(&odt, "sec0_override.odt");
+    assert_eq!(odt_back.page_frame.effective_section(0).0, Some(landscape));
+    assert!(odt_back.page_frame.effective_section(0).3.is_some());
+    assert_eq!(odt_back.page_frame.effective_section(1).0, Some(portrait));
+    assert!(odt_back.page_frame.effective_section(1).3.is_none());
+
+    // 2. DOCX where section 0 omits w:pgSz and section 1 specifies Landscape must NOT turn section 0 Landscape.
+    let rels = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+        "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>",
+        "</Relationships>"
+    );
+    let types = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">",
+        "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
+        "<Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+        "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
+        "</Types>"
+    );
+    let two_sec_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+        "<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>1구역</w:t></w:r></w:p>",
+        "<w:p><w:r><w:t>2구역</w:t></w:r></w:p>",
+        "<w:sectPr><w:type w:val=\"nextPage\"/><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/></w:sectPr>",
+        "</w:body></w:document>"
+    );
+    let two_sec_bytes = ZipArchiveCodec::pack_compressed(&[
+        ("[Content_Types].xml", types.as_bytes().to_vec()),
+        ("_rels/.rels", rels.as_bytes().to_vec()),
+        ("word/document.xml", two_sec_xml.as_bytes().to_vec()),
+    ])
+    .expect("pack two_sec");
+    let (two_back, _) = decode_rich(&two_sec_bytes, "two_sec.docx");
+    assert_eq!(
+        two_back.page_frame.effective_section(0).0,
+        None,
+        "section 0 omitted pgSz and must stay None (default A4)"
+    );
+    assert_eq!(
+        two_back.page_frame.effective_section(1).0,
+        Some(landscape),
+        "section 1 must keep landscape"
+    );
+
+    // 3. ODT where paragraph 0 explicitly sets style:master-page-name="Landscape" must NOT create a phantom section 1.
+    let styles_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
+        "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" ",
+        "xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" office:version=\"1.2\">",
+        "<office:automatic-styles>",
+        "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"595.3pt\" fo:page-height=\"841.9pt\" fo:margin-top=\"72pt\" fo:margin-bottom=\"72pt\" fo:margin-left=\"72pt\" fo:margin-right=\"72pt\"/></style:page-layout>",
+        "<style:page-layout style:name=\"pm2\"><style:page-layout-properties fo:page-width=\"841.9pt\" fo:page-height=\"595.3pt\" fo:margin-top=\"36pt\" fo:margin-bottom=\"36pt\" fo:margin-left=\"36pt\" fo:margin-right=\"36pt\"/></style:page-layout>",
+        "</office:automatic-styles>",
+        "<office:master-styles>",
+        "<style:master-page style:name=\"Standard\" style:page-layout-name=\"pm1\"/>",
+        "<style:master-page style:name=\"Landscape\" style:page-layout-name=\"pm2\"/>",
+        "</office:master-styles></office:document-styles>"
+    );
+    let content_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" ",
+        "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" ",
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" office:version=\"1.2\">",
+        "<office:automatic-styles>",
+        "<style:style style:name=\"P1\" style:family=\"paragraph\" style:master-page-name=\"Landscape\"/>",
+        "</office:automatic-styles>",
+        "<office:body><office:text><text:p text:style-name=\"P1\">첫 문단 가로</text:p></office:text></office:body>",
+        "</office:document-content>"
+    );
+    let odt_p0 = ZipArchiveCodec::pack_compressed(&[
+        (
+            "mimetype",
+            b"application/vnd.oasis.opendocument.text".to_vec(),
+        ),
+        ("styles.xml", styles_xml.as_bytes().to_vec()),
+        ("content.xml", content_xml.as_bytes().to_vec()),
+    ])
+    .expect("pack odt_p0");
+    let (p0_back, _) = decode_rich(&odt_p0, "p0_master.odt");
+    assert!(
+        p0_back.page_frame.section_setups.is_empty(),
+        "single section must not produce phantom section 1"
+    );
+    assert_eq!(p0_back.page_frame.paper, Some(landscape));
+}
+
+#[test]
+fn docx_mc_choice_without_requires_falls_back_and_wps_no_fill_ignores_style_font_ref() {
+    let wps_ns = concat!(
+        "http://schemas.mi",
+        "crosoft.com/office/word/2010/wordprocessingShape"
+    );
+    // 1. Missing Requires attribute on mc:Choice must fail closed to mc:Fallback.
+    let missing_req = minimal_docx_with_body(concat!(
+        "<w:p><w:r><mc:AlternateContent>",
+        "<mc:Choice><w:t>거부되어야 함</w:t></mc:Choice>",
+        "<mc:Fallback><w:pict><v:shape style=\"width:120pt;height:60pt\">",
+        "<v:textbox><w:txbxContent><w:p><w:r><w:t>안전 폴백</w:t></w:r></w:p></w:txbxContent></v:textbox>",
+        "</v:shape></w:pict></mc:Fallback>",
+        "</mc:AlternateContent></w:r></w:p>"
+    ));
+    let (back, _) = decode_rich(&missing_req, "missing_req.docx");
+    let boxes = match &back.blocks[0] {
+        RichBlock::Paragraph(p) => &p.word.text_boxes,
+        other => panic!("expected paragraph, got {other:?}"),
+    };
+    assert_eq!(boxes.len(), 1);
+    assert_eq!(boxes[0].paragraphs[0].runs[0].text, "안전 폴백");
+
+    // 2. wps:wsp with <a:noFill/> and trailing <wps:style><a:fontRef><a:srgbClr val="000000"/></a:fontRef></wps:style>
+    //    must keep fill == None (transparent), NOT paint solid black.
+    let wps_transparent = minimal_docx_with_body(&format!(
+        "<w:p><w:r><mc:AlternateContent><mc:Choice xmlns:wps=\"{wps_ns}\" Requires=\"wps\">\
+         <w:drawing><wp:anchor behindDoc=\"0\"><wp:extent cx=\"1800000\" cy=\"900000\"/><wp:wrapSquare wrapText=\"bothSides\"/>\
+         <wp:docPr id=\"1\" name=\"Box\"/><a:graphic><a:graphicData uri=\"{wps_ns}\"><wps:wsp>\
+         <wps:spPr><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>\
+         <wps:style><a:fontRef idx=\"minor\"><a:srgbClr val=\"000000\"/></a:fontRef></wps:style>\
+         <wps:txbx><w:txbxContent><w:p><w:r><w:t>투명 상자</w:t></w:r></w:p></w:txbxContent></wps:txbx>\
+         <wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice>\
+         </mc:AlternateContent></w:r></w:p>"
+    ));
+    let (t_back, _) = decode_rich(&wps_transparent, "transparent_wps.docx");
+    let t_boxes = match &t_back.blocks[0] {
+        RichBlock::Paragraph(p) => &p.word.text_boxes,
+        other => panic!("expected paragraph, got {other:?}"),
+    };
+    assert_eq!(t_boxes.len(), 1);
+    assert_eq!(
+        t_boxes[0].fill, None,
+        "noFill text box must stay transparent"
+    );
+    assert!(!t_boxes[0].border);
+}
+
+#[test]
+fn docx_native_chart_supports_combo_bubble_stock_and_unequal_series_lengths() {
+    for kind in [ChartKind::Combo, ChartKind::Stock, ChartKind::Bubble] {
+        let chart = RichDocChart {
+            kind,
+            title: format!("{kind:?} 차트"),
+            legend: ChartLegendPos::Left,
+            categories: vec!["A".into(), "B".into()],
+            series: vec![
+                RichDocChartSeries {
+                    name: "S1".into(),
+                    values: vec![
+                        RichDocChartValue::new(10.0).unwrap(),
+                        RichDocChartValue::new(20.0).unwrap(),
+                    ],
+                },
+                RichDocChartSeries {
+                    name: "S2".into(),
+                    values: vec![
+                        RichDocChartValue::new(15.0).unwrap(),
+                        RichDocChartValue::new(25.0).unwrap(),
+                    ],
+                },
+            ],
+            alt: None,
+            width_emu: DEFAULT_DOC_CHART_WIDTH_EMU,
+            height_emu: DEFAULT_DOC_CHART_HEIGHT_EMU,
+        };
+        let doc = RichDocument {
+            blocks: vec![RichBlock::Chart(Box::new(chart))],
+            ..RichDocument::default()
+        };
+        let bytes = UniversalFormatConverter::encode_rich(&doc, DocumentFormat::Docx, None)
+            .expect("encode");
+        let (back, warnings) = decode_rich(&bytes, "chart_kind.docx");
+        assert!(warnings.is_empty(), "{kind:?} warnings: {warnings:?}");
+        let got = back
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                RichBlock::Chart(c) => Some(c.as_ref()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{kind:?} chart must round-trip"));
+        assert_eq!(got.kind, kind);
+        assert_eq!(got.legend, ChartLegendPos::Left);
+    }
+}

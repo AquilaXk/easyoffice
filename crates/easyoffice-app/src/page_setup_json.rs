@@ -48,8 +48,8 @@ struct PageSetupOut {
     binding: Option<BindingOut>,
 }
 
-fn binding_out(binding: RichBinding) -> Option<BindingOut> {
-    (binding != RichBinding::default()).then_some(BindingOut {
+fn binding_out_explicit(binding: RichBinding) -> BindingOut {
+    BindingOut {
         kind: match binding.kind {
             RichBindingKind::Single => "single",
             RichBindingKind::Duplex => "duplex",
@@ -57,7 +57,11 @@ fn binding_out(binding: RichBinding) -> Option<BindingOut> {
             RichBindingKind::BookFold => "bookfold",
         },
         gutter: binding.gutter,
-    })
+    }
+}
+
+fn binding_out(binding: RichBinding) -> Option<BindingOut> {
+    (binding != RichBinding::default()).then_some(binding_out_explicit(binding))
 }
 
 /// `"pageSetup":{…},` (and `"sectionSetups":[…],` when distinct per-section setups exist) for the open JSON.
@@ -119,13 +123,15 @@ pub(crate) fn write_page_setup(out: &mut String, frame: &RichPageFrame) {
                 );
                 need_comma = true;
             }
-            if let Some(b) = sec.binding.and_then(binding_out) {
-                if need_comma {
-                    out.push(',');
+            if let Some(raw_b) = sec.binding {
+                if raw_b != frame.binding || raw_b != RichBinding::default() {
+                    if need_comma {
+                        out.push(',');
+                    }
+                    out.push_str("\"binding\":");
+                    push_json(out, &binding_out_explicit(raw_b));
+                    need_comma = true;
                 }
-                out.push_str("\"binding\":");
-                push_json(out, &b);
-                need_comma = true;
             }
             if let Some(border_opt) = &sec.page_border {
                 if need_comma {

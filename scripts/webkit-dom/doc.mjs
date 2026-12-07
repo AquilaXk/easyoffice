@@ -552,9 +552,20 @@ export const docSteps = [
       document.getElementById("doc-editor").replaceChildren(p);
     });
     await page.click(`${EDITOR} p`);
-    await page.keyboard.press("End");
+    await page.evaluate(() => {
+      const p = document.querySelector("#doc-editor p");
+      const r = document.createRange();
+      r.selectNodeContents(p);
+      r.collapse(false);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
     await page.keyboard.press("Alt+Equal");
     await page.waitForSelector('#doc-math-inline-panel[data-eo-math-ready="1"]:not([hidden]) iframe#doc-math-frame', { timeout: 30000 });
+    const panelBox = await page.$eval("#doc-math-inline-panel", (el) => el.getBoundingClientRect());
+    assert.ok(panelBox.top >= 0 && panelBox.bottom <= 700 && panelBox.width >= 300, `in-place equation panel must stay inside viewport: ${JSON.stringify(panelBox)}`);
     const frame = page.frames().find((f) => f.url().includes("math-editor.html"));
     assert.ok(frame, "the equation page is a frame of the page");
     assert.equal(await page.$eval("#doc-math-frame", (el) => el.getAttribute("sandbox")), "allow-scripts");

@@ -253,14 +253,18 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
                 page_border: Some(border),
             });
         }
+        let s0 = &setups[0];
         let differs = setups.iter().skip(1).any(|s| {
-            s.paper.or(page_frame.paper) != page_frame.paper
-                || s.margins.or(page_frame.margins) != page_frame.margins
-                || s.binding.unwrap_or(page_frame.binding) != page_frame.binding
-                || s.page_border.as_ref().and_then(|o| o.as_ref())
-                    != page_frame.page_border.as_ref()
+            s.paper != s0.paper
+                || s.margins != s0.margins
+                || s.binding != s0.binding
+                || s.page_border != s0.page_border
         });
         if differs {
+            page_frame.paper = s0.paper;
+            page_frame.margins = s0.margins;
+            page_frame.binding = s0.binding.unwrap_or_default();
+            page_frame.page_border = s0.page_border.clone().flatten();
             page_frame.section_setups = setups;
         }
     }

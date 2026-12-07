@@ -436,7 +436,7 @@ pub(crate) fn parse_docx_chart_xml(
                         kind = Some(ChartKind::Bar);
                     }
                     "lineChart" | "line3DChart"
-                        if plot_d > 0 && kind == Some(ChartKind::Column) && series.len() == 1 =>
+                        if plot_d > 0 && kind == Some(ChartKind::Column) && !series.is_empty() =>
                     {
                         kind = Some(ChartKind::Combo);
                     }
@@ -456,6 +456,12 @@ pub(crate) fn parse_docx_chart_xml(
                     }
                     "radarChart" if plot_d > 0 && kind.is_none() => {
                         kind = Some(ChartKind::Radar);
+                    }
+                    "bubbleChart" if plot_d > 0 && kind.is_none() => {
+                        kind = Some(ChartKind::Bubble);
+                    }
+                    "stockChart" if plot_d > 0 && kind.is_none() => {
+                        kind = Some(ChartKind::Stock);
                     }
                     "ser" if plot_d > 0 && ser_d == 0 => {
                         ser_d = depth;
@@ -616,14 +622,15 @@ pub(crate) fn parse_docx_chart_xml(
     if series.is_empty() {
         return Ok(None);
     }
-    if categories.is_empty() {
-        let len = series
-            .iter()
-            .map(|s| s.values.len())
-            .max()
-            .unwrap_or(0)
-            .min(MAX_DOC_CHART_CATEGORIES);
-        categories = (1..=len).map(|i| format!("항목 {i}")).collect();
+    let max_val_len = series
+        .iter()
+        .map(|s| s.values.len())
+        .max()
+        .unwrap_or(0)
+        .min(MAX_DOC_CHART_CATEGORIES);
+    while categories.len() < max_val_len {
+        let next = categories.len() + 1;
+        categories.push(format!("항목 {next}"));
     }
     let clean_title = clean_chart_text(&title, MAX_DOC_CHART_TEXT_BYTES);
     let chart = RichDocChart {

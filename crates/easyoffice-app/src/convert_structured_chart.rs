@@ -21,6 +21,8 @@ fn parse_chart_kind(raw: &str) -> Option<ChartKind> {
         "scatter" => Some(ChartKind::Scatter),
         "doughnut" => Some(ChartKind::Doughnut),
         "radar" => Some(ChartKind::Radar),
+        "bubble" => Some(ChartKind::Bubble),
+        "stock" => Some(ChartKind::Stock),
         "combo" => Some(ChartKind::Combo),
         _ => None,
     }

@@ -298,6 +298,7 @@
       eoChartLegend: legend,
       eoChartCats: rawCats,
       eoChartSeries: rawSeries,
+      eoChartJson: JSON.stringify({ categories, series }),
     };
     const attrs = { class: "eo-doc-chart" };
     if (block.alt) {

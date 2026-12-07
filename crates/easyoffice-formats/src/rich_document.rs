@@ -294,9 +294,13 @@ impl RichPageFrame {
         (paper, margins, binding, page_border)
     }
 
-    /// Whether any section after section 0 overrides paper, margins, binding, or page border.
+    /// Whether any section after section 0 differs effectively from section 0 in paper, margins, binding, or page border.
     pub fn has_distinct_section_setups(&self) -> bool {
-        self.section_setups.len() > 1 && self.section_setups.iter().skip(1).any(|s| !s.is_empty())
+        if self.section_setups.len() <= 1 {
+            return false;
+        }
+        let s0 = self.effective_section(0);
+        (1..self.section_setups.len()).any(|i| self.effective_section(i) != s0)
     }
 }
 

@@ -164,28 +164,30 @@
     const letters = m[1].toUpperCase();
     for (let i = 0; i < letters.length; i += 1) col = col * 26 + (letters.charCodeAt(i) - 64);
     const row = Number.parseInt(m[2], 10);
-    if (!Number.isSafeInteger(row) || col < 1 || col > MAX_COLS || row > MAX_RECORDS + 2) return null;
+    if (!Number.isSafeInteger(row) || col < 1 || col > 16384 || row > 1048576) return null;
     return { col: col - 1, row };
   }
 
-  function parseWorkbookSheets(sheets, requestedSheet) {
-    if (!Array.isArray(sheets) || sheets.length === 0) return { error: "워크북에 시트가 없습니다." };
-    const sheetNames = sheets.map((s, idx) => String(s?.name || ("Sheet" + (idx + 1))));
-    let idx = 0;
-    if (requestedSheet) {
-      const found = sheetNames.indexOf(String(requestedSheet));
-      if (found < 0) return { error: "선택한 시트를 찾을 수 없습니다." };
-      idx = found;
+  function cellText(cell) {
+    for (const key of ["display", "value", "raw"]) {
+      const v = cell[key];
+      if (v !== undefined && v !== null) {
+        const s = String(v).trim();
+        if (s !== "") return s;
+      }
     }
-    const sheet = sheets[idx];
+    return "";
+  }
+
+  function extractSheetRows(sheet) {
     const cells = Array.isArray(sheet?.cells) ? sheet.cells : [];
     const rowMap = new Map();
     let maxCol = 0;
     for (const cell of cells) {
       if (!cell || typeof cell !== "object") continue;
       const pos = parseA1Ref(cell.ref);
-      if (!pos) continue;
-      const val = String(cell.display ?? cell.value ?? cell.raw ?? "").trim();
+      if (!pos || pos.col >= MAX_COLS) continue;
+      const val = cellText(cell);
       if (val === "") continue;
       let arr = rowMap.get(pos.row);
       if (!arr) {
@@ -196,8 +198,36 @@
       if (pos.col + 1 > maxCol) maxCol = pos.col + 1;
     }
     const rowNums = Array.from(rowMap.keys()).sort((a, b) => a - b);
-    if (rowNums.length < 2) return { error: "머리글 행과 1건 이상의 데이터 행이 필요합니다." };
-    if (rowNums.length - 1 > MAX_RECORDS) return { error: "레코드 수가 상한(" + MAX_RECORDS + "건)을 초과했습니다." };
+    return { rowMap, rowNums, maxCol };
+  }
+
+  function parseWorkbookSheets(sheets, requestedSheet) {
+    if (!Array.isArray(sheets) || sheets.length === 0) return { error: "워크북에 시트가 없습니다." };
+    const sheetNames = sheets.map((s, idx) => String(s?.name || ("Sheet" + (idx + 1))));
+    let idx = 0;
+    if (requestedSheet) {
+      const found = sheetNames.indexOf(String(requestedSheet));
+      if (found < 0) return { error: "선택한 시트를 찾을 수 없습니다.", sheetNames, activeSheet: sheetNames[0] };
+      idx = found;
+    }
+    let parsed = extractSheetRows(sheets[idx]);
+    if (!requestedSheet && parsed.rowNums.length < 2 && sheets.length > 1) {
+      for (let i = 1; i < sheets.length; i += 1) {
+        const cand = extractSheetRows(sheets[i]);
+        if (cand.rowNums.length >= 2) {
+          idx = i;
+          parsed = cand;
+          break;
+        }
+      }
+    }
+    const { rowMap, rowNums, maxCol } = parsed;
+    if (rowNums.length < 2) {
+      return { error: "머리글 행과 1건 이상의 데이터 행이 필요합니다.", sheetNames, activeSheet: sheetNames[idx] };
+    }
+    if (rowNums.length - 1 > MAX_RECORDS) {
+      return { error: "레코드 수가 상한(" + MAX_RECORDS + "건)을 초과했습니다.", sheetNames, activeSheet: sheetNames[idx] };
+    }
     const hdrRow = rowMap.get(rowNums[0]) || [];
     const colCount = Math.min(MAX_COLS, Math.max(maxCol, hdrRow.length));
     const fields = [];

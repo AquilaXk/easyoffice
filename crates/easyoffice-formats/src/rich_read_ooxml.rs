@@ -187,7 +187,7 @@ impl DocxWalker {
         }
         if name == "mc:Choice" {
             let already = self.alt_choice_matched.last().copied().unwrap_or(false);
-            let supported = attr(attrs, "Requires").is_none_or(|req| {
+            let supported = attr(attrs, "Requires").is_some_and(|req| {
                 let mut tokens = req.split_whitespace();
                 tokens.clone().next().is_some()
                     && tokens.all(|tok| SUPPORTED_MC_REQUIRES.contains(&tok))

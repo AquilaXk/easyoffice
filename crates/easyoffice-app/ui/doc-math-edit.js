@@ -72,7 +72,10 @@
     waiting.done(result);
   };
 
-  const dialogState = { env: null, target: null, point: null, kit: null, sink: null, mode: "dialog", font: "katex" };
+  const dialogState = { env: null, target: null, point: null, kit: null, sink: null, mode: "dialog", font: "katex", openSeq: 0 };
+  const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;
+  const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el?.getBoundingClientRect?.() ?? null;
+  const isEditBlocked = (env) => Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(env?.document, env?.editor));
 
   function onPortMessage(data) {
     if (data?.type === "value" && Number.isSafeInteger(data.id)) {
@@ -194,6 +197,7 @@
   }
 
   function closeInline(document) {
+    dialogState.openSeq += 1;
     if (dialogState.target?.classList) dialogState.target.classList.remove("eo-math-editing");
     const panel = document?.getElementById("doc-math-inline-panel");
     if (panel) {
@@ -212,22 +216,42 @@
     if (!panel || !container) return;
     let top = 16;
     let left = 16;
-    const cRect = container.getBoundingClientRect?.();
-    const rawRangeRect = range?.getBoundingClientRect?.();
+    const cRect = screenRect(container);
     const anchorEl = range?.startContainer?.nodeType === 1 ? range.startContainer : range?.startContainer?.parentElement;
-    const refRect =
-      target?.getBoundingClientRect?.()
-      || (rawRangeRect && (rawRangeRect.height > 0 || rawRangeRect.top > 0) ? rawRangeRect : null)
-      || anchorEl?.getBoundingClientRect?.();
+    let refRect = target ? screenRect(target) : null;
+    if (!refRect && range) {
+      const sel = document.defaultView?.getSelection?.() ?? host.getSelection?.();
+      const domRange = sel?.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const rawRangeRect = (domRange && editor?.contains?.(domRange.startContainer) ? domRange : range)?.getBoundingClientRect?.();
+      if (rawRangeRect && (rawRangeRect.height > 0 || rawRangeRect.top > 0)) {
+        const rawCon = container.getBoundingClientRect?.();
+        const k = cRect && rawCon && rawCon.width > 0 ? cRect.width / rawCon.width : 1;
+        refRect = k === 1
+          ? rawRangeRect
+          : {
+              left: rawRangeRect.left * k,
+              top: rawRangeRect.top * k,
+              bottom: rawRangeRect.bottom * k,
+              height: rawRangeRect.height * k,
+            };
+      }
+    }
+    if (!refRect && anchorEl) refRect = screenRect(anchorEl);
     if (cRect && refRect && (refRect.height > 0 || refRect.top > 0)) {
-      top = Math.max(8, Math.round(refRect.bottom - cRect.top + (container.scrollTop || 0) + 6));
-      left = Math.max(12, Math.min(Math.max(12, cRect.width - 472), Math.round(refRect.left - cRect.left + (container.scrollLeft || 0))));
+      const conW = layoutPx(cRect.width) || container.clientWidth || 600;
+      top = Math.max(8, Math.round(layoutPx(refRect.bottom - cRect.top) + (container.scrollTop || 0) + 6));
+      left = Math.max(12, Math.min(Math.max(12, Math.round(conW - 472)), Math.round(layoutPx(refRect.left - cRect.left) + (container.scrollLeft || 0))));
     } else if (editor && cRect) {
-      const eRect = editor.getBoundingClientRect?.();
-      if (eRect) left = Math.max(12, Math.round(eRect.left - cRect.left + 12));
+      const eRect = screenRect(editor);
+      if (eRect) left = Math.max(12, Math.round(layoutPx(eRect.left - cRect.left) + 12));
     }
     panel.style.top = top + "px";
     panel.style.left = left + "px";
+    const viewTop = container.scrollTop || 0;
+    const viewH = container.clientHeight || 0;
+    if (viewH > 0 && (top < viewTop + 8 || top + 140 > viewTop + viewH)) {
+      container.scrollTop = Math.max(0, top - 24);
+    }
   }
 
   // ---- SLIDE / SHEET modal dialog (`openFor`)
@@ -257,6 +281,7 @@
 
   async function openEquation(env, target) {
     ensureInstalled(env);
+    if (isEditBlocked(env)) return false;
     dialogState.sink = null;
     const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(env.document));
     const range = env.runs.currentRange();
@@ -266,6 +291,7 @@
       latex = host.__EASYOFFICE_DOC_MATH_CONVERT__.ommlToLatex(String(target.dataset.eoOmml ?? ""));
       if (latex === null) return feedback(env.document, MSG_NO_EDIT);
     }
+    const seq = (dialogState.openSeq += 1);
     const inlinePanel = env.document.getElementById("doc-math-inline-panel");
     const useInline = Boolean(inlinePanel && env.document.getElementById("doc-math-inline-host"));
     const hostId = useInline ? "doc-math-inline-host" : "doc-math-host";
@@ -284,9 +310,10 @@
     try {
       port = await connect(env.document, hostId);
     } catch {
-      if (useInline) inlinePanel.hidden = true;
+      if (useInline && dialogState.openSeq === seq) inlinePanel.hidden = true;
       return feedback(env.document, MSG_NO_LIBRARY);
     }
+    if (dialogState.openSeq !== seq) return false;
     if (dialogState.target && dialogState.target !== target) {
       dialogState.target.classList?.remove("eo-math-editing");
     }
@@ -303,6 +330,7 @@
     });
     if (useInline) {
       target?.classList?.add("eo-math-editing");
+      anchorInlinePanel(env.document, env.editor, target, range);
       inlinePanel.dataset.eoMathReady = "1";
     } else {
       kit.note("doc-math-status", "");
@@ -310,7 +338,7 @@
       if (ok) ok.textContent = target ? "확인" : "삽입(I)";
       kit.openDialog("doc-math-dialog");
     }
-    line.frame?.focus?.();
+    line.frame?.focus?.({ preventScroll: true });
     port.postMessage({ type: "focus" });
     return true;
   }
@@ -364,6 +392,7 @@
   // ---- Equation gallery presets
 
   function insertPreset(env, presetId) {
+    if (isEditBlocked(env)) return false;
     const preset = EQUATION_PRESETS[presetId];
     if (!preset) return false;
     const range = env.runs.currentRange();
@@ -427,77 +456,135 @@
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
+  const LATEX_SYMBOLS = Object.freeze({
+    pi: ["mi", "π"],
+    alpha: ["mi", "α"],
+    beta: ["mi", "β"],
+    gamma: ["mi", "γ"],
+    theta: ["mi", "θ"],
+    lambda: ["mi", "λ"],
+    sigma: ["mi", "σ"],
+    omega: ["mi", "ω"],
+    infty: ["mi", "∞"],
+    pm: ["mo", "±"],
+    times: ["mo", "×"],
+    cdot: ["mo", "·"],
+    div: ["mo", "÷"],
+    le: ["mo", "≤"],
+    leq: ["mo", "≤"],
+    ge: ["mo", "≥"],
+    geq: ["mo", "≥"],
+    ne: ["mo", "≠"],
+    neq: ["mo", "≠"],
+    approx: ["mo", "≈"],
+    sum: ["mo", "∑"],
+    int: ["mo", "∫"],
+    sin: ["mi", "sin"],
+    cos: ["mi", "cos"],
+    tan: ["mi", "tan"],
+    log: ["mi", "log"],
+    ln: ["mi", "ln"],
+    lim: ["mo", "lim"],
+  });
+  const MAX_LATEX_DEPTH = 24;
+
   function simpleLatexToMathMl(raw) {
     const src = String(raw || "").trim();
     if (!src || src.length > 1024) return null;
-    const renderExpr = (s) => {
-      let out = "";
+    let overflow = false;
+    const renderExpr = (s, depth) => {
+      if (depth > MAX_LATEX_DEPTH) {
+        overflow = true;
+        return "";
+      }
+      const nodes = [];
       let i = 0;
       const readGroup = () => {
-        while (i < s.length && s[i] === " ") i += 1;
+        while (i < s.length && /\s/.test(s[i])) i += 1;
+        if (i >= s.length) return "<mrow></mrow>";
         if (s[i] !== "{") {
-          const ch = s[i] || "";
+          if (s[i] === "\\") {
+            const m = /^\\([A-Za-z]+)/.exec(s.slice(i));
+            if (m && LATEX_SYMBOLS[m[1]]) {
+              i += m[0].length;
+              const [t, v] = LATEX_SYMBOLS[m[1]];
+              return "<" + t + ">" + v + "</" + t + ">";
+            }
+          }
+          const ch = s[i];
           i += 1;
-          return renderExpr(ch);
+          return renderExpr(ch, depth + 1);
         }
-        let depth = 0;
+        let brace = 0;
         const start = i + 1;
         for (; i < s.length; i += 1) {
-          if (s[i] === "{") depth += 1;
+          if (s[i] === "{") brace += 1;
           else if (s[i] === "}") {
-            depth -= 1;
-            if (depth === 0) {
+            brace -= 1;
+            if (brace === 0) {
               const inner = s.slice(start, i);
               i += 1;
-              return "<mrow>" + renderExpr(inner) + "</mrow>";
+              return "<mrow>" + renderExpr(inner, depth + 1) + "</mrow>";
             }
           }
         }
-        return "<mrow>" + renderExpr(s.slice(start)) + "</mrow>";
+        return "<mrow>" + renderExpr(s.slice(start), depth + 1) + "</mrow>";
       };
-      while (i < s.length) {
+      while (i < s.length && !overflow) {
         const ch = s[i];
         if (/\s/.test(ch)) { i += 1; continue; }
-        if (s.startsWith("\\frac", i)) {
+        if (s.startsWith("\\frac", i) && !/[A-Za-z]/.test(s[i + 5] || "")) {
           i += 5;
           const num = readGroup();
           const den = readGroup();
-          out += "<mfrac>" + num + den + "</mfrac>";
-        } else if (s.startsWith("\\sqrt", i)) {
+          nodes.push("<mfrac>" + num + den + "</mfrac>");
+        } else if (s.startsWith("\\sqrt", i) && !/[A-Za-z]/.test(s[i + 5] || "")) {
           i += 5;
-          out += "<msqrt>" + readGroup() + "</msqrt>";
-        } else if (s.startsWith("\\pi", i)) {
-          i += 3;
-          out += "<mi>π</mi>";
-        } else if (s.startsWith("\\pm", i)) {
-          i += 3;
-          out += "<mo>±</mo>";
+          if (s[i] === "[") {
+            const close = s.indexOf("]", i + 1);
+            if (close > i) {
+              const deg = renderExpr(s.slice(i + 1, close), depth + 1);
+              i = close + 1;
+              nodes.push("<mroot>" + readGroup() + "<mrow>" + deg + "</mrow></mroot>");
+              continue;
+            }
+          }
+          nodes.push("<msqrt>" + readGroup() + "</msqrt>");
+        } else if (ch === "\\") {
+          const m = /^\\([A-Za-z]+)/.exec(s.slice(i));
+          if (m) {
+            i += m[0].length;
+            const sym = LATEX_SYMBOLS[m[1]];
+            if (sym) nodes.push("<" + sym[0] + ">" + sym[1] + "</" + sym[0] + ">");
+          } else {
+            i += 1;
+          }
         } else if (ch === "^" || ch === "_") {
           const tag = ch === "^" ? "msup" : "msub";
           i += 1;
-          const baseMatch = out.match(/(<(?:mi|mn|mo|mrow)>[\s\S]*?<\/(?:mi|mn|mo|mrow)>)$/);
-          const base = baseMatch ? baseMatch[1] : "<mi>x</mi>";
-          if (baseMatch) out = out.slice(0, out.length - base.length);
-          out += "<" + tag + ">" + base + readGroup() + "</" + tag + ">";
+          const base = nodes.pop() || "<mi>x</mi>";
+          nodes.push("<" + tag + ">" + base + readGroup() + "</" + tag + ">");
+        } else if (ch === "{") {
+          nodes.push(readGroup());
         } else if (/[0-9]/.test(ch)) {
           let j = i;
           while (j < s.length && /[0-9.]/.test(s[j])) j += 1;
-          out += "<mn>" + escXml(s.slice(i, j)) + "</mn>";
+          nodes.push("<mn>" + escXml(s.slice(i, j)) + "</mn>");
           i = j;
         } else if (/[A-Za-z]/.test(ch)) {
-          out += "<mi>" + escXml(ch) + "</mi>";
+          nodes.push("<mi>" + escXml(ch) + "</mi>");
           i += 1;
-        } else if (ch !== "{" && ch !== "}" && ch !== "\\") {
-          out += "<mo>" + escXml(ch) + "</mo>";
+        } else if (ch !== "}") {
+          nodes.push("<mo>" + escXml(ch) + "</mo>");
           i += 1;
         } else {
           i += 1;
         }
       }
-      return out;
+      return nodes.join("");
     };
-    const body = renderExpr(src);
-    return body ? "<math>" + body + "</math>" : null;
+    const body = renderExpr(src, 0);
+    return !overflow && body ? "<math>" + body + "</math>" : null;
   }
 
   function redrawInk(document) {
@@ -520,6 +607,7 @@
 
   function openInkDialog(env) {
     ensureInstalled(env);
+    if (isEditBlocked(env)) return false;
     closeInline(env.document);
     const range = env.runs.currentRange();
     if (!bodyBlock(env, range)) return feedback(env.document, MSG_BODY_ONLY);
@@ -704,7 +792,7 @@
       const open = galMenu.hidden;
       if (open) {
         const split = document.getElementById("doc-equation-split") || galBtn;
-        const rect = host.__EASYOFFICE_SCREEN_RECT__?.(split) || split.getBoundingClientRect?.();
+        const rect = screenRect(split);
         if (rect && rect.height > 0) {
           const vw = host.innerWidth || 1280;
           galMenu.style.top = Math.round(rect.bottom + 2) + "px";

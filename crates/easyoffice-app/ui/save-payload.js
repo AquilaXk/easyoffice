@@ -370,20 +370,37 @@
       const chartType = String(ds.eoChart || "column").trim().toLowerCase();
       const legend = String(ds.eoChartLegend || "right").trim().toLowerCase();
       const title = String(ds.eoChartTitle || node.querySelector?.(".eo-doc-chart-title")?.textContent || "차트").trim().slice(0, 1024);
-      let categories = String(ds.eoChartCats || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 256);
+      let categories = [];
       const series = [];
-      const rawSeries = String(ds.eoChartSeries || "").trim();
-      if (rawSeries) {
-        for (const line of rawSeries.split(/\r?\n/).slice(0, 32)) {
-          const t = line.trim();
-          if (!t) continue;
-          const sep = t.indexOf(":");
-          const name = (sep >= 0 ? t.slice(0, sep).trim() : "계열 " + (series.length + 1)) || ("계열 " + (series.length + 1));
-          const nums = (sep >= 0 ? t.slice(sep + 1) : t).split(",").map((n) => {
-            const v = Number(n.trim());
-            return Number.isFinite(v) ? v : 0;
-          });
-          if (nums.length > 0) series.push({ name: name.slice(0, 1024), values: nums.slice(0, 256) });
+      if (ds.eoChartJson) {
+        try {
+          const parsed = JSON.parse(ds.eoChartJson);
+          if (Array.isArray(parsed?.categories) && Array.isArray(parsed?.series)) {
+            categories = parsed.categories.map((c) => String(c ?? "").trim()).filter(Boolean).slice(0, 256);
+            for (const [idx, s] of parsed.series.slice(0, 32).entries()) {
+              const name = (String(s?.name ?? "").trim() || ("계열 " + (idx + 1))).slice(0, 1024);
+              const vals = Array.isArray(s?.values) ? s.values.slice(0, 256).map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [];
+              if (vals.length > 0) series.push({ name, values: vals });
+            }
+          }
+        } catch {}
+      }
+      if (categories.length === 0 || series.length === 0) {
+        categories = String(ds.eoChartCats || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 256);
+        series.length = 0;
+        const rawSeries = String(ds.eoChartSeries || "").trim();
+        if (rawSeries) {
+          for (const line of rawSeries.split(/\r?\n/).slice(0, 32)) {
+            const t = line.trim();
+            if (!t) continue;
+            const sep = t.indexOf(":");
+            const name = (sep >= 0 ? t.slice(0, sep).trim() : "계열 " + (series.length + 1)) || ("계열 " + (series.length + 1));
+            const nums = (sep >= 0 ? t.slice(sep + 1) : t).split(",").map((n) => {
+              const v = Number(n.trim());
+              return Number.isFinite(v) ? v : 0;
+            });
+            if (nums.length > 0) series.push({ name: name.slice(0, 1024), values: nums.slice(0, 256) });
+          }
         }
       }
       if ((categories.length === 0 || series.length === 0) && node.querySelectorAll) {

@@ -8,8 +8,8 @@
   // tabs (`doc-para-border.js`), the shared palette (`color-picker.js`) and the settings edit with undo (`doc-word-layout.js`);
   // (2) no library holds a page border; (3) the rest is plain DOM work. The border's room is a box on each page
   // (`doc-page-overlays.js` calls `showOn`), the color the editor's `--doc-page-color` that the page sheets inherit.
-  // Not carried: the art borders, `이 구역` (the page setup is one value for the document, PD-395) and the options that
-  // surround the header and footer.
+  // Not carried: art borders and options that surround the header and footer. Per-section page borders (`이 구역`)
+  // ride in `eoWordMeta.sectionSetups` (`PD-474`).
 
   const SIDES = ["top", "right", "bottom", "left"];
   const PRESET_EFFECT = { box: "none", shadow: "shadow", threeD: "threeD" };
@@ -193,8 +193,11 @@
         const count = Math.max(meta().sectionCountOf?.(env.editor) ?? 1, sectionIdx + 1);
         const setups = Array.isArray(settings.sectionSetups) ? settings.sectionSetups.map((s) => ({ ...s })) : [];
         while (setups.length < count) setups.push({});
-        if (sectionIdx > 0 && !Object.hasOwn(setups[0], "pageBorder")) {
-          setups[0].pageBorder = settings.pageBorder ?? null;
+        const prevBorder = settings.pageBorder ?? null;
+        for (let k = 0; k < setups.length; k += 1) {
+          if (k !== sectionIdx && !Object.hasOwn(setups[k], "pageBorder")) {
+            setups[k].pageBorder = prevBorder;
+          }
         }
         setups[sectionIdx] = { ...setups[sectionIdx], pageBorder: border ?? null };
         settings.sectionSetups = setups;
