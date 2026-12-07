@@ -16,13 +16,21 @@ const th = (col) => `#pane-sheet th[data-col="${col}"]`;
 const setZoom = async (page, percent) => {
   await page.evaluate((p) => window.__EASYOFFICE_ZOOM__.apply(p), percent);
   await page.waitForFunction((p) => document.querySelector(".canvas-stage").style.zoom === `${p}%`, percent);
+  // ResizeObserver redraws the virtualized sheet grid on the animation frame after zoom changes; wait two frames so
+  // any rebuilt header/cell nodes have finished layout before querying protocol bounding boxes.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 };
 const near = (actual, expected, tolerance, what) => assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual} is not within ${tolerance} of ${expected}`);
 // The box on the screen of the first match, once it is there (a zoom change redraws the grid).
 const boxOf = async (page, selector) => {
   const target = page.locator(selector).first();
-  await target.waitFor({ state: "visible" });
-  return target.boundingBox();
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    await target.waitFor({ state: "visible" });
+    const box = await target.boundingBox();
+    if (box) return box;
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  }
+  throw new Error(`boundingBox stayed null for ${selector}`);
 };
 const center = (box) => [box.x + box.width / 2, box.y + box.height / 2];
 
