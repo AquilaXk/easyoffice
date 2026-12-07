@@ -296,9 +296,9 @@ fn parse_drawing_anchors(
                         );
                     }
                 }
-                tag if cur.is_some() => {
+                _ if cur.is_some() => {
                     if let Some(a) = cur.as_mut() {
-                        a.shape.on_start(tag, &attrs);
+                        a.shape.on_start_full(name, &attrs);
                     }
                 }
                 _ => {}
@@ -345,9 +345,9 @@ fn parse_drawing_anchors(
                     }
                     text.clear();
                 }
-                tag => {
+                _ => {
                     if let Some(a) = cur.as_mut() {
-                        a.shape.on_end(tag);
+                        a.shape.on_end_full(name);
                     }
                 }
             },
@@ -762,6 +762,67 @@ pub(crate) fn read_sheet_drawings(
         arrange_out.validate()?;
     }
     Ok((charts_rejected, images_rejected, shapes_rejected))
+}
+
+/// Reads worksheet tiled background picture (`ECMA-376 §18.3.1.67 <picture r:id="..."/>`),
+/// returning `(Some(image), 0)` when valid or `(None, rejected)` on invalid/oversized payloads.
+pub(crate) fn read_sheet_background(
+    sheet_xml: &str,
+    sheet_part: &str,
+    entries: &HashMap<&str, &[u8]>,
+    budget: &mut DrawingReadBudget,
+) -> Result<(Option<RichImage>, u32), EasyOfficeError> {
+    let tail_start = sheet_xml
+        .rfind("</sheetData>")
+        .or_else(|| sheet_xml.rfind("<sheetData/>"))
+        .unwrap_or(0);
+    let tail = &sheet_xml[tail_start..];
+    if !tail.contains("picture") {
+        return Ok((None, 0));
+    }
+    let mut reader = XmlReader::with_budget(tail, MAX_DRAWING_XML_EVENTS);
+    let mut rid: Option<String> = None;
+    while let Some(ev) = reader.next_event()? {
+        let XmlEvent::Start { name, attrs } = ev else {
+            continue;
+        };
+        if local_name(name) == "picture" {
+            rid = attrs
+                .get("r:id")
+                .or_else(|| attrs.get("id"))
+                .map(|s| s.into_owned())
+                .filter(|s| !s.trim().is_empty());
+            break;
+        }
+    }
+    let Some(rid) = rid else {
+        return Ok((None, 0));
+    };
+    let rels = rels_for_part_types(entries, sheet_part)?;
+    let Some((ty, target)) = rels.get(&rid) else {
+        return Ok((None, 1));
+    };
+    if ty != IMAGE_REL_TYPE {
+        return Ok((None, 1));
+    }
+    let sheet_dir = sheet_part.rsplit_once('/').map_or("", |(d, _)| d);
+    let Some(media_path) = resolve_zip_target(sheet_dir, target) else {
+        return Ok((None, 1));
+    };
+    let Some(&raw_bytes) = entries.get(media_path.as_str()) else {
+        return Ok((None, 1));
+    };
+    if raw_bytes.is_empty()
+        || raw_bytes.len() > MAX_IMAGE_BYTES
+        || budget.image_bytes.saturating_add(raw_bytes.len()) > MAX_WORKBOOK_SHEET_IMAGE_BYTES
+    {
+        return Ok((None, 1));
+    }
+    let Ok(img) = RichImage::new(raw_bytes.to_vec(), "") else {
+        return Ok((None, 1));
+    };
+    budget.image_bytes = budget.image_bytes.saturating_add(img.bytes().len());
+    Ok((Some(img), 0))
 }
 
 #[cfg(test)]

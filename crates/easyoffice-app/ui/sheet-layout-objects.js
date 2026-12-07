@@ -9,6 +9,7 @@
   const MAX_SHAPES_PER_SHEET = 64;
   const MAX_SHAPES_WORKBOOK = 256;
   const MAX_SHAPE_TEXT_BYTES = 8192;
+  const MAX_SHAPE_OMML_BYTES = 32768;
   const MAX_OBJECT_ARRANGE_ENTRIES = 256;
   const MAX_OBJECT_GROUPS_PER_SHEET = 64;
   const MAX_OBJECT_GROUP_MEMBERS = 64;
@@ -125,6 +126,9 @@
         legend: CHART_LEGEND_SET.has(item.legend) ? item.legend : "right",
         anchor: normalizeChartAnchor(item.anchor),
       };
+      if (typeof item.pivotSource === "string" && item.pivotSource.trim()) {
+        out.pivotSource = trimUtf8(item.pivotSource.trim(), 512);
+      }
       if (series && series.length > 0) out.series = series;
       return host.__EASYOFFICE_SHEET_CHART_FORMAT__ ? host.__EASYOFFICE_SHEET_CHART_FORMAT__.copyFormat(item, out, { strict: false }) : out;
     });
@@ -301,8 +305,50 @@
       if (typeof item.groupId === "string" && item.groupId.trim()) {
         out.groupId = trimUtf8(item.groupId.trim(), MAX_OBJECT_ID_BYTES);
       }
+      if (item.mathOmml !== undefined && item.mathOmml !== null && item.mathOmml !== "") {
+        const omml = validateMathOmml(item.mathOmml);
+        out.mathOmml = omml;
+      }
       return out;
     });
+  }
+
+  function validateMathOmml(raw) {
+    if (typeof raw !== "string") throw new Error("수식 OMML 형식이 올바르지 않습니다.");
+    const trimmed = raw.trim();
+    const byteLen = new TextEncoder().encode(trimmed).length;
+    if (!trimmed.startsWith("<m:oMath") || byteLen > MAX_SHAPE_OMML_BYTES) {
+      throw new Error("수식 OMML 크기가 허용 상한을 초과했거나 형식이 올바르지 않습니다.");
+    }
+    const conv = host.__EASYOFFICE_DOC_MATH_CONVERT__;
+    if (conv && !conv.withinBounds(trimmed)) {
+      throw new Error("수식 OMML 구조가 허용 상한을 초과했습니다.");
+    }
+    return trimmed;
+  }
+
+  function backgroundFromJson(raw) {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("페이지 배경 형식이 올바르지 않습니다.");
+    const utils = host.__EASYOFFICE_SHEET_UTILS__;
+    let mime = raw.mime === "image/jpeg" || raw.mime === "image/jpg" ? "image/jpeg" : raw.mime === "image/png" || (!raw.mime && raw.imageId) ? "image/png" : null;
+    if (!mime) throw new Error("지원하지 않는 배경 그림 형식입니다: " + String(raw.mime || ""));
+    let imageId = typeof raw.imageId === "string" && raw.imageId ? raw.imageId : "";
+    let widthPx = Math.max(1, Math.round(Number(raw.widthPx) || 0));
+    let heightPx = Math.max(1, Math.round(Number(raw.heightPx) || 0));
+    if (typeof raw.data === "string" && raw.data.length > 0) {
+      const u8 = utils.base64ToBytes(raw.data);
+      if (u8.length === 0 || u8.length > MAX_SINGLE_IMAGE_BYTES) throw new Error("배경 그림 크기가 허용 범위를 벗어났습니다.");
+      const hdr = parseImageHeader(u8);
+      if (!hdr) throw new Error("손상되었거나 지원하지 않는 배경 그림 데이터입니다.");
+      mime = hdr.format === "jpg" ? "image/jpeg" : "image/png";
+      imageId = utils.registerDocImage(raw.data, hdr.format);
+      widthPx = hdr.widthPx;
+      heightPx = hdr.heightPx;
+    } else if (!imageId) {
+      throw new Error("배경 그림 데이터가 비어 있습니다.");
+    }
+    return { mime, imageId, widthPx: widthPx || 1, heightPx: heightPx || 1 };
   }
 
   function objectArrangeFromJson(raw) {
@@ -387,11 +433,11 @@
 
   host.__EASYOFFICE_SHEET_LAYOUT_OBJECTS__ = {
     MAX_CHARTS_PER_SHEET, MAX_CHART_SERIES, MAX_IMAGES_PER_SHEET, MAX_IMAGES_WORKBOOK,
-    MAX_SHAPES_PER_SHEET, MAX_SHAPES_WORKBOOK, MAX_SHAPE_TEXT_BYTES, SHAPE_KINDS,
+    MAX_SHAPES_PER_SHEET, MAX_SHAPES_WORKBOOK, MAX_SHAPE_TEXT_BYTES, MAX_SHAPE_OMML_BYTES, SHAPE_KINDS,
     MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET, MAX_OBJECT_GROUP_MEMBERS, MAX_OBJECT_GROUP_DEPTH,
     MAX_SINGLE_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES, MAX_NOTES_PER_SHEET, MAX_NOTES_WORKBOOK,
     MAX_NOTE_AUTHOR_BYTES, MAX_NOTE_TEXT_BYTES, EMU_PER_PX, DEFAULT_COL_PX,
     CHART_TYPES, CHART_LEGENDS, editAsOf, emuOffsets, trimUtf8, parseRef1, normalizeDeg360, normalizeGradient,
-    normalizeChartAnchor, chartsFromJson, parseImageHeader, normalizeImageAnchor, imagesFromJson, shapesFromJson, objectArrangeFromJson, notesFromJson,
+    normalizeChartAnchor, chartsFromJson, parseImageHeader, normalizeImageAnchor, imagesFromJson, shapesFromJson, validateMathOmml, backgroundFromJson, objectArrangeFromJson, notesFromJson,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

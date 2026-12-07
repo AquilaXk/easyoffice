@@ -474,6 +474,11 @@
   }
 
   function seriesColor(idx) {
+    const theme = host.__EASYOFFICE_SHEET_TABLE_STYLE__?.themeColors?.();
+    if (Array.isArray(theme) && theme.length >= 10) {
+      const hex = theme[4 + (idx % 6)];
+      if (typeof hex === "string" && /^[0-9a-f]{6}$/i.test(hex)) return "#" + hex.toLowerCase();
+    }
     return CHART_PALETTE[idx % CHART_PALETTE.length];
   }
 

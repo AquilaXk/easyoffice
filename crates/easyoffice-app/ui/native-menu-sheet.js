@@ -93,6 +93,17 @@
     "sheet:filter-clear": "sheet-act:filter-clear",
     "sheet:remove-duplicates": "sheet-act:dedupe-dialog",
     "sheet:text-to-columns": "sheet-act:text-to-columns",
+    // PD-470: 페이지 배경, 페이지 레이아웃 보기, 피벗 차트, 수식, 테마, 예측 시트, 데이터 분석.
+    "sheet:page-background": "sheet-act:page-background",
+    "sheet:page-background-clear": "sheet-act:page-background-clear",
+    "sheet:view-normal": "sheet-act:view-normal",
+    "sheet:view-page-break-preview": "sheet-act:view-page-break-preview",
+    "sheet:view-page-layout": "sheet-act:view-page-layout",
+    "sheet:insert-pivot-chart": "sheet-act:insert-pivot-chart",
+    "sheet:insert-equation": "sheet-act:insert-equation",
+    "sheet:theme": "sheet-act:sheet-theme",
+    "sheet:forecast-sheet": "sheet-act:forecast-sheet",
+    "sheet:data-analysis": "sheet-act:data-analysis",
   });
 
   host.__EASYOFFICE_NATIVE_MENU_SHEET__ = Object.freeze({ ACTIONS });

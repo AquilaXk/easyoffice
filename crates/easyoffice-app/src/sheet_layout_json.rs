@@ -338,6 +338,11 @@ pub(crate) fn parse_layout(
     {
         styling.object_arrange = crate::sheet_shapes_json::parse_object_arrange(v)?;
     }
+    if let Some(v) = StrictJsonValue::get_field(obj, "background")
+        .filter(|v| !matches!(v, StrictJsonValue::Null))
+    {
+        styling.background = Some(crate::sheet_media_notes_json::parse_background(v)?);
+    }
     crate::sheet_view_json::parse_view(obj, styling)?;
     crate::sheet_page_json::parse_page(obj, styling)?;
     crate::sheet_protect_json::parse_sheet_protect(obj, styling)?;
@@ -516,6 +521,10 @@ pub(crate) fn write_layout_split(
     if !styling.images.is_empty() {
         out.push_str(",\"images\":");
         crate::sheet_media_notes_json::write_images_json(out, &styling.images);
+    }
+    if let Some(bg) = styling.background.as_ref() {
+        out.push_str(",\"background\":");
+        crate::sheet_media_notes_json::write_background_json(out, bg);
     }
     if !styling.shapes.is_empty() {
         out.push_str(",\"shapes\":");

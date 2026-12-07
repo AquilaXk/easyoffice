@@ -34,13 +34,13 @@
   let version = 0;
 
   function blank() {
-    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], shapes: [], objectArrange: null, notes: [], sparklines: null, whatIf: null, noteMap: null, index: null, rows: null };
+    return { merges: [], hiddenRows: [], hiddenCols: [], rowHeights: new Map(), defaultRowHeight: null, defaultColWidth: null, defaultColPx: null, filter: null, freeze: null, tabColor: null, hidden: false, veryHidden: false, outline: null, page: null, protect: null, unlockedRows: [], unlockedCols: [], tables: [], charts: [], pivots: [], images: [], shapes: [], objectArrange: null, notes: [], sparklines: null, whatIf: null, background: null, noteMap: null, index: null, rows: null };
   }
 
   const entry = (name) => bySheet[name] || (bySheet[name] = blank());
 
   function isEmpty(l) {
-    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.shapes.length && !l.objectArrange && !l.notes.length && !l.sparklines && !l.whatIf);
+    return !l || (!l.merges.length && !l.hiddenRows.length && !l.hiddenCols.length && !l.rowHeights.size && l.defaultRowHeight === null && !l.defaultColWidth && !l.filter && !l.freeze && !l.tabColor && !l.hidden && !l.veryHidden && !l.outline && !l.page && !l.protect && !l.unlockedRows.length && !l.unlockedCols.length && !l.tables.length && !l.charts.length && !l.pivots.length && !l.images.length && !l.shapes.length && !l.objectArrange && !l.notes.length && !l.sparklines && !l.whatIf && !l.background);
   }
 
   function touch() {
@@ -331,6 +331,7 @@
     if (layout.notes?.length) out.notes = structuredClone(layout.notes);
     if (layout.sparklines) out.sparklines = structuredClone(layout.sparklines);
     if (layout.whatIf) out.whatIf = structuredClone(layout.whatIf);
+    if (layout.background) out.background = { ...layout.background };
     return out;
   }
 
@@ -372,6 +373,7 @@
   const shapesFromJson = (rawList) => (objApi() ? objApi().shapesFromJson(rawList) : Array.isArray(rawList) ? structuredClone(rawList) : []);
   const objectArrangeFromJson = (raw) => (objApi() ? objApi().objectArrangeFromJson(raw) : raw && typeof raw === "object" ? structuredClone(raw) : null);
   const notesFromJson = (rawList) => (objApi() ? objApi().notesFromJson(rawList) : Array.isArray(rawList) ? structuredClone(rawList) : []);
+  const backgroundFromJson = (raw) => (objApi() ? objApi().backgroundFromJson(raw) : raw && typeof raw === "object" ? { ...raw } : null);
 
   function fromJson(json) {
     const layout = blank();
@@ -413,6 +415,7 @@
     layout.notes = notesFromJson(json?.notes);
     layout.sparklines = Array.isArray(json?.sparklines?.groups) && json.sparklines.groups.length > 0 ? structuredClone(json.sparklines) : null; // PD-406
     layout.whatIf = json?.whatIf?.scenarios?.length || json?.whatIf?.dataTables?.length ? structuredClone(json.whatIf) : null; // PD-464
+    layout.background = backgroundFromJson(json?.background); // PD-470
     return layout;
   }
 
@@ -447,6 +450,7 @@
     const prevNotes = json && json.notes === undefined ? prev?.notes : undefined;
     const prevSparklines = json && json.sparklines === undefined ? prev?.sparklines : undefined;
     const prevWhatIf = json && json.whatIf === undefined ? prev?.whatIf : undefined;
+    const prevBackground = json && json.background === undefined ? prev?.background : undefined;
     // The engine's answer to a row or column edit does not carry the default row height: the sheet keeps its own.
     const prevDefault = json && json.defaultRowHeight === undefined ? prev?.defaultRowHeight : null;
     let hydrated = json;
@@ -472,6 +476,7 @@
     if (prevNotes?.length && layout.notes.length === 0) layout.notes = structuredClone(prevNotes);
     if (prevSparklines && !layout.sparklines) layout.sparklines = structuredClone(prevSparklines);
     if (prevWhatIf && !layout.whatIf) layout.whatIf = structuredClone(prevWhatIf);
+    if (prevBackground && !layout.background) layout.background = { ...prevBackground };
     if (isEmpty(layout)) delete bySheet[name];
     else bySheet[name] = layout;
     touch();
@@ -826,6 +831,9 @@
   // The scenarios and data tables of a sheet (`{ scenarios: [...], dataTables: [...] }`), null for none (PD-464).
   const whatIfOf = (name) => bySheet[name]?.whatIf || null;
   const setWhatIf = (name, value) => setView(name, "whatIf", value?.scenarios?.length || value?.dataTables?.length ? value : null);
+  // The worksheet page background picture (`{ mime, imageId, widthPx, heightPx }`), null for none (PD-470).
+  const backgroundOf = (name) => bySheet[name]?.background || null;
+  const setBackground = (name, value) => setView(name, "background", value ? backgroundFromJson(value) : null);
 
   // ---- how a row or column edit moves a position (the engine moves the formulas) -----------------
   // `edit` is `{ axis: "row"|"col", op: "insert"|"delete", at, count }`, `at` 1-based.
@@ -856,7 +864,7 @@
     colHidden, hiddenColRuns, freezeOf, setFreeze, tabColorOf, setTabColor, hiddenOf, veryHiddenOf, setHiddenSheet,
     outlineOf, setOutline, rowHeightsOf, setRowHeights, defaultRowHeightOf, setDefaultRowHeight, defaultColPxOf: (name) => bySheet[name]?.defaultColPx || host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.colPx() || DEFAULT_COL_PX, DEFAULT_COL_PX, pageOf, setPage, protectOf, setProtect, unlockedOf, setUnlocked,
     getAll, replaceAll, setSheet, toJson, chartsOf, setCharts, pivotsOf, setPivots, pivotBox, pivotsIn, pivotAt,
-    imagesOf, setImages, shapesOf, setShapes, objectArrangeOf, setObjectArrange, setFloatingObjects, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, whatIfOf, setWhatIf, parseImageHeader, normalizeImageAnchor, trimUtf8,
+    imagesOf, setImages, shapesOf, setShapes, objectArrangeOf, setObjectArrange, setFloatingObjects, notesOf, setNotes, noteAtRef, sparklinesOf, setSparklines, whatIfOf, setWhatIf, backgroundOf, setBackground, backgroundFromJson, parseImageHeader, normalizeImageAnchor, trimUtf8,
     MAX_MERGES, MAX_CHARTS_PER_SHEET, MAX_CHART_SERIES, CHART_TYPES, CHART_LEGENDS,
     MAX_IMAGES_PER_SHEET, MAX_IMAGES_WORKBOOK, MAX_SINGLE_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES,
     MAX_SHAPES_PER_SHEET, MAX_SHAPES_WORKBOOK, MAX_SHAPE_TEXT_BYTES,

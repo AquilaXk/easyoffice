@@ -84,6 +84,30 @@ async function openSolverResult(page) {
   });
 }
 
+/** Seeds a sample pivot entry on Sheet1 and opens the 피벗 차트 dialog. */
+async function openPivotChart(page) {
+  await page.evaluate(() => {
+    window.__EASYOFFICE_SHEET_LAYOUT__?.setPivots?.("Sheet1", [
+      {
+        name: "PivotTable1",
+        cacheId: 1,
+        sourceSheet: "Sheet1",
+        sourceRange: "A1:B3",
+        hasHeader: true,
+        location: "D1:E3",
+        fieldNames: ["항목", "매출"],
+        rowFields: [0],
+        colFields: [],
+        filterFields: [],
+        valueFields: [{ col: 1, agg: "sum", label: "합계: 매출" }],
+        filters: [],
+        slicers: [],
+      },
+    ]);
+    document.querySelector('[data-sheet-act="insert-pivot-chart"]').click();
+  });
+}
+
 /** Sets up A1=10, B1==A1*2 and solves Goal Seek (B1 -> 20 by changing A1) to open the result dialog. */
 async function openGoalSeekResult(page) {
   await page.click('#pane-sheet td[data-cell="A1"]');
@@ -249,6 +273,11 @@ const SHEET_DIALOGS = [
   ["시트 보호 해제 암호", "sheet-password-dialog", [openProtectPassword]],
   ["문서 속성", "doc-properties-dialog", [click('[data-studio-menu-cmd="doc-properties"]')]],
   ["문서 암호화", "office-password-dialog", [click('[data-studio-menu-cmd="doc-encrypt"]')]],
+  ["시트 배경", "sheet-bg-dialog", [click('[data-sheet-act="page-background"]')]],
+  ["시트 테마", "sheet-theme-dialog", [click('[data-sheet-act="sheet-theme"]')]],
+  ["피벗 차트", "sheet-pivot-chart-dialog", [openPivotChart]],
+  ["예측 시트", "sheet-forecast-dialog", [typeColumn, click('[data-sheet-act="forecast-sheet"]')]],
+  ["데이터 분석", "sheet-analysis-dialog", [typeColumn, click('[data-sheet-act="data-analysis"]')]],
 ];
 
 /** Some text with a selection in the document, so the font dialog opens on a run. */

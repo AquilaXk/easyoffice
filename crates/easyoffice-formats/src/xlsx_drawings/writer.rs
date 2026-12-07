@@ -26,6 +26,7 @@ pub(super) type CellPoint = (u32, u32, u32, u32);
 #[derive(Default)]
 pub(crate) struct SheetDrawingPart {
     pub(crate) drawing_xml: String,
+    pub(crate) picture_xml: String,
     pub(crate) rels: String,
 }
 
@@ -81,8 +82,28 @@ impl<'a> DrawingWriter<'a> {
         let charts = styling.map_or(&[][..], |st| &st.charts[..]);
         let images = styling.map_or(&[][..], |st| &st.images[..]);
         let shapes = styling.map_or(&[][..], |st| &st.shapes[..]);
+        let background = styling.and_then(|st| st.background.as_ref());
+        let (picture_xml, bg_rel) = if let Some(bg) = background {
+            let media_ref = self.media.add("xl/media", bg);
+            let rel_target = media_ref
+                .path
+                .strip_prefix("xl/")
+                .unwrap_or(&media_ref.path);
+            (
+                format!("<picture xmlns:r=\"{REL_NS}\" r:id=\"rIdBg1\"/>"),
+                format!(
+                    "<Relationship Id=\"rIdBg1\" Type=\"{IMAGE_REL_TYPE}\" Target=\"../{rel_target}\"/>"
+                ),
+            )
+        } else {
+            (String::new(), String::new())
+        };
         if charts.is_empty() && images.is_empty() && shapes.is_empty() {
-            return Ok(SheetDrawingPart::default());
+            return Ok(SheetDrawingPart {
+                drawing_xml: String::new(),
+                picture_xml,
+                rels: bg_rel,
+            });
         }
         let grid = styling.map_or_else(SheetGrid::plain, SheetGrid::of);
         let d = self.next_drawing_id;
@@ -223,8 +244,9 @@ impl<'a> DrawingWriter<'a> {
         );
         Ok(SheetDrawingPart {
             drawing_xml: format!("<drawing xmlns:r=\"{REL_NS}\" r:id=\"rIdD1\"/>"),
+            picture_xml,
             rels: format!(
-                "<Relationship Id=\"rIdD1\" Type=\"{DRAWING_REL_TYPE}\" Target=\"../drawings/drawing{d}.xml\"/>"
+                "<Relationship Id=\"rIdD1\" Type=\"{DRAWING_REL_TYPE}\" Target=\"../drawings/drawing{d}.xml\"/>{bg_rel}"
             ),
         })
     }

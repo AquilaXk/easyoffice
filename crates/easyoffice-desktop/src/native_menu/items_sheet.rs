@@ -286,4 +286,30 @@ pub const SHEET_ITEMS: &[MenuItemSpec] = &[
     ),
     sa!("sheet:obj-flip-h", "좌우 대칭", "obj-flip-h"),
     sa!("sheet:obj-flip-v", "상하 대칭", "obj-flip-v"),
+    sa!("sheet:page-background", "배경…", "page-background"),
+    sa!(
+        "sheet:page-background-clear",
+        "배경 삭제",
+        "page-background-clear"
+    ),
+    sa!("sheet:view-normal", "기본", "view-normal"),
+    sa!(
+        "sheet:view-page-break-preview",
+        "페이지 나누기 미리 보기",
+        "view-page-break-preview"
+    ),
+    sa!(
+        "sheet:view-page-layout",
+        "페이지 레이아웃",
+        "view-page-layout"
+    ),
+    sa!(
+        "sheet:insert-pivot-chart",
+        "피벗 차트…",
+        "insert-pivot-chart"
+    ),
+    sa!("sheet:insert-equation", "수식…", "insert-equation"),
+    sa!("sheet:theme", "테마…", "sheet-theme"),
+    sa!("sheet:forecast-sheet", "예측 시트…", "forecast-sheet"),
+    sa!("sheet:data-analysis", "데이터 분석…", "data-analysis"),
 ];

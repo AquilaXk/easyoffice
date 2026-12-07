@@ -56,7 +56,8 @@
     // (`merge-anchor` with its size in `--mw`/`--mh`) over the cells it covers (`merge-cover`).
     return function applyLayoutClasses() {
       const layout = layoutOf();
-      const preview = document?.getElementById?.("pane-sheet")?.dataset?.pageBreakPreview === "on";
+      const paneDs = document?.getElementById?.("pane-sheet")?.dataset;
+      const preview = paneDs?.pageBreakPreview === "on" || paneDs?.pageLayout === "on";
       const empty = !preview && (!layout || layoutApi.isEmpty(layout));
       if (empty && !layoutApplied) return;
       layoutApplied = !empty;

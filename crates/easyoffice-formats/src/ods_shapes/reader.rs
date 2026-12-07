@@ -696,6 +696,7 @@ pub(crate) fn read_shapes(
                     flip_v: a.tf.flip_v,
                     hidden: a.hidden,
                     group_id,
+                    math_omml: None,
                     anchor,
                 });
             }

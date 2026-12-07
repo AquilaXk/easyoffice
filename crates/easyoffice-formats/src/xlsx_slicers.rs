@@ -505,8 +505,11 @@ pub(crate) fn read_pivot_slicer_parts(
 }
 
 /// Builds a compliant DrawingML `xl/theme/theme1.xml` (ECMA-376 Part 1 §20.1.6) from SpreadsheetML's
-/// 12 theme slots (`lt1`, `dk1`, `lt2`, `dk2`, `accent1..6`, `hlink`, `folHlink`).
-pub(crate) fn build_theme_xml(theme: [u32; 12]) -> String {
+/// 12 theme slots (`lt1`, `dk1`, `lt2`, `dk2`, `accent1..6`, `hlink`, `folHlink`) and optional workbook font.
+pub(crate) fn build_theme_xml(
+    theme: [u32; 12],
+    default_font: Option<&crate::DefaultFont>,
+) -> String {
     const DRAWING_ORDER: [(&str, usize); 12] = [
         ("dk1", 1),
         ("lt1", 0),
@@ -531,12 +534,20 @@ pub(crate) fn build_theme_xml(theme: [u32; 12]) -> String {
         let rgb = theme[idx] & 0xFF_FFFF;
         let _ = write!(xml, "<a:{tag}><a:srgbClr val=\"{rgb:06X}\"/></a:{tag}>");
     }
+    let font_face = default_font
+        .map(crate::DefaultFont::name)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("맑은 고딕");
+    let escaped_font = XmlSanitizer::escape(font_face);
+    let _ = write!(
+        xml,
+        "</a:clrScheme>\
+         <a:fontScheme name=\"Office\">\
+         <a:majorFont><a:latin typeface=\"{escaped_font}\"/><a:ea typeface=\"{escaped_font}\"/><a:cs typeface=\"\"/></a:majorFont>\
+         <a:minorFont><a:latin typeface=\"{escaped_font}\"/><a:ea typeface=\"{escaped_font}\"/><a:cs typeface=\"\"/></a:minorFont>\
+         </a:fontScheme>"
+    );
     xml.push_str(concat!(
-        "</a:clrScheme>",
-        "<a:fontScheme name=\"Office\">",
-        "<a:majorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont>",
-        "<a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont>",
-        "</a:fontScheme>",
         "<a:fmtScheme name=\"Office\">",
         "<a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>",
         "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>",

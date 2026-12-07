@@ -138,6 +138,8 @@
     const scenarioUi = whatIfEngine ? host.__EASYOFFICE_CREATE_SHEET_SCENARIO_UI__?.(whatIfDeps) ?? null : null;
     const solverUi = whatIfEngine ? host.__EASYOFFICE_CREATE_SHEET_SOLVER_UI__?.(whatIfDeps) ?? null : null;
     const flashFill = whatIfEngine ? host.__EASYOFFICE_CREATE_SHEET_FLASH_FILL__?.(whatIfDeps) ?? null : null;
+    // 페이지 배경·수식·테마·피벗 차트·예측 시트·데이터 분석 (PD-470).
+    const remainingUi = host.__EASYOFFICE_CREATE_SHEET_REMAINING_UI__?.({ ...whatIfDeps, runAction: (act) => run(act) }) ?? null;
     // 삽입 > 스파크라인 and the 스파크라인 bar (PD-406).
     const sparkUi = host.__EASYOFFICE_CREATE_SHEET_SPARK_UI__?.({ ...deps, kit, say }) ?? null;
     // 서식 > 셀 스타일 (PD-400).
@@ -669,6 +671,7 @@
       ...(scenarioUi?.actions || {}),
       ...(solverUi?.actions || {}),
       ...(flashFill?.actions || {}),
+      ...(remainingUi?.actions || {}),
       ...(sparkUi?.actions || {}),
       ...(cellStyles?.actions || {}),
       ...(formulaEvalUi?.actions || {}),
@@ -873,6 +876,7 @@
       objectArrange?.bind();
       noteUi?.bind();
       sparkUi?.bind();
+      remainingUi?.bind();
       rowResize.bind();
       sizeDialogs?.ensureBound();
       textColumnsUi?.ensureBound();
@@ -929,6 +933,7 @@
       objectArrange?.syncLayer();
       noteUi?.syncLayer();
       traceUi?.syncLayer();
+      remainingUi?.syncLayers();
     }
 
     // What follows the active sheet: the filter menu's check, the defined names submenu, and the outline bars.

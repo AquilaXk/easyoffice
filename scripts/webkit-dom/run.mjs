@@ -17,6 +17,7 @@ import { sheetSteps } from "./sheet.mjs";
 import { sheetPd448Steps } from "./sheet-pd448.mjs";
 import { sheetPd454Steps } from "./sheet-pd454.mjs";
 import { sheetPd468Steps } from "./sheet-pd468.mjs";
+import { sheetPd470Steps } from "./sheet-pd470.mjs";
 import { slideBatchSteps } from "./slide-batch.mjs";
 import { slideParitySteps } from "./slide-parity.mjs";
 import { slidePd449Steps } from "./slide-pd449.mjs";
@@ -39,7 +40,7 @@ import {
 const onlyMode = parseOnlyMode(process.env.EO_ONLY);
 const shard = parseShardSpec(process.env.EO_SHARD);
 const everything = [
-  { module: "SHEET", steps: [...sheetSteps, ...sheetPd448Steps, ...sheetPd454Steps, ...sheetPd468Steps, ...sheetA11yPd463Steps, ...zoomSteps.sheet, ...sheetDialogSteps, ...copilotSheetPointerSteps, ...copilotRealSheetSteps] },
+  { module: "SHEET", steps: [...sheetSteps, ...sheetPd448Steps, ...sheetPd454Steps, ...sheetPd468Steps, ...sheetPd470Steps, ...sheetA11yPd463Steps, ...zoomSteps.sheet, ...sheetDialogSteps, ...copilotSheetPointerSteps, ...copilotRealSheetSteps] },
   { module: "DOC", steps: [...docSteps, ...docPd451Steps, ...docPd457Steps, ...docA11yPd463Steps, ...docReadingPd465Steps, ...pagesPd453Steps, ...zoomSteps.doc, ...copilotDocSteps, ...copilotRealDocSteps, ...docDialogSteps] },
   { module: "HWP", steps: [...hwpMenuSteps, ...hwpInsertBelowSteps, ...hwpPointerSteps] },
   { module: "SLIDE", steps: [...slideParitySteps, ...slideBatchSteps, ...slidePd449Steps, ...slidePd455Steps, ...slideA11yPd463Steps, ...slidePd465Steps, ...slidePd467Steps, ...zoomSteps.slide, ...copilotSlideSteps, ...copilotRealSlideSteps, ...slideDialogSteps] },

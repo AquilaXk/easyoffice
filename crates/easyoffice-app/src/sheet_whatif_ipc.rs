@@ -14,6 +14,9 @@
 use crate::sheet_session::{registry, session_id, EXPIRED};
 use crate::EasyOfficeIpcRouter;
 use easyoffice_formats::{EasyOfficeError, StrictJsonValue};
+use easyoffice_sheet::whatif::analysis::{
+    self, AnalysisCell, AnalysisRequest, AnalysisTool, SheetRect,
+};
 use easyoffice_sheet::whatif::data_table::{self, DataTableSpec};
 use easyoffice_sheet::whatif::flash_fill::{self, Example};
 use easyoffice_sheet::whatif::scenario::{self, ScenarioInput};
@@ -212,6 +215,7 @@ impl EasyOfficeIpcRouter {
                     "dataTable" => data_table_op(&wb, entries),
                     "scenarioSummary" => scenario_op(&wb, entries),
                     "solve" => solve_op(&wb, entries),
+                    "dataAnalysis" => data_analysis_op(&wb, entries),
                     _ => Err(bad("op")),
                 }
             }
@@ -455,5 +459,110 @@ fn flash_fill_op(entries: &Entries) -> Result<String, EasyOfficeError> {
         }
     }
     out.push_str("]}");
+    Ok(out)
+}
+
+fn opt_num_or(entries: &Entries, key: &str, default: f64) -> Result<f64, EasyOfficeError> {
+    match StrictJsonValue::get_field(entries, key) {
+        None | Some(StrictJsonValue::Null) => Ok(default),
+        Some(v) => num(v, key),
+    }
+}
+
+fn opt_bool_or(entries: &Entries, key: &str, default: bool) -> Result<bool, EasyOfficeError> {
+    match StrictJsonValue::get_field(entries, key) {
+        None | Some(StrictJsonValue::Null) => Ok(default),
+        Some(StrictJsonValue::Bool(b)) => Ok(*b),
+        Some(_) => Err(bad(key)),
+    }
+}
+
+fn parse_rect(text: &str, default_sheet: &str) -> Result<SheetRect, EasyOfficeError> {
+    let (sheet, [r1, c1, r2, c2]) = parse_ref(text, default_sheet)?;
+    Ok(SheetRect {
+        sheet,
+        r1,
+        c1,
+        r2,
+        c2,
+    })
+}
+
+fn data_analysis_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOfficeError> {
+    let sheet = str_field(entries, "sheet")?;
+    let tool = AnalysisTool::parse(str_field(entries, "tool")?).ok_or_else(|| bad("tool"))?;
+    let input_range = parse_rect(str_field(entries, "inputRange")?, sheet)?;
+    let input_range_2 = EasyOfficeIpcRouter::optional_json_str(entries, "inputRange2")?
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| parse_rect(s, sheet))
+        .transpose()?;
+    let interval_raw = opt_num_or(entries, "interval", 3.0)?;
+    if interval_raw < 1.0 || interval_raw.fract() != 0.0 || interval_raw > 50_000.0 {
+        return Err(bad("interval"));
+    }
+    let req = AnalysisRequest {
+        tool,
+        input_range,
+        input_range_2,
+        by_rows: opt_bool_or(entries, "byRows", false)?,
+        labels: opt_bool_or(entries, "labels", false)?,
+        alpha: opt_num_or(entries, "alpha", 0.05)?,
+        confidence_pct: opt_num_or(entries, "confidencePct", 95.0)?,
+        interval: interval_raw as usize,
+        damping: opt_num_or(entries, "damping", 0.3)?,
+        hypothesized_mean_diff: opt_num_or(entries, "hypothesizedMeanDiff", 0.0)?,
+        chart_output: opt_bool_or(entries, "chartOutput", false)?,
+    };
+    let (_guard, cancel) = JobGuard::start(str_field(entries, "job")?)?;
+    let result = match analysis::run_analysis(wb, &req, Some(&cancel)) {
+        Ok(res) => res,
+        Err(WhatIfError::Cancelled) => return Ok(CANCELLED.to_string()),
+        Err(err) => return Err(from_engine(err)),
+    };
+    let mut out = String::from("{\"title\":");
+    push_text(&mut out, &result.title);
+    out.push_str(",\"rows\":[");
+    for (r_idx, row) in result.rows.iter().enumerate() {
+        if r_idx > 0 {
+            out.push(',');
+        }
+        out.push('[');
+        for (c_idx, cell) in row.iter().enumerate() {
+            if c_idx > 0 {
+                out.push(',');
+            }
+            match cell {
+                AnalysisCell::Empty => out.push_str("null"),
+                AnalysisCell::Header(s) => {
+                    out.push_str("{\"h\":");
+                    push_text(&mut out, s);
+                    out.push('}');
+                }
+                AnalysisCell::Text(s) => {
+                    out.push_str("{\"t\":");
+                    push_text(&mut out, s);
+                    out.push('}');
+                }
+                AnalysisCell::Number(v) => {
+                    out.push_str("{\"n\":");
+                    out.push_str(&v.to_string());
+                    out.push('}');
+                }
+            }
+        }
+        out.push(']');
+    }
+    out.push(']');
+    if let Some(hint) = result.chart_hint {
+        out.push_str(",\"chartHint\":{\"chartType\":");
+        push_text(&mut out, hint.chart_type);
+        out.push_str(",\"title\":");
+        push_text(&mut out, &hint.title);
+        out.push_str(&format!(
+            ",\"r1\":{},\"c1\":{},\"r2\":{},\"c2\":{}}}",
+            hint.r1, hint.c1, hint.r2, hint.c2
+        ));
+    }
+    out.push('}');
     Ok(out)
 }

@@ -15,7 +15,8 @@
 use crate::sheet_layout_json::runs_json;
 use easyoffice_formats::{
     normalize_runs, parse_hex_rgb, EasyOfficeError, Freeze, LevelRun, Outline, SheetStyling,
-    StrictJsonValue, ViewState, MAX_OUTLINE_LEVEL, MAX_OUTLINE_RUNS, MAX_ZOOM, MIN_ZOOM,
+    SheetViewMode, StrictJsonValue, ViewState, MAX_OUTLINE_LEVEL, MAX_OUTLINE_RUNS, MAX_ZOOM,
+    MIN_ZOOM,
 };
 use std::fmt::Write;
 
@@ -231,6 +232,12 @@ pub(crate) fn parse_view_state(v: &StrictJsonValue) -> Result<ViewState, EasyOff
     if let Some(v) = field("grid") {
         view.grid_hidden = !v.as_bool().ok_or_else(|| bad("view.grid"))?;
     }
+    if let Some(v) = field("mode") {
+        view.view_mode = v
+            .as_str()
+            .and_then(SheetViewMode::parse_json)
+            .ok_or_else(|| bad("view.mode"))?;
+    }
     Ok(view)
 }
 
@@ -379,6 +386,10 @@ pub(crate) fn view_json(view: &ViewState) -> String {
     }
     if view.grid_hidden {
         let _ = write!(out, "{sep}\"grid\":false");
+        sep = ",";
+    }
+    if view.view_mode != SheetViewMode::Normal {
+        let _ = write!(out, "{sep}\"mode\":\"{}\"", view.view_mode.as_str());
     }
     out.push('}');
     out

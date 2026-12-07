@@ -42,8 +42,21 @@ pub(crate) fn build_chart_xml(
          <c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" \
          xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
          xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
-         <c:lang val=\"ko-KR\"/><c:chart>",
+         <c:lang val=\"ko-KR\"/>",
     );
+    if let Some(pivot_name) = chart
+        .pivot_source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= MAX_CHART_TEXT_BYTES)
+    {
+        let _ = write!(
+            xml,
+            "<c:pivotSource><c:name>{}</c:name><c:fmtId val=\"0\"/></c:pivotSource>",
+            XmlSanitizer::escape(pivot_name)
+        );
+    }
+    xml.push_str("<c:chart>");
     write_chart_title(&mut xml, &chart.title);
 
     xml.push_str("<c:plotArea><c:layout/>");
@@ -239,6 +252,7 @@ enum ChartTextTarget {
     AxisTitle,
     Formula,
     Value,
+    PivotSource,
 }
 
 #[derive(Default)]
@@ -271,6 +285,8 @@ pub(crate) fn parse_chart_xml(
     let (mut chart_d, mut plot_d, mut title_d, mut leg_d, mut bar_d, mut ser_d, mut slot_d) =
         (0, 0, 0, 0, 0, 0, 0);
     let mut dlbls_d = 0usize;
+    let mut pivot_d = 0usize;
+    let mut pivot_source: Option<String> = None;
     let mut ax = AxisParseState::default();
     let mut saw_val_axis = false;
     let mut val_axis_gridlines = false;
@@ -292,6 +308,11 @@ pub(crate) fn parse_chart_xml(
             XmlEvent::Start { name, attrs } => {
                 depth += 1;
                 match local_name(name) {
+                    "pivotSource" if chart_d == 0 && pivot_d == 0 => pivot_d = depth,
+                    "name" if pivot_d > 0 => {
+                        txt_target = ChartTextTarget::PivotSource;
+                        text_buf.clear();
+                    }
                     "chart" if chart_d == 0 => chart_d = depth,
                     "plotArea" if chart_d > 0 && plot_d == 0 => plot_d = depth,
                     "title" if chart_d > 0 && plot_d == 0 && title_d == 0 => title_d = depth,
@@ -484,7 +505,22 @@ pub(crate) fn parse_chart_xml(
                         }
                         text_buf.clear();
                     }
+                    (ChartTextTarget::PivotSource, "name") => {
+                        txt_target = ChartTextTarget::None;
+                        let p = text_buf.trim();
+                        if p.len() > MAX_CHART_TEXT_BYTES {
+                            return Ok(None);
+                        }
+                        if !p.is_empty() && pivot_source.is_none() {
+                            pivot_source = Some(p.to_string());
+                        }
+                        text_buf.clear();
+                    }
                     _ => {}
+                }
+
+                if depth == pivot_d {
+                    pivot_d = 0;
                 }
 
                 if depth == slot_d {
@@ -590,6 +626,7 @@ pub(crate) fn parse_chart_xml(
         anchor,
         series,
         format,
+        pivot_source,
     };
     Ok(chart.within_bounds().then_some(chart))
 }

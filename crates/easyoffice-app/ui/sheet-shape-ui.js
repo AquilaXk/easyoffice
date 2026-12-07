@@ -220,10 +220,14 @@
       if (spec?.rot) created.rot = ((Math.round(Number(spec.rot)) % 360) + 360) % 360;
       if (spec?.flipH === true) created.flipH = true;
       if (spec?.flipV === true) created.flipV = true;
+      if (typeof spec?.mathOmml === "string" && spec.mathOmml.trim()) {
+        created.mathOmml = spec.mathOmml.trim();
+        if (spec?.name) created.name = layoutApi.trimUtf8(spec.name, 256);
+      }
       selectedShapeId = created.id;
       await commitShapesMutation(sheet, [...current, created]);
       arrangeApi()?.setSelectedIds([created.id]);
-      say(isTb ? "텍스트 상자 삽입" : "도형 삽입");
+      say(created.mathOmml ? "수식 삽입" : isTb ? "텍스트 상자 삽입" : "도형 삽입");
       return { ok: true, shape: created };
     }
 
@@ -510,12 +514,28 @@
 
       const label = document.createElement("div");
       label.className = "sheet-shape-label";
-      label.textContent = shape.text || "";
+      if (shape.mathOmml) {
+        card.dataset.shapeMath = "1";
+        label.classList.add("sheet-shape-math");
+        const mathNode = host.__EASYOFFICE_DOC_WORD_MATH__?.toMathML?.(document, shape.mathOmml);
+        if (mathNode) label.replaceChildren(mathNode);
+        else label.textContent = shape.text || "";
+      } else {
+        label.textContent = shape.text || "";
+      }
       label.style.color = shape.textColor || "#1F2937";
       label.style.fontSize = (shape.fontSizePt || 11) + "pt";
       label.style.fontWeight = shape.bold ? "700" : "400";
       label.style.fontStyle = shape.italic ? "italic" : "normal";
       card.appendChild(label);
+
+      const openEditor = () => {
+        if (shape.mathOmml && host.__EASYOFFICE_SHEET_EQUATION__?.editShape) {
+          host.__EASYOFFICE_SHEET_EQUATION__.editShape(shape.id);
+        } else {
+          openShapeDialog(shape.id);
+        }
+      };
 
       const actions = document.createElement("div");
       actions.className = "sheet-shape-actions";
@@ -523,10 +543,10 @@
       editBtn.type = "button";
       editBtn.className = "sheet-image-btn";
       editBtn.dataset.shapeAct = "edit";
-      editBtn.textContent = "서식";
+      editBtn.textContent = shape.mathOmml ? "편집" : "서식";
       editBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        openShapeDialog(shape.id);
+        openEditor();
       });
       const delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -554,7 +574,7 @@
       card.addEventListener("dblclick", (ev) => {
         if (ev.target?.closest?.(".sheet-shape-actions, .sheet-image-resize-handle")) return;
         ev.stopPropagation();
-        openShapeDialog(shape.id);
+        openEditor();
       });
       card.addEventListener("keydown", (ev) => {
         if (ev.key === "Delete" || ev.key === "Backspace") {
@@ -562,7 +582,7 @@
           void deleteShapeById(shape.id);
         } else if (ev.key === "Enter") {
           ev.preventDefault();
-          openShapeDialog(shape.id);
+          openEditor();
         }
       });
       return card;

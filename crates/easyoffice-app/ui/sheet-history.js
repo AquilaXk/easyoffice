@@ -10,6 +10,7 @@
     sheetRules: (ctx) => ctx.controller().getSheetRules(),
     sheetLayout: () => host.__EASYOFFICE_SHEET_LAYOUT__.getAll(),
     workbookTheme: () => host.__EASYOFFICE_SHEET_TABLE_STYLE__?.getTheme() ?? null,
+    defaultFont: () => host.__EASYOFFICE_SHEET_DEFAULT_FONT__?.get() ?? null,
     customTableStyles: () => host.__EASYOFFICE_SHEET_TABLE_STYLE__?.getCustomStyles() ?? {},
     cellStyles: () => host.__EASYOFFICE_SHEET_CELL_STYLE_LIST__?.payloadField()?.cellStyles ?? [],
     definedNames: () => host.__EASYOFFICE_SHEET_NAMES__.getAll(),

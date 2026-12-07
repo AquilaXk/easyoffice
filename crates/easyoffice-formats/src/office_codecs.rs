@@ -11,7 +11,9 @@ use crate::sheet_styling::sheet_table::xlsx_tables::{
 use crate::sheet_styling::table_style::parse_table_styles;
 use crate::sheet_styling::xlsx_color::{ColorScheme, XlsxColor};
 use crate::sheet_styling::xlsx_comments::{read_sheet_comments, CommentWriter, WorkbookComments};
-use crate::sheet_styling::xlsx_drawings::{read_sheet_drawings, DrawingReadBudget, DrawingWriter};
+use crate::sheet_styling::xlsx_drawings::{
+    read_sheet_background, read_sheet_drawings, DrawingReadBudget, DrawingWriter,
+};
 use crate::sheet_styling::xlsx_filter_dxf::{dxf_bodies, parse_dxf_colors};
 use crate::sheet_styling::xlsx_parts::{combine_sheet_rels, insert_workbook_pivot_caches};
 use crate::sheet_styling::xlsx_pivots::{read_workbook_pivots, PivotWriter};
@@ -418,9 +420,11 @@ impl OoxmlCodec {
         }
 
         if let Some(theme) = custom_theme {
+            let default_font = stylings.first().and_then(|s| s.default_font.as_ref());
             entries.push((
                 "xl/theme/theme1.xml".to_string(),
-                crate::sheet_styling::xlsx_slicers::build_theme_xml(theme).into_bytes(),
+                crate::sheet_styling::xlsx_slicers::build_theme_xml(theme, default_font)
+                    .into_bytes(),
             ));
         }
 
@@ -449,6 +453,7 @@ impl OoxmlCodec {
                     &links,
                     &drawing_part.drawing_xml,
                     &comment_part.legacy_drawing_xml,
+                    &drawing_part.picture_xml,
                     &tables.parts_xml,
                     &tables.ext_xml,
                 ),
@@ -755,6 +760,14 @@ impl OoxmlCodec {
                     &mut styling.shapes,
                     &mut styling.object_arrange,
                 )?;
+                let (bg_img, bg_rejected) = read_sheet_background(
+                    sheet_xml,
+                    part_path,
+                    &entry_by_path,
+                    &mut drawing_budget,
+                )?;
+                styling.background = bg_img;
+                styling.images_rejected = styling.images_rejected.saturating_add(bg_rejected);
                 styling.notes_rejected = read_sheet_comments(
                     sheet_xml,
                     part_path,

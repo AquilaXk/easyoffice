@@ -906,6 +906,8 @@
       else if (act === "slicer") {
         sheetHistory?.runtime?.getController?.()?.snapshotDomSheetCells();
         host.__EASYOFFICE_SHEET_SLICER__?.openDialogForPivot?.(cur);
+      } else if (act === "pivot-chart") {
+        host.__EASYOFFICE_SHEET_PIVOT_CHART__?.openDialogForPivot?.(cur);
       } else if (act === "delete") void deletePivot(cur);
     }
 

@@ -565,7 +565,7 @@ pub(super) fn parse_grp_sp_children(
                         _ => {}
                     }
                     if raw.shape.has_sp {
-                        raw.shape.on_start(tag, &attrs);
+                        raw.shape.on_start_full(name, &attrs);
                     }
                     continue;
                 }
@@ -705,7 +705,7 @@ pub(super) fn parse_grp_sp_children(
                         *in_xfrm = false;
                     }
                     if raw.shape.has_sp {
-                        raw.shape.on_end(tag);
+                        raw.shape.on_end_full(name);
                     }
                     let done = (tag == "sp" && raw.shape.has_sp) || (tag == "pic" && raw.has_pic);
                     if done {

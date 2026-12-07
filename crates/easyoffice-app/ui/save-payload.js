@@ -938,6 +938,11 @@
           data: (imageId ? utils?.getDocImage(imageId)?.base64 : "") || img.data || "",
         }));
       }
+      if (sheet.background && typeof sheet.background === "object") {
+        const bgData = (sheet.background.imageId ? host.__EASYOFFICE_SHEET_UTILS__?.getDocImage(sheet.background.imageId)?.base64 : "") || sheet.background.data || "";
+        if (bgData) sheet.background = { mime: sheet.background.mime || "image/png", data: bgData };
+        else delete sheet.background;
+      }
       // The selection, zoom and scroll position of the sheet (PD-208).
       const view = host.__EASYOFFICE_SHEET_VIEW_STATE__?.get(name);
       if (view) sheet.view = view;

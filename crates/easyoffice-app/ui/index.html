@@ -83,6 +83,8 @@
               <div class="md-item" data-kinds="HWP" data-studio-menu-cmd="layout-paper" role="menuitem" tabindex="-1"><span class="md-label">편집 용지</span></div>
               <div class="md-item" data-kinds="PAGES" data-studio-menu-cmd="layout-paper" role="menuitem" tabindex="-1"><span class="md-label">페이지 설정</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="page-setup" role="menuitem" tabindex="-1"><span class="md-label">페이지 설정…</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="page-background" role="menuitem" tabindex="-1"><span class="md-label">배경…</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="page-background-clear" role="menuitem" tabindex="-1"><span class="md-label">배경 삭제</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="print-area-set" role="menuitem" tabindex="-1"><span class="md-label">인쇄 영역 설정</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="print-area-clear" role="menuitem" tabindex="-1"><span class="md-label">인쇄 영역 해제</span></div>
               <div class="md-item" data-kinds="DOC SHEET SLIDE" data-studio-menu-cmd="doc-properties" role="menuitem" tabindex="-1"><span class="md-label">문서 속성…</span></div>
@@ -226,7 +228,9 @@
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-formula-bar" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">수식 입력줄</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-headings" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">머리글</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-gridlines" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">눈금선</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="view-normal" role="menuitemcheckbox" aria-checked="true" tabindex="-1"><span class="md-icon"></span><span class="md-label">기본</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="view-page-break-preview" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">페이지 나누기 미리 보기</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="view-page-layout" role="menuitemcheckbox" aria-checked="false" tabindex="-1"><span class="md-icon"></span><span class="md-label">페이지 레이아웃</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">틀 고정</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
                 <div class="md-sub-panel menu-dropdown md-submenu" role="menu" aria-label="틀 고정">
@@ -398,6 +402,7 @@
               <div class="md-item" data-studio-menu-cmd="insert-shape" role="menuitem" tabindex="-1"><span class="md-label">도형</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="insert-textbox" role="menuitem" tabindex="-1"><span class="md-label">텍스트 상자</span></div>
               <div class="md-item" data-studio-menu-cmd="insert-chart" role="menuitem" tabindex="-1"><span class="md-label">차트</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="insert-pivot-chart" role="menuitem" tabindex="-1"><span class="md-label">피벗 차트…</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="action-dialog" role="menuitem" tabindex="-1"><span class="md-label">실행…</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
                 <span class="md-label">스파크라인</span><span class="md-arrow md-caret" data-icon="chevron-right"></span>
@@ -408,6 +413,7 @@
                 </div>
               </div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="insert-equation" role="menuitem" tabindex="-1"><span class="md-label">수식…</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="insert-equation" role="menuitem" tabindex="-1"><span class="md-label">수식…</span></div>
               <div class="md-item" data-kinds="SLIDE" data-slide-act="insert-wordart" role="menuitem" tabindex="-1"><span class="md-label">WordArt…</span></div>
               <div class="md-item" data-studio-menu-cmd="mod-symbol" role="menuitem" tabindex="-1"><span class="md-label">기호</span></div>
               <div class="md-item" data-studio-menu-cmd="insert-link" role="menuitem" tabindex="-1"><span class="md-label">링크</span><span class="md-shortcut">Ctrl+K</span></div>
@@ -763,6 +769,7 @@
                 </div>
               </div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="cell-styles" role="menuitem" tabindex="-1"><span class="md-label">셀 스타일…</span></div>
+              <div class="md-item" data-kinds="SHEET" data-sheet-act="sheet-theme" role="menuitem" tabindex="-1"><span class="md-label">테마…</span></div>
               <div class="md-sep" data-kinds="SHEET"></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="cell-delete" role="menuitem" tabindex="-1"><span class="md-label">셀 삭제…</span></div>
               <div class="md-sub" data-kinds="SHEET" role="menuitem" aria-haspopup="menu" tabindex="-1">
@@ -1157,7 +1164,9 @@
                   <div class="md-item" data-sheet-act="data-table" role="menuitem" tabindex="-1"><span class="md-label">데이터 테이블…</span></div>
                 </div>
               </div>
+              <div class="md-item" data-sheet-act="forecast-sheet" role="menuitem" tabindex="-1"><span class="md-label">예측 시트…</span></div>
               <div class="md-item" data-sheet-act="solver" role="menuitem" tabindex="-1"><span class="md-label">해 찾기…</span></div>
+              <div class="md-item" data-sheet-act="data-analysis" role="menuitem" tabindex="-1"><span class="md-label">데이터 분석…</span></div>
               <div class="md-sep"></div>
               <div class="md-item" data-studio-menu-cmd="sheet-mod-pivot" role="menuitem" tabindex="-1"><span class="md-label">피벗 테이블…</span></div>
               <div class="md-item" data-studio-menu-cmd="sheet-mod-condfmt" role="menuitem" tabindex="-1"><span class="md-label">조건부 서식…</span></div>
@@ -1831,6 +1840,7 @@
                 <button type="button" class="tb-btn" data-pivot-act="refresh-all">모두 새로 고침</button>
                 <button type="button" class="tb-btn" data-pivot-act="source">데이터 원본 변경</button>
                 <button type="button" class="tb-btn" data-pivot-act="slicer">슬라이서 삽입</button>
+                <button type="button" class="tb-btn" data-pivot-act="pivot-chart">피벗 차트</button>
                 <button type="button" class="tb-btn" data-pivot-act="delete">삭제</button>
               </div>
             </div>
@@ -1892,11 +1902,20 @@
               </div>
               <span id="sheet-eval-result" class="formula-result"></span>
             </div>
+            <div id="sheet-page-layout-bar" class="eo-doc-style-bar sheet-table-bar sheet-page-layout-bar" role="toolbar" aria-label="페이지 레이아웃 도구줄" hidden>
+              <span class="sb-size-unit sheet-table-bar-tab">페이지 레이아웃</span>
+              <span id="sheet-page-layout-info" class="sb-size-unit sheet-page-layout-info">A4 · 세로 · 여백 기본</span>
+              <div class="tb-group">
+                <button id="btn-sheet-pl-setup" type="button" class="tb-btn">페이지 설정…</button>
+                <button id="btn-sheet-pl-normal" type="button" class="tb-btn">기본 보기</button>
+              </div>
+            </div>
             <div class="editor-surface sheet-surface">
               <div id="sheet-frame" class="sheet-frame">
               <div id="sheet-outline-cols" class="sheet-outline sheet-outline-cols" aria-label="열 그룹" hidden></div>
               <div id="sheet-outline-rows" class="sheet-outline sheet-outline-rows" aria-label="행 그룹" hidden></div>
               <div id="sheet-viewport" class="sheet-viewport" tabindex="-1">
+              <div id="sheet-bg-layer" class="sheet-bg-layer" aria-hidden="true" hidden></div>
               <table id="sheet-grid" class="sheet-table sheet-grid" aria-label="스프레드시트 그리드">
                 <thead>
                   <tr>
@@ -4277,6 +4296,108 @@
       </div>
     </dialog>
 
+    <dialog id="sheet-bg-dialog" class="tool-dialog" aria-labelledby="sheet-bg-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-bg-title">배경</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><span class="dialog-label">그림 파일</span><button id="btn-sheet-bg-pick" type="button" class="dialog-btn">파일 선택…</button><input id="sheet-bg-file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden aria-label="배경 그림 파일" /></div>
+          <div id="sheet-bg-preview" class="dialog-row" role="img" aria-label="배경 미리 보기"></div>
+          <div class="dialog-status-row"><span id="sheet-bg-meta" class="dialog-status">선택된 배경 없음</span></div>
+          <div class="dialog-status-row"><span id="sheet-bg-status" class="dialog-status" role="status"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-bg-apply" type="button" class="dialog-btn dialog-btn-primary">적용</button>
+          <button id="btn-sheet-bg-clear" type="button" class="dialog-btn">배경 삭제</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-theme-dialog" class="tool-dialog" aria-labelledby="sheet-theme-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-theme-title">테마</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-theme-preset">테마</label><select id="sheet-theme-preset" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-theme-colors">색</label><select id="sheet-theme-colors" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-theme-fonts">글꼴</label><select id="sheet-theme-fonts" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-theme-effects">효과</label><select id="sheet-theme-effects" class="sb-combo dialog-select"></select></div>
+          <div id="sheet-theme-preview" class="dialog-row" role="img" aria-label="테마 색 미리 보기"></div>
+          <div class="dialog-status-row"><span id="sheet-theme-meta" class="dialog-status"></span></div>
+          <div class="dialog-status-row"><span id="sheet-theme-status" class="dialog-status" role="status"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-theme-ok" type="button" class="dialog-btn dialog-btn-primary">적용</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-pivot-chart-dialog" class="tool-dialog" aria-labelledby="sheet-pchart-dialog-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-pchart-dialog-title">피벗 차트</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-pchart-source">피벗 테이블</label><select id="sheet-pchart-source" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-pchart-type">차트 종류</label><select id="sheet-pchart-type" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-pchart-title">차트 제목</label><input id="sheet-pchart-title" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-pchart-legend">범례</label><select id="sheet-pchart-legend" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-pchart-switch" type="checkbox" />행/열 전환</label></div>
+          <div class="dialog-status-row"><span id="sheet-pchart-status" class="dialog-status" role="status"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-pchart-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-forecast-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-forecast-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-forecast-title">예측 워크시트 만들기</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-forecast-chart-type">차트 종류</label><select id="sheet-forecast-chart-type" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-forecast-timeline">타임라인 범위</label><input id="sheet-forecast-timeline" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-forecast-values">값 범위</label><input id="sheet-forecast-values" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-forecast-steps">예측 기간(단계)</label><input id="sheet-forecast-steps" class="dialog-text-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="4" /></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-forecast-conf-on" type="checkbox" checked />신뢰 구간(%)</label><input id="sheet-forecast-conf-pct" class="dialog-text-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="95" aria-label="신뢰 수준(%)" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-forecast-season-mode">계절성</label><select id="sheet-forecast-season-mode" class="sb-combo dialog-select"></select><input id="sheet-forecast-season-len" class="dialog-text-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="1" aria-label="계절성 주기" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-forecast-missing">누락된 점 채우기</label><select id="sheet-forecast-missing" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-forecast-agg">중복 집계</label><select id="sheet-forecast-agg" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-forecast-stats" type="checkbox" />예측 통계 포함</label></div>
+          <div class="dialog-status-row"><span id="sheet-forecast-status" class="dialog-status" role="status"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-forecast-ok" type="button" class="dialog-btn dialog-btn-primary">만들기</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-analysis-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-analysis-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-analysis-title">데이터 분석</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-analysis-tool">분석 도구</label><select id="sheet-analysis-tool" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label id="sheet-analysis-input1-label" class="dialog-label" for="sheet-analysis-input1">입력 범위:</label><input id="sheet-analysis-input1" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div id="sheet-analysis-row-input2" class="dialog-row" hidden><label id="sheet-analysis-input2-label" class="dialog-label" for="sheet-analysis-input2">입력 범위 2:</label><input id="sheet-analysis-input2" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div id="sheet-analysis-row-group" class="dialog-row"><label class="dialog-label" for="sheet-analysis-group">그룹 방향:</label><select id="sheet-analysis-group" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-checkbox"><input id="sheet-analysis-labels" type="checkbox" checked />첫째 행 이름표 사용</label></div>
+          <div id="sheet-analysis-row-alpha" class="dialog-row" hidden><label class="dialog-label" for="sheet-analysis-alpha">유의 수준(α):</label><input id="sheet-analysis-alpha" class="dialog-text-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.05" /></div>
+          <div id="sheet-analysis-row-conf" class="dialog-row"><label class="dialog-label" for="sheet-analysis-conf">평균 신뢰 수준(%):</label><input id="sheet-analysis-conf" class="dialog-text-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="95" /></div>
+          <div id="sheet-analysis-row-interval" class="dialog-row" hidden><label class="dialog-label" for="sheet-analysis-interval">간격:</label><input id="sheet-analysis-interval" class="dialog-text-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="3" /></div>
+          <div id="sheet-analysis-row-damping" class="dialog-row" hidden><label class="dialog-label" for="sheet-analysis-damping">감쇠 계수:</label><input id="sheet-analysis-damping" class="dialog-text-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0.3" /></div>
+          <div id="sheet-analysis-row-meandiff" class="dialog-row" hidden><label class="dialog-label" for="sheet-analysis-meandiff">가설 평균차:</label><input id="sheet-analysis-meandiff" class="dialog-text-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0" /></div>
+          <div id="sheet-analysis-row-chart" class="dialog-row" hidden><label class="dialog-checkbox"><input id="sheet-analysis-chart" type="checkbox" />차트 출력</label></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-analysis-output-mode">출력 옵션:</label><select id="sheet-analysis-output-mode" class="sb-combo dialog-select"></select></div>
+          <div id="sheet-analysis-row-outrange" class="dialog-row" hidden><label class="dialog-label" for="sheet-analysis-output-range">출력 범위:</label><input id="sheet-analysis-output-range" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-status-row"><span id="sheet-analysis-status" class="dialog-status" role="status"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-analysis-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="sheet-evalformula-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-evalformula-title">
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="sheet-evalformula-title">수식 계산</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
@@ -6199,6 +6320,13 @@
     <script src="./sheet-scenario-ui.js"></script>
     <script src="./sheet-solver-ui.js"></script>
     <script src="./sheet-flash-fill.js"></script>
+    <script src="./sheet-bg-ui.js"></script>
+    <script src="./sheet-equation-ui.js"></script>
+    <script src="./sheet-theme-ui.js"></script>
+    <script src="./sheet-pivot-chart-ui.js"></script>
+    <script src="./sheet-forecast-ui.js"></script>
+    <script src="./sheet-analysis-ui.js"></script>
+    <script src="./sheet-remaining-ui.js"></script>
     <script src="./sheet-cell-style-list.js"></script>
     <script src="./sheet-cell-styles.js"></script>
     <script src="./sheet-structure.js"></script>

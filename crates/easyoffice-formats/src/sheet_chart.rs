@@ -366,6 +366,8 @@ pub struct SheetChart {
     pub anchor: ChartAnchor,
     pub series: Vec<ChartSeriesRef>,
     pub format: crate::chart_kinds::ChartFormatOptions,
+    /// Optional linked pivot table source name (`ECMA-376 §21.2.2.138 <c:pivotSource>`, PD-470).
+    pub pivot_source: Option<String>,
 }
 
 impl Default for SheetChart {
@@ -380,6 +382,7 @@ impl Default for SheetChart {
             anchor: ChartAnchor::default(),
             series: Vec::new(),
             format: crate::chart_kinds::ChartFormatOptions::default(),
+            pivot_source: None,
         }
     }
 }
@@ -446,6 +449,10 @@ impl SheetChart {
             && self.anchor.within_bounds()
             && self.series.iter().all(ChartSeriesRef::within_bounds)
             && self.format.within_bounds()
+            && self
+                .pivot_source
+                .as_deref()
+                .is_none_or(|p| !p.trim().is_empty() && p.len() <= MAX_CHART_TEXT_BYTES)
             && data_range_within_points_budget(&self.data_range, self.switch_row_col)
     }
 

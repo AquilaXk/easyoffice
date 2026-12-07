@@ -30,6 +30,18 @@ pub(crate) fn warn_unsaved_sheet_objects(
             "피벗 슬라이서",
             count(|st| st.pivots.iter().map(|p| p.slicers.len()).sum()),
         ),
+        (
+            "배경 그림",
+            count(|st| usize::from(st.background.is_some())),
+        ),
+        (
+            "수식 서식",
+            count(|st| st.shapes.iter().filter(|s| s.math_omml.is_some()).count()),
+        ),
+        (
+            "테마 색",
+            count(|st| usize::from(st.workbook_theme.is_some())),
+        ),
     ] {
         if n > 0 {
             warnings.push(format!("{name} {n}개는 {label}에 저장하지 않았습니다."));

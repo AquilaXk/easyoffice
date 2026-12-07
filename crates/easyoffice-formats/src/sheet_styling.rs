@@ -50,6 +50,8 @@ pub(crate) mod sheet_default_col_width;
 pub(crate) mod sheet_default_font;
 #[path = "sheet_digit_width.rs"]
 pub(crate) mod sheet_digit_width;
+#[path = "sheet_equation_omml.rs"]
+pub(crate) mod sheet_equation_omml;
 #[path = "sheet_filter.rs"]
 pub(crate) mod sheet_filter;
 #[path = "sheet_fonts.rs"]
@@ -171,6 +173,7 @@ pub use sheet_default_font::{
     DefaultFont, MAX_FONT_SIZE_PT, STANDARD_DIGIT_PX, STANDARD_FONT_NAME, STANDARD_FONT_SIZE_PT,
 };
 pub use sheet_digit_width::{max_digit_px, MAX_DIGIT_PX};
+pub use sheet_equation_omml::{validate_sheet_omml, MAX_SHAPE_OMML_BYTES};
 pub use sheet_filter::*;
 pub use sheet_fonts::*;
 pub use sheet_links::*;
@@ -670,6 +673,8 @@ pub struct SheetStyling {
     pub images: Vec<SheetFloatingImage>,
     /// Floating pictures a reader turned away because a part was invalid or unsupported (PD-256).
     pub images_rejected: u32,
+    /// Tiled worksheet background picture (`ECMA-376 §18.3.1.67 <picture r:id="..."/>`, screen-only, PD-470).
+    pub background: Option<crate::RichImage>,
     /// Floating vector shapes and text boxes attached to the sheet (PD-425).
     pub shapes: Vec<SheetFloatingShape>,
     /// Floating shapes a reader turned away because an entry was invalid or out of bounds (PD-425).
@@ -751,6 +756,7 @@ impl SheetStyling {
             && self.charts.is_empty()
             && self.pivots.is_empty()
             && self.images.is_empty()
+            && self.background.is_none()
             && self.shapes.is_empty()
             && self.object_arrange.is_empty()
             && self.notes.is_empty()

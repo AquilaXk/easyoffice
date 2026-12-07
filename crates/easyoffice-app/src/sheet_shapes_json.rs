@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use easyoffice_formats::{
-    format_rgb_hex, parse_rgb_hex, EasyOfficeError, SheetFloatingShape, SheetGrid,
-    SheetObjectArrange, SheetObjectGroup, SheetObjectTransform, SheetShapeGradient, SheetShapeKind,
-    StrictJsonValue, MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET,
+    format_rgb_hex, parse_rgb_hex, validate_sheet_omml, EasyOfficeError, SheetFloatingShape,
+    SheetGrid, SheetObjectArrange, SheetObjectGroup, SheetObjectTransform, SheetShapeGradient,
+    SheetShapeKind, StrictJsonValue, MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET,
     MAX_OBJECT_GROUP_MEMBERS, MAX_OBJECT_ID_BYTES, MAX_SHAPE_FONT_PT, MAX_SHAPE_ID_BYTES,
-    MAX_SHAPE_NAME_BYTES, MAX_SHAPE_STROKE_CENTIPT, MAX_SHAPE_TEXT_BYTES,
+    MAX_SHAPE_NAME_BYTES, MAX_SHAPE_OMML_BYTES, MAX_SHAPE_STROKE_CENTIPT, MAX_SHAPE_TEXT_BYTES,
     MAX_SHEET_SHAPES_PER_SHEET, MIN_SHAPE_FONT_PT,
 };
 use easyoffice_sheet::AxisEdit;
@@ -241,6 +241,20 @@ pub(crate) fn parse_shapes(
         let flip_v = parse_opt_bool(obj, "flipV")?;
         let hidden = parse_opt_bool(obj, "hidden")?;
         let group_id = parse_opt_group_id(obj)?;
+        let math_omml = match opt_str(obj, "mathOmml", "수식 OMML")? {
+            None => None,
+            Some(s) if s.trim().is_empty() => None,
+            Some(s) if s.len() > MAX_SHAPE_OMML_BYTES => {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "수식 OMML 길이가 허용 상한({MAX_SHAPE_OMML_BYTES}바이트)을 초과했습니다."
+                )));
+            }
+            Some(s) => Some(
+                validate_sheet_omml(s)
+                    .ok_or_else(|| invalid("유효하지 않은 수식 OMML입니다."))?
+                    .0,
+            ),
+        };
         let anchor = parse_image_anchor(StrictJsonValue::get_field(obj, "anchor"), grid)?;
         out.push(SheetFloatingShape {
             id,
@@ -260,6 +274,7 @@ pub(crate) fn parse_shapes(
             flip_v,
             hidden,
             group_id,
+            math_omml,
             anchor,
         });
     }
@@ -324,6 +339,11 @@ pub(crate) fn write_shapes_json(out: &mut String, shapes: &[SheetFloatingShape])
         if let Some(gid) = &sh.group_id {
             out.push_str(",\"groupId\":\"");
             EasyOfficeIpcRouter::escape_json_into(out, gid);
+            out.push('"');
+        }
+        if let Some(omml) = &sh.math_omml {
+            out.push_str(",\"mathOmml\":\"");
+            EasyOfficeIpcRouter::escape_json_into(out, omml);
             out.push('"');
         }
         out.push_str(",\"anchor\":");

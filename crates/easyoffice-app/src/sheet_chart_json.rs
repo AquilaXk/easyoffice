@@ -246,6 +246,9 @@ pub(crate) fn parse_charts(
         let anchor = parse_anchor(StrictJsonValue::get_field(obj, "anchor"), grid)?;
         let series = parse_series(StrictJsonValue::get_field(obj, "series"))?;
         let format = parse_format_options(obj)?;
+        let pivot_source = text_opt(obj, "pivotSource")?
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let chart = SheetChart {
             id,
             kind,
@@ -256,6 +259,7 @@ pub(crate) fn parse_charts(
             anchor,
             series,
             format,
+            pivot_source,
         };
         if !chart.within_bounds() {
             return Err(over(
@@ -323,6 +327,11 @@ pub(crate) fn write_chart_json(out: &mut String, chart: &SheetChart, include_ser
     }
     if f.show_data_label_pct {
         out.push_str(",\"showDataLabelPct\":true");
+    }
+    if let Some(pivot_src) = chart.pivot_source.as_deref().filter(|s| !s.is_empty()) {
+        out.push_str(",\"pivotSource\":\"");
+        EasyOfficeIpcRouter::escape_json_into(out, pivot_src);
+        out.push('"');
     }
     if include_series_count {
         let _ = write!(out, ",\"seriesCount\":{}", chart.series.len());

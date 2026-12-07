@@ -8,6 +8,7 @@
 //! 모든 경로는 상한(셀 수·평가 횟수·변수 수)을 먼저 검사하고 넘으면 [`WhatIfError::Limit`]로 거부한다(Fail-Closed).
 //! 시간 대신 평가 횟수로 예산을 잡아 결과가 기계와 상관없이 같다.
 
+pub mod analysis;
 pub mod data_table;
 pub mod flash_fill;
 pub mod scenario;

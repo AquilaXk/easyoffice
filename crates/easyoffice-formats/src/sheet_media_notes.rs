@@ -140,6 +140,20 @@ pub fn validate_workbook_sheet_images(stylings: &[SheetStyling]) -> Result<(), E
                 )));
             }
         }
+        if let Some(bg) = st.background.as_ref() {
+            if bg.bytes().len() > MAX_IMAGE_BYTES {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "시트 배경 그림 크기({}바이트)가 허용 상한({MAX_IMAGE_BYTES}바이트)을 초과했습니다.",
+                    bg.bytes().len()
+                )));
+            }
+            total_bytes = total_bytes.saturating_add(bg.bytes().len());
+            if total_bytes > MAX_WORKBOOK_SHEET_IMAGE_BYTES {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "통합 문서 그림 총 크기({total_bytes}바이트)가 허용 상한({MAX_WORKBOOK_SHEET_IMAGE_BYTES}바이트)을 초과했습니다."
+                )));
+            }
+        }
     }
     Ok(())
 }

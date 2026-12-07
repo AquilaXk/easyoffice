@@ -17,7 +17,7 @@
 
 use crate::rtf_xml_helpers::extract_attr_from_fragment;
 use crate::sheet_styling::sheet_view::{
-    level_at, segments, Freeze, LevelRun, ViewState, MAX_OUTLINE_LEVEL,
+    level_at, segments, Freeze, LevelRun, SheetViewMode, ViewState, MAX_OUTLINE_LEVEL,
 };
 use crate::sheet_styling::xlsx_layout::intersect_runs;
 use crate::sheet_styling::SheetStyling;
@@ -271,9 +271,18 @@ pub(crate) fn settings_xml(sheets: &[&str], stylings: &[SheetStyling]) -> Option
             } else {
                 ""
             };
+            let view_mode = match view.view_mode {
+                SheetViewMode::Normal => "",
+                SheetViewMode::PageBreakPreview => {
+                    "<config:config-item config:name=\"ShowPageBreakPreview\" config:type=\"boolean\">true</config:config-item>"
+                }
+                SheetViewMode::PageLayout => {
+                    "<config:config-item config:name=\"ShowPageLayout\" config:type=\"boolean\">true</config:config-item>"
+                }
+            };
             let _ = write!(
                 xml,
-                "<config:config-item-map-entry config:name=\"{}\">{}{}{}{}{}{}{}{}{}{grid}</config:config-item-map-entry>",
+                "<config:config-item-map-entry config:name=\"{}\">{}{}{}{}{}{}{}{}{}{grid}{view_mode}</config:config-item-map-entry>",
                 XmlSanitizer::escape(name),
                 item("CursorPositionX", "int", view.active.1),
                 item("CursorPositionY", "int", view.active.0),
@@ -332,6 +341,13 @@ fn table_view(values: &HashMap<String, i64>) -> TableView {
     } else {
         right
     };
+    let view_mode = if values.get("ShowPageLayout") == Some(&1) {
+        SheetViewMode::PageLayout
+    } else if values.get("ShowPageBreakPreview") == Some(&1) {
+        SheetViewMode::PageBreakPreview
+    } else {
+        SheetViewMode::Normal
+    };
     TableView {
         freeze,
         view: ViewState {
@@ -340,6 +356,7 @@ fn table_view(values: &HashMap<String, i64>) -> TableView {
                 .and_then(|&n| u32::try_from(n).ok())
                 .and_then(ViewState::zoom_of),
             grid_hidden: values.get("ShowGrid") == Some(&0),
+            view_mode,
             top_left: (get("PositionBottom", ROWS).unwrap_or(0), scroll_col),
             ..ViewState::selecting(cursor, cursor, cursor)
         },

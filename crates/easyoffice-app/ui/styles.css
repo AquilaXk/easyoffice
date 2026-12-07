@@ -616,11 +616,19 @@ select:focus-visible,
 .sheet-grid .sheet-hidden { display: none; }
 .sheet-grid th.hidden-edge-row { box-shadow: inset 0 3px 0 var(--accent-strong); }
 .sheet-grid th.hidden-edge-col { box-shadow: inset 3px 0 0 var(--accent-strong); }
-/* Page break lines (PD-428): solid accent for manual breaks, dashed accent for automatic breaks in Page Break Preview. */
+/* Page break lines (PD-428, PD-470): solid accent for manual breaks, dashed accent for automatic breaks in Page Break Preview & Page Layout. */
 .sheet-grid td.pb-row { border-top: 2px solid var(--accent-strong); }
 .sheet-grid td.pb-col { border-left: 2px solid var(--accent-strong); }
-#pane-sheet[data-page-break-preview="on"] .sheet-grid td.pb-auto-row { border-top: 2px dashed var(--accent-strong); }
-#pane-sheet[data-page-break-preview="on"] .sheet-grid td.pb-auto-col { border-left: 2px dashed var(--accent-strong); }
+#pane-sheet[data-page-break-preview="on"] .sheet-grid td.pb-auto-row,
+#pane-sheet[data-page-layout="on"] .sheet-grid td.pb-auto-row { border-top: 2px dashed var(--accent-strong); }
+#pane-sheet[data-page-break-preview="on"] .sheet-grid td.pb-auto-col,
+#pane-sheet[data-page-layout="on"] .sheet-grid td.pb-auto-col { border-left: 2px dashed var(--accent-strong); }
+#pane-sheet[data-page-layout="on"] .sheet-surface { background: var(--ui-surface-muted); padding: var(--space-3); }
+.sheet-page-layout-info { flex: 1 1 auto; color: var(--ui-text-secondary); }
+.sheet-bg-layer { position: absolute; inset: 0; z-index: 0; pointer-events: none; background-image: var(--sheet-bg-url, none); background-repeat: repeat; background-position: 0 0; opacity: 0.35; }
+#pane-sheet[data-has-bg="on"] .sheet-grid { position: relative; z-index: 1; background: transparent; }
+#pane-sheet[data-has-bg="on"] .sheet-grid td:not(.selected-cell):not(.in-range) { background-color: transparent; }
+.sheet-shape-math math { font-size: inherit; color: inherit; }
 /* Auto filter (PD-198): the header cells of the range carry the drop-down button; the press is read in sheet-filter-ui.js. */
 .sheet-grid td.filter-head { position: relative; padding-right: 26px; }
 /* 18px: the arrow cell of a combo box (`custom-select-arrow`, 15px) plus its 1px frame and room to press; the whole corner of the cell is the target. */

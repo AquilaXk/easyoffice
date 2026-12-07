@@ -22,6 +22,7 @@ fn the_spreadsheet_bar_has_the_number_format_and_row_column_items_in_the_page_or
             layout::BORDER,
             layout::CF,
             "sheet:cell-styles",
+            "sheet:theme",
             s,
             "sheet:cell-delete",
             layout::SHEET_ROW,

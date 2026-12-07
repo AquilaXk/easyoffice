@@ -7,6 +7,9 @@ use crate::pdf_laid::{fit_text, width_pt, Canvas};
 use crate::pdf_sheet_media::resolve_overlay_rect;
 use crate::sheet_styling::sheet_anchor_edit::AnchorEdit;
 use crate::sheet_styling::sheet_chart::{ChartAnchor, EMU_PER_PX};
+use crate::sheet_styling::sheet_equation_omml::{
+    emit_shape_math_paragraph, validate_sheet_omml, OmmlCapture,
+};
 use crate::sheet_styling::sheet_media_notes::{
     effective_image_two_cell, image_anchor_within_bounds,
 };
@@ -134,6 +137,8 @@ pub struct SheetFloatingShape {
     pub hidden: bool,
     /// Optional enclosing group id (`PD-468`).
     pub group_id: Option<String>,
+    /// Optional validated OMML equation body (`<m:oMath>...</m:oMath>`, `PD-470`).
+    pub math_omml: Option<String>,
     pub anchor: ChartAnchor,
 }
 
@@ -157,6 +162,7 @@ impl Default for SheetFloatingShape {
             flip_v: false,
             hidden: false,
             group_id: None,
+            math_omml: None,
             anchor: ChartAnchor {
                 width_px: DEFAULT_SHAPE_WIDTH_PX,
                 height_px: DEFAULT_SHAPE_HEIGHT_PX,
@@ -184,6 +190,10 @@ impl SheetFloatingShape {
                 .group_id
                 .as_deref()
                 .is_none_or(|g| !g.trim().is_empty() && g.len() <= MAX_SHAPE_ID_BYTES)
+            && self
+                .math_omml
+                .as_deref()
+                .is_none_or(|m| validate_sheet_omml(m).is_some())
             && image_anchor_within_bounds(&self.anchor)
     }
 }
@@ -323,25 +333,38 @@ pub(crate) fn emit_shape_sp(
     let b_attr = if shape.bold { " b=\"1\"" } else { "" };
     let i_attr = if shape.italic { " i=\"1\"" } else { "" };
     let text_hex = format!("{:06X}", shape.text_rgb & 0xFF_FFFF);
-    let lines: Vec<&str> = if shape.text.is_empty() {
-        vec![""]
-    } else {
-        shape.text.split('\n').collect()
-    };
-    for line in lines {
-        if line.is_empty() {
-            let _ = write!(
-                drawing_xml,
-                "<a:p><a:pPr algn=\"ctr\"/><a:endParaRPr lang=\"ko-KR\" sz=\"{sz_hundredths}\"{b_attr}{i_attr}>\
-                 <a:solidFill><a:srgbClr val=\"{text_hex}\"/></a:solidFill></a:endParaRPr></a:p>"
-            );
+    let emitted_math = shape.math_omml.as_deref().is_some_and(|omml| {
+        emit_shape_math_paragraph(
+            drawing_xml,
+            omml,
+            &shape.text,
+            sz_hundredths,
+            b_attr,
+            i_attr,
+            &text_hex,
+        )
+    });
+    if !emitted_math {
+        let lines: Vec<&str> = if shape.text.is_empty() {
+            vec![""]
         } else {
-            let _ = write!(
-                drawing_xml,
-                "<a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"ko-KR\" sz=\"{sz_hundredths}\"{b_attr}{i_attr}>\
-                 <a:solidFill><a:srgbClr val=\"{text_hex}\"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p>",
-                XmlSanitizer::escape(line),
-            );
+            shape.text.split('\n').collect()
+        };
+        for line in lines {
+            if line.is_empty() {
+                let _ = write!(
+                    drawing_xml,
+                    "<a:p><a:pPr algn=\"ctr\"/><a:endParaRPr lang=\"ko-KR\" sz=\"{sz_hundredths}\"{b_attr}{i_attr}>\
+                     <a:solidFill><a:srgbClr val=\"{text_hex}\"/></a:solidFill></a:endParaRPr></a:p>"
+                );
+            } else {
+                let _ = write!(
+                    drawing_xml,
+                    "<a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"ko-KR\" sz=\"{sz_hundredths}\"{b_attr}{i_attr}>\
+                     <a:solidFill><a:srgbClr val=\"{text_hex}\"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p>",
+                    XmlSanitizer::escape(line),
+                );
+            }
         }
     }
     drawing_xml.push_str("</xdr:txBody></xdr:sp>");
@@ -456,9 +479,19 @@ pub(crate) struct RawShapeState {
     in_t: bool,
     para_count: u32,
     styled_run_seen: bool,
+    omml: OmmlCapture,
 }
 
 impl RawShapeState {
+    pub(crate) fn on_start_full(&mut self, full_name: &str, attrs: &Attrs<'_>) {
+        let tag = full_name.rsplit(':').next().unwrap_or(full_name);
+        if self.in_tx_body && (self.omml.is_active() || tag == "oMath" || tag == "oMathPara") {
+            self.omml.on_start(full_name, attrs);
+            return;
+        }
+        self.on_start(tag, attrs);
+    }
+
     pub(crate) fn on_start(&mut self, tag: &str, attrs: &Attrs<'_>) {
         match tag {
             "sp" => {
@@ -595,6 +628,10 @@ impl RawShapeState {
     }
 
     pub(crate) fn on_text(&mut self, text: &str) {
+        if self.omml.is_active() {
+            self.omml.on_text(text);
+            return;
+        }
         if !self.in_t || self.text_overflow {
             return;
         }
@@ -603,6 +640,14 @@ impl RawShapeState {
             return;
         }
         self.text.push_str(text);
+    }
+
+    pub(crate) fn on_end_full(&mut self, full_name: &str) {
+        if self.omml.is_active() {
+            self.omml.on_end(full_name);
+            return;
+        }
+        self.on_end(full_name.rsplit(':').next().unwrap_or(full_name));
     }
 
     pub(crate) fn on_end(&mut self, tag: &str) {
@@ -688,11 +733,22 @@ impl RawShapeState {
                     format!("도형 {}", idx + 1)
                 }
             });
+        let (math_omml, text) = match self.omml.finish() {
+            Some((clean, derived)) => (
+                Some(clean),
+                if self.text.trim().is_empty() {
+                    derived
+                } else {
+                    self.text
+                },
+            ),
+            None => (None, self.text),
+        };
         Ok(SheetFloatingShape {
             id: format!("shape-{}", idx + 1),
             name,
             kind,
-            text: self.text,
+            text,
             fill_rgb,
             gradient,
             stroke_rgb,
@@ -706,6 +762,7 @@ impl RawShapeState {
             flip_v: self.flip_v,
             hidden: self.hidden,
             group_id,
+            math_omml,
             anchor,
         })
     }

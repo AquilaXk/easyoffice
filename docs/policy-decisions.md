@@ -8069,3 +8069,27 @@
 - **Trade-offs** macOS 러너 4개가 각자 `easyoffice-app` 디버그 바이너리를 준비하지만 캐시 히트 기준 준비 시간이 약 1.8분에 불과해 전체 벽시계 시간과 타임아웃 위험을 크게 줄인다.
 - **Verified by** `scripts/test-webkit-dom-shard.mjs`, `scripts/test-workflow-refs.mjs`, `scripts/check-repo-hygiene.mjs`, 실제 WebKit `EO_ONLY=zoom EO_SHARD=1/2`·`2/2` 실행, Semgrep 1.187.0.
 - **Revisit when** WebKit DOM 단계 수가 더 늘어나 4샤드당 실행 시간이 25분을 넘길 때(샤드 수를 6 또는 8로 상향).
+
+## PD-470 — 시트 창 나머지 구현 가능 7건: 예측 시트·피벗 차트·페이지 레이아웃 보기·페이지 배경·수식·테마·데이터 분석 (2026-12-07)
+- **Status** Implemented.
+- **Context** `docs/parity/sheet.md`에 남은 구현 가능 `없음` 7건(예측 시트, 피벗 차트, 페이지 레이아웃 보기, 페이지 배경, 수식 삽입, 테마, 데이터 분석)을 모델·포맷 왕복·엔진·IPC·네이티브 메뉴·UI까지 한 번에 구현해 시트 `없음`을 창 관리 2건(`새 창·모두 정렬`, `창 숨기기`)만 남도록 줄인다.
+- **Decision**
+  1. **포맷·모델 확장 (`crates/easyoffice-formats`)**:
+     - `SheetViewMode`(`Normal`/`PageBreakPreview`/`PageLayout`)를 `ViewState::view_mode`에 두고 XLSX `<sheetView view="...">`와 ODS `ShowPageBreakPreview`·`ShowPageLayout`을 왕복한다(알 수 없는 값은 `Normal` Fail-Closed).
+     - `SheetChart::pivot_source`를 추가해 XLSX `<c:pivotSource><c:name>…</c:name><c:fmtId val="0"/></c:pivotSource>`를 왕복한다(`<= 512 B`).
+     - `SheetFloatingShape::math_omml`과 `sheet_equation_omml.rs`를 추가해 `<mc:AlternateContent><mc:Choice Requires="a14"><a14:m>…</a14:m></mc:Choice><mc:Fallback>…</mc:Fallback></mc:AlternateContent>`를 읽고 쓰며 기존 `rich_word_blocks::checked_omml`로 32 KiB·2000노드·깊이 24 상한을 Fail-Closed로 검사한다.
+     - `SheetStyling::background: Option<RichImage>`를 추가해 XLSX `<picture r:id="rIdBg1"/>` + `xl/media/imageN` 왕복과 이미지 크기 상한 검증(`validate_workbook_sheet_images`)을 적용한다.
+     - `xlsx_slicers::build_theme_xml`에 통합 문서 `default_font`를 연결해 `xl/theme/theme1.xml`의 `<a:fontScheme>`에 반영하고, `convert_structured_loss.rs`에 ODS·XLS·CSV 저장 시 `배경 그림`·`수식 서식`·`테마 색` 손실 경고를 추가한다.
+  2. **데이터 분석 엔진 (`crates/easyoffice-sheet/src/whatif/analysis.rs`, `analysis_tools.rs`, `sheet_whatif_ipc.rs`)**: 분석 도구 모음 12종(기술 통계법, 일원 분산 분석, 상관 분석, 공분산, 다중 선형 회귀 분석, 히스토그램, 이동 평균, 지수 평활법, t-검정 3종, F-검정)을 `whatIf` `op: "dataAnalysis"`로 노출한다. 셀 수 50,000·변수 64·회귀 독립변수 16·히스토그램 계급 1,024·출력 행 10,000 상한과 `AtomicBool` 취소를 Fail-Closed로 강제한다.
+  3. **시트 UI·네이티브 메뉴 (`ui/sheet-{bg,equation,theme,pivot-chart,forecast,analysis,remaining}-ui.js`, `sheet-view-options.js`, `native_menu/`)**:
+     - `예측 시트…`(`데이터 ▸ 예측 시트…`): 새 시트를 만들고 이력 데이터와 `FORECAST.ETS`·`FORECAST.ETS.CONFINT`·`FORECAST.ETS.STAT` 수식·차트를 작성해 즉시 재계산한다(이력 4,096점·예측 512단계 상한).
+     - `피벗 차트…`(`삽입 ▸ 피벗 차트…`, 피벗 도구줄 `피벗 차트`): 기존 피벗과 `pivotSource`로 연결하고 피벗 갱신·범위 변경 시 차트 데이터 범위를 자동 동기화한다.
+     - `페이지 레이아웃`(`보기 ▸ 기본 / 페이지 나누기 미리 보기 / 페이지 레이아웃`): 시트별 `viewState.mode`에 저장하고 페이지 경계선과 `#sheet-page-layout-bar`를 표시한다.
+     - `배경…`·`배경 삭제`(`파일` 메뉴): PNG·JPEG 바둑판식 화면 배경(인쇄 제외)과 1단계 실행 취소를 제공한다.
+     - `수식…`(`삽입 ▸ 수식…`): 기존 `doc-math-edit.js`·`doc-math-convert.js`·`doc-word-math.js`를 그대로 재사용해 떠 있는 OMML 수식 상자를 삽입·더블 클릭 편집한다.
+     - `테마…`(`서식 ▸ 테마…`): 8개 테마·색·6개 글꼴·4개 효과를 `sheet-table-style.js`·`sheet-default-font.js`·`sheet-chart-data.js`에 1단계 실행 취소(`workbookTheme`, `defaultFont`)로 일괄 적용한다.
+     - `데이터 분석…`(`데이터 ▸ 데이터 분석…`): 12종 도구별 옵션 UI와 새 시트/범위 출력·선택 차트 생성을 1단계 실행 취소로 처리한다.
+  4. **3단계 구현 판단**: (1) 허용 라이선스 외부 라이브러리 불필요, (2) 기존 저장소의 `FORECAST.ETS` 수식 엔진, `functions_dist::dist_value`, `functions_regression::fit`, `rich_word_blocks::checked_omml`, `doc-math-{edit,convert}.js`, `doc-word-math.js`, `sheet-table-style.js`, `sheet-default-font.js`, `slide-themes.js` 색 표, `sheet-whatif-engine.js`를 그대로 재사용, (3) 분석 도구 표 조립·OMML 시트 도형 코덱·7개 시트 UI 연결부만 신규 작성(`THIRD_PARTY_NOTICES.md` 변경 없음).
+- **Trade-offs** (a) 피벗 차트 안 직접 필드 필터 단추, 수식 갤러리·잉크 수식, 테마 외부 `.thmx` 불러오기·리본 갤러리, 분석 도구 모음 나머지 7종(이원 분산 분석·푸리에·난수·순위/백분율·표본 추출·z-검정), 페이지 레이아웃 보기 여백 위 제자리 머리글/바닥글 편집·눈금자는 `TODO.md`에 후속으로 남겼다. (b) ODS는 시트 배경 그림·수식 OMML·테마 색 표준 직렬화가 없어 저장 시 손실 경고를 띄운다.
+- **Verified by** `crates/easyoffice-formats/tests/sheet_remaining_pd470.rs`, `crates/easyoffice-sheet/tests/whatif_analysis_pd470.rs`, `crates/easyoffice-app/tests/sheet_remaining_ipc_pd470.rs`, `scripts/test-webui-sheet-remaining-pd470.mjs`, `scripts/test-webui-native-menu.mjs`, `scripts/test-webui-menu-kinds.mjs`, `scripts/test-design-guard.mjs`, `scripts/webkit-dom/dialogs.mjs`, `scripts/webkit-dom/sheet-pd470.mjs`, `scripts/check-repo-hygiene.mjs`, Semgrep 1.187.0.
+- **Revisit when** 피벗 차트 내 필드 단추나 분석 도구 모음 잔여 7종(이원 분산 분석·푸리에·z-검정 등)을 추가할 때.

@@ -127,11 +127,11 @@ test("the hidden input accepts exactly the supported extensions", async () => {
   assert.deepEqual(allInputs.map((m) => m[1]), [
     "file-open-input", "doc-image-input", "sheet-image-file-input", "slide-image-file-input",
     "slide-video-file-input", "slide-audio-file-input", "pages-insp-imgfill-file", "conv-source-file",
-    "doc-mailmerge-file-input", "doc-template-file-input", "slide-fmt-fill-pic", "slide-bg-file-input", "slide-trans-sound-file",
+    "sheet-bg-file", "doc-mailmerge-file-input", "doc-template-file-input", "slide-fmt-fill-pic", "slide-bg-file-input", "slide-trans-sound-file",
   ]);
   const mediaInputs = allInputs.filter((m) => m[1] === "slide-video-file-input" || m[1] === "slide-audio-file-input");
   assert.deepEqual(mediaInputs.map((m) => m[2]), [".mp4,.m4v,.mov,video/mp4,video/x-m4v,video/quicktime", ".mp3,.m4a,.wav,audio/mpeg,audio/mp4,audio/wav"], "PD-404: the slide media pickers");
-  const imageIds = new Set(["doc-image-input", "sheet-image-file-input", "slide-image-file-input", "slide-fmt-fill-pic", "slide-bg-file-input"]);
+  const imageIds = new Set(["doc-image-input", "sheet-image-file-input", "slide-image-file-input", "sheet-bg-file", "slide-fmt-fill-pic", "slide-bg-file-input"]);
   const imageInputs = allInputs.filter((m) => imageIds.has(m[1]));
   for (const [, , accept] of imageInputs) assert.equal(accept, ".png,.jpg,.jpeg,image/png,image/jpeg");
   const specializedAccepts = new Map([

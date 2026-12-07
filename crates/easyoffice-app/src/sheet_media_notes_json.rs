@@ -287,6 +287,41 @@ pub(crate) fn write_anchor_json(out: &mut String, a: &ChartAnchor) {
     out.push('}');
 }
 
+/// Parses `sheets[i].background` (`{mime?, data}`) fail-closed (PD-470).
+pub(crate) fn parse_background(v: &StrictJsonValue) -> Result<RichImage, EasyOfficeError> {
+    let Some(obj) = v.as_object() else {
+        return Err(invalid("시트 배경 그림은 객체여야 합니다."));
+    };
+    let expected_fmt = validate_mime(opt_str(obj, "mime", "배경 그림 MIME")?)?;
+    let data_b64 = opt_str(obj, "data", "배경 그림 데이터")?
+        .ok_or_else(|| invalid("배경 그림 data 필드가 비어 있습니다."))?;
+    let max_b64_len = (MAX_IMAGE_BYTES / 3 + 2) * 4;
+    if data_b64.len() > max_b64_len {
+        return Err(EasyOfficeError::ResourceBudgetExceeded(
+            "배경 그림 바이트 크기가 허용 상한을 초과했습니다.".to_string(),
+        ));
+    }
+    let bytes = base64_codec::decode(data_b64)
+        .ok_or_else(|| invalid("배경 그림 Base64 데이터가 올바르지 않습니다."))?;
+    let image = RichImage::new(bytes, "")?;
+    if let Some(fmt) = expected_fmt {
+        if image.format() != fmt {
+            return Err(invalid(
+                "배경 그림 MIME과 실제 이미지 형식이 일치하지 않습니다.",
+            ));
+        }
+    }
+    Ok(image)
+}
+
+pub(crate) fn write_background_json(out: &mut String, bg: &RichImage) {
+    out.push_str("{\"mime\":\"");
+    out.push_str(bg.format().mime());
+    out.push_str("\",\"data\":\"");
+    out.push_str(&base64_codec::encode(bg.bytes()));
+    out.push_str("\"}");
+}
+
 pub(crate) fn write_images_json(out: &mut String, images: &[SheetFloatingImage]) {
     out.push('[');
     for (i, img) in images.iter().enumerate() {

@@ -38,6 +38,8 @@
     if (isCell(json?.top, rows, cols) && (json.top[0] !== 1 || json.top[1] !== 1)) out.top = [...json.top];
     // Gridlines are shown unless the sheet says `grid: false` (PD-444).
     if (json?.grid === false) out.grid = false;
+    // Workbook view mode (`normal` default omitted, `pageBreakPreview`, `pageLayout`) (PD-470).
+    if (json?.mode === "pageBreakPreview" || json?.mode === "pageLayout") out.mode = json.mode;
     return out;
   }
 
@@ -69,10 +71,17 @@
   const getAll = () => structuredClone({ ...bySheet });
 
   // The view of a sheet as the grid has it now: `selection` is the input's `{ ar, ac, cr, cc }`, `top` the first
-  // scrolled `{ row, col }`, `zoom` percent and `grid` false for a sheet shown without gridlines.
-  function fromLive({ selection, top, zoom, grid }) {
+  // scrolled `{ row, col }`, `zoom` percent, `grid` false for a sheet shown without gridlines, and `mode` for workbook view.
+  function fromLive({ selection, top, zoom, grid, mode }) {
     const range = [Math.min(selection.ar, selection.cr), Math.min(selection.ac, selection.cc), Math.max(selection.ar, selection.cr), Math.max(selection.ac, selection.cc)];
-    return { active: [selection.ar, selection.ac], range, zoom, top: [top.row, top.col], ...(grid === false ? { grid } : {}) };
+    return {
+      active: [selection.ar, selection.ac],
+      range,
+      zoom,
+      top: [top.row, top.col],
+      ...(grid === false ? { grid } : {}),
+      ...(mode === "pageBreakPreview" || mode === "pageLayout" ? { mode } : {}),
+    };
   }
 
   // The gridlines of a sheet: shown unless its view says otherwise. Setting touches no other part of the view.
@@ -81,6 +90,18 @@
     const view = { ...bySheet[name] };
     if (shown) delete view.grid;
     else view.grid = false;
+    set(name, view);
+  }
+
+  // The workbook view mode of a sheet: `"normal"`, `"pageBreakPreview"`, or `"pageLayout"` (PD-470).
+  const viewMode = (name) => {
+    const m = bySheet[name]?.mode;
+    return m === "pageBreakPreview" || m === "pageLayout" ? m : "normal";
+  };
+  function setViewMode(name, mode) {
+    const view = { ...bySheet[name] };
+    if (mode === "pageBreakPreview" || mode === "pageLayout") view.mode = mode;
+    else delete view.mode;
     set(name, view);
   }
 
@@ -97,5 +118,5 @@
     };
   }
 
-  host.__EASYOFFICE_SHEET_VIEW_STATE__ = { MIN_ZOOM, MAX_ZOOM, get, set, remove, copy, replaceAll, getAll, fromLive, toLive, gridShown, setGridShown };
+  host.__EASYOFFICE_SHEET_VIEW_STATE__ = { MIN_ZOOM, MAX_ZOOM, get, set, remove, copy, replaceAll, getAll, fromLive, toLive, gridShown, setGridShown, viewMode, setViewMode };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

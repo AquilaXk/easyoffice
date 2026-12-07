@@ -378,6 +378,13 @@
       heading.className = "sheet-chart-card-title";
       heading.textContent = labelTitle;
       head.appendChild(heading);
+      if (chart.pivotSource) {
+        const badge = document.createElement("span");
+        badge.className = "sheet-pivot-chart-badge";
+        badge.dataset.pivotSource = chart.pivotSource;
+        badge.textContent = "피벗";
+        head.appendChild(badge);
+      }
 
       const actions = document.createElement("div");
       actions.className = "sheet-chart-actions";
@@ -533,7 +540,9 @@
     }
 
     ensureBound();
-    return { openChartDialog, syncLayer, ensureBound, anchorFromRect };
+    const api = { openChartDialog, syncLayer, ensureBound, anchorFromRect };
+    host.__EASYOFFICE_SHEET_CHART_UI__ = api;
+    return api;
   }
 
   host.__EASYOFFICE_CREATE_SHEET_CHART_UI__ = createSheetChartUi;

@@ -83,7 +83,51 @@ pub const MAX_OUTLINE_RUNS: usize = 100_000;
 pub const MIN_ZOOM: u16 = 10;
 pub const MAX_ZOOM: u16 = 400;
 
-/// Per-worksheet active selection, zoom level, scroll origin, and gridline display (`sheetView`, PD-208, PD-444).
+/// Worksheet view type (ECMA-376 §18.18.69 `ST_SheetViewType`, PD-470).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SheetViewMode {
+    #[default]
+    Normal,
+    PageBreakPreview,
+    PageLayout,
+}
+
+impl SheetViewMode {
+    pub fn from_xlsx(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some("pageBreakPreview") => Self::PageBreakPreview,
+            Some("pageLayout") => Self::PageLayout,
+            _ => Self::Normal,
+        }
+    }
+
+    pub const fn xlsx(self) -> Option<&'static str> {
+        match self {
+            Self::Normal => None,
+            Self::PageBreakPreview => Some("pageBreakPreview"),
+            Self::PageLayout => Some("pageLayout"),
+        }
+    }
+
+    pub fn parse_json(value: &str) -> Option<Self> {
+        match value.trim() {
+            "normal" => Some(Self::Normal),
+            "pageBreakPreview" => Some(Self::PageBreakPreview),
+            "pageLayout" => Some(Self::PageLayout),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::PageBreakPreview => "pageBreakPreview",
+            Self::PageLayout => "pageLayout",
+        }
+    }
+}
+
+/// Per-worksheet active selection, zoom level, scroll origin, gridline display, and view mode (`sheetView`, PD-208, PD-444, PD-470).
 /// All bounds are validated fail-closed rather than clamped on load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewState {
@@ -93,6 +137,8 @@ pub struct ViewState {
     pub top_left: (u32, u32),
     /// The sheet is shown without gridlines (`sheetView@showGridLines="0"`, ODS `ShowGrid` false; PD-444).
     pub grid_hidden: bool,
+    /// Active workbook view mode (`sheetView@view`: normal, pageBreakPreview, pageLayout; PD-470).
+    pub view_mode: SheetViewMode,
 }
 
 impl ViewState {
