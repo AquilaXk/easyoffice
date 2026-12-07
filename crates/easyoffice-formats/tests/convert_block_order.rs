@@ -36,6 +36,7 @@ fn outline(doc: &RichDocument) -> Vec<String> {
                 table.rows.first().map_or(0, Vec::len)
             )),
             RichBlock::Image(_) => Some("[image]".to_string()),
+            RichBlock::Chart(_) => Some("[chart]".to_string()),
         })
         .collect()
 }

@@ -32,7 +32,7 @@ fn real_sample_decodes_structurally() {
         .iter()
         .filter_map(|b| match b {
             RichBlock::Table(t) => Some((t.rows.len(), t.rows.first().map_or(0, Vec::len))),
-            RichBlock::Paragraph(_) | RichBlock::Image(_) => None,
+            RichBlock::Paragraph(_) | RichBlock::Image(_) | RichBlock::Chart(_) => None,
         })
         .collect();
     let runs: usize = d
@@ -40,7 +40,7 @@ fn real_sample_decodes_structurally() {
         .iter()
         .map(|b| match b {
             RichBlock::Paragraph(p) => p.runs.len(),
-            RichBlock::Table(_) | RichBlock::Image(_) => 0,
+            RichBlock::Table(_) | RichBlock::Image(_) | RichBlock::Chart(_) => 0,
         })
         .sum();
     let text_cells: usize = d
@@ -48,7 +48,7 @@ fn real_sample_decodes_structurally() {
         .iter()
         .map(|b| match b {
             RichBlock::Table(t) => t.rows.iter().flatten().filter(|c| !c.is_empty()).count(),
-            RichBlock::Paragraph(_) | RichBlock::Image(_) => 0,
+            RichBlock::Paragraph(_) | RichBlock::Image(_) | RichBlock::Chart(_) => 0,
         })
         .sum();
     let headings = d

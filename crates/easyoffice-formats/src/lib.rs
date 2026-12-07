@@ -100,6 +100,7 @@ mod rich_char_fx_hwpx;
 mod rich_char_open_type;
 mod rich_char_spacing;
 mod rich_defaults;
+pub mod rich_doc_chart;
 pub mod rich_doc_design;
 pub mod rich_document;
 mod rich_font_face;
@@ -116,6 +117,7 @@ pub mod rich_notes;
 mod rich_page_frame;
 pub mod rich_page_look;
 mod rich_page_setup;
+mod rich_plain_pdf;
 mod rich_read_hwpx;
 mod rich_read_images;
 mod rich_read_numbering;
@@ -205,6 +207,11 @@ pub use rich_char_fx::{TextFx, MAX_PACKED_FX, MAX_TEXT_OUTLINE_QPT};
 pub use rich_char_open_type::{OpenType, MAX_PACKED_OPEN_TYPE};
 pub use rich_char_spacing::{letter_spacing, MAX_LETTER_SPACING_TWIPS};
 pub use rich_defaults::RichDefaults;
+pub use rich_doc_chart::{
+    RichDocChart, RichDocChartSeries, RichDocChartValue, DEFAULT_DOC_CHART_HEIGHT_EMU,
+    DEFAULT_DOC_CHART_WIDTH_EMU, MAX_DOC_CHARTS, MAX_DOC_CHART_CATEGORIES, MAX_DOC_CHART_EMU,
+    MAX_DOC_CHART_SERIES, MAX_DOC_CHART_TEXT_BYTES, MIN_DOC_CHART_EMU,
+};
 pub use rich_doc_design::{
     RichDocTheme, RichDocumentProtection, RichEditRestriction, RichImageArrange, RichImageMask,
     MAX_DOC_IMAGE_Z_INDEX, MAX_DOC_OBJECT_GROUP_ID,
@@ -215,8 +222,8 @@ pub use rich_document::{
     RichColumns, RichDocument, RichField, RichHyphenation, RichLineNumberRestart, RichLineNumbers,
     RichLineSpacing, RichListKind, RichListNumber, RichNumberEnclosure, RichNumberFormat,
     RichPageFrame, RichPageMargins, RichPaper, RichParagraph, RichProperties,
-    RichProperties as CoreProperties, RichRun, RichScript, RichSectionBreak, RichToc,
-    RichTocSource, MAX_LINE_PERCENT, MAX_LINE_SPACING_TWIPS, MAX_PAGE_FRAME_PARAGRAPHS,
+    RichProperties as CoreProperties, RichRun, RichScript, RichSectionBreak, RichSectionSetup,
+    RichToc, RichTocSource, MAX_LINE_PERCENT, MAX_LINE_SPACING_TWIPS, MAX_PAGE_FRAME_PARAGRAPHS,
     MAX_PAGE_MARGIN_TWIPS, MAX_PARA_SPACING_TWIPS, MAX_TOC_LEVEL, MAX_TOC_PAGE,
     TOC_BOOKMARK_PREFIX,
 };

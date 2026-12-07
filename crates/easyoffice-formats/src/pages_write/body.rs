@@ -575,6 +575,30 @@ pub(super) fn write_body<'a>(
                 text.push('\u{FFFC}');
                 offset += 1;
             }
+            RichBlock::Chart(chart) => {
+                lines += 1;
+                if lines > MAX_PARAGRAPHS {
+                    return Err(EasyOfficeError::ResourceBudgetExceeded(
+                        "Pages 쓰기: 문단 수가 열기 한도를 넘었습니다".to_string(),
+                    ));
+                }
+                if lines > 1 {
+                    close_link(&mut active_link, &mut smartfield_entries, offset);
+                    text.push('\n');
+                    offset += 1;
+                }
+                paragraph_entries.push(entry(offset, Some(styles.body)));
+                push_run_change(&mut list_levels, offset, 0);
+                push_run_change(&mut list_styles, offset, styles.list);
+                push_run_change(&mut layout_styles, offset, styles.body_column);
+                if current_char.is_some() {
+                    character_entries.push((offset, None));
+                    current_char = None;
+                }
+                let chart_text = clean(chart.fallback_title());
+                text.push_str(&chart_text);
+                offset += chart_text.encode_utf16().count() as u64;
+            }
         }
     }
     for (note, ord) in notes {

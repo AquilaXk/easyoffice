@@ -63,9 +63,8 @@ pub(super) struct FrameRef {
     pub(super) section_title_pg: bool,
 }
 
-/// Elements whose whole subtree is ignored (fallbacks, property-change metadata, field instructions).
-const SKIPPED_ELEMENTS: [&str; 9] = [
-    "mc:Fallback",
+/// Elements whose whole subtree is ignored (property-change metadata, field instructions).
+const SKIPPED_ELEMENTS: [&str; 8] = [
     "w:rPrChange",
     "w:pPrChange",
     "w:sectPrChange",
@@ -75,6 +74,9 @@ const SKIPPED_ELEMENTS: [&str; 9] = [
     "w:moveFrom",
     "w:instrText",
 ];
+/// `mc:Choice/@Requires` namespace prefixes our DOCX reader handles (ECMA-376 Part 3 §10.2.1).
+const SUPPORTED_MC_REQUIRES: [&str; 5] = ["wps", "w14", "m", "wpc", "wpg"];
+const MAX_MC_DEPTH: usize = 16;
 const UNSUPPORTED_OBJECT_ELEMENTS: [&str; 2] = ["w:pict", "w:object"];
 const DRAWING_ELEMENT: &str = "w:drawing";
 const UNSUPPORTED_OBJECT_NOTE: &str = "그림·도형·OLE 개체는 가져오지 않았습니다.";
@@ -102,6 +104,7 @@ pub(super) struct DocxWalker {
     dropped_merges: usize,
     image_count: usize,
     image_bytes: usize,
+    chart_count: usize,
     /// Relationship id -> address of the document's hyperlinks, and the one of the open `w:hyperlink`.
     links: HashMap<String, String>,
     link: Option<String>,
@@ -150,10 +153,12 @@ pub(super) struct DocxWalker {
     section_gutter: u32,
     first_gutter: u32,
     first_paper: Option<RichPaper>,
+    section_raw_setups: Vec<(Option<RichPageMargins>, Option<RichPaper>, u32)>,
     page_look: DocxPageBorderReader,
     text_budget: DecodeBudget,
     sdt_stack: Vec<Option<bool>>,
     checkbox_sdt_content_depth: usize,
+    alt_choice_matched: Vec<bool>,
     pub(super) revision_stack: Vec<RichRevision>,
     pub(super) revision_count: usize,
     pub(super) in_del_text: bool,
@@ -169,6 +174,36 @@ impl DocxWalker {
     fn on_start(&mut self, name: &str, attrs: &Attrs<'_>) -> Result<bool, EasyOfficeError> {
         if name == "w:instrText" {
             self.in_instruction = true;
+            return Ok(false);
+        }
+        if name == "mc:AlternateContent" {
+            if self.alt_choice_matched.len() >= MAX_MC_DEPTH {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(
+                    "DOCX mc:AlternateContent 중첩 깊이가 상한(16)을 초과했습니다.".to_string(),
+                ));
+            }
+            self.alt_choice_matched.push(false);
+            return Ok(false);
+        }
+        if name == "mc:Choice" {
+            let already = self.alt_choice_matched.last().copied().unwrap_or(false);
+            let supported = attr(attrs, "Requires").is_none_or(|req| {
+                let mut tokens = req.split_whitespace();
+                tokens.clone().next().is_some()
+                    && tokens.all(|tok| SUPPORTED_MC_REQUIRES.contains(&tok))
+            });
+            if already || !supported {
+                return Ok(true);
+            }
+            if let Some(slot) = self.alt_choice_matched.last_mut() {
+                *slot = true;
+            }
+            return Ok(false);
+        }
+        if name == "mc:Fallback" {
+            if self.alt_choice_matched.last().copied().unwrap_or(true) {
+                return Ok(true);
+            }
             return Ok(false);
         }
         if SKIPPED_ELEMENTS.contains(&name) {
@@ -293,6 +328,7 @@ impl DocxWalker {
             "w:sectPr" => {
                 self.section_margins = None;
                 self.section_paper = None;
+                self.section_gutter = 0;
                 self.section_cols = None;
                 self.section_title_pg = false;
                 self.section_type = None;
@@ -466,6 +502,9 @@ impl DocxWalker {
     fn on_end(&mut self, name: &str, resolver: &Resolver<'_>) -> Result<(), EasyOfficeError> {
         self.page_look.on_end(name);
         match name {
+            "mc:AlternateContent" => {
+                self.alt_choice_matched.pop();
+            }
             "w:sdtContent" if self.sdt_stack.last().copied().flatten().is_some() => {
                 self.checkbox_sdt_content_depth = self.checkbox_sdt_content_depth.saturating_sub(1);
             }
@@ -493,6 +532,13 @@ impl DocxWalker {
                 self.in_sect_pr = false;
                 let ordinal = self.section_types.len();
                 self.section_types.push(self.section_type.take());
+                if self.section_raw_setups.len() <= MAX_SECTION_BREAKS {
+                    self.section_raw_setups.push((
+                        self.section_margins,
+                        self.section_paper,
+                        self.section_gutter,
+                    ));
+                }
                 if self.first_margins.is_none() && self.section_margins.is_some() {
                     self.first_gutter = self.section_gutter;
                 }
@@ -633,6 +679,41 @@ impl DocxWalker {
         Ok(())
     }
 
+    /// Reads a `word/charts/chart*.xml` part referenced by a `<c:chart r:id="..."/>` drawing.
+    fn on_chart(
+        &mut self,
+        rel_id: &str,
+        width_emu: u32,
+        height_emu: u32,
+        alt: Option<String>,
+        media: &DocxMedia<'_>,
+    ) -> Result<(), EasyOfficeError> {
+        if self.tbl_depth > 0 || self.paras.is_empty() {
+            self.warn_once("표 안의 차트는 가져오지 않았습니다.".to_string());
+            return Ok(());
+        }
+        self.chart_count += 1;
+        if self.chart_count > crate::MAX_DOC_CHARTS {
+            return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                "DOCX 차트가 문서당 한도({}개)를 넘었습니다.",
+                crate::MAX_DOC_CHARTS
+            )));
+        }
+        let Some(xml) = media.chart_xml(rel_id)? else {
+            self.warn_once("가져오지 못한 차트가 있습니다.".to_string());
+            return Ok(());
+        };
+        match crate::rich_doc_chart::parse_docx_chart_xml(xml, width_emu, height_emu, alt)? {
+            Some(chart) => {
+                if let Some(top) = self.paras.last_mut() {
+                    top.charts.push(chart);
+                }
+            }
+            None => self.warn_once("가져오지 못한 차트가 있습니다.".to_string()),
+        }
+        Ok(())
+    }
+
     /// Records the picture of a `w:drawing` in the open paragraph or table cell, or a warning when skipped.
     fn on_drawing(
         &mut self,
@@ -698,6 +779,7 @@ impl DocxWalker {
         let sect_look = p.sect_look.take();
         let section_ordinal = p.section_ordinal.take();
         let images = std::mem::take(&mut p.images);
+        let charts = std::mem::take(&mut p.charts);
         if self.tbl_depth > 0 {
             let para = resolver.finish(p);
             self.note_cell_paragraph(&para);
@@ -725,6 +807,8 @@ impl DocxWalker {
                 }
             }
             self.blocks.extend(images.into_iter().map(RichBlock::Image));
+            self.blocks
+                .extend(charts.into_iter().map(|c| RichBlock::Chart(Box::new(c))));
         } else {
             let carried = p.page_break_before;
             let after = p.page_break_after;
@@ -742,6 +826,8 @@ impl DocxWalker {
             self.pending_page_break |= (carried && !kept) || after;
             self.pending_column_break |= (col_carried && !kept) || col_after;
             self.blocks.extend(images.into_iter().map(RichBlock::Image));
+            self.blocks
+                .extend(charts.into_iter().map(|c| RichBlock::Chart(Box::new(c))));
             if let Some(ordinal) =
                 section_ordinal.filter(|_| self.section_marks.len() < MAX_SECTION_BREAKS)
             {

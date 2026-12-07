@@ -116,6 +116,9 @@ pub fn pages_write_loss(doc: &RichDocument) -> PagesWriteLoss {
                 }
             }
             RichBlock::Image(_) => {}
+            RichBlock::Chart(_) => {
+                loss.elements += 1;
+            }
         }
     }
     let frame = &doc.page_frame;
@@ -252,6 +255,11 @@ fn expected_blocks(doc: &RichDocument) -> Vec<ExpectedBlock> {
                     img.height_px(),
                 ));
             }
+            RichBlock::Chart(chart) => {
+                out.push(ExpectedBlock::Paragraph(body::clean(
+                    chart.fallback_title(),
+                )));
+            }
         }
     }
     for (note, ord) in notes {
@@ -350,6 +358,7 @@ fn verify_written(
             RichBlock::Image(img) => {
                 ExpectedBlock::Image(img.format(), img.width_px(), img.height_px())
             }
+            RichBlock::Chart(chart) => ExpectedBlock::Paragraph(chart.fallback_title().to_string()),
         })
         .collect();
     let frame_ok = !wrote_section || !read.page_frame.is_empty();

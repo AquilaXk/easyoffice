@@ -9,7 +9,9 @@ mod table;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use self::frame::{parse_odt_list_level_bullet, parse_odt_list_level_number, OdtListStyle};
+use self::frame::{
+    parse_odt_list_level_bullet, parse_odt_list_level_number, resolve_style_parents, OdtListStyle,
+};
 use self::notes::OdtNotesState;
 use self::table::{read_frame, OdtTableState, OdtTableStylesMap};
 use crate::decode_budget::DecodeBudget;
@@ -64,6 +66,8 @@ struct StyleProps {
     page_break_before: bool,
     /// Columns of a section style (`style:section-properties`); a count of 1 stands for one column.
     columns: Option<RichColumns>,
+    /// Master page switch (`style:master-page-name`; PD-474).
+    master_page_name: Option<String>,
 }
 
 /// A CSS/ODF length (`36pt`, `0.5in`, `1.27cm`, `12.7mm`, `48px`) in EMU.
@@ -263,6 +267,8 @@ fn read_styles_into(
                         _ => None,
                     };
                     let parent = attr(attrs, "style:parent-style-name").map(Cow::into_owned);
+                    let master_page_name =
+                        attr(attrs, "style:master-page-name").map(Cow::into_owned);
                     let family = attr(attrs, "style:family").unwrap_or_default();
                     cur = attr(attrs, "style:name").map(|n| {
                         table_styles.start_style(n.to_string(), &family);
@@ -271,6 +277,7 @@ fn read_styles_into(
                             StyleProps {
                                 parent,
                                 list_kind,
+                                master_page_name,
                                 ..StyleProps::default()
                             },
                         )
@@ -329,54 +336,6 @@ fn read_styles_into(
     Ok(())
 }
 
-fn resolve_style_parents(styles: &mut HashMap<String, StyleProps>) {
-    let snapshot = styles.clone();
-    for (name, props) in styles.iter_mut() {
-        let mut cur_parent = props.parent.as_deref();
-        for _ in 0..MAX_STYLE_INHERIT_DEPTH {
-            let Some(p_name) = cur_parent else {
-                break;
-            };
-            if p_name == name {
-                break;
-            }
-            let Some(p) = snapshot.get(p_name) else {
-                break;
-            };
-            if props.align.is_none() {
-                props.align = p.align;
-            }
-            if !props.list_margin {
-                props.list_margin = p.list_margin;
-            }
-            if props.list_kind.is_none() {
-                props.list_kind = p.list_kind;
-            }
-            if props.left_twips.is_none() {
-                props.left_twips = p.left_twips;
-            }
-            if props.right_twips.is_none() {
-                props.right_twips = p.right_twips;
-            }
-            if props.first_line_twips.is_none() {
-                props.first_line_twips = p.first_line_twips;
-            }
-            if props.line_spacing.is_none() {
-                props.line_spacing = p.line_spacing;
-            }
-            if props.space_before_twips.is_none() {
-                props.space_before_twips = p.space_before_twips;
-            }
-            if props.space_after_twips.is_none() {
-                props.space_after_twips = p.space_after_twips;
-            }
-            props.page_break_before |= p.page_break_before;
-            props.fmt = merge_span_fmt(p.fmt.clone(), props.fmt.clone());
-            cur_parent = p.parent.as_deref();
-        }
-    }
-}
-
 struct Para {
     runs: Vec<RichRun>,
     style: StyleProps,
@@ -433,10 +392,11 @@ struct OdtWalker<'a> {
     frame_mode: bool,
     in_field: bool,
     notes: OdtNotesState,
+    section_master_pages: Vec<(usize, String)>,
 }
 
 /// Merges a span's character format into the enclosing format.
-fn merge_span_fmt(cur: CharFmt, add: CharFmt) -> CharFmt {
+pub(super) fn merge_span_fmt(cur: CharFmt, add: CharFmt) -> CharFmt {
     let names_font = add.font.is_some() || add.font_east_asia.is_some();
     CharFmt {
         bold: cur.bold || add.bold,
@@ -494,6 +454,7 @@ impl<'a> OdtWalker<'a> {
             frame_mode: false,
             in_field: false,
             notes: OdtNotesState::default(),
+            section_master_pages: Vec::new(),
         }
     }
 
@@ -861,6 +822,15 @@ impl<'a> OdtWalker<'a> {
         } else if text.trim().is_empty() && !has_special_run {
             self.pending_page_break |= p.style.page_break_before;
         } else {
+            if let Some(mp) = p.style.master_page_name.take() {
+                if !self.frame_mode
+                    && !self.blocks.is_empty()
+                    && self.section_master_pages.len()
+                        < crate::rich_word_features::MAX_SECTION_BREAKS
+                {
+                    self.section_master_pages.push((self.blocks.len(), mp));
+                }
+            }
             self.text_budget.charge_block(0, "ODT 문단")?;
             let (list, task_checked, list_level, list_number) = if p.outline > 0 || p.toc.is_some()
             {

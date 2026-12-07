@@ -546,9 +546,47 @@ pub(crate) struct OdtMasterInput<'a> {
     pub page_border: Option<&'a crate::RichPageBorder>,
 }
 
+pub(crate) type OdtSectionPage<'a> = (
+    Option<RichPaper>,
+    Option<RichPageMargins>,
+    RichBinding,
+    Option<&'a crate::RichPageBorder>,
+);
+
 /// The page layout and master page that give an ODT its page setup, columns, header and footer:
-/// `(page layout, master styles)`.
-pub(crate) fn odt_master_page(inp: OdtMasterInput<'_>) -> (String, String) {
+/// `(page layout, master styles)`. When `extra_sections` is non-empty, each entry `(paper, margins, binding, page_border)`
+/// emits an additional `pm{k}` page layout and `Section{k}` master page (`k >= 2`, PD-474).
+pub(crate) fn odt_master_pages(
+    inp: OdtMasterInput<'_>,
+    extra_sections: &[OdtSectionPage<'_>],
+) -> (String, String) {
+    let mut layouts = String::new();
+    let mut masters = String::from("<office:master-styles>");
+    let (l0, m0) = odt_single_master("pm1", "Standard", &inp);
+    layouts.push_str(&l0);
+    masters.push_str(&m0);
+    for (idx, &(paper, margins, binding, page_border)) in extra_sections.iter().enumerate() {
+        let num = idx + 2;
+        let sub = OdtMasterInput {
+            paper: paper.as_ref(),
+            margins: margins.as_ref(),
+            binding,
+            page_border,
+            ..inp
+        };
+        let (lk, mk) = odt_single_master(&format!("pm{num}"), &format!("Section{num}"), &sub);
+        layouts.push_str(&lk);
+        masters.push_str(&mk);
+    }
+    masters.push_str("</office:master-styles>");
+    (layouts, masters)
+}
+
+fn odt_single_master(
+    layout_name: &str,
+    master_name: &str,
+    inp: &OdtMasterInput<'_>,
+) -> (String, String) {
     let m = inp.margins.copied().unwrap_or(RichPageMargins::DOC_DEFAULT);
     let paper = inp.paper.copied().unwrap_or(RichPaper::A4);
     let orientation = if paper.width > paper.height {
@@ -600,13 +638,14 @@ pub(crate) fn odt_master_page(inp: OdtMasterInput<'_>) -> (String, String) {
     };
     let layout = format!(
         concat!(
-            "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"{}\" ",
+            "<style:page-layout style:name=\"{}\"><style:page-layout-properties fo:page-width=\"{}\" ",
             "fo:page-height=\"{}\" style:print-orientation=\"{}\" fo:margin-top=\"{}\" ",
             "fo:margin-bottom=\"{}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\"{}>{}</style:page-layout-properties>",
             "<style:header-style><style:header-footer-properties fo:min-height=\"{}\" fo:margin-bottom=\"0pt\"/></style:header-style>",
             "<style:footer-style><style:header-footer-properties fo:min-height=\"{}\" fo:margin-top=\"0pt\"/></style:footer-style>",
             "</style:page-layout>"
         ),
+        layout_name,
         odt_pt(paper.width),
         odt_pt(paper.height),
         orientation,
@@ -628,8 +667,9 @@ pub(crate) fn odt_master_page(inp: OdtMasterInput<'_>) -> (String, String) {
             None => master.push_str(&format!("<{tag}/>")),
         }
     };
-    let mut master =
-        String::from("<office:master-styles><style:master-page style:name=\"Standard\" style:page-layout-name=\"pm1\">");
+    let mut master = format!(
+        "<style:master-page style:name=\"{master_name}\" style:page-layout-name=\"{layout_name}\">"
+    );
     if let Some(xml) = inp.header {
         master.push_str(&format!("<style:header>{xml}</style:header>"));
     }
@@ -660,7 +700,7 @@ pub(crate) fn odt_master_page(inp: OdtMasterInput<'_>) -> (String, String) {
         inp.first_page_different,
         inp.first_footer,
     );
-    master.push_str("</style:master-page></office:master-styles>");
+    master.push_str("</style:master-page>");
     (layout, master)
 }
 

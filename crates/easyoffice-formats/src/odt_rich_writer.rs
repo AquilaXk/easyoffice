@@ -11,12 +11,14 @@ use crate::rich_image::check_document_images;
 use crate::rich_image_writers::{odt_image_paragraph, MediaParts, ODT_PICTURE_NAMESPACES};
 use crate::rich_list_writers::{level_of, odt_list_styles_xml, plan_lists, OdtListWriter};
 use crate::rich_page_frame::{
-    odt_master_page, odt_pt, odt_styles_xml, split_horizontal_zones, OdtMasterInput,
+    odt_master_pages, odt_pt, odt_styles_xml, split_horizontal_zones, OdtMasterInput,
 };
 use crate::rich_run_writers::{odt_font_face_decls, odt_text_style_xml, OdtTextKey};
 use crate::rich_table_writers::{push_odt_table, OdtTableStyles};
 use crate::rich_toc_writers::{is_toc_block, odt_toc_styles_xml, TocScope};
-use crate::rich_writers::{odt_para_style_xml, push_odt_paragraph, OdtParaKey, StyleTable};
+use crate::rich_writers::{
+    odt_para_style_xml, push_odt_paragraph, push_odt_paragraph_with_master, OdtParaKey, StyleTable,
+};
 use crate::{
     EasyOfficeError, OdfCodec, RichBlock, RichColumns, RichDocument, XmlSanitizer, ZipArchiveCodec,
 };
@@ -96,6 +98,10 @@ pub(crate) fn odt_rich_entries(
     // The columns of a paragraph make a `text:section`; the blocks after a paragraph stay in its section.
     let mut section: Option<RichColumns> = None;
     let mut section_styles: Vec<RichColumns> = Vec::new();
+    let multi_section_pages = page.has_distinct_section_setups();
+    let mut cur_page_section = 0usize;
+    let mut pending_master_page: Option<usize> = None;
+    let mut extra_section_indices: Vec<usize> = Vec::new();
     for (index, block) in doc.blocks.iter().enumerate() {
         toc_scope.enter(&mut body, &doc.blocks, index);
         if let RichBlock::Paragraph(p) = block {
@@ -123,26 +129,42 @@ pub(crate) fn odt_rich_entries(
         match (block, lists.block_run[index]) {
             (RichBlock::Paragraph(p), Some(run)) => {
                 open_lists.enter(&mut body, &lists, run, level_of(p));
-                push_odt_paragraph(
+                push_odt_paragraph_with_master(
                     &mut body,
                     p,
+                    pending_master_page.take(),
                     &mut para_styles,
                     &mut text_styles,
                     &mut notes_ctx,
                 );
+                if p.section_break.is_some() {
+                    cur_page_section += 1;
+                    if multi_section_pages {
+                        extra_section_indices.push(cur_page_section);
+                        pending_master_page = Some(extra_section_indices.len() + 1);
+                    }
+                }
                 continue;
             }
             _ => open_lists.leave(&mut body),
         }
         match block {
             RichBlock::Paragraph(p) => {
-                push_odt_paragraph(
+                push_odt_paragraph_with_master(
                     &mut body,
                     p,
+                    pending_master_page.take(),
                     &mut para_styles,
                     &mut text_styles,
                     &mut notes_ctx,
                 );
+                if p.section_break.is_some() {
+                    cur_page_section += 1;
+                    if multi_section_pages {
+                        extra_section_indices.push(cur_page_section);
+                        pending_master_page = Some(extra_section_indices.len() + 1);
+                    }
+                }
             }
             RichBlock::Table(table) => push_odt_table(
                 &mut body,
@@ -155,6 +177,27 @@ pub(crate) fn odt_rich_entries(
             RichBlock::Image(img) => {
                 let picture = media.add(ODT_MEDIA_DIR, img);
                 body.push_str(&odt_image_paragraph(img, picture.ordinal, &picture.path));
+            }
+            RichBlock::Chart(chart) => {
+                let title_para = crate::RichParagraph {
+                    runs: vec![crate::RichRun::plain(chart.fallback_title())],
+                    ..crate::RichParagraph::default()
+                };
+                push_odt_paragraph(
+                    &mut body,
+                    &title_para,
+                    &mut para_styles,
+                    &mut text_styles,
+                    &mut notes_ctx,
+                );
+                push_odt_table(
+                    &mut body,
+                    &chart.fallback_table(),
+                    &mut table_styles,
+                    &mut para_styles,
+                    &mut text_styles,
+                    &mut media,
+                );
             }
         }
     }
@@ -217,22 +260,30 @@ pub(crate) fn odt_rich_entries(
     let mut listing = media.listing();
     listing.insert(0, ("styles.xml".to_string(), "text/xml"));
     let manifest = OdfCodec::build_manifest_with_media(OdfCodec::MIMETYPE_ODT, &listing);
-    let (layout, master) = odt_master_page(OdtMasterInput {
-        header: header_xml.as_deref(),
-        footer: footer_xml.as_deref(),
-        first_header: first_hdr_xml.as_deref(),
-        first_footer: first_ftr_xml.as_deref(),
-        even_header: even_hdr_xml.as_deref(),
-        even_footer: even_ftr_xml.as_deref(),
-        first_page_different: page.first_page_different,
-        even_odd_different: page.even_odd_different,
-        margins: page.margins.as_ref(),
-        paper: page.paper.as_ref(),
-        binding: page.binding,
-        columns: None,
-        page_color: page.page_color,
-        page_border: page.page_border.as_ref(),
-    });
+    let extra_sections: Vec<_> = extra_section_indices
+        .iter()
+        .map(|&sec_idx| page.effective_section(sec_idx))
+        .collect();
+    let (s0_paper, s0_margins, s0_binding, s0_border) = page.effective_section(0);
+    let (layout, master) = odt_master_pages(
+        OdtMasterInput {
+            header: header_xml.as_deref(),
+            footer: footer_xml.as_deref(),
+            first_header: first_hdr_xml.as_deref(),
+            first_footer: first_ftr_xml.as_deref(),
+            even_header: even_hdr_xml.as_deref(),
+            even_footer: even_ftr_xml.as_deref(),
+            first_page_different: page.first_page_different,
+            even_odd_different: page.even_odd_different,
+            margins: s0_margins.as_ref(),
+            paper: s0_paper.as_ref(),
+            binding: s0_binding,
+            columns: None,
+            page_color: page.page_color,
+            page_border: s0_border,
+        },
+        &extra_sections,
+    );
     let styles_xml = odt_styles_xml(
         &font_decls,
         &run_styles,

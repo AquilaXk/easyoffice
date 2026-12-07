@@ -9,6 +9,7 @@ use super::{
 };
 
 pub const DOC_PASTE_OPTS: &str = "@doc-paste-opts";
+pub const DOC_EQUATION: &str = "@doc-equation";
 pub const DOC_DROPCAP: &str = "@doc-dropcap";
 pub const DOC_TEXT_CASE: &str = "@doc-text-case";
 pub const DOC_IMAGE_FMT: &str = "@doc-image-fmt";
@@ -22,7 +23,7 @@ pub const DOC_ARRANGE: &str = "@doc-arrange";
 pub const DOC_MARKUP: &str = "@doc-markup";
 
 /// Submenus belonging to the word-processor (`DOC`) native menu bar.
-pub const DOC_SUBMENUS: [TokenSubmenu; 12] = [
+pub const DOC_SUBMENUS: [TokenSubmenu; 13] = [
     TokenSubmenu {
         token: DOC_ARRANGE,
         title: "정렬",
@@ -93,6 +94,22 @@ pub const DOC_SUBMENUS: [TokenSubmenu; 12] = [
             "insert:doc-toc-lvl1",
             "insert:doc-toc-lvl2",
             "insert:doc-toc-lvl3",
+        ],
+    },
+    TokenSubmenu {
+        token: DOC_EQUATION,
+        title: "수식",
+        lines: &[
+            "insert:doc-equation",
+            SEPARATOR,
+            "insert:doc-eq-circle-area",
+            "insert:doc-eq-binomial",
+            "insert:doc-eq-quadratic",
+            "insert:doc-eq-pythagorean",
+            "insert:doc-eq-fourier",
+            "insert:doc-eq-taylor",
+            SEPARATOR,
+            "insert:doc-eq-ink",
         ],
     },
     TokenSubmenu {
@@ -254,7 +271,7 @@ const INSERT_DOC: MenuSpec = menu(
         "insert:doc-textbox",
         "insert:doc-wordart",
         "insert:doc-form-control",
-        "insert:doc-equation",
+        DOC_EQUATION,
         DOC_DROPCAP,
         "insert:link",
         "insert:doc-bookmark",

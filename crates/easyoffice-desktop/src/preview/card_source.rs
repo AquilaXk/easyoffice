@@ -106,7 +106,7 @@ fn block(block: &RichBlock) -> Option<Block> {
                 .map(|row| row.iter().take(card::TABLE_MAX_COLUMNS).cloned().collect())
                 .collect(),
         )),
-        RichBlock::Image(_) => None,
+        RichBlock::Image(_) | RichBlock::Chart(_) => None,
     }
 }
 

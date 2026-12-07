@@ -648,11 +648,17 @@ pub(crate) fn docx_tab_stops_xml(stops: &[RichTabStop]) -> String {
     xml
 }
 
+const MC_NAMESPACE: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const WPS_NAMESPACE: &str = concat!(
+    "http://schemas.mi",
+    "crosoft.com/office/word/2010/wordprocessingShape"
+);
 const VML_NAMESPACE: &str = concat!("urn:schemas-mi", "crosoft-com:vml");
 const OFFICE_NAMESPACE: &str = concat!("urn:schemas-mi", "crosoft-com:office:office");
 const WORD_VML_NAMESPACE: &str = concat!("urn:schemas-mi", "crosoft-com:office:word");
 
-/// A VML text box run (`ECMA-376-4` §14.1.2 `v:shape type="#_x0000_t202"` holding `v:textbox` and `w10:wrap`).
+/// A WordprocessingShape text box run (`mc:AlternateContent` with `mc:Choice Requires="wps"` holding
+/// `w:drawing`/`wp:anchor`/`wps:wsp` and `mc:Fallback` holding ECMA-376-4 §14.1.2 VML `w:pict`/`v:shape`, PD-474).
 /// `paragraphs` is the serialized inner WordprocessingML body.
 pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str) -> String {
     // Points with four decimals, rounded (a 96 dpi pixel is 0.75 pt, so pixel sizes are written exactly).
@@ -664,19 +670,53 @@ pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str)
             tenth_thousandths % 10_000
         )
     };
-    let (z, wrap) = match b.wrap {
-        RichImageWrap::Behind => ("-1", "none"),
-        RichImageWrap::InFront => ("1", "none"),
-        RichImageWrap::TopBottom => ("1", "topAndBottom"),
-        _ => ("1", "square"),
+    let (z, wrap, behind, wp_wrap) = match b.wrap {
+        RichImageWrap::Behind => ("-1", "none", "1", "<wp:wrapNone/>"),
+        RichImageWrap::InFront => ("1", "none", "0", "<wp:wrapNone/>"),
+        RichImageWrap::TopBottom => ("1", "topAndBottom", "0", "<wp:wrapTopAndBottom/>"),
+        _ => (
+            "1",
+            "square",
+            "0",
+            "<wp:wrapSquare wrapText=\"bothSides\"/>",
+        ),
     };
     let fill = b.fill.as_deref().map_or(" filled=\"f\"".to_string(), |c| {
         format!(" fillcolor=\"#{c}\"")
     });
+    let wps_fill = b.fill.as_deref().map_or("<a:noFill/>".to_string(), |c| {
+        format!("<a:solidFill><a:srgbClr val=\"{c}\"/></a:solidFill>")
+    });
     let stroke = if b.border { "t" } else { "f" };
-    // The outline of the shape (`strokecolor`, `strokeweight` and the dash of `v:stroke`, ECMA-376 Part 4 14.1.2.20) and the
-    // flow of the text in the box (`layout-flow`, 14.1.2.22, with `mso-layout-flow-alt` for the text turned 270 degrees).
     let f = &b.format;
+    let wps_ln = if !b.border {
+        "<a:ln><a:noFill/></a:ln>".to_string()
+    } else {
+        let w_attr = f.outline_eighths.map_or(String::new(), |e| {
+            format!(" w=\"{}\"", (u64::from(e) * 12_700 + 4) / 8)
+        });
+        let ln_fill = f.outline_color.as_deref().map_or(String::new(), |c| {
+            format!("<a:solidFill><a:srgbClr val=\"{c}\"/></a:solidFill>")
+        });
+        let ln_dash = match f.outline_dash {
+            RichBorderStyle::Dashed => "<a:prstDash val=\"dash\"/>",
+            RichBorderStyle::Dotted => "<a:prstDash val=\"sysDot\"/>",
+            _ => "",
+        };
+        format!("<a:ln{w_attr}>{ln_fill}{ln_dash}</a:ln>")
+    };
+    let wps_vert = match f.direction {
+        RichTextDirection::Horizontal => "",
+        RichTextDirection::Rotate90 => " vert=\"vert\"",
+        RichTextDirection::Rotate270 => " vert=\"vert270\"",
+    };
+    let descr_attr = f
+        .alt
+        .as_deref()
+        .filter(|a| !a.is_empty())
+        .map(|a| format!(" descr=\"{}\"", crate::XmlSanitizer::escape(a)))
+        .unwrap_or_default();
+    // The outline of the VML fallback shape (ECMA-376 Part 4 14.1.2.20, 14.1.2.22).
     let line = f
         .outline_color
         .as_deref()
@@ -702,16 +742,49 @@ pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str)
         .filter(|a| !a.is_empty())
         .map(|a| format!(" alt=\"{}\"", crate::XmlSanitizer::escape(a)))
         .unwrap_or_default();
+    let doc_pr_id = 10_000usize.saturating_add(index);
+    let rel_h = 251_658_240usize.saturating_add(index);
     format!(
         concat!(
-            "<w:r><w:pict xmlns:v=\"{vml}\" xmlns:o=\"{office}\" xmlns:w10=\"{w10}\">",
+            "<w:r><mc:AlternateContent xmlns:mc=\"{mc}\">",
+            "<mc:Choice xmlns:wps=\"{wps}\" Requires=\"wps\"><w:drawing>",
+            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" ",
+            "relativeHeight=\"{rel_h}\" behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\">",
+            "<wp:simplePos x=\"0\" y=\"0\"/>",
+            "<wp:positionH relativeFrom=\"column\"><wp:posOffset>0</wp:posOffset></wp:positionH>",
+            "<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV>",
+            "<wp:extent cx=\"{cx}\" cy=\"{cy}\"/>",
+            "<wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>",
+            "{wp_wrap}",
+            "<wp:docPr id=\"{doc_pr_id}\" name=\"Text Box {index}\"{descr_attr}/>",
+            "<wp:cNvGraphicFramePr/>",
+            "<a:graphic><a:graphicData uri=\"{wps}\">",
+            "<wps:wsp><wps:cNvSpPr txBox=\"1\"/><wps:spPr>",
+            "<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>",
+            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{wps_fill}{wps_ln}</wps:spPr>",
+            "<wps:txbx><w:txbxContent>{paras}</w:txbxContent></wps:txbx>",
+            "<wps:bodyPr{wps_vert} wrap=\"square\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\"/>",
+            "</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice>",
+            "<mc:Fallback><w:pict xmlns:v=\"{vml}\" xmlns:o=\"{office}\" xmlns:w10=\"{w10}\">",
             "<v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\">",
             "<v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>",
             "<v:shape id=\"eo_textbox_{index}\" type=\"#_x0000_t202\"{alt_attr} ",
             "style=\"position:absolute;margin-left:0;margin-top:0;width:{w};height:{h};z-index:{z};mso-wrap-style:square\"",
             "{fill}{line} stroked=\"{stroke}\">{dash}<v:textbox{flow}><w:txbxContent>{paras}</w:txbxContent></v:textbox>",
-            "<w10:wrap type=\"{wrap}\"/></v:shape></w:pict></w:r>"
+            "<w10:wrap type=\"{wrap}\"/></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>"
         ),
+        mc = MC_NAMESPACE,
+        wps = WPS_NAMESPACE,
+        rel_h = rel_h,
+        behind = behind,
+        cx = b.width_emu,
+        cy = b.height_emu,
+        wp_wrap = wp_wrap,
+        doc_pr_id = doc_pr_id,
+        descr_attr = descr_attr,
+        wps_fill = wps_fill,
+        wps_ln = wps_ln,
+        wps_vert = wps_vert,
         vml = VML_NAMESPACE,
         office = OFFICE_NAMESPACE,
         w10 = WORD_VML_NAMESPACE,

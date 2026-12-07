@@ -152,27 +152,60 @@
     const gapPx = lineNumbers && lineNumbers.distance > 0
       ? Math.round((lineNumbers.distance / TWIPS_PER_PX) * 100) / 100
       : DEFAULT_LINE_GAP_PX;
-    return { watermark, lineNumbers, gapPx, pageBorder: settings.pageBorder || null, pageColor: settings.pageColor || "" };
+    return { watermark, lineNumbers, gapPx, pageBorder: settings.pageBorder || null, sectionSetups: settings.sectionSetups || null, pageColor: settings.pageColor || "" };
+  }
+
+  function sectionIndicesByPage(plan, pageCount) {
+    const out = new Array(pageCount).fill(0);
+    if (!plan || !Array.isArray(plan.units) || pageCount === 0) return out;
+    const assigned = new Array(pageCount).fill(false);
+    let sec = 0;
+    for (const unit of plan.units) {
+      const el = unit.el;
+      if (!el || el.dataset?.eoHf !== undefined) continue;
+      const p0 = Math.max(0, Math.min(pageCount - 1, Number(unit.page) || 0));
+      const p1 = Math.max(p0, Math.min(pageCount - 1, Number(unit.endPage ?? p0)));
+      for (let k = p0; k <= p1; k += 1) {
+        if (!assigned[k]) {
+          out[k] = sec;
+          assigned[k] = true;
+        }
+      }
+      if (el.dataset?.eoSectionBreak) sec += 1;
+    }
+    for (let k = 1; k < pageCount; k += 1) {
+      if (!assigned[k]) out[k] = out[k - 1];
+    }
+    return out;
+  }
+
+  function borderForPage(pageBorder, sectionSetups, secIdx) {
+    const entry = sectionSetups?.[secIdx];
+    if (entry && Object.hasOwn(entry, "pageBorder")) return entry.pageBorder || null;
+    return pageBorder || null;
   }
 
   function renderSheetOverlays(editor, layer, plan) {
     if (!editor || !layer) return;
     const document = editor.ownerDocument || host.document;
     if (!document) return;
-    const { watermark, lineNumbers, gapPx, pageBorder } = overlaySettings(editor);
+    const { watermark, lineNumbers, gapPx, pageBorder, sectionSetups } = overlaySettings(editor);
     const lnByPage = lineNumbers && plan ? computeLineNumbers(plan, lineNumbers) : null;
     const sheets = Array.from(layer.children || []);
+    const pageSecs = sectionSetups ? sectionIndicesByPage(plan, sheets.length) : null;
     for (let k = 0; k < sheets.length; k += 1) {
       const sheet = sheets[k];
       clearOverlays(sheet);
-      appendOverlaysToPage(document, sheet, watermark, lnByPage?.[k] || null, gapPx, pageBorder, plan?.geo);
+      const border = pageSecs ? borderForPage(pageBorder, sectionSetups, pageSecs[k]) : pageBorder;
+      appendOverlaysToPage(document, sheet, watermark, lnByPage?.[k] || null, gapPx, border, plan?.geo);
     }
   }
 
   function renderPrintOverlays(document, editor, plan, pages) {
     if (!document || !editor || !Array.isArray(pages)) return;
-    const { watermark, lineNumbers, gapPx, pageBorder } = overlaySettings(editor);
+    const { watermark, lineNumbers, gapPx, pageBorder, sectionSetups } = overlaySettings(editor);
     const lnByPage = lineNumbers && plan ? computeLineNumbers(plan, lineNumbers) : null;
+    const pageSecs = sectionSetups ? sectionIndicesByPage(plan, pages.length) : null;
     const hyp = editor.dataset?.eoHyphenation || "";
     const hypLimit = editor.style?.getPropertyValue?.("hyphenate-limit-lines") || "";
     // 옵션 ▸ 표시 ▸ 인쇄 옵션 ▸ 배경색 및 이미지 인쇄: the printed page is a box outside the editor, so it gets the color itself.
@@ -188,7 +221,8 @@
         }
       }
       clearOverlays(page);
-      appendOverlaysToPage(document, page, watermark, lnByPage?.[k] || null, gapPx, pageBorder, plan?.geo);
+      const border = pageSecs ? borderForPage(pageBorder, sectionSetups, pageSecs[k]) : pageBorder;
+      appendOverlaysToPage(document, page, watermark, lnByPage?.[k] || null, gapPx, border, plan?.geo);
     }
   }
 

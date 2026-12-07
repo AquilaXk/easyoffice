@@ -26,6 +26,7 @@ pub(super) struct ParaState {
     pub(super) ilvl: Option<usize>,
     pub(super) outline: Option<u8>,
     pub(super) images: Vec<RichImage>,
+    pub(super) charts: Vec<crate::RichDocChart>,
     pub(super) left_indent: Option<u32>,
     pub(super) right_indent: Option<u32>,
     pub(super) first_line: Option<i32>,

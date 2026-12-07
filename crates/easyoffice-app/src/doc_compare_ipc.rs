@@ -122,6 +122,13 @@ fn decode_comparison_file_paragraphs(
                 }
             }
             RichBlock::Image(_) => {}
+            RichBlock::Chart(chart) => {
+                push_line(
+                    &mut paragraphs,
+                    &mut total_bytes,
+                    chart.fallback_title().to_string(),
+                )?;
+            }
         }
     }
     Ok(paragraphs)

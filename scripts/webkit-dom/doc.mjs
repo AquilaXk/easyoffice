@@ -540,10 +540,10 @@ export const docSteps = [
     await page.waitForSelector("#print-preview-pane[hidden]", { state: "attached" });
   }],
 
-  // PD-405: the equation field of the vendored library runs in its own sandboxed frame (`math-editor.html`, the one page with an
-  // inline style allowance), over one message port: the frame has an opaque origin, the shell page keeps the app policy, and the
-  // equation goes in as the OMML the editor keeps and draws and comes back to the field for a change.
-  ["삽입 > 수식 opens the sandboxed equation frame, inserts an equation as OMML drawn with MathML and opens it again with its LaTeX", async (page) => {
+  // PD-405 / PD-474: in-place equation editor (`#doc-math-inline-panel`) with Alt+=, selectable math field font,
+  // sandboxed frame (`math-editor.html`, opaque origin, bundled KaTeX fonts, zero shell CSP violations),
+  // equation gallery presets, and Ink Equation dialog.
+  ["삽입 > 수식 opens the in-place sandboxed equation field (Alt+=), supports field font, gallery presets, and double-click reopen", async (page) => {
     await page.evaluate(() => {
       window.__violations = [];
       document.addEventListener("securitypolicyviolation", (e) => window.__violations.push(`${e.violatedDirective} ${e.blockedURI}`));
@@ -553,8 +553,8 @@ export const docSteps = [
     });
     await page.click(`${EDITOR} p`);
     await page.keyboard.press("End");
-    await page.evaluate(() => document.querySelector('[data-studio-menu-cmd="insert-equation"]').click());
-    await page.waitForSelector("#doc-math-dialog[open] iframe#doc-math-frame", { timeout: 30000 });
+    await page.keyboard.press("Alt+Equal");
+    await page.waitForSelector('#doc-math-inline-panel[data-eo-math-ready="1"]:not([hidden]) iframe#doc-math-frame', { timeout: 30000 });
     const frame = page.frames().find((f) => f.url().includes("math-editor.html"));
     assert.ok(frame, "the equation page is a frame of the page");
     assert.equal(await page.$eval("#doc-math-frame", (el) => el.getAttribute("sandbox")), "allow-scripts");
@@ -574,19 +574,27 @@ export const docSteps = [
       };
     });
     assert.deepEqual([inFrame.opaque, inFrame.style, inFrame.parent, inFrame.fontsFailed, inFrame.hasContent], ["null", "block", false, false, true], "an opaque origin that cannot reach the shell page, with its style sheet, bundled KaTeX WOFF2 fonts loaded, and rendered shadow DOM");
+    await page.selectOption("#doc-math-font", "cambria");
+    await frame.waitForFunction(() => document.querySelector("math-field")?.getAttribute("data-eo-math-font") === "cambria", null, { timeout: 5000 });
     await frame.evaluate(() => { document.querySelector("math-field").value = "\\frac{a+1}{2}+\\sqrt[3]{x}"; });
     await frame.waitForFunction(() => (document.querySelector("math-field")?.shadowRoot?.querySelector(".ML__content")?.textContent || "").includes("a+1"), null, { timeout: 10000 });
-    await page.click("#btn-doc-math-ok");
-    await page.waitForSelector(`${EDITOR} .eo-math math mfrac`);
+    await page.click("#btn-doc-math-inline-ok");
+    await page.waitForSelector(`${EDITOR} .eo-math[data-eo-math-font="cambria"] math mfrac`);
     const saved = await page.evaluate(() => window.__EASYOFFICE_SAVE_PAYLOAD__.collectDocBlocks(document.getElementById("doc-editor"))[0].runs.find((r) => r.math));
     assert.match(saved.math, /^<m:oMath><m:f><m:num>.*<\/m:f><m:r><m:t>\+<\/m:t><\/m:r><m:rad><m:deg>/);
     await page.dblclick(`${EDITOR} .eo-math`);
-    await page.waitForSelector("#doc-math-dialog[open]");
-    await page.waitForFunction(() => document.getElementById("btn-doc-math-ok").textContent === "확인");
+    await page.waitForSelector("#doc-math-inline-panel:not([hidden])");
+    await page.waitForFunction(() => document.getElementById("btn-doc-math-inline-ok").textContent === "적용");
     await page.waitForTimeout(300);
     assert.equal(await frame.evaluate(() => document.querySelector("math-field").value), "\\frac{a+1}{2}+\\sqrt[3]{x}");
+    await page.click("#btn-doc-math-inline-cancel");
+    await page.waitForSelector("#doc-math-inline-panel[hidden]", { state: "attached" });
+    // Equation gallery preset inserts cleanly in place
+    await page.click("#btn-doc-equation-gallery");
+    await page.waitForSelector("#doc-math-gallery:not([hidden])");
+    await page.click('#doc-math-gallery [data-eq-preset="quadratic"]');
+    await page.waitForFunction(() => document.querySelectorAll("#doc-editor .eo-math").length === 2);
     assert.deepEqual(await page.evaluate(() => window.__violations), [], "the shell page has no policy violation");
-    await page.click("#doc-math-dialog [data-dialog-close]");
   }],
 
   ["도형 서식 of a text box: the outline and the direction are drawn, and the corner grip sizes the box into the payload", async (page) => {

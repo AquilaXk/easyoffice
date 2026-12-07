@@ -726,6 +726,23 @@ pub fn lint_document(doc: &RichDocument) -> LayoutLintReport {
                     return report;
                 }
             }
+            RichBlock::Chart(chart) => {
+                let w_pt = f64::from(chart.width_emu) / EMU_PER_PT;
+                let h_pt = f64::from(chart.height_emu) / EMU_PER_PT;
+                if (w_pt > content_w_pt + 1.0 || h_pt > content_h_pt + 1.0)
+                    && !report.push(LayoutIssue {
+                        kind: LayoutIssueKind::Overflow,
+                        page_or_slide: page_no,
+                        block_index: Some(idx),
+                        target_id: format!("block-{idx}"),
+                        message: format!(
+                            "차트(블록 {idx}, {w_pt:.1}x{h_pt:.1}pt)가 본문 가용 영역({content_w_pt:.1}x{content_h_pt:.1}pt)을 초과합니다."
+                        ),
+                    })
+                {
+                    return report;
+                }
+            }
             RichBlock::Table(t) => {
                 let col_count = t.column_count().max(1);
                 let explicit_widths = t.validated_col_widths();

@@ -364,6 +364,74 @@
       blocks.push({ type: "paragraph", runs: [{ text: "" }], textBoxes: [tb] });
     }
 
+    function walkDocChart(node) {
+      flush();
+      const ds = node.dataset || {};
+      const chartType = String(ds.eoChart || "column").trim().toLowerCase();
+      const legend = String(ds.eoChartLegend || "right").trim().toLowerCase();
+      const title = String(ds.eoChartTitle || node.querySelector?.(".eo-doc-chart-title")?.textContent || "차트").trim().slice(0, 1024);
+      let categories = String(ds.eoChartCats || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 256);
+      const series = [];
+      const rawSeries = String(ds.eoChartSeries || "").trim();
+      if (rawSeries) {
+        for (const line of rawSeries.split(/\r?\n/).slice(0, 32)) {
+          const t = line.trim();
+          if (!t) continue;
+          const sep = t.indexOf(":");
+          const name = (sep >= 0 ? t.slice(0, sep).trim() : "계열 " + (series.length + 1)) || ("계열 " + (series.length + 1));
+          const nums = (sep >= 0 ? t.slice(sep + 1) : t).split(",").map((n) => {
+            const v = Number(n.trim());
+            return Number.isFinite(v) ? v : 0;
+          });
+          if (nums.length > 0) series.push({ name: name.slice(0, 1024), values: nums.slice(0, 256) });
+        }
+      }
+      if ((categories.length === 0 || series.length === 0) && node.querySelectorAll) {
+        const rows = Array.from(node.querySelectorAll(".eo-doc-chart-data tr"));
+        if (rows.length >= 2) {
+          const hdrCells = Array.from(rows[0].children || []).slice(1);
+          const parsedSeries = hdrCells.slice(0, 32).map((c, idx) => ({
+            name: String(c.textContent || "").trim() || ("계열 " + (idx + 1)),
+            values: [],
+          }));
+          const parsedCats = [];
+          for (const tr of rows.slice(1, 257)) {
+            const cells = Array.from(tr.children || []);
+            if (cells.length === 0) continue;
+            parsedCats.push(String(cells[0].textContent || "").trim() || ("항목 " + (parsedCats.length + 1)));
+            parsedSeries.forEach((s, i) => {
+              const v = Number(String(cells[i + 1]?.textContent || "0").trim());
+              s.values.push(Number.isFinite(v) ? v : 0);
+            });
+          }
+          if (parsedCats.length > 0 && parsedSeries.length > 0) {
+            categories = parsedCats;
+            series.length = 0;
+            series.push(...parsedSeries);
+          }
+        }
+      }
+      if (categories.length === 0 || series.length === 0) return;
+      const chart = {
+        type: "chart",
+        chartType,
+        title,
+        legend,
+        categories,
+        series: series.map((s) => ({
+          name: s.name,
+          values: categories.map((_, idx) => (Number.isFinite(s.values[idx]) ? s.values[idx] : 0)),
+        })),
+      };
+      const alt = host.__EASYOFFICE_SAVE_PAYLOAD_TABLE__.cleanAltText(ds.eoAlt);
+      if (alt) chart.alt = alt;
+      const wEmu = Number(ds.eoChartWEmu);
+      const hEmu = Number(ds.eoChartHEmu);
+      if (Number.isInteger(wEmu) && wEmu > 0) chart.widthEmu = wEmu;
+      if (Number.isInteger(hEmu) && hEmu > 0) chart.heightEmu = hEmu;
+      blocks.push(chart);
+    }
+
     function walkTextNode(node, ctx, fmt) {
       const prev = cur?.runs[cur.runs.length - 1]?.text || "";
       // A tab character is text of the paragraph (an index entry's page numbers sit after one); other white space collapses.
@@ -479,6 +547,7 @@
       if (tag === "SPAN" && node.dataset?.eoOmml !== undefined) return walkMath(node, ctx);
       if (tag === "SPAN" && node.dataset?.eoForm !== undefined) return walkFormControl(node, ctx);
       if (tag === "FIGURE" && node.dataset?.eoShape !== undefined) return walkDocShape(node);
+      if (tag === "FIGURE" && node.dataset?.eoChart !== undefined) return walkDocChart(node);
       if (tag === "SUP" && (node.dataset?.eoNoteKind === "footnote" || node.dataset?.eoNoteKind === "endnote")) {
         return walkNoteRef(node, ctx, fmt);
       }

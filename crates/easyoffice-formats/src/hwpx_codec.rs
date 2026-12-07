@@ -810,6 +810,14 @@ impl HwpxCodec {
                     let picture = media.add(HWPX_MEDIA_DIR, img);
                     sec.picture_paragraph(img, picture.ordinal, picture.part);
                 }
+                RichBlock::Chart(chart) => {
+                    let title_para = RichParagraph {
+                        runs: vec![crate::RichRun::plain(chart.fallback_title())],
+                        ..RichParagraph::default()
+                    };
+                    shapes.write_paragraph(&mut sec, &title_para, None);
+                    sec.table_paragraph(&chart.fallback_table(), &mut shapes, &mut media)?;
+                }
             }
         }
         let header = header_xml_with_all(

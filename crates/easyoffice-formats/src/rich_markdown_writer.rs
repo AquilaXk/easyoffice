@@ -242,6 +242,18 @@ pub(crate) fn render_markdown_rich(doc: &RichDocument) -> String {
                     parts.push(CommonMarkCodec::render(&[MarkdownBlock::Table(rows)]));
                 }
             }
+            RichBlock::Chart(chart) => {
+                flush(&mut parts, &mut list_buf);
+                ordinals = [0; 9];
+                parts.push(escape_markdown_line_start(&escape_markdown_inline(
+                    chart.fallback_title(),
+                )));
+                let table = chart.fallback_table();
+                if table.rows.iter().any(|r| !r.is_empty()) {
+                    let rows = markdown_table_rows(&table, escape_markdown_cell);
+                    parts.push(CommonMarkCodec::render(&[MarkdownBlock::Table(rows)]));
+                }
+            }
         }
     }
     flush(&mut parts, &mut list_buf);

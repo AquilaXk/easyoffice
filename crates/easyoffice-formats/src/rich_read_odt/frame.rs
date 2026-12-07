@@ -4,10 +4,10 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::table::OdtTableStylesMap;
-use super::{length_twips, OdtWalker, StyleProps};
+use super::{length_twips, merge_span_fmt, OdtWalker, StyleProps, MAX_STYLE_INHERIT_DEPTH};
 use crate::rich_document::{
     frame_paragraph, RichColumns, RichListNumber, RichNumberEnclosure, RichNumberFormat,
-    MAX_PAGE_FRAME_PARAGRAPHS,
+    RichSectionBreak, RichSectionSetup, MAX_PAGE_FRAME_PARAGRAPHS,
 };
 use crate::rich_list_writers::LIST_LEVELS;
 use crate::rich_page_look::{odt_read_page_look, parse_odt_line, parse_rgb, OdtSide};
@@ -16,6 +16,57 @@ use crate::{
     EasyOfficeError, RichBinding, RichBindingKind, RichBlock, RichDocument, RichListKind,
     RichPageFrame, RichPageMargins, RichPaper, RichParagraph, XmlSanitizer, MAX_PAGE_MARGIN_TWIPS,
 };
+
+pub(super) fn resolve_style_parents(styles: &mut HashMap<String, StyleProps>) {
+    let snapshot = styles.clone();
+    for (name, props) in styles.iter_mut() {
+        let mut cur_parent = props.parent.as_deref();
+        for _ in 0..MAX_STYLE_INHERIT_DEPTH {
+            let Some(p_name) = cur_parent else {
+                break;
+            };
+            if p_name == name {
+                break;
+            }
+            let Some(p) = snapshot.get(p_name) else {
+                break;
+            };
+            if props.align.is_none() {
+                props.align = p.align;
+            }
+            if !props.list_margin {
+                props.list_margin = p.list_margin;
+            }
+            if props.list_kind.is_none() {
+                props.list_kind = p.list_kind;
+            }
+            if props.left_twips.is_none() {
+                props.left_twips = p.left_twips;
+            }
+            if props.right_twips.is_none() {
+                props.right_twips = p.right_twips;
+            }
+            if props.first_line_twips.is_none() {
+                props.first_line_twips = p.first_line_twips;
+            }
+            if props.line_spacing.is_none() {
+                props.line_spacing = p.line_spacing;
+            }
+            if props.space_before_twips.is_none() {
+                props.space_before_twips = p.space_before_twips;
+            }
+            if props.space_after_twips.is_none() {
+                props.space_after_twips = p.space_after_twips;
+            }
+            props.page_break_before |= p.page_break_before;
+            if props.master_page_name.is_none() {
+                props.master_page_name = p.master_page_name.clone();
+            }
+            props.fmt = merge_span_fmt(p.fmt.clone(), props.fmt.clone());
+            cur_parent = p.parent.as_deref();
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct OdtListStyle {
@@ -277,21 +328,62 @@ fn odt_setup(
     }
 }
 
-/// Reads the header/footer slots (default, first-page, left/even-page) and page columns of the
-/// first master page in `styles.xml`; extra master pages are reported.
+fn layout_to_section_setup(
+    mut layout: OdtLayout,
+    has_header: bool,
+    has_footer: bool,
+) -> (RichSectionSetup, Option<RichColumns>, Option<u32>) {
+    let columns = layout.columns;
+    let page_color = layout.page_color;
+    let (border, margins) = odt_read_page_look(layout.border_sides, layout.shadow);
+    if border.is_some() {
+        [
+            layout.margin_top,
+            layout.margin_right,
+            layout.margin_bottom,
+            layout.margin_left,
+        ] = margins;
+    }
+    let (resolved_margins, paper) = odt_setup(layout, has_header, has_footer);
+    let binding = (resolved_margins.is_some() && layout.mirrored).then_some(RichBinding {
+        kind: RichBindingKind::Duplex,
+        gutter: 0,
+    });
+    (
+        RichSectionSetup {
+            paper,
+            margins: resolved_margins,
+            binding,
+            page_border: Some(border),
+        },
+        columns,
+        page_color,
+    )
+}
+
+type OdtPageFrameResult = (
+    RichPageFrame,
+    Option<RichColumns>,
+    HashMap<String, RichSectionSetup>,
+);
+
+/// Reads the header/footer slots (default, first-page, left/even-page) and page layouts of
+/// `styles.xml`; extra master pages keep their per-section page setup and report differing
+/// headers/footers.
 pub(super) fn read_page_frame(
     xml: &str,
     styles: &HashMap<String, StyleProps>,
     list_styles: &HashMap<String, OdtListStyle>,
     warnings: &mut Vec<String>,
-) -> Result<(RichPageFrame, Option<RichColumns>), EasyOfficeError> {
+) -> Result<OdtPageFrameResult, EasyOfficeError> {
     let mut frame = RichPageFrame::default();
     let empty_table_styles = OdtTableStylesMap::default();
     let mut reader = XmlReader::new(xml);
     let (mut masters, mut other_masters) = (0usize, false);
-    let mut open: Option<(&'static str, OdtWalker<'_>)> = None;
+    let mut open: Option<(&'static str, bool, OdtWalker<'_>)> = None;
     let mut region: Option<(usize, crate::RichAlignment)> = None;
     let mut layout_name: Option<String> = None;
+    let mut master_layouts: HashMap<String, String> = HashMap::new();
     while let Some(event) = reader.next_event()? {
         match event {
             XmlEvent::Start {
@@ -299,8 +391,15 @@ pub(super) fn read_page_frame(
                 attrs,
             } => {
                 masters += 1;
+                let mp_name = attr(&attrs, "style:name").map(Cow::into_owned);
+                let pl_name = attr(&attrs, "style:page-layout-name").map(Cow::into_owned);
                 if masters == 1 {
-                    layout_name = attr(&attrs, "style:page-layout-name").map(Cow::into_owned);
+                    layout_name = pl_name.clone();
+                }
+                if let (Some(mp), Some(pl)) = (mp_name, pl_name) {
+                    if master_layouts.len() <= crate::rich_word_features::MAX_SECTION_BREAKS {
+                        master_layouts.insert(mp, pl);
+                    }
                 }
             }
             XmlEvent::Start {
@@ -309,45 +408,49 @@ pub(super) fn read_page_frame(
                     | "style:header-first" | "style:footer-first"),
                 ref attrs,
             } if open.is_none() => {
-                if masters != 1 {
-                    other_masters = true;
-                    reader.skip_subtree()?;
-                    continue;
-                }
                 if attr(attrs, "style:display").as_deref() == Some("false") {
                     reader.skip_subtree()?;
                     continue;
                 }
+                let is_first = masters == 1;
                 let slot = match tag {
                     "style:header" => "header",
                     "style:footer" => "footer",
                     "style:header-left" => {
-                        frame.even_odd_different = true;
+                        if is_first {
+                            frame.even_odd_different = true;
+                        }
                         "even_header"
                     }
                     "style:footer-left" => {
-                        frame.even_odd_different = true;
+                        if is_first {
+                            frame.even_odd_different = true;
+                        }
                         "even_footer"
                     }
                     "style:header-first" => {
-                        frame.first_page_different = true;
+                        if is_first {
+                            frame.first_page_different = true;
+                        }
                         "first_header"
                     }
                     _ => {
-                        frame.first_page_different = true;
+                        if is_first {
+                            frame.first_page_different = true;
+                        }
                         "first_footer"
                     }
                 };
                 let mut walker = OdtWalker::new(styles, list_styles, &empty_table_styles);
                 walker.frame_mode = true;
                 region = None;
-                open = Some((slot, walker));
+                open = Some((slot, is_first, walker));
             }
             XmlEvent::Start {
                 name: rtag @ ("style:region-left" | "style:region-center" | "style:region-right"),
                 ..
             } if open.is_some() => {
-                if let Some((_, walker)) = open.as_ref() {
+                if let Some((_, _, walker)) = open.as_ref() {
                     let align = match rtag {
                         "style:region-center" => crate::RichAlignment::Center,
                         "style:region-right" => crate::RichAlignment::Right,
@@ -357,21 +460,22 @@ pub(super) fn read_page_frame(
                 }
             }
             XmlEvent::Start { name, ref attrs } => {
-                if let Some((_, walker)) = open.as_mut() {
+                if let Some((_, _, walker)) = open.as_mut() {
                     if walker.on_start(name, attrs)? {
                         reader.skip_subtree()?;
                     }
                 }
             }
             XmlEvent::Text(text) => {
-                if let Some((_, walker)) = open.as_mut() {
+                if let Some((_, _, walker)) = open.as_mut() {
                     walker.push_inline(&text)?;
                 }
             }
             XmlEvent::End("style:region-left" | "style:region-center" | "style:region-right")
                 if open.is_some() =>
             {
-                if let (Some((start, align)), Some((_, walker))) = (region.take(), open.as_mut()) {
+                if let (Some((start, align)), Some((_, _, walker))) = (region.take(), open.as_mut())
+                {
                     for block in &mut walker.blocks[start..] {
                         if let RichBlock::Paragraph(p) = block {
                             p.alignment.get_or_insert(align);
@@ -384,10 +488,9 @@ pub(super) fn read_page_frame(
                 | "style:header-first" | "style:footer-first",
             ) if open.is_some() => {
                 region = None;
-                let Some((slot, mut walker)) = open.take() else {
+                let Some((slot, is_first, mut walker)) = open.take() else {
                     continue;
                 };
-                warnings.append(&mut walker.warnings);
                 let mut paragraphs: Vec<RichParagraph> = walker
                     .blocks
                     .iter()
@@ -396,6 +499,29 @@ pub(super) fn read_page_frame(
                         _ => None,
                     })
                     .collect();
+                if paragraphs.len() > MAX_PAGE_FRAME_PARAGRAPHS {
+                    paragraphs.truncate(MAX_PAGE_FRAME_PARAGRAPHS);
+                    if is_first {
+                        warnings.push(format!(
+                            "머리말·꼬리말은 문단 {MAX_PAGE_FRAME_PARAGRAPHS}개까지만 가져왔습니다."
+                        ));
+                    }
+                }
+                if !is_first {
+                    let first_slot = match slot {
+                        "header" => &frame.header,
+                        "footer" => &frame.footer,
+                        "even_header" => &frame.even_header,
+                        "even_footer" => &frame.even_footer,
+                        "first_header" => &frame.first_header,
+                        _ => &frame.first_footer,
+                    };
+                    if &paragraphs != first_slot {
+                        other_masters = true;
+                    }
+                    continue;
+                }
+                warnings.append(&mut walker.warnings);
                 if walker
                     .blocks
                     .iter()
@@ -405,12 +531,6 @@ pub(super) fn read_page_frame(
                     if !warnings.contains(&note) {
                         warnings.push(note);
                     }
-                }
-                if paragraphs.len() > MAX_PAGE_FRAME_PARAGRAPHS {
-                    paragraphs.truncate(MAX_PAGE_FRAME_PARAGRAPHS);
-                    warnings.push(format!(
-                        "머리말·꼬리말은 문단 {MAX_PAGE_FRAME_PARAGRAPHS}개까지만 가져왔습니다."
-                    ));
                 }
                 match slot {
                     "header" => frame.header = paragraphs,
@@ -422,7 +542,7 @@ pub(super) fn read_page_frame(
                 }
             }
             XmlEvent::End(name) => {
-                if let Some((_, walker)) = open.as_mut() {
+                if let Some((_, _, walker)) = open.as_mut() {
                     walker.on_end(name)?;
                 }
             }
@@ -432,30 +552,89 @@ pub(super) fn read_page_frame(
         warnings.push("구역마다 다른 머리말·꼬리말은 첫 구역의 것만 가져왔습니다.".to_string());
     }
     let layouts = read_odt_layouts(xml)?;
+    let has_hdr = frame.has_any_header();
+    let has_ftr = frame.has_any_footer();
     let mut columns = None;
-    if let Some(mut layout) = layout_name.and_then(|n| layouts.get(&n).copied()) {
-        columns = layout.columns;
-        let (border, margins) = odt_read_page_look(layout.border_sides, layout.shadow);
-        if border.is_some() {
-            [
-                layout.margin_top,
-                layout.margin_right,
-                layout.margin_bottom,
-                layout.margin_left,
-            ] = margins;
-        }
-        frame.page_color = layout.page_color;
-        frame.page_border = border;
-        (frame.margins, frame.paper) =
-            odt_setup(layout, frame.has_any_header(), frame.has_any_footer());
-        if frame.margins.is_some() && layout.mirrored {
-            frame.binding = RichBinding {
-                kind: RichBindingKind::Duplex,
-                gutter: 0,
-            };
+    if let Some(layout) = layout_name.and_then(|n| layouts.get(&n).copied()) {
+        let (setup, cols, page_color) = layout_to_section_setup(layout, has_hdr, has_ftr);
+        columns = cols;
+        frame.page_color = page_color;
+        frame.page_border = setup.page_border.flatten();
+        frame.margins = setup.margins;
+        frame.paper = setup.paper;
+        if let Some(b) = setup.binding {
+            frame.binding = b;
         }
     }
-    Ok((frame, columns))
+    let mut master_setups = HashMap::new();
+    for (mp, pl) in master_layouts {
+        if let Some(&layout) = layouts.get(&pl) {
+            let (setup, _, _) = layout_to_section_setup(layout, has_hdr, has_ftr);
+            master_setups.insert(mp, setup);
+        }
+    }
+    Ok((frame, columns, master_setups))
+}
+
+fn apply_odt_section_master_pages(
+    blocks: &mut Vec<RichBlock>,
+    frame: &mut RichPageFrame,
+    switches: Vec<(usize, String)>,
+    master_setups: &HashMap<String, RichSectionSetup>,
+) {
+    let valid: Vec<(usize, RichSectionSetup)> = switches
+        .into_iter()
+        .filter_map(|(pos, mp)| master_setups.get(&mp).cloned().map(|s| (pos, s)))
+        .collect();
+    if valid.is_empty() {
+        return;
+    }
+    let mut setups = Vec::with_capacity(valid.len() + 1);
+    setups.push(RichSectionSetup {
+        paper: frame.paper,
+        margins: frame.margins,
+        binding: (frame.binding != RichBinding::default()).then_some(frame.binding),
+        page_border: Some(frame.page_border.clone()),
+    });
+    let mut offset = 0usize;
+    for (orig_pos, setup) in valid {
+        let idx = orig_pos.saturating_add(offset).min(blocks.len());
+        if idx > 0 {
+            if let Some(RichBlock::Paragraph(p)) = blocks.get_mut(idx - 1) {
+                if p.section_break.is_none() {
+                    p.section_break = Some(RichSectionBreak::NextPage);
+                } else {
+                    blocks.insert(
+                        idx,
+                        RichBlock::Paragraph(RichParagraph {
+                            section_break: Some(RichSectionBreak::NextPage),
+                            ..RichParagraph::default()
+                        }),
+                    );
+                    offset += 1;
+                }
+            } else {
+                blocks.insert(
+                    idx,
+                    RichBlock::Paragraph(RichParagraph {
+                        section_break: Some(RichSectionBreak::NextPage),
+                        ..RichParagraph::default()
+                    }),
+                );
+                offset += 1;
+            }
+        }
+        setups.push(setup);
+    }
+    let differs = setups.iter().skip(1).any(|s| {
+        s.paper.or(frame.paper) != frame.paper
+            || s.margins.or(frame.margins) != frame.margins
+            || s.binding.unwrap_or(frame.binding) != frame.binding
+            || s.page_border.as_ref().and_then(|o| o.as_ref()) != frame.page_border.as_ref()
+    });
+    if differs {
+        frame.section_setups = setups;
+    }
 }
 
 pub(super) fn finalize_odt_document(
@@ -470,11 +649,18 @@ pub(super) fn finalize_odt_document(
     let mut blocks = walker.blocks;
     let dropped_merges = walker.dropped_merges;
     let odt_notes = walker.notes;
+    let section_master_pages = walker.section_master_pages;
 
-    let (mut page_frame, odt_cols) = match styles_xml {
+    let (mut page_frame, odt_cols, master_setups) = match styles_xml {
         Some(s_xml) => read_page_frame(s_xml, styles, list_styles, &mut warnings)?,
-        None => (RichPageFrame::default(), None),
+        None => (RichPageFrame::default(), None, HashMap::new()),
     };
+    apply_odt_section_master_pages(
+        &mut blocks,
+        &mut page_frame,
+        section_master_pages,
+        &master_setups,
+    );
     let (defaults, hyphenation) = super::defaults::read_odt_defaults_and_hyphenation(styles_xml)?;
     page_frame.hyphenation = hyphenation;
     if let Some(cols) = odt_cols {

@@ -367,6 +367,7 @@
       setTxt("doc-ps-layout-title", hwp || pages ? "머리말·꼬리말" : "머리글 및 바닥글");
       // Word's page setup has the three tabs 여백, 용지 and 레이아웃; the other products show every section at once.
       show("doc-ps-tabs", !hwp && !pages);
+      show("doc-ps-apply-row", !hwp && !pages);
       showPane(!hwp && !pages ? "margin" : null);
     }
 
@@ -391,6 +392,25 @@
       markBinding();
     }
 
+    let activeSectionIndex = 0;
+
+    function sectionSetupOf(editor, secIdx) {
+      const base = current(editor);
+      const docMeta = host.__EASYOFFICE_SAVE_DOC_META__;
+      const meta = docMeta?.readWordMeta?.(editor.dataset.eoWordMeta);
+      const sec = meta?.sectionSetups?.[secIdx];
+      if (!sec) return base;
+      const merged = { ...base };
+      if (sec.paper) Object.assign(merged, { width: sec.paper.width, height: sec.paper.height });
+      if (sec.margins) Object.assign(merged, sec.margins);
+      if (sec.binding) {
+        const kind = BINDING_KINDS.indexOf(sec.binding.kind);
+        merged.binding = Math.max(0, kind);
+        merged.gutter = Number(sec.binding.gutter) || 0;
+      }
+      return merged;
+    }
+
     function open() {
       const editor = byId("doc-editor");
       if (!editor) {
@@ -402,7 +422,12 @@
         return false;
       }
       syncDialogLabels();
-      original = current(editor);
+      const docMeta = host.__EASYOFFICE_SAVE_DOC_META__;
+      activeSectionIndex = docMeta?.sectionIndexOfCaret?.(editor) ?? 0;
+      const meta = docMeta?.readWordMeta?.(editor.dataset.eoWordMeta);
+      const hasSectionOverride = Boolean(meta?.sectionSetups?.[activeSectionIndex]?.paper || meta?.sectionSetups?.[activeSectionIndex]?.margins);
+      kit.setSelect("doc-ps-apply-to", !isHwp() && !isPages() && (activeSectionIndex > 0 || hasSectionOverride) ? "section" : "whole");
+      original = sectionSetupOf(editor, activeSectionIndex);
       populate(original);
       kit.note("doc-ps-status", "");
       kit.openDialog("doc-page-setup-dialog");
@@ -431,15 +456,63 @@
         kit.note("doc-ps-status", refused);
         return false;
       }
+      const scope = !isHwp() && !pages && kit.val("doc-ps-apply-to") === "section" ? "section" : "whole";
       kit.closeDialog("doc-page-setup-dialog");
       const run = () => {
-        if (encode(setup) === editor.dataset.eoPage) return { changed: false };
+        const docMeta = host.__EASYOFFICE_SAVE_DOC_META__;
+        const beforeMeta = editor.dataset.eoWordMeta ?? "";
+        const meta = docMeta?.readWordMeta?.(beforeMeta) ?? {};
+        if (scope === "section" && docMeta) {
+          const base = current(editor);
+          const count = Math.max(docMeta.sectionCountOf(editor), activeSectionIndex + 1);
+          const setups = Array.isArray(meta.sectionSetups) ? meta.sectionSetups.map((s) => ({ ...s })) : [];
+          while (setups.length < count) setups.push({});
+          if (activeSectionIndex > 0 && !setups[0].paper && !setups[0].margins) {
+            setups[0].paper = { width: base.width, height: base.height };
+            setups[0].margins = { top: base.top, bottom: base.bottom, header: base.header, footer: base.footer, left: base.left, right: base.right };
+          }
+          const entry = {
+            ...setups[activeSectionIndex],
+            paper: { width: setup.width, height: setup.height },
+            margins: { top: setup.top, bottom: setup.bottom, header: setup.header, footer: setup.footer, left: setup.left, right: setup.right },
+          };
+          if ((setup.gutter ?? 0) > 0 || (setup.binding ?? 0) > 0) {
+            entry.binding = { kind: BINDING_KINDS[setup.binding] || "single", gutter: setup.gutter ?? 0 };
+          } else {
+            delete entry.binding;
+          }
+          setups[activeSectionIndex] = entry;
+          meta.sectionSetups = setups;
+          const packed = docMeta.packWordMeta(meta);
+          if (packed) editor.dataset.eoWordMeta = packed;
+          else delete editor.dataset.eoWordMeta;
+          if (activeSectionIndex === 0) applyToEditor(editor, setup);
+          return { changed: true };
+        }
+        let metaChanged = false;
+        if (docMeta && Array.isArray(meta.sectionSetups)) {
+          meta.sectionSetups = meta.sectionSetups.map((s) => {
+            const next = { ...s };
+            delete next.paper;
+            delete next.margins;
+            delete next.binding;
+            return next;
+          });
+          if (!meta.sectionSetups.some((s) => Object.keys(s).length > 0)) delete meta.sectionSetups;
+          const packed = docMeta.packWordMeta(meta);
+          if (packed !== beforeMeta) {
+            if (packed) editor.dataset.eoWordMeta = packed;
+            else delete editor.dataset.eoWordMeta;
+            metaChanged = true;
+          }
+        }
+        if (encode(setup) === editor.dataset.eoPage && !metaChanged) return { changed: false };
         applyToEditor(editor, setup);
         return { changed: true };
       };
       if (withUndo) withUndo(run);
       else run();
-      setFeedback?.(mod === "HWP" ? "편집 용지 적용" : "페이지 설정 적용");
+      setFeedback?.(mod === "HWP" ? "편집 용지 적용" : scope === "section" ? "구역 페이지 설정 적용" : "페이지 설정 적용");
       editor.focus?.();
       return true;
     }

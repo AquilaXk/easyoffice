@@ -101,7 +101,13 @@ pub(super) fn walk_part(
                 if word_blocks::has_text_box(&object) {
                     walker.on_text_box(&object, resolver)?;
                 } else if name == DRAWING_ELEMENT {
-                    walker.on_drawing(&object, media)?;
+                    if let Some((rel_id, w, h, alt)) =
+                        crate::rich_doc_chart::drawing_chart_ref(&object)
+                    {
+                        walker.on_chart(&rel_id, w, h, alt, media)?;
+                    } else {
+                        walker.on_drawing(&object, media)?;
+                    }
                 } else {
                     walker.warn_once(UNSUPPORTED_OBJECT_NOTE.to_string());
                 }
@@ -222,6 +228,42 @@ pub(crate) fn read_docx(bytes: &[u8]) -> Result<(RichDocument, Vec<String>), Eas
     let look = walker
         .page_look
         .finish_look(&mut page_frame, settings.display_background);
+    let section_borders = walker.page_look.take_section_borders();
+    let section_count = walker.section_raw_setups.len().max(section_borders.len());
+    if section_count > 1 {
+        let mut setups = Vec::with_capacity(section_count);
+        for idx in 0..section_count {
+            let (raw_m, raw_p, raw_g) = walker
+                .section_raw_setups
+                .get(idx)
+                .copied()
+                .unwrap_or((None, None, 0));
+            let b = binding_of(
+                raw_g,
+                settings.mirror_margins,
+                settings.gutter_at_top,
+                settings.book_fold,
+            );
+            let (m, p) = fitting_setup(raw_m, raw_p, b);
+            let border = section_borders.get(idx).cloned().flatten();
+            setups.push(crate::RichSectionSetup {
+                paper: p,
+                margins: m,
+                binding: m.map(|_| b),
+                page_border: Some(border),
+            });
+        }
+        let differs = setups.iter().skip(1).any(|s| {
+            s.paper.or(page_frame.paper) != page_frame.paper
+                || s.margins.or(page_frame.margins) != page_frame.margins
+                || s.binding.unwrap_or(page_frame.binding) != page_frame.binding
+                || s.page_border.as_ref().and_then(|o| o.as_ref())
+                    != page_frame.page_border.as_ref()
+        });
+        if differs {
+            page_frame.section_setups = setups;
+        }
+    }
     walker.apply_section_breaks();
     let properties = word::read_properties(checked_part(&parts, "docProps/core.xml"));
     let mut warnings = walker.warnings;

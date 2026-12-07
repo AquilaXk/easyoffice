@@ -157,12 +157,95 @@
     return replaceFn(evalMailRules(sample, record || {}), record || {});
   }
 
+  function parseA1Ref(ref) {
+    const m = /^([A-Za-z]{1,3})([1-9][0-9]*)$/.exec(String(ref || "").trim());
+    if (!m) return null;
+    let col = 0;
+    const letters = m[1].toUpperCase();
+    for (let i = 0; i < letters.length; i += 1) col = col * 26 + (letters.charCodeAt(i) - 64);
+    const row = Number.parseInt(m[2], 10);
+    if (!Number.isSafeInteger(row) || col < 1 || col > MAX_COLS || row > MAX_RECORDS + 2) return null;
+    return { col: col - 1, row };
+  }
+
+  function parseWorkbookSheets(sheets, requestedSheet) {
+    if (!Array.isArray(sheets) || sheets.length === 0) return { error: "워크북에 시트가 없습니다." };
+    const sheetNames = sheets.map((s, idx) => String(s?.name || ("Sheet" + (idx + 1))));
+    let idx = 0;
+    if (requestedSheet) {
+      const found = sheetNames.indexOf(String(requestedSheet));
+      if (found < 0) return { error: "선택한 시트를 찾을 수 없습니다." };
+      idx = found;
+    }
+    const sheet = sheets[idx];
+    const cells = Array.isArray(sheet?.cells) ? sheet.cells : [];
+    const rowMap = new Map();
+    let maxCol = 0;
+    for (const cell of cells) {
+      if (!cell || typeof cell !== "object") continue;
+      const pos = parseA1Ref(cell.ref);
+      if (!pos) continue;
+      const val = String(cell.display ?? cell.value ?? cell.raw ?? "").trim();
+      if (val === "") continue;
+      let arr = rowMap.get(pos.row);
+      if (!arr) {
+        arr = [];
+        rowMap.set(pos.row, arr);
+      }
+      arr[pos.col] = val;
+      if (pos.col + 1 > maxCol) maxCol = pos.col + 1;
+    }
+    const rowNums = Array.from(rowMap.keys()).sort((a, b) => a - b);
+    if (rowNums.length < 2) return { error: "머리글 행과 1건 이상의 데이터 행이 필요합니다." };
+    if (rowNums.length - 1 > MAX_RECORDS) return { error: "레코드 수가 상한(" + MAX_RECORDS + "건)을 초과했습니다." };
+    const hdrRow = rowMap.get(rowNums[0]) || [];
+    const colCount = Math.min(MAX_COLS, Math.max(maxCol, hdrRow.length));
+    const fields = [];
+    for (let c = 0; c < colCount; c += 1) fields.push(String(hdrRow[c] || "").trim() || ("열" + (c + 1)));
+    const records = rowNums.slice(1).map((rNum) => {
+      const src = rowMap.get(rNum) || [];
+      const rec = Object.create(null);
+      for (let c = 0; c < fields.length; c += 1) rec[fields[c]] = src[c] ?? "";
+      return rec;
+    });
+    return { fields, records, sheetNames, activeSheet: sheetNames[idx] };
+  }
+
+  async function decodeXlsxForMailMerge(bytes, fileName, invoke, b64Fn, btoaFn) {
+    const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+    if (data.length === 0) return { error: "데이터 원본이 비어 있습니다." };
+    if (data.length > MAX_SOURCE_BYTES) return { error: "데이터 원본 크기가 2 MiB 한도를 초과했습니다." };
+    if (typeof invoke !== "function" || typeof b64Fn !== "function") {
+      return { error: "통합 문서 디코더를 사용할 수 없습니다." };
+    }
+    try {
+      const sourceBase64 = b64Fn(data, btoaFn);
+      const req = {
+        action: "decode",
+        fileName: String(fileName || "recipients.xlsx"),
+        sourceBase64,
+        maxRows: MAX_RECORDS + 2,
+        maxCols: MAX_COLS,
+      };
+      const res = await invoke("convert_document_format", JSON.stringify(req));
+      if (res?.status !== "OK" || res?.module !== "SHEET" || !Array.isArray(res.sheets)) {
+        return { error: res?.error || "통합 문서를 읽지 못했습니다." };
+      }
+      return { sheets: res.sheets };
+    } catch (err) {
+      return { error: "통합 문서를 읽지 못했습니다" + (err?.message ? ": " + err.message : ".") };
+    }
+  }
+
   host.__EASYOFFICE_DOC_MAILMERGE_DATA__ = {
     MAX_SOURCE_BYTES,
     MAX_RECORDS,
     MAX_COLS,
     MAX_BATCH_MERGE_RECORDS,
     parseDataSourceText,
+    parseWorkbookSheets,
+    decodeXlsxForMailMerge,
+    parseA1Ref,
     evalMailRules,
     shouldSkipRecord,
     formatRecordPreview,

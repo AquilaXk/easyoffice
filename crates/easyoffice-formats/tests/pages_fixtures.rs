@@ -24,7 +24,7 @@ fn paragraphs(doc: &RichDocument) -> Vec<&RichParagraph> {
         .iter()
         .filter_map(|b| match b {
             RichBlock::Paragraph(p) => Some(p),
-            RichBlock::Table(_) | RichBlock::Image(_) => None,
+            RichBlock::Table(_) | RichBlock::Image(_) | RichBlock::Chart(_) => None,
         })
         .collect()
 }
@@ -34,7 +34,7 @@ fn tables(doc: &RichDocument) -> Vec<&Vec<Vec<String>>> {
         .iter()
         .filter_map(|b| match b {
             RichBlock::Table(table) => Some(&table.rows),
-            RichBlock::Paragraph(_) | RichBlock::Image(_) => None,
+            RichBlock::Paragraph(_) | RichBlock::Image(_) | RichBlock::Chart(_) => None,
         })
         .collect()
 }

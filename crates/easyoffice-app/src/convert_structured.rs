@@ -33,6 +33,8 @@ use easyoffice_sheet::{PackedCellCoordinate, WorkbookEngine};
 pub(crate) mod convert_structured_bibliography;
 #[path = "convert_structured_blocks.rs"]
 pub(crate) mod convert_structured_blocks;
+#[path = "convert_structured_chart.rs"]
+pub(crate) mod convert_structured_chart;
 #[path = "convert_structured_defaults.rs"]
 pub(crate) mod convert_structured_defaults;
 #[path = "convert_structured_design.rs"]
@@ -355,7 +357,7 @@ fn parse_page_frame(
             })
             .collect()
     };
-    let (margins, paper, binding) = parse_page_setup(entries)?;
+    let (margins, paper, binding, section_setups) = parse_page_setup(entries)?;
     let first_header = parse("firstHeader")?;
     let first_footer = parse("firstFooter")?;
     let even_header = parse("evenHeader")?;
@@ -383,6 +385,7 @@ fn parse_page_frame(
         hyphenation: None,
         page_color: None,
         page_border: None,
+        section_setups,
     })
 }
 
@@ -690,6 +693,7 @@ fn parse_blocks(
 ) -> Result<Vec<RichBlock>, EasyOfficeError> {
     let mut blocks = Vec::with_capacity(items.len());
     let mut img_budget = ImageBudget::default();
+    let mut chart_count = 0usize;
     for item in items {
         budget.take(1)?;
         let obj = as_object(item, "blocks")?;
@@ -704,6 +708,9 @@ fn parse_blocks(
             Some("image") => blocks.push(RichBlock::Image(
                 convert_structured_table::parse_image_budgeted(obj, &mut img_budget)?,
             )),
+            Some("chart") => blocks.push(RichBlock::Chart(Box::new(
+                convert_structured_chart::parse_doc_chart(obj, &mut chart_count)?,
+            ))),
             other => {
                 return Err(invalid(format!(
                     "구조화 저장: 알 수 없는 블록 유형 {:?}",

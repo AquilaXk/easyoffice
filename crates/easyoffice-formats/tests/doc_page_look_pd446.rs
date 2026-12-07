@@ -261,7 +261,7 @@ fn a_theme_color_or_a_fill_of_the_page_is_reported_as_not_carried() {
 }
 
 #[test]
-fn sections_with_other_page_borders_are_reported_and_the_first_one_is_kept() {
+fn sections_with_other_page_borders_are_kept_per_section() {
     let side = |sz: u8| {
         format!("<w:pgBorders w:offsetFrom=\"page\"><w:top w:val=\"single\" w:sz=\"{sz}\" w:space=\"10\"/></w:pgBorders>")
     };
@@ -269,26 +269,49 @@ fn sections_with_other_page_borders_are_reported_and_the_first_one_is_kept() {
     let same = docx_with_section("", &format!("{first}<w:sectPr>{}</w:sectPr>", side(4)));
     assert!(warnings_of(&same)
         .iter()
-        .all(|w| !w.contains("구역마다 다른 페이지 테두리")));
+        .all(|w| !w.contains("페이지 테두리")));
+    assert!(decode(&same, "s.docx").page_frame.section_setups.is_empty());
+
     let other = docx_with_section("", &format!("{first}<w:sectPr>{}</w:sectPr>", side(12)));
     assert!(warnings_of(&other)
         .iter()
-        .any(|w| w.contains("구역마다 다른 페이지 테두리")));
+        .all(|w| !w.contains("페이지 테두리")));
+    let other_doc = decode(&other, "o.docx");
     assert_eq!(
-        decode(&other, "o.docx")
+        other_doc
             .page_frame
-            .page_border
-            .expect("border")
+            .effective_section(0)
+            .3
+            .expect("sec 0 border")
             .borders
             .top
+            .as_ref()
             .expect("top")
             .eighths,
         4
     );
+    assert_eq!(
+        other_doc
+            .page_frame
+            .effective_section(1)
+            .3
+            .expect("sec 1 border")
+            .borders
+            .top
+            .as_ref()
+            .expect("top")
+            .eighths,
+        12
+    );
+
     let missing = docx_with_section("", &format!("{first}<w:sectPr/>"));
     assert!(warnings_of(&missing)
         .iter()
-        .any(|w| w.contains("구역마다 다른 페이지 테두리")));
+        .all(|w| !w.contains("페이지 테두리")));
+    let missing_doc = decode(&missing, "m.docx");
+    assert!(missing_doc.page_frame.effective_section(0).3.is_some());
+    assert!(missing_doc.page_frame.effective_section(1).3.is_none());
+
     let none = docx_with_section("", "<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:sectPr/>");
     assert!(warnings_of(&none)
         .iter()

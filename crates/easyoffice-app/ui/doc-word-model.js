@@ -279,9 +279,61 @@
     return spec;
   }
 
+  function chartSpec(block) {
+    const chartType = String(block.chartType || "column");
+    const title = String(block.title || "차트");
+    const legend = String(block.legend || "right");
+    const categories = Array.isArray(block.categories) ? block.categories.map((c) => String(c ?? "")) : [];
+    const series = Array.isArray(block.series)
+      ? block.series.map((s) => ({
+          name: String(s?.name ?? "계열"),
+          values: Array.isArray(s?.values) ? s.values.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [],
+        }))
+      : [];
+    const rawCats = categories.join(", ");
+    const rawSeries = series.map((s) => s.name + ": " + categories.map((_, i) => String(s.values[i] ?? 0)).join(", ")).join("\n");
+    const data = {
+      eoChart: chartType,
+      eoChartTitle: title,
+      eoChartLegend: legend,
+      eoChartCats: rawCats,
+      eoChartSeries: rawSeries,
+    };
+    const attrs = { class: "eo-doc-chart" };
+    if (block.alt) {
+      data.eoAlt = String(block.alt);
+      attrs["aria-label"] = String(block.alt);
+    }
+    if (Number.isInteger(block.widthEmu) && block.widthEmu > 0) data.eoChartWEmu = String(block.widthEmu);
+    if (Number.isInteger(block.heightEmu) && block.heightEmu > 0) data.eoChartHEmu = String(block.heightEmu);
+    const textCell = (txt) => ({ t: "el", tag: "td", attrs: {}, style: {}, data: {}, children: [{ t: "text", text: String(txt) }] });
+    const hdrRow = { t: "el", tag: "tr", attrs: {}, style: {}, data: {}, children: [textCell("항목"), ...series.map((s) => textCell(s.name))] };
+    const dataRows = categories.map((cat, rIdx) => ({
+      t: "el", tag: "tr", attrs: {}, style: {}, data: {},
+      children: [textCell(cat), ...series.map((s) => textCell(s.values[rIdx] ?? 0))],
+    }));
+    return {
+      t: "el",
+      tag: "figure",
+      attrs,
+      style: {},
+      data,
+      children: [
+        {
+          t: "el", tag: "figcaption", attrs: {}, style: {}, data: {},
+          children: [{ t: "el", tag: "p", attrs: { class: "eo-doc-chart-title" }, style: {}, data: {}, children: [{ t: "text", text: title }] }],
+        },
+        {
+          t: "el", tag: "table", attrs: { class: "doc-inline-table eo-doc-chart-data" }, style: {}, data: {},
+          children: [{ t: "el", tag: "tbody", attrs: {}, style: {}, data: {}, children: [hdrRow, ...dataRows] }],
+        },
+      ],
+    };
+  }
+
   host.__EASYOFFICE_DOC_WORD_MODEL__ = {
     FIELD_CLASS, SECTION_BREAKS, IMAGE_WRAPS, MASK_SHAPES, MASK_CLIP_PATHS, MAX_CROP_SIDE, MAX_POS_EMU, MAX_Z_INDEX, MAX_GROUP_ID,
     isBookmarkName, isFieldCode, runSpecs, paragraph, table, carry, sameMarks, applyMarks, bookmarkRun, paragraphFlags, tableFlags,
-    imageLayoutOf, imageFlags, imageVisual, imageData, image,
+    imageLayoutOf, imageFlags, imageVisual, imageData, image, chartSpec,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

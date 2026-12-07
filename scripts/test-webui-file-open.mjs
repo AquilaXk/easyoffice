@@ -136,7 +136,7 @@ test("the hidden input accepts exactly the supported extensions", async () => {
   for (const [, , accept] of imageInputs) assert.equal(accept, ".png,.jpg,.jpeg,image/png,image/jpeg");
   const specializedAccepts = new Map([
     ["pages-insp-imgfill-file", "image/png,image/jpeg,image/webp"],
-    ["doc-mailmerge-file-input", ".csv,.tsv,.json"],
+    ["doc-mailmerge-file-input", ".csv,.tsv,.json,.xlsx"],
     ["doc-template-file-input", ".dotx,.docx"],
     ["slide-trans-sound-file", ".wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4"], // PD-443: the transition sound picker
   ]);

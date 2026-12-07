@@ -209,8 +209,8 @@ pub enum RichField {
 }
 
 pub use crate::rich_page_setup::{
-    RichBinding, RichBindingKind, RichPageMargins, RichPaper, MAX_PAGE_MARGIN_TWIPS,
-    MIN_PAGE_BODY_TWIPS,
+    RichBinding, RichBindingKind, RichPageMargins, RichPaper, RichSectionSetup,
+    MAX_PAGE_MARGIN_TWIPS, MIN_PAGE_BODY_TWIPS,
 };
 pub use crate::rich_toc_source::RichTocSource;
 pub use crate::rich_word_features::{
@@ -252,6 +252,9 @@ pub struct RichPageFrame {
     pub page_color: Option<u32>,
     /// The border around every page (DOCX `w:pgBorders`, ODT page layout `fo:border-*`).
     pub page_border: Option<crate::RichPageBorder>,
+    /// Per-section page setup overrides (paper, margins, binding, page border; PD-474).
+    /// Empty when all sections share section 0's setup.
+    pub section_setups: Vec<RichSectionSetup>,
 }
 
 impl RichPageFrame {
@@ -268,6 +271,32 @@ impl RichPageFrame {
 
     pub fn has_any_footer(&self) -> bool {
         !self.footer.is_empty() || !self.first_footer.is_empty() || !self.even_footer.is_empty()
+    }
+
+    /// Effective `(paper, margins, binding, page_border)` for 0-based `section_index`.
+    pub fn effective_section(
+        &self,
+        section_index: usize,
+    ) -> (
+        Option<RichPaper>,
+        Option<RichPageMargins>,
+        RichBinding,
+        Option<&crate::RichPageBorder>,
+    ) {
+        let sec = self.section_setups.get(section_index);
+        let paper = sec.and_then(|s| s.paper).or(self.paper);
+        let margins = sec.and_then(|s| s.margins).or(self.margins);
+        let binding = sec.and_then(|s| s.binding).unwrap_or(self.binding);
+        let page_border = match sec.and_then(|s| s.page_border.as_ref()) {
+            Some(explicit) => explicit.as_ref(),
+            None => self.page_border.as_ref(),
+        };
+        (paper, margins, binding, page_border)
+    }
+
+    /// Whether any section after section 0 overrides paper, margins, binding, or page border.
+    pub fn has_distinct_section_setups(&self) -> bool {
+        self.section_setups.len() > 1 && self.section_setups.iter().skip(1).any(|s| !s.is_empty())
     }
 }
 
@@ -496,6 +525,8 @@ pub enum RichBlock {
     Table(RichTable),
     /// A PNG/JPEG picture on its own line; formats without picture support get its alt text.
     Image(RichImage),
+    /// Native WordprocessingML embedded chart (`word/charts/chart*.xml`, PD-427 / PD-474).
+    Chart(Box<crate::rich_doc_chart::RichDocChart>),
 }
 
 /// Ordered, formatted document.
@@ -598,6 +629,10 @@ impl RichDocument {
                 RichBlock::Paragraph(p) => paragraphs.push(p.plain_text()),
                 RichBlock::Table(table) => tables.push(table.rows.clone()),
                 RichBlock::Image(img) => paragraphs.push(img.fallback_text().to_string()),
+                RichBlock::Chart(chart) => {
+                    paragraphs.push(chart.fallback_title().to_string());
+                    tables.push(chart.fallback_table().rows);
+                }
             }
         }
         UniversalDocumentModel {

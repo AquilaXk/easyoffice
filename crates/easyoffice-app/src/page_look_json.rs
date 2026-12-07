@@ -13,6 +13,37 @@ use crate::convert_structured::convert_structured_blocks::{parse_border_side, wr
 use crate::convert_structured::{as_object, field, invalid, opt_bool, opt_str, JsonObject};
 use easyoffice_formats::rich_word_blocks::RichParaBorders;
 
+pub(crate) fn parse_page_border_obj(
+    value: &easyoffice_formats::StrictJsonValue,
+    scope: &str,
+) -> Result<RichPageBorder, EasyOfficeError> {
+    let obj = as_object(value, scope)?;
+    let effect = match opt_str(obj, "effect")?.filter(|e| !e.is_empty()) {
+        None => RichPageBorderEffect::None,
+        Some(name) => RichPageBorderEffect::from_wire_name(name).ok_or_else(|| {
+            invalid(format!(
+                "구조화 저장: 알 수 없는 페이지 테두리 효과 '{name}'"
+            ))
+        })?,
+    };
+    RichPageBorder {
+        borders: RichParaBorders {
+            top: parse_border_side(obj, "top")?,
+            right: parse_border_side(obj, "right")?,
+            bottom: parse_border_side(obj, "bottom")?,
+            left: parse_border_side(obj, "left")?,
+        },
+        from_text: opt_bool(obj, "fromText")?,
+        effect,
+    }
+    .checked()
+    .ok_or_else(|| {
+        invalid(format!(
+            "구조화 저장: '{scope}'에 테두리가 없거나 범위를 벗어났습니다."
+        ))
+    })
+}
+
 /// `pageColor` and `pageBorder` of a document payload.
 pub(crate) fn parse_page_look(
     entries: &JsonObject,
@@ -27,39 +58,11 @@ pub(crate) fn parse_page_look(
     let Some(value) = field(entries, "pageBorder") else {
         return Ok((color, None));
     };
-    let obj = as_object(value, "pageBorder")?;
-    let effect = match opt_str(obj, "effect")?.filter(|e| !e.is_empty()) {
-        None => RichPageBorderEffect::None,
-        Some(name) => RichPageBorderEffect::from_wire_name(name).ok_or_else(|| {
-            invalid(format!(
-                "구조화 저장: 알 수 없는 페이지 테두리 효과 '{name}'"
-            ))
-        })?,
-    };
-    let border = RichPageBorder {
-        borders: RichParaBorders {
-            top: parse_border_side(obj, "top")?,
-            right: parse_border_side(obj, "right")?,
-            bottom: parse_border_side(obj, "bottom")?,
-            left: parse_border_side(obj, "left")?,
-        },
-        from_text: opt_bool(obj, "fromText")?,
-        effect,
-    }
-    .checked()
-    .ok_or_else(|| invalid("구조화 저장: 'pageBorder'에 테두리가 없거나 범위를 벗어났습니다."))?;
-    Ok((color, Some(border)))
+    Ok((color, Some(parse_page_border_obj(value, "pageBorder")?)))
 }
 
-/// `,"pageColor":"…","pageBorder":{…}` of the open JSON, each when the document has it.
-pub(crate) fn write_page_look(out: &mut String, frame: &RichPageFrame) {
-    if let Some(color) = frame.page_color {
-        let _ = write!(out, ",\"pageColor\":\"{:06X}\"", color & 0xFF_FFFF);
-    }
-    let Some(border) = frame.page_border.as_ref() else {
-        return;
-    };
-    out.push_str(",\"pageBorder\":{");
+pub(crate) fn write_page_border_value(out: &mut String, border: &RichPageBorder) {
+    out.push('{');
     for (key, side) in [
         ("top", &border.borders.top),
         ("right", &border.borders.right),
@@ -77,6 +80,18 @@ pub(crate) fn write_page_look(out: &mut String, frame: &RichPageFrame) {
         border.from_text,
         border.effect.wire_name()
     );
+}
+
+/// `,"pageColor":"…","pageBorder":{…}` of the open JSON, each when the document has it.
+pub(crate) fn write_page_look(out: &mut String, frame: &RichPageFrame) {
+    if let Some(color) = frame.page_color {
+        let _ = write!(out, ",\"pageColor\":\"{:06X}\"", color & 0xFF_FFFF);
+    }
+    let Some(border) = frame.page_border.as_ref() else {
+        return;
+    };
+    out.push_str(",\"pageBorder\":");
+    write_page_border_value(out, border);
 }
 
 #[cfg(test)]

@@ -123,7 +123,7 @@
       for (const item of all("[data-pg-style]")) item.setAttribute("aria-checked", String(item.dataset.pgStyle === style));
     }
 
-    function load(border) {
+    function load(border, scope = "whole") {
       const first = border && SIDES.map((s) => border[s]).find(Boolean);
       sides = new Set(border ? SIDES.filter((s) => border[s]) : []);
       effect = border?.effect ?? "none";
@@ -134,17 +134,19 @@
       kit.setSelect("doc-pg-width", String(eighths));
       kit.setSelect("doc-pg-from", border?.fromText ? "text" : "page");
       kit.setVal("doc-pg-space", String(first?.space ?? DEFAULT_SPACE_PT));
+      kit.setSelect("doc-pg-apply-to", scope === "section" ? "section" : "whole");
       paint();
     }
 
-    // The border the controls make: `{ border }` (null for none), or `{ error }`.
+    // The border the controls make: `{ border, scope }` (null for none), or `{ error }`.
     function read() {
-      if (sides.size === 0) return { border: null };
+      const scope = kit.val("doc-pg-apply-to") === "section" ? "section" : "whole";
+      if (sides.size === 0) return { border: null, scope };
       if (!spaceOk()) return { error: "간격은 0에서 31pt 사이여야 합니다" };
       const line = lineOf();
       const border = { fromText: kit.val("doc-pg-from") === "text", effect };
       for (const side of SIDES) if (sides.has(side)) border[side] = { ...line };
-      return { border };
+      return { border, scope };
     }
 
     for (const btn of all("[data-pg-preset]")) {
@@ -184,12 +186,36 @@
   }
 
   // Sets the page border from the tab; one undo step. `border` null removes it.
-  function applyBorder(env, border) {
+  // `scope === "section"` updates only `sectionSetups[sectionIdx]` (PD-474).
+  function applyBorder(env, border, scope = "whole", sectionIdx = 0) {
     host.__EASYOFFICE_DOC_WORD_LAYOUT__.updateMeta(env, (settings) => {
-      if (border) settings.pageBorder = border;
-      else delete settings.pageBorder;
+      if (scope === "section") {
+        const count = Math.max(meta().sectionCountOf?.(env.editor) ?? 1, sectionIdx + 1);
+        const setups = Array.isArray(settings.sectionSetups) ? settings.sectionSetups.map((s) => ({ ...s })) : [];
+        while (setups.length < count) setups.push({});
+        if (sectionIdx > 0 && !Object.hasOwn(setups[0], "pageBorder")) {
+          setups[0].pageBorder = settings.pageBorder ?? null;
+        }
+        setups[sectionIdx] = { ...setups[sectionIdx], pageBorder: border ?? null };
+        settings.sectionSetups = setups;
+        if (sectionIdx === 0) {
+          if (border) settings.pageBorder = border;
+          else delete settings.pageBorder;
+        }
+      } else {
+        if (border) settings.pageBorder = border;
+        else delete settings.pageBorder;
+        if (Array.isArray(settings.sectionSetups)) {
+          settings.sectionSetups = settings.sectionSetups.map((s) => {
+            const next = { ...s };
+            delete next.pageBorder;
+            return next;
+          });
+          if (!settings.sectionSetups.some((s) => Object.keys(s).length > 0)) delete settings.sectionSetups;
+        }
+      }
     });
-    feedback(env, border ? "페이지 테두리 적용 완료" : "페이지 테두리를 지웠습니다");
+    feedback(env, border ? (scope === "section" ? "구역 페이지 테두리 적용 완료" : "페이지 테두리 적용 완료") : "페이지 테두리를 지웠습니다");
   }
 
   const commands = host.__EASYOFFICE_DOC_WORD_COMMANDS__;

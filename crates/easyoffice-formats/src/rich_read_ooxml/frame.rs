@@ -116,7 +116,7 @@ fn read_frame_part(
                     warnings.push(note);
                 }
             }
-            RichBlock::Image(_) => {}
+            RichBlock::Image(_) | RichBlock::Chart(_) => {}
         }
     }
     if paragraphs.len() > MAX_PAGE_FRAME_PARAGRAPHS {

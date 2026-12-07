@@ -52,11 +52,18 @@
     };
 
     // `tab` is the one the dialog opens on: the paragraph tabs need a paragraph, the page border tab does not.
+    let activeSectionIdx = 0;
     function open(tab = "border") {
       const range = env.runs.currentRange();
       targets = range ? host.__EASYOFFICE_DOC_RUNS__.blocksInRange(env.editor, range).filter((b) => /^(P|H[1-6]|LI)$/.test(b.tagName)) : [];
       if (targets.length === 0 && tab !== "page") return feedback(env, "테두리를 넣을 문단 안에 커서를 놓으세요");
-      pageTab.load(host.__EASYOFFICE_SAVE_DOC_META__.readWordMeta(env.editor.dataset.eoWordMeta).pageBorder ?? null);
+      const docMeta = host.__EASYOFFICE_SAVE_DOC_META__;
+      activeSectionIdx = docMeta.sectionIndexOfCaret?.(env.editor) ?? 0;
+      const wordMeta = docMeta.readWordMeta(env.editor.dataset.eoWordMeta);
+      const secEntry = wordMeta.sectionSetups?.[activeSectionIdx];
+      const hasSectionBorder = Boolean(secEntry && Object.hasOwn(secEntry, "pageBorder"));
+      const activeBorder = hasSectionBorder ? secEntry.pageBorder : (wordMeta.pageBorder ?? null);
+      pageTab.load(activeBorder, hasSectionBorder || activeSectionIdx > 0 ? "section" : "whole");
       const first = blocks().decodeBorders(targets[0]?.dataset.eoBorder);
       sides = new Set(SIDES.filter((s) => first[s]));
       const any = first[[...sides][0]];
@@ -75,11 +82,11 @@
       kit.openDialog("doc-para-border-dialog");
     }
 
-    // 확인 on the 페이지 테두리 tab sets the document's border, on the other tabs the paragraphs'.
+    // 확인 on the 페이지 테두리 tab sets the document's or section's border, on the other tabs the paragraphs'.
     function applyPage() {
       const made = pageTab.read();
       if (made.error) return kit.note("doc-pb-status", made.error);
-      host.__EASYOFFICE_DOC_PAGE_LOOK__.applyBorder(env, made.border);
+      host.__EASYOFFICE_DOC_PAGE_LOOK__.applyBorder(env, made.border, made.scope, activeSectionIdx);
       kit.closeDialog("doc-para-border-dialog");
     }
 

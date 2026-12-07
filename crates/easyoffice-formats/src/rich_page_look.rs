@@ -94,10 +94,13 @@ pub(crate) fn docx_body_open(color: Option<u32>) -> String {
     format!(">{background}<w:body>")
 }
 
-/// `w:pgMar` and, after it, `w:pgBorders` of the section properties.
-pub(crate) fn docx_margins_and_border(frame: &crate::RichPageFrame) -> String {
-    crate::rich_page_frame::docx_page_margins(frame.margins.as_ref(), frame.binding)
-        + &docx_page_borders_xml(frame.page_border.as_ref())
+/// `w:pgMar` and, after it, `w:pgBorders` of a section's properties.
+pub(crate) fn docx_section_margins_and_border(
+    margins: Option<&RichPageMargins>,
+    binding: crate::RichBinding,
+    border: Option<&RichPageBorder>,
+) -> String {
+    crate::rich_page_frame::docx_page_margins(margins, binding) + &docx_page_borders_xml(border)
 }
 
 /// `w:pgBorders` for a section's properties (after `w:pgMar`). The sides come in the schema's order.
@@ -133,8 +136,8 @@ pub(crate) fn docx_page_borders_xml(border: Option<&RichPageBorder>) -> String {
     xml
 }
 
-/// The page look of a DOCX as it is read: the color (`w:background`), the border of the section being read (`w:pgBorders`,
-/// its sides added one by one) and the border of the first section that gives one.
+/// The page look of a DOCX as it is read: the color (`w:background`) and each section's
+/// `w:pgBorders` (bounded by `MAX_SECTION_BREAKS + 1`; PD-474).
 #[derive(Default)]
 pub(crate) struct DocxPageBorderReader {
     color: Option<u32>,
@@ -142,10 +145,8 @@ pub(crate) struct DocxPageBorderReader {
     fill_lost: bool,
     open: Option<RichPageBorder>,
     section: Option<RichPageBorder>,
-    first: Option<RichPageBorder>,
-    sections: usize,
-    /// A section whose border is not the one kept.
-    differs: bool,
+    section_borders: Vec<Option<RichPageBorder>>,
+    sections_overflowed: bool,
 }
 
 impl DocxPageBorderReader {
@@ -176,18 +177,19 @@ impl DocxPageBorderReader {
         }
     }
 
-    /// The border of the first section that gives one is kept; any section that has another says so in the notes.
+    /// Records the closed section's page border (up to `MAX_SECTION_BREAKS + 1` sections).
     fn end_section(&mut self) {
         let section = self.section.take();
-        if self.first.is_none() {
-            if let Some(border) = section {
-                self.differs |= self.sections > 0;
-                self.first = Some(border);
-            }
-        } else if section != self.first {
-            self.differs = true;
+        if self.section_borders.len() <= crate::rich_word_features::MAX_SECTION_BREAKS {
+            self.section_borders.push(section);
+        } else {
+            self.sections_overflowed = true;
         }
-        self.sections += 1;
+    }
+
+    /// Returns per-section borders collected across all `w:sectPr` elements.
+    pub(crate) fn take_section_borders(&mut self) -> Vec<Option<RichPageBorder>> {
+        std::mem::take(&mut self.section_borders)
     }
 
     /// `v:background` inside `w:background`: a picture, gradient or pattern fill, which the page color does not hold.
@@ -195,7 +197,7 @@ impl DocxPageBorderReader {
         self.fill_lost = true;
     }
 
-    /// The page color and border at the end of the file, and what was left out. A color shows only when the settings ask for
+    /// The page color and section-0 border at the end of the file, and what was left out. A color shows only when the settings ask for
     /// the background (`w:displayBackgroundShape`), as the reference app does; a file without it has a hidden color.
     pub(crate) fn finish_look(
         &mut self,
@@ -206,11 +208,14 @@ impl DocxPageBorderReader {
         if self.fill_lost {
             notes.push("페이지 배경의 테마 색·그림 채우기는 가져오지 않았습니다.".to_string());
         }
-        if self.differs {
-            notes.push("구역마다 다른 페이지 테두리는 첫 구역의 것만 가져왔습니다.".to_string());
+        if self.sections_overflowed {
+            notes.push(
+                "구역 수가 한도를 넘어 일부 구역의 페이지 테두리는 가져오지 않았습니다."
+                    .to_string(),
+            );
         }
         frame.page_color = self.color.filter(|_| display_background);
-        frame.page_border = self.first.take();
+        frame.page_border = self.section_borders.first().cloned().flatten();
         notes
     }
 

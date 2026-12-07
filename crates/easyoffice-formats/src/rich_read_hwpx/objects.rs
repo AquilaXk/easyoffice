@@ -506,6 +506,10 @@ impl SectionWalker {
                             self.table_images.push(img);
                         }
                     }
+                    RichBlock::Chart(chart) => {
+                        self.cell_paras
+                            .push(vec![RichRun::plain(chart.fallback_title())]);
+                    }
                 }
             }
         } else if let Some(top) = self.paras.last_mut() {

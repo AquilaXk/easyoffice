@@ -484,6 +484,17 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                     };
                     (look.width, look.height) = (emu("cx"), emu("cy"));
                 }
+                "a:ext" if look.width == 0 || look.height == 0 => {
+                    let emu = |k: &str| {
+                        attr(attrs, k)
+                            .and_then(|v| v.trim().parse::<u32>().ok())
+                            .unwrap_or(0)
+                    };
+                    let (w, h) = (emu("cx"), emu("cy"));
+                    if w > 0 && h > 0 {
+                        (look.width, look.height) = (w, h);
+                    }
+                }
                 "wp:wrapNone" => none_wrap = true,
                 "wp:wrapTopAndBottom" => look.wrap = RichImageWrap::TopBottom,
                 "wp:docPr" if look.format.alt.is_none() => {

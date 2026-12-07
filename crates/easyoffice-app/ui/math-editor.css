@@ -1,4 +1,8 @@
-/* The equation page (PD-405): one input field that fills the frame the word processor window shows it in. */
+/* The equation page (PD-405 / PD-474): one input field that fills the frame with selectable math field fonts. */
 html, body { margin: 0; height: 100%; background: transparent; }
 math-field { display: block; width: 100%; min-height: 100%; box-sizing: border-box; border: 0; font-size: 1.5em; }
+math-field[data-eo-math-font="katex"] { --text-font-family: "KaTeX_Main", serif; }
+math-field[data-eo-math-font="cambria"] { --text-font-family: "Cambria Math", "KaTeX_Main", serif; }
+math-field[data-eo-math-font="latin-modern"] { --text-font-family: "Latin Modern Math", "KaTeX_Main", serif; }
+math-field[data-eo-math-font="stix"] { --text-font-family: "STIX Two Math", "KaTeX_Main", serif; }
 math-field::part(virtual-keyboard-toggle), math-field::part(menu-toggle) { display: none; }

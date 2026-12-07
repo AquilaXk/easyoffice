@@ -21,6 +21,7 @@ use crate::{EasyOfficeError, RichImage, XmlSanitizer, ZipArchiveEntry};
 const DOCUMENT_RELS_PATH: &str = "word/_rels/document.xml.rels";
 const WORD_DIR: &str = "word/";
 const IMAGE_REL_SUFFIX: &str = "/image";
+const CHART_REL_SUFFIX: &str = "/chart";
 const HYPERLINK_REL_SUFFIX: &str = "/hyperlink";
 const HEADER_REL_SUFFIX: &str = "/header";
 const FOOTER_REL_SUFFIX: &str = "/footer";
@@ -37,6 +38,7 @@ impl<'a> DocxRelationships<'a> {
         let mut links = HashMap::new();
         let mut frame_targets = HashMap::new();
         let mut by_rel = HashMap::new();
+        let mut charts_by_rel = HashMap::new();
 
         let entry_by_path: HashMap<&str, &'a ZipArchiveEntry> =
             entries.iter().map(|e| (e.path.as_str(), e)).collect();
@@ -77,6 +79,12 @@ impl<'a> DocxRelationships<'a> {
                     if let Some(entry) = entry {
                         by_rel.insert(id.to_string(), entry);
                     }
+                } else if rel_type.ends_with(CHART_REL_SUFFIX) && !external {
+                    let entry = resolve_target(&target)
+                        .and_then(|path| entry_by_path.get(path.as_str()).copied());
+                    if let Some(entry) = entry {
+                        charts_by_rel.insert(id.to_string(), entry);
+                    }
                 }
             }
         }
@@ -84,7 +92,7 @@ impl<'a> DocxRelationships<'a> {
         Ok(Self {
             links,
             frame_targets,
-            media: DocxMedia::new(by_rel),
+            media: DocxMedia::new(by_rel, charts_by_rel),
         })
     }
 }
@@ -115,9 +123,10 @@ pub(crate) enum DrawingOutcome {
     Skipped(String),
 }
 
-/// Relationship id -> media entry of `word/document.xml`.
+/// Relationship id -> media/chart entry of `word/document.xml`.
 pub(crate) struct DocxMedia<'a> {
     by_rel: HashMap<String, &'a ZipArchiveEntry>,
+    charts_by_rel: HashMap<String, &'a ZipArchiveEntry>,
     /// The picture of each media entry read so far, so one referenced again is neither checked
     /// (PNG CRC) nor copied again. Its alternative text is set per reference.
     pictures: RefCell<HashMap<&'a str, Result<RichImage, EasyOfficeError>>>,
@@ -139,11 +148,26 @@ impl<'a> DocxMedia<'a> {
         Ok(DocxRelationships::load(entries)?.media)
     }
 
-    fn new(by_rel: HashMap<String, &'a ZipArchiveEntry>) -> Self {
+    fn new(
+        by_rel: HashMap<String, &'a ZipArchiveEntry>,
+        charts_by_rel: HashMap<String, &'a ZipArchiveEntry>,
+    ) -> Self {
         Self {
             by_rel,
+            charts_by_rel,
             pictures: RefCell::default(),
         }
+    }
+
+    /// Validated UTF-8 XML of a `word/charts/chart*.xml` part referenced by `rel_id`.
+    pub(crate) fn chart_xml(&self, rel_id: &str) -> Result<Option<&'a str>, EasyOfficeError> {
+        let Some(entry) = self.charts_by_rel.get(rel_id).copied() else {
+            return Ok(None);
+        };
+        let xml = std::str::from_utf8(&entry.data)
+            .map_err(|_| EasyOfficeError::InvalidUtf8(format!("{} UTF-8 오류", entry.path)))?;
+        XmlSanitizer::validate_safe_xml(xml)?;
+        Ok(Some(xml))
     }
 
     /// The picture stored in `entry`, validated on its first use only.

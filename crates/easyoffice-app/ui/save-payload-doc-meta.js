@@ -45,7 +45,71 @@
   const THEME_EFFECTS = ["office", "subtle", "moderate", "intense"];
   const EDIT_RESTRICTIONS = ["readOnly", "comments", "trackedChanges", "forms"];
   const SAFE_TOKEN_RE = /^[A-Za-z0-9+/=_-]+$/;
+  const MAX_SECTION_SETUPS = 1001;
+  const MAX_TWIPS = 31680;
+  const BINDING_KINDS = ["single", "duplex", "top", "bookfold"];
   const cleanPageColor = (value) => (typeof value === "string" && HEX_COLOR.test(value) ? value.toUpperCase() : "");
+  function cleanSectionSetups(raw) {
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    const out = [];
+    const twip = (v, min) => Number.isInteger(v) && v >= min && v <= MAX_TWIPS;
+    for (const item of raw.slice(0, MAX_SECTION_SETUPS)) {
+      const sec = {};
+      if (item && typeof item === "object") {
+        if (item.paper && twip(item.paper.width, 1) && twip(item.paper.height, 1)) {
+          sec.paper = { width: item.paper.width, height: item.paper.height };
+        }
+        const m = item.margins;
+        if (m && twip(m.top, 0) && twip(m.bottom, 0) && twip(m.header, 0) && twip(m.footer, 0) && twip(m.left, 0) && twip(m.right, 0) && m.header <= m.top && m.footer <= m.bottom) {
+          sec.margins = { top: m.top, bottom: m.bottom, header: m.header, footer: m.footer, left: m.left, right: m.right };
+        }
+        if (item.binding && BINDING_KINDS.includes(item.binding.kind) && twip(item.binding.gutter ?? 0, 0)) {
+          sec.binding = { kind: item.binding.kind, gutter: item.binding.gutter ?? 0 };
+        }
+        if (Object.hasOwn(item, "pageBorder")) {
+          if (item.pageBorder === null) sec.pageBorder = null;
+          else {
+            const b = cleanPageBorder(item.pageBorder);
+            if (b) sec.pageBorder = b;
+          }
+        }
+      }
+      out.push(sec);
+    }
+    return out.some((s) => Object.keys(s).length > 0) ? out : null;
+  }
+  function sectionSetupsPayload(setups) {
+    return setups.map((s) => {
+      const entry = {};
+      if (s.paper) entry.paper = s.paper;
+      if (s.margins) entry.margins = s.margins;
+      if (s.binding && (s.binding.kind !== "single" || s.binding.gutter > 0)) entry.binding = s.binding;
+      if (Object.hasOwn(s, "pageBorder")) entry.pageBorder = s.pageBorder ? pageBorderPayload(s.pageBorder) : null;
+      return entry;
+    });
+  }
+  function sectionCountOf(editor) {
+    if (!editor) return 1;
+    let count = 1;
+    for (const child of Array.from(editor.children || [])) {
+      if (child.dataset?.eoSectionBreak) count += 1;
+    }
+    return count;
+  }
+  function sectionIndexOfCaret(editor) {
+    if (!editor) return 0;
+    const sel = editor.ownerDocument?.defaultView?.getSelection?.() ?? host.getSelection?.();
+    let node = sel?.rangeCount > 0 ? sel.getRangeAt(0).startContainer : null;
+    if (!node || !editor.contains(node)) return 0;
+    while (node && node.parentNode !== editor) node = node.parentNode;
+    if (!node) return 0;
+    let idx = 0;
+    for (const child of Array.from(editor.children || [])) {
+      if (child === node) break;
+      if (child.dataset?.eoSectionBreak) idx += 1;
+    }
+    return idx;
+  }
   function cleanDocTheme(raw) {
     if (!raw || typeof raw !== "object") return null;
     const name = noControls(raw.name, false).trim().slice(0, 64);
@@ -158,6 +222,8 @@
     if (docTheme) meta.docTheme = docTheme;
     const docProtection = cleanDocProtection(raw.docProtection);
     if (docProtection) meta.docProtection = docProtection;
+    const sectionSetups = cleanSectionSetups(raw.sectionSetups);
+    if (sectionSetups) meta.sectionSetups = sectionSetups;
     return meta;
   }
 
@@ -171,6 +237,7 @@
     if (meta.hyphenation) out.hyphenation = meta.hyphenation;
     if (meta.pageColor) out.pageColor = meta.pageColor;
     if (meta.pageBorder) out.pageBorder = pageBorderPayload(meta.pageBorder);
+    if (meta.sectionSetups) out.sectionSetups = sectionSetupsPayload(meta.sectionSetups);
     if (meta.styles) out.styles = meta.styles;
     if (meta.bibliography) out.bibliography = meta.bibliography;
     if (meta.docTheme) out.docTheme = meta.docTheme;
@@ -197,7 +264,7 @@
     const own = title && title !== stem && title !== "문서" ? { title } : {};
     const first = (res?.blocks ?? []).find((b) => b.type === "paragraph" && b.columns?.count >= 2);
     const columns = first && { gap: first.columns.gapTwips, sep: first.columnLook?.separator === true, narrow: first.columnLook?.narrow ?? "none" };
-    return packWordMeta({ props: { ...res?.properties, ...own }, lineNumbers: res?.lineNumbers, watermark: res?.watermark, hyphenation: res?.hyphenation, pageColor: res?.pageColor, pageBorder: res?.pageBorder, styles: res?.styles, columns, bibliography: res?.bibliography, docTheme: res?.docTheme, docProtection: res?.docProtection });
+    return packWordMeta({ props: { ...res?.properties, ...own }, lineNumbers: res?.lineNumbers, watermark: res?.watermark, hyphenation: res?.hyphenation, pageColor: res?.pageColor, pageBorder: res?.pageBorder, sectionSetups: res?.sectionSetups, styles: res?.styles, columns, bibliography: res?.bibliography, docTheme: res?.docTheme, docProtection: res?.docProtection });
   }
 
   function collectDocAnnotations(root) {
@@ -264,6 +331,6 @@
   }
 
   host.__EASYOFFICE_SAVE_DOC_META__ = {
-    PROPERTY_KEYS, LINE_RESTARTS, packDocDefaults, unpackDocDefaults, collectDocAnnotations, readWordMeta, packWordMeta, wordMetaPayload, wordMetaOfOpen,
+    PROPERTY_KEYS, LINE_RESTARTS, packDocDefaults, unpackDocDefaults, collectDocAnnotations, readWordMeta, packWordMeta, wordMetaPayload, wordMetaOfOpen, sectionCountOf, sectionIndexOfCaret,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

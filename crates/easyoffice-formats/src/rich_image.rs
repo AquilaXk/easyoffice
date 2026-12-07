@@ -259,7 +259,7 @@ pub fn check_document_images(doc: &RichDocument) -> Result<(), EasyOfficeError> 
                     charge(&ci.image)?;
                 }
             }
-            RichBlock::Paragraph(_) => {}
+            RichBlock::Paragraph(_) | RichBlock::Chart(_) => {}
         }
     }
     Ok(())

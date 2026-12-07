@@ -134,3 +134,64 @@ impl RichPaper {
             )
     }
 }
+
+/// Per-section page setup override (paper, margins, binding, and page border; PD-474).
+///
+/// Any field left as `None` inherits the document's section-0 (`RichPageFrame`) value.
+/// For `page_border`, `None` inherits `frame.page_border`, `Some(None)` clears the page border
+/// on this section, and `Some(Some(border))` sets a section-specific border.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RichSectionSetup {
+    pub paper: Option<RichPaper>,
+    pub margins: Option<RichPageMargins>,
+    pub binding: Option<RichBinding>,
+    pub page_border: Option<Option<crate::RichPageBorder>>,
+}
+
+impl RichSectionSetup {
+    pub fn is_empty(&self) -> bool {
+        self.paper.is_none()
+            && self.margins.is_none()
+            && self.binding.is_none()
+            && self.page_border.is_none()
+    }
+
+    /// Returns the setup when all provided fields satisfy the format bounds, or `None` otherwise.
+    pub fn checked(self) -> Option<Self> {
+        let page_border = match self.page_border {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(b)) => Some(Some(b.checked()?)),
+        };
+        if let Some(p) = self.paper {
+            if p.width == 0
+                || p.height == 0
+                || p.width > MAX_PAGE_MARGIN_TWIPS
+                || p.height > MAX_PAGE_MARGIN_TWIPS
+            {
+                return None;
+            }
+        }
+        if let Some(m) = self.margins {
+            if !m.within_bounds() || m.header > m.top || m.footer > m.bottom {
+                return None;
+            }
+        }
+        if let Some(b) = self.binding {
+            if b.gutter > MAX_PAGE_MARGIN_TWIPS {
+                return None;
+            }
+        }
+        if let (Some(p), Some(m)) = (self.paper, self.margins) {
+            if !p.holds_bound(&m, self.binding.unwrap_or_default()) {
+                return None;
+            }
+        }
+        Some(Self {
+            paper: self.paper,
+            margins: self.margins,
+            binding: self.binding,
+            page_border,
+        })
+    }
+}

@@ -117,6 +117,7 @@ fn shapes_grouped_containers_textart_and_captions_keep_document_order_and_format
             RichBlock::Paragraph(p) => format!("P({}):{}", p.runs[0].bold, p.plain_text()),
             RichBlock::Image(i) => format!("I:{}:{:?}", i.alt(), i.display_emu()),
             RichBlock::Table(_) => "T".to_string(),
+            RichBlock::Chart(_) => "C".to_string(),
         })
         .collect();
     assert_eq!(
@@ -230,7 +231,7 @@ fn equations_and_table_cell_pictures_preserve_across_rich_decode_and_docx_pages_
                 .map(|b| match b {
                     RichBlock::Image(_) => 1,
                     RichBlock::Table(t) => t.cell_images.len(),
-                    RichBlock::Paragraph(_) => 0,
+                    RichBlock::Paragraph(_) | RichBlock::Chart(_) => 0,
                 })
                 .sum();
             assert_eq!(

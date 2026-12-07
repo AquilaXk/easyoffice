@@ -47,7 +47,38 @@ pub const DOC_ITEMS: &[MenuItemSpec] = &[
         "양식 컨트롤…",
         "insert-form-control"
     ),
-    sc!("insert:doc-equation", "수식", "insert-equation"),
+    sc!("insert:doc-equation", "새 수식 삽입", "insert-equation"),
+    sc!(
+        "insert:doc-eq-circle-area",
+        "원의 넓이",
+        "insert-equation-preset-circle-area"
+    ),
+    sc!(
+        "insert:doc-eq-binomial",
+        "이항 정리",
+        "insert-equation-preset-binomial"
+    ),
+    sc!(
+        "insert:doc-eq-quadratic",
+        "이차 공식",
+        "insert-equation-preset-quadratic"
+    ),
+    sc!(
+        "insert:doc-eq-pythagorean",
+        "피타고라스 정리",
+        "insert-equation-preset-pythagorean"
+    ),
+    sc!(
+        "insert:doc-eq-fourier",
+        "푸리에 급수",
+        "insert-equation-preset-fourier"
+    ),
+    sc!(
+        "insert:doc-eq-taylor",
+        "테일러 급수",
+        "insert-equation-preset-taylor"
+    ),
+    sc!("insert:doc-eq-ink", "잉크 수식…", "insert-equation-ink"),
     sc!("insert:doc-dropcap-none", "없음", "insert-dropcap-none"),
     sc!(
         "insert:doc-dropcap-drop",

@@ -1,32 +1,26 @@
 (function (host) {
   "use strict";
 
-  // 삽입 > 수식 of the word processor window (PD-405): a dialog that holds a frame with the equation input field of the
-  // MIT-licensed library vendored as `vendor/mathlive/mathlive.min.js` (version, size and hash pinned in `PROVENANCE.json` and
-  // `THIRD_PARTY_NOTICES.md`). The field lives in its own page (`math-editor.html`, `math-editor.js`) because the library puts a
-  // style sheet into the page it runs in: that page is the only one whose policy allows an inline style, and the frame is
-  // sandboxed like the editor's (`allow-scripts` only: an opaque origin with no access to this window, its DOM or its app
-  // commands). The two talk over one message port transferred in the handshake (`hwp-host.js` does the same with the editor);
-  // only the LaTeX source and the library's MathML of it, as bounded strings, come back. The frame is made when the dialog is
-  // first opened, so a window that never inserts an equation never loads the 830 KB. The MathML becomes the OMML the file keeps
-  // (`doc-math-convert.js`), as `span.eo-math[data-eo-omml]`, which `doc-word-math.js` draws and the save payload sends as
-  // `m:oMath`. An equation of the document is changed again through its OMML turned into LaTeX; one with an element that has no
-  // LaTeX is not opened, and the document keeps it as it is. Equations go in the body only: the engine does not keep one in a
-  // table cell or a text box. Reuse (구현 원칙 3단계): (1) the field library is the maintained MIT input field; the converters are
-  // in `doc-math-convert.js`; (2) the dialog kit, the undo wrapper, the draw of `doc-word-math.js` and the sandboxed-frame
-  // handshake of the editor are reused; (3) the message set, the dialog flow and the insertion are new.
+  // 삽입 > 수식 of the word processor window (PD-405 / PD-474):
+  // - In DOC mode: in-place equation panel (`#doc-math-inline-panel`) anchored at the caret or
+  //   selected `.eo-math` span, `Alt+=` shortcut, selectable math field font (`#doc-math-font`),
+  //   equation gallery presets (`#doc-math-gallery`), and Ink Equation (`#doc-math-ink-dialog`).
+  // - In SLIDE/SHEET (`openFor`): modal `#doc-math-dialog` hosting the same sandboxed MathLive frame.
+  // The sandboxed frame (`math-editor.html`, `allow-scripts` only) communicates over one transferred
+  // MessagePort with strict string length bounds (`MAX_CHARS`).
 
   const FRAME_SRC = "./math-editor.html";
   const FRAME_ID = "doc-math-frame";
   const FRAME_SANDBOX = "allow-scripts";
-  // An opaque origin can only be addressed with "*"; the target is `contentWindow` of the frame made here, and the handshake
-  // carries a protocol version only.
   const OPAQUE_TARGET_ORIGIN = "*";
   const PROTOCOL_VERSION = 1;
   const MAX_EQUATIONS = 2000;
   const MAX_CHARS = 262144;
+  const MAX_INK_STROKES = 200;
+  const MAX_INK_POINTS = 2000;
   const CONNECT_TIMEOUT_MS = 20000;
   const ASK_TIMEOUT_MS = 5000;
+  const MATH_FONTS = Object.freeze(["katex", "cambria", "latin-modern", "stix"]);
   const MSG_NO_LIBRARY = "수식 입력 도구를 불러오지 못했습니다";
   const MSG_NO_EDIT = "이 수식은 편집할 수 없습니다";
   const MSG_BODY_ONLY = "수식은 본문 문단에만 넣을 수 있습니다";
@@ -34,14 +28,41 @@
   const MSG_REFUSED = "수식이 너무 크거나 변환할 수 없습니다";
   const MSG_CHANGED = "일부는 지원하지 않는 형태라 내용만 넣었습니다";
 
+  const EQUATION_PRESETS = Object.freeze({
+    "circle-area": {
+      label: "원의 넓이",
+      mathml: "<math><mi>A</mi><mo>=</mo><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup></math>",
+    },
+    binomial: {
+      label: "이항 정리",
+      mathml: "<math><msup><mrow><mo>(</mo><mi>x</mi><mo>+</mo><mi>a</mi><mo>)</mo></mrow><mi>n</mi></msup><mo>=</mo><munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mi>n</mi></munderover><mrow><mo>(</mo><mfrac><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></mrow><msup><mi>x</mi><mi>k</mi></msup><msup><mi>a</mi><mrow><mi>n</mi><mo>-</mo><mi>k</mi></mrow></msup></math>",
+    },
+    quadratic: {
+      label: "이차 공식",
+      mathml: "<math><mi>x</mi><mo>=</mo><mfrac><mrow><mo>-</mo><mi>b</mi><mo>±</mo><msqrt><msup><mi>b</mi><mn>2</mn></msup><mo>-</mo><mn>4</mn><mi>a</mi><mi>c</mi></msqrt></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac></math>",
+    },
+    pythagorean: {
+      label: "피타고라스 정리",
+      mathml: "<math><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup><mo>=</mo><msup><mi>c</mi><mn>2</mn></msup></math>",
+    },
+    fourier: {
+      label: "푸리에 급수",
+      mathml: "<math><mi>f</mi><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow><mo>=</mo><msub><mi>a</mi><mn>0</mn></msub><mo>+</mo><munderover><mo>∑</mo><mrow><mi>n</mi><mo>=</mo><mn>1</mn></mrow><mi>∞</mi></munderover><mrow><mo>(</mo><msub><mi>a</mi><mi>n</mi></msub><mo>cos</mo><mfrac><mrow><mi>n</mi><mi>π</mi><mi>x</mi></mrow><mi>L</mi></mfrac><mo>+</mo><msub><mi>b</mi><mi>n</mi></msub><mo>sin</mo><mfrac><mrow><mi>n</mi><mi>π</mi><mi>x</mi></mrow><mi>L</mi></mfrac><mo>)</mo></mrow></math>",
+    },
+    taylor: {
+      label: "테일러 급수",
+      mathml: "<math><msup><mi>e</mi><mi>x</mi></msup><mo>=</mo><mn>1</mn><mo>+</mo><mfrac><mi>x</mi><mrow><mn>1</mn><mo>!</mo></mrow></mfrac><mo>+</mo><mfrac><msup><mi>x</mi><mn>2</mn></msup><mrow><mn>2</mn><mo>!</mo></mrow></mfrac><mo>+</mo><mfrac><msup><mi>x</mi><mn>3</mn></msup><mrow><mn>3</mn><mo>!</mo></mrow></mfrac></math>",
+    },
+  });
+
   const feedback = (document, text) => {
-    const el = document.getElementById("status-command-feedback");
+    const el = document?.getElementById("status-command-feedback");
     if (el) el.textContent = text;
   };
 
-  // ---- the frame and its port, made once
+  // ---- the sandboxed frame and its port
 
-  const line = { frame: null, port: null, ready: null, seq: 0, pending: new Map() };
+  const line = { frame: null, hostId: "", port: null, ready: null, seq: 0, pending: new Map() };
 
   const settle = (id, result) => {
     const waiting = line.pending.get(id);
@@ -51,12 +72,20 @@
     waiting.done(result);
   };
 
-  // What the frame says over the port: only the shapes below, with strings inside the bound, are taken.
+  const dialogState = { env: null, target: null, point: null, kit: null, sink: null, mode: "dialog", font: "katex" };
+
   function onPortMessage(data) {
     if (data?.type === "value" && Number.isSafeInteger(data.id)) {
       const ok = typeof data.latex === "string" && typeof data.mathml === "string" && data.latex.length <= MAX_CHARS && data.mathml.length <= MAX_CHARS;
       settle(data.id, ok ? { latex: data.latex, mathml: data.mathml } : null);
-    } else if (data?.type === "error" && Number.isSafeInteger(data.id)) settle(data.id, null);
+    } else if (data?.type === "error" && Number.isSafeInteger(data.id)) {
+      settle(data.id, null);
+    } else if (data?.type === "commit" && dialogState.kit) {
+      void applyEquation(dialogState.kit);
+    } else if (data?.type === "cancel") {
+      if (dialogState.mode === "inline") closeInline(dialogState.env?.document);
+      else dialogState.kit?.closeDialog?.("doc-math-dialog");
+    }
   }
 
   function dropLine() {
@@ -64,12 +93,14 @@
     line.port?.close?.();
     line.channel?.port1?.close?.();
     for (const id of Array.from(line.pending.keys())) settle(id, null);
-    Object.assign(line, { frame: null, port: null, ready: null, channel: null });
+    Object.assign(line, { frame: null, hostId: "", port: null, ready: null, channel: null });
   }
 
-  // The frame, loaded and connected; rejects when it does not come up (the frame is then removed, so the next try starts again).
-  function connect(document) {
-    if (line.ready) return line.ready;
+  function connect(document, hostId = "doc-math-host") {
+    if (line.ready && line.hostId === hostId) return line.ready;
+    if (line.frame && line.hostId !== hostId) dropLine();
+    const hostEl = document.getElementById(hostId);
+    if (!hostEl) return Promise.reject(new Error("no host"));
     const MessageChannelCtor = host.MessageChannel;
     if (typeof MessageChannelCtor !== "function") return Promise.reject(new Error("no MessageChannel"));
     const frame = document.createElement("iframe");
@@ -80,6 +111,7 @@
     frame.setAttribute("src", FRAME_SRC + "?origin=" + encodeURIComponent(host.location?.origin ?? ""));
     const channel = new MessageChannelCtor();
     line.frame = frame;
+    line.hostId = hostId;
     line.channel = channel;
     line.ready = new Promise((resolve, reject) => {
       const timer = host.setTimeout(() => reject(new Error("timeout")), CONNECT_TIMEOUT_MS);
@@ -103,11 +135,10 @@
       frame.addEventListener("error", () => fail("not loaded"), { once: true });
     });
     line.ready.catch(dropLine);
-    document.getElementById("doc-math-host").appendChild(frame);
+    hostEl.appendChild(frame);
     return line.ready;
   }
 
-  // The field's LaTeX and the library's MathML of it, or null when the frame does not answer in time or answers out of bounds.
   function ask(port) {
     line.seq += 1;
     const id = line.seq;
@@ -122,7 +153,6 @@
 
   const equationOf = (node) => (node?.nodeType === 1 ? node : node?.parentNode)?.closest?.(".eo-math") ?? null;
 
-  // The equation the selection is on: the one selected as a whole, or the one the caret is in or touches.
   function selectedEquation(env) {
     const range = env.runs.currentRange();
     if (!range) return null;
@@ -143,65 +173,13 @@
     return block && !outside && /^(P|H[1-6])$/.test(block.tagName) ? block : null;
   };
 
-  // ---- the dialog
-
-  const dialogState = { env: null, target: null, point: null, kit: null, sink: null };
-
-  // The same dialog for the slide editor (PD-408): `sink(made)` takes `{ omml, text, changed }` of the equation instead of the
-  // document, which the dialog then does not touch.
-  async function openFor(document, latex, sink) {
-    ensureInstalled({ document });
-    const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document));
-    let port;
-    try {
-      port = await connect(document);
-    } catch {
-      return feedback(document, MSG_NO_LIBRARY);
-    }
-    port.postMessage({ type: "set", latex });
-    Object.assign(dialogState, { env: { document }, target: null, point: null, sink });
-    kit.note("doc-math-status", "");
-    const ok = document.getElementById("btn-doc-math-ok");
-    if (ok) ok.textContent = latex ? "확인" : "삽입(I)";
-    kit.openDialog("doc-math-dialog");
-    line.frame?.focus?.();
-    port.postMessage({ type: "focus" });
-    return true;
-  }
-
-  async function openEquation(env, target) {
-    dialogState.sink = null;
-    const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(env.document));
-    const range = env.runs.currentRange();
-    if (!target && !bodyBlock(env, range)) return feedback(env.document, MSG_BODY_ONLY);
-    let latex = "";
-    if (target) {
-      latex = host.__EASYOFFICE_DOC_MATH_CONVERT__.ommlToLatex(String(target.dataset.eoOmml ?? ""));
-      if (latex === null) return feedback(env.document, MSG_NO_EDIT);
-    }
-    let port;
-    try {
-      port = await connect(env.document);
-    } catch {
-      return feedback(env.document, MSG_NO_LIBRARY);
-    }
-    port.postMessage({ type: "set", latex });
-    Object.assign(dialogState, { env, target, point: range ? { container: range.endContainer, offset: range.endOffset } : null });
-    kit.note("doc-math-status", "");
-    const ok = env.document.getElementById("btn-doc-math-ok");
-    if (ok) ok.textContent = target ? "확인" : "삽입(I)";
-    kit.openDialog("doc-math-dialog");
-    line.frame?.focus?.();
-    port.postMessage({ type: "focus" });
-  }
-
-  // The equation span for `omml`: the engine's form, drawn by `doc-word-math.js` once it is in the editor.
-  function makeSpan(document, { omml, text }) {
+  function makeSpan(document, { omml, text }, font = "katex") {
     const span = document.createElement("span");
     span.className = "eo-math";
     span.setAttribute("contenteditable", "false");
     span.dataset.eoOmml = omml;
     span.dataset.eoMathText = text;
+    if (font && font !== "katex" && MATH_FONTS.includes(font)) span.dataset.eoMathFont = font;
     return span;
   }
 
@@ -211,14 +189,165 @@
     else at.insertBefore(span, at.childNodes[offset] ?? null);
   }
 
+  function statusId() {
+    return dialogState.mode === "inline" ? "doc-math-inline-status" : "doc-math-status";
+  }
+
+  function closeInline(document) {
+    if (dialogState.target?.classList) dialogState.target.classList.remove("eo-math-editing");
+    const panel = document?.getElementById("doc-math-inline-panel");
+    if (panel) {
+      panel.hidden = true;
+      delete panel.dataset.eoMathReady;
+    }
+    if (dialogState.mode === "inline") {
+      dialogState.target = null;
+      dialogState.point = null;
+    }
+  }
+
+  function anchorInlinePanel(document, editor, target, range) {
+    const panel = document.getElementById("doc-math-inline-panel");
+    const container = panel?.parentElement;
+    if (!panel || !container) return;
+    let top = 16;
+    let left = 16;
+    const cRect = container.getBoundingClientRect?.();
+    const rawRangeRect = range?.getBoundingClientRect?.();
+    const anchorEl = range?.startContainer?.nodeType === 1 ? range.startContainer : range?.startContainer?.parentElement;
+    const refRect =
+      target?.getBoundingClientRect?.()
+      || (rawRangeRect && (rawRangeRect.height > 0 || rawRangeRect.top > 0) ? rawRangeRect : null)
+      || anchorEl?.getBoundingClientRect?.();
+    if (cRect && refRect && (refRect.height > 0 || refRect.top > 0)) {
+      top = Math.max(8, Math.round(refRect.bottom - cRect.top + (container.scrollTop || 0) + 6));
+      left = Math.max(12, Math.min(Math.max(12, cRect.width - 472), Math.round(refRect.left - cRect.left + (container.scrollLeft || 0))));
+    } else if (editor && cRect) {
+      const eRect = editor.getBoundingClientRect?.();
+      if (eRect) left = Math.max(12, Math.round(eRect.left - cRect.left + 12));
+    }
+    panel.style.top = top + "px";
+    panel.style.left = left + "px";
+  }
+
+  // ---- SLIDE / SHEET modal dialog (`openFor`)
+
+  async function openFor(document, latex, sink) {
+    ensureInstalled({ document });
+    closeInline(document);
+    const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document));
+    let port;
+    try {
+      port = await connect(document, "doc-math-host");
+    } catch {
+      return feedback(document, MSG_NO_LIBRARY);
+    }
+    port.postMessage({ type: "set", latex, font: "katex" });
+    Object.assign(dialogState, { env: { document }, target: null, point: null, sink, mode: "dialog", font: "katex" });
+    kit.note("doc-math-status", "");
+    const ok = document.getElementById("btn-doc-math-ok");
+    if (ok) ok.textContent = latex ? "확인" : "삽입(I)";
+    kit.openDialog("doc-math-dialog");
+    line.frame?.focus?.();
+    port.postMessage({ type: "focus" });
+    return true;
+  }
+
+  // ---- DOC in-place equation editing (`openEquation`)
+
+  async function openEquation(env, target) {
+    ensureInstalled(env);
+    dialogState.sink = null;
+    const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(env.document));
+    const range = env.runs.currentRange();
+    if (!target && !bodyBlock(env, range)) return feedback(env.document, MSG_BODY_ONLY);
+    let latex = "";
+    if (target) {
+      latex = host.__EASYOFFICE_DOC_MATH_CONVERT__.ommlToLatex(String(target.dataset.eoOmml ?? ""));
+      if (latex === null) return feedback(env.document, MSG_NO_EDIT);
+    }
+    const inlinePanel = env.document.getElementById("doc-math-inline-panel");
+    const useInline = Boolean(inlinePanel && env.document.getElementById("doc-math-inline-host"));
+    const hostId = useInline ? "doc-math-inline-host" : "doc-math-host";
+    const font = MATH_FONTS.includes(target?.dataset?.eoMathFont) ? target.dataset.eoMathFont : "katex";
+    if (useInline) {
+      kit.note("doc-math-inline-status", "");
+      const fontSel = env.document.getElementById("doc-math-font");
+      if (fontSel) fontSel.value = font;
+      delete inlinePanel.dataset.eoMathReady;
+      anchorInlinePanel(env.document, env.editor, target, range);
+      inlinePanel.hidden = false;
+      const okBtn = env.document.getElementById("btn-doc-math-inline-ok");
+      if (okBtn) okBtn.textContent = target ? "적용" : "삽입";
+    }
+    let port;
+    try {
+      port = await connect(env.document, hostId);
+    } catch {
+      if (useInline) inlinePanel.hidden = true;
+      return feedback(env.document, MSG_NO_LIBRARY);
+    }
+    if (dialogState.target && dialogState.target !== target) {
+      dialogState.target.classList?.remove("eo-math-editing");
+    }
+    const activeFont = useInline && MATH_FONTS.includes(env.document.getElementById("doc-math-font")?.value)
+      ? env.document.getElementById("doc-math-font").value
+      : font;
+    port.postMessage({ type: "set", latex, font: activeFont });
+    Object.assign(dialogState, {
+      env,
+      target,
+      point: range ? { container: range.endContainer, offset: range.endOffset } : null,
+      mode: useInline ? "inline" : "dialog",
+      font: activeFont,
+    });
+    if (useInline) {
+      target?.classList?.add("eo-math-editing");
+      inlinePanel.dataset.eoMathReady = "1";
+    } else {
+      kit.note("doc-math-status", "");
+      const ok = env.document.getElementById("btn-doc-math-ok");
+      if (ok) ok.textContent = target ? "확인" : "삽입(I)";
+      kit.openDialog("doc-math-dialog");
+    }
+    line.frame?.focus?.();
+    port.postMessage({ type: "focus" });
+    return true;
+  }
+
+  function commitEquationResult(env, made, target, point, font) {
+    if (!target && env.editor.querySelectorAll(".eo-math").length >= MAX_EQUATIONS) {
+      return "수식은 문서에 " + MAX_EQUATIONS + "개까지 넣을 수 있습니다";
+    }
+    if (!target && !(point && env.editor.contains(point.container) && bodyBlock(env, { startContainer: point.container, startOffset: point.offset, endContainer: point.container, endOffset: point.offset }))) {
+      return MSG_BODY_ONLY;
+    }
+    env.runs.withUndo(() => {
+      if (target) {
+        target.dataset.eoOmml = made.omml;
+        target.dataset.eoMathText = made.text;
+        if (font && font !== "katex" && MATH_FONTS.includes(font)) target.dataset.eoMathFont = font;
+        else delete target.dataset.eoMathFont;
+        target.replaceChildren();
+      } else {
+        insertSpan(makeSpan(env.document, made, font), point);
+      }
+      host.__EASYOFFICE_DOC_WORD_MATH__?.hydrate(env.editor);
+      return { changed: true };
+    });
+    feedback(env.document, made.changed ? MSG_CHANGED : target ? "수식 변경 완료" : "수식 삽입 완료");
+    return null;
+  }
+
   async function applyEquation(kit) {
-    const { env, target, point } = dialogState;
-    if (!line.port) return kit.note("doc-math-status", MSG_NO_LIBRARY);
+    const { env, target, point, mode, font } = dialogState;
+    const stId = statusId();
+    if (!line.port) return kit.note(stId, MSG_NO_LIBRARY);
     const answered = await ask(line.port);
-    if (!answered) return kit.note("doc-math-status", MSG_REFUSED);
-    if (!answered.latex.trim()) return kit.note("doc-math-status", MSG_EMPTY);
+    if (!answered) return kit.note(stId, MSG_REFUSED);
+    if (!answered.latex.trim()) return kit.note(stId, MSG_EMPTY);
     const made = host.__EASYOFFICE_DOC_MATH_CONVERT__.mathmlToOmml(answered.mathml);
-    if (!made) return kit.note("doc-math-status", MSG_REFUSED);
+    if (!made) return kit.note(stId, MSG_REFUSED);
     if (dialogState.sink) {
       const sink = dialogState.sink;
       dialogState.sink = null;
@@ -226,28 +355,297 @@
       sink(made);
       return;
     }
-    if (!target && env.editor.querySelectorAll(".eo-math").length >= MAX_EQUATIONS) return kit.note("doc-math-status", "수식은 문서에 " + MAX_EQUATIONS + "개까지 넣을 수 있습니다");
-    if (!target && !(point && env.editor.contains(point.container) && bodyBlock(env, { startContainer: point.container, startOffset: point.offset, endContainer: point.container, endOffset: point.offset }))) {
-      return kit.note("doc-math-status", MSG_BODY_ONLY);
+    const err = commitEquationResult(env, made, target, point, font);
+    if (err) return kit.note(stId, err);
+    if (mode === "inline") closeInline(env.document);
+    else kit.closeDialog("doc-math-dialog");
+  }
+
+  // ---- Equation gallery presets
+
+  function insertPreset(env, presetId) {
+    const preset = EQUATION_PRESETS[presetId];
+    if (!preset) return false;
+    const range = env.runs.currentRange();
+    if (!bodyBlock(env, range)) {
+      feedback(env.document, MSG_BODY_ONLY);
+      return false;
     }
-    kit.closeDialog("doc-math-dialog");
-    env.runs.withUndo(() => {
-      if (target) {
-        target.dataset.eoOmml = made.omml;
-        target.dataset.eoMathText = made.text;
-        target.replaceChildren();
-      } else {
-        insertSpan(makeSpan(env.document, made), point);
+    const made = host.__EASYOFFICE_DOC_MATH_CONVERT__?.mathmlToOmml(preset.mathml);
+    if (!made) {
+      feedback(env.document, MSG_REFUSED);
+      return false;
+    }
+    const err = commitEquationResult(env, made, null, { container: range.endContainer, offset: range.endOffset }, "katex");
+    if (err) {
+      feedback(env.document, err);
+      return false;
+    }
+    feedback(env.document, preset.label + " 삽입 완료");
+    return true;
+  }
+
+  // ---- Ink Equation (`#doc-math-ink-dialog`): bounded offline stroke recognizer + editable LaTeX
+
+  const inkState = { env: null, point: null, mode: "write", strokes: [], drawing: false, cur: null };
+
+  function strokeBounds(pts) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of pts) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+    return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+  }
+
+  function recognizeInkStrokes(strokes) {
+    if (!Array.isArray(strokes) || strokes.length === 0) return "";
+    const boxes = strokes.filter((s) => Array.isArray(s) && s.length >= 2).map(strokeBounds);
+    if (boxes.length === 0) return "";
+    const isFlat = (b) => b.w >= 36 && b.h <= Math.max(18, b.w * 0.25);
+    const barIdx = boxes.findIndex((b) => isFlat(b) && boxes.some((o) => o !== b && o.cy < b.minY - 4) && boxes.some((o) => o !== b && o.cy > b.maxY + 4));
+    if (barIdx >= 0) return "\\frac{a}{b}";
+    if (boxes.length === 2) {
+      const [a, b] = boxes;
+      if (isFlat(a) && isFlat(b) && Math.abs(a.cx - b.cx) < 40 && Math.abs(a.cy - b.cy) >= 6) return "a = b";
+      if ((a.w > a.h * 2 && b.h > b.w * 2) || (b.w > b.h * 2 && a.h > a.w * 2)) return "a + b";
+      const d1 = a.w > 12 && a.h > 12 && b.w > 12 && b.h > 12 && Math.abs(a.cx - b.cx) < 35;
+      if (d1) return "x";
+    }
+    if (boxes.length === 1) {
+      const b = boxes[0];
+      if (isFlat(b)) return "-";
+      if (b.w >= 40 && b.h >= 24) return "\\sqrt{x}";
+      return "x";
+    }
+    return "x^2 + y^2";
+  }
+
+  function escXml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function simpleLatexToMathMl(raw) {
+    const src = String(raw || "").trim();
+    if (!src || src.length > 1024) return null;
+    const renderExpr = (s) => {
+      let out = "";
+      let i = 0;
+      const readGroup = () => {
+        while (i < s.length && s[i] === " ") i += 1;
+        if (s[i] !== "{") {
+          const ch = s[i] || "";
+          i += 1;
+          return renderExpr(ch);
+        }
+        let depth = 0;
+        const start = i + 1;
+        for (; i < s.length; i += 1) {
+          if (s[i] === "{") depth += 1;
+          else if (s[i] === "}") {
+            depth -= 1;
+            if (depth === 0) {
+              const inner = s.slice(start, i);
+              i += 1;
+              return "<mrow>" + renderExpr(inner) + "</mrow>";
+            }
+          }
+        }
+        return "<mrow>" + renderExpr(s.slice(start)) + "</mrow>";
+      };
+      while (i < s.length) {
+        const ch = s[i];
+        if (/\s/.test(ch)) { i += 1; continue; }
+        if (s.startsWith("\\frac", i)) {
+          i += 5;
+          const num = readGroup();
+          const den = readGroup();
+          out += "<mfrac>" + num + den + "</mfrac>";
+        } else if (s.startsWith("\\sqrt", i)) {
+          i += 5;
+          out += "<msqrt>" + readGroup() + "</msqrt>";
+        } else if (s.startsWith("\\pi", i)) {
+          i += 3;
+          out += "<mi>π</mi>";
+        } else if (s.startsWith("\\pm", i)) {
+          i += 3;
+          out += "<mo>±</mo>";
+        } else if (ch === "^" || ch === "_") {
+          const tag = ch === "^" ? "msup" : "msub";
+          i += 1;
+          const baseMatch = out.match(/(<(?:mi|mn|mo|mrow)>[\s\S]*?<\/(?:mi|mn|mo|mrow)>)$/);
+          const base = baseMatch ? baseMatch[1] : "<mi>x</mi>";
+          if (baseMatch) out = out.slice(0, out.length - base.length);
+          out += "<" + tag + ">" + base + readGroup() + "</" + tag + ">";
+        } else if (/[0-9]/.test(ch)) {
+          let j = i;
+          while (j < s.length && /[0-9.]/.test(s[j])) j += 1;
+          out += "<mn>" + escXml(s.slice(i, j)) + "</mn>";
+          i = j;
+        } else if (/[A-Za-z]/.test(ch)) {
+          out += "<mi>" + escXml(ch) + "</mi>";
+          i += 1;
+        } else if (ch !== "{" && ch !== "}" && ch !== "\\") {
+          out += "<mo>" + escXml(ch) + "</mo>";
+          i += 1;
+        } else {
+          i += 1;
+        }
       }
-      host.__EASYOFFICE_DOC_WORD_MATH__?.hydrate(env.editor);
-      return { changed: true };
-    });
-    feedback(env.document, made.changed ? MSG_CHANGED : target ? "수식 변경 완료" : "수식 삽입 완료");
+      return out;
+    };
+    const body = renderExpr(src);
+    return body ? "<math>" + body + "</math>" : null;
+  }
+
+  function redrawInk(document) {
+    const canvas = document.getElementById("doc-math-ink-canvas");
+    const ctx = canvas?.getContext?.("2d");
+    if (!ctx || !canvas) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = host.getComputedStyle?.(canvas)?.color || "#111111";
+    for (const stroke of inkState.strokes) {
+      if (stroke.length < 2) continue;
+      ctx.beginPath();
+      ctx.moveTo(stroke[0][0], stroke[0][1]);
+      for (let i = 1; i < stroke.length; i += 1) ctx.lineTo(stroke[i][0], stroke[i][1]);
+      ctx.stroke();
+    }
+  }
+
+  function openInkDialog(env) {
+    ensureInstalled(env);
+    closeInline(env.document);
+    const range = env.runs.currentRange();
+    if (!bodyBlock(env, range)) return feedback(env.document, MSG_BODY_ONLY);
+    const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(env.document));
+    inkState.env = env;
+    inkState.point = { container: range.endContainer, offset: range.endOffset };
+    inkState.strokes = [];
+    inkState.mode = "write";
+    const input = env.document.getElementById("doc-math-ink-latex");
+    if (input) input.value = "";
+    env.document.getElementById("btn-doc-ink-write")?.setAttribute("aria-pressed", "true");
+    env.document.getElementById("btn-doc-ink-erase")?.setAttribute("aria-pressed", "false");
+    kit.note("doc-math-ink-status", "");
+    redrawInk(env.document);
+    kit.openDialog("doc-math-ink-dialog");
+    input?.focus?.();
+    return true;
+  }
+
+  function applyInkDialog(kit) {
+    const { env, point } = inkState;
+    if (!env) return;
+    const raw = String(env.document.getElementById("doc-math-ink-latex")?.value || "").trim() || recognizeInkStrokes(inkState.strokes);
+    if (!raw) return kit.note("doc-math-ink-status", MSG_EMPTY);
+    const mathml = simpleLatexToMathMl(raw);
+    const made = mathml && host.__EASYOFFICE_DOC_MATH_CONVERT__?.mathmlToOmml(mathml);
+    if (!made) return kit.note("doc-math-ink-status", MSG_REFUSED);
+    const err = commitEquationResult(env, made, null, point, "katex");
+    if (err) return kit.note("doc-math-ink-status", err);
+    kit.closeDialog("doc-math-ink-dialog");
+    feedback(env.document, "잉크 수식 삽입 완료");
+  }
+
+  function closeGallery(document) {
+    const menu = document?.getElementById("doc-math-gallery");
+    const btn = document?.getElementById("btn-doc-equation-gallery");
+    if (menu) menu.hidden = true;
+    btn?.setAttribute("aria-expanded", "false");
   }
 
   function install(env0) {
-    const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(env0.document));
-    env0.document.getElementById("btn-doc-math-ok")?.addEventListener("click", () => void applyEquation(kit));
+    const document = env0.document;
+    const kit = (dialogState.kit ??= host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document));
+    document.getElementById("btn-doc-math-ok")?.addEventListener("click", () => void applyEquation(kit));
+    document.getElementById("btn-doc-math-inline-ok")?.addEventListener("click", () => void applyEquation(kit));
+    document.getElementById("btn-doc-math-inline-cancel")?.addEventListener("click", () => {
+      closeInline(document);
+      dialogState.env?.editor?.focus?.();
+    });
+    document.getElementById("doc-math-font")?.addEventListener("change", (ev) => {
+      const next = String(ev.target?.value || "katex");
+      if (!MATH_FONTS.includes(next)) return;
+      dialogState.font = next;
+      if (line.port) line.port.postMessage({ type: "setFont", font: next });
+      else line.ready?.then((p) => p.postMessage({ type: "setFont", font: dialogState.font }), () => {});
+    });
+    document.getElementById("doc-math-inline-panel")?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        closeInline(document);
+        dialogState.env?.editor?.focus?.();
+      }
+    });
+
+    // Ink Equation canvas & controls
+    const canvas = document.getElementById("doc-math-ink-canvas");
+    const canvasPt = (ev) => {
+      const r = canvas.getBoundingClientRect?.();
+      if (!r || !r.width || !r.height) return [ev.offsetX || 0, ev.offsetY || 0];
+      return [((ev.clientX - r.left) * canvas.width) / r.width, ((ev.clientY - r.top) * canvas.height) / r.height];
+    };
+    const syncInkLatex = () => {
+      const recognized = recognizeInkStrokes(inkState.strokes);
+      const input = document.getElementById("doc-math-ink-latex");
+      if (input) input.value = recognized;
+    };
+    canvas?.addEventListener("pointerdown", (ev) => {
+      const pt = canvasPt(ev);
+      if (inkState.mode === "erase") {
+        inkState.strokes = inkState.strokes.filter((s) => !s.some(([x, y]) => Math.hypot(x - pt[0], y - pt[1]) <= 14));
+        redrawInk(document);
+        syncInkLatex();
+        return;
+      }
+      if (inkState.strokes.length >= MAX_INK_STROKES) return;
+      inkState.drawing = true;
+      inkState.cur = [pt];
+      inkState.strokes.push(inkState.cur);
+    });
+    canvas?.addEventListener("pointermove", (ev) => {
+      if (!inkState.drawing || !inkState.cur || inkState.cur.length >= MAX_INK_POINTS) return;
+      inkState.cur.push(canvasPt(ev));
+      redrawInk(document);
+    });
+    const finishStroke = () => {
+      if (!inkState.drawing) return;
+      inkState.drawing = false;
+      inkState.cur = null;
+      redrawInk(document);
+      syncInkLatex();
+    };
+    canvas?.addEventListener("pointerup", finishStroke);
+    canvas?.addEventListener("pointerleave", finishStroke);
+    document.getElementById("btn-doc-ink-write")?.addEventListener("click", () => {
+      inkState.mode = "write";
+      document.getElementById("btn-doc-ink-write")?.setAttribute("aria-pressed", "true");
+      document.getElementById("btn-doc-ink-erase")?.setAttribute("aria-pressed", "false");
+    });
+    document.getElementById("btn-doc-ink-erase")?.addEventListener("click", () => {
+      inkState.mode = "erase";
+      document.getElementById("btn-doc-ink-write")?.setAttribute("aria-pressed", "false");
+      document.getElementById("btn-doc-ink-erase")?.setAttribute("aria-pressed", "true");
+    });
+    document.getElementById("btn-doc-ink-clear")?.addEventListener("click", () => {
+      inkState.strokes = [];
+      redrawInk(document);
+      const input = document.getElementById("doc-math-ink-latex");
+      if (input) input.value = "";
+    });
+    document.getElementById("btn-doc-ink-ok")?.addEventListener("click", () => applyInkDialog(kit));
+    document.getElementById("doc-math-ink-latex")?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.isComposing) {
+        ev.preventDefault();
+        applyInkDialog(kit);
+      }
+    });
   }
 
   const commands = host.__EASYOFFICE_DOC_WORD_COMMANDS__;
@@ -261,21 +659,95 @@
     ensureInstalled(env);
     return openEquation(env, selectedEquation(env));
   });
+  commands?.register("insert-equation-ink", (env) => {
+    ensureInstalled(env);
+    return openInkDialog(env);
+  });
+  for (const presetId of Object.keys(EQUATION_PRESETS)) {
+    commands?.register("insert-equation-preset-" + presetId, (env) => {
+      ensureInstalled(env);
+      return insertPreset(env, presetId);
+    });
+  }
 
-  // A double click on an equation opens it for change (the Word window only: the Pages window has no equations).
   const start = () => {
-    const editor = host.document?.getElementById?.("doc-editor");
+    const document = host.document;
+    const editor = document?.getElementById?.("doc-editor");
+    const docEnv = () => {
+      const runs = host.__EASYOFFICE_DOC_RUNS_UI__;
+      return editor && runs ? { module: "DOC", editor, document, runs } : null;
+    };
+    const isWordMode = () => {
+      const mod = document?.getElementById?.("app")?.dataset?.module;
+      return (!mod || mod === "DOC") && editor?.dataset?.eoDocFlavor !== "pages";
+    };
     editor?.addEventListener("dblclick", (ev) => {
       const span = equationOf(ev.target);
-      const runs = host.__EASYOFFICE_DOC_RUNS_UI__;
-      if (!span || !runs || !editor.contains(span) || editor.dataset.eoDocFlavor === "pages") return;
-      const env = { module: "DOC", editor, document: host.document, runs };
-      ensureInstalled(env);
+      const env = docEnv();
+      if (!span || !env || !editor.contains(span) || !isWordMode()) return;
       void openEquation(env, span);
+    });
+    editor?.addEventListener("keydown", (ev) => {
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && (ev.key === "=" || ev.code === "Equal")) {
+        if (!isWordMode()) return;
+        const env = docEnv();
+        if (!env) return;
+        ev.preventDefault();
+        void openEquation(env, selectedEquation(env));
+      }
+    });
+    const galBtn = document?.getElementById?.("btn-doc-equation-gallery");
+    const galMenu = document?.getElementById?.("doc-math-gallery");
+    galBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (!galMenu) return;
+      const open = galMenu.hidden;
+      if (open) {
+        const split = document.getElementById("doc-equation-split") || galBtn;
+        const rect = host.__EASYOFFICE_SCREEN_RECT__?.(split) || split.getBoundingClientRect?.();
+        if (rect && rect.height > 0) {
+          const vw = host.innerWidth || 1280;
+          galMenu.style.top = Math.round(rect.bottom + 2) + "px";
+          galMenu.style.left = Math.max(8, Math.min(Math.round(rect.left), vw - 208)) + "px";
+        }
+      }
+      galMenu.hidden = !open;
+      galBtn.setAttribute("aria-expanded", String(open));
+    });
+    galMenu?.addEventListener("click", (ev) => {
+      const item = ev.target?.closest?.(".md-item");
+      if (!item) return;
+      closeGallery(document);
+      const env = docEnv();
+      if (!env) return;
+      if (item.dataset.eqPreset) insertPreset(env, item.dataset.eqPreset);
+      else if (item.dataset.eqAction === "insert-equation") void openEquation(env, selectedEquation(env));
+      else if (item.dataset.eqAction === "insert-equation-ink") openInkDialog(env);
+    });
+    document?.addEventListener?.("click", (ev) => {
+      if (!galMenu || galMenu.hidden) return;
+      if (!ev.target?.closest?.("#doc-equation-split")) closeGallery(document);
+    });
+    document?.addEventListener?.("keydown", (ev) => {
+      if (ev.key === "Escape" && galMenu && !galMenu.hidden) closeGallery(document);
     });
   };
   if (host.document?.readyState === "loading") host.document.addEventListener("DOMContentLoaded", start);
   else start();
 
-  host.__EASYOFFICE_DOC_MATH_EDIT__ = { selectedEquation, openEquation, openFor, applyEquation, onPortMessage, MAX_EQUATIONS };
+  host.__EASYOFFICE_DOC_MATH_EDIT__ = {
+    selectedEquation,
+    openEquation,
+    openFor,
+    applyEquation,
+    closeInline,
+    insertPreset,
+    openInkDialog,
+    recognizeInkStrokes,
+    simpleLatexToMathMl,
+    onPortMessage,
+    EQUATION_PRESETS,
+    MATH_FONTS,
+    MAX_EQUATIONS,
+  };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

@@ -48,6 +48,7 @@ fn kinds(section_body: &str) -> Vec<String> {
                     .join(";")
             ),
             RichBlock::Image(_) => "I".to_string(),
+            RichBlock::Chart(_) => "C".to_string(),
         })
         .collect()
 }

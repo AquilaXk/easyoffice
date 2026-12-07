@@ -16,6 +16,7 @@
 
   const MAX_CHARS = 262144;
   const ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[A-Za-z0-9.\-:[\]]+$/;
+  const MATH_FONTS = Object.freeze(["katex", "cambria", "latin-modern", "stix"]);
   const lib = host.MathLive;
   const parentOrigin = new URLSearchParams(host.location.search).get("origin") ?? "";
   if (!lib?.MathfieldElement || !ORIGIN.test(parentOrigin)) return;
@@ -32,6 +33,7 @@
   const field = new lib.MathfieldElement();
   field.setAttribute("math-virtual-keyboard-policy", "sandboxed");
   field.setAttribute("aria-label", "수식");
+  field.setAttribute("data-eo-math-font", "katex");
   // The menu can be emptied only once the field is mounted (the library says so when it is not).
   const quiet = () => {
     try {
@@ -59,11 +61,28 @@
     }
   }
 
+  let activePort = null;
+  field.addEventListener("keydown", (ev) => {
+    if (!activePort) return;
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.isComposing) {
+      ev.preventDefault();
+      activePort.postMessage({ type: "commit" });
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      activePort.postMessage({ type: "cancel" });
+    }
+  });
+
   function onPort(port, ev) {
     const data = ev.data;
     if (data?.type === "set" && text(data.latex) !== null) {
       field.value = data.latex;
+      if (typeof data.font === "string" && MATH_FONTS.includes(data.font)) {
+        field.setAttribute("data-eo-math-font", data.font);
+      }
       field.focus();
+    } else if (data?.type === "setFont" && typeof data.font === "string" && MATH_FONTS.includes(data.font)) {
+      field.setAttribute("data-eo-math-font", data.font);
     } else if (data?.type === "focus") field.focus();
     else if (data?.type === "get") answer(port, data);
   }
@@ -75,6 +94,7 @@
     if (data?.type !== "eo-math-connect" || data.version !== 1 || ev.ports.length !== 1) return;
     connected = true;
     const port = ev.ports[0];
+    activePort = port;
     port.onmessage = (message) => onPort(port, message);
     port.postMessage({ type: "ready" });
   });

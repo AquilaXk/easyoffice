@@ -421,6 +421,11 @@
         nodes.push(imageSpec(block));
         return;
       }
+      if (block.type === "chart") {
+        openList = null;
+        nodes.push(host.__EASYOFFICE_DOC_WORD_MODEL__.chartSpec(block));
+        return;
+      }
       const style = block.align ? { textAlign: block.align } : {};
       const inline = host.__EASYOFFICE_DOC_WORD_MODEL__.runSpecs(block.runs, noteSeq, runSpecs);
       const heading = Number(block.heading) || 0;

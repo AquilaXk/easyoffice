@@ -164,11 +164,69 @@
         if (st) st.textContent = res?.error || "데이터 원본을 읽지 못했습니다.";
         return false;
       }
+      mergeWorkbookSheets = null;
+      syncMergeSheetUi([], "");
       mergeRecords = res.records;
       mergeRecordIdx = 0;
       syncMergeRecordUi();
       if (st) st.textContent = "레코드 " + mergeRecords.length + "건 불러옴";
       return true;
+    }
+
+    let mergeWorkbookSheets = null;
+
+    function syncMergeSheetUi(sheetNames, activeSheet) {
+      const row = $("doc-mailmerge-sheet-row");
+      const sel = $("doc-mailmerge-sheet");
+      if (!row || !sel) return;
+      if (!Array.isArray(sheetNames) || sheetNames.length === 0) {
+        row.hidden = true;
+        sel.replaceChildren();
+        return;
+      }
+      sel.replaceChildren();
+      for (const name of sheetNames) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        sel.appendChild(opt);
+      }
+      sel.value = activeSheet || sheetNames[0];
+      row.hidden = false;
+    }
+
+    function loadMergeWorkbookSheets(sheets, sheetName) {
+      const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
+      const res = mmData?.parseWorkbookSheets?.(sheets, sheetName);
+      const st = $("doc-mailmerge-status");
+      if (!res || res.error) {
+        if (st) st.textContent = res?.error || "시트 데이터를 읽지 못했습니다.";
+        return false;
+      }
+      mergeWorkbookSheets = sheets;
+      mergeRecords = res.records;
+      mergeRecordIdx = 0;
+      syncMergeSheetUi(res.sheetNames, res.activeSheet);
+      syncMergeRecordUi();
+      if (st) st.textContent = "레코드 " + mergeRecords.length + "건 불러옴 (" + res.activeSheet + ")";
+      return true;
+    }
+
+    async function loadMergeXlsxBytes(bytes, fileName) {
+      const st = $("doc-mailmerge-status");
+      const mmData = host.__EASYOFFICE_DOC_MAILMERGE_DATA__;
+      const decoded = await mmData?.decodeXlsxForMailMerge?.(
+        bytes,
+        fileName,
+        host.__EASYOFFICE_INVOKE_BACKEND__,
+        host.__EASYOFFICE_SHEET_UTILS__?.bytesToBase64,
+        host.btoa,
+      );
+      if (!decoded || decoded.error) {
+        if (st) st.textContent = decoded?.error || "통합 문서를 읽지 못했습니다.";
+        return false;
+      }
+      return loadMergeWorkbookSheets(decoded.sheets, "");
     }
 
     function openMailMergeDialog(onSubmit) {
@@ -642,11 +700,19 @@
           return;
         }
         try {
-          loadMergeDataText(await file.text(), file.name);
+          if (String(file.name || "").toLowerCase().endsWith(".xlsx")) {
+            await loadMergeXlsxBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+          } else {
+            loadMergeDataText(await file.text(), file.name);
+          }
         } catch {
           const st = $("doc-mailmerge-status");
           if (st) st.textContent = "데이터 원본을 읽지 못했습니다.";
         }
+      });
+      $("doc-mailmerge-sheet")?.addEventListener("change", (ev) => {
+        if (!mergeWorkbookSheets) return;
+        loadMergeWorkbookSheets(mergeWorkbookSheets, ev.target?.value || "");
       });
       $("btn-doc-mailmerge-prev")?.addEventListener("click", () => {
         if (mergeRecords.length === 0) return;
@@ -739,6 +805,55 @@
       $("doc-mailmerge-dialog")?.querySelectorAll?.("[data-dialog-close]").forEach((b) => b.addEventListener("click", cancelMm));
       $("doc-mailmerge-dialog")?.addEventListener("close", () => { pendingMailMergeRun = null; });
       host.__EASYOFFICE_DOC_FORM_CONTROLS__?.bindEditorInteractions?.(document, { document, runs: typeof getDocRuns === "function" ? getDocRuns() : null });
+      const editorEl = $("doc-editor");
+      if (editorEl && typeof host.MutationObserver === "function" && editorEl.dataset.eoChartWatch !== "1") {
+        editorEl.dataset.eoChartWatch = "1";
+        let queued = false;
+        const obs = new host.MutationObserver(() => {
+          if (queued) return;
+          queued = true;
+          (host.requestAnimationFrame ?? ((fn) => host.setTimeout(fn, 16)))(() => {
+            queued = false;
+            obs.disconnect();
+            hydrateDocCharts(editorEl);
+            obs.observe(editorEl, { childList: true, subtree: true });
+          });
+        });
+        obs.observe(editorEl, { childList: true, subtree: true });
+        hydrateDocCharts(editorEl);
+      }
+    }
+
+    function hydrateDocCharts(root) {
+      if (!root?.querySelectorAll) return;
+      for (const fig of root.querySelectorAll("figure.eo-doc-chart")) {
+        if (fig.querySelector("svg")) continue;
+        const ds = fig.dataset || {};
+        const cats = String(ds.eoChartCats || "").split(",").map((s) => s.trim()).filter(Boolean);
+        const series = [];
+        for (const line of String(ds.eoChartSeries || "").split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t) continue;
+          const sep = t.indexOf(":");
+          const name = (sep >= 0 ? t.slice(0, sep).trim() : "계열") || "계열";
+          const values = (sep >= 0 ? t.slice(sep + 1) : t).split(",").map((v) => {
+            const n = Number(v.trim());
+            return Number.isFinite(n) ? n : 0;
+          });
+          if (values.length > 0) series.push({ name, values });
+        }
+        if (cats.length === 0 || series.length === 0) continue;
+        renderDocChartInto(fig, {
+          chartType: ds.eoChart || "column",
+          legend: CHART_LEGENDS.has(ds.eoChartLegend) ? ds.eoChartLegend : "right",
+          title: ds.eoChartTitle || "차트",
+          categories: cats,
+          series,
+          rawCats: cats.join(", "),
+          rawSeries: ds.eoChartSeries || "",
+          alt: ds.eoAlt || "",
+        });
+      }
     }
 
     bind();
@@ -746,6 +861,9 @@
     return {
       openMailMergeDialog,
       loadMergeDataText,
+      loadMergeWorkbookSheets,
+      loadMergeXlsxBytes,
+      hydrateDocCharts,
       mergeTokensInDom,
       openShapeDialog,
       openChartDialog,

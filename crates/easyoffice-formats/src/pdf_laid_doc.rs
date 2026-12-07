@@ -55,7 +55,7 @@ pub(crate) fn has_pictures(doc: &RichDocument) -> bool {
     doc.blocks.iter().any(|b| match b {
         RichBlock::Image(_) => true,
         RichBlock::Table(t) => !t.cell_images.is_empty(),
-        RichBlock::Paragraph(_) => false,
+        RichBlock::Paragraph(_) | RichBlock::Chart(_) => false,
     })
 }
 

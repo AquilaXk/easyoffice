@@ -251,6 +251,9 @@ fn write_block(out: &mut String, b: &RichBlock) {
     match b {
         RichBlock::Paragraph(p) => write_paragraph(out, p),
         RichBlock::Image(img) => write_image(out, img),
+        RichBlock::Chart(chart) => {
+            crate::convert_structured::convert_structured_chart::write_doc_chart(out, chart)
+        }
         RichBlock::Table(table) => {
             out.push_str("{\"type\":\"table\",\"rows\":[");
             for (r_idx, row) in table.rows.iter().enumerate() {

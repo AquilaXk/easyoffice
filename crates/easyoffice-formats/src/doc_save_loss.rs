@@ -140,6 +140,7 @@ fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
                 };
                 usize::from(!image.layout().is_default() || arrange_lost)
             }
+            RichBlock::Chart(_) => 1,
         })
         .sum();
     // DOCX and ODT write the page color and the page border (PD-446); the engine's PDF too, except the pages it makes
@@ -155,8 +156,13 @@ fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
         usize::from(doc.page_frame.page_color.is_some())
             + usize::from(doc.page_frame.page_border.is_some())
     };
+    let section_setup_loss = usize::from(
+        !matches!(format, DocumentFormat::Docx | DocumentFormat::Odt)
+            && doc.page_frame.has_distinct_section_setups(),
+    );
     in_text
         + page_look
+        + section_setup_loss
         + usize::from(doc.page_frame.line_numbers.is_some())
         + usize::from(doc.page_frame.watermark.is_some())
         + usize::from(!keeps_hyphenation && doc.page_frame.hyphenation.is_some_and(|h| h.auto))

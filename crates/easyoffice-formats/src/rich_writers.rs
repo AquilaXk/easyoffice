@@ -8,20 +8,15 @@ use crate::docx_notes_writer::{
     build_docx_note_parts, push_docx_paragraph_runs, push_docx_text_tagged,
 };
 use crate::odt_notes_writer::{push_odt_paragraph_runs, OdtNotesContext};
-use crate::pdf_highlight::HighlightPass;
-use crate::pdf_image::pdf_image_object;
-use crate::pdf_writer::{
-    text_entries, PdfImagePage, PdfPageEntry, PdfWriteOptions, PDF_IMAGE_MARGIN_PT,
-    PDF_PAGE_HEIGHT_PT, PDF_PAGE_WIDTH_PT,
-};
 use crate::rich_defaults::RichDefaults;
+use crate::rich_doc_chart::{check_document_charts, DocxCharts};
 use crate::rich_document::{
     RichAlignment, RichBlock, RichColumns, RichDocument, RichLineSpacing, RichListKind,
     RichParagraph, MAX_PARA_SPACING_TWIPS, TOC_BOOKMARK_PREFIX,
 };
-use crate::rich_image::{check_document_images, fit_within};
+use crate::rich_image::check_document_images;
 use crate::rich_image_writers::{
-    docx_content_types, docx_image_paragraph, docx_image_relationship, emu_to_points, MediaParts,
+    docx_content_types, docx_image_paragraph, docx_image_relationship, MediaParts,
     DOCX_PICTURE_NAMESPACES,
 };
 use crate::rich_link_writers::{DocxLinks, DOCX_LINK_STYLE_XML};
@@ -29,12 +24,12 @@ use crate::rich_list_writers::{
     docx_num_pr, docx_numbering_xml, has_docx_numbering, list_kind_of, plan_lists,
 };
 pub(crate) use crate::rich_markdown_writer::render_markdown_rich;
-use crate::rich_notes::{collect_note_ordinals, is_deleted_run, RichNoteKind};
 use crate::rich_page_frame::{
     docx_cols_xml, docx_frame_parts_and_refs, docx_line_numbers_xml, docx_paper, docx_settings,
     page_text_width_twips, DOCX_SETTINGS_PART,
 };
-use crate::rich_page_look::{docx_body_open, docx_margins_and_border};
+use crate::rich_page_look::{docx_body_open, docx_section_margins_and_border};
+pub(crate) use crate::rich_plain_pdf::{render_plain_text, serialize_pdf_rich};
 use crate::rich_rtf_writer::line_spacing_240ths;
 use crate::rich_run_writers::OdtTextKey;
 use crate::rich_table_writers::{push_docx_table, DocxTableContext};
@@ -47,9 +42,7 @@ use crate::rich_word_blocks::{
     docx_tab_stops_xml, docx_text_box_run, RichColumnLook, RichStyleDef,
 };
 use crate::rich_word_features::RichSectionBreak;
-use crate::{
-    EasyOfficeError, PdfDocumentModel, PdfPageModel, PdfSerializer, XmlSanitizer, ZipArchiveCodec,
-};
+use crate::{EasyOfficeError, XmlSanitizer, ZipArchiveCodec};
 
 /// Heading font sizes in half-points for levels 1–6.
 const HEADING_HALF_POINTS: [u32; 6] = [32, 28, 26, 24, 22, 22];
@@ -327,6 +320,7 @@ pub(crate) fn docx_rich_entries(
 ) -> Result<Vec<(String, Vec<u8>)>, EasyOfficeError> {
     check_document_images(doc)?;
     crate::rich_word_blocks::check_document_text_boxes(doc)?;
+    check_document_charts(doc)?;
     let rels = concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
@@ -347,12 +341,18 @@ pub(crate) fn docx_rich_entries(
     body.push_str(DOCX_PICTURE_NAMESPACES);
     body.push_str(&docx_body_open(doc.page_frame.page_color));
     let mut media = MediaParts::new();
+    let mut charts = DocxCharts::default();
     let mut image_rels = String::new();
     let mut links = DocxLinks::default();
     let mut toc_scope = TocScope::docx();
     let mut toc_field_cache = None;
-    let pg_sz = docx_paper(doc.page_frame.paper.as_ref());
-    let pg_mar = docx_margins_and_border(&doc.page_frame);
+    let section_page_xml = |section_idx: usize| -> (String, String) {
+        let (paper, margins, binding, border) = doc.page_frame.effective_section(section_idx);
+        (
+            docx_paper(paper.as_ref()),
+            docx_section_margins_and_border(margins.as_ref(), binding, border),
+        )
+    };
     // The column layout of a paragraph: the columns and their look (a change of either ends a section).
     type ColumnKey = (Option<RichColumns>, Option<RichColumnLook>);
     let column_key = |p: &RichParagraph| -> ColumnKey { (p.columns, p.word.column_look) };
@@ -380,6 +380,7 @@ pub(crate) fn docx_rich_entries(
     let line_numbers_xml = docx_line_numbers_xml(doc.page_frame.line_numbers);
     // How the section that the next `w:sectPr` closes began (the break before it); the first one starts the document.
     let mut section_start: Option<RichSectionBreak> = None;
+    let mut cur_section_idx = 0usize;
     let text_width_twips = page_text_width_twips(&doc.page_frame);
     let (frame_entries, mut frame) = docx_frame_parts_and_refs(&doc.page_frame);
     // The frame belongs to the first section: its references and `titlePg` go on the `sectPr` that ends it, the later sections
@@ -391,12 +392,11 @@ pub(crate) fn docx_rich_entries(
             RichBlock::Paragraph(p) => {
                 let edges = docx_field_edges_cached(&doc.blocks, index, &mut toc_field_cache);
                 let inline_sect = section_end_cols[index].map(|(cols, look)| {
-                    let cols_xml = docx_cols_xml(
-                        cols,
-                        look,
-                        doc.page_frame.paper.as_ref(),
-                        doc.page_frame.margins.as_ref(),
-                    );
+                    let (sec_paper, sec_margins, _, _) =
+                        doc.page_frame.effective_section(cur_section_idx);
+                    let (pg_sz, pg_mar) = section_page_xml(cur_section_idx);
+                    let cols_xml =
+                        docx_cols_xml(cols, look, sec_paper.as_ref(), sec_margins.as_ref());
                     let (refs, title_pg) = if first_section_end == Some(index) {
                         (frame.section.as_str(), frame.title_pg)
                     } else {
@@ -405,7 +405,10 @@ pub(crate) fn docx_rich_entries(
                     // A section break names how the section after it begins, which the `w:type` of that section's own
                     // `w:sectPr` says: this one carries the type of the break before. A change of columns alone is continuous.
                     let kind = match p.section_break {
-                        Some(next) => section_start.replace(next).map(RichSectionBreak::wire_name),
+                        Some(next) => {
+                            cur_section_idx += 1;
+                            section_start.replace(next).map(RichSectionBreak::wire_name)
+                        }
                         None => Some("continuous"),
                     };
                     let type_xml = kind.map_or(String::new(), |k| format!("<w:type w:val=\"{k}\"/>"));
@@ -443,6 +446,9 @@ pub(crate) fn docx_rich_entries(
                 // A table cannot end the body or touch another table without a paragraph.
                 body.push_str("<w:p/>");
             }
+            RichBlock::Chart(chart) => {
+                body.push_str(&charts.add(chart)?);
+            }
         }
     }
     toc_scope.enter(&mut body, &doc.blocks, doc.blocks.len());
@@ -466,11 +472,13 @@ pub(crate) fn docx_rich_entries(
         &mut frame.relationships,
         &mut frame.content_types,
     );
+    let (last_paper, last_margins, _, _) = doc.page_frame.effective_section(cur_section_idx);
+    let (pg_sz, pg_mar) = section_page_xml(cur_section_idx);
     let last_cols_xml = docx_cols_xml(
         last_para_cols.0,
         last_para_cols.1,
-        doc.page_frame.paper.as_ref(),
-        doc.page_frame.margins.as_ref(),
+        last_paper.as_ref(),
+        last_margins.as_ref(),
     );
     let (refs, title_pg) = if first_section_end.is_none() {
         (frame.section.as_str(), frame.title_pg)
@@ -493,8 +501,9 @@ pub(crate) fn docx_rich_entries(
         &media,
         has_lists,
         &format!(
-            "{}{}",
+            "{}{}{}",
             frame.content_types,
+            charts.content_types,
             bibliography
                 .as_ref()
                 .map_or("", |b| b.content_type_override.as_str())
@@ -512,12 +521,13 @@ pub(crate) fn docx_rich_entries(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
             "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
             "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>",
-            "{}{}{}{}{}</Relationships>"
+            "{}{}{}{}{}{}</Relationships>"
         ),
         numbering_rel,
         image_rels,
         links.relationships(),
         frame.relationships,
+        charts.relationships,
         bibliography
             .as_ref()
             .map_or("", |b| b.document_relationship.as_str())
@@ -565,6 +575,7 @@ pub(crate) fn docx_rich_entries(
     entries.extend(note_parts.entries);
     entries.extend(frame_entries);
     entries.extend(bibliography_entries);
+    entries.extend(charts.entries);
     entries.extend(media.into_entries());
     Ok(entries)
 }
@@ -608,6 +619,8 @@ pub(crate) struct OdtParaKey {
     pub(crate) space_before_twips: Option<u32>,
     pub(crate) space_after_twips: Option<u32>,
     pub(crate) page_break: bool,
+    /// Optional 1-based section master-page switch (`style:master-page-name="Section{n}"`; PD-474).
+    pub(crate) master_page: Option<usize>,
 }
 
 pub(crate) fn push_odt_text(out: &mut String, text: &str) {
@@ -631,6 +644,17 @@ pub(crate) fn push_odt_paragraph(
     text_styles: &mut StyleTable<OdtTextKey>,
     notes_ctx: &mut OdtNotesContext,
 ) {
+    push_odt_paragraph_with_master(body, p, None, para_styles, text_styles, notes_ctx);
+}
+
+pub(crate) fn push_odt_paragraph_with_master(
+    body: &mut String,
+    p: &RichParagraph,
+    master_page: Option<usize>,
+    para_styles: &mut StyleTable<OdtParaKey>,
+    text_styles: &mut StyleTable<OdtTextKey>,
+    notes_ctx: &mut OdtNotesContext,
+) {
     let level = if (1..=6).contains(&p.heading_level) {
         p.heading_level
     } else {
@@ -646,6 +670,7 @@ pub(crate) fn push_odt_paragraph(
         space_before_twips: p.space_before_twips.map(|v| v.min(MAX_PARA_SPACING_TWIPS)),
         space_after_twips: p.space_after_twips.map(|v| v.min(MAX_PARA_SPACING_TWIPS)),
         page_break: p.page_break_before,
+        master_page,
     };
     let style_attr = if let Some(role) = p.toc {
         format!(" text:style-name=\"{}\"", odt_toc_paragraph_style(role, p))
@@ -700,9 +725,13 @@ pub(crate) fn odt_para_style_xml(number: usize, key: &OdtParaKey) -> String {
         space_before_twips,
         space_after_twips,
         page_break,
+        master_page,
     } = key;
+    let master_attr = master_page.map_or_else(String::new, |n| {
+        format!(" style:master-page-name=\"Section{n}\"")
+    });
     let mut styles = format!(
-        "<style:style style:name=\"P{number}\" style:family=\"paragraph\"><style:paragraph-properties"
+        "<style:style style:name=\"P{number}\" style:family=\"paragraph\"{master_attr}><style:paragraph-properties"
     );
     if let Some(a) = align {
         let v = match a {
@@ -776,223 +805,3 @@ pub(crate) fn odt_para_style_xml(number: usize, key: &OdtParaKey) -> String {
 }
 
 pub(crate) use crate::odt_rich_writer::pack_odt_rich;
-
-// ---------------------------------------------------------------- Markdown / TXT / PDF
-
-fn paragraph_plain_with_notes(
-    p: &RichParagraph,
-    ordinals: &std::collections::HashMap<(RichNoteKind, u32), usize>,
-) -> String {
-    let mut out = String::new();
-    for run in &p.runs {
-        if is_deleted_run(run) {
-            continue;
-        }
-        if let Some(key) = run.note_ref {
-            if let Some(&ord) = ordinals.get(&key) {
-                out.push_str(&format!("[{ord}]"));
-            }
-        } else {
-            out.push_str(&run.text);
-        }
-    }
-    out
-}
-
-/// Plain-text lines of one block: paragraph text, alt text of a picture, table rows joined by
-/// `cell_sep`.
-fn push_plain_lines(
-    block: &RichBlock,
-    cell_sep: &str,
-    ordinals: &std::collections::HashMap<(RichNoteKind, u32), usize>,
-    lines: &mut Vec<String>,
-) {
-    match block {
-        RichBlock::Paragraph(p) => {
-            let text = paragraph_plain_with_notes(p, ordinals);
-            if p.list == Some(RichListKind::Task) && !(1..=6).contains(&p.heading_level) {
-                let indent = "  ".repeat(usize::from(p.list_level.min(8)));
-                let mark = if p.task_checked {
-                    "\u{2611}"
-                } else {
-                    "\u{2610}"
-                };
-                lines.push(format!("{indent}{mark} {text}"));
-            } else {
-                lines.push(text);
-            }
-        }
-        RichBlock::Image(img) => lines.push(img.fallback_text().to_string()),
-        RichBlock::Table(table) => {
-            for row in table.rows.iter().filter(|r| !r.is_empty()) {
-                lines.push(row.join(cell_sep));
-            }
-        }
-    }
-}
-
-fn push_plain_notes_appendix(ordered: &[(crate::RichNote, usize)], lines: &mut Vec<String>) {
-    for (note, ord) in ordered {
-        let single_line = note.text.replace('\n', " ");
-        lines.push(format!("[{ord}] {single_line}"));
-    }
-}
-
-/// Ordered plain text: optional title line, paragraph text, table rows joined by `cell_sep`.
-pub(crate) fn render_plain_text(doc: &RichDocument, cell_sep: &str, with_title: bool) -> String {
-    let (ordered_notes, ordinals) = collect_note_ordinals(doc);
-    let mut lines = Vec::with_capacity(doc.blocks.len() + ordered_notes.len() + 1);
-    if with_title {
-        lines.push(doc.display_title());
-    }
-    for block in &doc.blocks {
-        push_plain_lines(block, cell_sep, &ordinals, &mut lines);
-    }
-    push_plain_notes_appendix(&ordered_notes, &mut lines);
-    lines.join("\n")
-}
-
-/// Widest / tallest picture area on a PDF page (A4 minus margins), in points.
-const PDF_IMAGE_MAX_WIDTH_PT: u64 = PDF_PAGE_WIDTH_PT - 2 * PDF_IMAGE_MARGIN_PT;
-const PDF_IMAGE_MAX_HEIGHT_PT: u64 = PDF_PAGE_HEIGHT_PT - 2 * PDF_IMAGE_MARGIN_PT;
-
-fn flush_pdf_text(
-    entries: &mut Vec<PdfPageEntry>,
-    lines: &mut Vec<String>,
-    stamp: &mut Option<String>,
-    pass: &mut Option<HighlightPass<'_>>,
-) {
-    if lines.is_empty() {
-        return;
-    }
-    let page = PdfPageModel {
-        page_number: 0,
-        rotation_degrees: 0,
-        body_text: lines.join("\n"),
-        approval_stamp: stamp.take(),
-    };
-    lines.clear();
-    entries.extend(text_entries(&page, 1, pass.as_mut()));
-}
-
-fn push_pdf_image_page(
-    entries: &mut Vec<PdfPageEntry>,
-    img: &crate::RichImage,
-    image: crate::pdf_image::PdfImageObject,
-) {
-    let (cx, cy) = img.display_emu();
-    let (width_pt, height_pt) = fit_within(
-        emu_to_points(cx),
-        emu_to_points(cy),
-        PDF_IMAGE_MAX_WIDTH_PT,
-        PDF_IMAGE_MAX_HEIGHT_PT,
-    );
-    entries.push(PdfPageEntry::Image(PdfImagePage {
-        page_number: 0,
-        rotation_degrees: 0,
-        image,
-        width_pt,
-        height_pt,
-    }));
-}
-
-/// Text pages with every embeddable picture on a page of its own, in document order; pictures
-/// the PDF writer cannot embed are printed as alternative text.
-fn pdf_entries(
-    doc: &RichDocument,
-    mut stamp: Option<String>,
-    pass: &mut Option<HighlightPass<'_>>,
-) -> Vec<PdfPageEntry> {
-    let (ordered_notes, ordinals) = collect_note_ordinals(doc);
-    let mut entries = Vec::new();
-    let mut lines = Vec::new();
-    for block in &doc.blocks {
-        match block {
-            RichBlock::Image(img) => {
-                if let Some(image) = pdf_image_object(img) {
-                    flush_pdf_text(&mut entries, &mut lines, &mut stamp, pass);
-                    push_pdf_image_page(&mut entries, img, image);
-                } else {
-                    push_plain_lines(block, " | ", &ordinals, &mut lines);
-                }
-            }
-            RichBlock::Table(table) => {
-                push_plain_lines(block, " | ", &ordinals, &mut lines);
-                for ci in table.validated_cell_images() {
-                    if let Some(image) = pdf_image_object(&ci.image) {
-                        flush_pdf_text(&mut entries, &mut lines, &mut stamp, pass);
-                        push_pdf_image_page(&mut entries, &ci.image, image);
-                    } else {
-                        lines.push(ci.image.fallback_text().to_string());
-                    }
-                }
-            }
-            RichBlock::Paragraph(_) => {
-                push_plain_lines(block, " | ", &ordinals, &mut lines);
-            }
-        }
-    }
-    push_plain_notes_appendix(&ordered_notes, &mut lines);
-    flush_pdf_text(&mut entries, &mut lines, &mut stamp, pass);
-    for (idx, entry) in entries.iter_mut().enumerate() {
-        match entry {
-            PdfPageEntry::Text(page, _) => page.page_number = idx + 1,
-            PdfPageEntry::Image(page) => page.page_number = idx + 1,
-            PdfPageEntry::Laid(page) => page.page_number = idx + 1,
-        }
-    }
-    entries
-}
-
-/// The PDF of a document, and notes for the caller (a highlight phrase that was not found, or
-/// occurrences left out over the annotation limit).
-pub(crate) fn serialize_pdf_rich(
-    doc: &RichDocument,
-    options: &PdfWriteOptions,
-) -> (Vec<u8>, Vec<String>) {
-    let stamp = options
-        .approval_stamp
-        .clone()
-        .or_else(|| doc.official_agency.clone());
-    let highlight = options.highlight.as_ref().filter(|h| !h.text.is_empty());
-    let mut pass = highlight.map(HighlightPass::new);
-    if crate::pdf_laid::has_pictures(doc) {
-        let mut entries = pdf_entries(doc, stamp.clone(), &mut pass);
-        if entries.iter().any(|e| matches!(e, PdfPageEntry::Image(_))) {
-            options.rotate(&mut entries);
-            let bytes = PdfSerializer::serialize_entries(
-                &doc.display_title(),
-                options.watermark.as_deref(),
-                &entries,
-            );
-            return (bytes, pass.map(|p| p.warnings()).unwrap_or_default());
-        }
-        pass = highlight.map(HighlightPass::new);
-    }
-    if highlight.is_none() && stamp.is_none() {
-        if let Some(bytes) = crate::pdf_laid::laid_document_pdf(doc, options) {
-            return (bytes, Vec::new());
-        }
-    }
-    let page = PdfPageModel {
-        page_number: 1,
-        rotation_degrees: i32::from(options.rotation_degrees),
-        body_text: render_plain_text(doc, " | ", false),
-        approval_stamp: stamp,
-    };
-    if let Some(pass) = pass.as_mut() {
-        let entries = text_entries(&page, 1, Some(pass));
-        let bytes = PdfSerializer::serialize_entries(
-            &doc.display_title(),
-            options.watermark.as_deref(),
-            &entries,
-        );
-        return (bytes, pass.warnings());
-    }
-    let bytes = PdfSerializer::serialize(&PdfDocumentModel {
-        title: doc.display_title(),
-        pages: vec![page],
-        watermark_text: options.watermark.clone(),
-    });
-    (bytes, Vec::new())
-}

@@ -435,26 +435,26 @@ test("삽입 > 수식 puts the equation of the field at the caret as OMML, draws
   const h = await createRunHarness([p("앞뒤")]);
   const page = stubFrame(h, () => MATHML.fraction);
   await caretIn(h, h.editor.firstChild);
-  assert.equal(studioItem(h.document, "insert-equation").querySelector(".md-label").textContent, "수식");
+  assert.equal(studioItem(h.document, "insert-equation").querySelector(".md-label").textContent, "새 수식 삽입");
   await openMath(h, page);
   const frame = byId(h, "doc-math-frame");
   assert.equal(frame.getAttribute("sandbox"), "allow-scripts", "no same-origin: the page is an opaque origin");
   assert.match(frame.getAttribute("src"), /^\.\/math-editor\.html\?origin=/);
   assert.deepEqual(page.handshakes.map((x) => [x.message, x.target, x.ports]), [[{ type: "eo-math-connect", version: 1 }, "*", 1]]);
-  assert.equal(byId(h, "doc-math-dialog").open, true);
-  assert.equal(byId(h, "btn-doc-math-ok").textContent, "삽입(I)");
+  assert.equal(byId(h, "doc-math-inline-panel").hidden, false);
+  assert.equal(byId(h, "btn-doc-math-inline-ok").textContent, "삽입");
   assert.ok(page.focused >= 1, "the field is focused");
-  click(h, "btn-doc-math-ok");
+  click(h, "btn-doc-math-inline-ok");
   await flushAsyncTurns(12);
-  assert.match(byId(h, "doc-math-status").textContent, /수식을 입력/, "an empty field inserts nothing");
+  assert.match(byId(h, "doc-math-inline-status").textContent, /수식을 입력/, "an empty field inserts nothing");
   page.value = "\\frac{a+1}{2}";
-  click(h, "btn-doc-math-ok");
+  click(h, "btn-doc-math-inline-ok");
   await flushAsyncTurns(12);
   const span = h.editor.querySelector(".eo-math");
   assert.ok(span, "the equation");
   assert.match(span.dataset.eoOmml, /^<m:oMath><m:f><m:num>/);
   assert.equal(span.dataset.eoMathText, "a+12");
-  assert.equal(byId(h, "doc-math-dialog").open, false);
+  assert.equal(byId(h, "doc-math-inline-panel").hidden, true);
   const saved = blocksOf(h)[0].runs.find((r) => r.math);
   assert.equal(saved.math, span.dataset.eoOmml);
   assert.equal(saved.text, "a+12");
@@ -462,13 +462,13 @@ test("삽입 > 수식 puts the equation of the field at the caret as OMML, draws
   assert.equal(h.editor.querySelector(".eo-math"), null, "one step back");
 });
 
-test("a double click on an equation opens it with its LaTeX and 확인 changes it in place; one with no LaTeX is left as it is", async () => {
+test("a double click on an equation opens it with its LaTeX and 적용 changes it in place; one with no LaTeX is left as it is", async () => {
   const h = await createRunHarness([p("앞뒤")]);
   const page = stubFrame(h, () => MATHML.root);
   await caretIn(h, h.editor.firstChild);
   await openMath(h, page);
   page.value = "\\sqrt[3]{x}";
-  click(h, "btn-doc-math-ok");
+  click(h, "btn-doc-math-inline-ok");
   await flushAsyncTurns(12);
   const span = h.editor.querySelector(".eo-math");
   const before = span.dataset.eoOmml;
@@ -477,20 +477,20 @@ test("a double click on an equation opens it with its LaTeX and 확인 changes i
   await flushAsyncTurns(12);
   assert.equal(page.value, "\\sqrt[3]{x}", "the field is given the LaTeX of the equation");
   assert.equal(page.handshakes.length, 1, "the frame is made once");
-  assert.equal(byId(h, "btn-doc-math-ok").textContent, "확인");
+  assert.equal(byId(h, "doc-math-inline-panel").hidden, false);
+  assert.equal(byId(h, "btn-doc-math-inline-ok").textContent, "적용");
   page.mathmlOf = () => MATHML.square;
   page.value = "\\sqrt{x}";
-  click(h, "btn-doc-math-ok");
+  click(h, "btn-doc-math-inline-ok");
   await flushAsyncTurns(12);
   assert.equal(h.editor.querySelectorAll(".eo-math").length, 1, "changed in place");
   assert.notEqual(h.editor.querySelector(".eo-math").dataset.eoOmml, before);
   // No LaTeX for a group character: the equation is not opened and stays as it is.
   const odd = h.editor.querySelector(".eo-math");
   odd.dataset.eoOmml = "<m:oMath><m:groupChr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr></m:oMath>";
-  byId(h, "doc-math-dialog").open = false;
   h.host.__EASYOFFICE_DOC_MATH_EDIT__.openEquation(envOf(), odd);
   await flushAsyncTurns(12);
-  assert.equal(byId(h, "doc-math-dialog").open, false);
+  assert.equal(byId(h, "doc-math-inline-panel").hidden, true);
   assert.equal(byId(h, "status-command-feedback").textContent, "이 수식은 편집할 수 없습니다");
 });
 
@@ -501,17 +501,17 @@ test("an equation is refused in a text box, when the page does not come up, and 
   await run(h, "insert-equation");
   await flushAsyncTurns(8);
   assert.equal(byId(h, "doc-math-frame"), null, "no frame is made for a place that cannot hold an equation");
-  assert.notEqual(byId(h, "doc-math-dialog").open, true, "not in a text box");
+  assert.equal(byId(h, "doc-math-inline-panel").hidden, true, "not in a text box");
   assert.match(byId(h, "status-command-feedback").textContent, /본문 문단에만/);
   assert.ok(box);
-  // The page's load fails: the dialog stays shut and says so, and the next try makes the frame again.
+  // The page's load fails: the inline panel stays shut and says so, and the next try makes the frame again.
   const h2 = await createRunHarness([p("앞뒤")]);
   h2.host.MessageChannel = QuietChannel;
   await caretIn(h2, h2.editor.firstChild);
   await run(h2, "insert-equation");
   byId(h2, "doc-math-frame").dispatchEvent({ type: "error" });
   await flushAsyncTurns(12);
-  assert.notEqual(byId(h2, "doc-math-dialog").open, true);
+  assert.equal(byId(h2, "doc-math-inline-panel").hidden, true);
   assert.match(byId(h2, "status-command-feedback").textContent, /불러오지 못했습니다/);
   assert.equal(byId(h2, "doc-math-frame"), null, "the failed frame is taken away");
   // A page whose MathML cannot be converted, one that is silent, and replies that are too long or of the wrong kind.
@@ -520,9 +520,9 @@ test("an equation is refused in a text box, when the page does not come up, and 
   await caretIn(h3, h3.editor.firstChild);
   await openMath(h3, page3);
   page3.value = "x";
-  click(h3, "btn-doc-math-ok");
+  click(h3, "btn-doc-math-inline-ok");
   await flushAsyncTurns(12);
-  assert.match(byId(h3, "doc-math-status").textContent, /너무 크거나 변환할 수 없습니다/);
+  assert.match(byId(h3, "doc-math-inline-status").textContent, /너무 크거나 변환할 수 없습니다/);
   assert.equal(h3.editor.querySelector(".eo-math"), null);
   const take = h3.host.__EASYOFFICE_DOC_MATH_EDIT__.onPortMessage;
   for (const bad of [{ type: "value", id: 1, latex: 5, mathml: "x" }, { type: "value", id: 1.5, latex: "x", mathml: "y" }, { type: "value", id: 1, latex: "x".repeat(262145), mathml: "y" }, { type: "eval", id: 1 }, null, "x"]) {
