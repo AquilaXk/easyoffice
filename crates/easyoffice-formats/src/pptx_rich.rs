@@ -185,10 +185,17 @@ impl SlideShapeEmitter<'_> {
 
     fn open_graphic_frame(&mut self, sid: usize, id: &str, rect: SlideBox, uri: &str) {
         let attrs = self.cnv_attrs(id);
+        let descr = self
+            .ext
+            .fx_of(id)
+            .and_then(|f| f.alt.as_deref())
+            .filter(|a| !a.is_empty())
+            .map(|a| format!(" descr=\"{}\"", XmlSanitizer::escape(a)))
+            .unwrap_or_default();
         let end = self.cnv_end(id);
         let _ = write!(
             self.xml,
-            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" {attrs}{end}\
+            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" {attrs}{descr}{end}\
              <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>"
         );
         write_xfrm(&mut self.xml, "p:xfrm", rect, None);
@@ -198,10 +205,18 @@ impl SlideShapeEmitter<'_> {
     fn open_shape(&mut self, sid: usize, id: &str, extra: &str, tx_box: &str, rect: SlideBox) {
         let fx = self.ext.fx_of(id);
         let attrs = self.cnv_attrs(id);
+        let descr = if extra.contains("descr=") {
+            String::new()
+        } else {
+            fx.and_then(|f| f.alt.as_deref())
+                .filter(|a| !a.is_empty())
+                .map(|a| format!(" descr=\"{}\"", XmlSanitizer::escape(a)))
+                .unwrap_or_default()
+        };
         let end = self.cnv_end(id);
         let _ = write!(
             self.xml,
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" {attrs}{extra}{end}<p:cNvSpPr{tx_box}/><p:nvPr/></p:nvSpPr><p:spPr>"
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" {attrs}{extra}{descr}{end}<p:cNvSpPr{tx_box}/><p:nvPr/></p:nvSpPr><p:spPr>"
         );
         write_xfrm(&mut self.xml, "a:xfrm", rect, fx);
     }

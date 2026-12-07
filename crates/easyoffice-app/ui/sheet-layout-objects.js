@@ -129,6 +129,9 @@
       if (typeof item.pivotSource === "string" && item.pivotSource.trim()) {
         out.pivotSource = trimUtf8(item.pivotSource.trim(), 512);
       }
+      if (typeof item.alt === "string" && item.alt.trim()) {
+        out.alt = trimUtf8(item.alt.trim(), 1024);
+      }
       if (series && series.length > 0) out.series = series;
       return host.__EASYOFFICE_SHEET_CHART_FORMAT__ ? host.__EASYOFFICE_SHEET_CHART_FORMAT__.copyFormat(item, out, { strict: false }) : out;
     });
@@ -296,6 +299,9 @@
         italic: item.italic === true,
         anchor: normalizeImageAnchor(item.anchor, isTb ? 200 : 180, isTb ? 76 : 96),
       };
+      if (typeof item.alt === "string" && item.alt.trim()) {
+        out.alt = trimUtf8(item.alt.trim(), 1024);
+      }
       if (gradient) out.gradient = gradient;
       const rot = normalizeDeg360(item.rot);
       if (rot !== 0) out.rot = rot;

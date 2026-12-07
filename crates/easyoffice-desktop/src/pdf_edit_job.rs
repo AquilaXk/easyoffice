@@ -655,6 +655,7 @@ pub async fn pdf_edit_save(
     window: WebviewWindow,
     edits: State<'_, Arc<PdfEdits>>,
     file_name: Option<String>,
+    open_password: Option<String>,
 ) -> Result<PdfEditSaved, IpcError> {
     let (session, _) = edits.snapshot(window.label()).map_err(IpcError::new)?;
     let suggestion =
@@ -677,7 +678,14 @@ pub async fn pdf_edit_save(
         .await
         .map_err(worker_failed)?
         .map_err(IpcError::new)?;
-    let Built { bytes, warnings } = built;
+    let Built {
+        mut bytes,
+        warnings,
+    } = built;
+    if let Some(pw) = open_password.filter(|p| !p.is_empty()) {
+        bytes = easyoffice_formats::encrypt_pdf_aes256(&bytes, &pw)
+            .map_err(|err| IpcError::new(err.to_string()))?;
+    }
     let name = target.file_name().map_or_else(
         || "edited.pdf".to_string(),
         |n| n.to_string_lossy().into_owned(),

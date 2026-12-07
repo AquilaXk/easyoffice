@@ -1,16 +1,18 @@
 (function (host) {
   "use strict";
 
-  // 접근성 검사 (PD-463) of the sheet window: one pass over the workbook's sheets. The rules it can decide: 시트 탭에는 적절한 이름
-  // (`Sheet<N>` and `시트 <N>`), 그림 대체 텍스트, 표 머리글 (tables without a header row), 표 구조 (merged cells), 텍스트와 배경의
-  // 대비 (cells with a font color of their own against their fill or white). Charts and shapes have no alternative text in
-  // this model. The cell scan stops at `LIMITS.cells`, so a hostile workbook costs one bounded pass.
+  // 접근성 검사 (PD-463, PD-472) of the sheet window: one pass over the workbook's sheets. The rules it can decide: 시트 탭에는
+  // 적절한 이름 (`Sheet<N>` / `시트 <N>` and blank sheets in a multi-sheet workbook), 그림·도형·차트 대체 텍스트, 표 머리글
+  // (tables without a header row), 표 구조 (merged cells), 음수 빨간색 전용 서식, 텍스트와 배경의 대비 (cells with a font
+  // color of their own against their fill or white). The cell scan stops at `LIMITS.cells`, so a hostile workbook costs one
+  // bounded pass.
 
   const core = () => host.__EASYOFFICE_A11Y_CORE__;
   const DEFAULT_CELL_BACKGROUND = "FFFFFF";
   const DEFAULT_SIZE_PT = 11;
 
-  function createSheetA11y(deps, { openImageDialog }) {
+  function createSheetA11y(deps, dialogs = {}) {
+    const { openImageDialog, openShapeDialog, openChartDialog } = dialogs;
     const { sheetDataStore, getActiveSheetName, snapshotDomSheetCells, switchSheet, selectRange } = deps;
     const layout = host.__EASYOFFICE_SHEET_LAYOUT__;
     const refs = () => host.__EASYOFFICE_SHEET_REFS__;
@@ -26,38 +28,72 @@
       return core().contrastRatio(core().parseColor(style.fontColor), core().parseColor(bg)).toFixed(1);
     }
 
-    // False when the collector is full.
+    function isNegativeRedOnlyCell(entry) {
+      const numFmt = entry?.style?.numFmt;
+      if (!numFmt) return false;
+      const raw = String(entry?.value ?? "").trim();
+      if (!raw) return false;
+      const num = Number(raw);
+      return Number.isFinite(num) && num < 0 && core().isNegativeRedOnlyFormat(numFmt);
+    }
+
+    // Returns `{ ok, hasContent }`; `ok` is false when the collector is full.
     function collectCells(collector, sheet, scanned) {
       const map = cellsOf(sheet);
+      let hasContent = false;
       for (const ref of Object.keys(map)) {
-        if (scanned.count >= core().LIMITS.cells) return true;
+        if (scanned.count >= core().LIMITS.cells) return { ok: true, hasContent };
         scanned.count += 1;
-        const ratio = contrastOf(map[ref]);
-        if (ratio && !collector.add({ rule: "contrast", where: `${sheet} ${ref} (대비 ${ratio}:1)`, target: { sheet, ref } })) return false;
+        const entry = map[ref];
+        if (!hasContent && String(entry?.value ?? entry?.formula ?? "").trim() !== "") hasContent = true;
+        const ratio = contrastOf(entry);
+        if (ratio && !collector.add({ rule: "contrast", where: `${sheet} ${ref} (대비 ${ratio}:1)`, target: { sheet, ref } })) return { ok: false, hasContent };
+        if (isNegativeRedOnlyCell(entry) && !collector.add({ rule: "negativeRedOnly", where: `${sheet} ${ref}`, target: { sheet, ref } })) return { ok: false, hasContent };
       }
-      return true;
+      return { ok: true, hasContent };
     }
 
     function collectObjects(collector, sheet) {
-      for (const image of layout.imagesOf(sheet)) {
-        if (core().altProblem(image.alt) && !collector.add({ rule: "altText", where: `${sheet} 그림 ${image.name}`, target: { sheet, imageId: image.id } })) return false;
+      const images = layout.imagesOf?.(sheet) ?? [];
+      const shapes = layout.shapesOf?.(sheet) ?? [];
+      const charts = layout.chartsOf?.(sheet) ?? [];
+      const tables = layout.tablesOf?.(sheet) ?? [];
+      const pivots = layout.pivotsOf?.(sheet) ?? [];
+      const hasObjects = images.length > 0 || shapes.length > 0 || charts.length > 0 || tables.length > 0 || pivots.length > 0;
+      for (const image of images) {
+        if (core().altProblem(image.alt) && !collector.add({ rule: "altText", where: `${sheet} 그림 ${image.name}`, target: { sheet, imageId: image.id } })) return { ok: false, hasObjects };
       }
-      for (const table of layout.tablesOf(sheet)) {
-        if (table.header === false && !collector.add({ rule: "tableHeader", where: `${sheet} 표 ${table.name}`, target: { sheet, ref: table.range } })) return false;
+      for (const shape of shapes) {
+        const label = String(shape.text || "").trim() || shape.id;
+        if (core().altProblem(shape.alt) && !collector.add({ rule: "altText", where: `${sheet} 도형 ${label}`, target: { sheet, shapeId: shape.id } })) return { ok: false, hasObjects };
+      }
+      for (const chart of charts) {
+        const label = String(chart.title || "").trim() || chart.id;
+        if (core().altProblem(chart.alt) && !collector.add({ rule: "altText", where: `${sheet} 차트 ${label}`, target: { sheet, chartId: chart.id } })) return { ok: false, hasObjects };
+      }
+      for (const table of tables) {
+        if (table.header === false && !collector.add({ rule: "tableHeader", where: `${sheet} 표 ${table.name}`, target: { sheet, ref: table.range } })) return { ok: false, hasObjects };
       }
       for (const merge of layout.get(sheet)?.merges ?? []) {
         const ref = refs().refOf(merge.r1, merge.c1);
-        if (!collector.add({ rule: "simpleTable", where: `${sheet} 병합한 셀 ${ref}`, target: { sheet, ref } })) return false;
+        if (!collector.add({ rule: "simpleTable", where: `${sheet} 병합한 셀 ${ref}`, target: { sheet, ref } })) return { ok: false, hasObjects };
       }
-      return true;
+      return { ok: true, hasObjects };
     }
 
-    // Fills `collector` with the findings of the workbook. `target` is `{ sheet, ref | imageId }`.
+    // Fills `collector` with the findings of the workbook. `target` is `{ sheet, ref | imageId | shapeId | chartId }`.
     function collect(collector) {
       const scanned = { count: 0 };
-      for (const sheet of Object.keys(sheetDataStore)) {
+      const sheets = Object.keys(sheetDataStore);
+      for (const sheet of sheets) {
         if (core().isDefaultSheetName(sheet) && !collector.add({ rule: "sheetName", where: sheet, target: { sheet } })) return;
-        if (!collectObjects(collector, sheet) || !collectCells(collector, sheet, scanned)) return;
+        const obj = collectObjects(collector, sheet);
+        if (!obj.ok) return;
+        const cells = collectCells(collector, sheet, scanned);
+        if (!cells.ok) return;
+        if (sheets.length > 1 && !obj.hasObjects && !cells.hasContent) {
+          if (!collector.add({ rule: "emptySheet", where: `${sheet} (빈 시트)`, target: { sheet } })) return;
+        }
       }
     }
 
@@ -72,10 +108,17 @@
 
     function fixOf(finding) {
       if (finding.rule !== "altText") return null;
-      return {
-        label: "대체 텍스트 추가",
-        run: async () => (await jump(finding)) && Boolean(openImageDialog(finding.target.imageId)),
-      };
+      const t = finding.target;
+      if (t.imageId && openImageDialog) {
+        return { label: "대체 텍스트 추가", run: async () => (await jump(finding)) && Boolean(openImageDialog(t.imageId)) };
+      }
+      if (t.shapeId && openShapeDialog) {
+        return { label: "대체 텍스트 추가", run: async () => (await jump(finding)) && Boolean(openShapeDialog(t.shapeId)) };
+      }
+      if (t.chartId && openChartDialog) {
+        return { label: "대체 텍스트 추가", run: async () => (await jump(finding)) && Boolean(openChartDialog(t.chartId)) };
+      }
+      return null;
     }
 
     return { collect, jump, fixOf };

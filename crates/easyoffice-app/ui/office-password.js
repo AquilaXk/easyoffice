@@ -1,11 +1,11 @@
 (function (host) {
   "use strict";
 
-  // In-memory OOXML open-password manager for DOC, SHEET, and SLIDE windows ([MS-OFFCRYPTO]).
+  // In-memory open-password manager for DOC, SHEET, SLIDE ([MS-OFFCRYPTO]), and PDF (ISO 32000-2 AES-256).
   // Passwords stay strictly in memory (never written to storage or logs) and travel only in
-  // IPC `convert_document_format` requests as `openPassword`.
+  // IPC `convert_document_format` / `pdf_edit_save` requests as `openPassword`.
   const MAX_PASSWORD_BYTES = 1024;
-  const SUPPORTED_MODULES = new Set(["DOC", "SHEET", "SLIDE"]);
+  const SUPPORTED_MODULES = new Set(["DOC", "SHEET", "SLIDE", "PDF"]);
   const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
   const passwords = Object.create(null);
 

@@ -1,13 +1,12 @@
 (function (host) {
   "use strict";
 
-  // 접근성 검사 (PD-463) of the document window: one selector pass over the editor's DOM. The rules it can decide: 대체 텍스트
-  // (pictures), 표 머리글, 표 구조(병합·중첩), 텍스트와 배경의 대비 (inline text color against the nearest inline background or
-  // the page color), 제목 스타일. Text boxes, shapes and charts of the document have no alternative text in this model, so
-  // that rule covers pictures only.
+  // 접근성 검사 (PD-463, PD-472) of the document window: one selector pass over the editor's DOM. The rules it can decide:
+  // 대체 텍스트 (pictures, shapes, charts), 콘텐츠 컨트롤 제목, 표 머리글, 표 구조(병합·중첩), 텍스트와 배경의 대비
+  // (inline text color against the nearest inline background or the page color), 제목 스타일.
 
   const core = () => host.__EASYOFFICE_A11Y_CORE__;
-  const SELECTOR = "img, table, h1, h2, h3, h4, h5, h6, [style*='color']";
+  const SELECTOR = "img, figure.eo-doc-shape, figure.eo-doc-chart, .eo-form-ctrl, table, h1, h2, h3, h4, h5, h6, [style*='color']";
   const SKIPPED = "[data-eo-hf], [data-eo-notes], [data-eo-comments], [hidden], .doc-table-toolbar, .doc-page-layer";
   const DEFAULT_SIZE_PT = 11;
   const HEADING = /^H[1-6]$/;
@@ -35,6 +34,9 @@
     const { LIMITS, HEADING_MIN_BLOCKS } = core();
     const nodes = editor.querySelectorAll(SELECTOR);
     let pictures = 0;
+    let shapes = 0;
+    let charts = 0;
+    let controls = 0;
     let tables = 0;
     let headings = 0;
     for (let i = 0; i < nodes.length && i < LIMITS.docNodes; i += 1) {
@@ -44,6 +46,17 @@
       if (tag === "IMG") {
         pictures += 1;
         if (core().altProblem(el.getAttribute("alt")) && !collector.add({ rule: "altText", where: `그림 ${pictures}`, target: el })) return;
+      } else if (tag === "FIGURE" && el.classList?.contains?.("eo-doc-shape")) {
+        shapes += 1;
+        const alt = el.dataset?.eoAlt ?? el.getAttribute("aria-label") ?? "";
+        if (core().altProblem(alt) && !collector.add({ rule: "altText", where: `도형 ${shapes}`, target: el })) return;
+      } else if (tag === "FIGURE" && el.classList?.contains?.("eo-doc-chart")) {
+        charts += 1;
+        const alt = el.dataset?.eoAlt ?? el.getAttribute("aria-label") ?? "";
+        if (core().altProblem(alt) && !collector.add({ rule: "altText", where: `차트 ${charts}`, target: el })) return;
+      } else if (el.classList?.contains?.("eo-form-ctrl")) {
+        controls += 1;
+        if (core().isMissingControlTitle(el.dataset?.eoFormName) && !collector.add({ rule: "contentControlTitle", where: `콘텐츠 컨트롤 ${controls}`, target: el })) return;
       } else if (tag === "TABLE") {
         tables += 1;
         const where = `표 ${tables}`;
@@ -91,7 +104,7 @@
     const el = finding.target;
     if (!el || !env.editor.contains(el)) return false;
     const range = env.document.createRange();
-    if (el.tagName === "IMG" || el.tagName === "TABLE") {
+    if (el.tagName === "IMG" || el.tagName === "TABLE" || el.tagName === "FIGURE" || el.classList?.contains?.("eo-form-ctrl")) {
       const at = Array.prototype.indexOf.call(el.parentNode.childNodes, el);
       range.setStart(el.parentNode, at);
       range.setEnd(el.parentNode, at + 1);
@@ -105,9 +118,45 @@
     return true;
   }
 
-  // The quick fix of a finding as `{ label, run }`, or null. A table header goes through 표 ▸ 머리글 행 반복 with the caret in the
-  // first cell; a picture's alternative text has no dialog in the document window, so only 이동 is offered.
+  // The quick fix of a finding as `{ label, run }`, or null.
   function fixOf(finding, env) {
+    if (finding.rule === "altText") {
+      const el = finding.target;
+      if (el?.tagName === "IMG") {
+        const imgApi = env.host.__EASYOFFICE_DOC_IMAGE_API__;
+        if (!imgApi?.openSizeDialog) return null;
+        return {
+          label: "대체 텍스트 추가",
+          run() {
+            jump(finding, env);
+            return Boolean(imgApi.openSizeDialog(el));
+          },
+        };
+      }
+      if (el?.tagName === "FIGURE") {
+        return {
+          label: "대체 텍스트 추가",
+          run() {
+            if (!jump(finding, env)) return false;
+            el.dispatchEvent(new env.document.defaultView.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+            return true;
+          },
+        };
+      }
+      return null;
+    }
+    if (finding.rule === "contentControlTitle") {
+      return {
+        label: "제목 추가",
+        run() {
+          if (!jump(finding, env)) return false;
+          const fc = env.host.__EASYOFFICE_DOC_FORM_CONTROLS__;
+          if (fc?.openDialog) return Boolean(fc.openDialog({ document: env.document, runs: env.host.__EASYOFFICE_DOC_RUNS__ }, finding.target));
+          finding.target.dispatchEvent(new env.document.defaultView.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+          return true;
+        },
+      };
+    }
     if (finding.rule !== "tableHeader") return null;
     return {
       label: "머리글 행 반복",

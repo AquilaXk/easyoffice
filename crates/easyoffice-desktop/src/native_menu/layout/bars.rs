@@ -118,6 +118,7 @@ const FILE_PDF: MenuSpec = menu(
         "file:save-as",
         EXPORT_PDF,
         S,
+        "file:doc-encrypt",
         "file:print-preview",
         "file:print",
     ],

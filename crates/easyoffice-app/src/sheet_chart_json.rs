@@ -234,6 +234,19 @@ pub(crate) fn parse_charts(
             .and_then(ChartKind::parse)
             .ok_or_else(|| bad("chartType"))?;
         let title = text_opt(obj, "title")?.unwrap_or_default();
+        let alt = match StrictJsonValue::get_field(obj, "alt") {
+            None | Some(StrictJsonValue::Null) => String::new(),
+            Some(StrictJsonValue::Str(s)) => {
+                if s.len() > easyoffice_formats::MAX_ALT_TEXT_BYTES {
+                    return Err(over(&format!(
+                        "차트 대체 텍스트 길이가 허용 상한({}바이트)을 초과했습니다.",
+                        easyoffice_formats::MAX_ALT_TEXT_BYTES
+                    )));
+                }
+                s.trim().to_string()
+            }
+            Some(_) => return Err(bad("alt")),
+        };
         let data_range = text_opt(obj, "dataRange")?.unwrap_or_default();
         let switch_row_col = opt_bool(obj, "switchRowCol", false)?;
         let legend = match StrictJsonValue::get_field(obj, "legend") {
@@ -253,6 +266,7 @@ pub(crate) fn parse_charts(
             id,
             kind,
             title,
+            alt,
             data_range,
             switch_row_col,
             legend,
@@ -331,6 +345,11 @@ pub(crate) fn write_chart_json(out: &mut String, chart: &SheetChart, include_ser
     if let Some(pivot_src) = chart.pivot_source.as_deref().filter(|s| !s.is_empty()) {
         out.push_str(",\"pivotSource\":\"");
         EasyOfficeIpcRouter::escape_json_into(out, pivot_src);
+        out.push('"');
+    }
+    if !chart.alt.is_empty() {
+        out.push_str(",\"alt\":\"");
+        EasyOfficeIpcRouter::escape_json_into(out, &chart.alt);
         out.push('"');
     }
     if include_series_count {

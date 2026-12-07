@@ -7,10 +7,10 @@ use std::fmt::Write;
 use easyoffice_formats::{
     format_rgb_hex, parse_rgb_hex, validate_sheet_omml, EasyOfficeError, SheetFloatingShape,
     SheetGrid, SheetObjectArrange, SheetObjectGroup, SheetObjectTransform, SheetShapeGradient,
-    SheetShapeKind, StrictJsonValue, MAX_OBJECT_ARRANGE_ENTRIES, MAX_OBJECT_GROUPS_PER_SHEET,
-    MAX_OBJECT_GROUP_MEMBERS, MAX_OBJECT_ID_BYTES, MAX_SHAPE_FONT_PT, MAX_SHAPE_ID_BYTES,
-    MAX_SHAPE_NAME_BYTES, MAX_SHAPE_OMML_BYTES, MAX_SHAPE_STROKE_CENTIPT, MAX_SHAPE_TEXT_BYTES,
-    MAX_SHEET_SHAPES_PER_SHEET, MIN_SHAPE_FONT_PT,
+    SheetShapeKind, StrictJsonValue, MAX_ALT_TEXT_BYTES, MAX_OBJECT_ARRANGE_ENTRIES,
+    MAX_OBJECT_GROUPS_PER_SHEET, MAX_OBJECT_GROUP_MEMBERS, MAX_OBJECT_ID_BYTES, MAX_SHAPE_FONT_PT,
+    MAX_SHAPE_ID_BYTES, MAX_SHAPE_NAME_BYTES, MAX_SHAPE_OMML_BYTES, MAX_SHAPE_STROKE_CENTIPT,
+    MAX_SHAPE_TEXT_BYTES, MAX_SHEET_SHAPES_PER_SHEET, MIN_SHAPE_FONT_PT,
 };
 use easyoffice_sheet::AxisEdit;
 
@@ -215,6 +215,15 @@ pub(crate) fn parse_shapes(
             }
             Some(s) => s.to_string(),
         };
+        let alt = match opt_str(obj, "alt", "도형 대체 텍스트")? {
+            None => String::new(),
+            Some(s) if s.len() > MAX_ALT_TEXT_BYTES => {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "도형 대체 텍스트 길이가 허용 상한({MAX_ALT_TEXT_BYTES}바이트)을 초과했습니다."
+                )));
+            }
+            Some(s) => s.trim().to_string(),
+        };
         let text = opt_str(obj, "text", "도형 텍스트")?
             .unwrap_or("")
             .to_string();
@@ -259,6 +268,7 @@ pub(crate) fn parse_shapes(
         out.push(SheetFloatingShape {
             id,
             name,
+            alt,
             kind,
             text,
             fill_rgb,
@@ -294,6 +304,11 @@ pub(crate) fn write_shapes_json(out: &mut String, shapes: &[SheetFloatingShape])
         let _ = write!(out, "\",\"kind\":\"{}\",\"text\":\"", sh.kind.as_str());
         EasyOfficeIpcRouter::escape_json_into(out, &sh.text);
         out.push('"');
+        if !sh.alt.is_empty() {
+            out.push_str(",\"alt\":\"");
+            EasyOfficeIpcRouter::escape_json_into(out, &sh.alt);
+            out.push('"');
+        }
         match sh.fill_rgb {
             Some(rgb) => {
                 let _ = write!(out, ",\"fill\":\"{}\"", format_rgb_hex(rgb));

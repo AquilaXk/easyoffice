@@ -326,6 +326,7 @@ pub(crate) fn docx_rich_entries(
     doc: &RichDocument,
 ) -> Result<Vec<(String, Vec<u8>)>, EasyOfficeError> {
     check_document_images(doc)?;
+    crate::rich_word_blocks::check_document_text_boxes(doc)?;
     let rels = concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",

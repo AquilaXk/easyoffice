@@ -386,7 +386,11 @@ pub(crate) fn parse_slide_deck(
                         fxs.extend(fx.filter(|f| !f.is_default()));
                     }
                 }
-                if let Some(look) = parse_object_look(as_object(e_item, "elements")?, el.id())? {
+                if let Some(look) = parse_object_look(
+                    as_object(e_item, "elements")?,
+                    el.id(),
+                    matches!(el, SlideElement::Image { .. }),
+                )? {
                     merge_object_look(&mut fxs, look);
                 }
                 elements.push(el);

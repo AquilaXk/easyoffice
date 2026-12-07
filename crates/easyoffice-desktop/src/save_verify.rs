@@ -193,6 +193,9 @@ fn verify_pdf_tail(bytes: &[u8]) -> Result<(), EasyOfficeError> {
             has_eof = true;
         }
         if has_xref && has_eof {
+            if easyoffice_formats::is_pdf_encrypted(bytes) {
+                easyoffice_formats::verify_encrypted_pdf_structure(bytes)?;
+            }
             return Ok(());
         }
     }
@@ -862,5 +865,33 @@ mod tests {
         ])
         .unwrap();
         assert!(verify_document_bytes("docx", &unaligned).is_err());
+    }
+
+    #[test]
+    fn password_encrypted_pdf_passes_save_verification_and_third_party_hayro_decryption() {
+        use easyoffice_formats::encrypt_pdf_aes256;
+        use std::sync::Arc;
+
+        let plain = encoded(DocumentFormat::Pdf);
+        let encrypted = encrypt_pdf_aes256(&plain, "Interop#2026").unwrap();
+        verify_document_bytes("pdf", &encrypted).expect("valid AES-256 PDF must pass save verify");
+
+        // Independent third-party parser (hayro-syntax) decrypts our AES-256 V=5 R=6 PDF.
+        assert!(hayro_syntax::Pdf::new(Arc::new(encrypted.clone())).is_err());
+        assert!(
+            hayro_syntax::Pdf::new_with_password(Arc::new(encrypted.clone()), "WrongPw").is_err()
+        );
+        let parsed = hayro_syntax::Pdf::new_with_password(Arc::new(encrypted), "Interop#2026")
+            .expect("hayro-syntax must decrypt EasyOffice AES-256 R6 PDF");
+        assert_eq!(parsed.pages().len(), 1);
+
+        // Legacy weak RC4 encrypted PDF fails closed at save verification.
+        let legacy_rc4 = b"%PDF-1.4\n\
+1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+3 0 obj\n<< /Filter /Standard /V 2 /R 3 /Length 128 /P -4 /O <0000000000000000000000000000000000000000000000000000000000000000> /U <0000000000000000000000000000000000000000000000000000000000000000> >>\nendobj\n\
+xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000107 00000 n \n\
+trailer\n<< /Size 4 /Root 1 0 R /Encrypt 3 0 R >>\nstartxref\n320\n%%EOF\n";
+        assert!(verify_document_bytes("pdf", legacy_rc4).is_err());
     }
 }

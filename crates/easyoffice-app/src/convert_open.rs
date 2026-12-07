@@ -23,8 +23,9 @@ use std::fmt::Write;
 use crate::convert_hwp::ShellWriters;
 use crate::convert_open_tables::{FontIndex, NumFmtIndex};
 use crate::convert_password::{
-    accepts_loss, format_supports_open_password, open_password, password_lost_with_open_password,
-    save_password, REFUSED_PASSWORD_LOSS,
+    accepts_loss, decode_source_with_password, encrypt_for_format, format_supports_open_password,
+    open_password, password_lost_with_open_password, save_password, PasswordDecodeOutcome,
+    REFUSED_PASSWORD_LOSS,
 };
 use crate::convert_structured::convert_structured_table::{write_image_fields, write_table_extras};
 use crate::convert_structured::{
@@ -844,32 +845,16 @@ impl EasyOfficeIpcRouter {
             }
             let max_rows = limit(entries, "maxRows")?;
             let max_cols = limit(entries, "maxCols")?;
-            let (decoded, styling, slide_deck, was_encrypted) =
-                match UniversalFormatConverter::decode_rich_full_with_password(
-                    &bytes,
-                    source_hint,
-                    open_pw,
-                ) {
-                    Ok(ok) => ok,
-                    Err(
-                        EasyOfficeError::EncryptedDocumentUnsupported(_)
-                        | EasyOfficeError::EncryptedOoxmlUnknownKind,
-                    ) if open_pw.is_none()
-                        && easyoffice_formats::encrypted_container::is_ole2_offcrypto_encrypted(
-                            &bytes,
-                        ) =>
-                    {
-                        return Ok(
-                            "{\"status\":\"PASSWORD_REQUIRED\",\"encrypted\":true}".to_string()
-                        );
-                    }
-                    Err(EasyOfficeError::WrongPassword) => {
-                        return Ok(
-                            "{\"status\":\"WRONG_PASSWORD\",\"encrypted\":true,\"message\":\"암호가 올바르지 않습니다.\"}"
-                                .to_string(),
-                        );
-                    }
-                    Err(err) => return Err(err),
+            let (decoded, styling, slide_deck, was_encrypted, decrypted_pdf_bytes) =
+                match decode_source_with_password(&bytes, source_hint, open_pw)? {
+                    PasswordDecodeOutcome::PromptJson(json) => return Ok(json.to_string()),
+                    PasswordDecodeOutcome::Decoded(out) => (
+                        out.decoded,
+                        out.styling,
+                        out.slide_deck,
+                        out.was_encrypted,
+                        out.decrypted_pdf,
+                    ),
                 };
             let mut out = decode_response_with_deck(
                 &decoded,
@@ -882,10 +867,17 @@ impl EasyOfficeIpcRouter {
             )?;
             if was_encrypted && out.ends_with('}') {
                 out.pop();
-                out.push_str(",\"encrypted\":true}");
+                out.push_str(",\"encrypted\":true");
+                if let Some(plain_pdf) = decrypted_pdf_bytes.as_deref() {
+                    out.push_str(",\"decryptedPdfBase64\":\"");
+                    out.push_str(&easyoffice_formats::base64_codec::encode(plain_pdf));
+                    out.push('"');
+                }
+                out.push('}');
             }
             if decoded.format == DocumentFormat::Pdf {
-                crate::readback::doc_slide_pdf::append_pdf_outlines_json(&mut out, &bytes);
+                let pdf_src = decrypted_pdf_bytes.as_deref().unwrap_or(&bytes);
+                crate::readback::doc_slide_pdf::append_pdf_outlines_json(&mut out, pdf_src);
             }
             return Ok(out);
         }
@@ -942,7 +934,7 @@ impl EasyOfficeIpcRouter {
         )?;
         if let Some(pw) = out_pw {
             if format_supports_open_password(dst_fmt) {
-                dst_bytes = easyoffice_formats::encrypt_ooxml_agile(&dst_bytes, pw)?;
+                dst_bytes = encrypt_for_format(dst_fmt, &dst_bytes, pw)?;
             }
         }
         Self::conversion_response_with_password(

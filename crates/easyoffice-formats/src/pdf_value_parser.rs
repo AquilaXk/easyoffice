@@ -216,7 +216,8 @@ impl<'a> PdfScanner<'a> {
         let tok = &self.bytes[pos..end];
         match tok {
             b"null" => return Ok(Some((PdfObjValue::Null, end))),
-            b"true" | b"false" => return Ok(Some((PdfObjValue::Scalar, end))),
+            b"true" => return Ok(Some((PdfObjValue::Bool(true), end))),
+            b"false" => return Ok(Some((PdfObjValue::Bool(false), end))),
             b"endobj" if depth == 0 => return Ok(None),
             b"endobj" | b"stream" | b"endstream" | b"xref" | b"trailer" | b"startxref" => {
                 return Err(())

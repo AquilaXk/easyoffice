@@ -322,6 +322,8 @@ pub struct RichBoxFormat {
     /// The line of the outline: `Single` (solid), `Dashed` or `Dotted`; the double line is not one a box has.
     pub outline_dash: RichBorderStyle,
     pub direction: RichTextDirection,
+    /// Accessibility alternative text (`v:shape/@alt`, `wp:docPr/@descr`).
+    pub alt: Option<String>,
 }
 
 impl RichBoxFormat {
@@ -334,7 +336,27 @@ impl RichBoxFormat {
                 .outline_eighths
                 .is_none_or(|w| (2..=MAX_BORDER_EIGHTHS).contains(&w))
             && self.outline_dash != RichBorderStyle::Double
+            && self.alt.as_deref().is_none_or(|a| {
+                a.len() <= crate::rich_image::MAX_ALT_TEXT_BYTES && !a.chars().any(char::is_control)
+            })
     }
+}
+
+pub(crate) fn check_document_text_boxes(
+    doc: &crate::RichDocument,
+) -> Result<(), crate::EasyOfficeError> {
+    for block in &doc.blocks {
+        if let crate::RichBlock::Paragraph(p) = block {
+            for tb in &p.word.text_boxes {
+                if !tb.format.is_valid() {
+                    return Err(crate::EasyOfficeError::InvalidArgument(
+                        "텍스트 상자 서식 또는 대체 텍스트가 허용 범위를 초과했습니다.".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A text box anchored to a paragraph: its own paragraphs, its size and how the text goes around it.
@@ -674,12 +696,18 @@ pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str)
             " style=\"layout-flow:vertical;mso-layout-flow-alt:bottom-to-top\""
         }
     };
+    let alt_attr = f
+        .alt
+        .as_deref()
+        .filter(|a| !a.is_empty())
+        .map(|a| format!(" alt=\"{}\"", crate::XmlSanitizer::escape(a)))
+        .unwrap_or_default();
     format!(
         concat!(
             "<w:r><w:pict xmlns:v=\"{vml}\" xmlns:o=\"{office}\" xmlns:w10=\"{w10}\">",
             "<v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\">",
             "<v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>",
-            "<v:shape id=\"eo_textbox_{index}\" type=\"#_x0000_t202\" ",
+            "<v:shape id=\"eo_textbox_{index}\" type=\"#_x0000_t202\"{alt_attr} ",
             "style=\"position:absolute;margin-left:0;margin-top:0;width:{w};height:{h};z-index:{z};mso-wrap-style:square\"",
             "{fill}{line} stroked=\"{stroke}\">{dash}<v:textbox{flow}><w:txbxContent>{paras}</w:txbxContent></v:textbox>",
             "<w10:wrap type=\"{wrap}\"/></v:shape></w:pict></w:r>"
@@ -688,6 +716,7 @@ pub(crate) fn docx_text_box_run(index: usize, b: &RichTextBox, paragraphs: &str)
         office = OFFICE_NAMESPACE,
         w10 = WORD_VML_NAMESPACE,
         index = index,
+        alt_attr = alt_attr,
         w = pt(b.width_emu),
         h = pt(b.height_emu),
         z = z,

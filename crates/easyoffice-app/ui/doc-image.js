@@ -319,7 +319,10 @@
       const curH = Number(img.dataset.eoImageHeightEmu) || (Number.parseFloat(img.style.height) || 100) * EMU_PER_PX;
       syncDialogFields(curW, curH);
       keep.checked = true;
+      const altInput = $("doc-image-alt");
+      if (altInput) altInput.value = String(img.getAttribute("alt") ?? img.dataset?.eoImageAlt ?? "");
       if (!dlg.open) dlg.showModal?.();
+      return Boolean(dlg.open);
     }
 
     function applySizeDialog() {
@@ -351,8 +354,19 @@
       }
       const nextWEmu = wMm === openedWMm && exactWEmu > 0 ? exactWEmu : wMm * EMU_PER_MM;
       const nextHEmu = hMm === openedHMm && exactHEmu > 0 ? exactHEmu : hMm * EMU_PER_MM;
+      const altInput = $("doc-image-alt");
+      const nextAlt = altInput ? String(altInput.value || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024) : null;
       const target = dialogTarget;
-      withUndo(() => { applyImageSizeEmu(target, nextWEmu, nextHEmu); return { changed: true }; });
+      withUndo(() => {
+        applyImageSizeEmu(target, nextWEmu, nextHEmu);
+        if (nextAlt !== null) {
+          target.setAttribute("alt", nextAlt);
+          if (nextAlt) target.setAttribute("title", nextAlt);
+          else target.removeAttribute("title");
+          target.dataset.eoImageAlt = nextAlt;
+        }
+        return { changed: true };
+      });
       dlg?.close?.();
       selectImage(target);
       setFeedback?.(msgInsertDone(document, imageMod(document, getActiveModule)));
@@ -505,7 +519,7 @@
     const handles = (cmd) => cmd === CMD_INSERT_IMAGE;
     const run = (cmd) => (cmd === CMD_INSERT_IMAGE ? ($("doc-image-input")?.click(), { changed: false, openedPicker: true }) : { changed: false });
 
-    const api = { selected: () => selectedImg, withUndo, bind, handles, run, insertImageBytes, createImageElement, validateImageBytes, selectImage, clearSelection, syncResizer: syncResizerBox, parseImageHeader, restoreOriginalSize };
+    const api = { selected: () => selectedImg, withUndo, bind, handles, run, insertImageBytes, createImageElement, validateImageBytes, selectImage, clearSelection, syncResizer: syncResizerBox, parseImageHeader, restoreOriginalSize, openSizeDialog };
     host.__EASYOFFICE_DOC_IMAGE_API__ = api;
     return api;
   }

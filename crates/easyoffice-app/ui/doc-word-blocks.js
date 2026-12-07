@@ -148,6 +148,7 @@
     for (const [key, value] of Object.entries(boxData(look))) if (value) data[key] = value;
     if (fill) data.eoTbFill = fill;
     if (box.border === true) data.eoTbBorder = "1";
+    if (typeof box.alt === "string" && box.alt.trim()) data.eoAlt = box.alt.trim().slice(0, 1024);
     return el("div", { class: "eo-textbox", contenteditable: "true" }, data, children, style);
   }
 
@@ -206,6 +207,7 @@
     if (look.eighths) entry.outlineEighths = look.eighths;
     if (look.dash) entry.outlineDash = look.dash;
     if (look.direction) entry.direction = look.direction;
+    if (typeof d.eoAlt === "string" && d.eoAlt.trim()) entry.alt = d.eoAlt.trim().slice(0, 1024);
     entry.paragraphs = collect(box)
       .filter((b) => b.type === "paragraph")
       .slice(0, 64)

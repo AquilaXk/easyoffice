@@ -143,6 +143,7 @@
       const legendVal = existing && DIALOG_LEGENDS.has(existing.legend) ? existing.legend : "right";
       kit.setSelect("sheet-chart-legend", legendVal);
       kit.setChecked("sheet-chart-switch", Boolean(existing?.switchRowCol));
+      kit.setVal("sheet-chart-alt", existing?.alt || "");
       host.__EASYOFFICE_SHEET_CHART_FORMAT__?.fillDialog(kit, existing);
       setStatus("");
 
@@ -163,6 +164,7 @@
       const title = kit.val("sheet-chart-heading").trim().slice(0, 160);
       const legend = DIALOG_LEGENDS.has(kit.val("sheet-chart-legend")) ? kit.val("sheet-chart-legend") : "right";
       const switchRowCol = kit.checked("sheet-chart-switch");
+      const alt = layoutApi.trimUtf8(kit.val("sheet-chart-alt").trim(), 1024);
 
       const parsedBox = svgApi.parseSheetRangeRef(dataRange, sheet);
       if (!parsedBox) {
@@ -195,6 +197,8 @@
             switchRowCol,
             legend,
           };
+          if (alt) updated.alt = alt;
+          else delete updated.alt;
           fmtApi?.applyFormatToChart(updated, fmtRead.format);
           if (series.length > 0) updated.series = series;
           else delete updated.series;
@@ -212,7 +216,7 @@
             sheetName: sheet,
             sheetDataStore,
             existingCharts: current,
-            spec: { chartType, dataRange, title, legend, switchRowCol, ...(fmtRead.format || {}) },
+            spec: { chartType, dataRange, title, legend, switchRowCol, alt, ...(fmtRead.format || {}) },
             anchorFromRect: (_l, _t, w, h) => anchorFromRect(baseLeft, baseTop, w, h),
           });
           nextCharts = [...current, created];

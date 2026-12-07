@@ -194,7 +194,7 @@ async function loadHelpers() {
   const env = {};
   globalThis.__EASYOFFICE_HOST_ENV__ = env;
   try {
-    for (const rel of ["../crates/easyoffice-app/ui/sheet-utils.js", "../crates/easyoffice-app/ui/save-payload.js"]) {
+    for (const rel of ["../crates/easyoffice-app/ui/sheet-utils.js", "../crates/easyoffice-app/ui/save-payload-table.js", "../crates/easyoffice-app/ui/save-payload.js"]) {
       const path = require.resolve(rel);
       delete require.cache[path];
       require(path);

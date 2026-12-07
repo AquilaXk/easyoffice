@@ -354,6 +354,13 @@ impl PageEmit<'_> {
                     para,
                     fx,
                 );
+                if let Some(alt) = fx.and_then(|f| f.alt.as_deref()).filter(|a| !a.is_empty()) {
+                    let _ = write!(
+                        self.body,
+                        "<svg:desc>{}</svg:desc>",
+                        XmlSanitizer::escape(alt)
+                    );
+                }
                 self.body.push_str("</draw:custom-shape>");
             }
             SlideElement::Image {
@@ -473,9 +480,14 @@ impl PageEmit<'_> {
                     c_num,
                     build_odp_chart_xml(*chart_type, title, categories, series, *legend),
                 ));
+                let desc = fx
+                    .and_then(|f| f.alt.as_deref())
+                    .filter(|a| !a.is_empty())
+                    .map(|a| format!("<svg:desc>{}</svg:desc>", XmlSanitizer::escape(a)))
+                    .unwrap_or_default();
                 let _ = write!(
                     self.body,
-                    "<draw:frame draw:name=\"{}\"{idx} {}><draw:object xlink:href=\"./Object {c_num}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/></draw:frame>",
+                    "<draw:frame draw:name=\"{}\"{idx} {}><draw:object xlink:href=\"./Object {c_num}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>{desc}</draw:frame>",
                     self.name_of(id), place_attrs(*rect, None)
                 );
             }

@@ -597,7 +597,15 @@ pub(crate) fn read_sheet_drawings(
                     }
                     _ => None,
                 };
-                if let Some(chart) = parsed_chart {
+                if let Some(mut chart) = parsed_chart {
+                    if let Some(d) = raw_anchor
+                        .descr
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        chart.alt = truncate_utf8(d, MAX_ALT_TEXT_BYTES);
+                    }
                     let cid_str = chart.id.clone();
                     used_ids.insert(cid_str.clone());
                     charts_out.push(chart);
@@ -725,6 +733,7 @@ pub(crate) fn read_sheet_drawings(
                 let mut shape = raw_anchor.shape.into_shape(
                     shapes_out.len(),
                     raw_anchor.name.as_deref(),
+                    raw_anchor.descr.as_deref(),
                     anchor,
                     group_id,
                 )?;

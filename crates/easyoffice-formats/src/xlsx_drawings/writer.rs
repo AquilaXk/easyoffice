@@ -268,10 +268,15 @@ fn emit_chart_anchor(
         (tc, tr, tce, tre),
     );
     let hidden_attr = if hidden { " hidden=\"1\"" } else { "" };
+    let descr_attr = if chart.alt.is_empty() {
+        String::new()
+    } else {
+        format!(" descr=\"{}\"", XmlSanitizer::escape(&chart.alt))
+    };
     let _ = write!(
         drawing_xml,
         "<xdr:graphicFrame macro=\"\">\
-         <xdr:nvGraphicFramePr><xdr:cNvPr id=\"{shape_id}\" name=\"{}\"{hidden_attr}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+         <xdr:nvGraphicFramePr><xdr:cNvPr id=\"{shape_id}\" name=\"{}\"{descr_attr}{hidden_attr}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
          <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
          <xdr:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
          <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"{REL_NS}\" r:id=\"rId{r_num}\"/>\

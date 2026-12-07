@@ -492,6 +492,7 @@ pub(super) fn dispatch_shape_subtree(
         let scan = scan_fx(fx_events, ctx.palette, ctx.clr_map, (ctx.rels, ctx.slides));
         let mut fx = scan.fx;
         let hidden = fx.hidden;
+        let alt = fx.alt.take();
         if matches!(kind, FxKind::Overlay | FxKind::Shape) {
             fx.text_fx = scan_text_fx(fx_events, ctx.palette, ctx.clr_map);
             fx.fill_ext = scan_sp_fill_ext(fx_events, ctx, &mut acc.total_img_b)?;
@@ -561,8 +562,9 @@ pub(super) fn dispatch_shape_subtree(
                 }
             }
         }
-        // The `hidden` flag of the object is the same for every kind (tables and charts keep no other effect).
+        // The `hidden` and `alt` fields of the object apply across every kind (tables and charts keep no other effect).
         fx.hidden = hidden;
+        fx.alt = alt;
         if !fx.is_default() {
             acc.x.fx.push((idx, fx));
         }

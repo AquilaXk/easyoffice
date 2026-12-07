@@ -97,7 +97,7 @@ test("toolbar, menus, native menu and dialogs expose verbatim Hangul terms for �
   const imgDlg = document.getElementById("doc-image-size-dialog");
   assert.equal(imgDlg.querySelector(".dialog-title span")?.textContent, "그림");
   assert.equal(imgDlg.querySelector(".dialog-section-title")?.textContent, "크기");
-  assert.deepEqual([...imgDlg.querySelectorAll(".dialog-label")].map((el) => el.textContent).filter(Boolean), ["너비", "높이"]);
+  assert.deepEqual([...imgDlg.querySelectorAll(".dialog-label")].map((el) => el.textContent).filter(Boolean), ["너비", "높이", "대체 텍스트"]);
   assert.equal(imgDlg.querySelector(".dialog-checkbox")?.textContent.trim(), "비율 유지");
   assert.equal(document.getElementById("btn-doc-image-reset-size")?.textContent, "원래 크기로");
   assert.deepEqual([...imgDlg.querySelectorAll(".dialog-footer .dialog-btn")].map((b) => b.textContent), ["확인", "취소"]);

@@ -45,7 +45,7 @@ const MODEL_B64_COMMENT_PREFIX: &[u8] = b"%EasyOfficePDFModelBase64:";
 #[derive(Debug, Clone)]
 pub(super) enum PdfObjValue {
     Null,
-    Scalar,
+    Bool(bool),
     Int(i64),
     Real(f64),
     Name(String),

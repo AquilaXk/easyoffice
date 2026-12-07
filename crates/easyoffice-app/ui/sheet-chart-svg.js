@@ -497,6 +497,8 @@
           height,
         };
     const out = { id: nextChartId(existingCharts), chartType, title, dataRange, switchRowCol, legend, anchor };
+    const alt = String(spec.alt ?? "").trim().slice(0, 1024);
+    if (alt) out.alt = alt;
     if (series.length > 0) out.series = series;
     fmtApi()?.copyFormat(spec, out);
     return out;

@@ -175,7 +175,7 @@ impl UniversalFormatConverter {
     }
 
     /// Decodes `bytes` into the structured editor model, decrypting `[MS-OFFCRYPTO]` OOXML
-    /// containers first when `open_password` is provided.
+    /// containers or ISO 32000-2 AES-256 PDFs first when `open_password` is provided.
     pub fn decode_rich_with_password(
         bytes: &[u8],
         file_name_hint: Option<&str>,
@@ -184,6 +184,10 @@ impl UniversalFormatConverter {
         if let Some(pw) = open_password {
             if crate::encrypted_container::is_ole2_offcrypto_encrypted(bytes) {
                 let decrypted = crate::ooxml_crypto::decrypt_ooxml(bytes, pw)?;
+                return Ok(Self::decode_rich_inner(&decrypted, file_name_hint, false, false)?.0);
+            }
+            if crate::is_pdf_encrypted(bytes) {
+                let decrypted = crate::decrypt_pdf(bytes, pw)?;
                 return Ok(Self::decode_rich_inner(&decrypted, file_name_hint, false, false)?.0);
             }
         }
@@ -242,6 +246,12 @@ impl UniversalFormatConverter {
         if let Some(pw) = open_password {
             if crate::encrypted_container::is_ole2_offcrypto_encrypted(bytes) {
                 let decrypted = crate::ooxml_crypto::decrypt_ooxml(bytes, pw)?;
+                let (doc, styling, deck) =
+                    Self::decode_rich_inner(&decrypted, file_name_hint, true, true)?;
+                return Ok((doc, styling, deck, true));
+            }
+            if crate::is_pdf_encrypted(bytes) {
+                let decrypted = crate::decrypt_pdf(bytes, pw)?;
                 let (doc, styling, deck) =
                     Self::decode_rich_inner(&decrypted, file_name_hint, true, true)?;
                 return Ok((doc, styling, deck, true));

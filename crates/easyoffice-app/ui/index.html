@@ -88,7 +88,7 @@
               <div class="md-item" data-kinds="SHEET" data-sheet-act="print-area-set" role="menuitem" tabindex="-1"><span class="md-label">인쇄 영역 설정</span></div>
               <div class="md-item" data-kinds="SHEET" data-sheet-act="print-area-clear" role="menuitem" tabindex="-1"><span class="md-label">인쇄 영역 해제</span></div>
               <div class="md-item" data-kinds="DOC SHEET SLIDE" data-studio-menu-cmd="doc-properties" role="menuitem" tabindex="-1"><span class="md-label">문서 속성…</span></div>
-              <div class="md-item" data-kinds="DOC SHEET SLIDE" data-studio-menu-cmd="doc-encrypt" role="menuitem" tabindex="-1"><span class="md-label">암호로 암호화…</span></div>
+              <div class="md-item" data-kinds="DOC SHEET SLIDE PDF" data-studio-menu-cmd="doc-encrypt" role="menuitem" tabindex="-1"><span class="md-label">암호로 암호화…</span></div>
               <div class="md-item" data-kinds="DOC" data-verify-act="print-preview" role="menuitem" tabindex="-1"><span class="md-label">인쇄 미리 보기</span></div>
               <div class="md-item" data-kinds="SHEET SLIDE BASE BOARD PDF" data-verify-act="print-preview" role="menuitem" tabindex="-1"><span class="md-label">인쇄 미리 보기</span></div>
               <div class="md-sub" data-kinds="SLIDE" role="menuitem" aria-haspopup="menu" tabindex="-1">
@@ -3949,6 +3949,7 @@
           <div class="dialog-row"><label class="dialog-label" for="sheet-chart-y-min">축 최솟값</label><input id="sheet-chart-y-min" type="number" step="any" class="dialog-input" /><label class="dialog-label" for="sheet-chart-y-max">축 최댓값</label><input id="sheet-chart-y-max" type="number" step="any" class="dialog-input" /></div>
           <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="sheet-chart-switch" type="checkbox" /> 행/열 전환</label><label class="dialog-checkbox"><input id="sheet-chart-gridlines" type="checkbox" checked /> 주 눈금선 표시</label></div>
           <div class="dialog-row"><span class="dialog-label">데이터 레이블</span><label class="dialog-checkbox"><input id="sheet-chart-dlabels" type="checkbox" /> 값</label><label class="dialog-checkbox"><input id="sheet-chart-dlabel-cat" type="checkbox" /> 항목 이름</label><label class="dialog-checkbox"><input id="sheet-chart-dlabel-pct" type="checkbox" /> 백분율</label></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-chart-alt">대체 텍스트</label><input id="sheet-chart-alt" type="text" class="dialog-text-input" maxlength="1024" autocomplete="off" /></div>
           <p id="sheet-chart-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -3988,6 +3989,7 @@
           <div class="dialog-row"><label class="dialog-label" for="sheet-shape-text-color">글자 색</label><input id="sheet-shape-text-color" type="color" class="dialog-input" value="#1f2937" /><label class="dialog-label" for="sheet-shape-font-size">크기 (pt)</label><input id="sheet-shape-font-size" type="number" min="6" max="144" step="1" value="11" class="dialog-input" /><label class="dialog-checkbox"><input id="sheet-shape-bold" type="checkbox" /> 굵게</label><label class="dialog-checkbox"><input id="sheet-shape-italic" type="checkbox" /> 기울임꼴</label></div>
           <div class="dialog-row"><label class="dialog-label" for="sheet-shape-width">너비 (px)</label><input id="sheet-shape-width" type="number" min="24" max="4096" step="1" value="180" class="dialog-input" /><label class="dialog-label" for="sheet-shape-height">높이 (px)</label><input id="sheet-shape-height" type="number" min="24" max="4096" step="1" value="96" class="dialog-input" /></div>
           <div class="dialog-row"><label class="dialog-label" for="sheet-shape-rot">회전 (°)</label><input id="sheet-shape-rot" type="number" min="0" max="359" step="15" value="0" class="dialog-input" /><label class="dialog-checkbox"><input id="sheet-shape-flip-h" type="checkbox" /> 좌우 대칭</label><label class="dialog-checkbox"><input id="sheet-shape-flip-v" type="checkbox" /> 상하 대칭</label></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-shape-alt">대체 텍스트</label><input id="sheet-shape-alt" type="text" class="dialog-text-input" maxlength="1024" autocomplete="off" /></div>
           <div class="dialog-status-row"><span id="sheet-shape-status" class="dialog-status" role="status" aria-live="polite"></span></div>
         </div>
         <div class="dialog-footer">
@@ -5180,6 +5182,7 @@
             <div class="dialog-row"><label class="dialog-label" for="doc-image-width-mm">너비</label><input id="doc-image-width-mm" type="number" min="1" max="500" step="0.1" class="dialog-input" /><span class="dialog-unit">mm</span></div>
             <div class="dialog-row"><label class="dialog-label" for="doc-image-height-mm">높이</label><input id="doc-image-height-mm" type="number" min="1" max="500" step="0.1" class="dialog-input" /><span class="dialog-unit">mm</span></div>
             <div class="dialog-row"><span class="dialog-label" aria-hidden="true"></span><label class="dialog-checkbox"><input id="doc-image-keep-ratio" type="checkbox" />비율 유지</label><button id="btn-doc-image-reset-size" type="button" class="dialog-btn">원래 크기로</button></div>
+            <div class="dialog-row"><label class="dialog-label" for="doc-image-alt">대체 텍스트</label><input id="doc-image-alt" type="text" class="dialog-text-input" maxlength="1024" autocomplete="off" /></div>
           </div>
         </div>
         <div class="dialog-footer">
@@ -5341,6 +5344,7 @@
             <label class="dialog-label" for="doc-shape-w">너비</label><input id="doc-shape-w" type="number" min="24" max="180" step="1" value="64" class="dialog-input" /><span class="dialog-unit">mm</span>
             <label class="dialog-label" for="doc-shape-h">높이</label><input id="doc-shape-h" type="number" min="12" max="120" step="1" value="28" class="dialog-input" /><span class="dialog-unit">mm</span>
           </div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-shape-alt">대체 텍스트</label><input id="doc-shape-alt" type="text" class="dialog-text-input" maxlength="1024" autocomplete="off" /></div>
           <p id="doc-shape-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -5374,6 +5378,7 @@
           <div class="dialog-row"><label class="dialog-label" for="doc-chart-title-input">제목</label><input id="doc-chart-title-input" type="text" class="dialog-text-input" maxlength="160" autocomplete="off" value="분기별 실적" /></div>
           <div class="dialog-row"><label class="dialog-label" for="doc-chart-categories">항목</label><input id="doc-chart-categories" type="text" class="dialog-text-input" autocomplete="off" value="1분기, 2분기, 3분기" /></div>
           <div class="dialog-row slide-chart-series-row"><label class="dialog-label" for="doc-chart-series">계열</label><textarea id="doc-chart-series" class="dialog-text-input" rows="3">실적: 40, 65, 90</textarea></div>
+          <div class="dialog-row"><label class="dialog-label" for="doc-chart-alt">대체 텍스트</label><input id="doc-chart-alt" type="text" class="dialog-text-input" maxlength="1024" autocomplete="off" /></div>
           <p id="doc-chart-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -5526,6 +5531,7 @@
           <div class="dialog-row"><label class="dialog-label" for="slide-shape-stroke-width">선 굵기</label><input id="slide-shape-stroke-width" type="number" min="0" max="24" step="1" value="2" class="dialog-input" /><span class="dialog-unit">pt</span></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-shape-x">가로 위치</label><input id="slide-shape-x" type="number" min="0" max="960" step="1" value="370" class="dialog-input" /><label class="dialog-label" for="slide-shape-y">세로 위치</label><input id="slide-shape-y" type="number" min="0" max="596" step="1" value="150" class="dialog-input" /></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-shape-w">너비</label><input id="slide-shape-w" type="number" min="24" max="960" step="1" value="220" class="dialog-input" /><label class="dialog-label" for="slide-shape-h">높이</label><input id="slide-shape-h" type="number" min="20" max="596" step="1" value="100" class="dialog-input" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="slide-shape-alt">대체 텍스트</label><input id="slide-shape-alt" type="text" class="dialog-text-input" maxlength="1024" autocomplete="off" /></div>
           <p id="slide-shape-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -5588,6 +5594,7 @@
           <div class="dialog-row slide-chart-series-row"><label class="dialog-label" for="slide-chart-series">계열 데이터</label><textarea id="slide-chart-series" class="dialog-text-input" rows="3" maxlength="8192"></textarea></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-chart-x">가로 위치</label><input id="slide-chart-x" type="number" min="0" max="960" step="1" value="480" class="dialog-input" /><label class="dialog-label" for="slide-chart-y">세로 위치</label><input id="slide-chart-y" type="number" min="0" max="596" step="1" value="260" class="dialog-input" /></div>
           <div class="dialog-row"><label class="dialog-label" for="slide-chart-w">너비</label><input id="slide-chart-w" type="number" min="24" max="960" step="1" value="380" class="dialog-input" /><label class="dialog-label" for="slide-chart-h">높이</label><input id="slide-chart-h" type="number" min="20" max="596" step="1" value="200" class="dialog-input" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="slide-chart-alt">대체 텍스트</label><input id="slide-chart-alt" type="text" class="dialog-text-input" maxlength="1024" autocomplete="off" /></div>
           <p id="slide-chart-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
@@ -6304,6 +6311,7 @@
     <script src="./doc-font-defaults.js"></script>
     <script src="./doc-font-dialog.js"></script>
     <script src="./doc-font-styles.js"></script>
+    <script src="./doc-runs-para.js"></script>
     <script src="./doc-runs-ui.js"></script>
     <script src="./doc-link.js"></script>
     <script src="./doc-toc.js"></script>
@@ -6323,6 +6331,7 @@
     <script src="./doc-page-overlays.js"></script>
     <script src="./doc-page-print.js"></script>
     <script src="./save-payload-doc-meta.js"></script>
+    <script src="./save-payload-table.js"></script>
     <script src="./save-payload.js"></script>
     <script src="./desktop-bridge.js"></script>
     <script src="./home-screen.js"></script>
@@ -6499,6 +6508,7 @@
     <script src="./sheet-sort.js"></script>
     <script src="./sheet-ops.js"></script>
     <script src="./sheet-dialog-kit.js"></script>
+    <script src="./sheet-pivot-ops.js"></script>
     <script src="./sheet-pivot-ui.js"></script>
     <script src="./sheet-dv-widgets.js"></script>
     <script src="./sheet-cf-presets.js"></script>

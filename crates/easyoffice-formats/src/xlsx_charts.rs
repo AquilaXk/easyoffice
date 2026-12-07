@@ -620,6 +620,7 @@ pub(crate) fn parse_chart_xml(
         id: chart_id,
         kind,
         title,
+        alt: String::new(),
         data_range,
         switch_row_col,
         legend,

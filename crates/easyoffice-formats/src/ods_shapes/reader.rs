@@ -681,6 +681,7 @@ pub(crate) fn read_shapes(
                 st.shapes.push(SheetFloatingShape {
                     id,
                     name: shape_name,
+                    alt: String::new(),
                     kind,
                     text: a.text,
                     fill_rgb,

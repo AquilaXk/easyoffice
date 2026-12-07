@@ -47,6 +47,9 @@ pub mod office_codecs;
 pub mod ole2_codec;
 pub mod ooxml_crypto;
 pub use ooxml_crypto::{decrypt_ooxml, encrypt_ooxml_agile, verify_encrypted_ooxml_container};
+pub use text_pdf_codecs::pdf_crypto::{
+    decrypt_pdf, encrypt_pdf_aes256, is_pdf_encrypted, verify_encrypted_pdf_structure,
+};
 mod ooxml_presentation;
 #[cfg(test)]
 mod ooxml_presentation_tests;

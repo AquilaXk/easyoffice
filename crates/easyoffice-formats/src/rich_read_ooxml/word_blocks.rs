@@ -486,6 +486,14 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                 }
                 "wp:wrapNone" => none_wrap = true,
                 "wp:wrapTopAndBottom" => look.wrap = RichImageWrap::TopBottom,
+                "wp:docPr" if look.format.alt.is_none() => {
+                    if let Some(d) = attr(attrs, "descr") {
+                        let t = d.trim();
+                        if !t.is_empty() && t.len() <= crate::rich_image::MAX_ALT_TEXT_BYTES {
+                            look.format.alt = Some(t.to_string());
+                        }
+                    }
+                }
                 "a:ln" => {
                     in_ln += 1;
                     if let Some(w) = attr(attrs, "w").and_then(|v| v.trim().parse::<u64>().ok()) {
@@ -535,6 +543,14 @@ fn box_look(events: &[XmlEvent<'_>]) -> BoxLook {
                     look.format.outline_eighths = attr(attrs, "strokeweight")
                         .and_then(|w| vml_value_emu(w.trim()))
                         .map(|emu| emu_to_eighths(u64::from(emu)));
+                    if look.format.alt.is_none() {
+                        if let Some(a) = attr(attrs, "alt") {
+                            let t = a.trim();
+                            if !t.is_empty() && t.len() <= crate::rich_image::MAX_ALT_TEXT_BYTES {
+                                look.format.alt = Some(t.to_string());
+                            }
+                        }
+                    }
                 }
                 _ => {}
             },

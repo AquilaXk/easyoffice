@@ -90,6 +90,10 @@
     // The name the selection pane shows and whether the object is hidden (PD-445) belong to every kind.
     const name = cleanObjectName(raw.name);
     if (name) out.name = name;
+    if (typeof raw.alt === "string") {
+      const alt = raw.alt.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
+      if (alt) out.alt = alt;
+    }
     if (raw.hidden === true) out.hidden = true;
     // 동작 (PD-455): what a click on the object and the pointer over it do in the show, for every kind of object.
     for (const key of ["actionClick", "actionHover"]) if (typeof raw[key] === "string" && ACTION_WIRE.test(raw[key])) out[key] = raw[key];
@@ -168,7 +172,7 @@
     return [...text].slice(0, MAX_NAME_CHARS).join("");
   }
 
-  const FX_KEYS = ["name", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc", "textDir", "textAnchor", "textCols", "actionClick", "actionHover"];
+  const FX_KEYS = ["name", "alt", "hidden", "rot","flipH", "flipV", "dash", "outline", "shadow", "para", "font", "eastFont", "crop", "srcPad", "mediaId", "mediaKind", "mediaOpts", "wordArt", "math", "fillExt", "paragraphs", "strike", "spc", "textDir", "textAnchor", "textCols", "actionClick", "actionHover"];
 
   // 그림 자르기 (PD-402): the part of each side of a picture that is cut away, in whole thousandths of a percent (`a:srcRect`, the
   // unit and limits of the document window's picture crop: each side up to 99000, and at least 1% left across and down). A value

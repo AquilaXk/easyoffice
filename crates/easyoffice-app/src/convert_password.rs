@@ -4,7 +4,10 @@
 //! unless the request carries `acceptPasswordLoss: true`, which the page sends after the user agreed.
 
 use crate::convert_structured::{field, invalid, StructuredContent};
-use easyoffice_formats::{Credential, DocumentFormat, EasyOfficeError, StrictJsonValue};
+use easyoffice_formats::{
+    Credential, DecodedDocument, DocumentFormat, EasyOfficeError, RichSlideDeck, SheetStyling,
+    StrictJsonValue, UniversalFormatConverter,
+};
 
 /// The answer of a conversion that was refused for a password it would drop.
 pub(crate) const REFUSED_PASSWORD_LOSS: &str = "{\"refused\":\"passwordLoss\"}";
@@ -59,13 +62,116 @@ pub(crate) fn save_password(
     optional_bounded_password(entries, SAVE_PASSWORD_KEY)
 }
 
-/// Whether `format` supports OOXML `[MS-OFFCRYPTO]` open-password encryption.
+/// Whether `format` supports document open-password encryption (OOXML `[MS-OFFCRYPTO]` or ISO 32000-2 PDF AES-256).
 #[inline]
 pub(crate) fn format_supports_open_password(format: DocumentFormat) -> bool {
     matches!(
         format,
-        DocumentFormat::Docx | DocumentFormat::Xlsx | DocumentFormat::Pptx | DocumentFormat::Ppsx
+        DocumentFormat::Docx
+            | DocumentFormat::Xlsx
+            | DocumentFormat::Pptx
+            | DocumentFormat::Ppsx
+            | DocumentFormat::Pdf
     )
+}
+
+/// Encrypts `bytes` with the format's open-password handler (ISO 32000-2 AES-256 for PDF, Agile for OOXML).
+pub(crate) fn encrypt_for_format(
+    format: DocumentFormat,
+    bytes: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, EasyOfficeError> {
+    if format == DocumentFormat::Pdf {
+        easyoffice_formats::encrypt_pdf_aes256(bytes, password)
+    } else {
+        easyoffice_formats::encrypt_ooxml_agile(bytes, password)
+    }
+}
+
+/// Decrypts `bytes` with the format's open-password handler for post-encryption verification.
+pub(crate) fn decrypt_for_format(
+    format: DocumentFormat,
+    bytes: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, EasyOfficeError> {
+    if format == DocumentFormat::Pdf {
+        easyoffice_formats::decrypt_pdf(bytes, password)
+    } else {
+        easyoffice_formats::decrypt_ooxml(bytes, password)
+    }
+}
+
+pub(crate) struct DecodedWithPassword {
+    pub(crate) decoded: DecodedDocument,
+    pub(crate) styling: Vec<(String, SheetStyling)>,
+    pub(crate) slide_deck: Option<RichSlideDeck>,
+    pub(crate) was_encrypted: bool,
+    pub(crate) decrypted_pdf: Option<Vec<u8>>,
+}
+
+pub(crate) enum PasswordDecodeOutcome {
+    Decoded(Box<DecodedWithPassword>),
+    PromptJson(&'static str),
+}
+
+const PASSWORD_REQUIRED_JSON: &str = "{\"status\":\"PASSWORD_REQUIRED\",\"encrypted\":true}";
+const WRONG_PASSWORD_JSON: &str =
+    "{\"status\":\"WRONG_PASSWORD\",\"encrypted\":true,\"message\":\"암호가 올바르지 않습니다.\"}";
+
+/// Decodes a source document, prompting for an open password when OOXML or AES-256 PDF is encrypted.
+pub(crate) fn decode_source_with_password(
+    bytes: &[u8],
+    source_hint: Option<&str>,
+    open_pw: Option<&str>,
+) -> Result<PasswordDecodeOutcome, EasyOfficeError> {
+    if let Some(pw) = open_pw {
+        if easyoffice_formats::is_pdf_encrypted(bytes) {
+            return match easyoffice_formats::decrypt_pdf(bytes, pw) {
+                Ok(plain) => {
+                    let (decoded, styling, slide_deck) =
+                        UniversalFormatConverter::decode_rich_full(&plain, source_hint)?;
+                    Ok(PasswordDecodeOutcome::Decoded(Box::new(
+                        DecodedWithPassword {
+                            decoded,
+                            styling,
+                            slide_deck,
+                            was_encrypted: true,
+                            decrypted_pdf: Some(plain),
+                        },
+                    )))
+                }
+                Err(EasyOfficeError::WrongPassword) => {
+                    Ok(PasswordDecodeOutcome::PromptJson(WRONG_PASSWORD_JSON))
+                }
+                Err(err) => Err(err),
+            };
+        }
+    }
+    match UniversalFormatConverter::decode_rich_full_with_password(bytes, source_hint, open_pw) {
+        Ok((decoded, styling, slide_deck, was_encrypted)) => Ok(PasswordDecodeOutcome::Decoded(
+            Box::new(DecodedWithPassword {
+                decoded,
+                styling,
+                slide_deck,
+                was_encrypted,
+                decrypted_pdf: None,
+            }),
+        )),
+        Err(
+            EasyOfficeError::EncryptedDocumentUnsupported(_)
+            | EasyOfficeError::EncryptedOoxmlUnknownKind,
+        ) if open_pw.is_none()
+            && (easyoffice_formats::encrypted_container::is_ole2_offcrypto_encrypted(bytes)
+                || (easyoffice_formats::is_pdf_encrypted(bytes)
+                    && easyoffice_formats::verify_encrypted_pdf_structure(bytes).is_ok())) =>
+        {
+            Ok(PasswordDecodeOutcome::PromptJson(PASSWORD_REQUIRED_JSON))
+        }
+        Err(EasyOfficeError::WrongPassword) => {
+            Ok(PasswordDecodeOutcome::PromptJson(WRONG_PASSWORD_JSON))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Whether writing `content` as `format` drops either a sheet/workbook protection password or an

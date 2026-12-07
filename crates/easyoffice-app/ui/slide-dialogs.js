@@ -163,6 +163,7 @@
       kit.setVal("slide-shape-fill", "#" + codec.normalizeHex6(existing?.fill, "2563EB").toLowerCase());
       kit.setVal("slide-shape-stroke", "#" + codec.normalizeHex6(existing?.stroke, "1D4ED8").toLowerCase());
       kit.setVal("slide-shape-stroke-width", String(existing?.strokeWidthPt ?? 2));
+      kit.setVal("slide-shape-alt", existing?.alt || "");
       writeBoxFields("slide-shape", box);
       setDeleteVisible("btn-slide-shape-delete", Boolean(existing));
       kit.openDialog("slide-shape-dialog");
@@ -186,6 +187,7 @@
         fill: codec.normalizeHex6(kit.val("slide-shape-fill"), "2563EB"),
         stroke: codec.normalizeHex6(kit.val("slide-shape-stroke"), "1D4ED8"),
         strokeWidthPt: Number(kit.val("slide-shape-stroke-width") ?? 2),
+        alt: kit.val("slide-shape-alt").trim(),
       };
       const targetId = editingElId;
       const stub = pendingStubKind;
@@ -259,6 +261,7 @@
       kit.setSelect("slide-chart-legend", existing?.legend || "right");
       kit.setVal("slide-chart-categories", (existing?.categories || ["1분기", "2분기", "3분기"]).join(", "));
       kit.setVal("slide-chart-series", formatSeriesTextarea(existing?.series));
+      kit.setVal("slide-chart-alt", existing?.alt || "");
       writeBoxFields("slide-chart", box);
       setDeleteVisible("btn-slide-chart-delete", Boolean(existing));
       kit.openDialog("slide-chart-dialog");
@@ -281,6 +284,7 @@
         legend: kit.val("slide-chart-legend") || "right",
         categories,
         series,
+        alt: kit.val("slide-chart-alt").trim(),
       };
       const targetId = editingElId;
       const stub = pendingStubKind;

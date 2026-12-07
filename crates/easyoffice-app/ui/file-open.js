@@ -816,7 +816,8 @@
       else host.__EASYOFFICE_OFFICE_PASSWORD__?.clearForModule?.(res.module);
       await deps.onOpenedClean?.();
       // A PDF is also handed to the shell, so that the studio edits its objects (PD-170).
-      const pdfNote = res.module === "PDF" && deps.pdfEdit ? await deps.pdfEdit.open(name, data, options) : "";
+      const pdfEditOpts = res.decryptedPdfBase64 ? { ...(options || {}), decryptedPdfBase64: res.decryptedPdfBase64 } : options;
+      const pdfNote = res.module === "PDF" && deps.pdfEdit ? await deps.pdfEdit.open(name, data, pdfEditOpts) : "";
       setFeedback(describe(res, name) + pdfNote);
       return { ok: true, module: res.module, format: res.format, warnings: res.warnings || [], title: name };
     }

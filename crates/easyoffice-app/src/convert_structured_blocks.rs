@@ -262,6 +262,19 @@ fn parse_text_box(item: &JsonObject, budget: &mut Budget) -> Result<RichTextBox,
     let side = |key: &str| -> Result<u32, EasyOfficeError> {
         Ok(opt_bounded(item, key, 0, i64::from(MAX_TEXT_BOX_EMU))?.unwrap_or(0) as u32)
     };
+    let alt = match opt_str(item, "alt")? {
+        None => None,
+        Some(s) if s.len() > easyoffice_formats::MAX_ALT_TEXT_BYTES => {
+            return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                "구조화 저장: 텍스트 상자 대체 텍스트 길이가 허용 상한({}바이트)을 초과했습니다.",
+                easyoffice_formats::MAX_ALT_TEXT_BYTES
+            )));
+        }
+        Some(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+    };
     RichTextBox {
         paragraphs,
         width_emu: side("widthEmu")?,
@@ -277,6 +290,7 @@ fn parse_text_box(item: &JsonObject, budget: &mut Budget) -> Result<RichTextBox,
                 .unwrap_or_default(),
             direction: enum_of(item, "direction", RichTextDirection::from_wire_name)?
                 .unwrap_or_default(),
+            alt,
         },
     }
     .checked()
@@ -522,6 +536,10 @@ pub(crate) fn write_paragraph_blocks(
             }
             if f.direction != RichTextDirection::Horizontal {
                 let _ = write!(out, ",\"direction\":\"{}\"", f.direction.wire_name());
+            }
+            if let Some(alt) = f.alt.as_deref().filter(|a| !a.is_empty()) {
+                out.push_str(",\"alt\":");
+                push_json_str(out, alt);
             }
             out.push_str(",\"paragraphs\":[");
             for (j, inner) in b.paragraphs.iter().enumerate() {

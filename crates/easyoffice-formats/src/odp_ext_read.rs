@@ -19,6 +19,33 @@ use crate::EasyOfficeError;
 
 use crate::xml_stream::local_name as loc;
 
+pub(crate) fn scan_svg_desc(sub: &[XmlEvent<'_>]) -> Option<String> {
+    let mut in_desc = false;
+    let mut desc = String::new();
+    for ev in sub {
+        match ev {
+            XmlEvent::Start { name, .. } if loc(name) == "desc" => {
+                in_desc = true;
+                desc.clear();
+            }
+            XmlEvent::End(name) if loc(name) == "desc" => {
+                in_desc = false;
+            }
+            XmlEvent::Text(t) if in_desc => desc.push_str(t),
+            _ => {}
+        }
+    }
+    let clean: String = desc.trim().chars().filter(|c| !c.is_control()).collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let mut cut = clean.len().min(crate::rich_image::MAX_ALT_TEXT_BYTES);
+    while !clean.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    (cut > 0).then(|| clean[..cut].to_string())
+}
+
 fn attr_of(attrs: &Attrs<'_>, qualified: &str) -> Option<String> {
     attr(attrs, qualified)
         .or_else(|| attr(attrs, loc(qualified)))

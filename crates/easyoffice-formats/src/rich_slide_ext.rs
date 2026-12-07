@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 pub use crate::pptx_deck_settings::HandoutFooter;
 use crate::rich_document::normalize_hex_color;
+use crate::rich_image::MAX_ALT_TEXT_BYTES;
 use crate::rich_image_layout::RichImageCrop;
 use crate::rich_slide::{
     SlideBox, SlideElement, MAX_ELEMENTS_PER_SLIDE, MAX_SLIDE_STROKE_PT, MAX_SLIDE_TEXT_BYTES,
@@ -260,6 +261,8 @@ pub struct ElementFx {
     pub media_opts: Option<MediaPlaybackOpts>,
     /// Name shown in the selection pane when it differs from the id (`p:cNvPr@name`), PD-445.
     pub name: Option<String>,
+    /// Accessibility alternative text for non-image objects (`p:cNvPr@descr` / `<svg:desc>`).
+    pub alt: Option<String>,
     /// The object is not drawn on the slide or in the show (`p:cNvPr@hidden`), PD-445.
     pub hidden: bool,
     /// Direction of the text (`a:bodyPr@vert`); `None` is horizontal, PD-449.
@@ -307,6 +310,7 @@ impl ElementFx {
                 .as_ref()
                 .is_none_or(MediaPlaybackOpts::is_default)
             && self.name.is_none()
+            && self.alt.is_none()
             && !self.hidden
             && self.text_dir.is_none()
             && self.text_anchor.is_none()
@@ -340,6 +344,15 @@ impl ElementFx {
             return Err(EasyOfficeError::InvalidArgument(
                 "슬라이드 개체 이름이 비었거나 너무 깁니다.".to_string(),
             ));
+        }
+        if self
+            .alt
+            .as_deref()
+            .is_some_and(|a| a.len() > MAX_ALT_TEXT_BYTES || a.chars().any(char::is_control))
+        {
+            return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                "슬라이드 대체 텍스트가 허용 상한({MAX_ALT_TEXT_BYTES}바이트)을 초과하거나 제어 문자를 포함했습니다."
+            )));
         }
         for face in [&self.font, &self.east_font].into_iter().flatten() {
             if clean_face(face).as_deref() != Some(face.as_str()) {

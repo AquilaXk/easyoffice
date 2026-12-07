@@ -117,7 +117,8 @@ test("a finding shows 추가 정보 with the official reason and the way to fix 
   assert.ok(detail.includes(core(h).RULES.altText.why));
   assert.ok(detail.includes("권장 작업"));
   assert.equal(h.selection.getRangeAt().startContainer, h.editor, "the picture is selected");
-  assert.equal(byId(h, "btn-a11y-check-fix").hidden, true, "the document has no alternative text dialog");
+  assert.equal(byId(h, "btn-a11y-check-fix").hidden, false, "the document picture has an alternative text dialog");
+  assert.equal(byId(h, "btn-a11y-check-fix").textContent, "대체 텍스트 추가");
 });
 
 test("the table header fix puts the caret in the table and presses 머리글 행 반복", async () => {
@@ -223,7 +224,7 @@ test("sheet: default names, picture alt, tables without a header row, merged cel
   const collector = core(h).createCollector();
   api.collect(collector);
   const report = core(h).buildReport(collector);
-  assert.deepEqual(report.items.map((i) => i.rule), ["altText", "tableHeader", "sheetName", "simpleTable", "contrast"]);
+  assert.deepEqual(report.items.map((i) => i.rule), ["altText", "tableHeader", "sheetName", "simpleTable", "contrast", "emptySheet"]);
   const alt = report.items.find((i) => i.rule === "altText");
   assert.equal(await api.fixOf(alt).run(), true);
   assert.deepEqual(opened, ["pic-1"]);

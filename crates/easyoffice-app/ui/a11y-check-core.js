@@ -33,6 +33,12 @@
       why: "사용자는 슬라이드 제목을 사용하여 즉시 이동하려는 슬라이드를 찾아서 선택하는 등 프레젠테이션을 탐색할 수 있습니다.",
       how: "슬라이드의 제목 칸에 슬라이드를 나타내는 제목을 입력합니다.",
     },
+    contentControlTitle: {
+      severity: "error",
+      name: "모든 콘텐츠 컨트롤 필드에는 제목이 있습니다.",
+      why: "양식 제목은 사용자에게 필드의 콘텐츠 및 요청되는 정보가 무엇인지 알려줍니다.",
+      how: "양식 컨트롤을 두 번 클릭해 필드 이름에 내용을 설명하는 제목을 입력합니다.",
+    },
     simpleTable: {
       severity: "warning",
       name: "표 구조가 단순합니다.",
@@ -44,6 +50,24 @@
       name: "시트 탭에는 적절한 이름이 있습니다.",
       why: "“10월 판매액 합계”와 같은 설명적인 시트 이름을 사용하면 “Sheet1”과 같은 기본 시트 이름을 사용하는 것보다 통합 문서를 탐색하기 쉽습니다.",
       how: "시트 탭 이름을 바꾸기에서 시트 내용을 설명하는 이름을 입력합니다.",
+    },
+    emptySheet: {
+      severity: "warning",
+      name: "시트 탭에는 적절한 이름이 있습니다.",
+      why: "빈 시트가 있으면 화면 읽기 프로그램 사용자가 통합 문서에 내용이 없다고 오해하거나 불필요하게 탐색하게 됩니다.",
+      how: "사용하지 않는 빈 시트를 삭제하거나 내용을 입력합니다.",
+    },
+    negativeRedOnly: {
+      severity: "warning",
+      name: "워크시트의 셀은 음수에 빨간색 전용 서식을 사용하지 않습니다.",
+      why: "색을 구분하는 데 어려움을 겪는 사용자는 양수 값과 음수 값의 차이를 구별하기 어렵습니다.",
+      how: "표시 형식의 음수 구역에 빼기 기호(-)나 괄호(())를 함께 표시하도록 바꿉니다.",
+    },
+    sectionName: {
+      severity: "warning",
+      name: "모든 섹션에는 의미 있는 이름이 있습니다.",
+      why: "고유하고 의미 있는 섹션 이름을 사용하면 축소판 그림 창, 슬라이드 정렬기 보기 및 그리드 보기에서 대규모 프레젠테이션을 더 쉽게 탐색할 수 있습니다.",
+      how: "구역 이름 바꾸기를 실행해 섹션 내용을 설명하는 이름을 입력합니다.",
     },
     contrast: {
       severity: "warning",
@@ -63,6 +87,12 @@
       why: "사용자는 데크에서의 현재 위치를 파악하고 데크를 탐색할 때 제목에 의존합니다.",
       how: "같은 제목을 쓴 슬라이드마다 서로 다른 제목을 입력합니다.",
     },
+    uniqueSection: {
+      severity: "tip",
+      name: "데크의 섹션 이름은 고유합니다.",
+      why: "섹션 이름을 고유하게 지정하면 축소판 그림 창, 슬라이드 정렬기 보기 및 그리드 보기에서 대규모 프레젠테이션을 더 쉽게 탐색할 수 있습니다.",
+      how: "같은 이름을 쓴 구역마다 서로 다른 구역 이름을 입력합니다.",
+    },
     headingStyle: {
       severity: "tip",
       name: "문서에서는 제목 스타일을 사용합니다.",
@@ -72,7 +102,7 @@
   });
 
   // One pass is bounded: a hostile file cannot make one click cost more than this.
-  const LIMITS = Object.freeze({ findings: 500, cells: 400000, docNodes: 50000, slides: 2000, slideElements: 2000 });
+  const LIMITS = Object.freeze({ findings: 500, cells: 400000, docNodes: 50000, slides: 2000, slideElements: 2000, sections: 128 });
   // A document with fewer text blocks than this is too short to need headings.
   const HEADING_MIN_BLOCKS = 10;
   const CONTRAST_NORMAL = 4.5;
@@ -80,8 +110,12 @@
   const LARGE_PT = 18;
   const LARGE_BOLD_PT = 14;
   const PT_PER_PX = 0.75;
+  const MAX_NUMFMT_SCAN = 512;
   const IMAGE_EXTENSION = /\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?)$/i;
   const DEFAULT_SHEET_NAME = /^(?:sheet|시트)\s*\d+$/i;
+  const DEFAULT_SECTION_NAME = /^(?:기본\s*(?:구역|섹션)|제목\s*없는\s*(?:구역|섹션)|default\s*section|untitled\s*section|(?:구역|섹션|section)\s*\d+)$/i;
+  const DEFAULT_CONTROL_TITLE = /^(?:check|dropdown|text|컨트롤|필드)\s*\d*$/i;
+  const RED_BRACKET_RE = /^\[(?:red|빨강|color\s*3)\]$/i;
 
   // `[r, g, b]` (0..255) of `#rgb`, `#rrggbb`, `rrggbb` or `rgb(r, g, b)`; null for anything else (a name, a transparent or
   // half-transparent color): such a text is not judged, never guessed.
@@ -137,6 +171,84 @@
 
   const isDefaultSheetName = (name) => DEFAULT_SHEET_NAME.test(String(name ?? "").trim());
 
+  const isDefaultSectionName = (name) => {
+    const text = String(name ?? "").trim();
+    return !text || DEFAULT_SECTION_NAME.test(text);
+  };
+
+  const isMissingControlTitle = (name) => {
+    const text = String(name ?? "").trim();
+    return !text || DEFAULT_CONTROL_TITLE.test(text);
+  };
+
+  // True when a custom number format's negative section (2nd `;`-separated part) specifies red color without `-` or `(...)`.
+  function isNegativeRedOnlyFormat(fmt) {
+    const raw = String(fmt ?? "").slice(0, MAX_NUMFMT_SCAN);
+    if (!raw.includes(";")) return false;
+    let inQuote = false;
+    let secStart = -1;
+    let secEnd = raw.length;
+    let secIdx = 0;
+    for (let i = 0; i < raw.length; i += 1) {
+      const ch = raw[i];
+      if (ch === "\\" && !inQuote) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        inQuote = !inQuote;
+        continue;
+      }
+      if (ch === ";" && !inQuote) {
+        secIdx += 1;
+        if (secIdx === 1) secStart = i + 1;
+        else if (secIdx === 2) {
+          secEnd = i;
+          break;
+        }
+      }
+    }
+    if (secStart < 0) return false;
+    const neg = raw.slice(secStart, secEnd);
+    let hasRed = false;
+    let hasSign = false;
+    let openParen = false;
+    let closeParen = false;
+    let quoted = false;
+    for (let i = 0; i < neg.length; i += 1) {
+      const ch = neg[i];
+      if (ch === '"') {
+        quoted = !quoted;
+        continue;
+      }
+      if (!quoted) {
+        if (ch === "_" || ch === "*") {
+          i += 1;
+          continue;
+        }
+        if (ch === "\\") {
+          const next = neg[i + 1] || "";
+          if (next === "-") hasSign = true;
+          else if (next === "(") openParen = true;
+          else if (next === ")") closeParen = true;
+          i += 1;
+          continue;
+        }
+        if (ch === "[") {
+          const end = neg.indexOf("]", i + 1);
+          if (end < 0) break;
+          if (RED_BRACKET_RE.test(neg.slice(i, end + 1))) hasRed = true;
+          i = end;
+          continue;
+        }
+      }
+      if (ch === "-") hasSign = true;
+      else if (ch === "(") openParen = true;
+      else if (ch === ")") closeParen = true;
+    }
+    return hasRed && !hasSign && !(openParen && closeParen);
+  }
+
   // The slides (0-based) whose non-blank title another slide has too, as `Map(title -> [index...])` of the repeated ones.
   function repeatedTitles(titles) {
     const seen = new Map();
@@ -188,7 +300,8 @@
 
   host.__EASYOFFICE_A11Y_CORE__ = Object.freeze({
     SEVERITY, SEVERITY_ORDER, WHY_HEADING, HOW_HEADING, RULES, LIMITS, HEADING_MIN_BLOCKS,
-    parseColor, contrastRatio, lowContrast, cssSizePt, isBoldWeight, altProblem, isDefaultSheetName, repeatedTitles, firstReadingInversion,
+    parseColor, contrastRatio, lowContrast, cssSizePt, isBoldWeight, altProblem, isDefaultSheetName,
+    isDefaultSectionName, isMissingControlTitle, isNegativeRedOnlyFormat, repeatedTitles, firstReadingInversion,
     createCollector, buildReport,
   });
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

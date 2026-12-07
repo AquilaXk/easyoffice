@@ -39,7 +39,7 @@
     if (cmd === "doc-properties" && (env?.module === "SHEET" || env?.module === "SLIDE")) {
       return Boolean(host.__EASYOFFICE_OFFICE_PROPS__?.openForModule(env));
     }
-    if (cmd === "doc-encrypt" && (env?.module === "DOC" || env?.module === "SHEET" || env?.module === "SLIDE")) {
+    if (cmd === "doc-encrypt" && (env?.module === "DOC" || env?.module === "SHEET" || env?.module === "SLIDE" || env?.module === "PDF")) {
       return Boolean(host.__EASYOFFICE_OFFICE_PASSWORD__?.openEncryptDialog(env));
     }
     const handler = handlers.get(cmd);

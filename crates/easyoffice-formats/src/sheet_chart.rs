@@ -8,6 +8,7 @@ use std::fmt::Write;
 use crate::cell_numbers::numeric_cell_value;
 use crate::cell_type::pack_cell_pos;
 use crate::pages_proto::FastU64Map;
+use crate::rich_image::MAX_ALT_TEXT_BYTES;
 use crate::rtf_xml_helpers::format_col_letters;
 use crate::sheet_styling::sheet_anchor_edit::{AnchorCells, AnchorEdit};
 use crate::sheet_styling::sheet_media_notes::MAX_SHEET_IMAGE_DIM_PX;
@@ -360,6 +361,8 @@ pub struct SheetChart {
     pub id: String,
     pub kind: ChartKind,
     pub title: String,
+    /// Accessibility alternative text (`<xdr:cNvPr descr="...">`).
+    pub alt: String,
     pub data_range: String,
     pub switch_row_col: bool,
     pub legend: ChartLegendPos,
@@ -376,6 +379,7 @@ impl Default for SheetChart {
             id: "chart-1".to_string(),
             kind: ChartKind::Column,
             title: String::new(),
+            alt: String::new(),
             data_range: String::new(),
             switch_row_col: false,
             legend: ChartLegendPos::Right,
@@ -444,6 +448,7 @@ impl SheetChart {
         !self.id.trim().is_empty()
             && self.id.len() <= MAX_CHART_TEXT_BYTES
             && self.title.len() <= MAX_CHART_TEXT_BYTES
+            && self.alt.len() <= MAX_ALT_TEXT_BYTES
             && self.data_range.len() <= MAX_CHART_TEXT_BYTES
             && self.series.len() <= MAX_SERIES_PER_CHART
             && self.anchor.within_bounds()

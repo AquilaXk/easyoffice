@@ -219,6 +219,7 @@
         anchor: anchorFromContentRect(gx, gy, w, h),
       };
       if (spec?.gradient) created.gradient = spec.gradient;
+      if (typeof spec?.alt === "string" && spec.alt.trim()) created.alt = layoutApi.trimUtf8(spec.alt.trim(), 1024);
       if (spec?.rot) created.rot = ((Math.round(Number(spec.rot)) % 360) + 360) % 360;
       if (spec?.flipH === true) created.flipH = true;
       if (spec?.flipV === true) created.flipV = true;
@@ -281,6 +282,7 @@
       kit.setVal("sheet-shape-rot", String(existing?.rot ?? curTf?.rot ?? 0));
       kit.setChecked("sheet-shape-flip-h", existing?.flipH === true || curTf?.flipH === true);
       kit.setChecked("sheet-shape-flip-v", existing?.flipV === true || curTf?.flipV === true);
+      kit.setVal("sheet-shape-alt", existing?.alt || "");
       const delBtn = $("btn-sheet-shape-delete");
       if (delBtn) delBtn.hidden = !existing;
       setDialogStatus("");
@@ -315,6 +317,7 @@
       const fontSizePt = clamp(Math.round(Number.parseFloat(kit.val("sheet-shape-font-size")) || 11), 6, 144);
       const bold = kit.checked("sheet-shape-bold");
       const italic = kit.checked("sheet-shape-italic");
+      const alt = layoutApi.trimUtf8(kit.val("sheet-shape-alt").trim(), 1024);
       const w = Math.round(Number(kit.val("sheet-shape-width")));
       const h = Math.round(Number(kit.val("sheet-shape-height")));
       if (!Number.isFinite(w) || w < MIN_DRAG_PX || w > MAX_SIZE_PX || !Number.isFinite(h) || h < MIN_DRAG_PX || h > MAX_SIZE_PX) {
@@ -322,7 +325,7 @@
         return;
       }
       if (!editingShapeId) {
-        const res = await insertShape({ kind, text, fill, gradient, stroke, strokeWidthPt, textColor, fontSizePt, bold, italic, rot, flipH, flipV, widthPx: w, heightPx: h });
+        const res = await insertShape({ kind, text, alt, fill, gradient, stroke, strokeWidthPt, textColor, fontSizePt, bold, italic, rot, flipH, flipV, widthPx: w, heightPx: h });
         if (res.ok) kit.closeDialog("sheet-shape-dialog");
         else setDialogStatus(res.error || "");
         return;
@@ -349,6 +352,8 @@
         italic,
         anchor: anchorFromContentRect(rect.gx, rect.gy, w, h, cur.anchor.editAs),
       };
+      if (alt) updated.alt = alt;
+      else delete updated.alt;
       if (gradient) updated.gradient = gradient;
       else delete updated.gradient;
       if (rot !== 0) updated.rot = rot;

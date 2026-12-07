@@ -6,8 +6,8 @@ use easyoffice_sheet::{EvaluatedCellValue, PackedCellCoordinate, SheetEngine};
 
 use crate::convert_hwp::{write_hwp, written_compatibility, ShellWriters};
 use crate::convert_password::{
-    accepts_loss, format_supports_open_password, open_password, password_lost_with_open_password,
-    REFUSED_PASSWORD_LOSS,
+    accepts_loss, decrypt_for_format, encrypt_for_format, format_supports_open_password,
+    open_password, password_lost_with_open_password, REFUSED_PASSWORD_LOSS,
 };
 use crate::convert_structured::{
     encode_structured, encode_target, parse_structured_content, StructuredContent,
@@ -356,7 +356,7 @@ impl EasyOfficeIpcRouter {
         let mut encrypted_pw: Option<&str> = None;
         if let Some(pw) = open_pw {
             if format_supports_open_password(dst_fmt) {
-                dst_bytes = easyoffice_formats::encrypt_ooxml_agile(&dst_bytes, pw)?;
+                dst_bytes = encrypt_for_format(dst_fmt, &dst_bytes, pw)?;
                 encrypted_pw = Some(pw);
             } else {
                 warnings.push(format!(
@@ -414,7 +414,7 @@ impl EasyOfficeIpcRouter {
     ) -> Result<String, EasyOfficeError> {
         let decrypted;
         let verify_bytes = if let Some(pw) = encrypted_pw {
-            decrypted = easyoffice_formats::decrypt_ooxml(dst_bytes, pw)?;
+            decrypted = decrypt_for_format(dst_fmt, dst_bytes, pw)?;
             decrypted.as_slice()
         } else {
             dst_bytes
@@ -439,7 +439,7 @@ impl EasyOfficeIpcRouter {
         input: SaveResponseInput<'_>,
     ) -> Result<String, EasyOfficeError> {
         let detected_dst = if let Some(pw) = input.encrypted_pw {
-            let plain = easyoffice_formats::decrypt_ooxml(input.dst_bytes, pw)?;
+            let plain = decrypt_for_format(input.dst_fmt, input.dst_bytes, pw)?;
             FormatDetector::detect(&plain, Some(input.dst_fmt.extension())).unwrap_or(input.dst_fmt)
         } else {
             FormatDetector::detect(input.dst_bytes, Some(input.dst_fmt.extension()))

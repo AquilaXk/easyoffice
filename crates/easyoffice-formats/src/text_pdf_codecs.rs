@@ -1,3 +1,5 @@
+#[path = "pdf_crypto.rs"]
+pub(crate) mod pdf_crypto;
 #[path = "pdf_object_graph.rs"]
 mod pdf_object_graph;
 #[path = "pdf_readback.rs"]

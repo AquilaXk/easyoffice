@@ -668,6 +668,9 @@ fn element_fx(
     }
     // `draw:display="none"` hides the object (the layer attribute of ODF 1.2, written on the object itself), PD-445.
     fx.hidden = attr(attrs, "draw:display").is_some_and(|v| v == "none");
+    if !matches!(el, SlideElement::Image { .. }) {
+        fx.alt = crate::odp_ext_read::scan_svg_desc(sub);
+    }
     (fx, odf_id)
 }
 

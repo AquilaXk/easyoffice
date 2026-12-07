@@ -148,7 +148,14 @@
     const formulaEvalUi = host.__EASYOFFICE_CREATE_SHEET_FORMULA_EVAL_UI__?.({ ...deps, kit, say }) ?? null;
     const errorCheck = host.__EASYOFFICE_CREATE_SHEET_ERROR_CHECK__?.({ ...deps, kit, say, openFormulaEval: () => formulaEvalUi?.open() }) ?? null;
     // 도구 > 접근성 검사 (PD-463): the sheet's source of findings; the window itself is `a11y-check-ui.js`.
-    host.__EASYOFFICE_SHEET_A11Y__ = host.__EASYOFFICE_CREATE_SHEET_A11Y__?.({ ...deps, sheetDataStore }, { openImageDialog: (id) => mediaUi?.openImageDialog(id) });
+    host.__EASYOFFICE_SHEET_A11Y__ = host.__EASYOFFICE_CREATE_SHEET_A11Y__?.(
+      { ...deps, sheetDataStore },
+      {
+        openImageDialog: (id) => mediaUi?.openImageDialog(id),
+        openShapeDialog: (id) => shapeUi?.openShapeDialog(id),
+        openChartDialog: (id) => chartUi?.openChartDialog(id),
+      }
+    );
     const watchUi = host.__EASYOFFICE_CREATE_SHEET_WATCH__?.({ ...deps, kit, say }) ?? null;
     // 편집 > 지우기 (PD-400).
     const clearUi = host.__EASYOFFICE_CREATE_SHEET_CLEAR_UI__?.({ ...deps, say, getNoteUi: () => noteUi }) ?? null;

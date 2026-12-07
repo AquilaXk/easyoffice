@@ -244,6 +244,7 @@ fn a_text_box_keeps_its_outline_and_text_direction() {
                 outline_eighths: Some(12),
                 outline_dash: dash,
                 direction,
+                alt: None,
             };
             let mut p = paragraph("본문");
             p.word.text_boxes = vec![boxed(format.clone())];
@@ -303,6 +304,7 @@ fn a_drawing_text_box_gives_its_outline_and_text_direction() {
             outline_eighths: Some(12),
             outline_dash: RichBorderStyle::Dotted,
             direction: RichTextDirection::Rotate270,
+            alt: None,
         }
     );
     let back = decode(

@@ -8,46 +8,72 @@ use std::fmt::Write;
 
 use easyoffice_formats::{
     clean_name, finish_custom_shows, finish_sections, CustomShow, DeckSection, DeckSettings,
-    EasyOfficeError, ElementFx, StrictJsonValue, MAX_CUSTOM_SHOWS, MAX_SECTIONS,
-    MAX_SHAPE_NAME_CHARS, MAX_SHOW_SLIDES,
+    EasyOfficeError, ElementFx, StrictJsonValue, MAX_ALT_TEXT_BYTES, MAX_CUSTOM_SHOWS,
+    MAX_SECTIONS, MAX_SHAPE_NAME_CHARS, MAX_SHOW_SLIDES,
 };
 
 use crate::convert_structured::{as_array, as_object, field, invalid, opt_str, JsonObject};
 
-/// The `name` and `hidden` of an element object as an effect entry, or none when it has neither.
+/// The `name`, `alt` (for non-image objects), and `hidden` of an element object as an effect entry.
 pub(crate) fn parse_object_look(
     obj: &JsonObject,
     id: &str,
+    is_image: bool,
 ) -> Result<Option<ElementFx>, EasyOfficeError> {
     let name = opt_str(obj, "name")?.and_then(|n| clean_name(n, MAX_SHAPE_NAME_CHARS));
+    let alt = if is_image {
+        None
+    } else {
+        match opt_str(obj, "alt")? {
+            None => None,
+            Some(s) if s.len() > MAX_ALT_TEXT_BYTES => {
+                return Err(EasyOfficeError::ResourceBudgetExceeded(format!(
+                    "슬라이드 대체 텍스트 길이가 허용 상한({MAX_ALT_TEXT_BYTES}바이트)을 초과했습니다."
+                )));
+            }
+            Some(s) => {
+                let cleaned: String = s.trim().chars().filter(|c| !c.is_control()).collect();
+                (!cleaned.is_empty()).then_some(cleaned)
+            }
+        }
+    };
     let hidden = match field(obj, "hidden") {
         None => false,
         Some(v) => v
             .as_bool()
             .ok_or_else(|| invalid("슬라이드 개체 'hidden'은 true/false여야 합니다."))?,
     };
-    if name.is_none() && !hidden {
+    if name.is_none() && alt.is_none() && !hidden {
         return Ok(None);
     }
     let mut fx = ElementFx::new(id);
     fx.name = name;
+    fx.alt = alt;
     fx.hidden = hidden;
     Ok(Some(fx))
 }
 
-/// Puts the name and hidden flag of `look` on the entry of `fxs` for the same element (made when there is none).
+/// Puts the name, alt, and hidden flag of `look` on the entry of `fxs` for the same element.
 pub(crate) fn merge_object_look(fxs: &mut Vec<ElementFx>, look: ElementFx) {
     match fxs.iter_mut().find(|f| f.id == look.id) {
-        Some(f) => (f.name, f.hidden) = (look.name, look.hidden),
+        Some(f) => {
+            f.name = look.name;
+            f.alt = look.alt;
+            f.hidden = look.hidden;
+        }
         None => fxs.push(look),
     }
 }
 
-/// `,"name":…,"hidden":true` of an element, each only when set.
+/// `,"name":…,"alt":…,"hidden":true` of an element, each only when set.
 pub(crate) fn write_object_look(out: &mut String, fx: &ElementFx, push_str: fn(&mut String, &str)) {
     if let Some(name) = &fx.name {
         out.push_str(",\"name\":");
         push_str(out, name);
+    }
+    if let Some(alt) = &fx.alt {
+        out.push_str(",\"alt\":");
+        push_str(out, alt);
     }
     if fx.hidden {
         out.push_str(",\"hidden\":true");

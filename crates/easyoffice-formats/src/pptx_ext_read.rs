@@ -204,6 +204,23 @@ pub(crate) fn scan_fx(
                         out.spid = attr(attrs, "id").map(|s| s.into_owned());
                         out.fx.hidden =
                             attr(attrs, "hidden").is_some_and(|v| v == "1" || v == "true");
+                        if parent != "nvPicPr" {
+                            if let Some(d) = attr(attrs, "descr") {
+                                let t = d.trim();
+                                if !t.is_empty() && !t.starts_with("eo-role:") {
+                                    let clean: String =
+                                        t.chars().filter(|c| !c.is_control()).collect();
+                                    let mut cut =
+                                        clean.len().min(crate::rich_image::MAX_ALT_TEXT_BYTES);
+                                    while !clean.is_char_boundary(cut) {
+                                        cut -= 1;
+                                    }
+                                    if cut > 0 {
+                                        out.fx.alt = Some(clean[..cut].to_string());
+                                    }
+                                }
+                            }
+                        }
                     }
                     // The jump of a click or of the pointer coming over the shape (only the listed jumps, `pptx_action.rs`).
                     ("hlinkClick", "cNvPr") if out.fx.action.click.is_none() => {

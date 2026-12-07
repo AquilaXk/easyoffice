@@ -348,6 +348,14 @@
       fig.dataset.eoShapeTextColor = spec.textColor;
       fig.dataset.eoShapeW = String(spec.wMm);
       fig.dataset.eoShapeH = String(spec.hMm);
+      const alt = String(spec.alt || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
+      if (alt) {
+        fig.dataset.eoAlt = alt;
+        fig.setAttribute("aria-label", alt);
+      } else {
+        delete fig.dataset.eoAlt;
+        fig.removeAttribute("aria-label");
+      }
       const svg = buildShapeSvg(spec.kind, spec.wMm, spec.hMm, spec.fillHex, spec.strokeHex, spec.strokeW);
       const cap = document.createElement("p");
       cap.className = "eo-doc-shape-text";
@@ -372,6 +380,7 @@
       if ($("doc-shape-text-color")) $("doc-shape-text-color").value = ds.eoShapeTextColor || "#1f2937";
       if ($("doc-shape-w")) $("doc-shape-w").value = ds.eoShapeW || "64";
       if ($("doc-shape-h")) $("doc-shape-h").value = ds.eoShapeH || "28";
+      if ($("doc-shape-alt")) $("doc-shape-alt").value = ds.eoAlt || "";
       const delBtn = $("btn-doc-shape-delete");
       if (delBtn) delBtn.hidden = !editingShapeFig;
       syncShapeSwatch("doc-shape-fill");
@@ -399,6 +408,7 @@
         textColor: $("doc-shape-text-color")?.value || "#1f2937",
         wMm: Number($("doc-shape-w")?.value) || 64,
         hMm: Number($("doc-shape-h")?.value) || 28,
+        alt: String($("doc-shape-alt")?.value || "").trim().slice(0, 1024),
       };
       const target = editingShapeFig;
       editingShapeFig = null;
@@ -442,6 +452,14 @@
       fig.dataset.eoChartLegend = spec.legend;
       fig.dataset.eoChartCats = spec.rawCats;
       fig.dataset.eoChartSeries = spec.rawSeries;
+      const alt = String(spec.alt || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, 1024);
+      if (alt) {
+        fig.dataset.eoAlt = alt;
+        fig.setAttribute("aria-label", alt);
+      } else {
+        delete fig.dataset.eoAlt;
+        fig.removeAttribute("aria-label");
+      }
       const children = [];
       const cap = document.createElement("figcaption");
       const heading = document.createElement("p");
@@ -513,6 +531,7 @@
       if ($("doc-chart-categories")) $("doc-chart-categories").value = ds.eoChartCats || "1분기, 2분기, 3분기";
       const seriesEl = $("doc-chart-series");
       if (seriesEl) seriesEl.value = ds.eoChartSeries || seriesEl.value || seriesEl.textContent || "실적: 40, 65, 90";
+      if ($("doc-chart-alt")) $("doc-chart-alt").value = ds.eoAlt || "";
       const delBtn = $("btn-doc-chart-delete");
       if (delBtn) delBtn.hidden = !editingChartFig;
       const st = $("doc-chart-status");
@@ -542,7 +561,8 @@
       editingChartFig = null;
       closeDialog?.("doc-chart-dialog");
       withDocStyleUndo(() => {
-        const spec = { chartType, legend, title, categories, series, rawCats, rawSeries };
+        const alt = String($("doc-chart-alt")?.value || "").trim().slice(0, 1024);
+        const spec = { chartType, legend, title, categories, series, rawCats, rawSeries, alt };
         if (target && target.parentNode) {
           renderDocChartInto(target, spec);
         } else {
@@ -690,10 +710,10 @@
       $("doc-mailmerge-rows")?.addEventListener("keydown", (ev) => {
         if (ev.target?.tagName === "INPUT") submitOnEnter(ev, applyMailMergeDialog);
       });
-      ["doc-shape-text", "doc-shape-w", "doc-shape-h"].forEach((id) =>
+      ["doc-shape-text", "doc-shape-w", "doc-shape-h", "doc-shape-alt"].forEach((id) =>
         $(id)?.addEventListener("keydown", (ev) => submitOnEnter(ev, applyShapeDialog))
       );
-      ["doc-chart-title-input", "doc-chart-categories"].forEach((id) =>
+      ["doc-chart-title-input", "doc-chart-categories", "doc-chart-alt"].forEach((id) =>
         $(id)?.addEventListener("keydown", (ev) => submitOnEnter(ev, applyChartDialog))
       );
       const cancelMm = () => {

@@ -1,10 +1,11 @@
 (function (host) {
   "use strict";
 
-  // 접근성 검사 (PD-463) of the slide window: one pass over the deck. The rules it can decide: 모든 슬라이드에 제목, 슬라이드 제목은
-  // 고유, 그림 대체 텍스트, 표 머리글·표 구조(병합), 텍스트와 배경의 대비 (text boxes and shapes against their fill or the slide's
-  // solid background), 읽기 순서 (the element order is the reading order; a later element that lies wholly above an earlier one is
-  // out of order). Charts and shapes have no alternative text in this model; audio and video have no captions to check.
+  // 접근성 검사 (PD-463, PD-472) of the slide window: one pass over the deck. The rules it can decide: 모든 슬라이드에 제목,
+  // 슬라이드 제목은 고유, 모든 섹션에 의미 있는 이름, 섹션 이름은 고유, 그림·도형·차트 대체 텍스트, 표 머리글·표 구조(병합),
+  // 텍스트와 배경의 대비 (text boxes and shapes against their fill or the slide's solid background), 읽기 순서 (the element
+  // order is the reading order; a later element that lies wholly above an earlier one is out of order). Audio and video have
+  // no captions to check.
 
   const core = () => host.__EASYOFFICE_A11Y_CORE__;
   const DEFAULT_TEXT_COLOR = "1F2937";
@@ -41,6 +42,8 @@
       const tag = (what) => `슬라이드 ${slideNo} ${what}`;
       const found = [];
       if (el.kind === "image" && core().altProblem(el.alt)) found.push(["altText", tag("그림")]);
+      if (el.kind === "shape" && core().altProblem(el.alt)) found.push(["altText", tag("도형")]);
+      if (el.kind === "chart" && core().altProblem(el.alt)) found.push(["altText", tag("차트")]);
       if (el.kind === "table") {
         tables += 1;
         if (!el.headerRow) found.push(["tableHeader", tag(`표 ${tables}`)]);
@@ -65,6 +68,19 @@
     for (const places of core().repeatedTitles(deck.map((s) => s?.title)).values()) {
       for (const sIdx of places) {
         if (!collector.add({ rule: "uniqueTitle", where: `슬라이드 ${sIdx + 1}`, target: { slide: sIdx, id: null } })) return;
+      }
+    }
+    const lists = host.__EASYOFFICE_SLIDE_LISTS__;
+    const sections = lists?.sectionRanges ? lists.sectionRanges(deck).slice(0, core().LIMITS.sections) : [];
+    for (const sec of sections) {
+      if (core().isDefaultSectionName(sec.name)) {
+        if (!collector.add({ rule: "sectionName", where: `구역 “${sec.name}” (슬라이드 ${sec.start + 1})`, target: { slide: sec.start, id: null } })) return;
+      }
+    }
+    for (const places of core().repeatedTitles(sections.map((s) => s.name)).values()) {
+      for (const idx of places) {
+        const sec = sections[idx];
+        if (!collector.add({ rule: "uniqueSection", where: `구역 “${sec.name}” (슬라이드 ${sec.start + 1})`, target: { slide: sec.start, id: null } })) return;
       }
     }
   }
@@ -98,6 +114,17 @@
           const card = jump(finding, env) ? cardOf(env, target.id) : null;
           card?.dispatchEvent(new env.document.defaultView.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
           return Boolean(card);
+        },
+      };
+    }
+    if (rule === "sectionName" || rule === "uniqueSection") {
+      return {
+        label: "구역 이름 바꾸기",
+        run() {
+          if (!jump(finding, env)) return false;
+          const item = env.document.querySelector('[data-slide-act="section-rename"]');
+          item?.click();
+          return Boolean(item);
         },
       };
     }
