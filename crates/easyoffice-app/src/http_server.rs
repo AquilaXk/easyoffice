@@ -21,6 +21,10 @@ pub const MAX_HTTP_BODY_BYTES: usize = 1_048_576;
 pub const MAX_IPC_HTTP_BODY_BYTES: usize = 16 * 1_048_576;
 pub const MAX_CONCURRENT_HTTP_THREADS: usize = 32;
 pub const MAX_CONNECTION_DURATION: Duration = Duration::from_secs(3);
+const MAX_KEEP_ALIVE_REQUESTS: usize = 128;
+const KEEP_ALIVE_IDLE_TIMEOUT: Duration = Duration::from_millis(200);
+const HEADER_READ_STACK_BYTES: usize = 4096;
+const SMALL_RESPONSE_COALESCE_BYTES: usize = 64 * 1024;
 
 pub type IpcDispatchFn =
     dyn Fn(&str, &str) -> Result<String, EasyOfficeError> + Send + Sync + 'static;
@@ -126,7 +130,15 @@ const MAIN_CSP: &str =
     "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
 
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
-    write_http_bytes(stream, status, content_type, MAIN_CSP, "", body.as_bytes());
+    write_http_bytes_mode(
+        stream,
+        status,
+        content_type,
+        MAIN_CSP,
+        "",
+        body.as_bytes(),
+        false,
+    );
 }
 
 fn write_http_bytes(
@@ -137,26 +149,61 @@ fn write_http_bytes(
     extra_headers: &str,
     body: &[u8],
 ) {
+    write_http_bytes_mode(
+        stream,
+        status,
+        content_type,
+        csp,
+        extra_headers,
+        body,
+        false,
+    );
+}
+
+fn write_http_bytes_mode(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    csp: &str,
+    extra_headers: &str,
+    body: &[u8],
+    keep_alive: bool,
+) -> bool {
     let x_frame_options = if csp.contains("frame-ancestors 'none'") {
         "X-Frame-Options: DENY\r\n"
     } else {
         "X-Frame-Options: SAMEORIGIN\r\n"
     };
+    let conn_header = if keep_alive {
+        "Connection: keep-alive\r\nKeep-Alive: timeout=1, max=128\r\n"
+    } else {
+        "Connection: close\r\n"
+    };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nContent-Security-Policy: {csp}\r\n{x_frame_options}X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n{extra_headers}Connection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nContent-Security-Policy: {csp}\r\n{x_frame_options}X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n{extra_headers}{conn_header}\r\n",
         body.len()
     );
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body);
-    let _ = stream.flush();
-    let _ = stream.shutdown(std::net::Shutdown::Write);
-    let _ = stream.set_nonblocking(true);
-    let mut drain = [0u8; 1024];
-    while let Ok(n) = stream.read(&mut drain) {
-        if n == 0 {
-            break;
+    let wrote_ok = if body.len() <= SMALL_RESPONSE_COALESCE_BYTES {
+        let mut combined = Vec::with_capacity(head.len() + body.len());
+        combined.extend_from_slice(head.as_bytes());
+        combined.extend_from_slice(body);
+        stream.write_all(&combined).is_ok()
+    } else {
+        stream.write_all(head.as_bytes()).is_ok() && stream.write_all(body).is_ok()
+    };
+    let flushed_ok = wrote_ok && stream.flush().is_ok();
+    if !keep_alive || !flushed_ok {
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let _ = stream.set_nonblocking(true);
+        let mut drain = [0u8; 1024];
+        while let Ok(n) = stream.read(&mut drain) {
+            if n == 0 {
+                break;
+            }
         }
+        return false;
     }
+    true
 }
 
 fn write_http_413(stream: &mut TcpStream) {
@@ -177,14 +224,14 @@ fn write_http_400_framing(stream: &mut TcpStream) {
     );
 }
 
-fn apply_remaining_read_timeout(stream: &TcpStream, deadline: Instant) -> bool {
+fn apply_remaining_read_timeout(stream: &TcpStream, deadline: Instant, max_step: Duration) -> bool {
     let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
         return false;
     };
     if remaining.is_zero() {
         return false;
     }
-    let step_timeout = remaining.min(Duration::from_millis(1500));
+    let step_timeout = remaining.min(max_step);
     stream.set_read_timeout(Some(step_timeout)).is_ok()
 }
 
@@ -216,27 +263,36 @@ fn origin_of_host(host: Option<&str>, port: u16) -> String {
 
 /// Serves one file of the hwp-studio bundle (binary body, exact MIME type, iframe CSP). Anything
 /// that is not a plain file path inside the bundle, or a bundle that is not present, is a 404.
-fn write_bundle_file(stream: &mut TcpStream, request_path: &str, csp: &str) {
+fn write_bundle_file(
+    stream: &mut TcpStream,
+    request_path: &str,
+    csp: &str,
+    keep_alive: bool,
+) -> bool {
     let path_only = request_path.split(['?', '#']).next().unwrap_or("");
     let file =
         hwp_bundle::sanitize_relative_path(path_only).and_then(|rel| hwp_bundle::lookup(&rel));
     match file {
-        Some(file) => write_http_bytes(
+        Some(file) => write_http_bytes_mode(
             stream,
             "200 OK",
             file.content_type,
             csp,
             hwp_bundle::STUDIO_CORS_HEADER,
             &file.bytes,
+            keep_alive,
         ),
-        None => write_http_bytes(
-            stream,
-            "404 Not Found",
-            "application/json; charset=utf-8",
-            csp,
-            hwp_bundle::STUDIO_CORS_HEADER,
-            b"{\"status\":\"not_found\"}",
-        ),
+        None => {
+            write_http_bytes(
+                stream,
+                "404 Not Found",
+                "application/json; charset=utf-8",
+                csp,
+                hwp_bundle::STUDIO_CORS_HEADER,
+                b"{\"status\":\"not_found\"}",
+            );
+            false
+        }
     }
 }
 
@@ -265,11 +321,12 @@ fn header_end_after(buf: &[u8], before: usize) -> Option<usize> {
 fn read_until_headers(
     stream: &mut TcpStream,
     deadline: Instant,
+    max_step: Duration,
     buf: &mut Vec<u8>,
     chunk: &mut [u8],
 ) -> Result<usize, ReadStop> {
     loop {
-        if !apply_remaining_read_timeout(stream, deadline) {
+        if !apply_remaining_read_timeout(stream, deadline, max_step) {
             return Err(ReadStop::Drop);
         }
         let n = match stream.read(chunk) {
@@ -292,9 +349,11 @@ fn read_request_body(
     stream: &mut TcpStream,
     deadline: Instant,
     buf: &mut Vec<u8>,
-    chunk: &mut [u8],
     (header_end, content_length, body_limit): (usize, usize, usize),
 ) -> Result<(), ReadStop> {
+    if buf.len() >= header_end + content_length {
+        return Ok(());
+    }
     // Grow toward the declared length as bytes arrive; never pre-commit the full IPC budget
     // for a client that has only sent headers.
     buf.reserve(
@@ -302,11 +361,12 @@ fn read_request_body(
             .saturating_sub(buf.len())
             .min(MAX_HTTP_BODY_BYTES),
     );
+    let mut chunk = vec![0u8; READ_CHUNK_BYTES.min(content_length.max(HEADER_READ_STACK_BYTES))];
     while buf.len() < header_end + content_length {
-        if !apply_remaining_read_timeout(stream, deadline) {
+        if !apply_remaining_read_timeout(stream, deadline, Duration::from_millis(1500)) {
             return Err(ReadStop::Drop);
         }
-        let n = match stream.read(chunk) {
+        let n = match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return Err(ReadStop::Drop),
             Ok(n) => n,
         };
@@ -332,6 +392,8 @@ struct RequestHeaders {
     origin: Option<String>,
     /// The page's IPC client sent [`IPC_REQUEST_HEADER`].
     ipc_marker: bool,
+    /// Client requested `Connection: close`.
+    wants_close: bool,
 }
 
 /// Why the header block was refused.
@@ -387,6 +449,12 @@ fn parse_request_headers<'a>(
             }
         } else if key.eq_ignore_ascii_case(IPC_REQUEST_HEADER) {
             headers.ipc_marker = value == "1";
+        } else if key.eq_ignore_ascii_case("connection")
+            && value
+                .split(',')
+                .any(|tok| tok.trim().eq_ignore_ascii_case("close"))
+        {
+            headers.wants_close = true;
         }
     }
     Ok(headers)
@@ -424,135 +492,195 @@ fn is_ipc_path(path: &str) -> bool {
     path.split('?').next() == Some("/api/ipc")
 }
 
-fn handle_http_connection(stream: &mut TcpStream, port: u16, ipc_handler: &IpcDispatchFn) {
+fn handle_http_connection(
+    stream: &mut TcpStream,
+    port: u16,
+    ipc_handler: &IpcDispatchFn,
+    stop: &AtomicBool,
+) {
     let deadline = Instant::now() + MAX_CONNECTION_DURATION;
     let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
 
-    let mut buf = Vec::with_capacity(8192);
-    let mut chunk = vec![0u8; READ_CHUNK_BYTES];
-    let header_end = match read_until_headers(stream, deadline, &mut buf, &mut chunk) {
-        Ok(end) => end,
-        Err(stop) => return finish_read_stop(stream, stop),
-    };
+    let mut buf = Vec::with_capacity(2048);
+    let mut header_chunk = [0u8; HEADER_READ_STACK_BYTES];
 
-    let header_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
-    let mut lines = header_str.lines();
-    let Some(req_line) = lines.next() else {
-        return;
-    };
-    let mut parts = req_line.split_whitespace();
-    let method = parts.next().unwrap_or("GET");
-    let path = parts.next().unwrap_or("/");
-    let body_limit = if method == "POST" && is_ipc_path(path) {
-        MAX_IPC_HTTP_BODY_BYTES
-    } else {
-        MAX_HTTP_BODY_BYTES
-    };
-
-    let headers = match parse_request_headers(lines, body_limit) {
-        Ok(headers) => headers,
-        Err(HeaderError::TooLarge) => return write_http_413(stream),
-        Err(HeaderError::BadFraming) => return write_http_400_framing(stream),
-    };
-    if let Some(message) = forbidden_header_message(&headers, method, path, port) {
-        return write_http_response(
+    for req_index in 0..MAX_KEEP_ALIVE_REQUESTS {
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        buf.clear();
+        let header_step_timeout = if req_index == 0 {
+            Duration::from_millis(1500)
+        } else {
+            KEEP_ALIVE_IDLE_TIMEOUT
+        };
+        let header_end = match read_until_headers(
             stream,
-            "403 Forbidden",
-            "application/json; charset=utf-8",
-            message,
-        );
-    }
-    let content_length = headers.content_length;
-    if let Err(stop) = read_request_body(
-        stream,
-        deadline,
-        &mut buf,
-        &mut chunk,
-        (header_end, content_length, body_limit),
-    ) {
-        return finish_read_stop(stream, stop);
-    }
+            deadline,
+            header_step_timeout,
+            &mut buf,
+            &mut header_chunk,
+        ) {
+            Ok(end) => end,
+            Err(stop_reason) => return finish_read_stop(stream, stop_reason),
+        };
 
-    let body_slice = &buf[header_end..header_end + content_length];
+        let header_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+        let mut lines = header_str.lines();
+        let Some(req_line) = lines.next() else {
+            return;
+        };
+        let mut parts = req_line.split_whitespace();
+        let method = parts.next().unwrap_or("GET");
+        let path = parts.next().unwrap_or("/");
+        let version = parts.next().unwrap_or("HTTP/1.0");
+        let body_limit = if method == "POST" && is_ipc_path(path) {
+            MAX_IPC_HTTP_BODY_BYTES
+        } else {
+            MAX_HTTP_BODY_BYTES
+        };
 
-    if method == "GET" && path.starts_with(hwp_bundle::BUNDLE_URL_PREFIX) {
-        write_bundle_file(
+        let headers = match parse_request_headers(lines, body_limit) {
+            Ok(headers) => headers,
+            Err(HeaderError::TooLarge) => return write_http_413(stream),
+            Err(HeaderError::BadFraming) => return write_http_400_framing(stream),
+        };
+        if let Some(message) = forbidden_header_message(&headers, method, path, port) {
+            return write_http_response(
+                stream,
+                "403 Forbidden",
+                "application/json; charset=utf-8",
+                message,
+            );
+        }
+        let content_length = headers.content_length;
+        if let Err(stop_reason) = read_request_body(
             stream,
-            path,
-            &studio_csp_for_host(headers.host.as_deref(), port),
-        );
-        return;
-    }
+            deadline,
+            &mut buf,
+            (header_end, content_length, body_limit),
+        ) {
+            return finish_read_stop(stream, stop_reason);
+        }
 
-    // Document windows are addressed with launch parameters (`/?module=DOC&win=...`); routing ignores them.
-    let route = path.split('?').next().unwrap_or("/");
-    if method == "GET" {
-        if let Some((ct, bytes)) = webui_assets::static_binary_asset(route) {
-            let extra = if hwp_bundle::is_math_font_request_path(route) {
-                hwp_bundle::STUDIO_CORS_HEADER
-            } else {
-                ""
-            };
-            write_http_bytes(stream, "200 OK", ct, MAIN_CSP, extra, bytes);
+        // Only reuse the socket for clean, non-pipelined HTTP/1.1 static GETs within budget.
+        let allow_keep_alive = version == "HTTP/1.1"
+            && method == "GET"
+            && content_length == 0
+            && buf.len() == header_end
+            && !headers.wants_close
+            && req_index + 1 < MAX_KEEP_ALIVE_REQUESTS
+            && !stop.load(Ordering::Acquire);
+
+        let body_slice = &buf[header_end..header_end + content_length];
+
+        if method == "GET" && path.starts_with(hwp_bundle::BUNDLE_URL_PREFIX) {
+            let kept = write_bundle_file(
+                stream,
+                path,
+                &studio_csp_for_host(headers.host.as_deref(), port),
+                allow_keep_alive,
+            );
+            if kept {
+                continue;
+            }
+            return;
+        }
+
+        // Document windows are addressed with launch parameters (`/?module=DOC&win=...`); routing ignores them.
+        let route = path.split('?').next().unwrap_or("/");
+        if method == "GET" {
+            if let Some((ct, bytes)) = webui_assets::static_binary_asset(route) {
+                let extra = if hwp_bundle::is_math_font_request_path(route) {
+                    hwp_bundle::STUDIO_CORS_HEADER
+                } else {
+                    ""
+                };
+                if write_http_bytes_mode(
+                    stream,
+                    "200 OK",
+                    ct,
+                    MAIN_CSP,
+                    extra,
+                    bytes,
+                    allow_keep_alive,
+                ) {
+                    continue;
+                }
+                return;
+            }
+        }
+        let static_hit = if method == "GET" {
+            webui_assets::static_asset(route)
+        } else {
+            None
+        };
+        let (status, content_type, response_body) = match (method, route) {
+            ("GET", _) if static_hit.is_some() => {
+                let (ct, body) = static_hit.unwrap_or(("text/plain; charset=utf-8", ""));
+                ("200 OK", ct, Cow::Borrowed(body))
+            }
+            ("POST", "/api/ipc") => {
+                let dispatched = std::str::from_utf8(body_slice)
+                    .map_err(|_| {
+                        EasyOfficeError::InvalidArgument(
+                            "HTTP 본문이 유효한 UTF-8 문자열이 아닙니다.".to_string(),
+                        )
+                    })
+                    .and_then(parse_ipc_http_body)
+                    .and_then(|(cmd, payload)| ipc_handler(&cmd, &payload));
+                match dispatched {
+                    Ok(json) => (
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        Cow::Owned(json),
+                    ),
+                    Err(err) => {
+                        let escaped = EasyOfficeIpcRouter::escape_json_str(&err.to_string());
+                        (
+                            "400 Bad Request",
+                            "application/json; charset=utf-8",
+                            Cow::Owned(format!(
+                                "{{\"status\":\"error\",\"error\":\"{escaped}\",\"message\":\"{escaped}\"}}"
+                            )),
+                        )
+                    }
+                }
+            }
+            _ => (
+                "404 Not Found",
+                "application/json; charset=utf-8",
+                Cow::Borrowed("{\"status\":\"not_found\"}"),
+            ),
+        };
+
+        let keep_static = allow_keep_alive && status == "200 OK";
+        let kept = if route == hwp_bundle::MATH_EDITOR_ROUTE && status == "200 OK" {
+            let csp = math_editor_csp_for_host(headers.host.as_deref(), port);
+            write_http_bytes_mode(
+                stream,
+                status,
+                content_type,
+                &csp,
+                "",
+                response_body.as_bytes(),
+                keep_static,
+            )
+        } else {
+            write_http_bytes_mode(
+                stream,
+                status,
+                content_type,
+                MAIN_CSP,
+                "",
+                response_body.as_bytes(),
+                keep_static,
+            )
+        };
+        if !kept {
             return;
         }
     }
-    let static_hit = if method == "GET" {
-        webui_assets::static_asset(route)
-    } else {
-        None
-    };
-    let (status, content_type, response_body) = match (method, route) {
-        ("GET", _) if static_hit.is_some() => {
-            let (ct, body) = static_hit.unwrap_or(("text/plain; charset=utf-8", ""));
-            ("200 OK", ct, Cow::Borrowed(body))
-        }
-        ("POST", "/api/ipc") => {
-            let dispatched = std::str::from_utf8(body_slice)
-                .map_err(|_| {
-                    EasyOfficeError::InvalidArgument(
-                        "HTTP 본문이 유효한 UTF-8 문자열이 아닙니다.".to_string(),
-                    )
-                })
-                .and_then(parse_ipc_http_body)
-                .and_then(|(cmd, payload)| ipc_handler(&cmd, &payload));
-            match dispatched {
-                Ok(json) => (
-                    "200 OK",
-                    "application/json; charset=utf-8",
-                    Cow::Owned(json),
-                ),
-                Err(err) => {
-                    let escaped = EasyOfficeIpcRouter::escape_json_str(&err.to_string());
-                    (
-                        "400 Bad Request",
-                        "application/json; charset=utf-8",
-                        Cow::Owned(format!(
-                            "{{\"status\":\"error\",\"error\":\"{escaped}\",\"message\":\"{escaped}\"}}"
-                        )),
-                    )
-                }
-            }
-        }
-        _ => (
-            "404 Not Found",
-            "application/json; charset=utf-8",
-            Cow::Borrowed("{\"status\":\"not_found\"}"),
-        ),
-    };
-
-    if route == hwp_bundle::MATH_EDITOR_ROUTE && status == "200 OK" {
-        let csp = math_editor_csp_for_host(headers.host.as_deref(), port);
-        return write_http_bytes(
-            stream,
-            status,
-            content_type,
-            &csp,
-            "",
-            response_body.as_bytes(),
-        );
-    }
-    write_http_response(stream, status, content_type, &response_body);
 }
 
 pub fn serve_http_on_listener(listener: TcpListener, stop: Arc<AtomicBool>) {
@@ -568,6 +696,7 @@ pub fn serve_http_on_listener_with_handler(
     let _ = listener.set_nonblocking(true);
     let active_threads = Arc::new(AtomicUsize::new(0));
     let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
+    let mut idle_sleep_ms: u64 = 1;
 
     while !stop.load(Ordering::Acquire) {
         let mut idx = 0usize;
@@ -581,16 +710,19 @@ pub fn serve_http_on_listener_with_handler(
 
         match listener.accept() {
             Ok((mut stream, _)) => {
+                idle_sleep_ms = 1;
                 // BSD/macOS sockets inherit O_NONBLOCK from the listener; restore blocking mode so timeouts apply.
                 let _ = stream.set_nonblocking(false);
+                let _ = stream.set_nodelay(true);
                 if let Some(slot_guard) =
                     ConnectionSlotGuard::try_acquire(&active_threads, MAX_CONCURRENT_HTTP_THREADS)
                 {
                     let handler = Arc::clone(&ipc_handler);
+                    let worker_stop = Arc::clone(&stop);
                     workers.push(thread::spawn(move || {
                         let _guard = slot_guard;
                         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            handle_http_connection(&mut stream, bound_port, &*handler);
+                            handle_http_connection(&mut stream, bound_port, &*handler, &worker_stop);
                         }));
                         if outcome.is_err() {
                             let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
@@ -613,7 +745,8 @@ pub fn serve_http_on_listener_with_handler(
                 }
             }
             Err(ref err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(15));
+                thread::sleep(Duration::from_millis(idle_sleep_ms));
+                idle_sleep_ms = (idle_sleep_ms * 2).min(15);
             }
             Err(_) => {
                 thread::sleep(Duration::from_millis(15));
