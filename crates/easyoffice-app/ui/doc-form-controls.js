@@ -146,6 +146,12 @@
       if (!span || !editor.contains(span)) return;
       const ctrl = readControlFromNode(span);
       if (!ctrl || ctrl.kind === "text") return;
+      const review = host.__EASYOFFICE_DOC_REVIEW_PANE__;
+      if (review?.isEditingBlocked?.(editor) && editor.dataset?.eoProtection !== "forms") {
+        ev.preventDefault();
+        review.guardEditing?.(doc, editor);
+        return;
+      }
       ev.preventDefault();
       const mutate = () => {
         if (ctrl.kind === "checkbox") {
@@ -164,6 +170,7 @@
       if (!span || !editor.contains(span)) return;
       ev.preventDefault();
       ev.stopPropagation();
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(doc, editor)) return;
       openDialog(env, span);
     });
   }
@@ -174,6 +181,11 @@
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(doc);
     doc.getElementById("doc-form-kind")?.addEventListener("change", () => syncFieldVisibility(doc));
     doc.getElementById("btn-doc-form-ok")?.addEventListener("click", () => {
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(doc, doc.getElementById("doc-editor"))) {
+        editingNode = null;
+        kit.closeDialog("doc-form-dialog");
+        return;
+      }
       const kind = doc.getElementById("doc-form-kind")?.value || "checkbox";
       const name = String(doc.getElementById("doc-form-name")?.value || "").trim().slice(0, MAX_FIELD_LEN);
       let ctrl;
@@ -213,6 +225,11 @@
       if (fb) fb.textContent = "양식 컨트롤 적용 완료";
     });
     doc.getElementById("btn-doc-form-delete")?.addEventListener("click", () => {
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(doc, doc.getElementById("doc-editor"))) {
+        editingNode = null;
+        kit.closeDialog("doc-form-dialog");
+        return;
+      }
       if (editingNode && editingNode.parentNode) {
         const target = editingNode;
         const rm = () => {
@@ -236,6 +253,7 @@
   function openDialog(env, targetNode) {
     const doc = env?.document;
     if (!doc) return false;
+    if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(doc, doc.getElementById("doc-editor"))) return false;
     activeEnv = env;
     bindEditorInteractions(doc, env);
     bindDialogEvents(doc);

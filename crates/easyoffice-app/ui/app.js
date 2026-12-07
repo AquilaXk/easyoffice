@@ -422,6 +422,12 @@
 
   function handleDocEditorTableClick(e) {
     if ((activeModule !== "DOC" && activeModule !== "HWP") || host.__EASYOFFICE_DOC_READING_MODE__?.isOpen?.()) return;
+    if (activeModule === "DOC" && host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(document.getElementById("doc-editor"))) {
+      if (e.target.closest("#btn-doc-add-row, #btn-doc-merge-toggle, #btn-doc-eval-table")) {
+        setStatusFeedback("편집 제한이 적용된 문서입니다");
+      }
+      return;
+    }
     if (e.target.closest("#btn-doc-add-row")) {
       ribbonHistory.pushUndoSnapshot(false);
       workspacePanels.appendDocTableRow();

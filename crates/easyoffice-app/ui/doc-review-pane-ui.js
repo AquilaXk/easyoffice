@@ -109,6 +109,27 @@
 
   // ---- Restrict Editing (`편집 제한…`)
 
+  function syncEditableDescendants(editor, mode) {
+    const nodes = editor.querySelectorAll?.('[contenteditable="true"], [data-eo-protection-prev-editable]') || [];
+    const restore = !mode || mode === "trackedChanges";
+    for (const el of nodes) {
+      const allowForms = mode === "forms" && el.classList?.contains?.("eo-form-ctrl") && el.dataset?.eoForm === "text";
+      if (restore || allowForms) {
+        if (el.dataset.eoProtectionPrevEditable !== undefined) {
+          el.setAttribute("contenteditable", el.dataset.eoProtectionPrevEditable);
+          delete el.dataset.eoProtectionPrevEditable;
+        } else if (allowForms) {
+          el.setAttribute("contenteditable", "true");
+        }
+      } else {
+        if (el.dataset.eoProtectionPrevEditable === undefined) {
+          el.dataset.eoProtectionPrevEditable = el.getAttribute("contenteditable") || "true";
+        }
+        el.setAttribute("contenteditable", "false");
+      }
+    }
+  }
+
   function applyProtectionToEditor(document, editor, prot) {
     if (!editor) return;
     const active = Boolean(prot && prot.enforcement);
@@ -121,6 +142,7 @@
       } else {
         editor.setAttribute("contenteditable", "true");
       }
+      syncEditableDescendants(editor, null);
       if (badge) {
         badge.textContent = "";
         badge.hidden = true;
@@ -137,6 +159,7 @@
       editor.setAttribute("contenteditable", "true");
       editor.dataset.eoTrackChanges = "true";
     }
+    syncEditableDescendants(editor, prot.edit);
     if (badge) {
       badge.textContent = "편집 제한: " + (EDIT_LABELS[prot.edit] || prot.edit);
       badge.hidden = false;
@@ -148,14 +171,49 @@
     return mode === "readOnly" || mode === "comments" || mode === "forms";
   }
 
+  function guardEditing(document, editor) {
+    const ed = editor || document?.getElementById?.("doc-editor");
+    if (!isEditingBlocked(ed)) return false;
+    feedback(document, "편집 제한이 적용된 문서입니다");
+    return true;
+  }
+
   function isTrackChangesLocked(editor) {
     return editor?.dataset?.eoProtection === "trackedChanges";
   }
 
   function isUndoBlocked(document, target) {
+    const shell = document?.getElementById?.("app") || document?.querySelector?.(".app-shell");
+    const activeMod = shell?.dataset?.module;
+    if (activeMod && activeMod !== "DOC") return false;
     const editor = document?.getElementById?.("doc-editor");
     if (!isEditingBlocked(editor)) return false;
     return !target || target.scope !== "sheet";
+  }
+
+  function readActiveDocProtection(document, docTabStore, activeModule) {
+    const M = metaApi();
+    if (!M?.readWordMeta) return null;
+    const raw = activeModule === "DOC"
+      ? document?.getElementById?.("doc-editor")?.dataset?.eoWordMeta
+      : docTabStore?.DOC?.layoutStyle?.eoWordMeta;
+    return M.readWordMeta(raw)?.docProtection || null;
+  }
+
+  function applyProtectionToDocTab(docTab, prot) {
+    if (!docTab) return;
+    const M = metaApi();
+    if (!M?.readWordMeta || !M?.packWordMeta) return;
+    if (!docTab.layoutStyle) docTab.layoutStyle = {};
+    const wm = M.readWordMeta(docTab.layoutStyle.eoWordMeta);
+    if (prot) wm.docProtection = structuredClone(prot);
+    else delete wm.docProtection;
+    const packed = M.packWordMeta(wm);
+    if (packed) docTab.layoutStyle.eoWordMeta = packed;
+    else delete docTab.layoutStyle.eoWordMeta;
+    if (prot?.enforcement && prot.edit === "trackedChanges") {
+      docTab.layoutStyle.eoTrackChanges = "true";
+    }
   }
 
   function readProtection(editor) {
@@ -252,7 +310,10 @@
     updateReviewPaneSummary,
     setMarkupMode,
     isEditingBlocked,
+    guardEditing,
     isTrackChangesLocked,
     isUndoBlocked,
+    readActiveDocProtection,
+    applyProtectionToDocTab,
   };
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

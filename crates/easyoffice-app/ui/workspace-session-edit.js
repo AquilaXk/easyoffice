@@ -111,6 +111,7 @@
       const range = resolveActiveRange(mod, cmd === "clip-copy" && Boolean(document.getElementById("app")?.dataset?.docReading));
       const panels = getWorkspacePanels();
       if (cmd === "clip-paste") return runDocClipboardPaste(range);
+      if (mod === "DOC" && cmd === "clip-cut" && host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document)) return;
       const isPages = mod === "DOC" && document.getElementById("doc-editor")?.dataset?.eoDocFlavor === "pages";
       const cutVerb = mod === "HWP" ? "오려 두기" : isPages ? "오려두기" : "잘라내기";
       const cutObject = mod === "HWP" ? "오려 둘" : isPages ? "오려둘" : "잘라낼";

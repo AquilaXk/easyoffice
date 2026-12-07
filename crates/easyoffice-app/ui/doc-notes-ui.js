@@ -221,7 +221,19 @@
       return res;
     }
 
+    function commentEditBlocked(options) {
+      if (getActiveModule?.() === "SLIDE") return false;
+      const mode = editor()?.dataset?.eoProtection;
+      if (mode !== "readOnly" && mode !== "forms") return false;
+      if (options?.feedback !== false) setFeedback?.("편집 제한이 적용된 문서입니다");
+      return true;
+    }
+
     function insertNote(kind, text, options = {}) {
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(editor())) {
+        if (options.feedback !== false) setFeedback?.("편집 제한이 적용된 문서입니다");
+        return { changed: false };
+      }
       const normKind = kind === "endnote" ? "endnote" : "footnote";
       paneDismissed = false;
       const range = options.range || activeRange();
@@ -240,6 +252,7 @@
 
     function openNewCommentDialog() {
       if (!isCommentDocSurface() && getActiveModule?.() !== "SLIDE") return false;
+      if (commentEditBlocked()) return false;
       savedCommentRange = isCommentDocSurface() ? activeRange() : null;
       const dlg = document.getElementById("doc-comment-dialog");
       const input = document.getElementById("doc-comment-input");
@@ -252,6 +265,7 @@
     }
 
     function addComment(text, author, date, options = {}) {
+      if (commentEditBlocked(options)) return { changed: false };
       paneDismissed = false;
       const range = options.range || activeRange();
       const res = runMutation((root) => N.addCommentDom(root, range, text, author, date), options);
@@ -260,6 +274,7 @@
     }
 
     function deleteComment(id, options = {}) {
+      if (commentEditBlocked(options)) return { changed: false };
       const res = runMutation((root) => N.deleteCommentDom(root, id), options);
       if (res.changed && options.feedback !== false) setFeedback?.("삭제");
       return res;
@@ -365,6 +380,7 @@
 
     // 검토 ▸ 수락, 거부: the changes of the selection, or the one the caret is in; then the caret goes on to the next change.
     function resolveAtCaret(accept) {
+      if (revisionEditBlocked()) return { changed: false };
       const nav = host.__EASYOFFICE_DOC_REVIEW_NAV__;
       const range = activeRange();
       const ids = nav.idsAt(editor(), range);

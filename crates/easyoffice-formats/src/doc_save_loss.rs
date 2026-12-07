@@ -17,6 +17,10 @@ pub struct DocSaveLoss {
     /// The paragraph and block features of PD-401 that only DOCX writes: tab stops, paragraph borders and shading, drop
     /// caps, column separators and breaks, text boxes, equations (their text stays) and the styles of the user.
     pub word_blocks: usize,
+    /// Document theme (`word/theme/theme1.xml`, PD-471) dropped by non-DOCX formats.
+    pub doc_theme: usize,
+    /// Document edit restriction (`w:documentProtection`, PD-471) dropped by non-DOCX formats.
+    pub doc_protection: usize,
 }
 
 impl DocSaveLoss {
@@ -48,6 +52,18 @@ impl DocSaveLoss {
             out.push(format!(
                 "{label} 저장에서 빠진 탭 정지·문단 테두리와 음영·첫 글자 장식·단 구분선과 단 나누기·텍스트 상자·수식·사용자 스타일·인용 원본 {}곳",
                 self.word_blocks
+            ));
+        }
+        if self.doc_theme > 0 {
+            out.push(format!(
+                "{label} 저장에서 빠진 문서 테마 {}개",
+                self.doc_theme
+            ));
+        }
+        if self.doc_protection > 0 {
+            out.push(format!(
+                "{label} 저장에서 빠진 편집 제한 {}개",
+                self.doc_protection
             ));
         }
         out
@@ -144,8 +160,6 @@ fn word_features(doc: &RichDocument, format: DocumentFormat) -> usize {
         + usize::from(doc.page_frame.line_numbers.is_some())
         + usize::from(doc.page_frame.watermark.is_some())
         + usize::from(!keeps_hyphenation && doc.page_frame.hyphenation.is_some_and(|h| h.auto))
-        + usize::from(doc.theme.is_some())
-        + usize::from(doc.protection.is_some())
 }
 
 /// Counts what saving `doc` as `format` does not write; only the formats that cannot hold it lose anything.
@@ -161,18 +175,25 @@ pub fn doc_save_loss(doc: &RichDocument, format: DocumentFormat) -> DocSaveLoss 
             | DocumentFormat::Pdf
     );
     // DOCX and the formats that are not documents keep or never had them; ODT/HWPX keep fields, bookmarks, and header rows.
-    let (word_features, word_blocks) = if matches!(
+    let (word_features, word_blocks, doc_theme, doc_protection) = if matches!(
         format,
         DocumentFormat::Docx | DocumentFormat::Xlsx | DocumentFormat::Pptx
     ) {
-        (0, 0)
+        (0, 0, 0, 0)
     } else {
-        (word_features(doc, format), word_blocks(doc))
+        (
+            word_features(doc, format),
+            word_blocks(doc),
+            usize::from(doc.theme.is_some()),
+            usize::from(doc.protection.is_some()),
+        )
     };
     if !marks_lost {
         return DocSaveLoss {
             word_features,
             word_blocks,
+            doc_theme,
+            doc_protection,
             ..DocSaveLoss::default()
         };
     }
@@ -199,5 +220,7 @@ pub fn doc_save_loss(doc: &RichDocument, format: DocumentFormat) -> DocSaveLoss 
         first_page_frames,
         word_features,
         word_blocks,
+        doc_theme,
+        doc_protection,
     }
 }

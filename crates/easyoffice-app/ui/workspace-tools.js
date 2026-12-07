@@ -624,13 +624,12 @@
       });
     }
 
-    // Cut/copy/paste act on the live editor selection and the system clipboard
-    // (workspace-session.js); a missing selection never erases the whole paragraph.
+    const RESTRICTED_TABLE_ALLOW = new Set(["review-prev", "review-next", "note-next-footnote", "note-prev-footnote", "note-next-endnote", "note-prev-endnote", "note-show"]);
+    const docBlocked = (ed) => getActiveModule() === "DOC" && Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, ed));
     function execStudioClipboardCmd(cmd) {
       if (!cmd.startsWith("clip-")) return false;
-      if (typeof runStudioClipboardCommand === "function") {
-        void Promise.resolve(runStudioClipboardCommand(cmd, withDocStyleUndo)).catch(() => {});
-      }
+      if (cmd !== "clip-copy" && docBlocked()) return true;
+      if (typeof runStudioClipboardCommand === "function") void Promise.resolve(runStudioClipboardCommand(cmd, withDocStyleUndo)).catch(() => {});
       return true;
     }
 
@@ -646,7 +645,7 @@
     function execStudioParaCmd(cmd, fb, isDocMod, curMod, editor) {
       const list = PARA_LIST_CMDS[cmd], ind = PARA_INDENT_CMDS[cmd];
       if (!list && !ind && cmd !== "para-shape") return false;
-      if (!isDocMod) return true;
+      if (!isDocMod || docBlocked(editor)) return true;
       const isHwp = curMod === "HWP", isPages = !isHwp && editor?.dataset?.eoDocFlavor === "pages";
       if (list) {
         if (getDocRuns().toggleList(list[0]).changed) { computeSmartStats(); if (fb) fb.textContent = isHwp ? list[1] : list[2]; }
@@ -672,16 +671,16 @@
     function execStudioInsertModCmd(cmd, editor, _textTarget, fb, onStudioCmd, curMod, isDocMod) {
       const frameKind = PAGE_FRAME_COMMANDS[cmd];
       if (frameKind) {
-        if (isDocMod) deps.getDocPageFrame?.().open(frameKind);
+        if (isDocMod && !docBlocked(editor)) deps.getDocPageFrame?.().open(frameKind);
         return true;
       }
       const spec = INSERT_MOD_DISPATCH[cmd];
       if (!spec) return false;
       if (cmd === "mod-symbol") {
-        symbolDialog?.openSymbolDialog?.();
+        if (!docBlocked(editor)) symbolDialog?.openSymbolDialog?.();
         return true;
       }
-      if (!isDocMod) return true;
+      if (!isDocMod || docBlocked(editor)) return true;
       if (spec.target && (curMod === "HWP") === spec.hwp && typeof onStudioCmd === "function") {
         onStudioCmd(spec.target);
         return true;
@@ -744,7 +743,7 @@
       if (TOOL_DIALOGS[cmd]) openToolDialog(TOOL_DIALOGS[cmd]);
       const direct = STUDIO_DIRECT_ACTIONS[cmd];
       if (direct) return void studioActions[direct]?.();
-      if (getDocTable().handles(cmd)) return void getDocTable().run(cmd);
+      if (getDocTable().handles(cmd)) return void ((RESTRICTED_TABLE_ALLOW.has(cmd) || !docBlocked(editor)) && getDocTable().run(cmd));
       const redirectId = STUDIO_QUICK_REDIRECT[cmd];
       if (redirectId) return void document.getElementById(redirectId)?.click();
       if (TOOL_DIALOGS[cmd]) return;
@@ -757,39 +756,40 @@
       if (execStudioParaCmd(cmd, fb, isDocMod, curMod, editor)) return;
       if (host.__EASYOFFICE_DOC_WORD_COMMANDS__?.run(cmd, { editor, document, runs: getDocRuns(), module: curMod, slideDeckState, captureWorkspaceSnapshot, commitDeferredUndoSnapshot, invokeIpc })) return;
       if (execStudioInsertModCmd(cmd, editor, textTarget, fb, onStudioCmd, curMod, isDocMod)) return;
-      if (cmd === "font-dialog") return void (curMod === "DOC" && host.__EASYOFFICE_DOC_FONT_DIALOG__?.open(getDocRuns(), document));
+      if (cmd === "font-dialog") return void (curMod === "DOC" && !docBlocked(editor) && host.__EASYOFFICE_DOC_FONT_DIALOG__?.open(getDocRuns(), document));
       const runProp = { "home-strike": "strike", "home-superscript": "superscript", "home-subscript": "subscript" }[cmd];
-      if (runProp) return void ((curMod === "DOC" || (curMod === "HWP" && runProp === "strike")) && getDocRuns().toggle(runProp));
+      if (runProp) return void ((curMod === "DOC" ? !docBlocked(editor) : curMod === "HWP" && runProp === "strike") && getDocRuns().toggle(runProp));
       if (typeof onStudioCmd === "function") onStudioCmd(cmd);
     }
 
-    const applyStudioLineSpacing = (pct) => getDocRuns().setLineSpacing(pct);
+    const applyStudioLineSpacing = (pct) => { if (!docBlocked()) getDocRuns().setLineSpacing(pct); };
 
     // Font, size, color, highlight and strikethrough act on the selection only (run model).
     function bindCharacterRunControls() {
-      const runs = () => getDocRuns();
+      const editRuns = (fn) => { if (!docBlocked()) fn(getDocRuns()); };
       const sizeInput = document.getElementById("doc-font-size-input");
-      document.getElementById("doc-font-select")?.addEventListener("change", (ev) => runs().setFont(ev.target.value));
-      sizeInput?.addEventListener("change", () => runs().setSize(Number.parseFloat(sizeInput.value)));
+      document.getElementById("doc-font-select")?.addEventListener("change", (ev) => editRuns((r) => r.setFont(ev.target.value)));
+      sizeInput?.addEventListener("change", () => editRuns((r) => r.setSize(Number.parseFloat(sizeInput.value))));
       sizeInput?.addEventListener("keydown", (ev) => {
         if (ev.key !== "Enter") return;
         ev.preventDefault?.();
-        runs().setSize(Number.parseFloat(sizeInput.value));
+        editRuns((r) => r.setSize(Number.parseFloat(sizeInput.value)));
       });
-      document.getElementById("btn-size-up")?.addEventListener("click", () => runs().bumpSize(1));
-      document.getElementById("btn-size-down")?.addEventListener("click", () => runs().bumpSize(-1));
-      document.getElementById("btn-stylebar-strike")?.addEventListener("click", () => runs().toggle("strike"));
-      document.getElementById("btn-stylebar-sup")?.addEventListener("click", () => runs().toggle("superscript"));
-      document.getElementById("btn-stylebar-sub")?.addEventListener("click", () => runs().toggle("subscript"));
+      document.getElementById("btn-size-up")?.addEventListener("click", () => editRuns((r) => r.bumpSize(1)));
+      document.getElementById("btn-size-down")?.addEventListener("click", () => editRuns((r) => r.bumpSize(-1)));
+      document.getElementById("btn-stylebar-strike")?.addEventListener("click", () => editRuns((r) => r.toggle("strike")));
+      document.getElementById("btn-stylebar-sup")?.addEventListener("click", () => editRuns((r) => r.toggle("superscript")));
+      document.getElementById("btn-stylebar-sub")?.addEventListener("click", () => editRuns((r) => r.toggle("subscript")));
       const colorPicker = host.__EASYOFFICE_COLOR_PICKER__;
       [["btn-stylebar-textcolor", "doc-textcolor-host", "color", { remember: true }], ["btn-stylebar-highlight", "doc-highlight-host", "highlight", { clear: true }]].forEach(([btnId, hostId, prop, options]) => {
         const btn = document.getElementById(btnId);
-        btn?.addEventListener("click", () => runs().toggleColor(prop));
+        btn?.addEventListener("click", () => editRuns((r) => r.toggleColor(prop)));
         const hostEl = document.getElementById(hostId);
         if (!hostEl) return;
         colorPicker.setupColorPicker(hostEl, (color) => {
+          if (docBlocked()) return;
           if (btn) btn.style.borderBottomColor = color || "";
-          runs().setColor(prop, color);
+          getDocRuns().setColor(prop, color);
         }, options);
       });
     }
@@ -798,6 +798,7 @@
       if (!lsSelect) return;
       lsSelect.addEventListener("dblclick", (ev) => {
         ev.preventDefault?.();
+        if (docBlocked(editor)) return;
         const hostEl = lsSelect.parentElement?.classList?.contains?.("custom-select") ? lsSelect.parentElement : lsSelect;
         if (!hostEl?.parentElement) return;
         const input = document.createElement("input");
@@ -827,10 +828,10 @@
     }
 
     function bindStudioTypographyControls(editor) {
-      document.getElementById("doc-style-select")?.addEventListener("change", (ev) => getDocRuns().setStyle(ev.target.value));
+      document.getElementById("doc-style-select")?.addEventListener("change", (ev) => { if (!docBlocked(editor)) getDocRuns().setStyle(ev.target.value); });
       bindCharacterRunControls();
       const lsSelect = document.getElementById("doc-linespacing-select");
-      lsSelect?.addEventListener("change", () => host.__EASYOFFICE_DOC_LINE_SPACING__.chooseFromSelect(lsSelect, getDocRuns(), document));
+      lsSelect?.addEventListener("change", () => { if (!docBlocked(editor)) host.__EASYOFFICE_DOC_LINE_SPACING__.chooseFromSelect(lsSelect, getDocRuns(), document); });
       bindLineSpacingDoubleClick(editor, lsSelect);
       document.getElementById("btn-ls-up")?.addEventListener("click", () => {
         const cur = Number.parseInt(lsSelect?.value || "108", 10) || 108;
@@ -843,7 +844,7 @@
       [["doc-space-before-input", "before"], ["doc-space-after-input", "after"]].forEach(([id, which]) => {
         const input = document.getElementById(id);
         if (!input) return;
-        const apply = () => getDocRuns().setSpacing(which, Number.parseFloat(input.value));
+        const apply = () => { if (!docBlocked(editor)) getDocRuns().setSpacing(which, Number.parseFloat(input.value)); };
         input.addEventListener("change", apply);
         input.addEventListener("keydown", (ev) => {
           if (ev.key === "Enter") { ev.preventDefault?.(); apply(); }
@@ -937,7 +938,7 @@
         btn?.addEventListener("click", () => toggleEditorDatasetBtn(btn, editor, key));
       }
       for (const mode of ["left", "center", "right", "justify", "distribute", "divide"]) {
-        document.getElementById("btn-align-" + mode)?.addEventListener("click", () => getDocRuns().setAlign(mode));
+        document.getElementById("btn-align-" + mode)?.addEventListener("click", () => { if (!docBlocked(editor)) getDocRuns().setAlign(mode); });
       }
       const docGridBtn = document.getElementById("btn-toggle-doc-grid");
       if (docGridBtn && editor) docGridBtn.addEventListener("click", () => toggleDocManuscriptGrid(docGridBtn, editor));

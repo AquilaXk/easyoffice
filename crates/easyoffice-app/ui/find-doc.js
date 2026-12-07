@@ -173,6 +173,9 @@
 
     // `plan` is `[{ id, edits }]`; the text nodes are rewritten in place (run formatting stays) as one undo step.
     function replace(plan) {
+      if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, root)) {
+        return { replaced: 0, skipped: plan.reduce((sum, item) => sum + (item?.edits?.length || 0), 0) };
+      }
       return withUndo(() => {
         let count = 0;
         for (const { id: rec, edits } of plan) {

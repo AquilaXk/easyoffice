@@ -246,10 +246,10 @@ test("Pages window: textbox, mask with shape, mask with selection, and layout vi
   assert.equal(img.dataset.eoImageMask, "star5");
   assert.ok(img.style.clipPath.includes("polygon("));
 
-  // 3. Mask with selection (shape + image)
+  // 3. Mask with selection (shape + image) — uses real `dataset.eoShape` written by `renderDocShapeInto`
   const fig = h.document.createElement("figure");
   fig.className = "eo-doc-shape";
-  fig.dataset.eoShapeKind = "diamond";
+  fig.dataset.eoShape = "diamond";
   h.editor.appendChild(fig);
   h.host.__EASYOFFICE_DOC_OBJECT_LAYER__.setMultiSelection([img, fig], h.editor);
   await run(h, "image-mask-selection");
@@ -268,7 +268,7 @@ test("Regression: selection pane selects image API, locked image refuses delete/
   const a = addImage(h, "그림1");
   const fig = h.document.createElement("figure");
   fig.className = "eo-doc-shape";
-  fig.dataset.eoShapeKind = "ellipse";
+  fig.dataset.eoShape = "ellipse";
   h.editor.appendChild(fig);
 
   // Selection pane name button calls doc-image selectImage() and preserves eo-doc-obj-selected
@@ -356,4 +356,288 @@ test("Regression: selection pane selects image API, locked image refuses delete/
   assert.equal(h.editor.dataset.eoTrackChanges, "true");
   const toggleRes = h.host.__EASYOFFICE_DOC_NOTES_API__?.toggleTrackChanges?.(false);
   if (toggleRes) assert.equal(toggleRes.enabled, true, "trackedChanges protection refuses disabling tracking");
+});
+
+test("Regression: restrict editing blocks editable descendants, form/shape/chart/image handles, comments/reviews, select pane, toolbar/find-replace/table clicks, and preserves trackedChanges across undo without blocking other modules", async () => {
+  const h = await createRunHarness([p("보호 문서 본문")]);
+  const reviewPane = h.host.__EASYOFFICE_DOC_REVIEW_PANE__;
+  const notesApi = h.host.__EASYOFFICE_DOC_NOTES_API__;
+  const formApi = h.host.__EASYOFFICE_DOC_FORM_CONTROLS__;
+  const wordImg = h.host.__EASYOFFICE_DOC_WORD_IMAGE__;
+  const imgApi = h.host.__EASYOFFICE_DOC_IMAGE_API__;
+
+  // Insert editable descendants: textbox, shape with caption, text form control, checkbox form control, chart, image, table
+  const tb = h.document.createElement("div");
+  tb.className = "eo-textbox";
+  tb.setAttribute("contenteditable", "true");
+  tb.textContent = "상자";
+  h.editor.appendChild(tb);
+
+  const shape = h.document.createElement("figure");
+  shape.className = "eo-doc-shape";
+  shape.dataset.eoShape = "triangle";
+  const shapeText = h.document.createElement("p");
+  shapeText.className = "eo-doc-shape-text";
+  shapeText.setAttribute("contenteditable", "true");
+  shapeText.textContent = "도형 글자";
+  shape.appendChild(shapeText);
+  h.editor.appendChild(shape);
+
+  const chart = h.document.createElement("figure");
+  chart.className = "eo-doc-chart";
+  chart.dataset.eoChart = "column";
+  h.editor.appendChild(chart);
+
+  const textForm = h.document.createElement("span");
+  formApi.applyControlToElement(textForm, { kind: "text", name: "T1", value: "값", defaultText: "값" });
+  const checkForm = h.document.createElement("span");
+  formApi.applyControlToElement(checkForm, { kind: "checkbox", name: "C1", checked: false, label: "동의" });
+  h.editor.firstChild.appendChild(textForm);
+  h.editor.firstChild.appendChild(checkForm);
+
+  const img = addImage(h, "보호그림");
+  imgApi.selectImage(img);
+
+  // Add a comment and a tracked revision before restricting
+  notesApi.addComment("기존 메모", "작성자", "2026-12-07");
+  const commentCardId = Number(h.editor.querySelector("[data-eo-comments] > article")?.dataset?.eoCommentId);
+  assert.ok(commentCardId >= 1);
+  const ins = h.document.createElement("ins");
+  ins.dataset.eoRevId = "9";
+  ins.dataset.eoRevAuthor = "작성자";
+  ins.textContent = "추적삽입";
+  h.editor.firstChild.appendChild(ins);
+
+  // Add inline table with row/merge buttons
+  const tbl = h.document.createElement("table");
+  const tbody = h.document.createElement("tbody");
+  tbody.id = "doc-table-body";
+  const tr = h.document.createElement("tr");
+  tr.id = "doc-table-sum-row";
+  const td1 = h.document.createElement("td");
+  td1.textContent = "A";
+  const td2 = h.document.createElement("td");
+  td2.textContent = "B";
+  tr.appendChild(td1);
+  tr.appendChild(td2);
+  tbody.appendChild(tr);
+  tbl.appendChild(tbody);
+  const addRowBtn = h.document.createElement("button");
+  addRowBtn.id = "btn-doc-add-row";
+  const mergeBtn = h.document.createElement("button");
+  mergeBtn.id = "btn-doc-merge-toggle";
+  tbl.appendChild(addRowBtn);
+  tbl.appendChild(mergeBtn);
+  h.editor.appendChild(tbl);
+
+  // 1) Apply readOnly restriction
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-enable").checked = true;
+  byId(h, "doc-restrict-edit").value = "readOnly";
+  byId(h, "doc-restrict-pass").value = "pw1";
+  h.userClick(byId(h, "btn-doc-restrict-start"));
+  await flushAsyncTurns(10);
+
+  // Descendants disabled under readOnly
+  assert.equal(tb.getAttribute("contenteditable"), "false", "textbox contenteditable must be false in readOnly");
+  assert.equal(shapeText.getAttribute("contenteditable"), "false", "shape text contenteditable must be false in readOnly");
+  assert.equal(textForm.getAttribute("contenteditable"), "false", "text form control contenteditable must be false in readOnly");
+
+  // Form click & dblclick blocked in readOnly
+  checkForm.dispatchEvent({ type: "click", bubbles: true, target: checkForm, preventDefault() {}, stopPropagation() {} });
+  assert.equal(checkForm.dataset.eoFormChecked, "false", "checkbox click must be blocked in readOnly");
+  checkForm.dispatchEvent({ type: "dblclick", bubbles: true, target: checkForm, preventDefault() {}, stopPropagation() {} });
+  assert.equal(byId(h, "doc-form-dialog").open, false, "form dblclick dialog must be blocked in readOnly");
+
+  // Shape/chart dblclick blocked in readOnly
+  shape.dispatchEvent({ type: "dblclick", bubbles: true, target: shape, preventDefault() {}, stopPropagation() {} });
+  assert.equal(byId(h, "doc-shape-dialog").open, false, "shape dblclick dialog must be blocked in readOnly");
+  chart.dispatchEvent({ type: "dblclick", bubbles: true, target: chart, preventDefault() {}, stopPropagation() {} });
+  assert.equal(byId(h, "doc-chart-dialog").open, false, "chart dblclick dialog must be blocked in readOnly");
+
+  // Image rotate/crop handle drag blocked in readOnly
+  const rotHandle = h.document.createElement("span");
+  rotHandle.dataset.rotateHandle = "";
+  let dragged = false;
+  wordImg.onHandleDown(h.document, rotHandle, { clientX: 10, clientY: 10, preventDefault() { dragged = true; }, stopPropagation() {} });
+  assert.equal(dragged, false, "rotate handle drag must be blocked in readOnly");
+
+  // Comments blocked in readOnly
+  assert.equal(notesApi.openNewCommentDialog(), false, "openNewCommentDialog must be blocked in readOnly");
+  assert.equal(notesApi.addComment("금지 메모").changed, false, "addComment must be blocked in readOnly");
+  assert.equal(notesApi.deleteComment(commentCardId).changed, false, "deleteComment must be blocked in readOnly");
+
+  // Selection pane mutation buttons disabled and rejected in readOnly
+  await run(h, "doc-obj-select-pane");
+  assert.equal(byId(h, "btn-doc-select-front").disabled, true, "select pane front button disabled in readOnly");
+  assert.equal(byId(h, "btn-doc-select-back").disabled, true, "select pane back button disabled in readOnly");
+  assert.equal(byId(h, "btn-doc-select-hide-all").disabled, true, "select pane hide-all button disabled in readOnly");
+  assert.equal(byId(h, "btn-doc-select-show-all").disabled, true, "select pane show-all button disabled in readOnly");
+  const selectRowBtns = byId(h, "doc-select-list").querySelectorAll("button");
+  assert.equal(selectRowBtns[1].disabled, true, "row lock button disabled in readOnly");
+  assert.equal(selectRowBtns[2].disabled, true, "row hide button disabled in readOnly");
+  h.userClick(byId(h, "btn-doc-select-hide-all"));
+  await flushAsyncTurns(4);
+  assert.equal(img.dataset.eoObjHidden, undefined, "hide-all must not mutate hidden state in readOnly");
+  byId(h, "doc-select-dialog").close();
+
+  // Toolbar controls & table clicks blocked in readOnly
+  const firstP = h.editor.firstChild;
+  const selRange = h.document.createRange();
+  selRange.setStart(firstP.firstChild, 0);
+  selRange.setEnd(firstP.firstChild, 2);
+  h.host.getSelection().removeAllRanges();
+  h.host.getSelection().addRange(selRange);
+  h.document.dispatchEvent({ type: "selectionchange" });
+  const fontSel = byId(h, "doc-font-select");
+  if (fontSel) {
+    fontSel.value = "돋움";
+    fontSel.dispatchEvent({ type: "change", bubbles: true });
+    assert.equal(Array.from(firstP.querySelectorAll("span")).some((s) => s.style?.fontFamily === "돋움"), false, "font select blocked in readOnly");
+  }
+  const styleSel = byId(h, "doc-style-select");
+  if (styleSel) {
+    styleSel.value = "제목 1";
+    styleSel.dispatchEvent({ type: "change", bubbles: true });
+    assert.equal(h.editor.firstChild.tagName, "P", "style select blocked in readOnly");
+  }
+  await run(h, "para-bullet");
+  assert.equal(h.editor.querySelector("ul"), null, "para-bullet blocked in readOnly");
+  h.userClick(byId(h, "btn-align-center"));
+  await flushAsyncTurns(4);
+  assert.notEqual(firstP.style.textAlign, "center", "align-center blocked in readOnly");
+  const rowsBefore = tbody.children.length;
+  addRowBtn.dispatchEvent({ type: "click", bubbles: true, target: addRowBtn });
+  assert.equal(tbody.children.length, rowsBefore, "table add-row click blocked in readOnly");
+  mergeBtn.dispatchEvent({ type: "click", bubbles: true, target: mergeBtn });
+  assert.equal(td1.colSpan || 1, 1, "table merge click blocked in readOnly");
+
+  // find-doc replace blocked in readOnly
+  const docRuns = h.host.__EASYOFFICE_DOC_RUNS_UI__;
+  const findSrc = h.host.__EASYOFFICE_CREATE_DOC_FIND_SOURCE__({ root: h.editor, document: h.document, env: h.host, withUndo: docRuns.withUndo });
+  const blocks = [];
+  findSrc.sync({ setBlocks(b) { blocks.push(...b); }, updateBlock() {} });
+  const hit = blocks.find((b) => b.text.includes("보호"));
+  assert.ok(hit);
+  const repRes = findSrc.replace([{ id: hit.id, edits: [{ start: 0, end: 2, replacement: "변경" }] }]);
+  assert.equal(repRes.replaced, 0, "find-doc replace must be blocked in readOnly");
+  assert.ok(h.editor.textContent.includes("보호"), "find-doc text must stay unchanged in readOnly");
+  findSrc.dispose();
+
+  // isUndoBlocked only blocks when active module is DOC (not SLIDE/PDF/BOARD/BASE)
+  assert.equal(reviewPane.isUndoBlocked(h.document, { scope: "workspace" }), true, "DOC undo blocked in readOnly");
+  byId(h, "app").dataset.module = "SLIDE";
+  assert.equal(reviewPane.isUndoBlocked(h.document, { scope: "workspace" }), false, "SLIDE undo must NOT be blocked by DOC readOnly");
+  byId(h, "app").dataset.module = "PDF";
+  assert.equal(reviewPane.isUndoBlocked(h.document, { scope: "workspace" }), false, "PDF undo must NOT be blocked by DOC readOnly");
+  byId(h, "app").dataset.module = "BOARD";
+  assert.equal(reviewPane.isUndoBlocked(h.document, { scope: "workspace" }), false, "BOARD undo must NOT be blocked by DOC readOnly");
+  byId(h, "app").dataset.module = "BASE";
+  assert.equal(reviewPane.isUndoBlocked(h.document, { scope: "workspace" }), false, "BASE undo must NOT be blocked by DOC readOnly");
+  byId(h, "app").dataset.module = "DOC";
+
+  // End-to-end SLIDE undo while DOC is readOnly must undo SLIDE and keep DOC readOnly intact
+  await h.host.__EASYOFFICE_ACTIVATE_MODULE__("SLIDE");
+  await flushAsyncTurns(6);
+  const slideTotal = () => Number(/\/\s*(\d+)/.exec(byId(h, "slide-meta-status")?.textContent || "")?.[1] || 0);
+  const slidesBefore = slideTotal();
+  assert.ok(slidesBefore >= 1, "initial slide count present");
+  h.userClick(byId(h, "btn-add-slide"));
+  await flushAsyncTurns(6);
+  assert.equal(slideTotal(), slidesBefore + 1, "slide added while DOC is readOnly");
+  await run(h, "studio-undo");
+  await flushAsyncTurns(10);
+  assert.equal(slideTotal(), slidesBefore, "SLIDE undo must succeed while DOC is readOnly");
+  await h.host.__EASYOFFICE_ACTIVATE_MODULE__("DOC");
+  await flushAsyncTurns(6);
+  assert.equal(h.editor.dataset.eoProtection, "readOnly", "DOC readOnly protection must stay intact after SLIDE undo");
+
+  // Re-bind live references after DOC tab restore
+  const tb2 = h.editor.querySelector(".eo-textbox");
+  const shapeText2 = h.editor.querySelector(".eo-doc-shape-text");
+  const textForm2 = h.editor.querySelector('.eo-form-ctrl[data-eo-form="text"]');
+  const checkForm2 = h.editor.querySelector('.eo-form-ctrl[data-eo-form="checkbox"]');
+  const ins2 = h.editor.querySelector('ins[data-eo-rev-id="9"]');
+
+  // Unlock readOnly -> descendants restored
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-pass").value = "pw1";
+  h.userClick(byId(h, "btn-doc-restrict-stop"));
+  await flushAsyncTurns(10);
+  assert.equal(tb2.getAttribute("contenteditable"), "true", "textbox contenteditable restored after unlock");
+  assert.equal(shapeText2.getAttribute("contenteditable"), "true", "shape text contenteditable restored after unlock");
+  assert.equal(textForm2.getAttribute("contenteditable"), "true", "text form control restored after unlock");
+
+  // 2) Forms mode: only text form control stays editable; checkbox click works; textbox/shape/comments/form-dblclick blocked
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-enable").checked = true;
+  byId(h, "doc-restrict-edit").value = "forms";
+  byId(h, "doc-restrict-pass").value = "";
+  h.userClick(byId(h, "btn-doc-restrict-start"));
+  await flushAsyncTurns(10);
+  assert.equal(tb2.getAttribute("contenteditable"), "false", "textbox disabled in forms mode");
+  assert.equal(shapeText2.getAttribute("contenteditable"), "false", "shape text disabled in forms mode");
+  assert.equal(textForm2.getAttribute("contenteditable"), "true", "text form control remains editable in forms mode");
+  checkForm2.dispatchEvent({ type: "click", bubbles: true, target: checkForm2, preventDefault() {}, stopPropagation() {} });
+  assert.equal(checkForm2.dataset.eoFormChecked, "true", "checkbox fill click allowed in forms mode");
+  assert.equal(notesApi.openNewCommentDialog(), false, "comments blocked in forms mode");
+  assert.equal(notesApi.addComment("금지").changed, false, "addComment blocked in forms mode");
+
+  // Unlock forms mode
+  await run(h, "doc-restrict-editing");
+  h.userClick(byId(h, "btn-doc-restrict-stop"));
+  await flushAsyncTurns(10);
+
+  // 3) Comments mode: comments allowed, descendants disabled
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-enable").checked = true;
+  byId(h, "doc-restrict-edit").value = "comments";
+  byId(h, "doc-restrict-pass").value = "";
+  h.userClick(byId(h, "btn-doc-restrict-start"));
+  await flushAsyncTurns(10);
+  assert.equal(tb2.getAttribute("contenteditable"), "false", "textbox disabled in comments mode");
+  assert.equal(textForm2.getAttribute("contenteditable"), "false", "text form disabled in comments mode");
+  assert.equal(notesApi.addComment("허용 메모").changed, true, "addComment allowed in comments mode");
+  await run(h, "doc-restrict-editing");
+  h.userClick(byId(h, "btn-doc-restrict-stop"));
+  await flushAsyncTurns(10);
+
+  // 4) trackedChanges with password: review-accept/reject (resolveAtCaret) blocked AND Ctrl+Z undo preserves protection & password!
+  // Create a pre-protection undo snapshot first
+  docRuns.withUndo(() => {
+    h.editor.firstChild.firstChild.data = "보호 전 수정";
+    return { changed: true };
+  });
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-enable").checked = true;
+  byId(h, "doc-restrict-edit").value = "trackedChanges";
+  byId(h, "doc-restrict-pass").value = "trackSecret";
+  h.userClick(byId(h, "btn-doc-restrict-start"));
+  await flushAsyncTurns(10);
+
+  // Place caret inside <ins> and try review-accept / review-reject
+  const revRange = h.document.createRange();
+  revRange.setStart(ins2.firstChild, 1);
+  revRange.setEnd(ins2.firstChild, 1);
+  h.host.getSelection().removeAllRanges();
+  h.host.getSelection().addRange(revRange);
+  assert.equal(notesApi.run("review-accept").changed, false, "review-accept must be blocked in trackedChanges protection");
+  assert.equal(notesApi.run("review-reject").changed, false, "review-reject must be blocked in trackedChanges protection");
+  assert.ok(h.editor.querySelector('ins[data-eo-rev-id="9"]'), "revision must stay intact");
+
+  // Run workspace undo (Ctrl+Z) -> must NOT remove trackedChanges protection or password hash!
+  await run(h, "studio-undo");
+  await flushAsyncTurns(10);
+  assert.equal(h.editor.dataset.eoProtection, "trackedChanges", "undo must not clear trackedChanges protection");
+  assert.equal(h.editor.dataset.eoTrackChanges, "true", "undo must keep track changes enabled under trackedChanges protection");
+  const afterUndoMeta = h.host.__EASYOFFICE_SAVE_DOC_META__.wordMetaPayload(h.editor.dataset.eoWordMeta);
+  assert.equal(afterUndoMeta.docProtection?.edit, "trackedChanges", "undo must preserve docProtection in eoWordMeta");
+  assert.ok(afterUndoMeta.docProtection?.passwordHash, "undo must preserve passwordHash in eoWordMeta");
+
+  // Wrong password still rejected after undo
+  await run(h, "doc-restrict-editing");
+  byId(h, "doc-restrict-pass").value = "wrongPass";
+  h.userClick(byId(h, "btn-doc-restrict-stop"));
+  await flushAsyncTurns(8);
+  assert.equal(h.editor.dataset.eoProtection, "trackedChanges", "wrong password still refused after undo");
 });

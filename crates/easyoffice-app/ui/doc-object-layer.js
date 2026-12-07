@@ -63,6 +63,8 @@
     const el = document?.getElementById?.("status-command-feedback");
     if (el) el.textContent = text;
   };
+  const editingBlocked = (env) => Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.isEditingBlocked?.(env?.editor));
+  const guardEdit = (env) => Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(env?.document, env?.editor));
 
   function ensureObjId(el) {
     if (!el.dataset.eoObjId) el.dataset.eoObjId = "obj-" + String(objIdSeq++);
@@ -159,6 +161,7 @@
   }
 
   function reorderObjects(env, mode) {
+    if (guardEdit(env)) return false;
     const targets = activeObjects(env);
     if (targets.length === 0) return feedback(env.document, "정렬할 개체를 선택합니다");
     if (hasLocked(targets)) return feedback(env.document, "잠긴 개체는 이동할 수 없습니다");
@@ -198,6 +201,7 @@
   }
 
   function alignObjects(env, dir) {
+    if (guardEdit(env)) return false;
     const targets = activeObjects(env);
     if (targets.length === 0) return feedback(env.document, "맞출 개체를 선택합니다");
     if (hasLocked(targets)) return feedback(env.document, "잠긴 개체는 정렬할 수 없습니다");
@@ -230,6 +234,7 @@
   }
 
   function distributeObjects(env, axis) {
+    if (guardEdit(env)) return false;
     const targets = activeObjects(env);
     const pool = targets.length >= 3 ? targets : listObjects(env.editor).map((o) => o.el);
     if (pool.length < 3) return feedback(env.document, "간격을 배분하려면 개체 3개 이상이 필요합니다");
@@ -268,6 +273,7 @@
   }
 
   function groupObjects(env) {
+    if (guardEdit(env)) return false;
     const targets = activeObjects(env);
     if (targets.length < 2) return feedback(env.document, "그룹화할 개체 2개 이상을 선택합니다");
     if (hasLocked(targets)) return feedback(env.document, "잠긴 개체는 그룹화할 수 없습니다");
@@ -282,6 +288,7 @@
   }
 
   function ungroupObjects(env) {
+    if (guardEdit(env)) return false;
     const targets = activeObjects(env).filter((el) => el.dataset?.eoObjGroup);
     if (targets.length === 0) return feedback(env.document, "그룹화된 개체가 없습니다");
     if (hasLocked(targets)) return feedback(env.document, "잠긴 개체는 그룹 해제할 수 없습니다");
@@ -294,6 +301,7 @@
   }
 
   function regroupObjects(env) {
+    if (guardEdit(env)) return false;
     const live = lastGroupMembers.filter((el) => env.editor?.contains?.(el));
     if (live.length < 2) return feedback(env.document, "다시 그룹화할 개체가 없습니다");
     setMultiSelection(live, env.editor);
@@ -301,6 +309,7 @@
   }
 
   function toggleLockObjects(env) {
+    if (guardEdit(env)) return false;
     const targets = activeObjects(env);
     if (targets.length === 0) return feedback(env.document, "잠글 개체를 선택합니다");
     const nextLock = !targets.every((el) => el.dataset?.eoObjLocked === "1");
@@ -316,6 +325,7 @@
   }
 
   function toggleHiddenObject(env, el) {
+    if (guardEdit(env)) return false;
     const nextHidden = el.dataset.eoObjHidden !== "1";
     env.runs.withUndo(() => {
       if (nextHidden) el.dataset.eoObjHidden = "1";
@@ -331,6 +341,11 @@
     const list = document.getElementById("doc-select-list");
     const status = document.getElementById("doc-select-status");
     if (!list) return;
+    const blocked = editingBlocked(env);
+    for (const id of ["btn-doc-select-front", "btn-doc-select-back", "btn-doc-select-show-all", "btn-doc-select-hide-all"]) {
+      const btn = document.getElementById(id);
+      if (btn) btn.disabled = blocked;
+    }
     const items = listObjects(env.editor).sort((a, b) => (b.z !== a.z ? b.z - a.z : b.domIdx - a.domIdx));
     const rows = items.map((item) => {
       const row = document.createElement("div");
@@ -358,9 +373,11 @@
       const lockBtn = document.createElement("button");
       lockBtn.type = "button";
       lockBtn.className = "dialog-btn";
+      lockBtn.disabled = blocked;
       const locked = item.el.dataset.eoObjLocked === "1";
       lockBtn.textContent = locked ? "잠금 해제" : "잠금";
       lockBtn.addEventListener("click", () => {
+        if (guardEdit(env)) return;
         setPrimarySelection(item.el);
         toggleLockObjects(env);
         renderSelectPane(env, document);
@@ -368,10 +385,12 @@
       const eyeBtn = document.createElement("button");
       eyeBtn.type = "button";
       eyeBtn.className = "dialog-btn";
+      eyeBtn.disabled = blocked;
       const hidden = item.el.dataset.eoObjHidden === "1";
       eyeBtn.textContent = hidden ? "표시" : "숨기기";
       eyeBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
       eyeBtn.addEventListener("click", () => {
+        if (guardEdit(env)) return;
         toggleHiddenObject(env, item.el);
         renderSelectPane(env, document);
       });
@@ -390,14 +409,17 @@
     const kit = host.__EASYOFFICE_CREATE_SHEET_DIALOG_KIT__(document);
     let env = env0;
     document.getElementById("btn-doc-select-front")?.addEventListener("click", () => {
+      if (guardEdit(env)) return;
       reorderObjects(env, "forward");
       renderSelectPane(env, document);
     });
     document.getElementById("btn-doc-select-back")?.addEventListener("click", () => {
+      if (guardEdit(env)) return;
       reorderObjects(env, "backward");
       renderSelectPane(env, document);
     });
     document.getElementById("btn-doc-select-show-all")?.addEventListener("click", () => {
+      if (guardEdit(env)) return;
       const items = listObjects(env.editor);
       if (items.length === 0) return;
       env.runs.withUndo(() => {
@@ -410,6 +432,7 @@
       renderSelectPane(env, document);
     });
     document.getElementById("btn-doc-select-hide-all")?.addEventListener("click", () => {
+      if (guardEdit(env)) return;
       const items = listObjects(env.editor);
       if (items.length === 0) return;
       env.runs.withUndo(() => {
@@ -432,6 +455,7 @@
   // ---- Shape Mask (`도형으로 마스크…` / `선택 항목으로 마스크`)
 
   function applyMaskToPicture(env, img, maskShape) {
+    if (guardEdit(env)) return false;
     if (!img) return false;
     if (img.dataset?.eoObjLocked === "1") {
       feedback(env.document, "잠긴 개체는 수정할 수 없습니다");
@@ -478,6 +502,7 @@
   }
 
   function maskWithSelection(env) {
+    if (guardEdit(env)) return false;
     const objects = activeObjects(env);
     const img = objects.find((el) => el.tagName === "IMG") || imgApi()?.selected?.();
     const shape = objects.find((el) => el.classList?.contains?.("eo-doc-shape")) || env.editor?.querySelector?.("figure.eo-doc-shape");
@@ -489,7 +514,7 @@
       feedback(env.document, "잠긴 개체는 마스크할 수 없습니다");
       return false;
     }
-    const shapeKind = shape.dataset?.eoShapeKind || "ellipse";
+    const shapeKind = shape.dataset?.eoShape || shape.dataset?.eoShapeKind || "ellipse";
     const maskShape = SHAPE_TO_MASK[shapeKind] || "ellipse";
     const layout = M().imageLayoutOf(img);
     if (maskShape === "none") delete layout.maskShape;

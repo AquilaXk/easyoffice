@@ -146,6 +146,7 @@
 
   // `doc-image.js` binds the handles of the selection frame to this (`handle` is the span that was pressed).
   function onHandleDown(document, handle, ev) {
+    if (host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, document?.getElementById?.("doc-editor"))) return;
     const img = api()?.selected?.();
     if (!img || img.dataset?.eoObjLocked === "1") return;
     if (handle.dataset.rotateHandle !== undefined) dragRotation(document, img, ev);

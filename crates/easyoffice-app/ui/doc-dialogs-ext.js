@@ -357,8 +357,11 @@
       fig.replaceChildren(svg, cap);
     }
 
+    const isDocEditBlocked = () => Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, $("doc-editor")));
+
     function openShapeDialog(existingFig) {
       bind();
+      if (isDocEditBlocked()) return;
       editingShapeFig = existingFig?.classList?.contains?.("eo-doc-shape") ? existingFig : null;
       const ds = editingShapeFig?.dataset || {};
       if ($("doc-shape-type")) $("doc-shape-type").value = SHAPE_KINDS.has(ds.eoShape) ? ds.eoShape : "roundRect";
@@ -381,7 +384,11 @@
 
     function applyShapeDialog() {
       const editor = $("doc-editor");
-      if (!editor) return;
+      if (!editor || isDocEditBlocked()) {
+        editingShapeFig = null;
+        closeDialog?.("doc-shape-dialog");
+        return;
+      }
       const kindRaw = $("doc-shape-type")?.value || "roundRect";
       const spec = {
         kind: SHAPE_KINDS.has(kindRaw) ? kindRaw : "roundRect",
@@ -497,6 +504,7 @@
 
     function openChartDialog(existingFig) {
       bind();
+      if (isDocEditBlocked()) return;
       editingChartFig = existingFig?.classList?.contains?.("eo-doc-chart") ? existingFig : null;
       const ds = editingChartFig?.dataset || {};
       if ($("doc-chart-type")) $("doc-chart-type").value = ds.eoChart || "column";
@@ -515,7 +523,11 @@
 
     function applyChartDialog() {
       const editor = $("doc-editor");
-      if (!editor) return;
+      if (!editor || isDocEditBlocked()) {
+        editingChartFig = null;
+        closeDialog?.("doc-chart-dialog");
+        return;
+      }
       const chartType = $("doc-chart-type")?.value || "column";
       const legendRaw = $("doc-chart-legend")?.value || "right";
       const legend = CHART_LEGENDS.has(legendRaw) ? legendRaw : "right";
@@ -634,6 +646,7 @@
         const target = editingShapeFig;
         editingShapeFig = null;
         closeDialog?.("doc-shape-dialog");
+        if (isDocEditBlocked()) return;
         if (target && target.parentNode) {
           withDocStyleUndo(() => { target.remove(); computeSmartStats(); renderModuleOutline(getActiveModule()); });
           setFeedback?.("도형 삭제 완료");
@@ -644,6 +657,7 @@
         const target = editingChartFig;
         editingChartFig = null;
         closeDialog?.("doc-chart-dialog");
+        if (isDocEditBlocked()) return;
         if (target && target.parentNode) {
           withDocStyleUndo(() => { target.remove(); computeSmartStats(); renderModuleOutline(getActiveModule()); });
           setFeedback?.("차트 삭제 완료");
@@ -653,12 +667,14 @@
         const shapeFig = ev.target?.closest?.("figure.eo-doc-shape");
         if (shapeFig && !ev.target?.closest?.(".eo-doc-shape-text")) {
           ev.preventDefault();
+          if (isDocEditBlocked()) return;
           openShapeDialog(shapeFig);
           return;
         }
         const chartFig = ev.target?.closest?.("figure.eo-doc-chart");
         if (chartFig) {
           ev.preventDefault();
+          if (isDocEditBlocked()) return;
           openChartDialog(chartFig);
         }
       });

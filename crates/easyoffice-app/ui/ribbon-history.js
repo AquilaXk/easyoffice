@@ -258,7 +258,15 @@
     function restoreSnapshotStores(snap, sheetController, keepProtections, adopt) {
       const currentSheets = Object.keys(sheetDataStore);
       if (snap.docTabs) {
-        docTabStore.DOC = snap.docTabs.DOC ? structuredClone(snap.docTabs.DOC) : null;
+        const reviewPane = host.__EASYOFFICE_DOC_REVIEW_PANE__;
+        const curDocProt = keepProtections ? reviewPane?.readActiveDocProtection?.(document, docTabStore, getActiveModule()) : undefined;
+        const lockDocContent = Boolean(keepProtections && curDocProt?.enforcement && (curDocProt.edit === "readOnly" || curDocProt.edit === "comments" || curDocProt.edit === "forms"));
+        if (!lockDocContent || !docTabStore.DOC) {
+          docTabStore.DOC = snap.docTabs.DOC ? structuredClone(snap.docTabs.DOC) : null;
+        }
+        if (keepProtections && docTabStore.DOC && curDocProt !== undefined) {
+          reviewPane?.applyProtectionToDocTab?.(docTabStore.DOC, curDocProt);
+        }
         docTabStore.HWP = snap.docTabs.HWP ? structuredClone(snap.docTabs.HWP) : null;
       }
       if (snap.sheets) {
@@ -599,7 +607,18 @@
     const SHEET_PAGE_COMMANDS = new Set(["sheet-layout-paper", "sheet-layout-orientation", "sheet-layout-margins"]);
     const DIALOG_COMMANDS = new Set(["sheet-insert-table", "sheet-mod-pivot", "sheet-mod-condfmt", "sheet-insert-link", "sheet-mod-freeze", "sheet-review-comment", "pdf-mod-highlight", "doc-mod-toc", "document-review-comment", "slide-mod-master"]);
 
+    function isDocRestrictedRibbonBlocked(cmdId, mod) {
+      if (mod !== "DOC") return false;
+      if (!cmdId.startsWith("document-") && !cmdId.startsWith("doc-mod-")) return false;
+      if (cmdId === "document-review-comment" || cmdId === "document-review-track") return false;
+      if (cmdId.includes("-view-") || cmdId.endsWith("-review-verify") || cmdId.endsWith("-review-stats") || cmdId.endsWith("-manuscript")) return false;
+      return Boolean(host.__EASYOFFICE_DOC_REVIEW_PANE__?.guardEditing?.(document, document.getElementById("doc-editor")));
+    }
+
     function executeTrackedRibbonCommand(cmdId, options = {}) {
+      if (isDocRestrictedRibbonBlocked(cmdId, options.targetModule || getActiveModule())) {
+        return Promise.resolve(null);
+      }
       // The highlight command asks for its phrase, kind and color first; the dialog's 확인 runs it again with them.
       if (cmdId === "pdf-mod-highlight" && !options.highlight) {
         getWorkspacePanels().openPdfHighlightDialog();

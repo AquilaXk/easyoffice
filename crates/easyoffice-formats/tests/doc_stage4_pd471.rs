@@ -148,19 +148,70 @@ fn non_docx_save_loss_reports_theme_protection_and_image_arrange() {
         })),
         ..RichDocument::default()
     };
-    assert_eq!(doc_save_loss(&doc, DocumentFormat::Docx).word_features, 0);
+    let docx_loss = doc_save_loss(&doc, DocumentFormat::Docx);
+    assert_eq!(
+        (
+            docx_loss.word_features,
+            docx_loss.doc_theme,
+            docx_loss.doc_protection
+        ),
+        (0, 0, 0)
+    );
+    assert!(docx_loss.warnings("DOCX").is_empty());
     for fmt in [
         DocumentFormat::Odt,
         DocumentFormat::Hwpx,
         DocumentFormat::Rtf,
         DocumentFormat::Pdf,
     ] {
+        let loss = doc_save_loss(&doc, fmt);
         assert_eq!(
-            doc_save_loss(&doc, fmt).word_features,
-            3,
-            "format {fmt:?} must warn on image arrange + theme + protection"
+            (loss.word_features, loss.doc_theme, loss.doc_protection),
+            (1, 1, 1),
+            "format {fmt:?} must warn separately on image arrange, theme, and protection"
+        );
+        let warnings = loss.warnings("OUT");
+        assert!(
+            warnings.iter().any(|w| w.contains("그림 배치 1곳")),
+            "{fmt:?}: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("문서 테마 1개")),
+            "{fmt:?}: {warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("편집 제한 1개")),
+            "{fmt:?}: {warnings:?}"
         );
     }
+
+    // Theme + protection alone must NOT produce a misleading "그림 배치" warning.
+    let meta_only = RichDocument {
+        theme: Some(Box::new(sample_theme())),
+        protection: Some(Box::new(RichDocumentProtection {
+            edit: RichEditRestriction::ReadOnly,
+            enforcement: true,
+            password_hash: None,
+            salt: None,
+        })),
+        ..RichDocument::default()
+    };
+    let meta_loss = doc_save_loss(&meta_only, DocumentFormat::Odt);
+    assert_eq!(
+        (
+            meta_loss.word_features,
+            meta_loss.doc_theme,
+            meta_loss.doc_protection
+        ),
+        (0, 1, 1)
+    );
+    let meta_warnings = meta_loss.warnings("ODT");
+    assert!(
+        meta_warnings.iter().all(|w| !w.contains("그림 배치")),
+        "{meta_warnings:?}"
+    );
+    assert!(meta_warnings.iter().any(|w| w.contains("문서 테마 1개")));
+    assert!(meta_warnings.iter().any(|w| w.contains("편집 제한 1개")));
 }
 
 #[test]
