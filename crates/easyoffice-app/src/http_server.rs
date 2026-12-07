@@ -22,7 +22,7 @@ pub const MAX_IPC_HTTP_BODY_BYTES: usize = 16 * 1_048_576;
 pub const MAX_CONCURRENT_HTTP_THREADS: usize = 32;
 pub const MAX_CONNECTION_DURATION: Duration = Duration::from_secs(3);
 const MAX_KEEP_ALIVE_REQUESTS: usize = 128;
-const KEEP_ALIVE_IDLE_TIMEOUT: Duration = Duration::from_millis(200);
+const KEEP_ALIVE_IDLE_TIMEOUT: Duration = Duration::from_millis(1100);
 const HEADER_READ_STACK_BYTES: usize = 4096;
 const SMALL_RESPONSE_COALESCE_BYTES: usize = 64 * 1024;
 
@@ -563,13 +563,15 @@ fn handle_http_connection(
             return finish_read_stop(stream, stop_reason);
         }
 
-        // Only reuse the socket for clean, non-pipelined HTTP/1.1 static GETs within budget.
+        // Only reuse the socket for clean, non-pipelined HTTP/1.1 static GETs while enough
+        // connection lifetime remains to honor the advertised `Keep-Alive: timeout=1` window.
         let allow_keep_alive = version == "HTTP/1.1"
             && method == "GET"
             && content_length == 0
             && buf.len() == header_end
             && !headers.wants_close
             && req_index + 1 < MAX_KEEP_ALIVE_REQUESTS
+            && deadline.saturating_duration_since(Instant::now()) > KEEP_ALIVE_IDLE_TIMEOUT
             && !stop.load(Ordering::Acquire);
 
         let body_slice = &buf[header_end..header_end + content_length];
