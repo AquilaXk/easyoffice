@@ -115,11 +115,26 @@
       return currentCustomColors() ? "custom" : COLOR_SCHEMES[0].id;
     }
 
+    function currentCustomFont() {
+      const cur = defaultFont()?.get?.();
+      if (!cur || !cur.name) return null;
+      const hit = FONT_SCHEMES.find((f) => f.fontName === cur.name && f.sizePt === cur.size);
+      return hit
+        ? null
+        : {
+            id: "custom",
+            name: `현재 통합 문서 글꼴 (${cur.name})`,
+            fontName: cur.name,
+            sizePt: cur.size,
+            colPx: cur.colPx,
+          };
+    }
+
     function detectFontId() {
       const cur = defaultFont()?.get?.();
       if (!cur) return FONT_SCHEMES[0].id;
-      const hit = FONT_SCHEMES.find((f) => f.fontName === cur.name);
-      return hit ? hit.id : FONT_SCHEMES[0].id;
+      const hit = FONT_SCHEMES.find((f) => f.fontName === cur.name && f.sizePt === cur.size);
+      return hit ? hit.id : "custom";
     }
 
     function resolveColorScheme(colorId) {
@@ -130,9 +145,17 @@
       return findScheme(COLOR_SCHEMES, colorId);
     }
 
+    function resolveFontScheme(fontId) {
+      if (fontId === "custom") {
+        const custom = currentCustomFont();
+        if (custom) return custom;
+      }
+      return findScheme(FONT_SCHEMES, fontId);
+    }
+
     function renderPreview(colorId, fontId, effectId) {
       const cs = resolveColorScheme(colorId);
-      const fs = findScheme(FONT_SCHEMES, fontId);
+      const fs = resolveFontScheme(fontId);
       const ef = findScheme(EFFECT_PRESETS, effectId);
       const box = $("sheet-theme-preview");
       if (box) {
@@ -156,17 +179,18 @@
 
     async function applyThemeSelection({ colorId, fontId, effectId }) {
       const cs = resolveColorScheme(colorId);
-      const fs = findScheme(FONT_SCHEMES, fontId);
+      const fs = resolveFontScheme(fontId);
       const ef = findScheme(EFFECT_PRESETS, effectId);
       const nextColors = cs.id === "office" ? null : [...cs.colors];
       const nextFont = fs.fontName === "맑은 고딕" && fs.sizePt === 11 ? null : { name: fs.fontName, size: fs.sizePt };
+      const nextColPx = fs.id === "custom" && Number.isInteger(fs.colPx) ? fs.colPx : defaultFont()?.STANDARD_COL_PX;
       activeEffectId = ef.id;
       await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
         const step = sheetHistory.begin({ parts: ["workbookTheme", "defaultFont"] });
         tableStyle()?.setTheme?.(nextColors);
-        defaultFont()?.set?.(nextFont, defaultFont()?.STANDARD_COL_PX, document);
+        defaultFont()?.set?.(nextFont, nextColPx, document);
         sheetHistory.commit(step);
       });
       refreshWindowFromModel?.();
@@ -181,9 +205,12 @@
       const custom = currentCustomColors();
       const colorOpts = COLOR_SCHEMES.map((c) => [c.id, c.name]);
       if (custom) colorOpts.unshift(["custom", "현재 통합 문서 색"]);
+      const customFont = currentCustomFont();
+      const fontOpts = FONT_SCHEMES.map((f) => [f.id, f.name]);
+      if (customFont) fontOpts.unshift(["custom", customFont.name]);
       kit.fillOptions("sheet-theme-preset", THEMES.map((t) => [t.id, t.name]));
       kit.fillOptions("sheet-theme-colors", colorOpts);
-      kit.fillOptions("sheet-theme-fonts", FONT_SCHEMES.map((f) => [f.id, f.name]));
+      kit.fillOptions("sheet-theme-fonts", fontOpts);
       kit.fillOptions("sheet-theme-effects", EFFECT_PRESETS.map((e) => [e.id, e.name]));
       const colorId = detectColorId();
       const fontId = detectFontId();

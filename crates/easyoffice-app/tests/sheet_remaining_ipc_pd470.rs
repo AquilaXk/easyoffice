@@ -199,6 +199,43 @@ fn data_analysis_ipc_runs_and_rejects_hostile_inputs() {
     );
     assert!(bad.is_err());
 
+    // Explicit null numeric parameters fail closed instead of falling back to defaults
+    for (tool, range1, range2, field) in [
+        ("anovaSingle", "A1:B5", "", "alpha"),
+        ("descriptive", "A1:A5", "", "confidencePct"),
+        ("movingAverage", "A1:A5", "", "interval"),
+        ("exponentialSmoothing", "A1:A5", "", "damping"),
+        ("tTestPaired", "A1:A5", "B1:B5", "hypothesizedMeanDiff"),
+    ] {
+        let r2_part = if range2.is_empty() {
+            String::new()
+        } else {
+            format!(r#""inputRange2": "{range2}","#)
+        };
+        let null_param = EasyOfficeIpcRouter::dispatch_for_owner(
+            "evaluate_sheet",
+            &format!(
+                r#"{{
+                    "sessionAction": "whatIf",
+                    "session": "{sid}",
+                    "sheet": "Sheet1",
+                    "job": "da-null-{field}",
+                    "op": "dataAnalysis",
+                    "tool": "{tool}",
+                    "inputRange": "{range1}",
+                    {r2_part}
+                    "labels": true,
+                    "{field}": null
+                }}"#
+            ),
+            "pd470-test",
+        );
+        assert!(
+            null_param.is_err(),
+            "explicit null {field} for {tool} must fail closed"
+        );
+    }
+
     let _ = dispatch(
         "evaluate_sheet",
         &format!(r#"{{"sessionAction":"close","session":"{sid}"}}"#),

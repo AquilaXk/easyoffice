@@ -239,3 +239,83 @@ fn analysis_enforces_fail_closed_limits_and_cancellation() {
     );
     assert!(matches!(r, Err(WhatIfError::Cancelled)));
 }
+
+#[test]
+fn correlation_covariance_and_paired_ttest_align_rows_when_blanks_differ() {
+    let mut wb = WorkbookEngine::new();
+    let s = wb.add_sheet("Sparse");
+    // Row 0: labels
+    // Row 1: (10, 20)  -> valid pair #1
+    // Row 2: ("", 999) -> A blank, B outlier (must NOT pair with A's row 3)
+    // Row 3: (30, "")  -> A has 30, B blank (must NOT pair with B's row 2)
+    // Row 4: (40, 80)  -> valid pair #2
+    // Row 5: (50, 100) -> valid pair #3
+    // Aligned pairs: (10,20), (40,80), (50,100) => exact Y = 2*X (r = 1.0)
+    // Mean(X) = 100/3, Mean(Y) = 200/3
+    // Pop Cov(X,Y) = [(-70/3)(-140/3) + (20/3)(40/3) + (50/3)(100/3)] / 3 = (9800+800+5000)/27 = 15600/27 = 5200/9
+    s.set_cell("A1", "X").unwrap();
+    s.set_cell("B1", "Y").unwrap();
+    s.set_cell("A2", "10").unwrap();
+    s.set_cell("B2", "20").unwrap();
+    s.set_cell("B3", "999").unwrap();
+    s.set_cell("A4", "30").unwrap();
+    s.set_cell("A5", "40").unwrap();
+    s.set_cell("B5", "80").unwrap();
+    s.set_cell("A6", "50").unwrap();
+    s.set_cell("B6", "100").unwrap();
+
+    // 1. Correlation must use aligned pairs only -> r = 1.0 (misaligned pairing with 999 yields negative r)
+    let corr = run_analysis(
+        &wb,
+        &req(AnalysisTool::Correlation, rect("Sparse", 0, 0, 5, 1), None),
+        None,
+    )
+    .unwrap();
+    assert!(
+        (num_at(&corr.rows, 2, 1) - 1.0).abs() < 1e-12,
+        "expected exact r=1.0 on aligned pairs, got {:?}",
+        corr.rows[2][1]
+    );
+
+    // 2. Covariance must use aligned pairs only -> 5200 / 9
+    let cov = run_analysis(
+        &wb,
+        &req(AnalysisTool::Covariance, rect("Sparse", 0, 0, 5, 1), None),
+        None,
+    )
+    .unwrap();
+    let expected_cov = 5200.0 / 9.0;
+    assert!(
+        (num_at(&cov.rows, 2, 1) - expected_cov).abs() < 1e-9,
+        "expected cov={expected_cov}, got {:?}",
+        cov.rows[2][1]
+    );
+
+    // 3. Paired t-test must use aligned pairs (n = 3, mean1 = 100/3, mean2 = 200/3, corr = 1.0)
+    let paired = run_analysis(
+        &wb,
+        &req(
+            AnalysisTool::TTestPaired,
+            rect("Sparse", 0, 0, 5, 0),
+            Some(rect("Sparse", 0, 1, 5, 1)),
+        ),
+        None,
+    )
+    .unwrap();
+    assert!((num_at(&paired.rows, 3, 1) - 100.0 / 3.0).abs() < 1e-9);
+    assert!((num_at(&paired.rows, 3, 2) - 200.0 / 3.0).abs() < 1e-9);
+    assert!((num_at(&paired.rows, 5, 1) - 3.0).abs() < 1e-12); // count == 3
+    assert!((num_at(&paired.rows, 6, 1) - 1.0).abs() < 1e-12); // pearson r == 1.0
+
+    // 4. Paired t-test rejects mismatched range lengths fail-closed
+    let mismatched = run_analysis(
+        &wb,
+        &req(
+            AnalysisTool::TTestPaired,
+            rect("Sparse", 0, 0, 5, 0),
+            Some(rect("Sparse", 0, 1, 4, 1)),
+        ),
+        None,
+    );
+    assert!(matches!(mismatched, Err(WhatIfError::Invalid(_))));
+}

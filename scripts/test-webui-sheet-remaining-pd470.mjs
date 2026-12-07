@@ -544,3 +544,169 @@ test("PD-470 보강: 분석 시트 이름 정제(: 제거)·범위 출력 보호
   await flushAsyncTurns(10);
   assert.match(get(h, "sheet-page-layout-info").textContent, /가로/);
 });
+
+test("PD-470 리뷰 결함 회귀: 범위 출력 빈 구분행 Undo 복원·비유효 숫자 거부·이중클릭 잠금·32열 피벗 오류·사용자 글꼴 보존", async () => {
+  const h = await openSheet((body) => {
+    if (body.op === "dataAnalysis") {
+      return {
+        title: "분산 분석: 일원 배치법",
+        rows: [
+          [{ h: "요약" }, { h: "값" }],
+          [],
+          [{ t: "F 비" }, { n: 12.5 }],
+        ],
+      };
+    }
+    return { status: "ok" };
+  });
+  const win = h.document.defaultView;
+  const layoutApi = win.__EASYOFFICE_SHEET_LAYOUT__;
+  const analysisApi = win.__EASYOFFICE_SHEET_ANALYSIS__;
+
+  // 1. Invalid numeric inputs are rejected fail-closed BEFORE any whatIf IPC request
+  const invalidCases = [
+    { tool: "anovaSingle", inputRange: "A1:B4", alpha: "abc" },
+    { tool: "anovaSingle", inputRange: "A1:B4", alpha: "0.01x" },
+    { tool: "anovaSingle", inputRange: "A1:B4", alpha: "NaN" },
+    { tool: "anovaSingle", inputRange: "A1:B4", alpha: "Infinity" },
+    { tool: "anovaSingle", inputRange: "A1:B4", alpha: "" },
+    { tool: "descriptive", inputRange: "A1:A4", confidence: "   " },
+    { tool: "movingAverage", inputRange: "A1:A4", interval: "2.5" },
+    { tool: "movingAverage", inputRange: "A1:A4", interval: "abc" },
+    { tool: "exponentialSmoothing", inputRange: "A1:A4", damping: "" },
+    { tool: "tTestPaired", inputRange: "A1:A4", inputRange2: "B1:B4", alpha: "0.05", hypothesizedMeanDiff: "Infinity" },
+  ];
+  for (const spec of invalidCases) {
+    const res = await analysisApi.runAnalysis(spec);
+    assert.equal(res.ok, false, `must reject invalid numeric input: ${JSON.stringify(spec)}`);
+  }
+  assert.equal(h.requests.length, 0, "no IPC call should be dispatched for invalid numeric inputs");
+
+  // 2. outputMode === "range" with existing cell on empty separator row (E2) restores E2 on Ctrl+Z undo
+  const setCell = (ref, val) => {
+    h.document.querySelector(`#pane-sheet td[data-cell="${ref}"]`).textContent = val;
+  };
+  setCell("E1", "기존제목");
+  setCell("E2", "보존될기존셀");
+  setCell("F2", "옆구분셀");
+  setCell("E3", "");
+  setCell("F3", "");
+  await flushAsyncTurns(10);
+
+  const rangeRes = await analysisApi.runAnalysis({
+    tool: "anovaSingle",
+    inputRange: "A1:B4",
+    labels: true,
+    alpha: "0.05",
+    outputMode: "range",
+    outputRange: "Sheet1!E1",
+  });
+  await flushAsyncTurns(20);
+  assert.equal(rangeRes.ok, true);
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="E1"]')?.textContent, "요약");
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="E2"]')?.textContent, "");
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="F3"]')?.textContent, "12.5");
+
+  await undo(h);
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="E1"]')?.textContent, "기존제목");
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="E2"]')?.textContent, "보존될기존셀");
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="F2"]')?.textContent, "옆구분셀");
+  assert.equal(h.document.querySelector('#pane-sheet td[data-cell="F3"]')?.textContent, "");
+
+  // 3. Forecast sheet OK button rapid double-click creates only 1 forecast sheet
+  setCell("A1", "월");
+  setCell("B1", "매출");
+  for (let i = 1; i <= 4; i += 1) {
+    setCell("A" + (i + 1), String(i));
+    setCell("B" + (i + 1), String(i * 100));
+  }
+  await flushAsyncTurns(10);
+  await act(h, "forecast-sheet");
+  get(h, "sheet-forecast-timeline").value = "A1:A5";
+  get(h, "sheet-forecast-values").value = "B1:B5";
+  get(h, "sheet-forecast-steps").value = "2";
+  h.userClick(get(h, "btn-sheet-forecast-ok"));
+  h.userClick(get(h, "btn-sheet-forecast-ok"));
+  await flushAsyncTurns(40);
+  const fcTabs = [...h.document.querySelectorAll(".sheet-tab-btn[data-sheet-tab]")]
+    .map((b) => b.dataset.sheetTab)
+    .filter((name) => name.startsWith("예측 시트"));
+  assert.equal(fcTabs.length, 1, "rapid double-click must create only 1 forecast sheet");
+  assert.equal(get(h, "btn-sheet-forecast-ok").disabled, false);
+
+  // Switch back to Sheet1 for pivot chart & theme checks
+  h.userClick(h.document.querySelector('.sheet-tab-btn[data-sheet-tab="Sheet1"]'));
+  await flushAsyncTurns(15);
+
+  // 4. Pivot chart OK button rapid double-click creates only 1 chart, and >32 cols shows status error cleanly
+  layoutApi.setCharts("Sheet1", []);
+  layoutApi.setPivots("Sheet1", [
+    {
+      name: "PivotNormal",
+      cacheId: 1,
+      sourceSheet: "Sheet1",
+      sourceRange: "A1:B5",
+      hasHeader: true,
+      location: "D1:E5",
+      fieldNames: ["월", "매출"],
+      rowFields: [0],
+      colFields: [],
+      filterFields: [],
+      valueFields: [{ col: 1, agg: "sum", label: "합계: 매출" }],
+      filters: [],
+      slicers: [],
+    },
+    {
+      name: "PivotWide",
+      cacheId: 2,
+      sourceSheet: "Sheet1",
+      sourceRange: "A1:B5",
+      hasHeader: true,
+      location: "A1:AH4",
+      fieldNames: ["월", "매출"],
+      rowFields: [0],
+      colFields: [],
+      filterFields: [],
+      valueFields: [{ col: 1, agg: "sum", label: "합계: 매출" }],
+      filters: [],
+      slicers: [],
+    },
+  ]);
+  await act(h, "insert-pivot-chart");
+  get(h, "sheet-pchart-source").value = "PivotNormal";
+  h.userClick(get(h, "btn-sheet-pchart-ok"));
+  h.userClick(get(h, "btn-sheet-pchart-ok"));
+  await flushAsyncTurns(40);
+  assert.equal(layoutApi.chartsOf("Sheet1").length, 1, "rapid double-click must insert only 1 pivot chart");
+
+  // Error thrown inside createChartModel is caught and surfaced in dialog status without unhandled rejection
+  await act(h, "insert-pivot-chart");
+  get(h, "sheet-pchart-source").value = "PivotWide";
+  const typeSelect = get(h, "sheet-pchart-type");
+  const badOpt = h.document.createElement("option");
+  badOpt.value = "unsupported-kind";
+  badOpt.textContent = "unsupported";
+  typeSelect.appendChild(badOpt);
+  typeSelect.value = "unsupported-kind";
+  h.userClick(get(h, "btn-sheet-pchart-ok"));
+  await flushAsyncTurns(30);
+  assert.equal(get(h, "sheet-pivot-chart-dialog").open, true, "dialog remains open when createChartModel throws");
+  assert.match(get(h, "sheet-pchart-status").textContent, /지원하지 않는 차트 종류/);
+  assert.equal(get(h, "btn-sheet-pchart-ok").disabled, false);
+  get(h, "sheet-pivot-chart-dialog").close();
+
+  // 5. Custom workbook defaultFont outside the 6 presets is preserved when changing only theme colors
+  const defaultFont = win.__EASYOFFICE_SHEET_DEFAULT_FONT__;
+  const themeApi = win.__EASYOFFICE_SHEET_THEME__;
+  defaultFont.set({ name: "Arial", size: 12 }, 80, h.document);
+  themeApi.open();
+  assert.equal(get(h, "sheet-theme-fonts").value, "custom");
+  get(h, "sheet-theme-colors").value = "facet";
+  get(h, "sheet-theme-colors").dispatchEvent({ type: "change", target: get(h, "sheet-theme-colors") });
+  h.userClick(get(h, "btn-sheet-theme-ok"));
+  await flushAsyncTurns(25);
+  assert.equal(win.__EASYOFFICE_SHEET_TABLE_STYLE__.themeColors()[4], "90c226");
+  assert.equal(defaultFont.get()?.name, "Arial");
+  assert.equal(defaultFont.get()?.size, 12);
+  assert.equal(defaultFont.get()?.colPx, 80);
+});

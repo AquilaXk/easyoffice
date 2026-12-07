@@ -160,6 +160,21 @@
       });
     }
 
+    function parseFiniteParam(raw, { integer = false } = {}) {
+      if (typeof raw === "number") {
+        if (!Number.isFinite(raw)) return null;
+        if (integer && !Number.isInteger(raw)) return null;
+        return raw;
+      }
+      if (raw === null || raw === undefined) return null;
+      const text = String(raw).trim();
+      if (!text) return null;
+      const v = Number(text);
+      if (!Number.isFinite(v)) return null;
+      if (integer && !Number.isInteger(v)) return null;
+      return v;
+    }
+
     async function runAnalysis(spec) {
       if (!engine) return { ok: false, error: "분석 엔진을 사용할 수 없습니다." };
       const meta = toolMeta(spec.tool);
@@ -178,11 +193,31 @@
         chartOutput: Boolean(spec.chartOutput && meta.hasChart),
       };
       if (meta.needs2 && inputRange2) req.inputRange2 = inputRange2;
-      if (meta.hasAlpha) req.alpha = Number(spec.alpha);
-      if (meta.hasConf) req.confidencePct = Number(spec.confidence);
-      if (meta.hasInterval) req.interval = Math.trunc(Number(spec.interval));
-      if (meta.hasDamp) req.damping = Number(spec.damping);
-      if (meta.hasMeanDiff) req.hypothesizedMeanDiff = Number(spec.hypothesizedMeanDiff);
+      if (meta.hasAlpha) {
+        const alpha = parseFiniteParam(spec.alpha);
+        if (alpha === null) return { ok: false, error: "유의 수준(알파)에 올바른 숫자를 입력하세요." };
+        req.alpha = alpha;
+      }
+      if (meta.hasConf) {
+        const confidence = parseFiniteParam(spec.confidence);
+        if (confidence === null) return { ok: false, error: "신뢰 수준에 올바른 숫자를 입력하세요." };
+        req.confidencePct = confidence;
+      }
+      if (meta.hasInterval) {
+        const interval = parseFiniteParam(spec.interval, { integer: true });
+        if (interval === null) return { ok: false, error: "간격에 올바른 정수를 입력하세요." };
+        req.interval = interval;
+      }
+      if (meta.hasDamp) {
+        const damping = parseFiniteParam(spec.damping);
+        if (damping === null) return { ok: false, error: "감쇠 계수에 올바른 숫자를 입력하세요." };
+        req.damping = damping;
+      }
+      if (meta.hasMeanDiff) {
+        const meanDiff = parseFiniteParam(spec.hypothesizedMeanDiff);
+        if (meanDiff === null) return { ok: false, error: "가설 평균차에 올바른 숫자를 입력하세요." };
+        req.hypothesizedMeanDiff = meanDiff;
+      }
 
       let targetMode = spec.outputMode === "range" ? "range" : "newSheet";
       let startRow = 1;
@@ -249,29 +284,35 @@
       }
 
       const built = buildOutputCells(answer.rows, startRow, startCol);
-      const allowChart = !(
-        guard?.isOn(targetRangeSheet) &&
-        (!Array.isArray(layoutApi.protectOf(targetRangeSheet)?.deny) ||
-          layoutApi.protectOf(targetRangeSheet).deny.includes("objects"))
-      );
-      if (guard?.isOn(targetRangeSheet)) {
-        const curMap = sheetDataStore[targetRangeSheet] || {};
-        for (let r = startRow; r <= built.maxRow; r += 1) {
-          for (let c = startCol; c <= built.maxCol; c += 1) {
-            if (!guard.cellEditable(targetRangeSheet, r, c, curMap[refs.refOf(r, c)]?.style)) {
-              guard.alertBlocked?.();
-              return { ok: false, error: "보호된 셀에는 결과를 기록할 수 없습니다." };
-            }
-          }
-        }
-      }
-
+      let blockedError = "";
       await enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing?.();
+        snapshotDomSheetCells?.();
+        if (!Object.prototype.hasOwnProperty.call(sheetDataStore, targetRangeSheet)) {
+          blockedError = `출력 시트 '${targetRangeSheet}'을(를) 찾을 수 없습니다.`;
+          return;
+        }
+        if (guard?.isOn(targetRangeSheet)) {
+          const curMap = sheetDataStore[targetRangeSheet] || {};
+          for (let r = startRow; r <= built.maxRow; r += 1) {
+            for (let c = startCol; c <= built.maxCol; c += 1) {
+              if (!guard.cellEditable(targetRangeSheet, r, c, curMap[refs.refOf(r, c)]?.style)) {
+                guard.alertBlocked?.();
+                blockedError = "보호된 셀에는 결과를 기록할 수 없습니다.";
+                return;
+              }
+            }
+          }
+        }
+        const allowChart = !(
+          guard?.isOn(targetRangeSheet) &&
+          (!Array.isArray(layoutApi.protectOf(targetRangeSheet)?.deny) ||
+            layoutApi.protectOf(targetRangeSheet).deny.includes("objects"))
+        );
         const change = sheetHistory.begin({
-          bySheet: { [targetRangeSheet]: Object.keys(built.cells) },
-          range: targetRangeSheet === getActiveSheetName() ? { r1: startRow, c1: startCol, r2: built.maxRow, c2: built.maxCol } : undefined,
+          sheet: targetRangeSheet,
+          range: { r1: startRow, c1: startCol, r2: built.maxRow, c2: built.maxCol },
           parts: ["sheetRowCounts", "sheetLayout"],
         });
         const map = sheetDataStore[targetRangeSheet] || (sheetDataStore[targetRangeSheet] = {});
@@ -287,6 +328,7 @@
         if (chart) layoutApi.setCharts(targetRangeSheet, [...layoutApi.chartsOf(targetRangeSheet), chart]);
         sheetHistory.commit(change);
       });
+      if (blockedError) return { ok: false, error: blockedError };
       if (targetRangeSheet !== getActiveSheetName()) {
         await switchSheet?.(targetRangeSheet);
       } else {

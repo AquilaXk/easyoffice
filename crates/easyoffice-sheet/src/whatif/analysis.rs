@@ -124,6 +124,61 @@ pub(super) struct NamedSeries {
     pub values: Vec<f64>,
 }
 
+pub(super) struct AlignedSeries {
+    pub label: String,
+    pub values: Vec<Option<f64>>,
+}
+
+pub(super) struct PairMoments {
+    pub count: usize,
+    pub sxy: f64,
+    pub sxx: f64,
+    pub syy: f64,
+}
+
+/// Computes aligned pairwise central moments `(count, Σdx·dy, Σdx², Σdy²)` over positions where
+/// both series hold valid finite numbers, in two passes with zero heap allocation.
+pub(super) fn aligned_pair_moments(xs: &[Option<f64>], ys: &[Option<f64>]) -> PairMoments {
+    let mut count = 0usize;
+    let mut sx = 0.0;
+    let mut sy = 0.0;
+    for (&a, &b) in xs.iter().zip(ys) {
+        if let (Some(x), Some(y)) = (a, b) {
+            count += 1;
+            sx += x;
+            sy += y;
+        }
+    }
+    if count == 0 {
+        return PairMoments {
+            count: 0,
+            sxy: 0.0,
+            sxx: 0.0,
+            syy: 0.0,
+        };
+    }
+    let mx = sx / count as f64;
+    let my = sy / count as f64;
+    let mut sxy = 0.0;
+    let mut sxx = 0.0;
+    let mut syy = 0.0;
+    for (&a, &b) in xs.iter().zip(ys) {
+        if let (Some(x), Some(y)) = (a, b) {
+            let dx = x - mx;
+            let dy = y - my;
+            sxy += dx * dy;
+            sxx += dx * dx;
+            syy += dy * dy;
+        }
+    }
+    PairMoments {
+        count,
+        sxy,
+        sxx,
+        syy,
+    }
+}
+
 pub(super) fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), WhatIfError> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(WhatIfError::Cancelled);
@@ -202,14 +257,14 @@ pub(super) fn label_text(v: &EvaluatedCellValue, fallback: String) -> String {
     }
 }
 
-/// Extracts named numeric series grouped by columns (`by_rows == false`) or rows (`by_rows == true`).
-pub(super) fn extract_series(
+/// Extracts row/column-aligned numeric series preserving blank positions (`None`).
+pub(super) fn extract_aligned_series(
     wb: &WorkbookEngine,
     rect: &SheetRect,
     by_rows: bool,
     labels: bool,
     cancel: Option<&AtomicBool>,
-) -> Result<Vec<NamedSeries>, WhatIfError> {
+) -> Result<Vec<AlignedSeries>, WhatIfError> {
     let grid = read_rect_eval(wb, rect, cancel)?;
     let nrows = grid.len();
     let ncols = grid.first().map_or(0, Vec::len);
@@ -233,11 +288,9 @@ pub(super) fn extract_series(
             };
             let mut values = Vec::with_capacity(nrows - start);
             for row in &grid[start..] {
-                if let Some(n) = to_number(&row[c])? {
-                    values.push(n);
-                }
+                values.push(to_number(&row[c])?);
             }
-            out.push(NamedSeries { label, values });
+            out.push(AlignedSeries { label, values });
         }
     } else {
         if ncols <= start {
@@ -251,24 +304,39 @@ pub(super) fn extract_series(
             };
             let mut values = Vec::with_capacity(ncols - start);
             for cell in &row[start..] {
-                if let Some(n) = to_number(cell)? {
-                    values.push(n);
-                }
+                values.push(to_number(cell)?);
             }
-            out.push(NamedSeries { label, values });
+            out.push(AlignedSeries { label, values });
         }
     }
     Ok(out)
 }
 
-/// Extracts a single flat 1D series (row or column vector).
-pub(super) fn extract_single_series(
+/// Extracts named numeric series grouped by columns (`by_rows == false`) or rows (`by_rows == true`).
+pub(super) fn extract_series(
+    wb: &WorkbookEngine,
+    rect: &SheetRect,
+    by_rows: bool,
+    labels: bool,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<NamedSeries>, WhatIfError> {
+    Ok(extract_aligned_series(wb, rect, by_rows, labels, cancel)?
+        .into_iter()
+        .map(|s| NamedSeries {
+            label: s.label,
+            values: s.values.into_iter().flatten().collect(),
+        })
+        .collect())
+}
+
+/// Extracts a single flat 1D series preserving blank positions (`None`) for row-aligned pairing.
+pub(super) fn extract_aligned_single_series(
     wb: &WorkbookEngine,
     rect: &SheetRect,
     labels: bool,
     default_label: &str,
     cancel: Option<&AtomicBool>,
-) -> Result<NamedSeries, WhatIfError> {
+) -> Result<AlignedSeries, WhatIfError> {
     let grid = read_rect_eval(wb, rect, cancel)?;
     let nrows = grid.len();
     let ncols = grid.first().map_or(0, Vec::len);
@@ -294,11 +362,24 @@ pub(super) fn extract_single_series(
     };
     let mut values = Vec::with_capacity(flat.len() - start);
     for cell in &flat[start..] {
-        if let Some(n) = to_number(cell)? {
-            values.push(n);
-        }
+        values.push(to_number(cell)?);
     }
-    Ok(NamedSeries { label, values })
+    Ok(AlignedSeries { label, values })
+}
+
+/// Extracts a single flat 1D series (row or column vector).
+pub(super) fn extract_single_series(
+    wb: &WorkbookEngine,
+    rect: &SheetRect,
+    labels: bool,
+    default_label: &str,
+    cancel: Option<&AtomicBool>,
+) -> Result<NamedSeries, WhatIfError> {
+    let aligned = extract_aligned_single_series(wb, rect, labels, default_label, cancel)?;
+    Ok(NamedSeries {
+        label: aligned.label,
+        values: aligned.values.into_iter().flatten().collect(),
+    })
 }
 
 pub(super) fn mean(xs: &[f64]) -> f64 {

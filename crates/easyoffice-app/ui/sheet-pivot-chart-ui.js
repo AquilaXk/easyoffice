@@ -46,6 +46,7 @@
 
     let bound = false;
     let syncing = false;
+    let running = false;
 
     function isProtected(sheet, notify) {
       const guard = host.__EASYOFFICE_SHEET_PROTECT__;
@@ -179,19 +180,24 @@
           height: 260,
           editAs: "twoCell",
         };
-        created = svgApi().createChartModel({
-          sheetName: sheet,
-          sheetDataStore,
-          existingCharts: current,
-          spec: {
-            chartType: chartType || "column",
-            dataRange: liveRange,
-            title: String(title || liveFound.pivot.name).trim().slice(0, 160),
-            legend: legend || "right",
-            switchRowCol: Boolean(switchRowCol),
-          },
-          anchorFromRect: () => anchor,
-        });
+        try {
+          created = svgApi().createChartModel({
+            sheetName: sheet,
+            sheetDataStore,
+            existingCharts: current,
+            spec: {
+              chartType: chartType || "column",
+              dataRange: liveRange,
+              title: String(title || liveFound.pivot.name).trim().slice(0, 160),
+              legend: legend || "right",
+              switchRowCol: Boolean(switchRowCol),
+            },
+            anchorFromRect: () => anchor,
+          });
+        } catch (err) {
+          limitError = err?.message || "피벗 차트를 삽입하지 못했습니다.";
+          return;
+        }
         created.pivotSource = liveFound.pivot.name;
         const step = sheetHistory.begin({ parts: ["sheetLayout"] });
         layoutApi.setCharts(sheet, [...current, created]);
@@ -230,26 +236,38 @@
       return true;
     }
 
-    function ensureBound() {
-      if (bound) return;
-      bound = true;
-      $("btn-sheet-pchart-ok")?.addEventListener("click", () => {
-        const spec = {
+    async function handleOk() {
+      if (running) return;
+      running = true;
+      const okBtn = $("btn-sheet-pchart-ok");
+      if (okBtn) okBtn.disabled = true;
+      kit.note("sheet-pchart-status", "");
+      try {
+        const res = await insertPivotChart({
           pivotName: kit.val("sheet-pchart-source"),
           chartType: kit.val("sheet-pchart-type"),
           title: kit.val("sheet-pchart-title"),
           legend: kit.val("sheet-pchart-legend"),
           switchRowCol: kit.checked("sheet-pchart-switch"),
-        };
-        void insertPivotChart(spec).then((res) => {
-          if (!res.ok) {
-            kit.note("sheet-pchart-status", res.error || "피벗 차트를 삽입하지 못했습니다.");
-            return;
-          }
-          kit.closeDialog(DIALOG);
-          focusAnchor?.();
         });
-      });
+        if (!res.ok) {
+          kit.note("sheet-pchart-status", res.error || "피벗 차트를 삽입하지 못했습니다.");
+          return;
+        }
+        kit.closeDialog(DIALOG);
+        focusAnchor?.();
+      } catch (err) {
+        kit.note("sheet-pchart-status", err?.message || "피벗 차트를 삽입하지 못했습니다.");
+      } finally {
+        running = false;
+        if (okBtn) okBtn.disabled = false;
+      }
+    }
+
+    function ensureBound() {
+      if (bound) return;
+      bound = true;
+      $("btn-sheet-pchart-ok")?.addEventListener("click", () => void handleOk());
       layoutApi.onChange(syncLinkedCharts);
     }
 

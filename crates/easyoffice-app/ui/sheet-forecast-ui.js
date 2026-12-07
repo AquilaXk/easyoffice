@@ -69,6 +69,7 @@
     const $ = (id) => document.getElementById(id);
 
     let bound = false;
+    let running = false;
 
     function nextSheetName(base) {
       const names = Object.keys(sheetDataStore);
@@ -371,13 +372,14 @@
       return true;
     }
 
-    function ensureBound() {
-      if (bound) return;
-      bound = true;
-      $("sheet-forecast-conf-on")?.addEventListener("change", syncOptionControls);
-      $("sheet-forecast-season-mode")?.addEventListener("change", syncOptionControls);
-      $("btn-sheet-forecast-ok")?.addEventListener("click", () => {
-        const spec = {
+    async function handleOk() {
+      if (running) return;
+      running = true;
+      const okBtn = $("btn-sheet-forecast-ok");
+      if (okBtn) okBtn.disabled = true;
+      kit.note("sheet-forecast-status", "");
+      try {
+        const res = await createForecastSheet({
           chartType: kit.val("sheet-forecast-chart-type"),
           timelineRange: kit.val("sheet-forecast-timeline"),
           valuesRange: kit.val("sheet-forecast-values"),
@@ -389,16 +391,27 @@
           missingMode: kit.val("sheet-forecast-missing"),
           aggregation: kit.val("sheet-forecast-agg"),
           includeStats: kit.checked("sheet-forecast-stats"),
-        };
-        void createForecastSheet(spec).then((res) => {
-          if (!res.ok) {
-            kit.note("sheet-forecast-status", res.error || "예측 시트를 만들지 못했습니다.");
-            return;
-          }
-          kit.closeDialog(DIALOG);
-          focusAnchor?.();
         });
-      });
+        if (!res.ok) {
+          kit.note("sheet-forecast-status", res.error || "예측 시트를 만들지 못했습니다.");
+          return;
+        }
+        kit.closeDialog(DIALOG);
+        focusAnchor?.();
+      } catch (err) {
+        kit.note("sheet-forecast-status", err?.message || "예측 시트를 만들지 못했습니다.");
+      } finally {
+        running = false;
+        if (okBtn) okBtn.disabled = false;
+      }
+    }
+
+    function ensureBound() {
+      if (bound) return;
+      bound = true;
+      $("sheet-forecast-conf-on")?.addEventListener("change", syncOptionControls);
+      $("sheet-forecast-season-mode")?.addEventListener("change", syncOptionControls);
+      $("btn-sheet-forecast-ok")?.addEventListener("click", () => void handleOk());
     }
 
     const actions = {

@@ -1,7 +1,8 @@
 //! Implementations of the 12 spreadsheet Analysis ToolPak (`데이터 분석`) tools (PD-470).
 
 use super::{
-    check_alpha, check_cancel, extract_series, extract_single_series, f_dist_rt, f_inv_rt,
+    aligned_pair_moments, check_alpha, check_cancel, extract_aligned_series,
+    extract_aligned_single_series, extract_series, extract_single_series, f_dist_rt, f_inv_rt,
     label_text, mean, read_rect_eval, sample_variance, t_dist_2t, t_dist_rt, t_inv_2t, t_inv_rt,
     to_number, AnalysisCell, AnalysisChartHint, AnalysisOutput, AnalysisRequest, MAX_ANALYSIS_BINS,
     MAX_REGRESSION_PREDICTORS,
@@ -279,14 +280,17 @@ pub(super) fn correlation(
     req: &AnalysisRequest,
     cancel: Option<&AtomicBool>,
 ) -> Result<AnalysisOutput, WhatIfError> {
-    let vars = extract_series(wb, &req.input_range, req.by_rows, req.labels, cancel)?;
-    let len = vars.first().map_or(0, |v| v.values.len());
-    if len < 2 || vars.iter().any(|v| v.values.len() != len) {
+    let vars = extract_aligned_series(wb, &req.input_range, req.by_rows, req.labels, cancel)?;
+    let slots = vars.first().map_or(0, |v| v.values.len());
+    if slots < 2
+        || vars
+            .iter()
+            .all(|v| v.values.iter().filter(|x| x.is_some()).count() < 2)
+    {
         return Err(WhatIfError::Invalid(
-            "상관 분석은 길이가 같은 2개 이상의 숫자 관측치가 필요합니다.".into(),
+            "상관 분석은 2개 이상의 숫자 관측치가 필요합니다.".into(),
         ));
     }
-    let means: Vec<f64> = vars.iter().map(|v| mean(&v.values)).collect();
     let mut header = vec![AnalysisCell::Empty];
     header.extend(vars.iter().map(|v| h(&v.label)));
     let mut rows = vec![header];
@@ -295,21 +299,13 @@ pub(super) fn correlation(
         let mut row = vec![h(&vars[i].label)];
         for j in 0..=i {
             if i == j {
-                row.push(n(1.0));
+                let has_data = vars[i].values.iter().any(Option::is_some);
+                row.push(if has_data { n(1.0) } else { t("#DIV/0!") });
             } else {
-                let mut num = 0.0;
-                let mut dx2 = 0.0;
-                let mut dy2 = 0.0;
-                for k in 0..len {
-                    let dx = vars[i].values[k] - means[i];
-                    let dy = vars[j].values[k] - means[j];
-                    num += dx * dy;
-                    dx2 += dx * dx;
-                    dy2 += dy * dy;
-                }
-                let denom = (dx2 * dy2).sqrt();
-                row.push(if denom > 0.0 {
-                    n(num / denom)
+                let pm = aligned_pair_moments(&vars[i].values, &vars[j].values);
+                let denom = (pm.sxx * pm.syy).sqrt();
+                row.push(if pm.count >= 2 && denom > 0.0 {
+                    n(pm.sxy / denom)
                 } else {
                     t("#DIV/0!")
                 });
@@ -329,14 +325,13 @@ pub(super) fn covariance(
     req: &AnalysisRequest,
     cancel: Option<&AtomicBool>,
 ) -> Result<AnalysisOutput, WhatIfError> {
-    let vars = extract_series(wb, &req.input_range, req.by_rows, req.labels, cancel)?;
-    let len = vars.first().map_or(0, |v| v.values.len());
-    if len < 1 || vars.iter().any(|v| v.values.len() != len) {
+    let vars = extract_aligned_series(wb, &req.input_range, req.by_rows, req.labels, cancel)?;
+    let slots = vars.first().map_or(0, |v| v.values.len());
+    if slots < 1 || vars.iter().all(|v| v.values.iter().all(Option::is_none)) {
         return Err(WhatIfError::Invalid(
-            "공분산 분석은 길이가 같은 숫자 관측치가 필요합니다.".into(),
+            "공분산 분석은 숫자 관측치가 필요합니다.".into(),
         ));
     }
-    let means: Vec<f64> = vars.iter().map(|v| mean(&v.values)).collect();
     let mut header = vec![AnalysisCell::Empty];
     header.extend(vars.iter().map(|v| h(&v.label)));
     let mut rows = vec![header];
@@ -344,11 +339,12 @@ pub(super) fn covariance(
         check_cancel(cancel)?;
         let mut row = vec![h(&vars[i].label)];
         for j in 0..=i {
-            let mut sum = 0.0;
-            for k in 0..len {
-                sum += (vars[i].values[k] - means[i]) * (vars[j].values[k] - means[j]);
-            }
-            row.push(n(sum / len as f64));
+            let pm = aligned_pair_moments(&vars[i].values, &vars[j].values);
+            row.push(if pm.count > 0 {
+                n(pm.sxy / pm.count as f64)
+            } else {
+                t("#DIV/0!")
+            });
         }
         rows.push(row);
     }
@@ -846,25 +842,30 @@ pub(super) fn t_test_paired(
         .input_range_2
         .as_ref()
         .ok_or_else(|| WhatIfError::Invalid("변수 2 입력 범위가 필요합니다.".into()))?;
-    let s1 = extract_single_series(wb, &req.input_range, req.labels, "변수 1", cancel)?;
-    let s2 = extract_single_series(wb, r2, req.labels, "변수 2", cancel)?;
-    if s1.values.len() < 2 || s1.values.len() != s2.values.len() {
+    let s1 = extract_aligned_single_series(wb, &req.input_range, req.labels, "변수 1", cancel)?;
+    let s2 = extract_aligned_single_series(wb, r2, req.labels, "변수 2", cancel)?;
+    if s1.values.len() != s2.values.len() {
         return Err(WhatIfError::Invalid(
-            "쌍체 t-검정은 두 변수의 관측치 수가 같고 2개 이상이어야 합니다.".into(),
+            "쌍체 t-검정은 두 입력 범위의 크기가 같아야 합니다.".into(),
         ));
     }
-    let n_obs = s1.values.len() as f64;
-    let (m1, m2) = (mean(&s1.values), mean(&s2.values));
-    let (v1, v2) = (
-        sample_variance(&s1.values, m1),
-        sample_variance(&s2.values, m2),
-    );
-    let diffs: Vec<f64> = s1
-        .values
-        .iter()
-        .zip(&s2.values)
-        .map(|(a, b)| a - b)
-        .collect();
+    let mut xs = Vec::with_capacity(s1.values.len());
+    let mut ys = Vec::with_capacity(s2.values.len());
+    for (&a, &b) in s1.values.iter().zip(&s2.values) {
+        if let (Some(x), Some(y)) = (a, b) {
+            xs.push(x);
+            ys.push(y);
+        }
+    }
+    if xs.len() < 2 {
+        return Err(WhatIfError::Invalid(
+            "쌍체 t-검정은 양쪽 모두 유효한 숫자 쌍이 2개 이상 필요합니다.".into(),
+        ));
+    }
+    let n_obs = xs.len() as f64;
+    let (m1, m2) = (mean(&xs), mean(&ys));
+    let (v1, v2) = (sample_variance(&xs, m1), sample_variance(&ys, m2));
+    let diffs: Vec<f64> = xs.iter().zip(&ys).map(|(a, b)| a - b).collect();
     let md = mean(&diffs);
     let vd = sample_variance(&diffs, md);
     let se = (vd / n_obs).sqrt();
@@ -876,7 +877,7 @@ pub(super) fn t_test_paired(
     let mut num = 0.0;
     let mut dx2 = 0.0;
     let mut dy2 = 0.0;
-    for (&a, &b) in s1.values.iter().zip(&s2.values) {
+    for (&a, &b) in xs.iter().zip(&ys) {
         let dx = a - m1;
         let dy = b - m2;
         num += dx * dy;

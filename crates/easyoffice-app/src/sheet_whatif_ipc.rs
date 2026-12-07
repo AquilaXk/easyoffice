@@ -464,7 +464,7 @@ fn flash_fill_op(entries: &Entries) -> Result<String, EasyOfficeError> {
 
 fn opt_num_or(entries: &Entries, key: &str, default: f64) -> Result<f64, EasyOfficeError> {
     match StrictJsonValue::get_field(entries, key) {
-        None | Some(StrictJsonValue::Null) => Ok(default),
+        None => Ok(default),
         Some(v) => num(v, key),
     }
 }

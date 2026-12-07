@@ -245,3 +245,85 @@ fn hostile_background_path_outside_xl_is_rejected_and_non_m_omml_prefix_reads() 
         s0.shapes[0].math_omml
     );
 }
+
+#[test]
+fn sheet_background_reads_past_prefixed_large_sheet_data_and_spaced_empty_sheet_data() {
+    use easyoffice_formats::{ZipArchiveCodec, ZipSecurityPolicy};
+
+    let bg = RichImage::new(tiny_png(), "").unwrap();
+    let st = SheetStyling {
+        background: Some(bg.clone()),
+        ..SheetStyling::default()
+    };
+    let sheets = vec![("Sheet1".to_string(), vec![(0, 0, "1".to_string())])];
+    let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &[st]).unwrap();
+    let base_entries: Vec<(String, Vec<u8>)> =
+        ZipArchiveCodec::unpack(&xlsx, &ZipSecurityPolicy::default())
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.path, e.data))
+            .collect();
+
+    // Case 1: Large namespace-prefixed `<x:sheetData>` (> 75,000 XML events > MAX_DRAWING_XML_EVENTS)
+    let mut big_rows = String::with_capacity(2_000_000);
+    big_rows.push_str("<x:sheetData>");
+    for r in 1..=25_000 {
+        big_rows.push_str(&format!(
+            "<x:row r=\"{r}\"><x:c r=\"A{r}\"><x:v>{r}</x:v></x:c></x:row>"
+        ));
+    }
+    big_rows.push_str("</x:sheetData>");
+    let mut entries_prefixed = base_entries.clone();
+    for (name, bytes) in &mut entries_prefixed {
+        if name == "xl/worksheets/sheet1.xml" {
+            let xml = String::from_utf8(bytes.clone()).unwrap();
+            let start = xml.find("<sheetData").unwrap();
+            let end = xml.find("</sheetData>").unwrap() + "</sheetData>".len();
+            let tail = xml[end..].replace("<picture ", "<x:picture ");
+            let rebuilt = format!(
+                "{}{}{}",
+                xml[..start].replace(
+                    "<worksheet ",
+                    "<worksheet xmlns:x=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "
+                ),
+                big_rows,
+                tail
+            );
+            *bytes = rebuilt.into_bytes();
+        }
+    }
+    let packed_prefixed = ZipArchiveCodec::pack_compressed(&entries_prefixed).unwrap();
+    let unpacked_prefixed = OoxmlCodec::unpack_xlsx_styling(&packed_prefixed).unwrap();
+    assert_eq!(
+        unpacked_prefixed[0]
+            .1
+            .background
+            .as_ref()
+            .expect("background after prefixed large sheetData")
+            .bytes(),
+        bg.bytes()
+    );
+
+    // Case 2: Self-closing `<sheetData />` with space before `/>`
+    let mut entries_spaced = base_entries;
+    for (name, bytes) in &mut entries_spaced {
+        if name == "xl/worksheets/sheet1.xml" {
+            let xml = String::from_utf8(bytes.clone()).unwrap();
+            let start = xml.find("<sheetData").unwrap();
+            let end = xml.find("</sheetData>").unwrap() + "</sheetData>".len();
+            let rebuilt = format!("{}<sheetData />{}", &xml[..start], &xml[end..]);
+            *bytes = rebuilt.into_bytes();
+        }
+    }
+    let packed_spaced = ZipArchiveCodec::pack_compressed(&entries_spaced).unwrap();
+    let unpacked_spaced = OoxmlCodec::unpack_xlsx_styling(&packed_spaced).unwrap();
+    assert_eq!(
+        unpacked_spaced[0]
+            .1
+            .background
+            .as_ref()
+            .expect("background after spaced <sheetData />")
+            .bytes(),
+        bg.bytes()
+    );
+}
