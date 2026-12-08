@@ -1,6 +1,4 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/ui/chart-data-dialog.ts` and `src/i18n/locales/ko.ts` line 155
-// (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`) for Korean chart dialog labels (`차트 데이터 편집`)
-// and modal editing workflow, paired with floating sheet card positioning (`sheet-slicer.js`).
+// Spreadsheet floating chart card positioning (`sheet-slicer.js`) and chart data editing modal (`차트 데이터 편집`).
 
 (function (host) {
   "use strict";

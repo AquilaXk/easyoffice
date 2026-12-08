@@ -1,4 +1,3 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`)
 // EasyOffice 캔버스 보드 편집기 (도형·텍스트·그림·차트 노드, 8방향 크기 조절 핸들, 4방향 연결 포트).
 
 (function (host) {

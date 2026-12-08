@@ -1,4 +1,4 @@
-// EasyOffice BASE 관계형 데이터시트 모델 — 참조 앱 (`rhwp-studio`, MIT, Copyright (c) 2025-2026 Edward Kim) 한국어 스키마 기반.
+// EasyOffice BASE 관계형 데이터시트 모델 (테이블·필드·관계·수식·뷰 스키마).
 
 (function (host) {
   "use strict";

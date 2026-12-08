@@ -1,5 +1,4 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` lines 132, 135, 188, 202, 1274, 1300
-// (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`) for Korean slide object dialog labels.
+// Slide object insertion and editing dialogs (layout, shape, table, chart, image).
 
 (function (host) {
   "use strict";

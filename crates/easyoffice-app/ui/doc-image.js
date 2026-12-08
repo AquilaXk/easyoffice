@@ -6,8 +6,6 @@
   const screenRect = (el) => host.__EASYOFFICE_ZOOM__?.screenRect(el) ?? el.getBoundingClientRect();
 
   // Document inline picture insertion, selection, handle resize, size dialog and deletion.
-  // UI labels follow the reference editor's Korean locale (`그림`, `크기`, `너비`, `높이`, `비율 유지`,
-  // `원래 크기로`, `개체 지우기`; MIT, Copyright (c) 2025-2026 Edward Kim, see THIRD_PARTY_NOTICES.md).
   // The resize frame `#doc-image-resizer` lives in `.doc-scroll-container` outside `#doc-editor` so
   // editor DOM serialization and Undo snapshots never carry handle elements.
 

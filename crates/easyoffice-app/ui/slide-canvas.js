@@ -1,5 +1,4 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` lines 132, 135, 188, 202, 335, 1274, 1300
-// (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`) for Korean object, shape, chart, and alignment labels.
+// Slide stage canvas renderer for object, shape, chart, and alignment operations.
 
 (function (host) {
   "use strict";

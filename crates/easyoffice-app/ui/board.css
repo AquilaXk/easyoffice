@@ -1,5 +1,4 @@
-/* 참조 구현 (reference implementation): rhwp-studio (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`)
-   도구 모음·대화상자·타이포그래피 토큰 위계 — 보드 캔버스·노드·핸들·포트는 EasyOffice `tokens.css` 토큰 전용 */
+/* EasyOffice BOARD 캔버스·노드·핸들·포트 스타일 — `tokens.css` 토큰 전용 */
 
 #pane-board {
   display: flex;

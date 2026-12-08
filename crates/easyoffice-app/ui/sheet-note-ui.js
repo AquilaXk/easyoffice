@@ -1,6 +1,4 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` lines 763-775
-// (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`) for Korean note dialog labels,
-// paired with standard Korean spreadsheet cell note commands (`메모 삽입`, `메모 편집`, `메모 삭제`, `메모 표시/숨기기`, `새 메모`).
+// Spreadsheet cell note UI controller (`메모 삽입`, `메모 편집`, `메모 삭제`, `메모 표시/숨기기`, `새 메모`).
 
 (function (host) {
   "use strict";

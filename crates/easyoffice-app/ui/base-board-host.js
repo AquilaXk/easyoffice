@@ -1,5 +1,4 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` (MIT, Copyright (c) 2025-2026 Edward Kim;
-// see `THIRD_PARTY_NOTICES.md`) — 셸 통합 어댑터 (PD-259 BASE · PD-260 BOARD).
+// EasyOffice BASE·BOARD 셸 통합 어댑터 (PD-259 BASE · PD-260 BOARD).
 
 (function (host) {
   "use strict";

@@ -2,8 +2,7 @@
   "use strict";
 
   // UI controller for document footnotes (`각주`), endnotes (`미주`), comments (`새 메모`) and track changes
-  // (`변경 내용 추적` · `수락` · `거부`). Uses verbatim Korean labels from the reference editor (`각주`, `미주`;
-  // MIT, Copyright (c) 2025-2026 Edward Kim, see THIRD_PARTY_NOTICES.md) and standard word processor Korean UI.
+  // (`변경 내용 추적` · `수락` · `거부`).
 
   const HANDLED_COMMANDS = new Set([
     "mod-endnote", "review-accept-all", "review-reject-all", "review-accept", "review-reject", "review-prev", "review-next",

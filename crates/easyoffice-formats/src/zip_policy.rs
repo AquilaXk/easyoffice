@@ -1,11 +1,8 @@
 //! Size budget of ZIP containers (OOXML, ODF, HWPX), Fail-Closed against decompression bombs.
 //!
-//! One budget covers a whole archive. The Hangul editor's reader (rhwp, MIT, Copyright (c)
-//! 2025-2026 Edward Kim; `src/parser/hwpx/reader.rs` lines 45-58, pinned checkout) keeps two: text
-//! parts (XML) have a per-entry limit and a shared total, picture and font parts only a per-entry
-//! limit and no total, because it resolves them one at a time when a page needs them. A saved
-//! package is verified against what the next reader accepts, so [`ZipBinaryBudget`] gives the
-//! non-XML parts their own slot (PD-112).
+//! One budget covers a whole archive, while [`ZipBinaryBudget`] gives non-XML parts (pictures and
+//! fonts) their own per-entry slot so saved HWPX packages remain compatible with the Hangul
+//! editor's reader limits (512 MiB per binary part, PD-112).
 
 use crate::{DocumentFormat, EasyOfficeError};
 

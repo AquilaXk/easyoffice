@@ -106,8 +106,7 @@
         td.classList.toggle("pb-col", isManualC);
         td.classList.toggle("pb-auto-row", Boolean(autoBreaks && !isManualR && autoBreaks.rows.has(r)));
         td.classList.toggle("pb-auto-col", Boolean(autoBreaks && !isManualC && autoBreaks.cols.has(c)));
-        // The header cells of the sheet's filter and of the tables with filter buttons carry the button (PD-226, PD-232); a button on
-        // each header cell of a table that has them (the reference of the table filter, `THIRD_PARTY_NOTICES.md`).
+        // The header cells of the sheet's filter and of the tables with filter buttons carry the button (PD-226, PD-232).
         // The panel opens by the same answer (`filterOwnerAt`).
         const owner = filtered ? layoutApi.filterOwnerAt(name, r, c) : undefined;
         const head = owner !== undefined;

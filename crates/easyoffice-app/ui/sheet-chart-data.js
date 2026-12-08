@@ -1,6 +1,5 @@
-// 참조 구현 (reference implementation): rhwp `src/ole_chart/svg_renderer.rs` lines 39-296 (MIT, Copyright (c) 2025-2026
-// Edward Kim; see `THIRD_PARTY_NOTICES.md`) for category/axis tick formatting, combined with Paul Heckbert's
-// Nice Numbers scale algorithm (Graphics Gems, 1990). Data extraction and axis scale helpers for `sheet-chart-svg.js`.
+// Spreadsheet chart data extraction and axis scale helpers (Paul Heckbert's Nice Numbers scale algorithm,
+// Graphics Gems 1990) for `sheet-chart-svg.js`.
 
 (function (host) {
   "use strict";

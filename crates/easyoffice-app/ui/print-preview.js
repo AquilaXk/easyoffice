@@ -1,5 +1,4 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` & `src/command/commands/file.ts`
-// (MIT, Copyright (c) 2025-2026 Edward Kim; see THIRD_PARTY_NOTICES.md).
+// EasyOffice 인쇄 미리 보기 컨트롤러 (확대/축소·쪽 이동·인쇄 대화상자 연동).
 (function (host) {
   "use strict";
 

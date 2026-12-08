@@ -2,8 +2,6 @@
   "use strict";
 
   // Document footnotes (`각주`), endnotes (`미주`), comments (`새 메모`) and track changes (`변경 내용 추적`).
-  // Korean UI labels follow the reference editor's locale (`각주`, `미주`; MIT, Copyright (c) 2025-2026
-  // Edward Kim, see THIRD_PARTY_NOTICES.md) and standard word processor Korean UI (`새 메모`, `변경 내용 추적`).
 
   const NOTE_KINDS = ["footnote", "endnote"];
   const NOTE_KIND_SET = new Set(NOTE_KINDS);

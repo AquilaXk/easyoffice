@@ -2,9 +2,7 @@
   "use strict";
 
   // Table cell borders, shading, column widths (`표/셀 속성`, `셀 너비를 같게`) and column-border drag
-  // for `table.doc-inline-table` in `#doc-editor`. Dialog structure and Korean labels follow the
-  // reference editor (`셀 테두리/배경`, `표/셀 속성`, `셀 너비를 같게`; MIT, Copyright (c) 2025-2026
-  // Edward Kim, see THIRD_PARTY_NOTICES.md) and mirror `#sheet-numfmt-dialog` (`sheet-look-ui.js`).
+  // for `table.doc-inline-table` in `#doc-editor`, mirroring `#sheet-numfmt-dialog` (`sheet-look-ui.js`).
 
   // The pointer is in screen px, the table in the px of the zoomed page (PD-456).
   const layoutPx = (px) => host.__EASYOFFICE_ZOOM__?.toLayout(px) ?? px;

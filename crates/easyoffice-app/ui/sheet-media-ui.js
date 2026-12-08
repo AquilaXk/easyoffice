@@ -1,6 +1,4 @@
-// 참조 구현 (reference implementation): rhwp-studio `src/i18n/locales/ko.ts` lines 188, 1274, 1300
-// (MIT, Copyright (c) 2025-2026 Edward Kim; see `THIRD_PARTY_NOTICES.md`) for Korean picture labels
-// (`그림`, `비율 유지`, `원래 크기로`, `개체 지우기`), paired with two-cell floating sheet anchoring (`sheet-chart-ui.js`).
+// Spreadsheet floating picture UI controller (`그림`, `비율 유지`, `원래 크기로`, `개체 지우기`) with two-cell anchoring.
 
 (function (host) {
   "use strict";

@@ -1,8 +1,6 @@
-// 참조 구현 (reference implementation): rhwp `src/ole_chart/svg_renderer.rs` lines 39-296 (MIT, Copyright (c) 2025-2026
-// Edward Kim; see `THIRD_PARTY_NOTICES.md`) for plot frame, category/legend geometry and axis tick formatting, combined
-// with Paul Heckbert's Nice Numbers scale algorithm (Graphics Gems, 1990). Rewritten with `document.createElementNS` SVG
-// DOM nodes for 5 spreadsheet chart types (`column`, `bar`, `line`, `pie`, `scatter`), negative baselines, single-pass
-// cross-sheet series extraction and theme/print palettes.
+// Spreadsheet SVG chart renderer built with `document.createElementNS` DOM nodes and Paul Heckbert's Nice Numbers
+// scale algorithm (Graphics Gems, 1990), supporting negative baselines, cross-sheet series extraction, and
+// theme/print palettes.
 
 (function (host) {
   "use strict";
