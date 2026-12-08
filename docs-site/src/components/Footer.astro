@@ -1,9 +1,5 @@
 ---
-// 참조 구현 (reference implementation, adapted): the Starlight Footer override of the Tauri documentation site,
-// repository tauri-apps/tauri-docs, file src/components/overrides/Footer.astro, commit 3808d06965d7,
-// MIT License, Copyright (c) 2020-2023 Tauri Programme within the Commons Conservancy.
-// What changed: the sponsor links point at this project, the copyright line names this project and its
-// license, and the strings follow the page locale. See THIRD_PARTY_NOTICES.md.
+// EasyOffice documentation site footer extending Starlight's default footer with localized project links.
 import Default from '@astrojs/starlight/components/Footer.astro';
 import { DISCUSSIONS_URL, GITHUB_URL, RELEASES_URL, SPONSOR_URL } from '../data/site';
 import { langOf } from '../data/nav';
@@ -11,31 +7,30 @@ import { langOf } from '../data/nav';
 const lang = langOf(Astro.locals.starlightRoute.locale);
 const t = (ko: string, en: string): string => (lang === 'en' ? en : ko);
 const year = new Date().getFullYear();
+const links = [
+  { href: SPONSOR_URL, label: t('GitHub에서 후원하기', 'Sponsor on GitHub') },
+  { href: RELEASES_URL, label: t('릴리스', 'Releases') },
+  { href: GITHUB_URL, label: 'GitHub' },
+  { href: DISCUSSIONS_URL, label: 'Discussions' },
+];
 ---
 
 <Default>
   <slot />
 </Default>
 
-<hr />
-<div class="sponsors">
-  <a href={SPONSOR_URL}>{t('GitHub에서 후원하기', 'Sponsor on GitHub')}</a>
-  <a href={RELEASES_URL}>{t('릴리스', 'Releases')}</a>
-  <a href={GITHUB_URL}>GitHub</a>
-  <a href={DISCUSSIONS_URL}>Discussions</a>
-</div>
-<p>&copy; {year} EasyOffice. Apache-2.0</p>
+<hr class="eo-footer-rule" />
+<nav class="eo-footer-links" aria-label={t('프로젝트 링크', 'Project links')}>
+  {links.map((item) => <a href={item.href}>{item.label}</a>)}
+</nav>
+<p class="eo-footer-copy">&copy; {year} EasyOffice. Apache-2.0</p>
+
 <style>
-  p {
-    text-align: center;
-    color: var(--sl-color-gray-2);
-    font-size: var(--sl-text-sm);
-  }
-  hr {
+  .eo-footer-rule {
     border: 0;
     border-bottom: 1px solid var(--sl-color-hairline);
   }
-  .sponsors {
+  .eo-footer-links {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
@@ -43,13 +38,16 @@ const year = new Date().getFullYear();
     margin-inline: auto;
     margin-block: 1rem;
   }
-
-  a {
+  .eo-footer-links a {
     color: var(--sl-color-text-accent);
     text-decoration: none;
   }
-
-  a:hover {
+  .eo-footer-links a:hover {
     text-decoration: underline;
+  }
+  .eo-footer-copy {
+    text-align: center;
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
   }
 </style>

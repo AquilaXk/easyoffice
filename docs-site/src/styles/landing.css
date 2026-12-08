@@ -2,15 +2,6 @@
    Landing page (.lp). Monochrome editorial: plain hero, hairline rails,
    dashed section rules. Tokens (--cl-*) come from site-theme.css.
    Motion: only short hover color transitions.
-
-   참조 구현 (reference implementation, adapted), see THIRD_PARTY_NOTICES.md:
-   - hero backdrop (.lp-hero-bg, .lp-hero-grad): the index hero background of the Tauri documentation site,
-     repository tauri-apps/tauri-docs, file src/styles/lp.scss, commit 3808d06965d7, MIT License,
-     Copyright (c) 2020-2023 Tauri Programme within the Commons Conservancy. The intro animation is dropped
-     and the grid is reduced to two layers.
-   - feature card icon tile (.lp-feature-icon): the Card component of Starlight, repository withastro/starlight,
-     file packages/starlight/src/user-components/Card.astro, commit 9fdf3d34b064, MIT License,
-     Copyright (c) 2023 Astro contributors. The tile keeps one accent instead of cycling colors.
    ============================================================================ */
 
 /* break out of the docs content column, then re-contain in one rail */

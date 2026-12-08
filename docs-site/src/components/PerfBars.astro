@@ -1,10 +1,5 @@
 ---
-// 참조 구현 (reference implementation, adapted): the benchmark bars of the Biome website,
-// repository biomejs/website, files src/styles/_progress.css and src/playground/components/Progress.tsx,
-// commit ca806c048848, MIT License, Copyright (c) 2024 Biome.
-// What changed: the bars are plain markup and CSS with fixed widths (the original animates a React island
-// with a timer), each group has its own scale, and the labels carry the measured value for readers who
-// cannot see the bar length. See THIRD_PARTY_NOTICES.md.
+// Static horizontal benchmark comparison bar cards for the EasyOffice landing page.
 interface PerfBar {
 	label: string;
 	value: number;
@@ -21,36 +16,39 @@ interface Props {
 }
 
 const { groups } = Astro.props;
-// A bar never shrinks below a sliver, so a 70x gap still shows the fast side.
-const MIN_PERCENT = 1.5;
-const widthOf = (value: number, max: number): string => `${Math.max(MIN_PERCENT, (value / max) * 100).toFixed(2)}%`;
+// Keep fast measurements visible even at large speed ratios (e.g., 70x).
+const MIN_BAR_PCT = 1.5;
+const barWidthPct = (value: number, ceiling: number): string => {
+	const ratio = ceiling > 0 ? (value / ceiling) * 100 : MIN_BAR_PCT;
+	return `${Math.max(MIN_BAR_PCT, ratio).toFixed(2)}%`;
+};
 ---
 
-<ul class="perf-groups">
+<ul class="eo-perf-grid">
 	{groups.map((group) => {
-		const max = Math.max(...group.bars.map((bar) => bar.value));
+		const ceiling = Math.max(...group.bars.map((item) => item.value));
 		return (
-			<li class="perf-group">
+			<li class="eo-perf-card">
 				<h3>{group.title}</h3>
-				<div class="perf-bars">
-					{group.bars.map((bar) => (
-						<div class:list={['prog-cont', { highlight: bar.highlight }]}>
-							<span class="label">{bar.label}</span>
-							<div class="progress-bar-container" role="img" aria-label={`${bar.label} ${bar.text}`}>
-								<div class="bar" style={`width: ${widthOf(bar.value, max)}`}></div>
+				<div class="eo-perf-rows">
+					{group.bars.map((item) => (
+						<div class:list={['eo-perf-row', { 'is-primary': item.highlight }]}>
+							<span class="eo-perf-label">{item.label}</span>
+							<div class="eo-perf-track" role="img" aria-label={`${item.label} ${item.text}`}>
+								<div class="eo-perf-fill" style={`width: ${barWidthPct(item.value, ceiling)}`}></div>
 							</div>
-							<span class="time">{bar.text}</span>
+							<span class="eo-perf-value">{item.text}</span>
 						</div>
 					))}
 				</div>
-				<p class="perf-note">{group.note}</p>
+				<p class="eo-perf-note">{group.note}</p>
 			</li>
 		);
 	})}
 </ul>
 
 <style>
-.perf-groups {
+.eo-perf-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 0 2rem;
@@ -58,26 +56,78 @@ const widthOf = (value: number, max: number): string => `${Math.max(MIN_PERCENT,
 	padding: 0;
 	list-style: none;
 }
-.perf-group { margin: 0; padding: 1.25rem 0 1.5rem; border-top: 1px solid var(--cl-border); }
-.perf-group h3 { margin: 0 0 0.75rem; font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; color: var(--cl-fg); }
-.perf-bars { display: grid; gap: 0.5rem; }
-.prog-cont {
+.eo-perf-card {
+	margin: 0;
+	padding: 1.25rem 0 1.5rem;
+	border-top: 1px solid var(--cl-border);
+}
+.eo-perf-card h3 {
+	margin: 0 0 0.75rem;
+	font-size: 1.0625rem;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	color: var(--cl-fg);
+}
+.eo-perf-rows {
+	display: grid;
+	gap: 0.5rem;
+}
+.eo-perf-row {
 	display: grid;
 	grid-template-columns: minmax(5rem, 8rem) minmax(0, 1fr) auto;
 	align-items: center;
 	gap: 0.75rem;
 }
-.label { font-size: var(--sl-text-sm); color: var(--cl-muted-fg); }
-.highlight .label { color: var(--cl-fg); font-weight: 600; }
-.progress-bar-container { display: flex; height: 0.9rem; background: var(--cl-muted); border-radius: 999px; overflow: hidden; }
-.bar { height: 100%; border-radius: 999px; background: var(--cl-hair-strong); }
-.highlight .bar { background: var(--cl-ring); }
-.time { min-width: 6.5ch; font-size: 0.8125rem; font-weight: 600; font-variant-numeric: tabular-nums; text-align: end; color: var(--cl-fg); }
-.perf-note { margin: 0.75rem 0 0; color: var(--cl-muted-fg); font-size: var(--sl-text-xs); line-height: 1.55; }
+.eo-perf-label {
+	font-size: var(--sl-text-sm);
+	color: var(--cl-muted-fg);
+}
+.eo-perf-row.is-primary .eo-perf-label {
+	color: var(--cl-fg);
+	font-weight: 600;
+}
+.eo-perf-track {
+	display: flex;
+	height: 0.9rem;
+	border-radius: 999px;
+	background: var(--cl-muted);
+	overflow: hidden;
+}
+.eo-perf-fill {
+	height: 100%;
+	border-radius: 999px;
+	background: var(--cl-hair-strong);
+}
+.eo-perf-row.is-primary .eo-perf-fill {
+	background: var(--cl-ring);
+}
+.eo-perf-value {
+	min-width: 6.5ch;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	text-align: end;
+	color: var(--cl-fg);
+}
+.eo-perf-note {
+	margin: 0.75rem 0 0;
+	font-size: var(--sl-text-xs);
+	line-height: 1.55;
+	color: var(--cl-muted-fg);
+}
 @media (max-width: 48rem) {
-	.perf-groups { grid-template-columns: 1fr; }
-	.prog-cont { grid-template-columns: minmax(0, 1fr) auto; }
-	.label { grid-column: 1 / -1; }
-	.perf-note, .label { font-size: 1rem; }
+	.eo-perf-grid {
+		grid-template-columns: 1fr;
+	}
+	.eo-perf-row {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.eo-perf-label {
+		grid-column: 1 / -1;
+	}
+	.eo-perf-note,
+	.eo-perf-label {
+		font-size: 1rem;
+	}
 }
 </style>

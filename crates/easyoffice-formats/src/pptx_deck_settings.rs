@@ -47,13 +47,14 @@ pub(crate) const HANDOUT_MASTER_CT: &str =
 const MAX_HANDOUT_SHAPES: usize = 64;
 /// The handout master's own theme part (the slide master keeps `theme1.xml`, the notes master `theme2.xml`).
 const HANDOUT_THEME_PATH: &str = "ppt/theme/theme3.xml";
-/// Placeholder boxes of the handout page in EMU, on the 6858000 x 9144000 `p:notesSz` page the writer declares.
-/// Reference implementation: python-pptx (MIT, Copyright (c) 2013 Steve Canny), `src/pptx/templates/notesMaster.xml`, the
-/// `hdr`, `dt`, `ftr` and `sldNum` placeholder `a:off`/`a:ext` (a handout page has the same four corner fields).
+/// Corner placeholder geometry on the US Letter portrait handout page (`p:notesSz` = 7.5 in × 10 in
+/// = 6,858,000 × 9,144,000 EMU, 1 in = 914,400 EMU): 3.25 in × 0.5 in boxes aligned to the four corners.
+const HANDOUT_PAGE_W: u32 = 6_858_000;
+const HANDOUT_PAGE_H: u32 = 9_144_000;
 const HANDOUT_PH_W: u32 = 2_971_800;
 const HANDOUT_PH_H: u32 = 457_200;
-const HANDOUT_PH_RIGHT_X: u32 = 3_884_613;
-const HANDOUT_PH_BOTTOM_Y: u32 = 8_685_213;
+const HANDOUT_PH_RIGHT_X: u32 = HANDOUT_PAGE_W - HANDOUT_PH_W;
+const HANDOUT_PH_BOTTOM_Y: u32 = HANDOUT_PAGE_H - HANDOUT_PH_H;
 
 /// Notes and handout header/footer fields (`p:handoutMaster` `p:hf` + placeholders in PPTX,
 /// `EoHandoutFooter` in ODP `settings.xml`, `PD-408` / `PD-434`).

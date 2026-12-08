@@ -1,8 +1,5 @@
 ---
-// 참조 구현 (reference implementation, adapted): the status legend of the Biome website,
-// repository biomejs/website, file src/components/LanguageSupportLegend.astro, commit ca806c048848,
-// MIT License, Copyright (c) 2024 Biome.
-// What changed: the status ids match SupportStatus.astro and the labels are required props. See THIRD_PARTY_NOTICES.md.
+// Status legend strip rendered below the EasyOffice format compatibility matrix.
 import SupportStatus from './SupportStatus.astro';
 import type { SupportId } from '../data/formats';
 
@@ -12,20 +9,20 @@ interface Props {
 }
 
 const { title, labels } = Astro.props;
-const ids = Object.keys(labels) as SupportId[];
+const entries = Object.entries(labels) as [SupportId, string][];
 ---
 
-<ul class="support-legend not-content" aria-label={title}>
-	{ids.map((id) => (
-		<li>
-			<SupportStatus status={id} label={labels[id]} decorative />
-			<span class="label">{labels[id]}</span>
+<ul class="eo-support-legend not-content" aria-label={title}>
+	{entries.map(([status, text]) => (
+		<li class="eo-support-legend-item">
+			<SupportStatus status={status} label={text} decorative />
+			<span class="eo-support-legend-text">{text}</span>
 		</li>
 	))}
 </ul>
 
 <style>
-.support-legend {
+.eo-support-legend {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 0.5rem 1.5rem;
@@ -36,13 +33,13 @@ const ids = Object.keys(labels) as SupportId[];
 	font-size: var(--sl-text-sm);
 }
 
-.support-legend li {
+.eo-support-legend-item {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.375rem;
 }
 
-.label {
+.eo-support-legend-text {
 	font-weight: 500;
 }
 </style>

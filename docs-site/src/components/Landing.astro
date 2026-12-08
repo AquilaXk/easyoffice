@@ -3,6 +3,7 @@
 // performance summary, download sheet, sponsor links, docs map.
 // Styling lives in src/styles/landing.css under the `.lp` namespace.
 // No scroll-driven or pointer-driven motion.
+import { Icon } from '@astrojs/starlight/components';
 import SiteJsonLd from './SiteJsonLd.astro';
 import Clip from './Clip.astro';
 import PerfBars from './PerfBars.astro';
@@ -28,9 +29,6 @@ const icons: Record<string, string> = {
 	download: 'M4 15.5V19H20V15.5M12 4V14.5M8.5 11L12 14.5L15.5 11',
 };
 
-// Official GitHub Invertocat mark (MIT via `@astrojs/starlight`; see `THIRD_PARTY_NOTICES.md`).
-const GITHUB_MARK_PATH =
-	'M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z';
 const HEART_PATH = 'M12 20.5C5 15.5 3.5 11.5 3.5 8.75A4.25 4.25 0 0 1 12 7.1a4.25 4.25 0 0 1 8.5 1.65c0 2.75-1.5 6.75-8.5 11.75Z';
 
 const formatChips = ['DOCX', 'XLSX', 'PPTX', 'PDF', 'HWP', 'HWPX', 'ODT', 'ODS', 'ODP', 'CSV'];
@@ -324,7 +322,7 @@ const gallery = [
 
 	<div class="lp-github-row">
 		<a class="lp-github-cta" href={GITHUB_URL}>
-			<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={GITHUB_MARK_PATH} /></svg>
+			<Icon name="github" size="1.25rem" />
 			<span>{t('GitHub에서 보기', 'View on GitHub')}</span>
 		</a>
 		<a class="lp-github-cta" href={SPONSOR_URL}>

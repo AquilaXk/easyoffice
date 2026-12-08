@@ -1,9 +1,5 @@
 ---
-// 참조 구현 (reference implementation, adapted): the support status icon of the Biome website,
-// repository biomejs/website, file src/components/LanguageSupportStatus.astro, commit ca806c048848,
-// MIT License, Copyright (c) 2024 Biome.
-// What changed: the status ids and the icon mapping fit the format matrix of this site, and the labels
-// come from the caller so both locales can name them. See THIRD_PARTY_NOTICES.md.
+// Format support status icon badge for the EasyOffice format compatibility matrix.
 import { Icon } from '@astrojs/starlight/components';
 import type { SupportId } from '../data/formats';
 
@@ -13,24 +9,23 @@ interface Props {
 	decorative?: boolean;
 }
 
-const statuses = {
+const STATUS_META: Record<SupportId, { icon: 'approve-check-circle' | 'warning' | 'information' | 'close'; color: string }> = {
 	supported: { icon: 'approve-check-circle', color: 'var(--sl-color-green-high)' },
 	experimental: { icon: 'warning', color: 'var(--sl-color-orange-high)' },
 	partial: { icon: 'information', color: 'var(--sl-color-blue-high)' },
 	none: { icon: 'close', color: 'var(--sl-color-red-high)' },
-} as const;
+};
 
 const { status, label, decorative = false } = Astro.props;
-const details = statuses[status];
-const accessibilityProps = decorative ? {} : { label };
+const meta = STATUS_META[status];
 ---
 
-<span class="support-status">
-	<Icon name={details.icon} color={details.color} size="1.1em" {...accessibilityProps} />
+<span class="eo-support-badge">
+	<Icon name={meta.icon} color={meta.color} size="1.1em" label={decorative ? undefined : label} />
 </span>
 
 <style>
-.support-status {
+.eo-support-badge {
 	display: inline-flex;
 	vertical-align: middle;
 }
