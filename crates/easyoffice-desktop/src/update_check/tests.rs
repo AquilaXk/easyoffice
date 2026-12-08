@@ -609,10 +609,12 @@ fn fetch_release_handles_content_length_chunked_404_redirects_and_limits() {
     assert!(fetch_release(&url, false, "1.0.0").is_err());
     let _ = h.join();
 
-    // Plus-signed Content-Length, unsupported Transfer-Encoding, and truncated chunked terminator -> Err
+    // Plus-signed Content-Length, unsupported/duplicate Transfer-Encoding, and truncated chunked terminator -> Err
     for bad in [
         b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\nConnection: close\r\n\r\n{}".as_slice(),
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nConnection: close\r\n\r\n{}".as_slice(),
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+            .as_slice(),
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n".as_slice(),
     ] {
         let (url, h) = spawn(bad.to_vec());
@@ -645,4 +647,28 @@ fn connect_timeout_splits_budget_across_addresses_and_strips_ipv6_brackets() {
         format_update_host_header(strip_ipv6_brackets("[2001:db8::1]"), 443, true),
         "[2001:db8::1]"
     );
+    let resolved: Vec<SocketAddr> = (strip_ipv6_brackets("[2001:db8::1]"), 443)
+        .to_socket_addrs()
+        .unwrap()
+        .collect();
+    assert_eq!(
+        resolved,
+        vec!["[2001:db8::1]:443".parse::<SocketAddr>().unwrap()]
+    );
+
+    // Multi-address connect failover: first closed/refused address falls through to live listener.
+    let closed_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_addr = closed_listener.local_addr().unwrap();
+    drop(closed_listener);
+    let live_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let live_addr = live_listener.local_addr().unwrap();
+    let accept_handle = std::thread::spawn(move || live_listener.accept().is_ok());
+    let stream =
+        connect_first_reachable(&[dead_addr, live_addr], Instant::now() + HTTP_TIMEOUT).unwrap();
+    assert_eq!(stream.peer_addr().unwrap(), live_addr);
+    drop(stream);
+    assert!(accept_handle.join().unwrap());
+
+    // Already-expired deadline must fail closed before attempting any connect.
+    assert!(connect_first_reachable(&[live_addr], Instant::now()).is_err());
 }

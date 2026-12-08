@@ -21,12 +21,15 @@ use super::types::{
 use super::usage::TokenUsage;
 pub use super::wire::{send_local_http, send_local_http_streaming};
 
+const MAX_WIRE_HEADER_BYTES: usize = 16 * 1024;
+
 pub fn validate_wire_headers(headers: &[(String, String)]) -> Result<(), EasyOfficeError> {
     if headers.len() > 8 {
         return Err(EasyOfficeError::SecurityViolation(
             "모델 요청 헤더 수가 허용 상한을 초과했습니다.".to_string(),
         ));
     }
+    let mut total_bytes = 0usize;
     for (name, val) in headers {
         let allowed_name = matches!(
             name.as_str(),
@@ -35,6 +38,14 @@ pub fn validate_wire_headers(headers: &[(String, String)]) -> Result<(), EasyOff
         if !allowed_name {
             return Err(EasyOfficeError::SecurityViolation(
                 "허용되지 않은 모델 인증 헤더 이름입니다.".to_string(),
+            ));
+        }
+        total_bytes = total_bytes
+            .saturating_add(name.len())
+            .saturating_add(val.len());
+        if total_bytes > MAX_WIRE_HEADER_BYTES {
+            return Err(EasyOfficeError::ResourceBudgetExceeded(
+                "모델 요청 헤더가 허용 상한을 초과했습니다.".to_string(),
             ));
         }
         let check_slice = if name == "Authorization" {

@@ -6,7 +6,7 @@
 use easyoffice_formats::EasyOfficeError;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use super::cancel::CANCELLED_MESSAGE;
@@ -21,8 +21,9 @@ const MAX_WIRE_HOST_BYTES: usize = 512;
 const MAX_WIRE_PATH_BYTES: usize = 2048;
 const MAX_USER_AGENT_BYTES: usize = 512;
 const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCAL_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const MIN_SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(1);
-const READ_TIMEOUT_UPDATE_STEP: Duration = Duration::from_secs(1);
+const READ_TIMEOUT_UPDATE_STEP: Duration = Duration::from_millis(250);
 pub const LOCAL_IO_TIMEOUT: Duration = Duration::from_secs(90);
 /// 읽기가 이 간격마다 깨어나 취소 여부를 본다. Windows에서는 다른 스레드의 `shutdown`이 막힌 `recv`를
 /// 늘 깨우지는 않아서 소켓 닫기에만 기댈 수 없다.
@@ -67,15 +68,49 @@ impl<'a> StreamIoConfig<'a> {
     }
 }
 
-/// HTTP/1.1 교환 대상 스트림. 소켓 기반 스트림은 남은 전체 마감 시각에 맞춰 `SO_RCVTIMEO`를 클램프한다.
+/// HTTP/1.1 교환 대상 스트림. 소켓 기반 스트림은 남은 전체 마감 시각에 맞춰 `SO_RCVTIMEO`/`SO_SNDTIMEO`를 클램프한다.
 pub trait WireStream: Read + Write {
     fn clamp_read_timeout(&self, _timeout: Duration) {}
+    fn clamp_write_timeout(&self, _timeout: Duration) {}
 }
 
 impl WireStream for TcpStream {
     fn clamp_read_timeout(&self, timeout: Duration) {
         let _ = self.set_read_timeout(Some(timeout));
     }
+
+    fn clamp_write_timeout(&self, timeout: Duration) {
+        let _ = self.set_write_timeout(Some(timeout));
+    }
+}
+
+fn is_exact_loopback(ip: IpAddr) -> bool {
+    ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+}
+
+fn is_valid_wire_host(host: &str) -> bool {
+    if host.is_empty()
+        || host.len() > MAX_WIRE_HOST_BYTES
+        || !host.bytes().all(|b| (0x21..=0x7E).contains(&b))
+    {
+        return false;
+    }
+    if host.contains(['/', '?', '#', '@', '\\', ',', ';']) {
+        return false;
+    }
+    if host.starts_with('[') || host.ends_with(']') {
+        return host
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .is_some_and(|inner| inner.parse::<Ipv6Addr>().is_ok());
+    }
+    if host.contains(['[', ']']) {
+        return false;
+    }
+    if host.contains(':') {
+        return host.parse::<Ipv6Addr>().is_ok();
+    }
+    true
 }
 
 fn validate_wire_request(
@@ -88,16 +123,7 @@ fn validate_wire_request(
         ));
     }
     validate_wire_headers(&req.headers)?;
-    let header_bytes: usize = req.headers.iter().map(|(k, v)| k.len() + v.len()).sum();
-    if header_bytes > MAX_HTTP_HEADER_BYTES {
-        return Err(EasyOfficeError::ResourceBudgetExceeded(
-            "모델 요청 헤더가 허용 상한을 초과했습니다.".to_string(),
-        ));
-    }
-    if req.host.is_empty()
-        || req.host.len() > MAX_WIRE_HOST_BYTES
-        || !req.host.bytes().all(|b| (0x21..=0x7E).contains(&b))
-    {
+    if !is_valid_wire_host(&req.host) {
         return Err(EasyOfficeError::SecurityViolation(
             "보안 정책상 허용되지 않는 모델 호스트입니다.".to_string(),
         ));
@@ -182,16 +208,30 @@ pub fn send_local_http_streaming(
     req.cancel
         .check()
         .map_err(EasyOfficeError::InvalidArgument)?;
+    if req.is_https {
+        return Err(EasyOfficeError::SecurityViolation(
+            "로컬 HTTP 전송기는 HTTPS 요청을 처리할 수 없습니다.".to_string(),
+        ));
+    }
     validate_wire_request(req, None)?;
     let addr: SocketAddr = *req.resolved_addrs.first().ok_or_else(|| {
         EasyOfficeError::InvalidArgument("로컬 엔드포인트 주소를 확인할 수 없습니다.".to_string())
     })?;
+    if !is_exact_loopback(addr.ip()) || addr.port() != req.port {
+        return Err(EasyOfficeError::SecurityViolation(
+            "로컬 HTTP 엔드포인트는 127.0.0.1 또는 [::1]만 허용됩니다.".to_string(),
+        ));
+    }
     let mut stream = TcpStream::connect_timeout(&addr, LOCAL_CONNECT_TIMEOUT)
         .map_err(|err| io_failure(req, format!("로컬 모델 서버에 연결할 수 없습니다: {err}")))?;
     req.cancel.attach(&stream);
     let cfg = StreamIoConfig::for_request(req, None, true);
     let _ = stream.set_read_timeout(Some(compute_read_timeout(cfg, cfg.total_limit)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(
+        LOCAL_WRITE_TIMEOUT
+            .min(cfg.total_limit)
+            .max(MIN_SOCKET_READ_TIMEOUT),
+    ));
     exchange_http_over_stream_with_config(&mut stream, req, cfg, sink)
 }
 
@@ -220,7 +260,10 @@ pub fn exchange_http_over_stream_with_config<S: WireStream>(
         .check()
         .map_err(EasyOfficeError::InvalidArgument)?;
     validate_wire_request(req, cfg.user_agent)?;
-    let deadline = Instant::now() + cfg.total_limit;
+    if cfg.total_limit.is_zero() {
+        return Err(deadline_exceeded_error(req));
+    }
+    let deadline = Instant::now().checked_add(cfg.total_limit);
 
     let host_hdr = format_host_header(&req.host, req.port, req.is_https);
     let mut wire = String::with_capacity(256 + req.body_json.len());
@@ -249,6 +292,11 @@ pub fn exchange_http_over_stream_with_config<S: WireStream>(
         wire.push_str(&req.body_json);
     }
 
+    stream.clamp_write_timeout(
+        LOCAL_WRITE_TIMEOUT
+            .min(cfg.total_limit)
+            .max(MIN_SOCKET_READ_TIMEOUT),
+    );
     stream
         .write_all(wire.as_bytes())
         .map_err(|err| io_failure(req, format!("모델 요청 전송에 실패했습니다: {err}")))?;
@@ -264,11 +312,17 @@ pub fn exchange_http_over_stream_with_config<S: WireStream>(
         req.cancel
             .check()
             .map_err(EasyOfficeError::InvalidArgument)?;
-        let Some(remaining) = deadline
-            .checked_duration_since(Instant::now())
-            .filter(|d| !d.is_zero())
-        else {
-            return Err(deadline_exceeded_error(req));
+        let remaining = match deadline {
+            Some(dl) => {
+                let Some(rem) = dl
+                    .checked_duration_since(Instant::now())
+                    .filter(|d| !d.is_zero())
+                else {
+                    return Err(deadline_exceeded_error(req));
+                };
+                rem
+            }
+            None => cfg.idle_limit,
         };
         let desired_timeout = compute_read_timeout(cfg, remaining);
         if should_update_read_timeout(last_applied_timeout, desired_timeout) {
@@ -284,7 +338,10 @@ pub fn exchange_http_over_stream_with_config<S: WireStream>(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                if Instant::now() >= deadline {
+                req.cancel
+                    .check()
+                    .map_err(EasyOfficeError::InvalidArgument)?;
+                if deadline.is_some_and(|dl| Instant::now() >= dl) {
                     return Err(deadline_exceeded_error(req));
                 }
                 if cfg.retry_on_timeout && last_data.elapsed() < cfg.idle_limit {
@@ -443,6 +500,11 @@ fn parse_head(raw: &[u8], hdr_end: usize) -> Result<HttpHead, EasyOfficeError> {
             for token in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
                 saw_coding = true;
                 if token.eq_ignore_ascii_case("chunked") {
+                    if head.chunked {
+                        return Err(EasyOfficeError::InvalidArgument(
+                            "지원하지 않는 전송 인코딩 응답입니다.".to_string(),
+                        ));
+                    }
                     head.chunked = true;
                 } else {
                     return Err(EasyOfficeError::InvalidArgument(

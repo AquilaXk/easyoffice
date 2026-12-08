@@ -73,9 +73,7 @@ fn validate_request_guards(req: &CopilotLlmRequest) -> Result<Vec<SocketAddr>, S
     if req.body_json.len() > MAX_LLM_REQUEST_BYTES {
         return Err("모델 요청 본문이 허용 상한(512 KiB)을 초과했습니다.".to_string());
     }
-    validate_wire_headers(&req.headers).map_err(|_| {
-        "인증 헤더에는 공백·제어 문자·비ASCII 문자를 포함할 수 없습니다.".to_string()
-    })?;
+    validate_wire_headers(&req.headers).map_err(|err| err.to_string())?;
     if !is_safe_wire_token(&req.host)
         || !is_safe_wire_token(&req.path)
         || !req.path.starts_with('/')
@@ -168,6 +166,10 @@ impl WireStream for TlsWire {
     fn clamp_read_timeout(&self, timeout: Duration) {
         let _ = self.0.get_ref().set_read_timeout(Some(timeout));
     }
+
+    fn clamp_write_timeout(&self, timeout: Duration) {
+        let _ = self.0.get_ref().set_write_timeout(Some(timeout));
+    }
 }
 
 fn connect_pinned_tcp(
@@ -236,7 +238,12 @@ fn complete_https(
     let _ = tls_stream
         .get_ref()
         .set_read_timeout(Some(initial_read_timeout));
-    let _ = tls_stream.get_ref().set_write_timeout(Some(WRITE_TIMEOUT));
+    let initial_write_timeout = WRITE_TIMEOUT
+        .min(cfg.total_limit)
+        .max(Duration::from_millis(1));
+    let _ = tls_stream
+        .get_ref()
+        .set_write_timeout(Some(initial_write_timeout));
 
     let mut wire_stream = TlsWire(tls_stream);
     exchange_http_over_stream_with_config(&mut wire_stream, req, cfg, sink)
@@ -665,5 +672,14 @@ mod tests {
         )];
         assert!(validate_request_guards(&req).is_ok());
         assert_eq!(strip_ipv6_brackets(&req.host), "2001:4860:4860::8888");
+
+        // Oversized request headers (> 16 KiB) must fail in validate_request_guards before TCP/TLS.
+        req.headers = vec![(
+            "Authorization".to_string(),
+            format!("Bearer secret-{}", "a".repeat(20_000)),
+        )];
+        let err = validate_request_guards(&req).unwrap_err();
+        assert!(err.contains("허용 상한"), "{err}");
+        assert!(!err.contains("secret-"), "{err}");
     }
 }

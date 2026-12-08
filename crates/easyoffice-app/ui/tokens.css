@@ -250,7 +250,7 @@
   --copilot-font-2xl: 24px;
   --copilot-leading-2xl: 32px;
   --copilot-tracking-tight: -0.025em;
-  --copilot-font-code: 13px;                      /* 원본 pre의 text-[13px] */
+  --copilot-font-code: 13px;                     /* 원본 pre의 text-[13px] */
   --copilot-leading-relaxed: 1.625;
   --copilot-inline-code-size: 0.85em;
   --copilot-radius-sm: 6px;

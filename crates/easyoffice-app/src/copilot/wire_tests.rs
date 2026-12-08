@@ -7,6 +7,7 @@ struct ScriptedStream {
     idx: usize,
     written: Vec<u8>,
     clamped_timeouts: RefCell<Vec<Duration>>,
+    clamped_write_timeouts: RefCell<Vec<Duration>>,
 }
 
 impl ScriptedStream {
@@ -16,6 +17,7 @@ impl ScriptedStream {
             idx: 0,
             written: Vec::new(),
             clamped_timeouts: RefCell::new(Vec::new()),
+            clamped_write_timeouts: RefCell::new(Vec::new()),
         }
     }
 }
@@ -49,6 +51,10 @@ impl Write for ScriptedStream {
 impl WireStream for ScriptedStream {
     fn clamp_read_timeout(&self, timeout: Duration) {
         self.clamped_timeouts.borrow_mut().push(timeout);
+    }
+
+    fn clamp_write_timeout(&self, timeout: Duration) {
+        self.clamped_write_timeouts.borrow_mut().push(timeout);
     }
 }
 
@@ -162,6 +168,8 @@ fn non_2xx_errors_and_strict_framing_boundaries_fail_closed() {
     for bad in [
         b"HTTP/1.1 200 OK\r\nContent-Length: +3\r\n\r\nabc".as_slice(),
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\nabc".as_slice(),
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+            .as_slice(),
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n+3\r\nabc\r\n0\r\n\r\n".as_slice(),
     ] {
         let mut s = ScriptedStream::new(vec![bad.to_vec()]);
@@ -312,4 +320,115 @@ fn read_timeout_is_clamped_to_remaining_total_limit_deadline() {
         Some(Duration::from_secs(60)),
         Duration::from_secs(58)
     ));
+    let write_timeouts = s.clamped_write_timeouts.borrow();
+    assert_eq!(write_timeouts.as_slice(), &[Duration::from_secs(5)]);
+}
+
+#[test]
+fn zero_total_limit_writes_nothing_and_extreme_durations_do_not_panic() {
+    let mut s_zero = ScriptedStream::new(vec![
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec()
+    ]);
+    let mut req = sample_req(true);
+    req.headers = vec![("Authorization".to_string(), "Bearer top-secret".to_string())];
+    let zero_cfg = StreamIoConfig {
+        user_agent: None,
+        idle_limit: Duration::from_secs(60),
+        total_limit: Duration::ZERO,
+        retry_on_timeout: false,
+    };
+    let err = exchange_http_over_stream_with_config(&mut s_zero, &req, zero_cfg, None).unwrap_err();
+    assert!(err.to_string().contains("허용 시간"), "{err}");
+    assert!(
+        s_zero.written.is_empty(),
+        "zero total_limit must fail before writing credentials onto the wire"
+    );
+
+    let mut s_max = ScriptedStream::new(vec![
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec()
+    ]);
+    let max_cfg = StreamIoConfig {
+        user_agent: None,
+        idle_limit: Duration::from_secs(60),
+        total_limit: Duration::MAX,
+        retry_on_timeout: false,
+    };
+    assert_eq!(
+        exchange_http_over_stream_with_config(&mut s_max, &req, max_cfg, None).unwrap(),
+        "ok"
+    );
+}
+
+#[test]
+fn wire_rejects_malformed_hosts_oversized_headers_and_non_loopback_local_http() {
+    let ok_resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec();
+
+    for bad_host in [
+        "127.0.0.1/evil",
+        "127.0.0.1@evil",
+        "127.0.0.1:8080",
+        "[::1",
+        "[evil.com]",
+        "evil.com?x=1",
+    ] {
+        let mut req = sample_req(false);
+        req.host = bad_host.to_string();
+        let mut s = ScriptedStream::new(vec![ok_resp.clone()]);
+        assert!(
+            matches!(
+                exchange_http_over_stream(&mut s, &req, None, None),
+                Err(EasyOfficeError::SecurityViolation(_))
+            ),
+            "{bad_host}"
+        );
+        assert!(s.written.is_empty(), "{bad_host}");
+    }
+
+    for good_host in [
+        "::1",
+        "[::1]",
+        "2001:4860:4860::8888",
+        "[2001:4860:4860::8888]",
+    ] {
+        let mut req = sample_req(false);
+        req.host = good_host.to_string();
+        let mut s = ScriptedStream::new(vec![ok_resp.clone()]);
+        assert_eq!(
+            exchange_http_over_stream(&mut s, &req, None, None).unwrap(),
+            "ok",
+            "{good_host}"
+        );
+    }
+
+    // Oversized header (> 16 KiB) must fail closed before writing.
+    let mut big_hdr = sample_req(false);
+    big_hdr.headers = vec![(
+        "Authorization".to_string(),
+        format!("Bearer {}", "a".repeat(MAX_HTTP_HEADER_BYTES + 1)),
+    )];
+    let mut s_hdr = ScriptedStream::new(vec![ok_resp]);
+    assert!(matches!(
+        exchange_http_over_stream(&mut s_hdr, &big_hdr, None, None),
+        Err(EasyOfficeError::ResourceBudgetExceeded(_))
+    ));
+    assert!(s_hdr.written.is_empty());
+
+    // send_local_http* must refuse non-loopback IPs, port mismatches, and is_https=true before connecting.
+    for (ip, port, is_https) in [
+        (IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)), 11434, false),
+        (IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)), 11434, false),
+        (IpAddr::V4(Ipv4Addr::LOCALHOST), 11435, false),
+        (IpAddr::V4(Ipv4Addr::LOCALHOST), 11434, true),
+    ] {
+        let mut req = sample_req(false);
+        req.is_https = is_https;
+        req.resolved_addrs = vec![SocketAddr::new(ip, port)];
+        assert!(
+            matches!(
+                send_local_http(&req),
+                Err(EasyOfficeError::SecurityViolation(_))
+            ),
+            "{ip}:{port} https={is_https}"
+        );
+    }
 }

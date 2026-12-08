@@ -523,6 +523,9 @@ fn parse_update_head(header_bytes: &[u8]) -> Result<UpdateHttpHead, String> {
             for token in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
                 saw_coding = true;
                 if token.eq_ignore_ascii_case("chunked") {
+                    if head.chunked {
+                        return Err(FETCH_FAILED.to_string());
+                    }
                     head.chunked = true;
                 } else {
                     return Err(FETCH_FAILED.to_string());
@@ -724,6 +727,17 @@ fn execute_update_get<S: Read + Write>(
     Ok(Some(body))
 }
 
+fn connect_first_reachable(addrs: &[SocketAddr], deadline: Instant) -> Result<TcpStream, String> {
+    for (idx, addr) in addrs.iter().enumerate() {
+        let remaining = remaining_timeout(deadline)?;
+        let timeout = connect_timeout_for_addr(remaining, addrs.len() - idx);
+        if let Ok(stream) = TcpStream::connect_timeout(addr, timeout) {
+            return Ok(stream);
+        }
+    }
+    Err(FETCH_FAILED.to_string())
+}
+
 /// Downloads a release answer: OS TLS, short timeouts, no redirects, and at most
 /// [`MAX_BODY_BYTES`] + 1 bytes (a longer body is rejected by [`parse_release`]). `None` means the
 /// server has no such release (HTTP 404). `https_only = false` exists for the loopback hook of the
@@ -767,16 +781,7 @@ pub fn fetch_release(
     } else {
         vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)]
     };
-    let mut tcp = None;
-    for (idx, addr) in addrs.iter().enumerate() {
-        let remaining = remaining_timeout(deadline)?;
-        let timeout = connect_timeout_for_addr(remaining, addrs.len() - idx);
-        if let Ok(stream) = TcpStream::connect_timeout(addr, timeout) {
-            tcp = Some(stream);
-            break;
-        }
-    }
-    let mut tcp = tcp.ok_or_else(|| FETCH_FAILED.to_string())?;
+    let mut tcp = connect_first_reachable(&addrs, deadline)?;
     let io_timeout = remaining_timeout(deadline)?;
     let _ = tcp.set_read_timeout(Some(io_timeout));
     let _ = tcp.set_write_timeout(Some(io_timeout));
