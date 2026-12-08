@@ -50,7 +50,6 @@ hayro = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
-sse-core = { version = "0.2", default-features = false, features = ["std"] }
 # 해 찾기(PD-464): `microlp`(Apache-2.0, 순수 Rust 단체법·분기 한정, 정수·이진 변수)가 단순 LP를, `cobyla`(MIT, NLopt 2.7.1 이식,
 # 도함수 없이 제한 조건을 다룸)가 GRG 비선형 해법의 자리를 맡는다.
 microlp = { version = "0.9", default-features = false }

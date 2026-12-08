@@ -17,6 +17,7 @@ pub mod pii;
 pub mod prompt;
 pub mod providers;
 pub mod schema;
+pub mod sse;
 pub mod ssrf;
 pub mod stream;
 pub mod stream_reply;

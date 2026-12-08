@@ -1,10 +1,10 @@
 //! OpenAI·Anthropic·Google Gemini 공식 스트리밍 명세 기반 SSE/JSON 배열 증분 파서 및 도구 호출 조립기.
 
 use easyoffice_formats::{EasyOfficeError, StrictJsonValue};
-use sse_core::{MessageEvent, SseDecoder, SseEvent};
 
 use super::providers::extract_provider_completion_with_usage;
 use super::schema::{synthesize_completion_from_tools, NativeToolInvocation};
+use super::sse::{SseMessage, SseParser};
 use super::stream_reply::{extract_emit_reply_prefix, PlainJsonGuard};
 use super::types::{ProviderKind, MAX_LLM_RESPONSE_BYTES, MAX_LLM_TOOL_CALLS};
 use super::usage::TokenUsage;
@@ -58,13 +58,13 @@ fn decode_frame(
     StreamFrame::from_atoms(atoms)
 }
 
-fn parse_sse_frame(kind: ProviderKind, event: &MessageEvent) -> Option<StreamFrame> {
+fn parse_sse_frame(kind: ProviderKind, event: &SseMessage) -> Option<StreamFrame> {
     if event.data.trim() == "[DONE]" {
         return Some(StreamFrame::from_atoms(Vec::new()));
     }
     let parsed = StrictJsonValue::parse(&event.data).ok()?;
     let root = parsed.as_object()?;
-    Some(decode_frame(kind, event.event.as_ref(), root))
+    Some(decode_frame(kind, event.event.as_str(), root))
 }
 
 fn parse_openai_atoms(root: &[(String, StrictJsonValue)], atoms: &mut Vec<StreamAtom>) {
@@ -232,25 +232,20 @@ fn parse_gemini_atoms(root: &[(String, StrictJsonValue)], atoms: &mut Vec<Stream
 
 fn read_sse_frames(
     kind: ProviderKind,
-    decoder: &mut SseDecoder,
-    mut chunk: &[u8],
+    decoder: &mut SseParser,
+    chunk: &[u8],
 ) -> Result<Vec<StreamFrame>, String> {
     let mut frames = Vec::new();
-    while let Some(event) = decoder.next(&mut chunk) {
-        let SseEvent::Message(msg) =
-            event.map_err(|_| "SSE 이벤트 하나가 허용 크기를 넘었습니다.".to_string())?
-        else {
-            continue;
-        };
-        let Some(frame) = parse_sse_frame(kind, &msg) else {
-            continue;
-        };
-        let failed = frame.has_error;
-        frames.push(frame);
-        if failed {
-            break;
-        }
-    }
+    decoder
+        .push(chunk, |msg| {
+            let Some(frame) = parse_sse_frame(kind, &msg) else {
+                return true;
+            };
+            let failed = frame.has_error;
+            frames.push(frame);
+            !failed
+        })
+        .map_err(|_| "SSE 이벤트 하나가 허용 크기를 넘었습니다.".to_string())?;
     Ok(frames)
 }
 
@@ -418,7 +413,7 @@ fn sniff_first_payload_byte(buf: &[u8]) -> Option<u8> {
 
 enum Wire {
     Auto(Vec<u8>),
-    Sse(SseDecoder),
+    Sse(SseParser),
     JsonArray(JsonArrayReader),
     PlainJson(usize),
 }
@@ -503,7 +498,7 @@ impl StreamAssembler {
                             Ok(Vec::new())
                         }
                         _ => {
-                            let mut decoder = SseDecoder::new();
+                            let mut decoder = SseParser::new();
                             let res = read_sse_frames(self.kind, &mut decoder, &initial);
                             self.wire = Wire::Sse(decoder);
                             res

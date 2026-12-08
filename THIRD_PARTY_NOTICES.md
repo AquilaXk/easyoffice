@@ -11036,34 +11036,6 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Source: https://github.com/tafia/quick-xml (version 0.42.0, no optional feature). Linked by `crates/easyoffice-formats/src/xml_stream.rs`, which turns the crate's events into the start, end and text events the document readers consume. No code of the crate is copied (before PD-269 step 3 the file was a port of its pull reader). The refusal of `DOCTYPE`, the event and nesting budgets, the lenient entity rules and the attribute checks around it are the engine's own. Used under the MIT license, whose text is the quick-xml entry of the generated section above (Copyright (c) 2016 Johann Tuffe).
 
-### sse-core (MIT OR Apache-2.0, used under MIT)
-
-Source: https://github.com/PizzasBear/sse-rs, crate `sse-core` 0.2.3 (Copyright (c) 2026 Max Shteimberg). `crates/easyoffice-app` depends on it as a crate (`PD-269`; it replaced the earlier port in `copilot/sse.rs`) for the `SseDecoder` state machine of the model response stream. Used under the MIT license:
-
-```
-MIT License
-
-Copyright (c) 2026 Max Shteimberg
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### microlp and cobyla (what-if solver, PD-464)
 
 `crates/easyoffice-sheet` links two crates for the sheet solver (`crates/easyoffice-sheet/src/whatif/solver/`). No code of either is copied.
