@@ -43,6 +43,9 @@ pub const ACCEPT_HEADER: &str = "application/vnd.github+json";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const CHECK_INTERVAL_SECS: u64 = 86_400;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_SINGLE_ADDR_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const MULTI_ADDR_CONNECT_CAP: Duration = Duration::from_secs(3);
+const MIN_ADDR_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_URL_LEN: usize = 300;
 /// A version part has at most nine digits, so it always fits a `u32` without overflow.
 const MAX_PART_DIGITS: usize = 9;
@@ -452,6 +455,23 @@ fn remaining_timeout(deadline: Instant) -> Result<Duration, String> {
         .ok_or_else(|| FETCH_FAILED.to_string())
 }
 
+fn strip_ipv6_brackets(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+fn connect_timeout_for_addr(remaining: Duration, remaining_addrs: usize) -> Duration {
+    if remaining_addrs <= 1 {
+        return remaining.min(MAX_SINGLE_ADDR_CONNECT_TIMEOUT);
+    }
+    let share = remaining / u32::try_from(remaining_addrs).unwrap_or(u32::MAX);
+    share
+        .max(MIN_ADDR_CONNECT_TIMEOUT)
+        .min(MULTI_ADDR_CONNECT_CAP)
+        .min(remaining)
+}
+
 fn format_update_host_header(host: &str, port: u16, https: bool) -> String {
     let bare = if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]")
@@ -720,6 +740,7 @@ pub fn fetch_release(
     let host = url
         .host_str()
         .ok_or_else(|| "허용되지 않는 업데이트 주소입니다.".to_string())?;
+    let tls_host = strip_ipv6_brackets(host);
     let port = url
         .port_or_known_default()
         .ok_or_else(|| "허용되지 않는 업데이트 주소입니다.".to_string())?;
@@ -728,7 +749,8 @@ pub fn fetch_release(
         None => url.path().to_string(),
     };
     let ua = user_agent(app_version);
-    if host.contains(['\r', '\n'])
+    if tls_host.is_empty()
+        || tls_host.contains(['\r', '\n'])
         || path_and_query.contains(['\r', '\n'])
         || ua.contains(['\r', '\n'])
     {
@@ -737,7 +759,7 @@ pub fn fetch_release(
 
     let deadline = Instant::now() + HTTP_TIMEOUT;
     let addrs: Vec<SocketAddr> = if https_only {
-        (host, port)
+        (tls_host, port)
             .to_socket_addrs()
             .map_err(|_| FETCH_FAILED.to_string())?
             .take(32)
@@ -746,9 +768,10 @@ pub fn fetch_release(
         vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)]
     };
     let mut tcp = None;
-    for addr in addrs {
-        let timeout = remaining_timeout(deadline)?;
-        if let Ok(stream) = TcpStream::connect_timeout(&addr, timeout) {
+    for (idx, addr) in addrs.iter().enumerate() {
+        let remaining = remaining_timeout(deadline)?;
+        let timeout = connect_timeout_for_addr(remaining, addrs.len() - idx);
+        if let Ok(stream) = TcpStream::connect_timeout(addr, timeout) {
             tcp = Some(stream);
             break;
         }
@@ -758,7 +781,7 @@ pub fn fetch_release(
     let _ = tcp.set_read_timeout(Some(io_timeout));
     let _ = tcp.set_write_timeout(Some(io_timeout));
 
-    let host_hdr = format_update_host_header(host, port, https_only);
+    let host_hdr = format_update_host_header(tls_host, port, https_only);
     let mut wire = String::with_capacity(256);
     let _ = write!(
         wire,
@@ -769,7 +792,7 @@ pub fn fetch_release(
         let tls = native_tls::TlsConnector::new()
             .map_err(|_| "TLS를 준비하지 못했습니다.".to_string())?;
         let mut tls_stream = tls
-            .connect(host, tcp)
+            .connect(tls_host, tcp)
             .map_err(|_| FETCH_FAILED.to_string())?;
         let post_tls_timeout = remaining_timeout(deadline)?;
         let _ = tls_stream

@@ -8179,21 +8179,22 @@
 - **Verified by** `crates/easyoffice-formats/tests/doc_core_enhancements_pd474.rs`, `crates/easyoffice-formats/tests/doc_page_look_pd446.rs`, `crates/easyoffice-app/tests/doc_core_ipc_pd474.rs`, `scripts/test-webui-doc-core-pd474.mjs`, `scripts/test-webui-doc-parity-pd405.mjs`, `scripts/webkit-dom/doc.mjs`, `scripts/webkit-dom/dialogs.mjs`, `scripts/check-repo-hygiene.mjs`, Semgrep 1.187.0.
 - **Revisit when** 화면 편집기에서 구역마다 다른 용지 크기를 동시에 혼합 배치하는 다중 지오메트리 페이지 레이아웃을 도입할 때.
 
-## PD-475 — UI·네트워크·파서 서드파티 9종 클린룸 대체 및 고지 정리 (2026-12-08)
+## PD-475 — 네트워크·파서·문서 사이트·아이콘·보조 JS 서드파티 클린룸 대체 및 고지 정비 (2026-12-08)
 
 - **Status** Implemented.
-- **Context** 기능 품질과 UI/UX를 100% 동일하게 유지하면서 서드파티 의존성과 `THIRD_PARTY_NOTICES.md` 항목을 줄일 수 있는 9개 영역(문서 사이트 컴포넌트·유인물 좌표·PDF AES-256 알고리즘·선형 아이콘·콤팩트 컨트롤 스텝퍼·코파일럿 패널 UI 보조 모듈·SSE 파서·OS 기본 앱 열기·HTTP/1.1 소켓 전송)을 클린룸으로 일괄 대체한다(QA 요청 2026-12-08).
+- **Context** 기능 품질과 UI/UX를 100% 동일하게 유지하면서 서드파티 의존성과 `THIRD_PARTY_NOTICES.md` 항목을 줄일 수 있는 영역을 클린룸으로 대체하고, 기존 UI/UX와 픽셀·토큰을 유지하는 CSS/디자인 규격 차용부는 저작권 고지와 라이선스 전문을 정직하게 유지한다(QA 요청 2026-12-08).
 - **Decision**
   1. **엔진·데스크톱 셸 의존성 제거**:
      - SSE 파서(`crates/easyoffice-app/src/copilot/sse.rs`): 외부 SSE 파서 크레이트를 제거하고 WHATWG HTML §9.2.6 명세 기반 증분 파서(BOM 제거, 혼합 개행, 512 KiB Fail-Closed 상한)로 대체했다.
      - OS 기본 앱 열기(`crates/easyoffice-desktop/src/system_open.rs`): 외부 열기 크레이트를 제거하고 macOS `/usr/bin/open --`, Windows `CoInitializeEx`(STA, RAII `CoUninitialize`) + `ShellExecuteW`, Linux `xdg-open` / `gio open --` 직접 호출로 대체했다.
-     - HTTP/1.1 소켓 전송(`crates/easyoffice-app/src/copilot/wire.rs`, `crates/easyoffice-desktop/src/copilot_http.rs`, `crates/easyoffice-desktop/src/update_check.rs`): 외부 HTTP 클라이언트 크레이트를 제거하고 OS TLS(`native-tls`) 위 단일 패스 O(N) 증분 `BodyDecoder`로 대체했다. 누적 512 KiB 초과 시 `sink` 전달 전 차단, `Content-Length` 조기 EOF·잘못된/중복 `Content-Length`·`Transfer-Encoding` 혼용 Fail-Closed, 요청 URL/호스트/포트/경로 일치·CR/LF 차단, TLS 핸드셰이크 후 남은 데드라인 기반 소켓 타임아웃 갱신, HTTPS 스트림의 유휴 타임아웃 유지(200ms `SO_RCVTIMEO` 미사용)를 강제한다.
-  2. **문서 사이트·포맷·UI 클린룸 대체**:
+     - HTTP/1.1 소켓 전송(`crates/easyoffice-app/src/copilot/wire.rs`, `crates/easyoffice-desktop/src/copilot_http.rs`, `crates/easyoffice-desktop/src/update_check.rs`): 외부 HTTP 클라이언트 크레이트를 제거하고 OS TLS(`native-tls`) 위 단일 패스 O(N) 증분 `BodyDecoder`로 대체했다. 공개 진입점 자체의 `path`/`host`/`user_agent`/`headers` CR/LF·크기 상한 검증, 누적 512 KiB 초과 시 `sink` 전달 전 차단, `Content-Length` 조기 EOF·잘못된/중복 `Content-Length`·`Transfer-Encoding` 혼용 Fail-Closed, 요청 URL/호스트/포트/경로 일치, IPv6 대괄호 제거 후 TLS SNI 전달, 다중 주소 연결 타임아웃 분할·상한, TLS 핸드셰이크 후 남은 데드라인 기반 소켓 `SO_RCVTIMEO` 클램핑을 강제한다.
+  2. **문서 사이트·포맷·아이콘·보조 JS 클린룸 대체**:
      - 문서 사이트(`docs-site/src/components/*`, `docs-site/src/styles/landing.css`): 상태 배지(`SupportStatus.astro`, `exactOptionalPropertyTypes` 호환 분기)·푸터·범례·성능 막대·랜딩 그리드(`repeating-linear-gradient` + `mask-image`)를 자체 구현으로 재작성했다.
      - 유인물 좌표(`pptx_deck_settings.rs`)와 PDF AES-256(`pdf_crypto/algo.rs`): US Letter 유인물 표준 좌표 산출과 ISO 32000-2 §7.6.4 명세 기반 클린룸 구현으로 대체했다.
-     - 아이콘(`crates/easyoffice-app/ui/icons.js`, `toolbar.css`, `shell.css`): 24x24 선형 아이콘 20종·`plus`·쉐브론/체크/대시 SVG 마스크를 자체 벡터 경로로 교체했다.
-     - 콤팩트 컨트롤 및 코파일럿 패널(`number-stepper.js`, `shell.css`, `tokens.css`, `copilot-feedback.js`, `copilot-popup-menu.js`, `copilot-thread-view.js`, `copilot.css`): 자체 콤팩트 컨트롤 규격(`docs/design-system.md` 4-2·4-3)과 스레드 평가/팝업 메뉴 모듈로 재작성하고 동일한 픽셀 치수·색상 토큰·WAI-ARIA 계약을 유지했다.
-     - `THIRD_PARTY_NOTICES.md`에서 대체 완료된 항목(외부 아이콘·CSS 디자인 시스템·채팅 UI 참조·SSE·OS 열기·HTTP 클라이언트·문서 사이트 참조·PDF 암호 참고)을 제거했다.
-- **Trade-offs** 외부 TLS 스택 래퍼(`native-tls`)와 `tauri-plugin-updater`는 OS 인증서 저장소·서명 검증 유지 정책(PD-103)에 따라 유지한다.
-- **Verified by** `crates/easyoffice-app/src/copilot/wire.rs`, `crates/easyoffice-desktop/src/copilot_http.rs`, `crates/easyoffice-desktop/src/update_check/tests.rs`, `crates/easyoffice-desktop/src/system_open.rs`, `scripts/check-repo-hygiene.mjs`, `scripts/verify-licenses.mjs`, `scripts/test-design-guard.mjs`, `scripts/test-webui-copilot-panel-ui-pd388.mjs`, `scripts/webkit-dom/run.mjs`.
-- **Revisit when** HTTP/2 멀티플렉싱이나 프록시 CONNECT 터널 지원이 코파일럿/업데이트 경로에 필요해질 때.
+     - 아이콘(`crates/easyoffice-app/ui/icons.js`, `toolbar.css`, `shell.css`): 24x24 선형 아이콘 20종·`plus`·`minus`와 쉐브론·체크·대시 SVG 마스크를 자체 벡터 경로로 교체하고 외부 아이콘 고지 항목을 제거했다.
+     - 보조 JS 제어기(`crates/easyoffice-app/ui/number-stepper.js`, `crates/easyoffice-app/ui/copilot-feedback.js`): 숫자 스텝퍼 DOM 래퍼(`toFixed` 정밀도 상한 방어 포함)와 답변 평가 상태 모듈을 자체 구현으로 재작성했다.
+  3. **동일 UI/UX 유지를 위한 기존 CSS·토큰·레이아웃 고지 유지**:
+     - 컨트롤 크기표(`tokens.css`·`docs/design-system.md` 4-3)와 `.eo-stepper*` CSS 레이아웃(`shell.css`), 코파일럿 패널의 라이트/다크 OKLCH 팔레트·CSS 규칙·대화/메뉴 배치(`tokens.css`, `copilot.css`, `copilot-thread-view.js`, `copilot-popup-menu.js`, `copilot-ui.js`, `copilot-model-ui.js`)는 기존 UI/UX와 픽셀 계약을 100% 동일하게 유지하기 위해 기존 차용 값을 유지하며, 해당하는 Apache-2.0·MIT 저작권 고지와 라이선스 전문을 `THIRD_PARTY_NOTICES.md`에 그대로 유지한다(주석 삭제·식별자 개명 금지).
+- **Trade-offs** 외부 TLS 스택 래퍼(`native-tls`)와 `tauri-plugin-updater`는 OS 인증서 저장소·서명 검증 유지 정책(PD-103)에 따라 유지하고, 100% 동일 UI/UX를 위해 유지하는 CSS/OKLCH/레이아웃 차용부는 고지를 축소하지 않고 정직하게 표기한다.
+- **Verified by** `crates/easyoffice-app/src/copilot/wire_tests.rs`, `crates/easyoffice-desktop/src/copilot_http.rs`, `crates/easyoffice-desktop/src/update_check/tests.rs`, `crates/easyoffice-desktop/src/system_open.rs`, `scripts/check-repo-hygiene.mjs`, `scripts/verify-licenses.mjs`, `scripts/test-design-guard.mjs`, `scripts/test-webui-copilot-panel-ui-pd388.mjs`, `scripts/webkit-dom/run.mjs`.
+- **Revisit when** HTTP/2 멀티플렉싱이나 프록시 CONNECT 터널 지원이 코파일럿/업데이트 경로에 필요해지거나, 코파일럿 패널과 대화상자 크기표를 별도 디자인으로 새로 설계할 때.

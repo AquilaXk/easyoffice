@@ -1,5 +1,14 @@
-/* EasyOffice 코파일럿 채팅 패널 스타일시트 (PD-388, PD-475).
-   패널은 앱 크롬의 12px/24px 콤팩트 컨트롤 크기표의 예외로, `tokens.css`의 `--copilot-*` 전용 토큰(4px 격자, 12~24px 글자, 6~16px 반경, 중립 슬레이트 OKLCH 팔레트)만 사용한다. */
+/* 참조 구현: assistant-ui/assistant-ui (MIT, Copyright (c) 2026 AgentbaseAI Inc., see THIRD_PARTY_NOTICES.md), 커밋 98c2aa08
+   `templates/minimal/components/assistant-ui/elements/thread.aui.tsx` 1-521(Thread 루트·뷰포트·Welcome·제안·Composer·UserMessage·AssistantMessage·ActionBar),
+   `tool-fallback.aui.tsx` 96-249(도구 줄 접힘), `markdown-text.tsx` 65-237(본문 요소), `tooltip-icon-button.tsx` 1-49, `components/ui/button.tsx` 6-48(단추 변형),
+   `app/globals.css`(색 의미와 모서리), `packages/tw-shimmer/src/index.css`(대기 문구 반짝임)의 Tailwind 클래스를 같은 값의 CSS로 옮겼다.
+   값은 모두 tokens.css의 `--copilot-*` 토큰이다(패널은 앱 크기표의 예외, PD-388). 이 파일에는 길이·색 리터럴을 두지 않는다(패널 폭 한계·포인터 연출 층처럼 이전부터 있던 배치 값은 예외).
+   모델·모드 단추와 목록(`.eo-copilot-pill-btn`, `-listbox`, `-model-menu`)도 같은 저장소의 `packages/ui/src/components/react/assistant-ui/elements/model-selector.tsx` 52-135, 236-330, 370-510과
+   `ui/base/popover.tsx` 20-52, `ui/base/command.tsx` 143-157(항목)·114-130(그룹)·131-142(구분선) 값이다.
+   참조 구현: LibreChat (MIT) 커밋 4700c44e `packages/chat/src/components/messages/Feedback.tsx`, `packages/client/src/components/Button.tsx`(popover-option) = 싫어요 이유 목록(`.eo-copilot-feedback-popover`, `-reason-option`).
+   인사말과 제안 줄은 assistant-ui Welcome·Suggestion(thread.aui.tsx 159-201)이고, 부제는 원본에 없다. 머리글은 같은 저장소의 AssistantModalHeader(`elements/assistant-modal.aui.tsx` 126-166),
+   더보기·+ 메뉴는 LibreChat(MIT) 커밋 4700c44e `packages/client/src/components/DropdownPopup.tsx` 120-215와 `Dropdown.css` 1-63(.popover-ui)의 값이다.
+   사용자 메시지 아래 시간·복사·다시 보내기 줄과 답변 아래 복사·좋아요·싫어요·시간 줄은 QA 목표 화면의 배치다. */
 
 .workspace-stage-row {
   display: flex;
@@ -53,7 +62,7 @@
   color: var(--ui-text);
 }
 
-/* ── 스레드 루트 컨테이너 ── */
+/* ── Thread 루트(원본 `aui-thread-root`: bg-background, flex-col, 높이 가득) ── */
 .eo-copilot-shell {
   --copilot-width: 320px;
   position: relative;
@@ -115,7 +124,8 @@
   display: none;
 }
 
-/* 패널 머리글: 높이 44px, 제목 13px medium, 우측 28px 아이콘 단추 묶음 */
+/* 머리글: 기준 저장소 AssistantModalHeader(assistant-modal.aui.tsx 126-166)의 값이다. 줄 `flex h-11 shrink-0 items-center gap-2 border-b border-foreground/10 ps-3.5 pe-2`,
+   제목 `min-w-0 flex-1 truncate text-[13px] font-medium`(대화 제목이 없으면 "New Chat" = 새 대화), 단추 묶음 `gap-0.5`, 단추 `size-7 rounded-md p-0 text-muted-foreground hover:text-foreground`, 아이콘 `size-3.5`. */
 .eo-copilot-head {
   display: flex;
   align-items: center;
@@ -173,7 +183,7 @@
   height: var(--copilot-u-3_5);
 }
 
-/* ── 아이콘 단추 ── */
+/* ── 아이콘 단추(원본 TooltipIconButton: ghost, size-6 p-1, rounded-lg, active:scale-90) ── */
 .eo-copilot-icon-btn,
 .eo-copilot-meta-btn {
   display: inline-flex;
@@ -220,7 +230,9 @@
   color: var(--copilot-foreground);
 }
 
-/* ── 팝업 메뉴(더보기·+ 메뉴, 고정 좌표 배치: copilot-popup-menu.js) ── */
+/* ── 메뉴: 더보기·+ 메뉴는 LibreChat DropdownPopup(`packages/client/src/components/DropdownPopup.tsx` 120-215, `Dropdown.css` 1-63)의 값이다.
+   상자 `.popover-ui`: padding 0.5rem, border 1px, 모서리 0.7rem(--theme-menu-radius), shadow-lg, 150ms `scale(0.95) translateY(-0.5rem)`에서 올라옴.
+   항목 `flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-surface-hover`, 아이콘 `size-theme-icon(1rem) me-2`. 단추 옆에 고정 위치로 뜬다(`copilot-popup-menu.js`). ── */
 .eo-copilot-popup,
 .eo-copilot-model-menu {
   --copilot-pop-dy: calc(-1 * var(--copilot-enter-rise-2));
@@ -240,7 +252,7 @@
   animation: eo-copilot-pop-in var(--copilot-duration) var(--copilot-ease);
 }
 
-/* 메뉴가 뒤집혀 위에 뜨면(`placeMenu`의 `data-side="top"`) 아래에서 위로 나타난다. */
+/* 메뉴가 뒤집혀 위에 뜨면(`placeMenu`가 `data-side="top"`을 둔다) 아래에서 올라오며 나타난다(원본 data-[side=top]:slide-in-from-bottom-2) */
 .eo-copilot-popup[data-side="top"],
 .eo-copilot-model-menu[data-side="top"] {
   --copilot-pop-dy: var(--copilot-enter-rise-2);
@@ -257,7 +269,7 @@
   display: none;
 }
 
-/* 메뉴 그룹 머리글 */
+/* CommandGroup 머리글: `px-2 py-1.5 text-xs font-medium text-muted-foreground` */
 .eo-copilot-menu-heading {
   padding: var(--copilot-u-1_5) var(--copilot-u-2);
   font-size: var(--copilot-font-xs);
@@ -311,7 +323,7 @@
   }
 }
 
-/* ── 대화 뷰포트 ── */
+/* ── 뷰포트(원본 `aui_thread-viewport`: flex-col, 스크롤, scroll-smooth; 안쪽 px-4 pt-4) ── */
 .eo-copilot-body {
   display: flex;
   flex-direction: column;
@@ -328,7 +340,8 @@
   }
 }
 
-/* ── 빈 상태 인사말 및 제안 줄(코파일럿 패널 예외, PD-388) ── */
+/* ── 빈 상태: Welcome(원본 `aui-thread-welcome-root mb-6 px-2`, 제목 `text-2xl font-medium tracking-tight`, 200ms 올라오며 나타남)과 제안 줄(`>` 표시 + text-sm).
+   인사말은 design-system 4-1(화면에 설명 문장을 두지 않는다)의 코파일럿 패널 예외다(QA 2026-11-28, PD-388). ── */
 .eo-copilot-welcome {
   display: flex;
   flex-direction: column;
@@ -420,7 +433,7 @@
   }
 }
 
-/* ── 메시지 묶음 ── */
+/* ── 메시지 묶음(원본 `aui_message-group`: flex-col gap-y-6, 아래 mb-14) ── */
 .eo-copilot-thread {
   display: flex;
   flex-direction: column;
@@ -446,12 +459,12 @@
   min-width: 0;
 }
 
-/* 새로 생긴 줄만 150ms 동안 위로 올라오며 나타난다(다시 그릴 때는 반복하지 않는다). */
+/* 새로 생긴 줄만 150ms 동안 위로 올라오며 나타난다(원본 fade-in slide-in-from-bottom-1, 다시 그릴 때는 반복하지 않는다). */
 .eo-copilot-row.is-entering {
   animation: eo-copilot-rise-1 var(--copilot-duration) ease;
 }
 
-/* ── 사용자 메시지(오른쪽 말풍선 + 아래 오른쪽 시간·복사·다시 보내기 행) ── */
+/* ── UserMessage(원본: grid minmax(72px,1fr) auto, gap-y-2, px-2; 말풍선 bg-muted rounded-(--composer-radius) px-4 py-2; 시간·복사·다시 보내기는 QA 목표 화면대로 말풍선 아래 오른쪽) ── */
 .eo-copilot-row--user {
   display: grid;
   grid-template-columns: minmax(var(--copilot-u-18), 1fr) auto;
@@ -483,7 +496,7 @@
   justify-content: flex-end;
 }
 
-/* ── 어시스턴트 메시지(하단 메타 행 높이를 음수 마진으로 겹쳐 불필요한 여백을 줄인다) ── */
+/* ── AssistantMessage(원본: 본문 px-2 leading-relaxed, 아래 ActionBar 줄 ms-2 min-h-7.5 pt-1.5를 -mb-7.5 pb-7.5로 겹쳐 높이를 늘리지 않는다) ── */
 .eo-copilot-row--assistant {
   margin-bottom: calc(-1 * var(--copilot-u-7_5));
   padding-bottom: var(--copilot-u-7_5);
@@ -518,7 +531,7 @@
   white-space: nowrap;
 }
 
-/* ── 작업 단계 접이식 줄 ── */
+/* ── 도구 줄 접힘(원본 ToolFallback: 트리거 text-sm text-muted-foreground gap-2 py-1.5, 안쪽 ps-6 pt-1 pb-2, 펼침 200ms) ── */
 .eo-copilot-steps {
   display: flex;
   flex-direction: column;
@@ -609,7 +622,7 @@
   }
 }
 
-/* 단계 상세 목록 */
+/* 단계 목록: 원본 ToolFallbackArgs의 pre(bg-muted/50 rounded-md p-2.5 text-xs) */
 .eo-copilot-steps-list {
   margin: 0;
   padding: var(--copilot-u-2_5);
@@ -644,7 +657,7 @@
   word-break: break-word;
 }
 
-/* 오류 답변 상자 */
+/* 오류 답변(원본 MessageError: border-destructive bg-destructive/10 rounded-md border p-3 text-sm) */
 .eo-copilot-reply--error {
   padding: var(--copilot-u-3);
   font-size: var(--copilot-font-sm);
@@ -661,7 +674,7 @@
   gap: var(--copilot-u-2);
 }
 
-/* 대기 중 문구 하이라이트 스윕 효과 */
+/* 대기 중 문구의 흐린 반짝임(원본 `tw-shimmer`: 흐린 글자 위로 밝은 띠가 한 번씩 지나간다) */
 .eo-copilot-shimmer {
   color: transparent;
   background: linear-gradient(90deg, var(--copilot-muted-foreground) 40%, var(--copilot-foreground) 50%, var(--copilot-muted-foreground) 60%) 100% 0 / var(--copilot-shimmer-width) 100% no-repeat;
@@ -703,7 +716,7 @@
   }
 }
 
-/* ── 칩 단추 ── */
+/* ── 칩 단추(원본 Button outline size sm: h-7 gap-1 rounded-md px-2.5 text-[0.8rem] font-medium bg-muted/70 hover:bg-muted) ── */
 .eo-copilot-chip-row {
   display: flex;
   flex-wrap: wrap;
@@ -766,7 +779,8 @@
   cursor: default;
 }
 
-/* ── 싫어요 사유 선택 팝오버 ── */
+/* ── 싫어요 이유 목록(LibreChat Feedback.tsx의 Popover: border bg-surface-secondary rounded-theme-popover gap-1.5 p-1.5 shadow-lg,
+   항목은 Button popover-option: h-auto p-2 gap-3 w-full justify-start rounded-theme-control text-text-secondary, 고른 항목은 hover 색 + semibold) ── */
 .eo-copilot-feedback-popover {
   position: fixed;
   z-index: 320;
@@ -838,7 +852,7 @@
   }
 }
 
-/* ── 입력 카드(Composer) ── */
+/* ── Composer(원본: 입력 카드 border-foreground/10 focus-within:border-foreground/25 rounded-(--composer-radius) bg-(--composer-bg) p-2 gap-2, 아래 줄 justify-between) ── */
 .eo-copilot-composer {
   position: relative;
   display: flex;
@@ -926,7 +940,7 @@
   flex: 1 1 auto;
 }
 
-/* 예시 질문 추가(+) 단추 */
+/* + 단추(원본 ComposerAddAttachment: size-7 rounded-full text-muted-foreground hover:bg-muted-foreground/15) */
 .eo-copilot-add-btn {
   width: var(--copilot-u-7);
   height: var(--copilot-u-7);
@@ -938,7 +952,8 @@
   background: var(--copilot-add-hover);
 }
 
-/* 모델·모드 선택 단추 */
+/* 모델·모드 단추(기준 저장소 ModelSelectorTrigger ghost sm: `h-8 px-2.5 py-1.5 gap-2 rounded-md text-xs whitespace-nowrap transition-colors hover:bg-accent`,
+   값 글자 `font-medium truncate`, 쉐브론 `size-4 opacity-50`) */
 .eo-copilot-pill-btn {
   display: inline-flex;
   align-items: center;
@@ -992,7 +1007,7 @@
   opacity: var(--copilot-chevron-opacity);
 }
 
-/* 전송·중지 원형 단추 */
+/* 전송·중지 단추(원본 aui-composer-send/cancel: size-7 rounded-full, Button default = bg-primary hover:bg-primary/80) */
 .eo-copilot-send-btn {
   display: inline-flex;
   align-items: center;
@@ -1028,14 +1043,14 @@
   cursor: default;
 }
 
-/* 중지 아이콘은 14px 채운 사각형 */
+/* 중지 아이콘은 14px 채운 사각형(원본 SquareIcon size-3.5 fill-current) */
 .eo-copilot-send-btn[data-icon="stop"] .eo-icon {
   width: var(--copilot-u-3_5);
   height: var(--copilot-u-3_5);
   fill: currentColor;
 }
 
-/* ── 맨 아래로 이동 단추(입력 카드 위 가운데 배치, 맨 아래에서는 hidden) ── */
+/* ── 맨 아래로 단추(원본 ThreadScrollToBottom: 입력 카드 위 -top-12, 가운데, rounded-full, outline 변형, 맨 아래에서는 invisible) ── */
 .eo-copilot-scroll-bottom {
   position: absolute;
   top: calc(-1 * var(--copilot-u-12));
@@ -1079,7 +1094,8 @@
   background: var(--copilot-accent);
 }
 
-/* ── 모델·모드 선택 목록 팝오버 ── */
+/* ── 모델·모드 선택 목록(기준 저장소 ModelSelectorContent: `bg-popover w-72 min-w-(--anchor-width) overflow-hidden rounded-xl p-0`, Popover `ring-1 ring-foreground/10 text-sm duration-100`;
+   CommandItem `rounded-lg py-2 ps-3 pe-9 gap-2`, 고른 것·호버 `bg-accent`, 체크 `absolute end-3 top-2.5 size-4`; CommandGroup `p-1`, 머리글 `px-2 py-1.5 text-xs font-medium`) ── */
 .eo-copilot-listbox,
 .eo-copilot-model-menu {
   --copilot-pop-dy: calc(-1 * var(--copilot-enter-rise-2));
@@ -1230,7 +1246,7 @@
   white-space: nowrap;
 }
 
-/* 추론 강도 선택 행 */
+/* ModelSelectorEffort: 줄 `border-t px-3 py-2`, 라벨 `text-muted-foreground text-xs`, 선택지 `rounded-md px-2 py-1 text-xs hover:bg-muted data-checked:bg-accent font-medium`, 묶음 `gap-0.5` */
 .eo-copilot-model-menu [focusgroup~="menu"] .eo-copilot-effort-group {
   display: flex;
   align-items: center;
@@ -1429,7 +1445,9 @@
 }
 
 /* ── 적용 전 변경 목록(미리보기)과 문서 위 삭제·삽입 표시 (PD-268) ────────────────────
-   변경 항목 목록은 라벨과 프리포맷 블록으로 구성하며, 문서 위 표시 색은 변경 추적(`#doc-editor ins.eo-rev-ins`, `del.eo-rev-del`)과 같은 토큰을 쓴다. */
+   목록은 assistant-ui ToolFallback의 안쪽 칸 값이다(tool-fallback.aui.tsx 245-290): 칸 사이 gap-2, 라벨 `text-muted-foreground text-xs font-medium`("Result:"),
+   내용 `pre`는 `bg-muted/50 text-foreground/90 rounded-md p-2.5 text-xs break-words whitespace-pre-wrap`. 카드 테두리는 원본에 없어 두지 않는다.
+   문서 위 표시 색은 문서의 변경 추적 표시(`#doc-editor ins.eo-rev-ins`, `del.eo-rev-del`)와 같은 토큰이다. */
 .eo-copilot-changes {
   display: flex;
   flex-direction: column;
@@ -1527,7 +1545,7 @@ del.eo-copilot-del {
   opacity: 0.72;
 }
 
-/* ── 답변 마크다운 본문 요소 ── */
+/* ── 답변 본문 요소(원본 markdown-text.tsx의 aui-md-*: p my-3, 제목 font-semibold, 목록 ms-5, 인용 border-s-2, 코드 rounded-md/xl) ── */
 .eo-copilot-reply > :first-child {
   margin-top: 0;
 }

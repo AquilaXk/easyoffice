@@ -162,7 +162,7 @@ export const copilotDocSteps = [
     for (const selector of ["#btn-copilot-model .eo-copilot-caret", "#btn-copilot-mode .eo-copilot-caret"]) {
       assert.equal(await page.$eval(selector, (el) => getComputedStyle(el).opacity), "0.5", `${selector} is half opaque`);
     }
-    // A thin stroke: the chevron's drawn extent is 8px wide (the path `m6 9 6 6 6-6` of the 24 grid at 16px), not the box.
+    // A thin stroke: the chevron's drawn extent is ~8.7px wide (the path `M5.5 9L12 15.5L18.5 9` of the 24 grid at 16px), not the box.
     const chevron = await page.$eval("#btn-copilot-model .eo-copilot-caret svg path", (path) => { const r = path.getBoundingClientRect(); return r.width; });
     assert.ok(chevron > 7 && chevron < 10, `chevron path ${chevron}px wide`);
   }],

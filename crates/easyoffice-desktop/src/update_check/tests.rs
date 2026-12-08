@@ -620,3 +620,29 @@ fn fetch_release_handles_content_length_chunked_404_redirects_and_limits() {
         let _ = h.join();
     }
 }
+
+#[test]
+fn connect_timeout_splits_budget_across_addresses_and_strips_ipv6_brackets() {
+    // One unresponsive address in a multi-address set must never consume all 10s.
+    let two_addrs = connect_timeout_for_addr(HTTP_TIMEOUT, 2);
+    assert!(
+        two_addrs <= MULTI_ADDR_CONNECT_CAP,
+        "2-addr connect timeout must be capped: {two_addrs:?}"
+    );
+    let four_addrs = connect_timeout_for_addr(HTTP_TIMEOUT, 4);
+    assert_eq!(four_addrs, Duration::from_millis(2500));
+    let many_addrs = connect_timeout_for_addr(HTTP_TIMEOUT, 32);
+    assert_eq!(many_addrs, MIN_ADDR_CONNECT_TIMEOUT);
+    let tiny_remaining = connect_timeout_for_addr(Duration::from_millis(120), 4);
+    assert_eq!(tiny_remaining, Duration::from_millis(120));
+    let single_addr = connect_timeout_for_addr(HTTP_TIMEOUT, 1);
+    assert_eq!(single_addr, MAX_SINGLE_ADDR_CONNECT_TIMEOUT);
+
+    assert_eq!(strip_ipv6_brackets("[2001:db8::1]"), "2001:db8::1");
+    assert_eq!(strip_ipv6_brackets("[::1]"), "::1");
+    assert_eq!(strip_ipv6_brackets("api.github.com"), "api.github.com");
+    assert_eq!(
+        format_update_host_header(strip_ipv6_brackets("[2001:db8::1]"), 443, true),
+        "[2001:db8::1]"
+    );
+}

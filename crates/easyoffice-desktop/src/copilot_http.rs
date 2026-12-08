@@ -13,8 +13,11 @@ use easyoffice_app::copilot::cancel::{CancelHandle, CANCELLED_MESSAGE};
 use easyoffice_app::copilot::llm_client::{send_local_http_streaming, validate_wire_headers};
 use easyoffice_app::copilot::ssrf::is_public_ip;
 use easyoffice_app::copilot::types::{ChunkSink, MAX_LLM_REQUEST_BYTES};
-use easyoffice_app::copilot::wire::{exchange_http_over_stream_with_config, StreamIoConfig};
+use easyoffice_app::copilot::wire::{
+    exchange_http_over_stream_with_config, StreamIoConfig, WireStream,
+};
 use easyoffice_app::{CopilotLlmRequest, CopilotStreamEvent};
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
@@ -129,17 +132,42 @@ fn connect_tls_cancellable(
     tcp: TcpStream,
     cancel: &CancelHandle,
 ) -> Result<native_tls::TlsStream<TcpStream>, String> {
+    let sni_host = strip_ipv6_brackets(dns_name);
     cancel.attach(&tcp);
     cancel.check()?;
     let _ = tcp.set_read_timeout(Some(CONNECT_TIMEOUT));
     let _ = tcp.set_write_timeout(Some(CONNECT_TIMEOUT));
-    tls.connect(dns_name, tcp).map_err(|_| {
+    tls.connect(sni_host, tcp).map_err(|_| {
         if cancel.is_cancelled() {
             CANCELLED_MESSAGE.to_string()
         } else {
             "모델 엔드포인트 요청에 실패했습니다 (TLS 연결에 실패했습니다).".to_string()
         }
     })
+}
+
+struct TlsWire(native_tls::TlsStream<TcpStream>);
+
+impl Read for TlsWire {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for TlsWire {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl WireStream for TlsWire {
+    fn clamp_read_timeout(&self, timeout: Duration) {
+        let _ = self.0.get_ref().set_read_timeout(Some(timeout));
+    }
 }
 
 fn connect_pinned_tcp(
@@ -195,15 +223,23 @@ fn complete_https(
     let tls = native_tls::TlsConnector::new()
         .map_err(|_| "OS TLS 커넥터를 초기화하지 못했습니다.".to_string())?;
     let tcp = connect_pinned_tcp(pinned_addrs, &req.cancel)?;
-    let mut tls_stream = connect_tls_cancellable(&tls, &req.host, tcp, &req.cancel)?;
+    let tls_host = strip_ipv6_brackets(&req.host);
+    let tls_stream = connect_tls_cancellable(&tls, tls_host, tcp, &req.cancel)?;
     let ua = format!("EasyOffice/{}", env!("CARGO_PKG_VERSION"));
     let cfg = StreamIoConfig::for_request(req, Some(&ua), false);
-    // Keep OS TLS record reads intact: use the idle timeout rather than 200ms polling, while
-    // `cancel.attach(&tcp)` shuts down the socket immediately on cancellation.
-    let _ = tls_stream.get_ref().set_read_timeout(Some(cfg.idle_limit));
+    // Keep OS TLS record reads intact: use the idle timeout clamped to the total deadline rather
+    // than 200ms polling, while `cancel.attach(&tcp)` shuts down the socket on cancellation.
+    let initial_read_timeout = cfg
+        .idle_limit
+        .min(cfg.total_limit)
+        .max(Duration::from_millis(1));
+    let _ = tls_stream
+        .get_ref()
+        .set_read_timeout(Some(initial_read_timeout));
     let _ = tls_stream.get_ref().set_write_timeout(Some(WRITE_TIMEOUT));
 
-    exchange_http_over_stream_with_config(&mut tls_stream, req, cfg, sink)
+    let mut wire_stream = TlsWire(tls_stream);
+    exchange_http_over_stream_with_config(&mut wire_stream, req, cfg, sink)
         .map_err(|err| err.to_string())
 }
 
@@ -212,7 +248,6 @@ mod tests {
     use super::*;
     use easyoffice_app::copilot::types::{HttpMethod, MAX_LLM_RESPONSE_BYTES};
     use easyoffice_app::copilot::wire::{exchange_http_over_stream, STREAM_STOPPED_MESSAGE};
-    use std::io::{Read as _, Write};
     use std::net::TcpListener;
     use std::thread;
 
@@ -508,6 +543,8 @@ mod tests {
         }
     }
 
+    impl<R: std::io::Read> WireStream for MemoryStream<R> {}
+
     #[test]
     fn url_fields_must_match_parsed_url_and_reject_crlf() {
         let mut host_mismatch = base_local_req(11434);
@@ -608,5 +645,25 @@ mod tests {
         let body =
             exchange_http_over_stream_with_config(&mut ok_stream, &req, generous, None).unwrap();
         assert_eq!(body, "abc");
+    }
+
+    #[test]
+    fn bracketed_ipv6_host_is_stripped_for_tls_sni_and_matches_request_guards() {
+        assert_eq!(
+            strip_ipv6_brackets("[2001:4860:4860::8888]"),
+            "2001:4860:4860::8888"
+        );
+        assert_eq!(strip_ipv6_brackets("api.example.com"), "api.example.com");
+
+        let mut req = base_local_req(443);
+        req.is_https = true;
+        req.url = "https://[2001:4860:4860::8888]/v1/chat/completions".to_string();
+        req.host = "[2001:4860:4860::8888]".to_string();
+        req.resolved_addrs = vec![SocketAddr::new(
+            "2001:4860:4860::8888".parse::<IpAddr>().unwrap(),
+            443,
+        )];
+        assert!(validate_request_guards(&req).is_ok());
+        assert_eq!(strip_ipv6_brackets(&req.host), "2001:4860:4860::8888");
     }
 }

@@ -194,6 +194,191 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE
 ```
 
+## Spectrum CSS (Apache-2.0)
+
+Source: https://github.com/adobe/spectrum-css (`components/stepper/index.css`, `components/infieldbutton/index.css`, `tokens/dist/json/tokens.json`, Copyright 2024 Adobe. All rights reserved.). The repository is archived (2026-10); its successor is https://github.com/adobe/spectrum-web-components (Apache-2.0).
+Nothing is vendored or linked at runtime. The CSS layout structure of the Stepper (a number text field and a column of two stacked in-field buttons, as high as the field, each button a bordered fill on the field's border color with the line in front of the column and the one line between the buttons, and only the end-side corners rounded, `.spectrum-Stepper-buttons` lines 299-320 and `.spectrum-InfieldButton-fill` lines 176-232 of `components/infieldbutton/index.css`) is ported to the `.eo-stepper*` rules at the end of `crates/easyoffice-app/ui/shell.css` (PD-377). Changed to fit: no Lit template, the DOM wrapper `crates/easyoffice-app/ui/number-stepper.js` is EasyOffice's clean-room plain JS implementation (PD-475), the colors and focus are the tokens of `tokens.css`, and the buttons carry EasyOffice's own 24x24 SVG chevron masks (`toolbar.css`).
+Since PD-378 the control sizes of `tokens.css` are the values of the small (S) size, desktop scale, read from the pinned commit `70d3660a992a98837d8177d8c25dc5a282e8f361` of the same repository: `tokens/dist/json/tokens.json` (component heights, font sizes, edge-to-text, text-to-visual, spacing, corner radius, border width, chevron and checkbox sizes) and the S blocks of `components/{textfield,picker,stepper,checkbox,radio,button,buttongroup,fieldlabel,form,tabs}/index.css`. Only numbers are used, each with its token name and file line in `docs/design-system.md` 4-3. The full Apache License, Version 2.0 text applies identically:
+
+```
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+```
+
 ## Rust dependencies compiled into the rhwp WebAssembly module
 
 These are the crates statically linked into `vendor/rhwp-core/rhwp_bg.wasm` (built from the pinned rhwp commit with Rust 1.93.1 and wasm-pack 0.14.0, without the `pdf-import` features of rhwp 0.9, see `vendor/rhwp-core/PROVENANCE.json`). The list and texts below are generated offline by `scripts/generate-wasm-notices.mjs` from `cargo metadata` (run on a copy of the checkout whose workspace lists only `crates/*`, because the other members of the rhwp workspace switch the PDF import crates on in the resolve) and the crates' own license and NOTICE files, and must be regenerated whenever the WebAssembly package is rebuilt.
@@ -10227,7 +10412,7 @@ The reference app (MIT, reference commit `80888af`, v0.4.5) is the model for the
 | --- | --- | --- |
 | `crates/easyoffice-desktop/src/pdf_font_fallbacks.rs` | `apps/desktop/src-tauri/src/pdf_font_fallbacks.rs` | Rewritten around one sorted static table of document font names with an allocation-free binary search; fallback chains name the platform's installed Korean fonts |
 | `crates/easyoffice-desktop/src/pdf_export.rs` | `apps/desktop/src-tauri/src/pdf_export.rs` | Page SVGs come from the editor as strings and are converted with svg2pdf directly (no native rhwp core); limits and fail-closed pages added; pages are converted 16 at a time on up to 4 threads and renumbered straight into the output; a page whose fonts cannot be subset is retried with outlined text and fails the export when it still fails (the reference app skips the page) |
-| `crates/easyoffice-desktop/src/pdf_job.rs`, `crates/easyoffice-app/ui/hwp-session.js` (`exportPdf`), `crates/easyoffice-desktop/src/native_menu.rs` (`file:export-pdf`, `file:print`) | `apps/studio-host/src/core/tauri-bridge.ts` (lines 226-245), `apps/desktop/src-tauri/src/commands.rs` (lines 440-482), `apps/desktop/src-tauri/src/menu.rs` (lines 27-32, 88-89) | The save location is chosen first and the finished file is opened with `open::that` (`openAfter`); the export is three commands instead of one call, pages travel ten at a time and the file is written once at the end, no staged copy of the document passes through a file; the file is opened only when it is named `.pdf`; the file menu ends in `PDF로 내보내기…` (CmdOrCtrl+E) and `인쇄…` (CmdOrCtrl+P) as in the reference app |
+| `crates/easyoffice-desktop/src/pdf_job.rs`, `crates/easyoffice-app/ui/hwp-session.js` (`exportPdf`), `crates/easyoffice-desktop/src/native_menu.rs` (`file:export-pdf`, `file:print`) | `apps/studio-host/src/core/tauri-bridge.ts` (lines 226-245), `apps/desktop/src-tauri/src/commands.rs` (lines 440-482), `apps/desktop/src-tauri/src/menu.rs` (lines 27-32, 88-89) | The save location is chosen first and the finished file is opened with EasyOffice's direct OS launcher (`system_open::open_target`, `openAfter`); the export is three commands instead of one call, pages travel ten at a time and the file is written once at the end, no staged copy of the document passes through a file; the file is opened only when it is named `.pdf`; the file menu ends in `PDF로 내보내기…` (CmdOrCtrl+E) and `인쇄…` (CmdOrCtrl+P) as in the reference app |
 | `crates/easyoffice-desktop/src/pdf_fonts.rs` | `apps/desktop/src-tauri/src/font_catalog.rs` (`pdf_font_dirs`) and rhwp `src/renderer/pdf.rs` (`PdfFontFallbackIndex`) | Bundled Noto Sans KR folder read before the system fonts and mapped generic families as in the reference app; the fallback index keeps two bits per (character, face) instead of an `Option<bool>` slot, drops the database-identity checks (one index per export over one database) and the face lookup uses `ttf-parser` directly; font files are mapped for the length of one export |
 | `crates/easyoffice-desktop/src/font_catalog.rs` (with `font_catalog_tests.rs`) | `apps/desktop/src-tauri/src/font_catalog.rs` (`LocalFontEntry`, `collect_local_font_entries`, `read_desktop_local_font`) and `apps/desktop/src-tauri/src/commands.rs` (lines 339-349, `list_local_fonts` / `read_local_font`) | Same list (family, style, weight, localized family names as aliases) and the same supported font extensions; the list comes from the PDF export's font database instead of a second scan; a face is an opaque number valid only with the window's list revision (no path crosses to the page); a read is bounded (64 MiB per file, font signature, 512 MiB per window, 25,000 faces) and returns binary instead of a number array |
 | `apps/hwp-studio/src/embed/host-fonts.ts`, `crates/easyoffice-app/ui/hwp-host.js` (font channel), `crates/easyoffice-app/ui/desktop-bridge.js` (`systemFonts`) | `apps/studio-host/src/core/desktop-local-fonts.ts` (`detectDesktopFontEntries`, `readDesktopFontBytes`, `fontBinaryCache`) | TypeScript rewritten as JavaScript and as a host-font provider of the editor; the list is asked once, a read is cached by file so the faces of a collection read it once, and the sandboxed editor frame asks over the embed port while only the shell page calls the commands |
@@ -10240,7 +10425,6 @@ The reference app (MIT, reference commit `80888af`, v0.4.5) is the model for the
 | `crates/easyoffice-app/ui/file-open.js` (drop handling) | `apps/studio-host/src/main.ts` (drag and drop) | Browser drop behaviour is off for the whole document; the editing area is the only drop target and shows the outline |
 | `crates/easyoffice-app/ui/update-notice.js` | `apps/studio-host/src/ui/update-notice.ts` | TypeScript rewritten as JavaScript; the available, downloading and error states with the reference app's progress text, one "install and restart" action (the reference app's install and restart actions in one), a release page button and an "installed, restart held for unsaved changes" state added, the page polls the shell instead of receiving an event, card in the bottom left corner |
 | `crates/easyoffice-app/ui/home.css` (update notice rules) | `apps/studio-host/src/styles/update-notice.css` | Same rules and class names, rhwp tokens, bottom left position |
-| `crates/easyoffice-desktop/src/update_check.rs` | `apps/desktop/src-tauri/src/updates.rs` (idea only) | A once-a-day release check in Rust (GitHub releases API, switch, 404 as "no release") that shows the card; the signed install is `update_install.rs` |
 | `crates/easyoffice-desktop/src/update_install.rs` | `apps/desktop/src-tauri/src/updates.rs` | Check, download with progress, refusal while a document is unsaved (`has_dirty_documents`), install and restart on `tauri-plugin-updater`, an error keeps the update for a retry. State kept in the update service and polled by the page instead of an event; the announced version and the download address are checked against the notice before anything is installed, the package size and the time are limited, the unsaved check is repeated after the download and before the restart, the install runs on a blocking worker, and the pipeline is generic over the package so the fail-closed rules are unit tested |
 | `crates/easyoffice-app/ui/home-screen.js` | `apps/studio-host/src/ui/home-screen.ts` | TypeScript rewritten as JavaScript; six new-document buttons with icons, cards without paths, opening through the window bridge; `loadRecentPreview` is rewritten so the picture arrives as Base64 from the shell (the picture stored in the file, not a rendered page) and is drawn into a canvas, one card after the other |
 | `crates/easyoffice-app/ui/recent-documents-dialog.js` | `apps/studio-host/src/ui/recent-documents-dialog.ts` | TypeScript rewritten as JavaScript; entries are `{ id, name, kind }`, no clear button |
@@ -10881,6 +11065,70 @@ The calendar functions `daysFromCivil` and `civilFromDays` of `sheet-fill-series
 ### Sparkline XML (`x14:sparklineGroups`)
 
 `crates/easyoffice-formats/src/sheet_sparkline.rs` and `xlsx_sparklines.rs` take no code. The element and attribute names, their defaults and the limits (`lineWeight` 0 to 1584 points, the date axis reference over one row or column) are those of the open specification of the extension, MS-XLSX 2.4.8 `sparklineGroups`, 2.6.6 `CT_SparklineGroups`, 2.6.7 `CT_SparklineGroup` and 2.6.8 `CT_Sparklines`. Unknown worksheet extensions are kept as written and written back.
+
+## Copilot panel chat screen (assistant-ui, MIT; `PD-388`)
+
+Source: https://github.com/assistant-ui/assistant-ui at commit `98c2aa0873e5c03a2ea6936f71a882785f0f9b07` (Copyright (c) 2026 AgentbaseAI Inc.). Nothing is vendored or linked at runtime. The files were read into a scratch directory outside the repository; no script or build of them was run.
+The default thread screen of the `templates/minimal` template is ported as plain DOM, JavaScript and CSS: the Tailwind classes of each part became the same values in CSS custom properties (`--copilot-*` in `crates/easyoffice-app/ui/tokens.css`, used by `crates/easyoffice-app/ui/copilot.css`; Tailwind v4 steps, text sizes, the `--radius: 0.625rem` corner scale). The panel is an exception to the app's 12px / 24px / 2px sizes (PD-388, QA 2026-11-28).
+- `templates/minimal/components/assistant-ui/elements/thread.aui.tsx` lines 76-134 (Thread root, viewport `px-4 pt-4`, message group `gap-y-6`, footer `gap-4 pb-4`), 145-157 (scroll-to-bottom button), 169-201 (suggestion rows with the `>` marker), 203-313 (Composer card, input, send and cancel buttons), 315-323 (message error box), 325-372 (AssistantMessage, `-mb-7.5 pb-7.5` footer overlap), 374-421 (ActionBar, `autohide="not-last"`, ActionBarMore menu box and item), 423-463 (UserMessage grid, bubble, action bar left of the bubble). Ported by `copilot-thread-view.js`, `copilot-ui.js`, `index.html` and `copilot.css`.
+- `tool-fallback.aui.tsx` lines 29-72, 141-249 (the tool line: status icon, label, chevron, 200ms open, args block `bg-muted/50 rounded-md p-2.5 text-xs`), 288-311 (the "Result:" block). Ported to the folded work line and to the preview list of pending changes.
+- `markdown-text.tsx` lines 65-237 (heading, paragraph, list, quote, table, inline code and code block classes); `tooltip-icon-button.tsx` lines 1-49 and `components/ui/button.tsx` lines 6-48 (icon button `size-6 p-1 active:scale-90`, variants default, outline, ghost, sizes sm and icon); `app/globals.css` lines 1-139 (the light/dark OKLCH palette and the radius scale) in `tokens.css`.
+- `packages/tw-shimmer/src/index.css` lines 1-30, the `shimmer` utility and its `tw-shimmer` keyframes. It is ported to the plain rule `.eo-copilot-shimmer`: no Tailwind utility, no `@property` angle or track math, one duration token (`--copilot-shimmer-duration`), and the animation is off under `prefers-reduced-motion`.
+Also from this repository: the welcome heading (`thread.aui.tsx` lines 159-167; the repository has no subtitle), the panel header (`packages/ui/src/components/react/assistant-ui/elements/assistant-modal.aui.tsx` lines 103-153, `AssistantModalHeader`: `h-11`, `ps-3.5 pe-2`, `border-b border-foreground/10`, title `text-[13px] font-medium` with "New Chat" as the fallback, icon buttons `size-7 rounded-md` with `size-3.5` icons) and the model and mode lists (next section). The header keeps this app's two buttons (more, close) instead of the repository's threads and new-thread buttons. Not ported: branch picker, edit composer, attachments, dictation, approval and error parts of the tool line. The dislike reasons and the menus are from another repository (next section).
+
+```
+MIT License
+
+Copyright (c) 2026 AgentbaseAI Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Copilot panel input, mode menu and feedback (`PD-388`)
+
+Nothing here is vendored or linked at runtime. Each part is ported to plain JavaScript/CSS, with the source named in the header of the file (the feedback state helper `crates/easyoffice-app/ui/copilot-feedback.js` and the 24x24 SVG icon paths in `crates/easyoffice-app/ui/icons.js` are EasyOffice's own clean-room implementations since PD-475).
+
+- Model and mode list look (assistant-ui, commit `98c2aa0873e5c03a2ea6936f71a882785f0f9b07`, Copyright (c) 2026 AgentbaseAI Inc.; the license text is in the entry above): `packages/ui/src/components/react/assistant-ui/elements/model-selector.tsx` lines 52-135 (trigger `h-8 px-2.5 py-1.5 gap-2 rounded-md text-xs`, chevron `size-4 opacity-50`), 236-330 (content `w-72 rounded-xl p-0`, list), 370-420 (item `rounded-lg py-2 ps-3 pe-9`, name `font-medium`, description `text-xs`, check `end-3 top-2.5 size-4`), 440-510 (effort row `border-t px-3 py-2`, choices `rounded-md px-2 py-1 text-xs`), `ui/base/popover.tsx` lines 20-52 (`ring-1 ring-foreground/10 text-sm duration-100`, enter and exit by side), `ui/base/command.tsx` lines 100-157 (list `max-h-[300px]`, group `p-1` and heading `px-2 py-1.5 text-xs font-medium`, separator `h-px`, item). Written as the `--copilot-*` tokens of `tokens.css` and the rules `.eo-copilot-pill-btn`, `.eo-copilot-listbox` and `.eo-copilot-model-menu` of `copilot.css`. The same look is used for the mode list because the repository has no separate mode selector. Not ported: the search box, the model icons, keyboard handling of the combobox.
+- More and + menus (LibreChat, MIT, Copyright (c) 2026 LibreChat, commit `4700c44eb77c142b4f9f8b87476924f22890eb39`): `packages/client/src/components/DropdownPopup.tsx` lines 120-215 (menu items `flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-surface-hover`, icon `size-theme-icon me-2`, separator `my-1 h-px`) and `packages/client/src/components/Dropdown.css` lines 1-63 (`.popover-ui`: padding 0.5rem, 1px border, radius 0.7rem, shadow, 150ms scale 0.95 with a 0.5rem rise, 4px offset) and `theme/defaults.css` lines 259-288 (`--theme-menu-radius: 0.7rem`, `--theme-icon-size: 1rem`). The menus of this app (new chat, text prediction, model settings; example questions) take these values and carry EasyOffice's own 24x24 SVG icons (`icons.js`). The `+` button itself is assistant-ui's `ComposerAddAttachment` (`templates/minimal/.../attachment.aui.tsx` lines 233-250).
+- Dislike reasons popover (LibreChat, commit `4700c44eb77c142b4f9f8b87476924f22890eb39`): `packages/chat/src/components/messages/Feedback.tsx` lines 24-66 and 68-224 (two rating buttons, a popover of reasons under the 싫어요 button with `gutter` 8, each reason an icon plus a label, after a rating only the chosen button stays), `packages/client/src/components/Button.tsx` lines 100-122, 160-164, 423 (`popover-option`: `h-auto p-2 gap-3 w-full justify-start rounded-theme-control`, chosen entry semibold), `packages/client/src/theme/defaults.css` lines 259-282 (`--theme-control-radius: 0.75rem`, `--theme-popover-radius: 1rem`), `packages/client/src/theme/parts.css` lines 297-327 (`animate-composer-popover`: opacity 190ms and scale 0.94 to 1 in 260ms on `cubic-bezier(0.32, 0.72, 0, 1)`). Ported to `copilot-thread-view.js` (list), `copilot-popup-menu.js` (`createAnchoredMenu`) and the `.eo-copilot-feedback-popover` and `.eo-copilot-reason-option` rules of `copilot.css`. Not ported: the thumbs-up reasons, the free-text dialog.
+
+```
+MIT License (LibreChat: Copyright (c) 2026 LibreChat)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Word processor window: equation field, text box format, columns, drop cap, cross references (`PD-405`)
 

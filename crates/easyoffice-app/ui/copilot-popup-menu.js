@@ -1,38 +1,41 @@
-// EasyOffice 코파일럿 팝업 메뉴·앵커 팝오버 제어기 (WAI-ARIA menu/menuitemradio, 뷰포트 경계 자동 배치) (PD-388, PD-475).
+// EasyOffice 코파일럿 팝업 메뉴·모드 선택기(WAI-ARIA menu/menuitemradio `aria-checked`, assistant-ui 목록 스타일) (PD-388).
+// 메뉴 위치 충돌 배치는 floating-ui 경계 반전/클램핑 규칙(`placeMenu`) 및 LibreChat Feedback.tsx `gutter={8}`을 따른다.
 
 (function (host) {
   "use strict";
 
-  const DEFAULT_GAP_PX = 6;
-  const VIEWPORT_MARGIN_PX = 8;
-  const ANCHOR_GUTTER_PX = 8;
+  const GAP_PX = 6; // assistant-ui `sideOffset={6}`(ActionBarMore·ModelSelector 메뉴)
+  const EDGE_PX = 8;
+  const FEEDBACK_GUTTER_PX = 8;
 
   /**
-   * 뷰포트 경계를 기준으로 선호 방향(`down`|`up`)과 가로 정렬(`start`|`center`|`end`)을 계산해 고정 좌표를 적용한다.
+   * 뷰포트 경계 충돌 계산: 선호 방향(`preferred`: "down"|"up")이 뷰포트 여유 안에 들면 유지하고,
+   * 넘치면 반대 방향 중 여유 공간이 더 큰 쪽을 택한다(넘친 양이 같으면 선호 방향). 가로는 뷰포트 여백 안으로 고정한다.
    */
-  function placeMenu({ view, menu, box, preferred, gap = DEFAULT_GAP_PX, align }) {
-    const width = menu.offsetWidth || 0;
-    const height = menu.offsetHeight || 0;
-    const viewportW = Number(view.innerWidth) || 0;
-    const viewportH = Number(view.innerHeight) || 0;
+  function placeMenu({ view, menu, box, preferred, gap = GAP_PX, align }) {
+    const menuW = menu.offsetWidth || 0;
+    const menuH = menu.offsetHeight || 0;
+    const vw = Number(view.innerWidth) || 0;
+    const vh = Number(view.innerHeight) || 0;
 
-    const belowSpace = viewportH - VIEWPORT_MARGIN_PX - (box.bottom + gap);
-    const aboveSpace = box.top - gap - VIEWPORT_MARGIN_PX;
-    const belowOverflow = Math.max(0, height - belowSpace);
-    const aboveOverflow = Math.max(0, height - aboveSpace);
+    const availDown = vh - EDGE_PX - (box.bottom + gap);
+    const availUp = box.top - gap - EDGE_PX;
+    const need = menuH;
+    const overflowDown = Math.max(0, need - availDown);
+    const overflowUp = Math.max(0, need - availUp);
 
     let side = preferred === "up" ? "up" : "down";
-    if (side === "down" && belowOverflow > 0 && aboveOverflow < belowOverflow) {
+    if (side === "down" && overflowDown > 0 && overflowUp < overflowDown) {
       side = "up";
-    } else if (side === "up" && aboveOverflow > 0 && belowOverflow < aboveOverflow) {
+    } else if (side === "up" && overflowUp > 0 && overflowDown < overflowUp) {
       side = "down";
     }
 
-    let leftPx = box.left;
-    if (align === "end") leftPx = box.right - width;
-    else if (align === "center") leftPx = box.left + (box.width - width) * 0.5;
-    const clampedLeft = Math.max(VIEWPORT_MARGIN_PX, Math.min(leftPx, viewportW - width - VIEWPORT_MARGIN_PX));
-    const topPx = side === "down" ? box.bottom + gap : Math.max(VIEWPORT_MARGIN_PX, box.top - gap - height);
+    let rawLeft = box.left;
+    if (align === "end") rawLeft = box.right - menuW;
+    else if (align === "center") rawLeft = box.left + (box.width - menuW) * 0.5;
+    const clampedLeft = Math.max(EDGE_PX, Math.min(rawLeft, vw - menuW - EDGE_PX));
+    const topPx = side === "down" ? box.bottom + gap : Math.max(EDGE_PX, box.top - gap - menuH);
 
     menu.style.left = `${clampedLeft}px`;
     menu.style.bottom = "auto";
@@ -40,57 +43,54 @@
     menu.dataset.side = side === "down" ? "bottom" : "top";
   }
 
-  function attachDismissListeners({ document, view, menu, getAnchor, isOpen, close }) {
+  function bindMenuDismiss({ document, view, menu, getTrigger, isOpen, close }) {
     menu.addEventListener("click", (ev) => {
       if (ev.target?.closest?.("button")) close(false);
     });
     document.addEventListener("mousedown", (ev) => {
-      const anchor = getAnchor();
-      if (isOpen() && !menu.contains(ev.target) && !anchor?.contains?.(ev.target)) {
-        close(false);
-      }
+      const triggerEl = getTrigger();
+      if (isOpen() && !menu.contains(ev.target) && !triggerEl?.contains?.(ev.target)) close(false);
     });
     view.addEventListener?.("resize", () => {
       if (isOpen()) close(false);
     });
   }
 
-  function createPopupMenu({ document, trigger, menu, placement = "down", align = "end", gap = DEFAULT_GAP_PX, onOpen }) {
+  function createPopupMenu({ document, trigger, menu, placement = "down", align = "end", gap = GAP_PX, onOpen }) {
     const view = document.defaultView || host;
-    let opened = false;
-
-    const visibleItems = () =>
+    let isOpen = false;
+    const focusableButtons = () =>
       Array.from(menu.querySelectorAll("button")).filter((btn) => !btn.disabled && !btn.hidden);
 
     function close(restoreFocus = false) {
-      if (!opened) return;
-      opened = false;
+      if (!isOpen) return;
+      isOpen = false;
       menu.hidden = true;
       trigger.setAttribute("aria-expanded", "false");
       if (restoreFocus) trigger.focus?.();
     }
 
-    function open() {
+    function show() {
       onOpen?.();
-      opened = true;
+      isOpen = true;
       menu.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
       placeMenu({ view, menu, box: trigger.getBoundingClientRect(), preferred: placement, gap, align });
-      visibleItems()[0]?.focus?.();
+      focusableButtons()[0]?.focus?.();
     }
 
-    function stepFocus(key) {
-      const items = visibleItems();
+    function moveMenuFocus(key) {
+      const items = focusableButtons();
       if (items.length === 0) return;
-      const idx = items.indexOf(document.activeElement);
-      let target = 0;
-      if (key === "End") target = items.length - 1;
-      else if (key === "ArrowDown") target = idx < 0 ? 0 : (idx + 1) % items.length;
-      else if (key === "ArrowUp") target = idx <= 0 ? items.length - 1 : idx - 1;
-      items[target].focus?.();
+      const cur = items.indexOf(document.activeElement);
+      let nextIdx = 0;
+      if (key === "End") nextIdx = items.length - 1;
+      else if (key === "ArrowDown") nextIdx = cur < 0 ? 0 : (cur + 1) % items.length;
+      else if (key === "ArrowUp") nextIdx = cur <= 0 ? items.length - 1 : cur - 1;
+      items[nextIdx].focus?.();
     }
 
-    trigger.addEventListener("click", () => (opened ? close(false) : open()));
+    trigger.addEventListener("click", () => (isOpen ? close(false) : show()));
     menu.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") {
         ev.preventDefault();
@@ -99,25 +99,26 @@
       }
       if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Home" || ev.key === "End") {
         ev.preventDefault();
-        stepFocus(ev.key);
+        moveMenuFocus(ev.key);
       }
     });
-    attachDismissListeners({ document, view, menu, getAnchor: () => trigger, isOpen: () => opened, close });
+    bindMenuDismiss({ document, view, menu, getTrigger: () => trigger, isOpen: () => isOpen, close });
 
-    return { close, isOpen: () => opened };
+    return { close, isOpen: () => isOpen };
   }
 
   /**
-   * 동적 앵커 버튼 아래(공간이 부족하면 위) 가운데 정렬로 띄우는 팝오버 메뉴(싫어요 사유 목록).
+   * 눌린 단추 바로 아래(위쪽 자리가 모자라면 위)에 뜨는 앵커 메뉴(싫어요 이유 목록).
+   * 원본 Feedback.tsx의 `Ariakit.Popover placement="bottom" gutter={8}`(단추 아래 가운데, 8px 띄움)을 따른다.
    */
   function createAnchoredMenu({ document, menu }) {
     const view = document.defaultView || host;
-    let activeAnchor = null;
+    let anchorEl = null;
 
     function close(restoreFocus = false) {
-      if (!activeAnchor) return;
-      const anchor = activeAnchor;
-      activeAnchor = null;
+      if (!anchorEl) return;
+      const anchor = anchorEl;
+      anchorEl = null;
       menu.hidden = true;
       anchor.setAttribute?.("aria-expanded", "false");
       if (restoreFocus) anchor.focus?.();
@@ -125,11 +126,11 @@
 
     function open(anchor, items) {
       close(false);
-      activeAnchor = anchor;
+      anchorEl = anchor;
       menu.replaceChildren(...items);
       menu.hidden = false;
       anchor.setAttribute?.("aria-expanded", "true");
-      placeMenu({ view, menu, box: anchor.getBoundingClientRect(), preferred: "down", gap: ANCHOR_GUTTER_PX, align: "center" });
+      placeMenu({ view, menu, box: anchor.getBoundingClientRect(), preferred: "down", gap: FEEDBACK_GUTTER_PX, align: "center" });
       menu.querySelector("button")?.focus?.();
     }
 
@@ -138,9 +139,9 @@
       ev.preventDefault();
       close(true);
     });
-    attachDismissListeners({ document, view, menu, getAnchor: () => activeAnchor, isOpen: () => activeAnchor !== null, close });
+    bindMenuDismiss({ document, view, menu, getTrigger: () => anchorEl, isOpen: () => anchorEl !== null, close });
 
-    return { open, close, isOpen: () => activeAnchor !== null };
+    return { open, close, isOpen: () => anchorEl !== null };
   }
 
   host.__EASYOFFICE_COPILOT_POPUP__ = { createPopupMenu, createAnchoredMenu, placeMenu };

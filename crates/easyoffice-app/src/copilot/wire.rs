@@ -10,11 +10,19 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use super::cancel::CANCELLED_MESSAGE;
-use super::types::{ChunkSink, CopilotLlmRequest, HttpMethod, MAX_LLM_RESPONSE_BYTES};
+use super::llm_client::validate_wire_headers;
+use super::types::{
+    ChunkSink, CopilotLlmRequest, HttpMethod, MAX_LLM_REQUEST_BYTES, MAX_LLM_RESPONSE_BYTES,
+};
 
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 const MAX_CHUNK_LINE_BYTES: usize = 4 * 1024;
+const MAX_WIRE_HOST_BYTES: usize = 512;
+const MAX_WIRE_PATH_BYTES: usize = 2048;
+const MAX_USER_AGENT_BYTES: usize = 512;
 const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const MIN_SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(1);
+const READ_TIMEOUT_UPDATE_STEP: Duration = Duration::from_secs(1);
 pub const LOCAL_IO_TIMEOUT: Duration = Duration::from_secs(90);
 /// 읽기가 이 간격마다 깨어나 취소 여부를 본다. Windows에서는 다른 스레드의 `shutdown`이 막힌 `recv`를
 /// 늘 깨우지는 않아서 소켓 닫기에만 기댈 수 없다.
@@ -59,6 +67,90 @@ impl<'a> StreamIoConfig<'a> {
     }
 }
 
+/// HTTP/1.1 교환 대상 스트림. 소켓 기반 스트림은 남은 전체 마감 시각에 맞춰 `SO_RCVTIMEO`를 클램프한다.
+pub trait WireStream: Read + Write {
+    fn clamp_read_timeout(&self, _timeout: Duration) {}
+}
+
+impl WireStream for TcpStream {
+    fn clamp_read_timeout(&self, timeout: Duration) {
+        let _ = self.set_read_timeout(Some(timeout));
+    }
+}
+
+fn validate_wire_request(
+    req: &CopilotLlmRequest,
+    user_agent: Option<&str>,
+) -> Result<(), EasyOfficeError> {
+    if req.body_json.len() > MAX_LLM_REQUEST_BYTES {
+        return Err(EasyOfficeError::ResourceBudgetExceeded(
+            "모델 요청 본문이 허용 상한(512 KiB)을 초과했습니다.".to_string(),
+        ));
+    }
+    validate_wire_headers(&req.headers)?;
+    let header_bytes: usize = req.headers.iter().map(|(k, v)| k.len() + v.len()).sum();
+    if header_bytes > MAX_HTTP_HEADER_BYTES {
+        return Err(EasyOfficeError::ResourceBudgetExceeded(
+            "모델 요청 헤더가 허용 상한을 초과했습니다.".to_string(),
+        ));
+    }
+    if req.host.is_empty()
+        || req.host.len() > MAX_WIRE_HOST_BYTES
+        || !req.host.bytes().all(|b| (0x21..=0x7E).contains(&b))
+    {
+        return Err(EasyOfficeError::SecurityViolation(
+            "보안 정책상 허용되지 않는 모델 호스트입니다.".to_string(),
+        ));
+    }
+    if !req.path.starts_with('/')
+        || req.path.len() > MAX_WIRE_PATH_BYTES
+        || !req.path.bytes().all(|b| (0x21..=0x7E).contains(&b))
+    {
+        return Err(EasyOfficeError::SecurityViolation(
+            "보안 정책상 허용되지 않는 모델 요청 경로입니다.".to_string(),
+        ));
+    }
+    if let Some(ua) = user_agent {
+        if ua.is_empty()
+            || ua.len() > MAX_USER_AGENT_BYTES
+            || !ua.bytes().all(|b| (0x20..=0x7E).contains(&b))
+        {
+            return Err(EasyOfficeError::SecurityViolation(
+                "허용되지 않는 User-Agent 헤더 값입니다.".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn compute_read_timeout(cfg: StreamIoConfig<'_>, remaining: Duration) -> Duration {
+    let base = if cfg.retry_on_timeout {
+        CANCEL_POLL.min(cfg.idle_limit)
+    } else {
+        cfg.idle_limit
+    };
+    base.min(remaining).max(MIN_SOCKET_READ_TIMEOUT)
+}
+
+fn should_update_read_timeout(applied: Option<Duration>, desired: Duration) -> bool {
+    match applied {
+        None => true,
+        Some(prev) => {
+            desired < prev
+                && (prev.saturating_sub(desired) >= READ_TIMEOUT_UPDATE_STEP
+                    || desired < READ_TIMEOUT_UPDATE_STEP)
+        }
+    }
+}
+
+fn deadline_exceeded_error(req: &CopilotLlmRequest) -> EasyOfficeError {
+    EasyOfficeError::InvalidArgument(if req.stream {
+        STREAM_DEADLINE_MESSAGE.to_string()
+    } else {
+        "모델 엔드포인트 요청에 실패했습니다 (네트워크 입출력 시간이 초과되었습니다).".to_string()
+    })
+}
+
 fn format_host_header(host: &str, port: u16, is_https: bool) -> String {
     let bare = if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]")
@@ -90,15 +182,16 @@ pub fn send_local_http_streaming(
     req.cancel
         .check()
         .map_err(EasyOfficeError::InvalidArgument)?;
+    validate_wire_request(req, None)?;
     let addr: SocketAddr = *req.resolved_addrs.first().ok_or_else(|| {
         EasyOfficeError::InvalidArgument("로컬 엔드포인트 주소를 확인할 수 없습니다.".to_string())
     })?;
     let mut stream = TcpStream::connect_timeout(&addr, LOCAL_CONNECT_TIMEOUT)
         .map_err(|err| io_failure(req, format!("로컬 모델 서버에 연결할 수 없습니다: {err}")))?;
     req.cancel.attach(&stream);
-    let _ = stream.set_read_timeout(Some(CANCEL_POLL));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
     let cfg = StreamIoConfig::for_request(req, None, true);
+    let _ = stream.set_read_timeout(Some(compute_read_timeout(cfg, cfg.total_limit)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
     exchange_http_over_stream_with_config(&mut stream, req, cfg, sink)
 }
 
@@ -106,7 +199,7 @@ pub fn send_local_http_streaming(
 ///
 /// 리다이렉트(3xx) 거부, `Content-Encoding: identity` 검증, 청크·`Content-Length`·EOF 해석,
 /// `CancelHandle` 취소 감지, 유휴/전체 시간 상한, 512 KiB 응답 크기 상한을 일관되게 강제한다.
-pub fn exchange_http_over_stream<S: Read + Write>(
+pub fn exchange_http_over_stream<S: WireStream>(
     stream: &mut S,
     req: &CopilotLlmRequest,
     user_agent: Option<&str>,
@@ -117,7 +210,7 @@ pub fn exchange_http_over_stream<S: Read + Write>(
 }
 
 /// 실행 옵션(`StreamIoConfig`)을 지정해 연결된 스트림 위에서 HTTP/1.1 요청·응답을 교환한다.
-pub fn exchange_http_over_stream_with_config<S: Read + Write>(
+pub fn exchange_http_over_stream_with_config<S: WireStream>(
     stream: &mut S,
     req: &CopilotLlmRequest,
     cfg: StreamIoConfig<'_>,
@@ -126,6 +219,7 @@ pub fn exchange_http_over_stream_with_config<S: Read + Write>(
     req.cancel
         .check()
         .map_err(EasyOfficeError::InvalidArgument)?;
+    validate_wire_request(req, cfg.user_agent)?;
     let deadline = Instant::now() + cfg.total_limit;
 
     let host_hdr = format_host_header(&req.host, req.port, req.is_https);
@@ -164,18 +258,22 @@ pub fn exchange_http_over_stream_with_config<S: Read + Write>(
     let mut decoder: Option<BodyDecoder> = None;
     let mut buf = [0u8; 8192];
     let mut last_data = Instant::now();
+    let mut last_applied_timeout: Option<Duration> = None;
 
     loop {
         req.cancel
             .check()
             .map_err(EasyOfficeError::InvalidArgument)?;
-        if Instant::now() >= deadline {
-            return Err(EasyOfficeError::InvalidArgument(if req.stream {
-                STREAM_DEADLINE_MESSAGE.to_string()
-            } else {
-                "모델 엔드포인트 요청에 실패했습니다 (네트워크 입출력 시간이 초과되었습니다)."
-                    .to_string()
-            }));
+        let Some(remaining) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+        else {
+            return Err(deadline_exceeded_error(req));
+        };
+        let desired_timeout = compute_read_timeout(cfg, remaining);
+        if should_update_read_timeout(last_applied_timeout, desired_timeout) {
+            stream.clamp_read_timeout(desired_timeout);
+            last_applied_timeout = Some(desired_timeout);
         }
         match stream.read(&mut buf) {
             Ok(0) => break,
@@ -187,12 +285,7 @@ pub fn exchange_http_over_stream_with_config<S: Read + Write>(
                 ) =>
             {
                 if Instant::now() >= deadline {
-                    return Err(EasyOfficeError::InvalidArgument(if req.stream {
-                        STREAM_DEADLINE_MESSAGE.to_string()
-                    } else {
-                        "모델 엔드포인트 요청에 실패했습니다 (네트워크 입출력 시간이 초과되었습니다)."
-                            .to_string()
-                    }));
+                    return Err(deadline_exceeded_error(req));
                 }
                 if cfg.retry_on_timeout && last_data.elapsed() < cfg.idle_limit {
                     continue;
@@ -658,204 +751,5 @@ impl BodyDecoder {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::copilot::cancel::CancelHandle;
-
-    struct ScriptedStream {
-        reads: Vec<Vec<u8>>,
-        idx: usize,
-        written: Vec<u8>,
-    }
-
-    impl ScriptedStream {
-        fn new(reads: Vec<Vec<u8>>) -> Self {
-            Self {
-                reads,
-                idx: 0,
-                written: Vec::new(),
-            }
-        }
-    }
-
-    impl Read for ScriptedStream {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if self.idx >= self.reads.len() {
-                return Ok(0);
-            }
-            let chunk = &mut self.reads[self.idx];
-            let n = chunk.len().min(buf.len());
-            buf[..n].copy_from_slice(&chunk[..n]);
-            chunk.drain(..n);
-            if chunk.is_empty() {
-                self.idx += 1;
-            }
-            Ok(n)
-        }
-    }
-
-    impl Write for ScriptedStream {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.written.extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn sample_req(stream: bool) -> CopilotLlmRequest {
-        CopilotLlmRequest {
-            method: HttpMethod::Post,
-            url: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
-            host: "127.0.0.1".to_string(),
-            port: 11434,
-            path: "/v1/chat/completions".to_string(),
-            is_https: false,
-            resolved_addrs: Vec::new(),
-            headers: Vec::new(),
-            body_json: "{}".to_string(),
-            cancel: CancelHandle::default(),
-            stream,
-        }
-    }
-
-    #[test]
-    fn eof_delimited_and_chunked_bodies_never_deliver_bytes_past_512_kib_to_sink() {
-        // EOF-delimited body exceeding 512 KiB must fail without delivering overflow bytes.
-        let mut resp = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
-        resp.resize(resp.len() + MAX_LLM_RESPONSE_BYTES + 128, b'a');
-        let mut s = ScriptedStream::new(resp.chunks(4096).map(<[u8]>::to_vec).collect());
-        let mut delivered = 0usize;
-        let mut sink = |chunk: &[u8]| {
-            delivered += chunk.len();
-            true
-        };
-        let err = exchange_http_over_stream(&mut s, &sample_req(true), None, Some(&mut sink))
-            .unwrap_err();
-        assert!(matches!(err, EasyOfficeError::ResourceBudgetExceeded(_)));
-        assert!(delivered <= MAX_LLM_RESPONSE_BYTES, "{delivered}");
-
-        // Cumulative chunked body exceeding 512 KiB must reject before delivering the overflowing chunk.
-        let chunk_300k = vec![b'b'; 300 * 1024];
-        let mut chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
-        for _ in 0..2 {
-            chunked.extend_from_slice(format!("{:x}\r\n", chunk_300k.len()).as_bytes());
-            chunked.extend_from_slice(&chunk_300k);
-            chunked.extend_from_slice(b"\r\n");
-        }
-        chunked.extend_from_slice(b"0\r\n\r\n");
-        let mut s2 = ScriptedStream::new(chunked.chunks(4096).map(<[u8]>::to_vec).collect());
-        let mut delivered2 = 0usize;
-        let mut sink2 = |chunk: &[u8]| {
-            delivered2 += chunk.len();
-            true
-        };
-        let err2 = exchange_http_over_stream(&mut s2, &sample_req(true), None, Some(&mut sink2))
-            .unwrap_err();
-        assert!(matches!(err2, EasyOfficeError::ResourceBudgetExceeded(_)));
-        assert!(delivered2 <= MAX_LLM_RESPONSE_BYTES, "{delivered2}");
-    }
-
-    #[test]
-    fn premature_eof_and_conflicting_content_length_are_rejected() {
-        let mut short = ScriptedStream::new(vec![
-            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc".to_vec(),
-        ]);
-        let err =
-            exchange_http_over_stream(&mut short, &sample_req(false), None, None).unwrap_err();
-        assert!(err.to_string().contains("불완전"), "{err}");
-
-        let mut bad_cl = ScriptedStream::new(vec![
-            b"HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\nabc".to_vec(),
-        ]);
-        assert!(exchange_http_over_stream(&mut bad_cl, &sample_req(false), None, None).is_err());
-
-        let mut dup_cl = ScriptedStream::new(vec![
-            b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 5\r\n\r\nabc".to_vec(),
-        ]);
-        assert!(exchange_http_over_stream(&mut dup_cl, &sample_req(false), None, None).is_err());
-
-        let mut te_cl = ScriptedStream::new(vec![
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n"
-                .to_vec(),
-        ]);
-        assert!(exchange_http_over_stream(&mut te_cl, &sample_req(false), None, None).is_err());
-    }
-
-    #[test]
-    fn chunked_split_across_single_byte_reads_and_trailers_succeeds() {
-        let wire = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Check: ok\r\n\r\n";
-        let mut s = ScriptedStream::new(wire.iter().map(|&b| vec![b]).collect());
-        let mut seen = Vec::new();
-        let mut sink = |chunk: &[u8]| {
-            seen.extend_from_slice(chunk);
-            true
-        };
-        let out =
-            exchange_http_over_stream(&mut s, &sample_req(true), Some("Test/1"), Some(&mut sink))
-                .unwrap();
-        assert_eq!(out, "hello world");
-        assert_eq!(seen, b"hello world");
-        assert!(String::from_utf8_lossy(&s.written).contains("User-Agent: Test/1"));
-    }
-
-    #[test]
-    fn non_2xx_errors_and_strict_framing_boundaries_fail_closed() {
-        // 500 with oversized Content-Length or 401 with truncated body must report the HTTP status immediately.
-        let mut big_500 = ScriptedStream::new(vec![
-            b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 9999999\r\n\r\nerr".to_vec(),
-        ]);
-        let e500 =
-            exchange_http_over_stream(&mut big_500, &sample_req(false), None, None).unwrap_err();
-        assert!(e500.to_string().contains("HTTP 500"), "{e500}");
-
-        let mut short_401 = ScriptedStream::new(vec![
-            b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 50\r\n\r\n".to_vec(),
-        ]);
-        let e401 =
-            exchange_http_over_stream(&mut short_401, &sample_req(false), None, None).unwrap_err();
-        assert!(e401.to_string().contains("HTTP 401"), "{e401}");
-
-        // Plus-signed Content-Length / chunk size and unsupported Transfer-Encoding must fail closed.
-        for bad in [
-            b"HTTP/1.1 200 OK\r\nContent-Length: +3\r\n\r\nabc".as_slice(),
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\nabc".as_slice(),
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n+3\r\nabc\r\n0\r\n\r\n"
-                .as_slice(),
-        ] {
-            let mut s = ScriptedStream::new(vec![bad.to_vec()]);
-            assert!(exchange_http_over_stream(&mut s, &sample_req(false), None, None).is_err());
-        }
-
-        // Exact 512 KiB passes; 512 KiB + 1 byte fails.
-        let mut exact =
-            format!("HTTP/1.1 200 OK\r\nContent-Length: {MAX_LLM_RESPONSE_BYTES}\r\n\r\n")
-                .into_bytes();
-        exact.resize(exact.len() + MAX_LLM_RESPONSE_BYTES, b'z');
-        let mut s_exact = ScriptedStream::new(vec![exact]);
-        assert_eq!(
-            exchange_http_over_stream(&mut s_exact, &sample_req(false), None, None)
-                .unwrap()
-                .len(),
-            MAX_LLM_RESPONSE_BYTES
-        );
-
-        // Oversized chunk size line (> 4 KiB) and oversized trailer (> 16 KiB) must be rejected.
-        let mut long_line = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;".to_vec();
-        long_line.resize(long_line.len() + MAX_CHUNK_LINE_BYTES + 16, b'x');
-        long_line.extend_from_slice(b"\r\nhello\r\n0\r\n\r\n");
-        let mut s_line = ScriptedStream::new(vec![long_line]);
-        assert!(exchange_http_over_stream(&mut s_line, &sample_req(false), None, None).is_err());
-
-        let mut big_trailer =
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-Pad: ".to_vec();
-        big_trailer.resize(big_trailer.len() + MAX_HTTP_HEADER_BYTES + 64, b'y');
-        big_trailer.extend_from_slice(b"\r\n\r\n");
-        let mut s_trailer = ScriptedStream::new(vec![big_trailer]);
-        assert!(matches!(
-            exchange_http_over_stream(&mut s_trailer, &sample_req(false), None, None),
-            Err(EasyOfficeError::ResourceBudgetExceeded(_))
-        ));
-    }
-}
+#[path = "wire_tests.rs"]
+mod tests;

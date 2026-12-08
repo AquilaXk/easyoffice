@@ -845,7 +845,7 @@
       byId("btn-copilot-close")?.addEventListener("click", () => setOpen(false));
       scrollControl.bind();
       const { createPopupMenu } = host.__EASYOFFICE_COPILOT_POPUP__;
-      // 더보기·+ 메뉴는 단추와 4px 간격으로 배치한다.
+      // 더보기·+ 메뉴는 LibreChat DropdownPopup 값(단추와 4px 간격, `.popover-ui`의 margin-top)이다.
       moreMenu = createPopupMenu({ document, trigger: byId("btn-copilot-more"), menu: byId("copilot-more-menu"), align: "end", gap: 4 });
       plusMenu = createPopupMenu({ document, trigger: byId("btn-copilot-plus"), menu: byId("copilot-plus-menu"), placement: "up", align: "start", gap: 4, onOpen: buildPlusMenu });
       byId("btn-copilot-new")?.addEventListener("click", () => {

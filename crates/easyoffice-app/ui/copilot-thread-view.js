@@ -1,5 +1,9 @@
-// EasyOffice 코파일럿 대화 스레드 뷰 및 스크롤 제어기 (PD-388, PD-475).
-// 사용자 말풍선, 답변 본문, 접이식 작업 단계 줄, 변경 미리보기 칩, 메시지 메타 행, 좋아요·싫어요 사유 팝오버를 바닐라 DOM으로 렌더링한다.
+// 참조 구현: assistant-ui/assistant-ui (MIT, Copyright (c) 2026 AgentbaseAI Inc., see THIRD_PARTY_NOTICES.md), 커밋 98c2aa08
+// `templates/minimal/components/assistant-ui/elements/thread.aui.tsx` 323-491(AssistantMessage·AssistantActionBar·UserMessage·UserActionBar의 요소 순서와 자리)와
+// `tool-fallback.aui.tsx` 120-199(도구 줄: 상태 아이콘, 라벨, 펼침 화살표)를 바닐라 DOM으로 옮겼다. 모양 값은 `copilot.css`와 `tokens.css`의 `--copilot-*` 토큰이다.
+// `packages/tw-shimmer/src/index.css` 1-30(흐린 글자 위로 밝은 띠가 지나가는 shimmer 방식)은 `.eo-copilot-shimmer`에 있다.
+// 싫어요 이유 목록은 LibreChat(MIT, Copyright (c) 2026 LibreChat) 커밋 4700c44e `packages/chat/src/components/messages/Feedback.tsx` 98-224(평가 단추 두 개와 이유 Popover,
+// 평가 뒤에는 고른 단추 하나만)를 옮겼다(평가 상태 모듈 `copilot-feedback.js`와 아이콘 `icons.js`는 PD-475 자체 구현). 이유 항목 값은 `copilot.css`의 `.eo-copilot-reason-option`.
 
 (function (host) {
   "use strict";
@@ -63,7 +67,7 @@
       return label;
     }
 
-    // 싫어요 사유 목록 팝오버: 단추 아래 아이콘 + 라벨 항목을 표시한다.
+    // 싫어요 이유 목록: 원본 Feedback.tsx의 Popover(단추 아래, 항목은 아이콘 + 글자, 고른 항목은 aria-pressed)를 하나의 메뉴 요소로 옮겼다.
     const reasonMenuEl = document.getElementById("copilot-feedback-menu");
     const reasonMenu = reasonMenuEl ? host.__EASYOFFICE_COPILOT_POPUP__.createAnchoredMenu({ document, menu: reasonMenuEl }) : null;
 
@@ -85,7 +89,7 @@
       });
     }
 
-    // 평가가 없으면 좋아요·싫어요 두 단추, 평가가 있으면 고른 단추 하나(다시 누르면 해제)만 표시한다.
+    // 원본처럼 평가가 없으면 좋아요·싫어요 두 단추, 평가가 있으면 고른 단추 하나(누르면 평가를 거둔다)만 보인다.
     // 평가는 대화 기록(`msg`)에 남고 다음 요청의 평가 줄이 된다(`copilot-context-compact.js`). 어디로도 따로 보내지 않는다.
     function feedbackButtons(msg) {
       const make = (value, icon, label) => {
@@ -122,7 +126,7 @@
       const toggle = mkEl("button", "eo-copilot-steps-toggle");
       toggle.type = "button";
       toggle.dataset.running = msg.pending ? "true" : "false";
-      // 진행 중이면 회전 로더 아이콘, 완료 후에는 체크 아이콘을 표시한다.
+      // 진행 중이면 돌아가는 아이콘, 끝나면 체크(원본 `statusIconMap`의 running·complete). 반짝이는 문구는 아래 대기 줄 하나만 둔다.
       const status = mkEl("span", "eo-copilot-steps-status");
       icons.setIcon(document, status, msg.pending ? "loader" : "check");
       toggle.appendChild(status);
@@ -211,7 +215,7 @@
       return row;
     }
 
-    // 사용자 메시지: 말풍선 아래 오른쪽에 시간 · 복사 · 다시 보내기 행을 둔다.
+    // 사용자 메시지: 말풍선 아래 오른쪽에 시간 · 복사 · 다시 보내기(QA 목표 화면의 배치). 말풍선과 단추 크기·간격은 원본 값이다.
     function renderUser(msg) {
       const row = mkEl("div", "eo-copilot-row eo-copilot-row--user");
       const bubble = mkEl("div", "eo-copilot-msg eo-copilot-msg--user");
@@ -248,8 +252,8 @@
   const SCROLL_END_TOLERANCE_PX = 2;
 
   /**
-   * 다시 그릴 때는 즉시 위치를 맞추고(`jumpTo`), 맨 아래로 단추 클릭 시에만 부드럽게 이동한다.
-   * 단추는 스크롤이 맨 아래에서 벗어났을 때만 표시한다.
+   * 본문은 `scroll-behavior: smooth`(원본 scroll-smooth)라서 다시 그릴 때는 그 자리로 바로 가고(`jumpTo`), 맨 아래로 단추만 부드럽게 간다.
+   * 단추는 맨 아래에서 벗어났을 때만 보인다(원본 ThreadScrollToBottom의 disabled:invisible).
    */
   function createScrollControl({ document }) {
     const body = () => document.getElementById("copilot-body");

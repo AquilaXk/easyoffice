@@ -195,9 +195,9 @@ export const docSteps = [
     assert.equal(hit[0].scalePercent, 150);
   }],
 
-  // PD-376, PD-378, PD-475: every field, combo box and color button of the 글꼴 dialog has the compact control box (24px high, 12px text), the three
+  // PD-376, PD-378: every field, combo box and color button of the 글꼴 dialog has the Spectrum S box (24px high, 12px text), the three
   // controls under 한글 글꼴, 글꼴 스타일 and 크기 start on one line with no empty area below them.
-  ["글꼴 대화상자의 모든 컨트롤이 콤팩트 컨트롤 크기표의 높이·글자 크기를 쓰고 한글 글꼴·글꼴 스타일·크기가 한 줄에서 시작한다", async (page) => {
+  ["글꼴 대화상자의 모든 컨트롤이 Spectrum S의 높이·글자 크기를 쓰고 한글 글꼴·글꼴 스타일·크기가 한 줄에서 시작한다", async (page) => {
     await typeFirstParagraph(page, "가나다라");
     await page.evaluate(() => document.querySelector('.md-item[data-studio-menu-cmd="font-dialog"]').click());
     await page.waitForSelector("#doc-font-dialog[open]");
@@ -252,8 +252,8 @@ export const docSteps = [
     assert.ok(edges.labelEnds.every((gap) => gap >= 8), `every label ends at least 8px before the boxes: ${edges.labelEnds}`);
   }],
 
-  // PD-377, PD-475: the number field is the stepper (a press steps and clamps in the real engine, the cell is as high as the field and holds two
-  // bordered stacked fills, PD-378) and the chevrons are drawn and centered, also in the combo box.
+  // PD-377: the number field is the stepper (a press steps and clamps in the real engine, the cell is as high as the field and holds two
+  // bordered fills of Spectrum's stacked in-field buttons, PD-378) and the chevrons are drawn and centered, also in the combo box.
   ["숫자 칸의 위·아래 단추가 값을 바꾸고 단추 열과 쉐브론이 칸과 선택 화살표 칸의 가운데에 맞는다", async (page) => {
     await typeFirstParagraph(page, "가나다라");
     await page.evaluate(() => document.querySelector('.md-item[data-studio-menu-cmd="font-dialog"]').click());
@@ -287,7 +287,7 @@ export const docSteps = [
       return {
         box: rect(box).height, cell: rect(cell).height, cellWidth: rect(cell).width, cellRight: rect(cell).right, boxRight: rect(box).right,
         native: getComputedStyle(input).appearance,
-        // Stacked fills: bordered fills on the muted surface tone, touching (both gaps are 0), the cell's left border is the line in front of
+        // Spectrum's stacked fills: bordered fills on the gray-100 tone, touching (both gaps are 0), the cell's left border is the line in front of
         // them and the lower fill's top border the one line between them (the upper fill has no bottom border); the border color is the field's.
         fills: {
           inCell: [inside(rect(up), rect(cell)), inside(rect(down), rect(cell))],
@@ -314,7 +314,7 @@ export const docSteps = [
       };
     });
     assert.ok(Math.abs(geometry.box - geometry.cell - 2) <= 1, `the cell is as high as the field inside its frame: ${geometry.box} ${geometry.cell}`);
-    assert.equal(geometry.cellWidth, 20, "the cell has the token width (--stepper-width)");
+    assert.equal(geometry.cellWidth, 20, "the cell has the token width (Spectrum S in-field-button-width-stacked-small)");
     assert.ok(Math.abs(geometry.boxRight - geometry.cellRight - 1) <= 1, "the cell is at the end of the field");
     const { fills } = geometry;
     assert.deepEqual(fills.inCell, [true, true], "each fill is inside the cell");
