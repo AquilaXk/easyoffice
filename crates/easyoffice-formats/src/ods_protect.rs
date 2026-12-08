@@ -147,7 +147,8 @@ fn start_tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-/// Reads the protection of the workbook and of every table into `stylings`, in table order.
+/// Reads the protection of the workbook and of every non-scenario table into `stylings`,
+/// matched by `table:name`.
 pub(crate) fn read_protection(
     content_xml: &str,
     stylings: &mut [(String, SheetStyling)],
@@ -167,14 +168,20 @@ pub(crate) fn read_protection(
             });
         }
     }
-    let tables = crate::rtf_xml_helpers::extract_balanced_elements(content_xml, "table:table");
-    for (i, (_, styling)) in stylings.iter_mut().enumerate() {
-        let Some((attrs, inner)) = tables.get(i) else {
-            break;
-        };
-        if !is_closed(attrs, "table:protected") {
+    for (attrs, inner) in
+        crate::rtf_xml_helpers::extract_balanced_elements(content_xml, "table:table")
+    {
+        if !is_closed(attrs, "table:protected") || start_tag(inner, "table:scenario").is_some() {
             continue;
         }
+        let Some(name) =
+            extract_attr_from_fragment(attrs, "table:name").map(XmlSanitizer::unescape)
+        else {
+            continue;
+        };
+        let Some((_, styling)) = stylings.iter_mut().find(|(n, _)| *n == name) else {
+            continue;
+        };
         let mut deny = ODS_LOCKED & !(SELECT_LOCKED_CELLS | SELECT_UNLOCKED_CELLS);
         if let Some(at) = inner.find("<loext:table-protection") {
             let tag = start_tag(&inner[at..], "loext:table-protection").unwrap_or("");
@@ -202,9 +209,10 @@ mod tests {
     use super::*;
     use crate::{PasswordCheck, FORMAT_CELLS};
 
-    fn read(xml: &str, tables: usize) -> Vec<(String, SheetStyling)> {
-        let mut stylings: Vec<(String, SheetStyling)> = (0..tables)
-            .map(|i| (format!("S{i}"), SheetStyling::default()))
+    fn read(xml: &str, names: &[&str]) -> Vec<(String, SheetStyling)> {
+        let mut stylings: Vec<(String, SheetStyling)> = names
+            .iter()
+            .map(|name| ((*name).to_string(), SheetStyling::default()))
             .collect();
         read_protection(xml, &mut stylings).unwrap();
         stylings
@@ -224,7 +232,7 @@ mod tests {
             xml.contains("loext:insert-rows=\"true\"")
                 && xml.contains("loext:delete-rows=\"false\"")
         );
-        let read = read(&xml, 2);
+        let read = read(&xml, &["A", "B"]);
         let got = read[0].1.protect.as_ref().unwrap();
         assert!(got.on && got.allows(INSERT_ROWS) && !got.allows(DELETE_ROWS));
         assert!(got.allows(SELECT_LOCKED_CELLS));
@@ -238,7 +246,7 @@ mod tests {
     #[test]
     fn a_table_protected_without_the_options_element_allows_selecting_only() {
         let xml = "<office:spreadsheet><table:table table:name=\"A\" table:protected=\"true\"></table:table></office:spreadsheet>";
-        let read = read(xml, 1);
+        let read = read(xml, &["A"]);
         let got = read[0].1.protect.as_ref().unwrap();
         assert!(got.allows(SELECT_LOCKED_CELLS) && got.allows(SELECT_UNLOCKED_CELLS));
         assert!(!got.allows(INSERT_ROWS));
@@ -248,7 +256,7 @@ mod tests {
     #[test]
     fn a_structure_key_and_hostile_keys() {
         let xml = "<office:spreadsheet table:structure-protected=\"true\" table:protection-key=\"AAAA\" table:protection-key-digest-algorithm=\"http://example.invalid/x\"><table:table table:name=\"A\"></table:table></office:spreadsheet>";
-        let read = read(xml, 1);
+        let read = read(xml, &["A"]);
         let w = read[0].1.workbook_protect.as_ref().unwrap();
         assert!(w.lock_structure);
         assert!(matches!(
@@ -260,5 +268,25 @@ mod tests {
         let xml = format!("<office:spreadsheet><table:table table:name=\"A\" table:protected=\"true\" table:protection-key=\"{long}\"></table:table></office:spreadsheet>");
         let mut stylings = vec![("A".to_string(), SheetStyling::default())];
         assert!(read_protection(&xml, &mut stylings).is_err());
+    }
+
+    #[test]
+    fn scenario_table_between_sheets_does_not_shift_or_overwrite_protection() {
+        let xml = "<office:spreadsheet>\
+            <table:table table:name=\"Sheet1\"></table:table>\
+            <table:table table:name=\"Sheet1\" table:protected=\"true\"><table:scenario table:scenario-ranges=\"Sheet1.A1:Sheet1.A1\" table:protected=\"true\"/></table:table>\
+            <table:table table:name=\"Sheet2\" table:protected=\"true\"><loext:table-protection loext:insert-rows=\"true\"/></table:table>\
+            </office:spreadsheet>";
+        let read = read(xml, &["Sheet1", "Sheet2"]);
+        assert!(
+            read[0].1.protect.is_none(),
+            "scenario table with colliding name must not protect host sheet"
+        );
+        let got = read[1]
+            .1
+            .protect
+            .as_ref()
+            .expect("Sheet2 protection matched by name");
+        assert!(got.on && got.allows(INSERT_ROWS) && !got.allows(DELETE_ROWS));
     }
 }

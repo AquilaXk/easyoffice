@@ -586,16 +586,13 @@
     }
 
     async function runCalcForce(scope, label) {
-      const done = await enqueueWorkspaceHistoryOp(async () => {
+      return enqueueWorkspaceHistoryOp(async () => {
         await drainInFlightSheetWork();
         commitIfEditing();
         await recalculateActiveSheetFormulas({ force: scope, updateFocusedDisplay: true });
         say(label);
         return true;
       });
-      // 데이터 테이블은 F9나 지금 계산에서만 다시 계산한다(PD-464, 공식도 자동 계산에서 데이터 테이블을 뺀다).
-      if (done && scope === "all") await dataTableUi?.recalculate().catch(() => false);
-      return done;
     }
 
     const selectedAxis = () => (getSelection().axis === "col" ? "col" : "row");
@@ -971,7 +968,7 @@
       refreshSheetChrome,
       syncLayers,
       refreshTrace: () => traceUi?.refresh?.(),
-      onCellsEvaluated: (options) => dataTableUi?.autoRecalculate?.(options),
+      onCellsEvaluated: (options) => dataTableUi?.autoRecalculate?.(options)?.catch?.(() => false),
       openHyperlink: () => linkUi.open(),
       autoLink,
       expandAfter: tableUi.expandAfter,

@@ -111,7 +111,19 @@ pub(super) fn solve(
     let conv_tol = problem.options.convergence.clamp(1e-12, 1.0);
     let feas_tol = problem.options.precision.max(FEASIBLE_TOL);
     let initial_out = if problem.include_report {
-        Some(model.at(&model.start.clone())?)
+        match model.at(&model.start.clone()) {
+            Ok(out) => Some(out),
+            Err(WhatIfError::Cancelled) => {
+                return Ok(outcome(
+                    model,
+                    SolveStatus::Cancelled,
+                    model.start.clone(),
+                    None,
+                    None,
+                ))
+            }
+            Err(err) => return Err(err),
+        }
     } else {
         None
     };

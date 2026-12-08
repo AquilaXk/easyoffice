@@ -117,6 +117,8 @@ fn solve_lp_obj(
                 _ => ComparisonOp::Eq,
             };
             lp.add_constraint(expr, op, bound);
+        } else if !super::lp::holds(row.relation, 0.0, bound) {
+            return None;
         }
     }
     let microlp::SolveOutcome::Solution(sol) = lp.solve().ok()? else {

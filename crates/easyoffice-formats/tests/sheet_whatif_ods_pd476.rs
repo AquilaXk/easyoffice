@@ -2,8 +2,9 @@
 //! and fail-closed hostile-input tests (`PD-476`).
 
 use easyoffice_formats::{
-    read_sheet_styling, DocumentFormat, OdfCodec, OoxmlCodec, ScenarioCell, SheetDataTable,
-    SheetScenario, SheetStyling, SheetWhatIf, MAX_SCENARIOS,
+    read_sheet_styling, Credential, DocumentFormat, OdfCodec, OoxmlCodec, PasswordCheck,
+    ScenarioCell, SheetDataTable, SheetProtection, SheetScenario, SheetStyling, SheetWhatIf,
+    DELETE_ROWS, INSERT_ROWS, MAX_SCENARIOS, SELECT_LOCKED_CELLS, SELECT_UNLOCKED_CELLS,
 };
 
 #[test]
@@ -374,4 +375,75 @@ xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" office:version=\"1
     let mut got = back[0].1.what_if.data_tables.clone();
     got.sort_by_key(|t| (t.first_row, t.first_col));
     assert_eq!(got, st.what_if.data_tables);
+}
+
+#[test]
+fn ods_sheet1_scenario_preserves_sheet2_protection_on_roundtrip() {
+    let sheet1_style = SheetStyling {
+        what_if: SheetWhatIf {
+            scenarios: vec![SheetScenario {
+                name: "낙관안".to_string(),
+                locked: true,
+                hidden: false,
+                user: "QA".to_string(),
+                comment: "Sheet1 시나리오".to_string(),
+                cells: vec![ScenarioCell {
+                    row: 0,
+                    col: 0,
+                    value: "200".to_string(),
+                }],
+            }],
+            data_tables: Vec::new(),
+            rejected: 0,
+        },
+        ..SheetStyling::default()
+    };
+    let key = Credential::new_odf("secret").expect("odf key");
+    let mut prot = SheetProtection::locked_with(key);
+    prot.deny &= !(INSERT_ROWS | SELECT_LOCKED_CELLS | SELECT_UNLOCKED_CELLS);
+    let sheet2_style = SheetStyling {
+        protect: Some(prot),
+        ..SheetStyling::default()
+    };
+
+    let bytes = OdfCodec::pack_ods_multi_styled(
+        &[
+            ("Sheet1".to_string(), vec![(0, 0, "100".to_string())]),
+            ("Sheet2".to_string(), vec![(0, 0, "보호셀".to_string())]),
+        ],
+        &[sheet1_style.clone(), sheet2_style],
+    )
+    .expect("pack ods with scenario on Sheet1 and protection on Sheet2");
+
+    let (sheets, stylings) = OdfCodec::unpack_ods_with_styling(&bytes).expect("unpack ods");
+    assert_eq!(sheets.len(), 2);
+    assert_eq!(stylings.len(), 2);
+    assert_eq!(stylings[0].0, "Sheet1");
+    assert_eq!(stylings[1].0, "Sheet2");
+    assert_eq!(
+        stylings[0].1.what_if.scenarios,
+        sheet1_style.what_if.scenarios
+    );
+    assert!(
+        stylings[0].1.protect.is_none(),
+        "Sheet1 must remain unprotected"
+    );
+    let got_prot = stylings[1]
+        .1
+        .protect
+        .as_ref()
+        .expect("Sheet2 protection must survive Sheet1 scenario table");
+    assert!(got_prot.on);
+    assert!(got_prot.allows(INSERT_ROWS));
+    assert!(!got_prot.allows(DELETE_ROWS));
+    assert_eq!(
+        got_prot.credential.verify("secret"),
+        PasswordCheck::Accepted
+    );
+    assert_eq!(got_prot.credential.verify("wrong"), PasswordCheck::Rejected);
+
+    let style_only = read_sheet_styling(&bytes, DocumentFormat::Ods).expect("read_sheet_styling");
+    assert_eq!(style_only.len(), 2);
+    assert!(style_only[0].1.protect.is_none());
+    assert!(style_only[1].1.protect.as_ref().is_some_and(|p| p.on));
 }

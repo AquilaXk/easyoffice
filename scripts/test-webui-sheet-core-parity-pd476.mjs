@@ -226,21 +226,37 @@ test("PD-464 데이터 테이블: {=TABLE(행,열)} 표시, 수식 표시, auto 
 
   await act(h, "calc-now");
   await flushAsyncTurns(25);
-  assert.ok(h.requests.filter((r) => r.op === "dataTable").length > noTableCount, "F9 forced data table recalc");
+  assert.equal(h.requests.filter((r) => r.op === "dataTable").length - noTableCount, 1, "F9 recalculates data table exactly once");
   assert.equal(cellAt(h, "B2").textContent, "20");
   assert.equal(cellAt(h, "B3").textContent, "28");
 
-  // Manual mode + F9: dependent formula must ALSO be recalculated (force forwarded after data table update)
+  // Manual mode + F9: dependent formula must ALSO be recalculated once and without adding an empty undo step
   await type(h, "D1", "=SUM(B2:B3)");
   await act(h, "calc-manual");
   factor = 5;
   const calcCountBefore = h.requests.filter((r) => r.op === "dataTable").length;
   await act(h, "calc-now");
   await flushAsyncTurns(30);
-  assert.ok(h.requests.filter((r) => r.op === "dataTable").length > calcCountBefore, "manual mode F9 recalculated data table");
+  assert.equal(h.requests.filter((r) => r.op === "dataTable").length - calcCountBefore, 1, "manual mode F9 recalculated data table once");
   assert.equal(cellAt(h, "B2").textContent, "25");
   assert.equal(cellAt(h, "B3").textContent, "35");
   assert.equal(get(h, "status-sheet-calc")?.textContent?.includes("계산 필요") ?? false, false, "F9 forwarded force and did not leave manual pending");
+
+  // Shift+F9 (`calc-sheet`) also recalculates data table exactly once without adding an empty undo step
+  factor = 6;
+  const sheetCalcBefore = h.requests.filter((r) => r.op === "dataTable").length;
+  await act(h, "calc-sheet");
+  await flushAsyncTurns(30);
+  assert.equal(h.requests.filter((r) => r.op === "dataTable").length - sheetCalcBefore, 1, "Shift+F9 recalculated data table once");
+  assert.equal(cellAt(h, "B2").textContent, "30");
+  assert.equal(cellAt(h, "B3").textContent, "42");
+
+  // F9 / Shift+F9 must NOT have pushed an empty undo entry (Undo should undo `calc-manual`, not a bogus data-table recalc step)
+  const undoBtn = h.document.querySelector('.md-item[data-studio-menu-cmd="studio-undo"]');
+  assert.ok(undoBtn, "undo menu item exists");
+  h.userClick(undoBtn);
+  await flushAsyncTurns(20);
+  assert.equal(h.host.__EASYOFFICE_SHEET_CALC_OPTIONS__.mode(), "autoNoTable", "Undo reverted calc-manual directly without empty F9 data-table undo step");
 });
 
 test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Closed) 및 시나리오 피벗 테이블 보고서", async () => {
@@ -300,7 +316,9 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
   await act(h, "scenario-manager");
   await press(h, "btn-sheet-scenario-merge");
   assert.equal(get(h, "sheet-scenario-merge-dialog").open, true);
-  get(h, "sheet-scenario-merge-sheet").value = inserted;
+  const mergeSel = get(h, "sheet-scenario-merge-sheet");
+  assert.deepEqual([...mergeSel.querySelectorAll("option")].map((o) => o.value), [inserted]);
+  mergeSel.value = inserted;
   await press(h, "btn-sheet-scenario-merge-ok");
   const merged = layout.whatIfOf("Sheet1").scenarios;
   assert.equal(merged.length, 3);
@@ -308,6 +326,7 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
 
   // External file merge via file input (first reject wrong ext Fail-Closed, then decode .ods)
   await press(h, "btn-sheet-scenario-merge");
+  assert.deepEqual([...mergeSel.querySelectorAll("option")].map((o) => o.value), [inserted]);
   const fileInput = get(h, "sheet-scenario-merge-file");
   fileInput.files = [{ name: "bad.txt", size: 4, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer }];
   fileInput.dispatchEvent({ type: "change", target: fileInput });
@@ -328,7 +347,17 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
   fileInput.dispatchEvent({ type: "change", target: fileInput });
   await flushAsyncTurns(20);
   assert.equal(h.decodeRequests.length, 3);
-  assert.equal(get(h, "sheet-scenario-merge-sheet").value, "외부시트");
+  assert.deepEqual([...mergeSel.querySelectorAll("option")].map((o) => o.value), ["외부시트"], "external file replaces existing <option> list");
+  assert.equal(mergeSel.parentElement?.querySelector?.(".custom-select-value")?.textContent, "외부시트 (2개)");
+  assert.equal(mergeSel.value, "외부시트");
+
+  // Switch back to current workbook -> <option> list must replace back, then reload external file
+  await press(h, "btn-sheet-scenario-merge-current");
+  assert.deepEqual([...mergeSel.querySelectorAll("option")].map((o) => o.value), [inserted], "switching back to current workbook replaces <option> list");
+  fileInput.files = [{ name: "ext.ods", size: 8, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer }];
+  fileInput.dispatchEvent({ type: "change", target: fileInput });
+  await flushAsyncTurns(20);
+  assert.deepEqual([...mergeSel.querySelectorAll("option")].map((o) => o.value), ["외부시트"]);
   await press(h, "btn-sheet-scenario-merge-ok");
   assert.equal(layout.whatIfOf("Sheet1").scenarios.length, 5);
   const clamped = layout.whatIfOf("Sheet1").scenarios[4];
@@ -457,7 +486,15 @@ test("PD-402/404 콤보 차트: 계열 전체 유형(세로 막대·영역·꺾�
   typeSel.dispatchEvent({ type: "change", target: typeSel });
   await flushAsyncTurns(10);
   assert.equal(get(h, "sheet-chart-combo-wrap").hidden, false);
-  assert.equal(get(h, "sheet-chart-combo-list").querySelectorAll("select[data-combo-kind]").length, 3);
+  const comboSelects = [...get(h, "sheet-chart-combo-list").querySelectorAll("select[data-combo-kind]")];
+  assert.equal(comboSelects.length, 3);
+  for (const sel of comboSelects) {
+    assert.equal(sel.classList.contains("native-select-hidden"), true, "combo kind select must be enhanced with custom-select");
+    assert.equal(sel.parentElement?.classList?.contains("custom-select"), true, "combo kind select wrapped in .custom-select");
+    assert.ok(sel.parentElement?.querySelector?.(".custom-select-trigger"), "combo kind custom-select trigger exists");
+  }
+  assert.equal(comboSelects[0].parentElement.querySelector(".custom-select-value")?.textContent, "세로 막대형");
+  assert.equal(comboSelects[1].parentElement.querySelector(".custom-select-value")?.textContent, "꺾은선형");
 
   // Series 0: column primary, Series 1: area primary, Series 2: line secondary
   get(h, "sheet-chart-combo-kind-0").value = "column";

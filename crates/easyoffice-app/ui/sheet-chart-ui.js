@@ -217,6 +217,7 @@
         row.appendChild(cbLabel);
         list.appendChild(row);
       });
+      host.__EASYOFFICE_CUSTOM_SELECT__?.enhanceCustomSelects?.(document, list);
     }
 
     async function handleSubmit() {

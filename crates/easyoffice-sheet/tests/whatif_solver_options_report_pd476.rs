@@ -248,3 +248,83 @@ fn integer_lp_limits_report_keeps_valid_bounds_at_integer_optimum() {
         );
     }
 }
+
+#[test]
+fn grg_cancelled_before_start_with_include_report_returns_cancelled_outcome() {
+    let wb = book(&[
+        ("A1", "500"),
+        ("A2", "0.005"),
+        ("B1", "=(A1-1000)^2+(1000*A2-1)^2"),
+    ]);
+    let p = SolverProblem {
+        objective: cell("B1"),
+        goal: Goal::Min,
+        variables: vec![cell("A1"), cell("A2")],
+        constraints: vec![],
+        method: Method::Grg,
+        assume_non_negative: true,
+        options: SolverOptions::default(),
+        include_report: true,
+    };
+    let outcome = solve(&wb, &p, &AtomicBool::new(true))
+        .expect("cancelled GRG with include_report must return Ok(Cancelled), not Err");
+    assert_eq!(outcome.status, SolveStatus::Cancelled);
+    assert_eq!(outcome.values, vec![500.0, 0.005]);
+    assert!(outcome.objective.is_none());
+    assert!(outcome.report.is_none());
+}
+
+#[test]
+fn lp_sensitivity_report_handles_zero_coef_constant_constraint() {
+    // max 3x + 2y, s.t. x + y <= 4, C2 (=5) = 5, C3 (=5) >= 5, C4 (=5) <= 5, x,y >= 0.
+    // Perturbing constant equality C2 = 5 by either +eps or -eps is infeasible -> shadow_price must be None.
+    let wb = book(&[
+        ("A1", "0"),
+        ("A2", "0"),
+        ("B1", "=3*A1+2*A2"),
+        ("C1", "=A1+A2"),
+        ("C2", "5"),
+        ("C3", "5"),
+        ("C4", "5"),
+    ]);
+    let p = SolverProblem {
+        objective: cell("B1"),
+        goal: Goal::Max,
+        variables: vec![cell("A1"), cell("A2")],
+        constraints: vec![
+            le("C1", 4.0),
+            Constraint {
+                lhs: vec![cell("C2")],
+                relation: Relation::Eq,
+                rhs: Rhs::Number(5.0),
+            },
+            Constraint {
+                lhs: vec![cell("C3")],
+                relation: Relation::Ge,
+                rhs: Rhs::Number(5.0),
+            },
+            Constraint {
+                lhs: vec![cell("C4")],
+                relation: Relation::Le,
+                rhs: Rhs::Number(5.0),
+            },
+        ],
+        method: Method::SimplexLp,
+        assume_non_negative: true,
+        options: SolverOptions::default(),
+        include_report: true,
+    };
+    let outcome = solve(&wb, &p, &AtomicBool::new(false)).unwrap();
+    assert_eq!(outcome.status, SolveStatus::Optimal);
+    let rep = outcome.report.expect("lp report");
+    assert_eq!(rep.constraints.len(), 4);
+    assert!(rep.constraints[1].binding);
+    assert_eq!(
+        rep.constraints[1].shadow_price, None,
+        "zero-coef equality constraint becomes infeasible under +/- rhs perturbation"
+    );
+    assert!(rep.constraints[2].binding);
+    assert_eq!(rep.constraints[2].shadow_price, Some(0.0));
+    assert!(rep.constraints[3].binding);
+    assert_eq!(rep.constraints[3].shadow_price, Some(0.0));
+}

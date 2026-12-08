@@ -197,7 +197,7 @@ fn op_of(relation: Relation) -> ComparisonOp {
     }
 }
 
-fn holds(relation: Relation, lhs: f64, rhs: f64) -> bool {
+pub(super) fn holds(relation: Relation, lhs: f64, rhs: f64) -> bool {
     let slack = FEASIBLE_TOL * (1.0 + rhs.abs());
     match relation {
         Relation::Le => lhs <= rhs + slack,

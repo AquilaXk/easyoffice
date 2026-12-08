@@ -193,7 +193,17 @@
           opts.push([sh, sh + " (" + count + "개)"]);
         }
       }
-      kit.fillOptions("sheet-scenario-merge-sheet", opts);
+      const selectEl = $("sheet-scenario-merge-sheet");
+      if (selectEl) {
+        selectEl.replaceChildren();
+        for (const [value, label] of opts) {
+          const opt = document.createElement("option");
+          opt.value = value;
+          opt.textContent = label;
+          selectEl.appendChild(opt);
+        }
+        host.__EASYOFFICE_CUSTOM_SELECT__?.syncCustomSelect?.(selectEl);
+      }
       kit.setSelect("sheet-scenario-merge-sheet", opts[0]?.[0] ?? "");
       const bookEl = $("sheet-scenario-merge-book");
       if (bookEl) bookEl.textContent = mergeBook ? mergeBook.name : "현재 통합 문서";

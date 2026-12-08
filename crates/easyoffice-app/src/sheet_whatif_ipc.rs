@@ -504,15 +504,16 @@ fn solve_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOffice
     };
     let (_guard, cancel) = JobGuard::start(str_field(entries, "job")?)?;
     let outcome = solver::solve(wb, &problem, &cancel).map_err(from_engine)?;
+    Ok(format_solve_outcome(&problem, &outcome))
+}
+
+fn format_solve_outcome(problem: &SolverProblem, outcome: &solver::SolveOutcome) -> String {
     let mut out = format!(
         "{{\"status\":\"{}\",\"points\":{},\"objective\":",
         status_code(outcome.status),
         outcome.points
     );
-    match outcome.objective {
-        Some(v) => out.push_str(&v.to_string()),
-        None => out.push_str("null"),
-    }
+    push_opt_num(&mut out, outcome.objective);
     out.push_str(",\"cells\":[");
     for (i, cell) in problem.variables.iter().enumerate() {
         if i > 0 {
@@ -521,11 +522,11 @@ fn solve_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOffice
         push_text(&mut out, &cell.at.to_a1());
     }
     out.push_str("],\"values\":[");
-    for (i, v) in outcome.values.iter().enumerate() {
+    for (i, &v) in outcome.values.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&v.to_string());
+        push_opt_num(&mut out, Some(v));
     }
     out.push(']');
     if let Some(ref rep) = outcome.report {
@@ -533,7 +534,7 @@ fn solve_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOffice
         push_solver_report(&mut out, rep);
     }
     out.push('}');
-    Ok(out)
+    out
 }
 
 fn flash_fill_op(entries: &Entries) -> Result<String, EasyOfficeError> {
@@ -681,4 +682,52 @@ fn data_analysis_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, Ea
     }
     out.push('}');
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use easyoffice_sheet::whatif::solver::{SolveOutcome, SolveStatus};
+
+    #[test]
+    fn format_solve_outcome_sanitizes_non_finite_values_and_objective_to_json_null() {
+        let problem = SolverProblem {
+            objective: CellAddr::new("Sheet1", 0, 1).expect("objective"),
+            goal: Goal::Max,
+            variables: vec![
+                CellAddr::new("Sheet1", 0, 0).expect("v0"),
+                CellAddr::new("Sheet1", 1, 0).expect("v1"),
+                CellAddr::new("Sheet1", 2, 0).expect("v2"),
+                CellAddr::new("Sheet1", 3, 0).expect("v3"),
+            ],
+            constraints: Vec::new(),
+            method: Method::Grg,
+            assume_non_negative: true,
+            options: SolverOptions::default(),
+            include_report: false,
+        };
+        let outcome = SolveOutcome {
+            status: SolveStatus::LimitReached,
+            values: vec![f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1.5],
+            objective: Some(f64::NAN),
+            points: 3,
+            report: None,
+        };
+        let json = format_solve_outcome(&problem, &outcome);
+        let parsed = StrictJsonValue::parse(&json)
+            .expect("serialized solve outcome must remain valid strict JSON");
+        let obj = parsed.as_object().expect("json object");
+        assert!(matches!(
+            StrictJsonValue::get_field(obj, "objective"),
+            Some(StrictJsonValue::Null)
+        ));
+        let vals = StrictJsonValue::get_field(obj, "values")
+            .and_then(StrictJsonValue::as_array)
+            .expect("values array");
+        assert_eq!(vals.len(), 4);
+        assert!(matches!(vals[0], StrictJsonValue::Null));
+        assert!(matches!(vals[1], StrictJsonValue::Null));
+        assert!(matches!(vals[2], StrictJsonValue::Null));
+        assert_eq!(num(&vals[3], "v3").expect("finite num"), 1.5);
+    }
 }

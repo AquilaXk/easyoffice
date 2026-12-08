@@ -174,7 +174,9 @@
         if (changed) {
           if (typeof refreshWindowFromModel === "function") refreshWindowFromModel(true);
           if (typeof recalculateActiveSheetFormulas === "function") {
-            const nextOpts = options.force ? { force: options.force, skipDataTableRecalc: true } : { skipDataTableRecalc: true };
+            const nextOpts = options.force
+              ? { force: options.force, updateFocusedDisplay: Boolean(options.updateFocusedDisplay), skipDataTableRecalc: true }
+              : { skipDataTableRecalc: true };
             await recalculateActiveSheetFormulas(nextOpts);
           }
         }
