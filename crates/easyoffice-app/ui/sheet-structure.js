@@ -578,7 +578,7 @@
         calcApi.setMode(targetMode, document);
         sheetHistory.commit(change);
         if (targetMode !== "manual") {
-          await recalculateActiveSheetFormulas({ force: "all", updateFocusedDisplay: true });
+          await recalculateActiveSheetFormulas({ force: "all", updateFocusedDisplay: true, skipDataTableRecalc: targetMode === "autoNoTable" });
         }
         say("계산 옵션: " + label);
         return true;

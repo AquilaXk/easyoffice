@@ -215,8 +215,10 @@ test("PD-464 데이터 테이블: {=TABLE(행,열)} 표시, 수식 표시, auto 
   assert.equal(cellAt(h, "B2").textContent, "15");
   assert.equal(cellAt(h, "B3").textContent, "21");
 
-  // autoNoTable mode: normal edit skips auto data table recalc, F9 (`calc-now`) recalculates it
+  // autoNoTable mode: switching to autoNoTable must NOT trigger data table recalc; normal edit skips auto recalc; F9 recalculates it once
+  const beforeSwitchNoTable = h.requests.filter((r) => r.op === "dataTable").length;
   await act(h, "calc-auto-no-table");
+  assert.equal(h.requests.filter((r) => r.op === "dataTable").length, beforeSwitchNoTable, "switching to autoNoTable must not recalculate data tables");
   factor = 4;
   const noTableCount = h.requests.filter((r) => r.op === "dataTable").length;
   await type(h, "C2", "88");
@@ -276,6 +278,9 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
       }
       if (String(body.fileName || "").includes("empty-reply")) {
         return {};
+      }
+      if (String(body.fileName || "").includes("zero-sheets")) {
+        return { status: "OK", module: "SHEET", sheets: [] };
       }
       return {
         status: "OK",
@@ -351,9 +356,18 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
   assert.equal(mergeSel.parentElement?.querySelector?.(".custom-select-value")?.textContent, "외부시트 (2개)");
   assert.equal(mergeSel.value, "외부시트");
 
+  // External file with 0 sheets -> clears <option> list and custom-select trigger label, then current workbook restores
+  fileInput.files = [{ name: "zero-sheets.ods", size: 8, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer }];
+  fileInput.dispatchEvent({ type: "change", target: fileInput });
+  await flushAsyncTurns(20);
+  assert.deepEqual([...mergeSel.querySelectorAll("option")].map((o) => o.value), [], "0-sheet external file clears <option> list");
+  assert.equal(mergeSel.parentElement?.querySelector?.(".custom-select-value")?.textContent, "", "0-sheet external file clears custom-select label");
+  assert.equal(mergeSel.value, "");
+
   // Switch back to current workbook -> <option> list must replace back, then reload external file
   await press(h, "btn-sheet-scenario-merge-current");
   assert.deepEqual([...mergeSel.querySelectorAll("option")].map((o) => o.value), [inserted], "switching back to current workbook replaces <option> list");
+  assert.equal(mergeSel.parentElement?.querySelector?.(".custom-select-value")?.textContent, `${inserted} (2개)`);
   fileInput.files = [{ name: "ext.ods", size: 8, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer }];
   fileInput.dispatchEvent({ type: "change", target: fileInput });
   await flushAsyncTurns(20);
@@ -460,6 +474,22 @@ test("PD-464 해 찾기 옵션 대화상자(solver_pre/cvg/itr/tol/scl)와 응�
   assert.ok(tabs.includes("응답 보고서 1"), "answer report sheet created: " + tabs);
   assert.ok(tabs.includes("민감도 보고서 1"), "sensitivity report sheet created: " + tabs);
   assert.ok(tabs.includes("한계 보고서 1"), "limits report sheet created: " + tabs);
+
+  // Non-finite solver values serialized as JSON null must NOT overwrite cells with literal "null"
+  const hNull = await openSheet({
+    whatIf: (body) => (body.op === "solve" ? { status: "limit", points: 2, objective: null, cells: ["A1", "A2"], values: [null, 2.5] } : {}),
+  });
+  await clearDemo(hNull);
+  await type(hNull, "A1", "42");
+  await type(hNull, "A2", "7");
+  await act(hNull, "solver");
+  get(hNull, "sheet-solver-objective").value = "B1";
+  get(hNull, "sheet-solver-vars").value = "A1:A2";
+  await press(hNull, "btn-sheet-solver-ok");
+  assert.equal(get(hNull, "sheet-solver-result-dialog").open, true);
+  await press(hNull, "btn-sheet-solver-result-ok");
+  assert.equal(cellAt(hNull, "A1").textContent, "42", "null solver value must not overwrite A1 with literal 'null'");
+  assert.equal(cellAt(hNull, "A2").textContent, "2.5", "finite solver value must still be written to A2");
 });
 
 test("PD-402/404 콤보 차트: 계열 전체 유형(세로 막대·영역·꺾은선) 및 보조 축 대화상자·SVG·재열기", async () => {
@@ -495,6 +525,14 @@ test("PD-402/404 콤보 차트: 계열 전체 유형(세로 막대·영역·꺾�
   }
   assert.equal(comboSelects[0].parentElement.querySelector(".custom-select-value")?.textContent, "세로 막대형");
   assert.equal(comboSelects[1].parentElement.querySelector(".custom-select-value")?.textContent, "꺾은선형");
+
+  // Opening a combo custom-select and triggering re-render must close the detached custom-select cleanly
+  const firstComboRoot = comboSelects[0].parentElement;
+  h.host.__EASYOFFICE_CUSTOM_SELECT__.openCustomSelect(comboSelects[0]);
+  assert.equal(firstComboRoot.classList.contains("open"), true, "combo custom-select opened");
+  get(h, "sheet-chart-range").dispatchEvent({ type: "change", target: get(h, "sheet-chart-range") });
+  await flushAsyncTurns(5);
+  assert.equal(firstComboRoot.classList.contains("open"), false, "re-rendering combo rows must close previously open custom-select");
 
   // Series 0: column primary, Series 1: area primary, Series 2: line secondary
   get(h, "sheet-chart-combo-kind-0").value = "column";

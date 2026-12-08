@@ -415,8 +415,10 @@
       if (!answer || answer.sheet !== getActiveSheetName()) return say("해 찾기: 원래 값을 유지했습니다");
       let done = true;
       if (keep) {
-        const edits = answer.cells.map((ref, i) => ({ ref, value: String(answer.values[i]), formula: "" }));
-        done = await applyCellEdits(edits, "해 찾기");
+        const edits = answer.cells.flatMap((ref, i) => (
+          Number.isFinite(answer.values?.[i]) ? [{ ref, value: String(answer.values[i]), formula: "" }] : []
+        ));
+        done = edits.length > 0 ? await applyCellEdits(edits, "해 찾기") : true;
       }
       const made = done ? await writeReports(answer.report, picked) : 0;
       if (!done) say(MESSAGES.protectedCell);

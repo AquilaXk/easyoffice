@@ -447,3 +447,63 @@ fn ods_sheet1_scenario_preserves_sheet2_protection_on_roundtrip() {
     assert!(style_only[0].1.protect.is_none());
     assert!(style_only[1].1.protect.as_ref().is_some_and(|p| p.on));
 }
+
+#[test]
+fn ods_xml_entity_and_utf8_sheet_names_preserve_scenario_and_protection_roundtrip() {
+    let host_name = "매출 & 이익 '26";
+    let prot_name = "보호 & 검증 '26";
+    let sheet1_style = SheetStyling {
+        what_if: SheetWhatIf {
+            scenarios: vec![SheetScenario {
+                name: "낙관 & 성장".to_string(),
+                locked: true,
+                hidden: false,
+                user: "QA".to_string(),
+                comment: "XML 엔티티 & 공백".to_string(),
+                cells: vec![ScenarioCell {
+                    row: 0,
+                    col: 0,
+                    value: "350".to_string(),
+                }],
+            }],
+            data_tables: Vec::new(),
+            rejected: 0,
+        },
+        ..SheetStyling::default()
+    };
+    let key = Credential::new_odf("pw&'26").expect("odf key");
+    let mut prot = SheetProtection::locked_with(key);
+    prot.deny &= !(INSERT_ROWS | SELECT_LOCKED_CELLS | SELECT_UNLOCKED_CELLS);
+    let sheet2_style = SheetStyling {
+        protect: Some(prot),
+        ..SheetStyling::default()
+    };
+
+    let bytes = OdfCodec::pack_ods_multi_styled(
+        &[
+            (host_name.to_string(), vec![(0, 0, "100".to_string())]),
+            (prot_name.to_string(), vec![(0, 0, "잠금셀".to_string())]),
+        ],
+        &[sheet1_style.clone(), sheet2_style],
+    )
+    .expect("pack ods with XML-entity sheet names");
+
+    let (sheets, stylings) = OdfCodec::unpack_ods_with_styling(&bytes).expect("unpack ods");
+    assert_eq!(sheets.len(), 2);
+    assert_eq!(stylings.len(), 2);
+    assert_eq!(stylings[0].0, host_name);
+    assert_eq!(stylings[1].0, prot_name);
+    assert_eq!(
+        stylings[0].1.what_if.scenarios,
+        sheet1_style.what_if.scenarios
+    );
+    assert!(stylings[0].1.protect.is_none());
+    let got = stylings[1]
+        .1
+        .protect
+        .as_ref()
+        .expect("XML-entity named sheet protection must survive roundtrip");
+    assert!(got.on && got.allows(INSERT_ROWS) && !got.allows(DELETE_ROWS));
+    assert_eq!(got.credential.verify("pw&'26"), PasswordCheck::Accepted);
+    assert_eq!(got.credential.verify("wrong"), PasswordCheck::Rejected);
+}
