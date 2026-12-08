@@ -72,11 +72,8 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # parses with the same crate, so it is already in the graph.
 roxmltree = "0.20"
 
-# PD-103: update check over the OS TLS stack (no bundled TLS library).
-ureq = { version = "2", default-features = false, features = ["native-tls"] }
+# PD-103: update check and copilot HTTPS over the OS TLS stack (no bundled TLS library).
 native-tls = "0.2"
-# Opens the release page in the OS default browser (the URL is always Rust's own value).
-open = "5"
 # Signed in-app update (PD-103): download, minisign verification and install run in Rust only; the
 # plugin is registered but its JS commands are never granted to a window. OS TLS like the check above
 # (no bundled rustls); the `zip` feature (legacy zip updater packages) is not needed.
@@ -91,7 +88,7 @@ futures-util = { version = "0.3", default-features = false }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_Shutdown", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_Shutdown", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # macOS recent items (PD-099): already in the dependency graph through tauri, here with only the
 # two features the shell calls.

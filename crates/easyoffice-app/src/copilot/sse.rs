@@ -98,7 +98,11 @@ impl SseParser {
         Ok(())
     }
 
-    fn process_bytes<F>(&mut self, bytes: &[u8], on_message: &mut F) -> Result<bool, SseLimitExceeded>
+    fn process_bytes<F>(
+        &mut self,
+        bytes: &[u8],
+        on_message: &mut F,
+    ) -> Result<bool, SseLimitExceeded>
     where
         F: FnMut(SseMessage) -> bool,
     {
@@ -112,9 +116,7 @@ impl SseParser {
                 }
             }
             let remaining = &bytes[pos..];
-            let next_eol = remaining
-                .iter()
-                .position(|&b| b == b'\n' || b == b'\r');
+            let next_eol = remaining.iter().position(|&b| b == b'\n' || b == b'\r');
             match next_eol {
                 Some(rel) => {
                     self.append_line_bytes(&remaining[..rel])?;
@@ -189,11 +191,7 @@ impl SseParser {
         };
         match field {
             "event" => {
-                if value
-                    .len()
-                    .saturating_add(self.data_buf.len())
-                    > self.max_event_bytes
-                {
+                if value.len().saturating_add(self.data_buf.len()) > self.max_event_bytes {
                     self.failed = true;
                     return Err(SseLimitExceeded);
                 }
@@ -308,12 +306,12 @@ mod tests {
     #[test]
     fn enforces_fail_closed_limits_on_long_lines_and_blank_data_floods() {
         let mut parser = SseParser::with_limit(64);
+        assert_eq!(parser.push(&[b'a'; 65], |_| true), Err(SseLimitExceeded));
+        // Once failed, subsequent pushes stay failed.
         assert_eq!(
-            parser.push(&vec![b'a'; 65], |_| true),
+            parser.push(b"data: ok\n\n", |_| true),
             Err(SseLimitExceeded)
         );
-        // Once failed, subsequent pushes stay failed.
-        assert_eq!(parser.push(b"data: ok\n\n", |_| true), Err(SseLimitExceeded));
 
         let mut blank_flood = SseParser::with_limit(32);
         let flood = "data\n".repeat(40);

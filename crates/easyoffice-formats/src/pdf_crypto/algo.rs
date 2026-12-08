@@ -82,10 +82,10 @@ fn wrap_file_key(
     file_key: &[u8; FILE_KEY_LEN],
 ) -> Result<[u8; FILE_KEY_LEN], EasyOfficeError> {
     let mut wrapped = *file_key;
-    let cipher =
-        Encryptor::<Aes256>::new_from_slices(intermediate_key, &[0u8; AES_BLOCK_LEN]).map_err(
-            |_| EasyOfficeError::CorruptedContainer("PDF AES-256 키 래핑 초기화 실패".to_string()),
-        )?;
+    let cipher = Encryptor::<Aes256>::new_from_slices(intermediate_key, &[0u8; AES_BLOCK_LEN])
+        .map_err(|_| {
+            EasyOfficeError::CorruptedContainer("PDF AES-256 키 래핑 초기화 실패".to_string())
+        })?;
     cipher
         .encrypt_padded::<NoPadding>(&mut wrapped, FILE_KEY_LEN)
         .map_err(|_| EasyOfficeError::CorruptedContainer("PDF AES-256 키 래핑 실패".to_string()))?;
@@ -103,12 +103,10 @@ fn unwrap_file_key(
         ));
     }
     let mut plain = ZeroizingBuf(wrapped.to_vec());
-    let cipher =
-        Decryptor::<Aes256>::new_from_slices(intermediate_key, &[0u8; AES_BLOCK_LEN]).map_err(
-            |_| {
-                EasyOfficeError::CorruptedContainer("PDF AES-256 키 언래핑 초기화 실패".to_string())
-            },
-        )?;
+    let cipher = Decryptor::<Aes256>::new_from_slices(intermediate_key, &[0u8; AES_BLOCK_LEN])
+        .map_err(|_| {
+            EasyOfficeError::CorruptedContainer("PDF AES-256 키 언래핑 초기화 실패".to_string())
+        })?;
     cipher
         .decrypt_padded::<NoPadding>(&mut plain.0)
         .map_err(|_| {
@@ -182,9 +180,10 @@ pub(super) fn compute_hash_rev56(
                 )
             })?;
 
-        let first_block: [u8; AES_BLOCK_LEN] = expanded.0[..AES_BLOCK_LEN].try_into().map_err(
-            |_| EasyOfficeError::CorruptedContainer("PDF Algorithm 2.B 블록 길이 오류".to_string()),
-        )?;
+        let first_block: [u8; AES_BLOCK_LEN] =
+            expanded.0[..AES_BLOCK_LEN].try_into().map_err(|_| {
+                EasyOfficeError::CorruptedContainer("PDF Algorithm 2.B 블록 길이 오류".to_string())
+            })?;
         digest_k.0.clear();
         match u128::from_be_bytes(first_block) % 3 {
             0 => digest_k.0.extend_from_slice(&Sha256::digest(&expanded.0)),
@@ -225,11 +224,10 @@ fn assemble_entry_and_wrapped_key(
     entry[40..48].copy_from_slice(key_salt);
 
     let key_hash = ZeroizingBuf(compute_hash_rev56(password, key_salt, user_entry, 6)?.to_vec());
-    let key_arr: [u8; FILE_KEY_LEN] = key_hash
-        .0
-        .as_slice()
-        .try_into()
-        .map_err(|_| EasyOfficeError::CorruptedContainer("PDF 중간 키 길이 오류".to_string()))?;
+    let key_arr: [u8; FILE_KEY_LEN] =
+        key_hash.0.as_slice().try_into().map_err(|_| {
+            EasyOfficeError::CorruptedContainer("PDF 중간 키 길이 오류".to_string())
+        })?;
     let wrapped = wrap_file_key(&key_arr, file_key)?;
     Ok((entry, wrapped))
 }
@@ -241,11 +239,10 @@ pub(super) fn build_r6_encrypt_material(
     let pw = validate_pdf_password(user_password, false)?;
     let mut file_key = ZeroizingBuf(vec![0u8; FILE_KEY_LEN]);
     fill_csprng(&mut file_key.0)?;
-    let fk_arr: [u8; FILE_KEY_LEN] = file_key
-        .0
-        .as_slice()
-        .try_into()
-        .map_err(|_| EasyOfficeError::CorruptedContainer("PDF 파일 키 길이 오류".to_string()))?;
+    let fk_arr: [u8; FILE_KEY_LEN] =
+        file_key.0.as_slice().try_into().map_err(|_| {
+            EasyOfficeError::CorruptedContainer("PDF 파일 키 길이 오류".to_string())
+        })?;
 
     let mut file_id = [0u8; 16];
     let mut salts = [[0u8; 8]; 4];
@@ -300,7 +297,9 @@ fn verify_perms_entry(
         EasyOfficeError::CorruptedContainer("PDF R=6 /Perms 항목이 누락되었습니다.".to_string())
     })?;
     let perms_arr: [u8; AES_BLOCK_LEN] = perms.try_into().map_err(|_| {
-        EasyOfficeError::CorruptedContainer("PDF /Perms 항목 길이가 16바이트가 아닙니다.".to_string())
+        EasyOfficeError::CorruptedContainer(
+            "PDF /Perms 항목 길이가 16바이트가 아닙니다.".to_string(),
+        )
     })?;
     let decrypted = transform_perms_block(file_key, &perms_arr, false)?;
     let expected_meta = if params.encrypt_metadata { b'T' } else { b'F' };

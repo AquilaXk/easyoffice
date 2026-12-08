@@ -35,7 +35,7 @@ fn has_attachment_param(url: &tauri::Url) -> bool {
 #[tauri::command]
 pub async fn open_link(_caller: ShellCaller, url: String) -> Result<(), String> {
     let target = open_target(&url).ok_or_else(|| "열 수 없는 주소입니다.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || open::that(target))
+    tauri::async_runtime::spawn_blocking(move || crate::system_open::open_target(target))
         .await
         .map_err(|_| "주소를 열지 못했습니다.".to_string())?
         .map_err(|_| "주소를 열지 못했습니다.".to_string())

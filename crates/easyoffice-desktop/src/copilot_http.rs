@@ -1,26 +1,22 @@
-//! 데스크톱 HTTPS(ureq + OS native-tls)·DNS 핀 고정·0-리다이렉트 모델 전송기 및 로컬 루프백 브리지.
+//! 데스크톱 HTTPS(OS `native-tls` + 직접 HTTP/1.1 소켓)·DNS 핀 고정·0-리다이렉트 모델 전송기 및 로컬 루프백 브리지.
 //!
-//! Desktop HTTP(S) model transport using `ureq` + OS `native-tls`, DNS pinning via `ureq::Resolver`,
-//! zero-redirect enforcement, `Accept-Encoding: identity`, and a 512 KiB request/response ceiling.
+//! Desktop HTTP(S) model transport using direct pinned `TcpStream` + OS `native-tls` + clean-room
+//! HTTP/1.1 wire exchange (`easyoffice_app::copilot::wire`), zero-redirect enforcement,
+//! `Accept-Encoding: identity`, and a 512 KiB request/response ceiling.
 //!
-//! Cancellation: HTTPS hands the connected socket to the request's `CancelHandle` from inside the TLS
-//! connector hook, so `copilot_cancel` can shut it down and unblock the handshake, the write and the
-//! read. Loopback HTTP uses the engine's own socket client, which registers its socket the same way.
+//! Cancellation: loopback HTTP attaches the TCP socket and polls with `CANCEL_POLL`, while remote
+//! HTTPS attaches the TCP socket before the TLS handshake and uses the idle timeout (`60s`/`90s`)
+//! rather than a short `SO_RCVTIMEO` so OS TLS record framing is never interrupted mid-record.
+//! `copilot_cancel` shuts down the attached socket to unblock handshake, write, and read promptly.
 
 use easyoffice_app::copilot::cancel::{CancelHandle, CANCELLED_MESSAGE};
 use easyoffice_app::copilot::llm_client::{send_local_http_streaming, validate_wire_headers};
 use easyoffice_app::copilot::ssrf::is_public_ip;
-use easyoffice_app::copilot::types::{
-    ChunkSink, HttpMethod, MAX_LLM_REQUEST_BYTES, MAX_LLM_RESPONSE_BYTES,
-};
-use easyoffice_app::copilot::wire::{
-    STREAM_DEADLINE_MESSAGE, STREAM_IDLE_TIMEOUT, STREAM_STOPPED_MESSAGE, STREAM_TOTAL_LIMIT,
-};
+use easyoffice_app::copilot::types::{ChunkSink, MAX_LLM_REQUEST_BYTES};
+use easyoffice_app::copilot::wire::{exchange_http_over_stream_with_config, StreamIoConfig};
 use easyoffice_app::{CopilotLlmRequest, CopilotStreamEvent};
-use std::io::{Error as IoError, ErrorKind, Read};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::time::Duration;
 
 /// What the page receives for one piece of the answer (`requestId` ties it to the question, `seq` counts from 0).
 #[derive(Clone, serde::Serialize)]
@@ -45,29 +41,29 @@ pub fn send_stream_piece(channel: &StreamChannel, event: &CopilotStreamEvent<'_>
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const IO_TIMEOUT: Duration = Duration::from_secs(90);
-
-fn normalize_host_for_netloc(host: &str) -> String {
-    let trimmed = host.trim();
-    if trimmed.contains(':') && !trimmed.starts_with('[') {
-        format!("[{trimmed}]")
-    } else {
-        trimmed.to_string()
-    }
-}
-
-fn netloc_matches(netloc: &str, expected_host: &str, expected_port: u16) -> bool {
-    let bare = format!("{expected_host}:{expected_port}");
-    let norm = format!(
-        "{}:{expected_port}",
-        normalize_host_for_netloc(expected_host)
-    );
-    netloc.eq_ignore_ascii_case(&bare) || netloc.eq_ignore_ascii_case(&norm)
-}
+const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 오류 문구가 말하는 대로 `127.0.0.1`과 `::1`만 받는다(`127.0.0.0/8` 나머지는 받지 않는다).
 fn is_exact_loopback(ip: IpAddr) -> bool {
     ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+}
+
+fn strip_ipv6_brackets(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+fn hosts_match(a: &str, b: &str) -> bool {
+    if let (Ok(ip_a), Ok(ip_b)) = (a.parse::<IpAddr>(), b.parse::<IpAddr>()) {
+        ip_a == ip_b
+    } else {
+        a.eq_ignore_ascii_case(b)
+    }
+}
+
+fn is_safe_wire_token(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| (0x21..=0x7E).contains(&b))
 }
 
 fn validate_request_guards(req: &CopilotLlmRequest) -> Result<Vec<SocketAddr>, String> {
@@ -77,15 +73,29 @@ fn validate_request_guards(req: &CopilotLlmRequest) -> Result<Vec<SocketAddr>, S
     validate_wire_headers(&req.headers).map_err(|_| {
         "인증 헤더에는 공백·제어 문자·비ASCII 문자를 포함할 수 없습니다.".to_string()
     })?;
+    if !is_safe_wire_token(&req.host)
+        || !is_safe_wire_token(&req.path)
+        || !req.path.starts_with('/')
+    {
+        return Err("보안 정책상 허용되지 않는 모델 엔드포인트 URL입니다.".to_string());
+    }
 
     let parsed = tauri::Url::parse(&req.url)
         .map_err(|_| "모델 엔드포인트 URL을 해석할 수 없습니다.".to_string())?;
     let expected_scheme = if req.is_https { "https" } else { "http" };
+    let parsed_host = parsed
+        .host_str()
+        .map(strip_ipv6_brackets)
+        .ok_or_else(|| "모델 엔드포인트 URL을 해석할 수 없습니다.".to_string())?;
+    let req_host = strip_ipv6_brackets(&req.host);
     if parsed.scheme() != expected_scheme
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.query().is_some()
         || parsed.fragment().is_some()
+        || !hosts_match(parsed_host, req_host)
+        || parsed.port_or_known_default() != Some(req.port)
+        || parsed.path() != req.path
     {
         return Err("보안 정책상 허용되지 않는 모델 엔드포인트 URL입니다.".to_string());
     }
@@ -95,6 +105,9 @@ fn validate_request_guards(req: &CopilotLlmRequest) -> Result<Vec<SocketAddr>, S
     }
 
     for addr in &req.resolved_addrs {
+        if addr.port() != req.port {
+            return Err("보안 정책상 허용되지 않는 모델 엔드포인트 URL입니다.".to_string());
+        }
         if req.is_https {
             if !is_public_ip(addr.ip()) {
                 return Err(
@@ -109,31 +122,48 @@ fn validate_request_guards(req: &CopilotLlmRequest) -> Result<Vec<SocketAddr>, S
     Ok(req.resolved_addrs.clone())
 }
 
-/// `native-tls` connector that registers the connected TCP socket with the request's cancel handle
-/// before the handshake, so a cancel can close the connection at any later point.
-struct CancellableTls {
-    inner: native_tls::TlsConnector,
-    cancel: CancelHandle,
+/// Attaches the TCP socket to `cancel`, enforces handshake timeouts, and runs the OS TLS handshake.
+fn connect_tls_cancellable(
+    tls: &native_tls::TlsConnector,
+    dns_name: &str,
+    tcp: TcpStream,
+    cancel: &CancelHandle,
+) -> Result<native_tls::TlsStream<TcpStream>, String> {
+    cancel.attach(&tcp);
+    cancel.check()?;
+    let _ = tcp.set_read_timeout(Some(CONNECT_TIMEOUT));
+    let _ = tcp.set_write_timeout(Some(CONNECT_TIMEOUT));
+    tls.connect(dns_name, tcp).map_err(|_| {
+        if cancel.is_cancelled() {
+            CANCELLED_MESSAGE.to_string()
+        } else {
+            "모델 엔드포인트 요청에 실패했습니다 (TLS 연결에 실패했습니다).".to_string()
+        }
+    })
 }
 
-impl ureq::TlsConnector for CancellableTls {
-    fn connect(
-        &self,
-        dns_name: &str,
-        io: Box<dyn ureq::ReadWrite>,
-    ) -> Result<Box<dyn ureq::ReadWrite>, ureq::Error> {
-        if let Some(socket) = io.socket() {
-            self.cancel.attach(socket);
+fn connect_pinned_tcp(
+    pinned_addrs: &[SocketAddr],
+    cancel: &CancelHandle,
+) -> Result<TcpStream, String> {
+    let mut last_err = None;
+    for addr in pinned_addrs {
+        cancel.check()?;
+        match TcpStream::connect_timeout(addr, CONNECT_TIMEOUT) {
+            Ok(stream) => return Ok(stream),
+            Err(err) => last_err = Some(err),
         }
-        if self.cancel.is_cancelled() {
-            return Err(IoError::new(ErrorKind::Interrupted, CANCELLED_MESSAGE).into());
-        }
-        ureq::TlsConnector::connect(&self.inner, dns_name, io)
+    }
+    let _ = last_err;
+    if cancel.is_cancelled() {
+        Err(CANCELLED_MESSAGE.to_string())
+    } else {
+        Err("모델 엔드포인트 요청에 실패했습니다 (서버에 연결할 수 없습니다).".to_string())
     }
 }
 
 /// Executes a validated chat-completion request: loopback HTTP over the engine's socket client,
-/// HTTPS over `ureq` + OS `native-tls`.
+/// HTTPS over pinned TCP + OS `native-tls` + the same clean-room HTTP/1.1 wire exchange.
 pub fn complete(req: &CopilotLlmRequest) -> Result<String, String> {
     run(req, None)
 }
@@ -154,152 +184,35 @@ fn run(req: &CopilotLlmRequest, sink: Option<&mut ChunkSink<'_>>) -> Result<Stri
     if !req.is_https {
         return send_local_http_streaming(req, sink).map_err(|err| err.to_string());
     }
-    complete_https(req, pinned_addrs, sink)
-}
-
-/// Reads the body in pieces so a streamed answer reaches the page while the model is still writing.
-fn read_body(
-    reader: impl Read,
-    mut sink: Option<&mut ChunkSink<'_>>,
-    or_cancelled: &dyn Fn(String) -> String,
-    deadline: Option<Instant>,
-) -> Result<Vec<u8>, String> {
-    let mut reader = reader.take(MAX_LLM_RESPONSE_BYTES as u64 + 1);
-    let mut body = Vec::with_capacity(8192);
-    let mut buf = [0u8; 8192];
-    loop {
-        if deadline.is_some_and(|limit| Instant::now() >= limit) {
-            return Err(STREAM_DEADLINE_MESSAGE.to_string());
-        }
-        let n = reader
-            .read(&mut buf)
-            .map_err(|_| or_cancelled("모델 응답 본문을 읽지 못했습니다.".to_string()))?;
-        if n == 0 {
-            return Ok(body);
-        }
-        body.extend_from_slice(&buf[..n]);
-        if body.len() > MAX_LLM_RESPONSE_BYTES {
-            return Ok(body);
-        }
-        if let Some(sink) = sink.as_deref_mut() {
-            if !sink(&buf[..n]) {
-                return Err(STREAM_STOPPED_MESSAGE.to_string());
-            }
-        }
-    }
+    complete_https(req, &pinned_addrs, sink)
 }
 
 fn complete_https(
     req: &CopilotLlmRequest,
-    pinned_addrs: Vec<SocketAddr>,
+    pinned_addrs: &[SocketAddr],
     sink: Option<&mut ChunkSink<'_>>,
 ) -> Result<String, String> {
-    // A connection closed by a cancel surfaces as an I/O error of any kind: report the cancel instead.
-    let or_cancelled = |message: String| -> String {
-        if req.cancel.is_cancelled() {
-            CANCELLED_MESSAGE.to_string()
-        } else {
-            message
-        }
-    };
-    let expected_host = req.host.clone();
-    let expected_port = req.port;
-
-    let mut builder = ureq::AgentBuilder::new()
-        .https_only(true)
-        .redirects(0)
-        .timeout_connect(CONNECT_TIMEOUT)
-        // 스트림은 읽기 사이의 유휴 시간만 재고(`STREAM_IDLE_TIMEOUT`) 전체는 `STREAM_TOTAL_LIMIT`로 따로 막는다.
-        // 한꺼번에 받는 요청은 전체 90초다.
-        .timeout_read(if req.stream {
-            STREAM_IDLE_TIMEOUT
-        } else {
-            IO_TIMEOUT
-        })
-        .timeout_write(Duration::from_secs(15))
-        .user_agent(&format!("EasyOffice/{}", env!("CARGO_PKG_VERSION")))
-        .resolver(move |netloc: &str| {
-            if netloc_matches(netloc, &expected_host, expected_port) {
-                Ok(pinned_addrs.clone())
-            } else {
-                Err(IoError::new(
-                    ErrorKind::PermissionDenied,
-                    "핀 고정된 모델 엔드포인트 호스트와 일치하지 않습니다.",
-                ))
-            }
-        });
-
     let tls = native_tls::TlsConnector::new()
         .map_err(|_| "OS TLS 커넥터를 초기화하지 못했습니다.".to_string())?;
-    builder = builder.tls_connector(Arc::new(CancellableTls {
-        inner: tls,
-        cancel: req.cancel.clone(),
-    }));
+    let tcp = connect_pinned_tcp(pinned_addrs, &req.cancel)?;
+    let mut tls_stream = connect_tls_cancellable(&tls, &req.host, tcp, &req.cancel)?;
+    let ua = format!("EasyOffice/{}", env!("CARGO_PKG_VERSION"));
+    let cfg = StreamIoConfig::for_request(req, Some(&ua), false);
+    // Keep OS TLS record reads intact: use the idle timeout rather than 200ms polling, while
+    // `cancel.attach(&tcp)` shuts down the socket immediately on cancellation.
+    let _ = tls_stream.get_ref().set_read_timeout(Some(cfg.idle_limit));
+    let _ = tls_stream.get_ref().set_write_timeout(Some(WRITE_TIMEOUT));
 
-    if !req.stream {
-        builder = builder.timeout(IO_TIMEOUT);
-    }
-    let agent = builder.build();
-    let mut http_req = match req.method {
-        HttpMethod::Get => agent.get(&req.url),
-        HttpMethod::Post => agent.post(&req.url).set("Content-Type", "application/json"),
-    }
-    .set("Accept", req.accept_header())
-    .set("Accept-Encoding", "identity");
-
-    for (name, val) in &req.headers {
-        http_req = http_req.set(name, val);
-    }
-
-    let send_res = match req.method {
-        HttpMethod::Get => http_req.call(),
-        HttpMethod::Post => http_req.send_string(&req.body_json),
-    };
-    let resp = match send_res {
-        Ok(resp) => resp,
-        Err(ureq::Error::Status(code, _)) => {
-            return Err(format!("모델 서버가 HTTP {code} 오류를 반환했습니다."));
-        }
-        Err(ureq::Error::Transport(err)) => {
-            let detail = match err.kind() {
-                ureq::ErrorKind::Dns => "호스트 이름을 확인할 수 없습니다",
-                ureq::ErrorKind::ConnectionFailed => "서버에 연결할 수 없습니다",
-                ureq::ErrorKind::TooManyRedirects => {
-                    return Err("모델 API 리다이렉트는 보안 정책상 허용되지 않습니다.".to_string());
-                }
-                ureq::ErrorKind::Io => "네트워크 입출력 오류가 발생했습니다",
-                _ => "전송 오류가 발생했습니다",
-            };
-            return Err(or_cancelled(format!(
-                "모델 엔드포인트 요청에 실패했습니다 ({detail})."
-            )));
-        }
-    };
-
-    if (300..400).contains(&resp.status()) {
-        return Err("모델 API 리다이렉트는 보안 정책상 허용되지 않습니다.".to_string());
-    }
-    if let Some(encoding) = resp.header("content-encoding") {
-        if !encoding.trim().eq_ignore_ascii_case("identity") {
-            return Err("지원하지 않는 콘텐츠 인코딩 응답입니다.".to_string());
-        }
-    }
-
-    let deadline = req.stream.then(|| Instant::now() + STREAM_TOTAL_LIMIT);
-    let body = read_body(resp.into_reader(), sink, &or_cancelled, deadline)?;
-    req.cancel.check()?;
-
-    if body.len() > MAX_LLM_RESPONSE_BYTES {
-        return Err("모델 응답 크기가 허용 상한(512 KiB)을 초과했습니다.".to_string());
-    }
-
-    String::from_utf8(body).map_err(|_| "모델 응답 본문이 유효한 UTF-8이 아닙니다.".to_string())
+    exchange_http_over_stream_with_config(&mut tls_stream, req, cfg, sink)
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use easyoffice_app::copilot::types::{HttpMethod, MAX_LLM_RESPONSE_BYTES};
+    use easyoffice_app::copilot::wire::{exchange_http_over_stream, STREAM_STOPPED_MESSAGE};
+    use std::io::{Read as _, Write};
     use std::net::TcpListener;
     use std::thread;
 
@@ -516,24 +429,25 @@ mod tests {
 
     #[test]
     fn cancel_unblocks_a_tls_handshake_through_the_connector_hook() {
-        use ureq::TlsConnector as _;
         let (port, accepted, server) = spawn_silent_server();
-        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let cancel = CancelHandle::default();
-        let connector = CancellableTls {
-            inner: native_tls::TlsConnector::new().unwrap(),
-            cancel: cancel.clone(),
-        };
+        let tls = native_tls::TlsConnector::new().unwrap();
+        let cancel_worker = cancel.clone();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let worker = thread::spawn(move || {
-            let outcome = connector.connect("example.com", Box::new(client));
-            let _ = done_tx.send(outcome.is_err());
+            let outcome = connect_tls_cancellable(&tls, "example.com", client, &cancel_worker);
+            let _ = done_tx.send(outcome.err());
         });
         accepted.recv_timeout(Duration::from_secs(5)).unwrap();
         // The handshake waits for a server hello that never comes.
         assert!(done_rx.recv_timeout(Duration::from_millis(300)).is_err());
         cancel.cancel();
-        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+        let err = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .expect("cancelled handshake must fail");
+        assert!(err.contains("취소"), "{err}");
         worker.join().unwrap();
         server.join().unwrap();
     }
@@ -577,42 +491,122 @@ mod tests {
         assert!(err.contains("멈췄습니다"), "{err}");
     }
 
+    struct MemoryStream<R>(R);
+
+    impl<R: std::io::Read> std::io::Read for MemoryStream<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl<R> Write for MemoryStream<R> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
     #[test]
-    fn the_body_reader_stops_at_the_ceiling_and_hands_pieces_to_the_sink() {
-        let big = vec![b'x'; MAX_LLM_RESPONSE_BYTES + 10_000];
+    fn url_fields_must_match_parsed_url_and_reject_crlf() {
+        let mut host_mismatch = base_local_req(11434);
+        host_mismatch.host = "evil.example".to_string();
+        assert!(validate_request_guards(&host_mismatch).is_err());
+
+        let mut port_mismatch = base_local_req(11434);
+        port_mismatch.port = 11435;
+        assert!(validate_request_guards(&port_mismatch).is_err());
+
+        let mut path_mismatch = base_local_req(11434);
+        path_mismatch.path = "/v1/other".to_string();
+        assert!(validate_request_guards(&path_mismatch).is_err());
+
+        let mut crlf_path = base_local_req(11434);
+        crlf_path.path = "/v1/chat\r\nX-Injected: 1".to_string();
+        assert!(validate_request_guards(&crlf_path).is_err());
+
+        let mut crlf_host = base_local_req(11434);
+        crlf_host.host = "127.0.0.1\r\nX-Injected: 1".to_string();
+        assert!(validate_request_guards(&crlf_host).is_err());
+
+        let mut ipv6_expanded = base_local_req(11434);
+        ipv6_expanded.url = "http://[0:0:0:0:0:0:0:1]:11434/v1/chat/completions".to_string();
+        ipv6_expanded.host = "0:0:0:0:0:0:0:1".to_string();
+        ipv6_expanded.resolved_addrs =
+            vec![SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 11434)];
+        assert!(validate_request_guards(&ipv6_expanded).is_ok());
+    }
+
+    #[test]
+    fn the_wire_exchange_stops_at_the_ceiling_and_hands_pieces_to_the_sink() {
+        let mut resp = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+        resp.resize(resp.len() + MAX_LLM_RESPONSE_BYTES + 10_000, b'x');
+        let mut stream = MemoryStream(std::io::Cursor::new(resp));
+        let mut req = base_local_req(11434);
+        req.stream = true;
         let mut seen = 0usize;
         let mut sink = |chunk: &[u8]| {
             seen += chunk.len();
             true
         };
-        let body = read_body(&big[..], Some(&mut sink), &|m| m, None).unwrap();
-        assert!(
-            body.len() > MAX_LLM_RESPONSE_BYTES,
-            "the caller rejects a body over the ceiling"
-        );
-        assert!(
-            body.len() <= MAX_LLM_RESPONSE_BYTES + 8192 + 1,
-            "reading stops right after the ceiling: {}",
-            body.len()
-        );
+        let err = exchange_http_over_stream(&mut stream, &req, None, Some(&mut sink)).unwrap_err();
+        assert!(err.to_string().contains("512 KiB"), "{err}");
         assert!(
             seen <= MAX_LLM_RESPONSE_BYTES,
-            "no piece over the ceiling reaches the page"
+            "no piece over the ceiling reaches the page: {seen}"
         );
+
+        let mut ok_stream = MemoryStream(std::io::Cursor::new(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".to_vec(),
+        ));
         let stopped =
-            read_body(&b"abc"[..], Some(&mut |_: &[u8]| false), &|m| m, None).unwrap_err();
-        assert_eq!(stopped, STREAM_STOPPED_MESSAGE);
+            exchange_http_over_stream(&mut ok_stream, &req, None, Some(&mut |_: &[u8]| false))
+                .unwrap_err();
+        assert!(
+            matches!(
+                stopped,
+                easyoffice_formats::EasyOfficeError::InvalidArgument(ref msg)
+                    if msg == STREAM_STOPPED_MESSAGE
+            ),
+            "{stopped}"
+        );
     }
 
     #[test]
     fn a_stream_past_its_total_limit_ends_even_while_data_keeps_coming() {
         // 조각이 끊기지 않고 계속 와도(유휴 타임아웃에 걸리지 않아도) 전체 상한을 넘으면 끝낸다.
-        let endless = std::io::repeat(b'x');
-        let past = std::time::Instant::now() - Duration::from_secs(1);
-        let err = read_body(endless, Some(&mut |_: &[u8]| true), &|m| m, Some(past)).unwrap_err();
-        assert!(err.contains("허용 시간"), "{err}");
-        let far = std::time::Instant::now() + Duration::from_secs(60);
-        let body = read_body(&b"abc"[..], None, &|m| m, Some(far)).unwrap();
-        assert_eq!(body, b"abc");
+        let header = std::io::Cursor::new(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec());
+        let endless = std::io::Read::chain(header, std::io::repeat(b'x'));
+        let mut stream = MemoryStream(endless);
+        let mut req = base_local_req(11434);
+        req.stream = true;
+        let expired = StreamIoConfig {
+            user_agent: None,
+            idle_limit: Duration::from_secs(60),
+            total_limit: Duration::ZERO,
+            retry_on_timeout: false,
+        };
+        let err = exchange_http_over_stream_with_config(
+            &mut stream,
+            &req,
+            expired,
+            Some(&mut |_: &[u8]| true),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("허용 시간"), "{err}");
+
+        let mut ok_stream = MemoryStream(std::io::Cursor::new(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".to_vec(),
+        ));
+        let generous = StreamIoConfig {
+            user_agent: None,
+            idle_limit: Duration::from_secs(60),
+            total_limit: Duration::from_secs(60),
+            retry_on_timeout: false,
+        };
+        let body =
+            exchange_http_over_stream_with_config(&mut ok_stream, &req, generous, None).unwrap();
+        assert_eq!(body, "abc");
     }
 }

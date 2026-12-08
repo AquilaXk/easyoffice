@@ -453,7 +453,9 @@ pub async fn pdf_export_finish(
     let label = window.label().to_string();
     let jobs = Arc::clone(&exports);
     tauri::async_runtime::spawn_blocking(move || {
-        jobs.finish(&label, job_id, commit, |path| open::that(path))
+        jobs.finish(&label, job_id, commit, |path| {
+            crate::system_open::open_target(path)
+        })
     })
     .await
     .map_err(worker_failed)?

@@ -21,7 +21,13 @@ const meta = STATUS_META[status];
 ---
 
 <span class="eo-support-badge">
-	<Icon name={meta.icon} color={meta.color} size="1.1em" label={decorative ? undefined : label} />
+	{
+		decorative ? (
+			<Icon name={meta.icon} color={meta.color} size="1.1em" />
+		) : (
+			<Icon name={meta.icon} color={meta.color} size="1.1em" label={label} />
+		)
+	}
 </span>
 
 <style>

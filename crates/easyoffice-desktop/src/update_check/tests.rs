@@ -483,3 +483,140 @@ fn the_install_state_reaches_the_page_and_the_install_needs_a_shown_notice() {
     assert!(smoke.begin_install(false).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fetch_release_handles_content_length_chunked_404_redirects_and_limits() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::thread;
+
+    let spawn = |resp: Vec<u8>| -> (String, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut req_buf = Vec::new();
+            let mut tmp = [0u8; 1024];
+            while let Ok(n) = s.read(&mut tmp) {
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&tmp[..n]);
+                if req_buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let _ = s.write_all(&resp);
+            let _ = s.flush();
+            String::from_utf8_lossy(&req_buf).into_owned()
+        });
+        (format!("http://127.0.0.1:{port}/releases/latest"), handle)
+    };
+
+    // 200 Content-Length
+    let body = release_json("v2.0.0", RELEASE_URL, "");
+    let resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    let mut full = resp;
+    full.extend_from_slice(&body);
+    let (url, h) = spawn(full);
+    let got = fetch_release(&url, false, "1.0.0").unwrap().unwrap();
+    let req_wire = h.join().unwrap();
+    assert_eq!(got, body);
+    assert!(req_wire.contains("User-Agent: EasyOffice/1.0.0"));
+    assert!(req_wire.contains(&format!("Accept: {ACCEPT_HEADER}")));
+
+    // 200 Transfer-Encoding: chunked
+    let (a, b) = body.split_at(body.len() / 2);
+    let mut chunked =
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+    chunked.extend_from_slice(format!("{:x}\r\n", a.len()).as_bytes());
+    chunked.extend_from_slice(a);
+    chunked.extend_from_slice(b"\r\n");
+    chunked.extend_from_slice(format!("{:x}\r\n", b.len()).as_bytes());
+    chunked.extend_from_slice(b);
+    chunked.extend_from_slice(b"\r\n0\r\n\r\n");
+    let (url, h) = spawn(chunked);
+    let got = fetch_release(&url, false, "1.0.0").unwrap().unwrap();
+    let _ = h.join();
+    assert_eq!(got, body);
+
+    // 404 -> Ok(None)
+    let (url, h) = spawn(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec());
+    assert_eq!(fetch_release(&url, false, "1.0.0").unwrap(), None);
+    let _ = h.join();
+
+    // 302 redirect -> Err (zero redirects)
+    let (url, h) = spawn(
+        b"HTTP/1.1 302 Found\r\nLocation: https://evil.example/\r\nContent-Length: 0\r\n\r\n"
+            .to_vec(),
+    );
+    assert!(fetch_release(&url, false, "1.0.0").is_err());
+    let _ = h.join();
+
+    // Non-identity encoding -> Err
+    let (url, h) =
+        spawn(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}".to_vec());
+    assert!(fetch_release(&url, false, "1.0.0").is_err());
+    let _ = h.join();
+
+    // Oversized body -> capped at MAX_BODY_BYTES + 1
+    let oversized = vec![b' '; usize::try_from(MAX_BODY_BYTES).unwrap() + 1024];
+    let mut over_resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        oversized.len()
+    )
+    .into_bytes();
+    over_resp.extend_from_slice(&oversized);
+    let (url, h) = spawn(over_resp);
+    let got = fetch_release(&url, false, "1.0.0").unwrap().unwrap();
+    let _ = h.join();
+    assert_eq!(got.len(), usize::try_from(MAX_BODY_BYTES + 1).unwrap());
+    assert!(parse_release(&got, [1, 0, 0]).is_err());
+
+    // Premature EOF before Content-Length -> Err (Fail-Closed)
+    let (url, h) = spawn(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"tag_name\":\"v2\"}"
+            .to_vec(),
+    );
+    assert!(fetch_release(&url, false, "1.0.0").is_err());
+    let _ = h.join();
+
+    // Invalid Content-Length -> Err (Fail-Closed)
+    let (url, h) = spawn(
+        b"HTTP/1.1 200 OK\r\nContent-Length: invalid\r\nConnection: close\r\n\r\n{}".to_vec(),
+    );
+    assert!(fetch_release(&url, false, "1.0.0").is_err());
+    let _ = h.join();
+
+    // Duplicate Content-Length -> Err (Fail-Closed)
+    let (url, h) = spawn(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            .to_vec(),
+    );
+    assert!(fetch_release(&url, false, "1.0.0").is_err());
+    let _ = h.join();
+
+    // Combined Transfer-Encoding and Content-Length -> Err (Fail-Closed)
+    let (url, h) = spawn(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n0\r\n\r\n"
+            .to_vec(),
+    );
+    assert!(fetch_release(&url, false, "1.0.0").is_err());
+    let _ = h.join();
+
+    // Plus-signed Content-Length, unsupported Transfer-Encoding, and truncated chunked terminator -> Err
+    for bad in [
+        b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\nConnection: close\r\n\r\n{}".as_slice(),
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nConnection: close\r\n\r\n{}".as_slice(),
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n".as_slice(),
+    ] {
+        let (url, h) = spawn(bad.to_vec());
+        assert!(fetch_release(&url, false, "1.0.0").is_err());
+        let _ = h.join();
+    }
+}

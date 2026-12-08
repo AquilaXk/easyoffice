@@ -25,10 +25,12 @@ use crate::save_file::write_document_bytes;
 use crate::shell_caller::ShellCaller;
 use crate::update_install::{InstallProgress, Phase, NOTHING_TO_INSTALL};
 use serde::{Deserialize, Serialize};
-use std::io::Read;
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 
 pub const RELEASES_API: &str = "https://api.github.com/repos/AquilaXk/easyoffice/releases/latest";
@@ -439,6 +441,269 @@ fn url_allowed(url: &tauri::Url, https_only: bool) -> bool {
         && url.password().is_none()
 }
 
+const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
+const MAX_CHUNK_LINE_BYTES: usize = 4 * 1024;
+const READ_FAILED: &str = "업데이트 정보를 읽지 못했습니다.";
+
+fn remaining_timeout(deadline: Instant) -> Result<Duration, String> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| FETCH_FAILED.to_string())
+}
+
+fn format_update_host_header(host: &str, port: u16, https: bool) -> String {
+    let bare = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    if (https && port == 443) || (!https && port == 80) {
+        bare
+    } else {
+        format!("{bare}:{port}")
+    }
+}
+
+struct UpdateHttpHead {
+    status: u16,
+    chunked: bool,
+    content_length: Option<usize>,
+}
+
+fn parse_update_head(header_bytes: &[u8]) -> Result<UpdateHttpHead, String> {
+    if header_bytes.len() > MAX_HTTP_HEADER_BYTES {
+        return Err(FETCH_FAILED.to_string());
+    }
+    let text = std::str::from_utf8(header_bytes).map_err(|_| FETCH_FAILED.to_string())?;
+    let mut lines = text.split("\r\n");
+    let status = lines
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| FETCH_FAILED.to_string())?;
+    let mut head = UpdateHttpHead {
+        status,
+        chunked: false,
+        content_length: None,
+    };
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if name.eq_ignore_ascii_case("content-encoding") && !value.eq_ignore_ascii_case("identity")
+        {
+            return Err(FETCH_FAILED.to_string());
+        }
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            let mut saw_coding = false;
+            for token in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                saw_coding = true;
+                if token.eq_ignore_ascii_case("chunked") {
+                    head.chunked = true;
+                } else {
+                    return Err(FETCH_FAILED.to_string());
+                }
+            }
+            if !saw_coding {
+                return Err(FETCH_FAILED.to_string());
+            }
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(FETCH_FAILED.to_string());
+            }
+            let parsed = value
+                .parse::<usize>()
+                .map_err(|_| FETCH_FAILED.to_string())?;
+            if head.content_length.is_some() {
+                return Err(FETCH_FAILED.to_string());
+            }
+            head.content_length = Some(parsed);
+        }
+    }
+    if head.chunked && head.content_length.is_some() {
+        return Err(FETCH_FAILED.to_string());
+    }
+    Ok(head)
+}
+
+fn read_retry_eintr<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
+fn read_chunked_bounded<R: Read>(
+    reader: &mut R,
+    initial: &[u8],
+    limit: usize,
+    deadline: Instant,
+) -> Result<Vec<u8>, String> {
+    let mut buf = initial.to_vec();
+    let mut pos = 0usize;
+    let mut out = Vec::with_capacity(16 * 1024);
+    let mut tmp = [0u8; 8192];
+
+    let mut fill_until =
+        |reader: &mut R, buf: &mut Vec<u8>, pos: &mut usize, need: usize| -> Result<bool, String> {
+            if *pos > 0 && (*pos >= 4096 || buf.len() - *pos < need) {
+                buf.drain(..*pos);
+                *pos = 0;
+            }
+            while buf.len() - *pos < need {
+                remaining_timeout(deadline).map_err(|_| READ_FAILED.to_string())?;
+                let n = read_retry_eintr(reader, &mut tmp).map_err(|_| READ_FAILED.to_string())?;
+                if n == 0 {
+                    return Ok(false);
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if buf.len() - *pos > limit + MAX_CHUNK_LINE_BYTES + 16 {
+                    return Err(READ_FAILED.to_string());
+                }
+            }
+            Ok(true)
+        };
+
+    loop {
+        let crlf_rel = loop {
+            if let Some(rel) = buf[pos..].windows(2).position(|w| w == b"\r\n") {
+                break rel;
+            }
+            if buf.len() - pos > MAX_CHUNK_LINE_BYTES {
+                return Err(READ_FAILED.to_string());
+            }
+            let current = buf.len() - pos;
+            if !fill_until(reader, &mut buf, &mut pos, current + 1)? {
+                return Err(READ_FAILED.to_string());
+            }
+        };
+        let size_line =
+            std::str::from_utf8(&buf[pos..pos + crlf_rel]).map_err(|_| READ_FAILED.to_string())?;
+        let hex = size_line.split(';').next().unwrap_or("").trim();
+        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(READ_FAILED.to_string());
+        }
+        let chunk_size = usize::from_str_radix(hex, 16).map_err(|_| READ_FAILED.to_string())?;
+        pos += crlf_rel + 2;
+        if chunk_size == 0 {
+            let mut trailer_total = 0usize;
+            loop {
+                let tr_rel = loop {
+                    if let Some(rel) = buf[pos..].windows(2).position(|w| w == b"\r\n") {
+                        break rel;
+                    }
+                    if trailer_total + (buf.len() - pos) > MAX_HTTP_HEADER_BYTES {
+                        return Err(READ_FAILED.to_string());
+                    }
+                    let current = buf.len() - pos;
+                    if !fill_until(reader, &mut buf, &mut pos, current + 1)? {
+                        return Err(READ_FAILED.to_string());
+                    }
+                };
+                pos += tr_rel + 2;
+                if tr_rel == 0 {
+                    return Ok(out);
+                }
+                trailer_total += tr_rel + 2;
+                if trailer_total > MAX_HTTP_HEADER_BYTES {
+                    return Err(READ_FAILED.to_string());
+                }
+            }
+        }
+        let mut remaining_chunk = chunk_size;
+        while remaining_chunk > 0 {
+            if pos >= buf.len() && !fill_until(reader, &mut buf, &mut pos, 1)? {
+                return Err(READ_FAILED.to_string());
+            }
+            let avail = (buf.len() - pos).min(remaining_chunk);
+            let copy_len = avail.min(limit.saturating_sub(out.len()));
+            out.extend_from_slice(&buf[pos..pos + copy_len]);
+            pos += avail;
+            remaining_chunk -= avail;
+            if out.len() >= limit {
+                return Ok(out);
+            }
+        }
+        if !fill_until(reader, &mut buf, &mut pos, 2)? {
+            return Err(READ_FAILED.to_string());
+        }
+        if &buf[pos..pos + 2] != b"\r\n" {
+            return Err(READ_FAILED.to_string());
+        }
+        pos += 2;
+    }
+}
+
+fn execute_update_get<S: Read + Write>(
+    stream: &mut S,
+    request_wire: &[u8],
+    deadline: Instant,
+) -> Result<Option<Vec<u8>>, String> {
+    stream
+        .write_all(request_wire)
+        .map_err(|_| FETCH_FAILED.to_string())?;
+    let _ = stream.flush();
+
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let hdr_end = loop {
+        remaining_timeout(deadline)?;
+        let n = read_retry_eintr(stream, &mut chunk).map_err(|_| FETCH_FAILED.to_string())?;
+        if n == 0 {
+            return Err(FETCH_FAILED.to_string());
+        }
+        let prev_len = raw.len();
+        raw.extend_from_slice(&chunk[..n]);
+        let scan_from = prev_len.saturating_sub(3);
+        if let Some(rel) = raw[scan_from..].windows(4).position(|w| w == b"\r\n\r\n") {
+            break scan_from + rel;
+        }
+        if raw.len() > MAX_HTTP_HEADER_BYTES {
+            return Err(FETCH_FAILED.to_string());
+        }
+    };
+
+    let head = parse_update_head(&raw[..hdr_end])?;
+    if head.status == 404 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&head.status) {
+        return Err(FETCH_FAILED.to_string());
+    }
+
+    let limit = usize::try_from(MAX_BODY_BYTES + 1).unwrap_or(256 * 1024 + 1);
+    let initial_body = &raw[hdr_end + 4..];
+    if head.chunked {
+        let body = read_chunked_bounded(stream, initial_body, limit, deadline)?;
+        return Ok(Some(body));
+    }
+
+    let target_cap = head.content_length.map_or(limit, |cl| cl.min(limit));
+    let mut body = Vec::with_capacity(target_cap.min(16 * 1024));
+    let copy_init = initial_body.len().min(target_cap);
+    body.extend_from_slice(&initial_body[..copy_init]);
+    while body.len() < target_cap {
+        remaining_timeout(deadline).map_err(|_| READ_FAILED.to_string())?;
+        let n = read_retry_eintr(stream, &mut chunk).map_err(|_| READ_FAILED.to_string())?;
+        if n == 0 {
+            break;
+        }
+        let copy_len = n.min(target_cap - body.len());
+        body.extend_from_slice(&chunk[..copy_len]);
+    }
+    if head.content_length.is_some() && body.len() < target_cap {
+        return Err(READ_FAILED.to_string());
+    }
+    Ok(Some(body))
+}
+
 /// Downloads a release answer: OS TLS, short timeouts, no redirects, and at most
 /// [`MAX_BODY_BYTES`] + 1 bytes (a longer body is rejected by [`parse_release`]). `None` means the
 /// server has no such release (HTTP 404). `https_only = false` exists for the loopback hook of the
@@ -452,27 +717,71 @@ pub fn fetch_release(
         .ok()
         .filter(|parsed| url_allowed(parsed, https_only))
         .ok_or_else(|| "허용되지 않는 업데이트 주소입니다.".to_string())?;
-    let tls =
-        native_tls::TlsConnector::new().map_err(|_| "TLS를 준비하지 못했습니다.".to_string())?;
-    let agent = ureq::AgentBuilder::new()
-        .tls_connector(Arc::new(tls))
-        .https_only(https_only)
-        .redirects(0)
-        .timeout(HTTP_TIMEOUT)
-        .user_agent(&user_agent(app_version))
-        .build();
-    let response = match agent.get(url.as_str()).set("Accept", ACCEPT_HEADER).call() {
-        Ok(response) => response,
-        Err(ureq::Error::Status(404, _)) => return Ok(None),
-        Err(_) => return Err(FETCH_FAILED.to_string()),
+    let host = url
+        .host_str()
+        .ok_or_else(|| "허용되지 않는 업데이트 주소입니다.".to_string())?;
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| "허용되지 않는 업데이트 주소입니다.".to_string())?;
+    let path_and_query = match url.query() {
+        Some(q) => format!("{}?{q}", url.path()),
+        None => url.path().to_string(),
     };
-    let mut body = Vec::with_capacity(16 * 1024);
-    response
-        .into_reader()
-        .take(MAX_BODY_BYTES + 1)
-        .read_to_end(&mut body)
-        .map_err(|_| "업데이트 정보를 읽지 못했습니다.".to_string())?;
-    Ok(Some(body))
+    let ua = user_agent(app_version);
+    if host.contains(['\r', '\n'])
+        || path_and_query.contains(['\r', '\n'])
+        || ua.contains(['\r', '\n'])
+    {
+        return Err("허용되지 않는 업데이트 주소입니다.".to_string());
+    }
+
+    let deadline = Instant::now() + HTTP_TIMEOUT;
+    let addrs: Vec<SocketAddr> = if https_only {
+        (host, port)
+            .to_socket_addrs()
+            .map_err(|_| FETCH_FAILED.to_string())?
+            .take(32)
+            .collect()
+    } else {
+        vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)]
+    };
+    let mut tcp = None;
+    for addr in addrs {
+        let timeout = remaining_timeout(deadline)?;
+        if let Ok(stream) = TcpStream::connect_timeout(&addr, timeout) {
+            tcp = Some(stream);
+            break;
+        }
+    }
+    let mut tcp = tcp.ok_or_else(|| FETCH_FAILED.to_string())?;
+    let io_timeout = remaining_timeout(deadline)?;
+    let _ = tcp.set_read_timeout(Some(io_timeout));
+    let _ = tcp.set_write_timeout(Some(io_timeout));
+
+    let host_hdr = format_update_host_header(host, port, https_only);
+    let mut wire = String::with_capacity(256);
+    let _ = write!(
+        wire,
+        "GET {path_and_query} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: {ua}\r\nAccept: {ACCEPT_HEADER}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    );
+
+    if https_only {
+        let tls = native_tls::TlsConnector::new()
+            .map_err(|_| "TLS를 준비하지 못했습니다.".to_string())?;
+        let mut tls_stream = tls
+            .connect(host, tcp)
+            .map_err(|_| FETCH_FAILED.to_string())?;
+        let post_tls_timeout = remaining_timeout(deadline)?;
+        let _ = tls_stream
+            .get_ref()
+            .set_read_timeout(Some(post_tls_timeout));
+        let _ = tls_stream
+            .get_ref()
+            .set_write_timeout(Some(post_tls_timeout));
+        execute_update_get(&mut tls_stream, wire.as_bytes(), deadline)
+    } else {
+        execute_update_get(&mut tcp, wire.as_bytes(), deadline)
+    }
 }
 
 /// The real check: HTTPS only, against the project's releases API. `None` means there is no
@@ -538,7 +847,7 @@ pub async fn open_release_page(
     let url = service
         .release_url()
         .ok_or_else(|| "열 수 있는 릴리스 페이지가 없습니다.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || open::that(url))
+    tauri::async_runtime::spawn_blocking(move || crate::system_open::open_target(url))
         .await
         .map_err(|_| "브라우저를 열지 못했습니다.".to_string())?
         .map_err(|_| "브라우저를 열지 못했습니다.".to_string())

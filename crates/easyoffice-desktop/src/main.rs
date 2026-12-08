@@ -83,6 +83,7 @@ mod smoke;
 mod smoke_steps;
 mod studio_frame;
 mod svg_budget;
+mod system_open;
 mod tracked_files;
 mod update_check;
 mod update_install;

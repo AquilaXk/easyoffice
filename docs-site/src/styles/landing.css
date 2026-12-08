@@ -52,7 +52,7 @@ html:lang(ko) .lp-download { word-break: keep-all; overflow-wrap: break-word; }
 
 /* ---- hero ---------------------------------------------------------------- */
 .lp-hero { position: relative; padding-bottom: clamp(2rem, 6vh, 4rem); isolation: isolate; }
-/* grid backdrop with one accent glow, fading into the page color */
+/* grid backdrop with top accent glow, masked down into the page surface */
 .lp-hero-bg {
   position: absolute;
   inset: 0;
@@ -60,26 +60,21 @@ html:lang(ko) .lp-download { word-break: keep-all; overflow-wrap: break-word; }
   overflow: hidden;
   pointer-events: none;
   opacity: 0.55;
-  background:
-    linear-gradient(-90deg, var(--cl-border) 1px, transparent 1px),
-    linear-gradient(var(--cl-border) 1px, transparent 1px);
-  background-size: 32px 32px;
-}
-.lp-hero-bg::after {
-  content: '';
-  position: absolute;
-  inset: 55% 0 0;
-  background: linear-gradient(transparent, var(--cl-bg));
+  background-image:
+    repeating-linear-gradient(to right, var(--cl-border) 0 1px, transparent 1px 32px),
+    repeating-linear-gradient(to bottom, var(--cl-border) 0 1px, transparent 1px 32px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
 }
 .lp-hero-grad {
   position: absolute;
-  top: -60%;
-  left: 50%;
-  width: min(120vh, 90vw);
+  inset-block-start: -60%;
+  inset-inline-start: 50%;
+  inline-size: min(120vh, 90vw);
   aspect-ratio: 1;
-  translate: -50% 0;
+  transform: translateX(-50%);
   opacity: 0.35;
-  background: radial-gradient(circle, var(--sl-color-accent) 0%, transparent 70%);
+  background-image: radial-gradient(closest-side, var(--sl-color-accent), transparent);
 }
 :root[data-theme='light'] .lp-hero-grad { opacity: 0.22; }
 .lp-hero-copy {
@@ -184,18 +179,17 @@ html:lang(ko) .lp-download { word-break: keep-all; overflow-wrap: break-word; }
 }
 .lp-feature { margin: 0; padding: 1.25rem 0 1.5rem; border-top: 1px solid var(--cl-border); }
 .lp-feature-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  margin-bottom: 0.75rem;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  margin-block-end: 0.75rem;
   border: 1px solid var(--cl-ring);
   border-radius: 0.5rem;
-  background-color: var(--sl-color-accent-low);
+  background: var(--sl-color-accent-low);
   color: var(--cl-ring);
 }
-.lp-feature-icon svg { width: 1.25rem; height: 1.25rem; }
+.lp-feature-icon svg { inline-size: 1.25rem; block-size: 1.25rem; }
 .lp-feature h3 { margin: 0 0 0.4rem; font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
 .lp-feature h3 a { color: var(--cl-fg); text-decoration: none; }
 .lp-feature h3 a:hover { text-decoration: underline; }
