@@ -272,7 +272,7 @@ impl<'a> CellAccumulator<'a> {
     fn finish(mut self, want_text: bool) -> OdsCell<'a> {
         if want_text && !self.cell.covered {
             if let Some(raw_f) = self.fields.formula.as_deref() {
-                if raw_f.to_ascii_uppercase().contains("MULTIPLE.OPERATIONS(") {
+                if crate::sheet_styling::ods_whatif::is_multiple_operations_formula(raw_f) {
                     self.cell.multi_op_formula = self.fields.formula.take().map(Cow::into_owned);
                 }
             }

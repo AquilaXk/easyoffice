@@ -560,9 +560,12 @@ pub(crate) fn parse_chart_xml(
                         slot = None;
                         slot_d = 0;
                     }
-                    "order" | "idx"
-                        if ser_d > 0 && depth == ser_d + 1 && cur_ser_order.is_none() =>
-                    {
+                    "order" if ser_d > 0 && depth == ser_d + 1 => {
+                        if let Some(ord) = attrs.get("val").and_then(|v| v.trim().parse().ok()) {
+                            cur_ser_order = Some(ord);
+                        }
+                    }
+                    "idx" if ser_d > 0 && depth == ser_d + 1 && cur_ser_order.is_none() => {
                         cur_ser_order = attrs.get("val").and_then(|v| v.trim().parse().ok());
                     }
                     tag @ ("tx" | "cat" | "xVal" | "val" | "yVal" | "bubbleSize")
@@ -780,8 +783,17 @@ pub(crate) fn parse_chart_xml(
         Some(k) => k,
         None => return Ok(None),
     };
+    let has_secondary_axis = parsed_groups.iter().any(|grp| {
+        grp.ax_ids.iter().any(|id| {
+            val_axes
+                .iter()
+                .any(|(vid, pos)| vid == id && *pos == Some('r'))
+        })
+    });
     if parsed_groups.len() >= 2
-        || (parsed_groups.len() == 1 && kind == ChartKind::Combo && !series.is_empty())
+        || (parsed_groups.len() == 1
+            && (kind == ChartKind::Combo || has_secondary_axis)
+            && !series.is_empty())
     {
         kind = ChartKind::Combo;
         finalize_combo_groups(

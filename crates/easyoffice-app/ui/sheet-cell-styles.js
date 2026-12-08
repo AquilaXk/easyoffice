@@ -378,7 +378,7 @@
           fileName: file.name,
           sourceBase64: encodeB64(bytes),
         }));
-        if (!reply || (reply.status && reply.status !== "OK") || (reply.module && reply.module !== "SHEET")) {
+        if (!reply || reply.status !== "OK" || reply.module !== "SHEET") {
           kit.note("sheet-cellstyle-merge-status", reply?.error || "통합 문서를 읽지 못했습니다");
           return false;
         }

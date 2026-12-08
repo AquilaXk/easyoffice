@@ -13,11 +13,15 @@ use crate::sheet_styling::ods_cell_styles::{
     automatic_cell_style_xml, referenced_body_style_names, AutoStyleResolver, OdsNamedStyles,
     RawAutoCellStyle,
 };
+#[cfg(test)]
+use crate::sheet_styling::ods_default_style::OdsDefaultStyles;
 use crate::sheet_styling::ods_default_style::{
     append_column_width_styles_xml, length_to_pt, parse_column_width_px, parse_table_col_width,
-    parse_table_row_height, settle_col_widths, ColWidthRun, OdsDefaultStyles,
+    parse_table_row_height, settle_col_widths, ColWidthRun,
 };
-use crate::sheet_styling::ods_grid::{repeat_value, walk_ods, OdsCell, OdsSink};
+#[cfg(test)]
+use crate::sheet_styling::ods_grid::walk_ods;
+use crate::sheet_styling::ods_grid::{repeat_value, OdsCell, OdsSink};
 use crate::sheet_styling::ods_numfmt::{data_style_xml, read_data_styles};
 use crate::sheet_styling::ods_view::{table_props, TableProps};
 use crate::sheet_styling::sheet_cell_styles::NamedCellStyle;
@@ -876,6 +880,7 @@ pub(crate) fn parse_ods_styling(
 }
 
 /// Styling of every table of an ODS `content.xml`, resolving workbook `defaults` and named cell styles.
+#[cfg(test)]
 pub(crate) fn parse_ods_styling_with_named(
     content_xml: &str,
     defaults: &OdsDefaultStyles,

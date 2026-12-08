@@ -109,3 +109,76 @@ fn combo_chart_oversize_combo_series_fails_bounds() {
     };
     assert!(!over.within_bounds());
 }
+
+#[test]
+fn combo_chart_single_secondary_group_and_order_tag_priority_roundtrip() {
+    let sheet = sample_sheet();
+    let specs = vec![
+        ComboSeriesSpec {
+            kind: ComboSeriesKind::Column,
+            secondary_axis: true,
+        },
+        ComboSeriesSpec {
+            kind: ComboSeriesKind::Column,
+            secondary_axis: true,
+        },
+    ];
+    let chart = SheetChart {
+        id: "chart-combo-sec-only".to_string(),
+        kind: ChartKind::Combo,
+        title: "보조축 전용".to_string(),
+        alt: String::new(),
+        data_range: "A1:C4".to_string(),
+        switch_row_col: false,
+        legend: ChartLegendPos::Right,
+        anchor: ChartAnchor::default(),
+        series: vec![series_ref("매출", 'B'), series_ref("비용", 'C')],
+        format: ChartFormatOptions {
+            combo_series: specs.clone(),
+            ..ChartFormatOptions::default()
+        },
+        pivot_source: None,
+    };
+    let mut styling = SheetStyling::default();
+    styling.charts.push(chart);
+
+    let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&[sheet], &[], &[styling]).unwrap();
+    let (_, read_stylings) = OoxmlCodec::unpack_xlsx_with_styling(&xlsx).unwrap();
+    let parsed = &read_stylings[0].1.charts[0];
+    assert_eq!(parsed.kind, ChartKind::Combo);
+    assert_eq!(parsed.format.combo_series, specs);
+
+    // Verify `<c:order>` takes precedence over preceding `<c:idx>` in third-party DrawingML combo charts.
+    let entries = easyoffice_formats::ZipArchiveCodec::unpack(
+        &xlsx,
+        &easyoffice_formats::ZipSecurityPolicy::default(),
+    )
+    .unwrap();
+    let repacked_entries: Vec<(String, Vec<u8>)> = entries
+        .into_iter()
+        .map(|entry| {
+            if entry.path == "xl/charts/chart1.xml" {
+                let xml = String::from_utf8(entry.data).unwrap();
+                let swapped = xml
+                    .replace(
+                        "<c:idx val=\"0\"/><c:order val=\"0\"/>",
+                        "<c:idx val=\"0\"/><c:order val=\"1\"/>",
+                    )
+                    .replace(
+                        "<c:idx val=\"1\"/><c:order val=\"1\"/>",
+                        "<c:idx val=\"1\"/><c:order val=\"0\"/>",
+                    );
+                assert_ne!(xml, swapped);
+                (entry.path, swapped.into_bytes())
+            } else {
+                (entry.path, entry.data)
+            }
+        })
+        .collect();
+    let swapped_xlsx =
+        easyoffice_formats::ZipArchiveCodec::pack_deflate(&repacked_entries).unwrap();
+    let (_, swapped_stylings) = OoxmlCodec::unpack_xlsx_with_styling(&swapped_xlsx).unwrap();
+    let swapped_chart = &swapped_stylings[0].1.charts[0];
+    assert_eq!(swapped_chart.series[0].name, "비용");
+    assert_eq!(swapped_chart.series[1].name, "매출");
+}

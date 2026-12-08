@@ -181,7 +181,7 @@
       const dataRange = kit.val("sheet-chart-range").trim();
       const switchRowCol = kit.checked("sheet-chart-switch");
       const derived = svgApi.deriveChartSeries({ chartType: "combo", dataRange, switchRowCol }, sheet, sheetDataStore);
-      const names = derived.length > 0 ? derived.map((s, i) => s.name || "계열 " + (i + 1)) : ["계열 1", "계열 2"];
+      const names = (derived.length > 0 ? derived.map((s, i) => s.name || "계열 " + (i + 1)) : ["계열 1", "계열 2"]).slice(0, 32);
       list.replaceChildren();
       names.forEach((name, i) => {
         const spec = prev[i] || { kind: i === 0 ? "column" : "line", secondaryAxis: false };

@@ -229,6 +229,18 @@ test("PD-464 데이터 테이블: {=TABLE(행,열)} 표시, 수식 표시, auto 
   assert.ok(h.requests.filter((r) => r.op === "dataTable").length > noTableCount, "F9 forced data table recalc");
   assert.equal(cellAt(h, "B2").textContent, "20");
   assert.equal(cellAt(h, "B3").textContent, "28");
+
+  // Manual mode + F9: dependent formula must ALSO be recalculated (force forwarded after data table update)
+  await type(h, "D1", "=SUM(B2:B3)");
+  await act(h, "calc-manual");
+  factor = 5;
+  const calcCountBefore = h.requests.filter((r) => r.op === "dataTable").length;
+  await act(h, "calc-now");
+  await flushAsyncTurns(30);
+  assert.ok(h.requests.filter((r) => r.op === "dataTable").length > calcCountBefore, "manual mode F9 recalculated data table");
+  assert.equal(cellAt(h, "B2").textContent, "25");
+  assert.equal(cellAt(h, "B3").textContent, "35");
+  assert.equal(get(h, "status-sheet-calc")?.textContent?.includes("계산 필요") ?? false, false, "F9 forwarded force and did not leave manual pending");
 });
 
 test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Closed) 및 시나리오 피벗 테이블 보고서", async () => {
@@ -246,6 +258,9 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
       if (String(body.fileName || "").includes("corrupt")) {
         return { status: "ERROR", error: "손상된 통합 문서" };
       }
+      if (String(body.fileName || "").includes("empty-reply")) {
+        return {};
+      }
       return {
         status: "OK",
         module: "SHEET",
@@ -253,7 +268,10 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
           {
             name: "외부시트",
             whatIf: {
-              scenarios: [{ name: "외부안", user: "qa", comment: "외부", locked: false, hidden: false, cells: [{ ref: "A1", value: "90" }] }],
+              scenarios: [
+                { name: "외부안", user: "qa", comment: "외부", locked: false, hidden: false, cells: [{ ref: "A1", value: "90" }] },
+                { name: "기준", user: "qa", comment: "긴".repeat(300), locked: false, hidden: false, cells: [{ ref: "A1", value: "95" }] },
+              ],
             },
           },
         ],
@@ -301,13 +319,21 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
   await flushAsyncTurns(15);
   assert.match(get(h, "sheet-scenario-merge-status").textContent, /손상된 통합 문서/);
 
+  fileInput.files = [{ name: "empty-reply.ods", size: 8, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer }];
+  fileInput.dispatchEvent({ type: "change", target: fileInput });
+  await flushAsyncTurns(15);
+  assert.match(get(h, "sheet-scenario-merge-status").textContent, /읽지 못했습니다/);
+
   fileInput.files = [{ name: "ext.ods", size: 8, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer }];
   fileInput.dispatchEvent({ type: "change", target: fileInput });
   await flushAsyncTurns(20);
-  assert.equal(h.decodeRequests.length, 2);
+  assert.equal(h.decodeRequests.length, 3);
   assert.equal(get(h, "sheet-scenario-merge-sheet").value, "외부시트");
   await press(h, "btn-sheet-scenario-merge-ok");
-  assert.equal(layout.whatIfOf("Sheet1").scenarios.length, 4);
+  assert.equal(layout.whatIfOf("Sheet1").scenarios.length, 5);
+  const clamped = layout.whatIfOf("Sheet1").scenarios[4];
+  assert.ok([...clamped.comment].length <= 255, "external comment clamped to 255 chars");
+  assert.ok([...clamped.name].length <= 255, "unique scenario name clamped to 255 chars");
 
   // Generate Scenario Pivot Table Report
   await press(h, "btn-sheet-scenario-summary");
@@ -323,8 +349,8 @@ test("PD-464 시나리오 병합(같은 통합 문서·외부 파일·Fail-Close
   assert.equal(cellAt(h, "B4").textContent, "$B$1");
   assert.equal(cellAt(h, "A5").textContent, "기준");
   assert.equal(cellAt(h, "B5").textContent, "100");
-  assert.equal(cellAt(h, "A9").textContent, "총합계");
-  assert.equal(cellAt(h, "B9").dataset.formula, "=SUM(B5:B8)");
+  assert.equal(cellAt(h, "A10").textContent, "총합계");
+  assert.equal(cellAt(h, "B10").dataset.formula, "=SUM(B5:B9)");
 });
 
 test("PD-464 해 찾기 옵션 대화상자(solver_pre/cvg/itr/tol/scl)와 응답·민감도·한계 보고서 생성", async () => {

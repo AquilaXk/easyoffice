@@ -11,8 +11,6 @@ use std::cell::RefCell;
 
 /// 한 번에 COBYLA에 주는 평가 횟수.
 const CHUNK_EVALS: usize = 400;
-/// 수렴으로 보는 목표 변화(상대).
-const CONVERGED: f64 = 1e-9;
 /// 제한 조건 만족 허용 오차(COBYLA의 정밀도에 맞춘다).
 const FEASIBLE_TOL: f64 = 1e-4;
 /// 계산할 수 없는 점에 주는 벌점.
@@ -110,7 +108,7 @@ pub(super) fn solve(
     let rho: Vec<f64> = start.iter().map(|v| 0.5 * v.abs().max(1.0)).collect();
     let max_points =
         (u64::from(problem.options.max_iterations).saturating_mul(20)).min(MAX_GRG_POINTS);
-    let conv_tol = problem.options.convergence.clamp(1e-12, CONVERGED);
+    let conv_tol = problem.options.convergence.clamp(1e-12, 1.0);
     let feas_tol = problem.options.precision.max(FEASIBLE_TOL);
     let initial_out = if problem.include_report {
         Some(model.at(&model.start.clone())?)

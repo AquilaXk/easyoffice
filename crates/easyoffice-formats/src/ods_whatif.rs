@@ -286,7 +286,7 @@ pub(crate) fn parse_scenario_meta(
 }
 
 fn sheet_from_ods_range(raw: &str) -> Option<String> {
-    let trimmed = raw.trim_start();
+    let trimmed = raw.trim_start().trim_start_matches('$');
     if let Some(rest) = trimmed.strip_prefix('\'') {
         let mut out = String::new();
         let mut chars = rest.chars().peekable();
@@ -377,8 +377,8 @@ pub(crate) fn attach_ods_scenarios(
 /// One parsed `MULTIPLE.OPERATIONS(...)` cell formula from ODS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedMultiOp {
-    pub formula_row: u32,
-    pub formula_col: u32,
+    pub hdr_row: u32,
+    pub hdr_col: u32,
     pub col_input: Option<String>,
     pub row_input: Option<String>,
 }
@@ -394,12 +394,7 @@ fn parse_ods_cell_arg(raw: &str) -> Option<(u32, u32, String)> {
     Some((r, c, clean.to_ascii_uppercase()))
 }
 
-/// Parses an ODS `table:formula` if it is a `MULTIPLE.OPERATIONS(...)` data table formula.
-pub(crate) fn parse_multiple_operations(
-    raw_formula: &str,
-    cell_row: u32,
-    cell_col: u32,
-) -> Option<ParsedMultiOp> {
+fn split_multiple_operations_args(raw_formula: &str) -> Option<Vec<&str>> {
     let trimmed = raw_formula.trim();
     let stripped = trimmed
         .strip_prefix("of:=")
@@ -409,16 +404,36 @@ pub(crate) fn parse_multiple_operations(
         .trim();
     let open = stripped.find('(')?;
     let fn_name = stripped[..open].trim();
-    if !fn_name.eq_ignore_ascii_case("MULTIPLE.OPERATIONS") {
+    if !fn_name.eq_ignore_ascii_case("MULTIPLE.OPERATIONS") || !stripped.ends_with(')') {
         return None;
     }
-    let close = stripped.rfind(')')?;
-    if close <= open {
-        return None;
-    }
-    let body = &stripped[open + 1..close];
+    let body = &stripped[open + 1..stripped.len() - 1];
     let sep = if body.contains(';') { ';' } else { ',' };
     let parts: Vec<&str> = body.split(sep).map(str::trim).collect();
+    if parts.len() == 3 || parts.len() == 5 {
+        Some(parts)
+    } else {
+        None
+    }
+}
+
+/// Returns true only when `raw_formula` is a standalone `MULTIPLE.OPERATIONS(...)` data-table formula
+/// with 3 or 5 cell-reference arguments, so regular formulas mentioning that name in strings/expressions
+/// are never stripped.
+pub(crate) fn is_multiple_operations_formula(raw_formula: &str) -> bool {
+    let Some(parts) = split_multiple_operations_args(raw_formula) else {
+        return false;
+    };
+    parts.iter().all(|p| parse_ods_cell_arg(p).is_some())
+}
+
+/// Parses an ODS `table:formula` if it is a `MULTIPLE.OPERATIONS(...)` data table formula.
+pub(crate) fn parse_multiple_operations(
+    raw_formula: &str,
+    cell_row: u32,
+    cell_col: u32,
+) -> Option<ParsedMultiOp> {
+    let parts = split_multiple_operations_args(raw_formula)?;
     match parts.as_slice() {
         [f_ref, in1, rep1] => {
             let (fr, fc, _) = parse_ods_cell_arg(f_ref)?;
@@ -429,15 +444,15 @@ pub(crate) fn parse_multiple_operations(
             let is_row_input = rc == cell_col && rr < cell_row;
             if is_col_input {
                 Some(ParsedMultiOp {
-                    formula_row: fr,
-                    formula_col: fc,
+                    hdr_row: fr,
+                    hdr_col: rc,
                     col_input: Some(in1_a1),
                     row_input: None,
                 })
             } else if is_row_input {
                 Some(ParsedMultiOp {
-                    formula_row: fr,
-                    formula_col: fc,
+                    hdr_row: rr,
+                    hdr_col: fc,
                     col_input: None,
                     row_input: Some(in1_a1),
                 })
@@ -460,8 +475,8 @@ pub(crate) fn parse_multiple_operations(
                     return None;
                 };
             Some(ParsedMultiOp {
-                formula_row: fr,
-                formula_col: fc,
+                hdr_row: fr,
+                hdr_col: fc,
                 col_input: Some(col_input),
                 row_input: Some(row_input),
             })
@@ -475,20 +490,18 @@ pub(crate) fn build_ods_data_tables(ops: &[(u32, u32, ParsedMultiOp)], what_if: 
     if ops.is_empty() {
         return;
     }
-    type GroupKey = (Option<String>, Option<String>, Option<u32>, Option<u32>);
+    type GroupKey = (Option<String>, Option<String>, u32, u32);
     let mut groups: BTreeMap<GroupKey, (u32, u32, u32, u32, usize)> = BTreeMap::new();
     for (row, col, op) in ops {
-        let key: GroupKey = match (&op.row_input, &op.col_input) {
-            (Some(ri), Some(ci)) => (
-                Some(ri.clone()),
-                Some(ci.clone()),
-                Some(op.formula_row),
-                Some(op.formula_col),
-            ),
-            (None, Some(ci)) => (None, Some(ci.clone()), Some(op.formula_row), None),
-            (Some(ri), None) => (Some(ri.clone()), None, None, Some(op.formula_col)),
-            (None, None) => continue,
-        };
+        if op.row_input.is_none() && op.col_input.is_none() {
+            continue;
+        }
+        let key: GroupKey = (
+            op.row_input.clone(),
+            op.col_input.clone(),
+            op.hdr_row,
+            op.hdr_col,
+        );
         groups
             .entry(key)
             .and_modify(|(r1, c1, r2, c2, cnt)| {

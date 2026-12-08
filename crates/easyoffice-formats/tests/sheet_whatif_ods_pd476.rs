@@ -2,8 +2,8 @@
 //! and fail-closed hostile-input tests (`PD-476`).
 
 use easyoffice_formats::{
-    OdfCodec, OoxmlCodec, ScenarioCell, SheetDataTable, SheetScenario, SheetStyling, SheetWhatIf,
-    MAX_SCENARIOS,
+    read_sheet_styling, DocumentFormat, OdfCodec, OoxmlCodec, ScenarioCell, SheetDataTable,
+    SheetScenario, SheetStyling, SheetWhatIf, MAX_SCENARIOS,
 };
 
 #[test]
@@ -130,6 +130,18 @@ fn ods_scenarios_and_all_three_data_table_shapes_roundtrip_without_extra_sheets(
     got_tables.sort_by_key(|t| (t.first_row, t.first_col));
     exp_tables.sort_by_key(|t| (t.first_row, t.first_col));
     assert_eq!(got_tables, exp_tables);
+
+    // `read_sheet_styling` / `unpack_ods_styling` must also exclude scenario tables and attach what_if identically.
+    let style_only = read_sheet_styling(&bytes, DocumentFormat::Ods).expect("read_sheet_styling");
+    assert_eq!(
+        style_only.len(),
+        1,
+        "unpack_ods_styling must not leak scenario tables as extra sheets"
+    );
+    assert_eq!(style_only[0].1.what_if.scenarios, st.what_if.scenarios);
+    let mut style_only_tables = style_only[0].1.what_if.data_tables.clone();
+    style_only_tables.sort_by_key(|t| (t.first_row, t.first_col));
+    assert_eq!(style_only_tables, exp_tables);
 
     // Cross-format roundtrip: ODS -> XLSX -> readback preserves scenarios and data tables identically.
     let xlsx = OoxmlCodec::pack_xlsx_multi_styled(&sheets, &[], &[stylings[0].1.clone()])
@@ -283,4 +295,83 @@ xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" office:version=\
         OdfCodec::unpack_ods_with_styling(&overflow_bytes).expect("unpack overflow dt");
     assert!(o_st[0].1.what_if.data_tables.is_empty());
     assert!(o_st[0].1.what_if.rejected >= 1);
+}
+
+#[test]
+fn ods_dollar_quoted_scenario_non_dt_formula_and_side_by_side_1d_tables_stay_intact() {
+    // 1. Absolute quoted sheet ref ($'매출 요약'.A1) and a regular string formula mentioning MULTIPLE.OPERATIONS(
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
+xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" office:version=\"1.2\">\
+<office:body><office:spreadsheet>\
+<table:table table:name=\"매출 요약\"><table:table-row>\
+<table:table-cell table:formula=\"of:=&quot;See MULTIPLE.OPERATIONS()&quot;\" office:value-type=\"string\"><text:p>See MULTIPLE.OPERATIONS()</text:p></table:table-cell>\
+</table:table-row></table:table>\
+<table:table table:name=\"보조\"><table:table-row><table:table-cell office:value-type=\"float\" office:value=\"1\"><text:p>1</text:p></table:table-cell></table:table-row></table:table>\
+<table:table table:name=\"절대참조안\"><table:scenario table:scenario-ranges=\"$'매출 요약'.A1:$'매출 요약'.A1\" table:is-active=\"false\"/>\
+<table:table-row><table:table-cell office:value-type=\"float\" office:value=\"77\"><text:p>77</text:p></table:table-cell></table:table-row></table:table>\
+</office:spreadsheet></office:body></office:document-content>";
+    let ods_bytes = easyoffice_formats::ZipArchiveCodec::pack_deflate(&[
+        (
+            "mimetype".to_string(),
+            b"application/vnd.oasis.opendocument.spreadsheet".to_vec(),
+        ),
+        ("content.xml".to_string(), xml.as_bytes().to_vec()),
+    ])
+    .expect("zip");
+    let (sheets, stylings) = OdfCodec::unpack_ods_with_styling(&ods_bytes).expect("unpack");
+    assert_eq!(sheets.len(), 2);
+    assert_eq!(
+        sheets[0].1[0].2, "=\"See MULTIPLE.OPERATIONS()\"",
+        "regular formula containing MULTIPLE.OPERATIONS( must not be stripped"
+    );
+    assert_eq!(stylings[0].1.what_if.scenarios.len(), 1);
+    assert_eq!(stylings[0].1.what_if.scenarios[0].name, "절대참조안");
+    assert!(stylings[1].1.what_if.scenarios.is_empty());
+
+    // 2. Two distinct 1D column-input data tables on the same row sharing col_input="A1" (B2:B3 and E2:E3)
+    //    must roundtrip as TWO separate tables instead of merging across columns C:D.
+    let st = SheetStyling {
+        what_if: SheetWhatIf {
+            scenarios: Vec::new(),
+            data_tables: vec![
+                SheetDataTable {
+                    first_row: 1,
+                    first_col: 1,
+                    last_row: 2,
+                    last_col: 1,
+                    row_input: None,
+                    col_input: Some("A1".to_string()),
+                },
+                SheetDataTable {
+                    first_row: 1,
+                    first_col: 4,
+                    last_row: 2,
+                    last_col: 4,
+                    row_input: None,
+                    col_input: Some("A1".to_string()),
+                },
+            ],
+            rejected: 0,
+        },
+        ..SheetStyling::default()
+    };
+    let packed = OdfCodec::pack_ods_multi_styled(
+        &[(
+            "TwoTables".to_string(),
+            vec![
+                (1, 1, "10".to_string()),
+                (2, 1, "20".to_string()),
+                (1, 4, "30".to_string()),
+                (2, 4, "40".to_string()),
+            ],
+        )],
+        std::slice::from_ref(&st),
+    )
+    .expect("pack two 1d tables");
+    let (_, back) = OdfCodec::unpack_ods_with_styling(&packed).expect("unpack two 1d tables");
+    let mut got = back[0].1.what_if.data_tables.clone();
+    got.sort_by_key(|t| (t.first_row, t.first_col));
+    assert_eq!(got, st.what_if.data_tables);
 }

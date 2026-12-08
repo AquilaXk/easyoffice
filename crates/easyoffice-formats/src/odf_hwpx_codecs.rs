@@ -13,7 +13,7 @@ use crate::sheet_styling::ods_names::LOEXT_NS;
 use crate::sheet_styling::ods_numfmt::{EO_NS, NUMBER_NS};
 use crate::sheet_styling::ods_page::title_end;
 use crate::sheet_styling::ods_shapes::{OdsShapeStyles, DRAW_NS, SVG_NS};
-use crate::sheet_styling::ods_styles::{parse_ods_styling_with_named, OdsStyleTable};
+use crate::sheet_styling::ods_styles::OdsStyleTable;
 use crate::sheet_styling::ods_view::{settings_xml, GroupWriter, TabStyles, TABLEOOO_NS};
 use crate::sheet_styling::sheet_rules::ods_rules::{OdsRuleTable, CALCEXT_NS};
 use crate::sheet_styling::{hides_every_sheet, IdMemo, SheetStyling};
@@ -890,20 +890,7 @@ impl OdfCodec {
     pub fn unpack_ods_styling(
         bytes: &[u8],
     ) -> Result<Vec<(String, SheetStyling)>, EasyOfficeError> {
-        let (content_xml, meta_xml, settings, styles) =
-            Self::extract_parts(bytes, Self::MIMETYPE_ODS)?;
-        let defaults = read_default_styles(styles.as_deref(), &content_xml)?;
-        let named_styles = parse_named_cell_styles(styles.as_deref());
-        let mut stylings =
-            parse_ods_styling_with_named(&content_xml, &defaults, Some(&named_styles))?;
-        Self::finish_ods_stylings(
-            &content_xml,
-            meta_xml.as_deref(),
-            settings.as_deref(),
-            styles.as_deref(),
-            named_styles.styles,
-            &mut stylings,
-        )?;
+        let (_sheets, stylings) = Self::unpack_ods_with_styling(bytes)?;
         Ok(stylings)
     }
 

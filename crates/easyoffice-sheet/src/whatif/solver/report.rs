@@ -56,7 +56,10 @@ fn solve_lp_obj(
     rhs_delta: Option<(usize, f64)>,
     var_lb_delta: Option<(usize, f64)>,
 ) -> Option<f64> {
-    if matches!(problem.goal, Goal::Value(_)) || model.integer.iter().any(|&i| i) {
+    if model.cancelled()
+        || matches!(problem.goal, Goal::Value(_))
+        || model.integer.iter().any(|&i| i)
+    {
         return None;
     }
     let n = model.vars.len();
@@ -194,10 +197,14 @@ fn linear_var_limits(
     }
     if model.integer[i] {
         if lo.is_finite() {
-            lo = lo.ceil();
+            lo = (lo - 1e-9).ceil();
         }
         if hi.is_finite() {
-            hi = hi.floor();
+            hi = (hi + 1e-9).floor();
+        }
+        if lo > hi {
+            lo = xi.round();
+            hi = lo;
         }
     }
     let lo_opt = lo.is_finite().then_some(lo);

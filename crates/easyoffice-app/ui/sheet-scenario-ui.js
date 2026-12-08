@@ -231,7 +231,7 @@
           fileName: file.name,
           sourceBase64: encodeB64(bytes),
         }));
-        if (!reply || (reply.status && reply.status !== "OK") || (reply.module && reply.module !== "SHEET")) {
+        if (!reply || reply.status !== "OK" || reply.module !== "SHEET") {
           return note("sheet-scenario-merge-status", reply?.error || MESSAGES.mergeDecode);
         }
         const sheets = new Map();
@@ -247,16 +247,27 @@
       }
     }
 
+    const MAX_TEXT_CHARS = 255;
+    const clampText = (text) => [...String(text ?? "")].slice(0, MAX_TEXT_CHARS).join("");
+
     function uniqueScenarioName(existing, base, srcSheet) {
+      const cleanBase = clampText(base);
       const taken = new Set(existing.map((s) => names.fold(s.name)));
-      if (!taken.has(names.fold(base))) return base;
-      const tagged = base + " (" + srcSheet + ")";
+      if (!taken.has(names.fold(cleanBase))) return cleanBase;
+      const suffix = " (" + clampText(srcSheet) + ")";
+      const baseChars = [...cleanBase];
+      const fit = (end) => {
+        const endChars = [...end];
+        const keep = Math.max(1, MAX_TEXT_CHARS - endChars.length);
+        return baseChars.slice(0, keep).join("") + endChars.slice(0, MAX_TEXT_CHARS - 1).join("");
+      };
+      const tagged = fit(suffix);
       if (!taken.has(names.fold(tagged))) return tagged;
       for (let i = 2; i <= MAX_SCENARIOS + 2; i += 1) {
-        const candidate = tagged + " " + i;
+        const candidate = fit(suffix + " " + i);
         if (!taken.has(names.fold(candidate))) return candidate;
       }
-      return base + " " + Date.now();
+      return fit(" " + Date.now());
     }
 
     function confirmMerge() {
@@ -281,14 +292,14 @@
             ok = false;
             break;
           }
-          cells.push({ ref: refsApi.refOf(at.r1, at.c1), value: String(c?.value ?? "") });
+          cells.push({ ref: refsApi.refOf(at.r1, at.c1), value: clampText(c?.value ?? "") });
         }
         if (!ok) continue;
         const name = uniqueScenarioName(target, String(raw?.name || "시나리오").trim() || "시나리오", srcSheet);
         target.push({
           name,
-          user: String(raw?.user ?? ""),
-          comment: String(raw?.comment ?? ""),
+          user: clampText(raw?.user ?? ""),
+          comment: clampText(raw?.comment ?? ""),
           locked: Boolean(raw?.locked),
           hidden: Boolean(raw?.hidden),
           cells,

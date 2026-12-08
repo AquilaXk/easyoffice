@@ -204,3 +204,47 @@ fn grg_auto_scaling_and_max_iterations_respect_options() {
         short.points
     );
 }
+
+#[test]
+fn integer_lp_limits_report_keeps_valid_bounds_at_integer_optimum() {
+    // max 3x + 2y, s.t. x + y <= 4, x <= 3, x,y integer >= 0 -> x=3, y=1.
+    let wb = book(&[
+        ("A1", "0"),
+        ("A2", "0"),
+        ("B1", "=3*A1+2*A2"),
+        ("C1", "=A1+A2"),
+        ("C2", "=A1"),
+    ]);
+    let p = SolverProblem {
+        objective: cell("B1"),
+        goal: Goal::Max,
+        variables: vec![cell("A1"), cell("A2")],
+        constraints: vec![
+            le("C1", 4.0),
+            le("C2", 3.0),
+            Constraint {
+                lhs: vec![cell("A1"), cell("A2")],
+                relation: Relation::Int,
+                rhs: Rhs::None,
+            },
+        ],
+        method: Method::SimplexLp,
+        assume_non_negative: true,
+        options: SolverOptions::default(),
+        include_report: true,
+    };
+    let outcome = solve(&wb, &p, &AtomicBool::new(false)).unwrap();
+    assert_eq!(outcome.status, SolveStatus::Optimal);
+    let rep = outcome.report.expect("integer lp report");
+    for v in &rep.variables {
+        assert!(v.integer);
+        let lo = v.lower_limit.expect("lower limit");
+        let hi = v.upper_limit.expect("upper limit");
+        assert!(
+            lo <= v.final_val && v.final_val <= hi,
+            "integer limits inverted for {}: [{lo}, {hi}] vs final {}",
+            v.cell,
+            v.final_val
+        );
+    }
+}
