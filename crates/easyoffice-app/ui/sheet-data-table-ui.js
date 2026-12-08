@@ -14,13 +14,42 @@
   };
   // 한 시트의 모든 데이터 테이블 결과 칸 합계(F9 한 번이 모두 계산한다). 엔진과 파일의 상한과 같다.
   const MAX_SHEET_CELLS = 20000;
+  let activeSheetLookup = null;
+  let autoRecalcHook = null;
+
+  function formatTableFormula(def) {
+    if (!def) return "";
+    const row = String(def.rowInput || "").trim();
+    const col = String(def.colInput || "").trim();
+    if (!row && !col) return "";
+    return "{=TABLE(" + row + "," + col + ")}";
+  }
+
+  function tableFormulaAt(sheet, row1, col1) {
+    const sh = sheet || activeSheetLookup?.() || "";
+    if (!sh || !(row1 >= 2) || !(col1 >= 2)) return "";
+    const tables = host.__EASYOFFICE_SHEET_LAYOUT__?.whatIfOf?.(sh)?.dataTables ?? [];
+    for (let i = tables.length - 1; i >= 0; i -= 1) {
+      const def = tables[i];
+      if (row1 >= def.top + 2 && row1 <= def.bottom + 1 && col1 >= def.left + 2 && col1 <= def.right + 1) {
+        return formatTableFormula(def);
+      }
+    }
+    return "";
+  }
 
   function createSheetDataTableUi(deps) {
-    const { document, kit, say, getRange, getActiveSheetName, commitIfEditing, snapshotDomSheetCells, applyCellEdits, engine } = deps;
+    const {
+      document, kit, say, getRange, getActiveSheetName, commitIfEditing,
+      snapshotDomSheetCells, applyCellEdits, engine, sheetDataStore, refreshWindowFromModel,
+      recalculateActiveSheetFormulas,
+    } = deps;
     const refsApi = host.__EASYOFFICE_SHEET_REFS__;
     const $ = (id) => document.getElementById(id);
     const layoutApi = host.__EASYOFFICE_SHEET_LAYOUT__;
     let bound = false;
+    let busy = false;
+    activeSheetLookup = getActiveSheetName;
 
     // 만든 표는 시트의 배치 자료(`whatIf`)에 두어 저장·다시 열기를 따라간다(파일에는 `<f t="dataTable">`로 간다).
     const tablesOf = (sheet) => layoutApi.whatIfOf(sheet)?.dataTables ?? [];
@@ -77,29 +106,83 @@
       const done = await applyCellEdits(edits, "데이터 테이블");
       if (!done) return say(MESSAGES.protectedCell);
       storeTables(sheet, [...kept, def]);
+      if (typeof refreshWindowFromModel === "function") refreshWindowFromModel(true);
       say("데이터 테이블: " + edits.length + "칸");
       return true;
     }
 
-    // 만든 표를 모두 다시 계산한다(F9).
-    async function recalculate() {
-      const sheet = getActiveSheetName();
-      const before = engine.stamp();
+    async function computeLiveEdits(sheet) {
       const cells = snapshotDomSheetCells();
+      const all = tablesOf(sheet);
+      if (all.length === 0) return { edits: [], live: [] };
       // 첫 결과 칸이 수식이 된 표는 더 이어 가지 않는다(수식을 지우지 않는다). 시트 합계 상한 안에서만 계산한다.
-      const live = tablesOf(sheet).filter((def) => !firstCellIsFormula(def, cells));
-      if (live.length !== tablesOf(sheet).length) storeTables(sheet, live);
-      if (live.reduce((sum, def) => sum + cellsOf(def), 0) > MAX_SHEET_CELLS) return say(MESSAGES.total);
+      const live = all.filter((def) => !firstCellIsFormula(def, cells));
+      if (live.length !== all.length) storeTables(sheet, live);
+      if (live.reduce((sum, def) => sum + cellsOf(def), 0) > MAX_SHEET_CELLS) {
+        say(MESSAGES.total);
+        return null;
+      }
       const edits = [];
       for (const def of live) {
         const part = await compute(def, {});
-        if (part === null) return false;
+        if (part === null) return null;
         edits.push(...part);
       }
-      // 표마다 계산하는 사이에 시트가 바뀌었으면 쓰지 않는다.
-      if (edits.length === 0 || engine.stamp() !== before) return false;
-      return applyCellEdits(edits, "데이터 테이블 다시 계산");
+      return { edits, live };
     }
+
+    // 만든 표를 모두 다시 계산한다(명시적 재계산).
+    async function recalculate() {
+      if (busy) return false;
+      busy = true;
+      try {
+        const sheet = getActiveSheetName();
+        const before = engine.stamp();
+        const res = await computeLiveEdits(sheet);
+        if (!res || res.edits.length === 0 || engine.stamp() !== before) return false;
+        return await applyCellEdits(res.edits, "데이터 테이블 다시 계산");
+      } finally {
+        busy = false;
+      }
+    }
+
+    // 계산 옵션이 `자동`(`auto`)이거나 강제 계산(`F9`/`Shift+F9`)일 때 데이터 테이블 결과 칸을 자동 갱신한다(PD-476).
+    // 별도 실행 취소 단계를 쌓지 않고 캐시 값만 반영하며, 바뀐 값이 있으면 종속 수식을 한 번만 다시 계산한다.
+    async function autoRecalculate(options = {}) {
+      if (busy) return false;
+      const sheet = getActiveSheetName();
+      if (tablesOf(sheet).length === 0) return false;
+      const calcMode = host.__EASYOFFICE_SHEET_CALC_OPTIONS__?.mode?.() ?? "auto";
+      const forced = options.force === "all" || options.force === "sheet";
+      if (!forced && calcMode !== "auto") return false;
+      busy = true;
+      try {
+        const before = engine.stamp();
+        const res = await computeLiveEdits(sheet);
+        if (!res || res.edits.length === 0 || engine.stamp() !== before) return false;
+        const map = sheetDataStore?.[sheet] ?? (sheetDataStore ? (sheetDataStore[sheet] = {}) : null);
+        if (!map) return false;
+        let changed = false;
+        for (const edit of res.edits) {
+          const prev = map[edit.ref];
+          if (prev?.formula) continue;
+          if ((prev?.value ?? "") !== edit.value) {
+            map[edit.ref] = prev ? { ...prev, value: edit.value, formula: "" } : { value: edit.value, formula: "" };
+            changed = true;
+          }
+        }
+        if (changed) {
+          if (typeof refreshWindowFromModel === "function") refreshWindowFromModel(true);
+          if (typeof recalculateActiveSheetFormulas === "function") {
+            await recalculateActiveSheetFormulas({ skipDataTableRecalc: true });
+          }
+        }
+        return changed;
+      } finally {
+        busy = false;
+      }
+    }
+    autoRecalcHook = autoRecalculate;
 
     function open() {
       commitIfEditing();
@@ -117,9 +200,16 @@
     return {
       open,
       recalculate,
+      autoRecalculate,
+      tableFormulaAt,
       actions: { "data-table": () => Promise.resolve(open()), "data-table-recalc": () => recalculate() },
     };
   }
 
+  host.__EASYOFFICE_SHEET_DATA_TABLE__ = {
+    formatTableFormula,
+    tableFormulaAt,
+    autoRecalculate: (opts) => (typeof autoRecalcHook === "function" ? autoRecalcHook(opts) : Promise.resolve(false)),
+  };
   host.__EASYOFFICE_CREATE_SHEET_DATA_TABLE_UI__ = createSheetDataTableUi;
 })(globalThis.__EASYOFFICE_HOST_ENV__ || globalThis);

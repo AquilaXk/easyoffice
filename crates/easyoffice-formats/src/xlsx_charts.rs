@@ -4,7 +4,8 @@
 use std::fmt::Write;
 
 use crate::chart_kinds::{
-    axes_xml_with_format, data_labels_xml, plot_groups, ChartAxisBound, ChartFormatOptions,
+    axes_xml_with_format, combo_plot_groups, data_labels_xml, plot_groups, secondary_axes_xml,
+    ChartAxisBound, ChartFormatOptions, ComboSeriesKind, ComboSeriesSpec, AX_ID_CAT2, AX_ID_VAL2,
     STOCK_SERIES_LOOK,
 };
 use crate::sheet_styling::sheet_chart::{
@@ -63,28 +64,63 @@ pub(crate) fn build_chart_xml(
     let series_list = chart.resolved_series(sheet_name, sheets);
     let series_list = &series_list[..series_list.len().min(MAX_SERIES_PER_CHART)];
     let dlbls = data_labels_xml(&chart.format);
-    for group in plot_groups(chart.kind, series_list.len()) {
-        let _ = write!(xml, "<{}>{}", group.tag, group.header);
-        write_plot_series(
-            &mut xml,
-            series_list,
-            sheet_name,
-            caches,
-            cell_index,
-            chart.kind,
-            group.series.clone(),
-        );
-        xml.push_str(&dlbls);
-        xml.push_str(group.tail);
-        if group.has_axes {
-            let _ = write!(
-                xml,
-                "<c:axId val=\"{AX_ID_CAT}\"/><c:axId val=\"{AX_ID_VAL}\"/>"
+    let mut has_secondary = false;
+    if chart.kind == ChartKind::Combo {
+        for group in combo_plot_groups(&chart.format.combo_series, series_list.len()) {
+            let _ = write!(xml, "<{}>{}", group.tag, group.header);
+            write_plot_series(
+                &mut xml,
+                series_list,
+                sheet_name,
+                caches,
+                cell_index,
+                chart.kind,
+                &group.indices,
             );
+            xml.push_str(&dlbls);
+            xml.push_str(group.tail);
+            if group.secondary_axis {
+                has_secondary = true;
+                let _ = write!(
+                    xml,
+                    "<c:axId val=\"{AX_ID_CAT2}\"/><c:axId val=\"{AX_ID_VAL2}\"/>"
+                );
+            } else {
+                let _ = write!(
+                    xml,
+                    "<c:axId val=\"{AX_ID_CAT}\"/><c:axId val=\"{AX_ID_VAL}\"/>"
+                );
+            }
+            let _ = write!(xml, "</{}>", group.tag);
         }
-        let _ = write!(xml, "</{}>", group.tag);
+    } else {
+        for group in plot_groups(chart.kind, series_list.len()) {
+            let _ = write!(xml, "<{}>{}", group.tag, group.header);
+            let indices: Vec<usize> = group.series.clone().collect();
+            write_plot_series(
+                &mut xml,
+                series_list,
+                sheet_name,
+                caches,
+                cell_index,
+                chart.kind,
+                &indices,
+            );
+            xml.push_str(&dlbls);
+            xml.push_str(group.tail);
+            if group.has_axes {
+                let _ = write!(
+                    xml,
+                    "<c:axId val=\"{AX_ID_CAT}\"/><c:axId val=\"{AX_ID_VAL}\"/>"
+                );
+            }
+            let _ = write!(xml, "</{}>", group.tag);
+        }
     }
     xml.push_str(&axes_xml_with_format(chart.kind, &chart.format));
+    if has_secondary {
+        xml.push_str(&secondary_axes_xml(true));
+    }
     xml.push_str("</c:plotArea>");
     if let Some(pos) = chart.legend.ooxml_val() {
         let _ = write!(
@@ -117,7 +153,7 @@ fn write_plot_series(
     caches: &[XlsxFormulaCache],
     cell_index: &SheetCellIndex<'_>,
     kind: ChartKind,
-    emitted: std::ops::Range<usize>,
+    emitted: &[usize],
 ) {
     let (cat_tag, val_tag) = if kind.has_numeric_x() {
         ("c:xVal", "c:yVal")
@@ -125,7 +161,7 @@ fn write_plot_series(
         ("c:cat", "c:val")
     };
     let step = if kind == ChartKind::Bubble { 2 } else { 1 };
-    for idx in emitted {
+    for &idx in emitted {
         let ser = &series_list[idx * step];
         let resolved = cell_index.resolve_series(sheet_name, caches, ser);
         let _ = write!(xml, "<c:ser><c:idx val=\"{idx}\"/><c:order val=\"{idx}\"/>");
@@ -259,6 +295,7 @@ enum ChartTextTarget {
 struct AxisParseState {
     depth: usize,
     is_val: bool,
+    id: String,
     pos: Option<char>,
     title_depth: usize,
     scaling_depth: usize,
@@ -267,6 +304,58 @@ struct AxisParseState {
     max: Option<ChartAxisBound>,
     invalid_bound: bool,
     has_gridlines: bool,
+}
+
+struct ParsedPlotGroup {
+    kind: ComboSeriesKind,
+    ax_ids: Vec<String>,
+    series_indices: Vec<usize>,
+}
+
+fn finalize_combo_groups(
+    parsed_groups: &[ParsedPlotGroup],
+    val_axes: &[(String, Option<char>)],
+    ser_orders: &[Option<usize>],
+    series: &mut Vec<ChartSeriesRef>,
+    format: &mut ChartFormatOptions,
+) {
+    let primary_val_id = val_axes
+        .iter()
+        .find(|(_, pos)| *pos != Some('r'))
+        .or_else(|| val_axes.first())
+        .map(|(id, _)| id.as_str());
+    let mut secondary_ids: Vec<&str> = Vec::new();
+    for (id, pos) in val_axes {
+        if *pos == Some('r') || (val_axes.len() >= 2 && Some(id.as_str()) != primary_val_id) {
+            secondary_ids.push(id.as_str());
+        }
+    }
+    let mut specs = vec![ComboSeriesSpec::default(); series.len()];
+    for grp in parsed_groups {
+        let secondary_axis = grp
+            .ax_ids
+            .iter()
+            .any(|id| secondary_ids.iter().any(|sec| *sec == id));
+        for &idx in &grp.series_indices {
+            if let Some(slot) = specs.get_mut(idx) {
+                *slot = ComboSeriesSpec {
+                    kind: grp.kind,
+                    secondary_axis,
+                };
+            }
+        }
+    }
+    let mut items: Vec<(usize, usize, ChartSeriesRef, ComboSeriesSpec)> = series
+        .drain(..)
+        .enumerate()
+        .map(|(i, s)| {
+            let ord = ser_orders.get(i).copied().flatten().unwrap_or(i);
+            (ord, i, s, specs[i])
+        })
+        .collect();
+    items.sort_by_key(|(ord, i, _, _)| (*ord, *i));
+    format.combo_series = items.iter().map(|(_, _, _, sp)| *sp).collect();
+    *series = items.into_iter().map(|(_, _, s, _)| s).collect();
 }
 
 fn ooxml_bool_val(raw: Option<&str>) -> bool {
@@ -298,8 +387,13 @@ pub(crate) fn parse_chart_xml(
     let mut title = String::new();
     let mut legend = ChartLegendPos::None;
     let mut series: Vec<ChartSeriesRef> = Vec::new();
+    let mut ser_orders: Vec<Option<usize>> = Vec::new();
     let mut cur_ser = ChartSeriesRef::default();
+    let mut cur_ser_order: Option<usize> = None;
     let mut size_ref: Option<String> = None;
+    let mut parsed_groups: Vec<ParsedPlotGroup> = Vec::new();
+    let mut cur_group: Option<(usize, ParsedPlotGroup)> = None;
+    let mut val_axes: Vec<(String, Option<char>)> = Vec::new();
     let mut text_buf = String::new();
     let (mut depth, mut pt_count) = (0usize, 0usize);
 
@@ -346,6 +440,26 @@ pub(crate) fn parse_chart_xml(
                             ..AxisParseState::default()
                         };
                     }
+                    "axId" if ax.depth > 0 && ax.id.is_empty() => {
+                        if let Some(val) = attrs.get("val") {
+                            let trimmed = val.trim();
+                            if trimmed.len() <= 64 {
+                                ax.id = trimmed.to_string();
+                            }
+                        }
+                    }
+                    "axId" if cur_group.is_some() && ser_d == 0 => {
+                        if let Some((_, ref mut grp)) = cur_group {
+                            if grp.ax_ids.len() < 4 {
+                                if let Some(val) = attrs.get("val") {
+                                    let trimmed = val.trim();
+                                    if !trimmed.is_empty() && trimmed.len() <= 64 {
+                                        grp.ax_ids.push(trimmed.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "axPos" if ax.depth > 0 => {
                         ax.pos = attrs.get("val").and_then(|v| v.trim().chars().next());
                     }
@@ -372,20 +486,51 @@ pub(crate) fn parse_chart_xml(
                         txt_target = ChartTextTarget::AxisTitle;
                         text_buf.clear();
                     }
-                    "barChart" | "bar3DChart" if plot_d > 0 && kind.is_none() => {
-                        kind = Some(ChartKind::Column);
+                    "barChart" | "bar3DChart" if plot_d > 0 && cur_group.is_none() => {
+                        if kind.is_none() {
+                            kind = Some(ChartKind::Column);
+                        }
                         bar_d = depth;
+                        cur_group = Some((
+                            depth,
+                            ParsedPlotGroup {
+                                kind: ComboSeriesKind::Column,
+                                ax_ids: Vec::new(),
+                                series_indices: Vec::new(),
+                            },
+                        ));
                     }
                     "barDir" if bar_d > 0 && attrs.get("val").as_deref() == Some("bar") => {
-                        kind = Some(ChartKind::Bar);
+                        if parsed_groups.is_empty() {
+                            kind = Some(ChartKind::Bar);
+                            cur_group = None;
+                        }
                     }
-                    "lineChart" | "line3DChart" if plot_d > 0 && kind.is_none() => {
-                        kind = Some(ChartKind::Line);
+                    "lineChart" | "line3DChart" if plot_d > 0 && cur_group.is_none() => {
+                        if kind.is_none() {
+                            kind = Some(ChartKind::Line);
+                        }
+                        cur_group = Some((
+                            depth,
+                            ParsedPlotGroup {
+                                kind: ComboSeriesKind::Line,
+                                ax_ids: Vec::new(),
+                                series_indices: Vec::new(),
+                            },
+                        ));
                     }
-                    "lineChart" | "line3DChart"
-                        if plot_d > 0 && kind == Some(ChartKind::Column) && series.len() == 1 =>
-                    {
-                        kind = Some(ChartKind::Combo);
+                    "areaChart" | "area3DChart" if plot_d > 0 && cur_group.is_none() => {
+                        if kind.is_none() {
+                            kind = Some(ChartKind::Combo);
+                        }
+                        cur_group = Some((
+                            depth,
+                            ParsedPlotGroup {
+                                kind: ComboSeriesKind::Area,
+                                ax_ids: Vec::new(),
+                                series_indices: Vec::new(),
+                            },
+                        ));
                     }
                     "pieChart" | "pie3DChart" if plot_d > 0 && kind.is_none() => {
                         kind = Some(ChartKind::Pie);
@@ -411,8 +556,14 @@ pub(crate) fn parse_chart_xml(
                         }
                         ser_d = depth;
                         cur_ser = ChartSeriesRef::default();
+                        cur_ser_order = None;
                         slot = None;
                         slot_d = 0;
+                    }
+                    "order" | "idx"
+                        if ser_d > 0 && depth == ser_d + 1 && cur_ser_order.is_none() =>
+                    {
+                        cur_ser_order = attrs.get("val").and_then(|v| v.trim().parse().ok());
                     }
                     tag @ ("tx" | "cat" | "xVal" | "val" | "yVal" | "bubbleSize")
                         if ser_d > 0 && depth == ser_d + 1 && slot.is_none() =>
@@ -541,14 +692,27 @@ pub(crate) fn parse_chart_xml(
                                 ..ChartSeriesRef::default()
                             }
                         });
+                    let ser_idx = series.len();
                     series.push(std::mem::take(&mut cur_ser));
+                    ser_orders.push(cur_ser_order.take());
+                    if let Some((_, ref mut grp)) = cur_group {
+                        grp.series_indices.push(ser_idx);
+                    }
                     if let Some(sizes) = sizes {
                         if series.len() >= MAX_SERIES_PER_CHART || !sizes.within_bounds() {
                             return Ok(None);
                         }
                         series.push(sizes);
+                        ser_orders.push(None);
                     }
                     ser_d = 0;
+                }
+                if cur_group.as_ref().is_some_and(|(d, _)| *d == depth) {
+                    if let Some((_, grp)) = cur_group.take() {
+                        if parsed_groups.len() < MAX_SERIES_PER_CHART {
+                            parsed_groups.push(grp);
+                        }
+                    }
                 }
                 if depth == dlbls_d {
                     dlbls_d = 0;
@@ -561,20 +725,23 @@ pub(crate) fn parse_chart_xml(
                 }
                 if depth == ax.depth {
                     let trimmed = ax.title.trim();
-                    if !trimmed.is_empty() {
+                    if !trimmed.is_empty() && ax.pos != Some('r') {
                         match ax.pos {
                             Some('b' | 't') => format.x_axis_title = trimmed.to_string(),
-                            Some('l' | 'r') => format.y_axis_title = trimmed.to_string(),
+                            Some('l') => format.y_axis_title = trimmed.to_string(),
                             _ if !ax.is_val => format.x_axis_title = trimmed.to_string(),
                             _ => format.y_axis_title = trimmed.to_string(),
                         }
                     }
                     if ax.is_val {
-                        saw_val_axis = true;
-                        val_axis_gridlines |= ax.has_gridlines;
-                        let is_primary_val =
-                            !kind.is_some_and(ChartKind::has_numeric_x) || ax.pos != Some('b');
+                        if !ax.id.is_empty() && val_axes.len() < 8 {
+                            val_axes.push((ax.id.clone(), ax.pos));
+                        }
+                        let is_primary_val = ax.pos != Some('r')
+                            && (!kind.is_some_and(ChartKind::has_numeric_x) || ax.pos != Some('b'));
                         if is_primary_val {
+                            saw_val_axis = true;
+                            val_axis_gridlines |= ax.has_gridlines;
                             if ax.invalid_bound {
                                 return Ok(None);
                             }
@@ -609,9 +776,22 @@ pub(crate) fn parse_chart_xml(
         }
     }
 
-    let Some(kind) = kind else {
-        return Ok(None);
+    let mut kind = match kind {
+        Some(k) => k,
+        None => return Ok(None),
     };
+    if parsed_groups.len() >= 2
+        || (parsed_groups.len() == 1 && kind == ChartKind::Combo && !series.is_empty())
+    {
+        kind = ChartKind::Combo;
+        finalize_combo_groups(
+            &parsed_groups,
+            &val_axes,
+            &ser_orders,
+            &mut series,
+            &mut format,
+        );
+    }
     if saw_val_axis {
         format.show_gridlines = val_axis_gridlines;
     }

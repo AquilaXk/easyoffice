@@ -8,8 +8,61 @@
 use std::fmt::Write;
 
 use crate::ooxml_presentation::{AX_ID_CAT, AX_ID_VAL};
-use crate::sheet_chart::{ChartKind, MAX_CHART_TEXT_BYTES};
+use crate::sheet_chart::{ChartKind, MAX_CHART_TEXT_BYTES, MAX_SERIES_PER_CHART};
 use crate::XmlSanitizer;
+
+/// Secondary category and value axis DrawingML IDs for combo charts (`ECMA-376 §21.2.2`, PD-476).
+pub(crate) const AX_ID_CAT2: &str = "64058880";
+pub(crate) const AX_ID_VAL2: &str = "64057776";
+
+/// Per-series chart type inside a combo chart (`PD-476`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ComboSeriesKind {
+    #[default]
+    Column,
+    Line,
+    Area,
+}
+
+impl ComboSeriesKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Column => "column",
+            Self::Line => "line",
+            Self::Area => "area",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        let t = raw.trim();
+        if t.eq_ignore_ascii_case("column") || t.eq_ignore_ascii_case("col") {
+            Some(Self::Column)
+        } else if t.eq_ignore_ascii_case("line") {
+            Some(Self::Line)
+        } else if t.eq_ignore_ascii_case("area") {
+            Some(Self::Area)
+        } else {
+            None
+        }
+    }
+}
+
+/// Per-series configuration inside a combo chart: chart kind + optional secondary value axis (`PD-476`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ComboSeriesSpec {
+    pub kind: ComboSeriesKind,
+    pub secondary_axis: bool,
+}
+
+/// Ordered plot group emitted for a combo chart (`PD-476`).
+#[derive(Debug, Clone)]
+pub(crate) struct ComboPlotGroup {
+    pub tag: &'static str,
+    pub header: &'static str,
+    pub tail: &'static str,
+    pub indices: Vec<usize>,
+    pub secondary_axis: bool,
+}
 
 /// Finite axis bound stored as normalized IEEE-754 bits so [`SheetChart`] keeps sound `Eq`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +83,7 @@ impl ChartAxisBound {
     }
 }
 
-/// Axis titles, value bounds, gridlines, and data-label options of a spreadsheet chart (`PD-419`).
+/// Axis titles, value bounds, gridlines, data-label, and combo series options of a spreadsheet chart (`PD-419`, `PD-476`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChartFormatOptions {
     pub x_axis_title: String,
@@ -41,6 +94,7 @@ pub struct ChartFormatOptions {
     pub show_data_labels: bool,
     pub show_data_label_cat: bool,
     pub show_data_label_pct: bool,
+    pub combo_series: Vec<ComboSeriesSpec>,
 }
 
 impl Default for ChartFormatOptions {
@@ -54,6 +108,7 @@ impl Default for ChartFormatOptions {
             show_data_labels: false,
             show_data_label_cat: false,
             show_data_label_pct: false,
+            combo_series: Vec::new(),
         }
     }
 }
@@ -71,11 +126,13 @@ impl ChartFormatOptions {
             && self.y_max.is_none()
             && self.show_gridlines
             && !self.any_data_labels()
+            && self.combo_series.is_empty()
     }
 
     pub fn within_bounds(&self) -> bool {
         self.x_axis_title.len() <= MAX_CHART_TEXT_BYTES
             && self.y_axis_title.len() <= MAX_CHART_TEXT_BYTES
+            && self.combo_series.len() <= MAX_SERIES_PER_CHART
             && match (self.y_min, self.y_max) {
                 (Some(lo), Some(hi)) => {
                     let span = hi.get() - lo.get();
@@ -260,6 +317,69 @@ pub(crate) fn plot_groups(kind: ChartKind, n: usize) -> Vec<PlotGroup> {
             ]
         }
     }
+}
+
+/// Groups `0..n` combo series by `(kind, secondary_axis)` preserving original series order (`PD-476`).
+/// When `specs` is shorter than `n`, missing entries fall back to PD-402 defaults (series 0 = column, rest = line, primary axis).
+pub(crate) fn combo_plot_groups(specs: &[ComboSeriesSpec], n: usize) -> Vec<ComboPlotGroup> {
+    let order = [
+        (ComboSeriesKind::Column, false),
+        (ComboSeriesKind::Column, true),
+        (ComboSeriesKind::Area, false),
+        (ComboSeriesKind::Area, true),
+        (ComboSeriesKind::Line, false),
+        (ComboSeriesKind::Line, true),
+    ];
+    let mut groups = Vec::new();
+    for (kind, secondary_axis) in order {
+        let indices: Vec<usize> = (0..n)
+            .filter(|&i| {
+                let spec = specs.get(i).copied().unwrap_or(ComboSeriesSpec {
+                    kind: if i == 0 {
+                        ComboSeriesKind::Column
+                    } else {
+                        ComboSeriesKind::Line
+                    },
+                    secondary_axis: false,
+                });
+                spec.kind == kind && spec.secondary_axis == secondary_axis
+            })
+            .collect();
+        if indices.is_empty() {
+            continue;
+        }
+        let (tag, header, tail) = match kind {
+            ComboSeriesKind::Column => ("c:barChart", COL_HEADER, ""),
+            ComboSeriesKind::Area => ("c:areaChart", "<c:grouping val=\"standard\"/>", ""),
+            ComboSeriesKind::Line => (
+                "c:lineChart",
+                "<c:grouping val=\"standard\"/>",
+                "<c:marker val=\"1\"/>",
+            ),
+        };
+        groups.push(ComboPlotGroup {
+            tag,
+            header,
+            tail,
+            indices,
+            secondary_axis,
+        });
+    }
+    groups
+}
+
+/// Emits hidden secondary category axis (`AX_ID_CAT2`) and visible right secondary value axis (`AX_ID_VAL2`)
+/// per `ECMA-376 §21.2.2` when any combo series plots on the secondary axis (`PD-476`).
+pub(crate) fn secondary_axes_xml(has_secondary: bool) -> String {
+    if !has_secondary {
+        return String::new();
+    }
+    format!(
+        "<c:catAx><c:axId val=\"{AX_ID_CAT2}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling>\
+         <c:delete val=\"1\"/><c:axPos val=\"t\"/><c:crossAx val=\"{AX_ID_VAL2}\"/></c:catAx>\
+         <c:valAx><c:axId val=\"{AX_ID_VAL2}\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling>\
+         <c:delete val=\"0\"/><c:axPos val=\"r\"/><c:crossAx val=\"{AX_ID_CAT2}\"/><c:crosses val=\"max\"/></c:valAx>"
+    )
 }
 
 fn write_axis_title(xml: &mut String, title: &str) {

@@ -21,7 +21,8 @@ use easyoffice_sheet::whatif::data_table::{self, DataTableSpec};
 use easyoffice_sheet::whatif::flash_fill::{self, Example};
 use easyoffice_sheet::whatif::scenario::{self, ScenarioInput};
 use easyoffice_sheet::whatif::solver::{
-    self, Constraint, Goal, Method, Relation, Rhs, SolveStatus, SolverProblem,
+    self, Constraint, Goal, Method, Relation, Rhs, SolveStatus, SolverOptions, SolverProblem,
+    SolverReport,
 };
 use easyoffice_sheet::whatif::{CellAddr, WhatIfError};
 use easyoffice_sheet::{EvaluatedCellValue, PackedCellCoordinate, WorkbookEngine};
@@ -358,6 +359,109 @@ fn status_code(status: SolveStatus) -> &'static str {
     }
 }
 
+fn parse_solver_options(entries: &Entries) -> Result<SolverOptions, EasyOfficeError> {
+    let mut opts = SolverOptions::default();
+    let Some(raw) = StrictJsonValue::get_field(entries, "options") else {
+        return Ok(opts);
+    };
+    if matches!(raw, StrictJsonValue::Null) {
+        return Ok(opts);
+    }
+    let obj = raw.as_object().ok_or_else(|| bad("options"))?;
+    if let Some(v) = StrictJsonValue::get_field(obj, "precision") {
+        opts.precision = num(v, "options.precision")?;
+    }
+    if let Some(v) = StrictJsonValue::get_field(obj, "convergence") {
+        opts.convergence = num(v, "options.convergence")?;
+    }
+    if let Some(v) = StrictJsonValue::get_field(obj, "maxIterations") {
+        let n = num(v, "options.maxIterations")?;
+        if n < 1.0 || n.fract() != 0.0 || n > f64::from(solver::MAX_ITERATIONS) {
+            return Err(bad("options.maxIterations"));
+        }
+        opts.max_iterations = n as u32;
+    }
+    if let Some(v) = StrictJsonValue::get_field(obj, "integerTolerance") {
+        opts.integer_tolerance = num(v, "options.integerTolerance")?;
+    }
+    if let Some(v) = StrictJsonValue::get_field(obj, "autoScaling") {
+        opts.auto_scaling = v.as_bool().ok_or_else(|| bad("options.autoScaling"))?;
+    }
+    opts.validate().map_err(from_engine)?;
+    Ok(opts)
+}
+
+fn push_opt_num(out: &mut String, v: Option<f64>) {
+    match v.filter(|x| x.is_finite()) {
+        Some(n) => out.push_str(&n.to_string()),
+        None => out.push_str("null"),
+    }
+}
+
+fn rel_str(rel: Relation) -> &'static str {
+    match rel {
+        Relation::Le => "<=",
+        Relation::Ge => ">=",
+        Relation::Eq => "=",
+        Relation::Int => "int",
+        Relation::Bin => "bin",
+    }
+}
+
+fn push_solver_report(out: &mut String, rep: &SolverReport) {
+    out.push_str("{\"objectiveCell\":");
+    push_text(out, &rep.objective_cell);
+    out.push_str(",\"initialObjective\":");
+    push_opt_num(out, Some(rep.initial_objective));
+    out.push_str(",\"finalObjective\":");
+    push_opt_num(out, Some(rep.final_objective));
+    out.push_str(",\"variables\":[");
+    for (i, v) in rep.variables.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"cell\":");
+        push_text(out, &v.cell);
+        out.push_str(",\"initial\":");
+        push_opt_num(out, Some(v.initial));
+        out.push_str(",\"final\":");
+        push_opt_num(out, Some(v.final_val));
+        out.push_str(&format!(",\"integer\":{},\"objCoef\":", v.integer));
+        push_opt_num(out, v.obj_coef);
+        out.push_str(",\"reducedCost\":");
+        push_opt_num(out, v.reduced_cost);
+        out.push_str(",\"lowerLimit\":");
+        push_opt_num(out, v.lower_limit);
+        out.push_str(",\"lowerObj\":");
+        push_opt_num(out, v.lower_obj);
+        out.push_str(",\"upperLimit\":");
+        push_opt_num(out, v.upper_limit);
+        out.push_str(",\"upperObj\":");
+        push_opt_num(out, v.upper_obj);
+        out.push('}');
+    }
+    out.push_str("],\"constraints\":[");
+    for (i, c) in rep.constraints.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"cell\":");
+        push_text(out, &c.cell);
+        out.push_str(",\"value\":");
+        push_opt_num(out, Some(c.cell_value));
+        out.push_str(",\"rel\":");
+        push_text(out, rel_str(c.relation));
+        out.push_str(",\"rhs\":");
+        push_opt_num(out, Some(c.rhs_value));
+        out.push_str(&format!(",\"binding\":{},\"slack\":", c.binding));
+        push_opt_num(out, Some(c.slack));
+        out.push_str(",\"shadowPrice\":");
+        push_opt_num(out, c.shadow_price);
+        out.push('}');
+    }
+    out.push_str("]}");
+}
+
 fn solve_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOfficeError> {
     let sheet = str_field(entries, "sheet")?;
     let mut variables = Vec::new();
@@ -378,6 +482,10 @@ fn solve_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOffice
         .iter()
         .map(|item| parse_constraint(item, sheet))
         .collect::<Result<Vec<_>, _>>()?;
+    let options = parse_solver_options(entries)?;
+    let include_report = StrictJsonValue::get_field(entries, "includeReport")
+        .and_then(StrictJsonValue::as_bool)
+        .unwrap_or(false);
     let problem = SolverProblem {
         objective: one_cell(str_field(entries, "objective")?, sheet)?,
         goal: parse_goal(entries)?,
@@ -391,6 +499,8 @@ fn solve_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOffice
         assume_non_negative: StrictJsonValue::get_field(entries, "nonNegative")
             .and_then(StrictJsonValue::as_bool)
             .unwrap_or(false),
+        options,
+        include_report,
     };
     let (_guard, cancel) = JobGuard::start(str_field(entries, "job")?)?;
     let outcome = solver::solve(wb, &problem, &cancel).map_err(from_engine)?;
@@ -417,7 +527,12 @@ fn solve_op(wb: &WorkbookEngine, entries: &Entries) -> Result<String, EasyOffice
         }
         out.push_str(&v.to_string());
     }
-    out.push_str("]}");
+    out.push(']');
+    if let Some(ref rep) = outcome.report {
+        out.push_str(",\"report\":");
+        push_solver_report(&mut out, rep);
+    }
+    out.push('}');
     Ok(out)
 }
 

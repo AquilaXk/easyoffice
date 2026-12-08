@@ -123,7 +123,16 @@ impl<const K: u8> AggFold<K> {
                 }
             }
             KIND_COUNT => {
-                self.item_count += usize::from(matches!(v, EvaluatedCellValue::Number(_)))
+                let counted = if from_range {
+                    matches!(v, EvaluatedCellValue::Number(_))
+                } else {
+                    match v {
+                        EvaluatedCellValue::Number(_) | EvaluatedCellValue::Boolean(_) => true,
+                        EvaluatedCellValue::Text(_) => v.as_number().is_some(),
+                        _ => false,
+                    }
+                };
+                self.item_count += usize::from(counted);
             }
             KIND_COUNTA => self.item_count += usize::from(!matches!(v, EvaluatedCellValue::Empty)),
             KIND_COUNTBLANK => {
@@ -206,6 +215,12 @@ impl SheetEngine {
                         });
                     };
                     fold = self.agg_sheet_range(fold, w, &sp.range, ctx, depth)?;
+                }
+                Expr::Missing => {
+                    fold.fold(&EvaluatedCellValue::Number(0.0), 0, false)?;
+                }
+                Expr::Blank => {
+                    fold.fold(&EvaluatedCellValue::Empty, 0, true)?;
                 }
                 Expr::Cell(_) | Expr::SheetCell(_) => {
                     let v = self.eval_expr_ctx(arg, ctx, depth);

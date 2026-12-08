@@ -722,6 +722,14 @@
 .sheet-trace-line { stroke: var(--accent-strong); stroke-width: 1.25; fill: none; }
 .sheet-trace-head, .sheet-trace-dot { fill: var(--accent-strong); }
 .sheet-trace-range { stroke: var(--accent-strong); stroke-width: 1; fill: none; }
+.sheet-trace-line.sheet-trace-external { stroke: var(--ui-text); stroke-dasharray: 4 3; }
+.sheet-trace-head.sheet-trace-external-head { fill: var(--ui-text); }
+.sheet-trace-line.sheet-trace-error, .sheet-trace-range.sheet-trace-error { stroke: var(--ui-danger); }
+.sheet-trace-head.sheet-trace-error, .sheet-trace-dot.sheet-trace-error { fill: var(--ui-danger); }
+.sheet-trace-icon-bg { fill: var(--ui-surface); stroke: var(--ui-text); stroke-width: 1; }
+.sheet-trace-icon-grid { stroke: var(--ui-text); stroke-width: 0.8; }
+.sheet-trace-sheet-icon.sheet-trace-error .sheet-trace-icon-bg,
+.sheet-trace-sheet-icon.sheet-trace-error .sheet-trace-icon-grid { stroke: var(--ui-danger); }
 .sheet-image-card, .sheet-shape-card { position: absolute; pointer-events: auto; box-sizing: border-box; border: 1px solid transparent; background: transparent; cursor: move; user-select: none; outline: none; }
 .sheet-image-card:hover, .sheet-shape-card:hover { border-color: var(--ui-border-strong); }
 .sheet-image-card.selected, .sheet-image-card:focus-visible, .sheet-shape-card.selected, .sheet-shape-card:focus-visible { border-color: var(--accent-primary); outline: 1px solid var(--accent-primary); }
@@ -961,6 +969,8 @@
 .sheet-grid td[data-rot] .cell-rot, .print-preview-pane .eo-print-sheet td[data-rot] .cell-rot { display: inline-block; transform: rotate(var(--cell-rot, 0deg)); transform-origin: center center; white-space: nowrap; }
 #sheet-size-dialog, #sheet-cell-shift-dialog { width: min(360px, calc(100vw - 32px)); }
 #sheet-text-columns-dialog { width: min(500px, calc(100vw - 32px)); }
+#sheet-cellstyle-dialog { width: min(560px, calc(100vw - 32px)); }
+#sheet-cellstyle-dialog .dialog-footer .dialog-btn { white-space: nowrap; }
 .sheet-tc-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #sheet-tc-other-char { width: 38px; text-align: center; }
 .sheet-tc-preview-row { align-items: flex-start; }

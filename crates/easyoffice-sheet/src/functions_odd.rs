@@ -128,14 +128,16 @@ impl OddFirstSchedule {
         if lead_sched.previous < 0 {
             return Err(FormulaError::Num);
         }
-        for idx in (1..=lead_sched.count).rev() {
-            let cur_start = shift_months_eom_checked(cur_end, -12 / frequency, false)?;
+        let snap_eom = is_sheet_month_end(first);
+        let period_months = 12 / frequency;
+        for step in 1..=lead_sched.count {
+            let cur_start = shift_months_eom_checked(first, -period_months * step, snap_eom)?;
             let nl = if basis == 1 {
                 positive_days(cur_start, cur_end, basis)
             } else {
                 e
             };
-            let dc = if idx > 1 {
+            let dc = if step < lead_sched.count {
                 nl
             } else {
                 positive_days(issue, cur_end, basis)

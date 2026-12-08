@@ -142,7 +142,7 @@
 | 29 | 공학·통계 35개 | 비트 5개, 진법 변환 12개, `DELTA`, `GESTEP`, `ERF` 계열 4개, `PHI`, `GAUSS`, `FISHER`, `FISHERINV`, 정규분포 8개. | 동적 배열 규칙 |
 | 30 | 수학 25개 | `ACOSH`, `ASINH`, `ATANH`, `ACOT`, `ACOTH`, `COT`, `COTH`, `CSC`, `CSCH`, `SEC`, `SECH`, `COMBIN`, `COMBINA`, `FACTDOUBLE`, `SQRTPI`, `ROUNDBANK`, `CEILING.MATH` 계열 4개, `BASE`, `DECIMAL`, `ARABIC`, `ROMAN`. | 동적 배열 규칙 |
 
-추가 수정: 배열 원소가 된 빈 칸이 `Expr::Text("")`로 바뀌어 `SUM(ABS(A1:A3))`가 `#VALUE!`이던 것을 빈 칸 식(`Expr::Blank`)으로 넘기고, 숫자 인수의 빈 칸을 0으로 읽는다(`ABS(Z99)` = 0, `NOT` 빈 칸 = TRUE, `ISBLANK(범위)`).
+추가 수정: 배열 원소가 된 빈 칸이 `Expr::Text("")`로 바뀌어 `SUM(ABS(A1:A3))`가 `#VALUE!`이던 것을 빈 칸 식(`Expr::Blank`)으로 넘기고, 숫자 인수의 빈 칸을 0으로 읽는다(`ABS(Z99)` = 0, `NOT` 빈 칸 = TRUE, `ISBLANK(범위)`). PD-476에서는 `ACCRINT`(기준 1~3·결제일>첫 이자일·`calc_method=FALSE`·단기/장기 준이표 구간)·`ODDFPRICE` 계열(말일 앵커 장기 단수기간 역산) 일수 계산, 통계·집계 함수의 생략 위치 인수(`Expr::Missing` → 0) 대 빈 셀(`Expr::Blank` → 무시)·`COUNT` 직접 스칼라 강제 변환, 오류 검사·추적 화살표 UI의 `#BLOCKED!`·`#CONNECT!` 인식을 함께 정합시켰다.
 
 27~30은 배열 인수가 들어갈 때만 새 길을 탄다. 한 칸 인수의 수식은 전과 같은 길이라 재계산 속도는 변하지 않는다.
 

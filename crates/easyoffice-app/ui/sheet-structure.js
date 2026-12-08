@@ -964,7 +964,18 @@
       return linked;
     }
 
-    return { run, bind, closeMenu, refreshSheetChrome, syncLayers, openHyperlink: () => linkUi.open(), autoLink, expandAfter: tableUi.expandAfter };
+    return {
+      run,
+      bind,
+      closeMenu,
+      refreshSheetChrome,
+      syncLayers,
+      refreshTrace: () => traceUi?.refresh?.(),
+      onCellsEvaluated: (options) => dataTableUi?.autoRecalculate?.(options),
+      openHyperlink: () => linkUi.open(),
+      autoLink,
+      expandAfter: tableUi.expandAfter,
+    };
   }
 
   host.__EASYOFFICE_CREATE_SHEET_STRUCTURE__ = createSheetStructure;

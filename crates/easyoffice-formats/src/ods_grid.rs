@@ -33,11 +33,13 @@ pub(crate) struct OdsCell<'a> {
     pub(crate) validation: Option<&'a str>,
     pub(crate) matrix: (Option<u32>, Option<u32>),
     pub(crate) link: Option<(Cow<'a, str>, Cow<'a, str>)>,
+    pub(crate) multi_op_formula: Option<String>,
 }
 
 /// Sink receiving ODS table structure and row events during a single XML walk.
 pub(crate) trait OdsSink {
     fn table(&mut self, attrs: &Attrs<'_>);
+    fn scenario(&mut self, _attrs: &Attrs<'_>) {}
     fn column(&mut self, _attrs: &Attrs<'_>) {}
     fn group(&mut self, _columns: bool, _display: bool, _open: bool) {}
     fn row_filtered(&mut self, _filtered: bool) {}
@@ -50,6 +52,10 @@ impl<A: OdsSink, B: OdsSink> OdsSink for (A, B) {
     fn table(&mut self, attrs: &Attrs<'_>) {
         self.0.table(attrs);
         self.1.table(attrs);
+    }
+    fn scenario(&mut self, attrs: &Attrs<'_>) {
+        self.0.scenario(attrs);
+        self.1.scenario(attrs);
     }
     fn column(&mut self, attrs: &Attrs<'_>) {
         self.0.column(attrs);
@@ -124,6 +130,7 @@ impl<'a> CellAccumulator<'a> {
             validation: None,
             matrix: (None, None),
             link: None,
+            multi_op_formula: None,
         };
         let mut fields = OdsCellFields::default();
         for (name, value) in attrs.iter_raw() {
@@ -264,6 +271,11 @@ impl<'a> CellAccumulator<'a> {
 
     fn finish(mut self, want_text: bool) -> OdsCell<'a> {
         if want_text && !self.cell.covered {
+            if let Some(raw_f) = self.fields.formula.as_deref() {
+                if raw_f.to_ascii_uppercase().contains("MULTIPLE.OPERATIONS(") {
+                    self.cell.multi_op_formula = self.fields.formula.take().map(Cow::into_owned);
+                }
+            }
             self.cell.kind = self.resolve_kind();
             self.cell.text = self.resolve_text();
         }
@@ -384,6 +396,10 @@ pub(crate) fn walk_ods<S: OdsSink>(
                 sink.group(name == "table:table-column-group", true, false);
             }
             XmlEvent::Start {
+                name: "table:scenario",
+                ref attrs,
+            } if table_nesting == 1 && row_repeat.is_none() => sink.scenario(attrs),
+            XmlEvent::Start {
                 name: "table:table-column",
                 ref attrs,
             } if !seen_row && row_repeat.is_none() => sink.column(attrs),
@@ -439,9 +455,20 @@ pub(crate) fn table_name(attrs: &Attrs<'_>) -> Option<String> {
     find("table:name").or_else(|| find("name"))
 }
 
+type MultiOpEntry = (u32, u32, crate::sheet_styling::ods_whatif::ParsedMultiOp);
+
 struct GridTextSink {
     sheets: OdsMultiUnpacked,
     name: String,
+    scenario_host_attr: Option<String>,
+    scenario_name_attr: Option<String>,
+    scenario_meta: Option<crate::sheet_styling::ods_whatif::OdsScenarioMeta>,
+    raw_table_idx: usize,
+    scenario_table_indices: Vec<usize>,
+    scenarios: Vec<crate::sheet_styling::ods_whatif::OdsScenarioEntry>,
+    cur_multi_ops: Vec<MultiOpEntry>,
+    cur_multi_op_overflow: bool,
+    table_multi_ops: Vec<(Vec<MultiOpEntry>, bool)>,
     cells: Vec<(u32, u32, String)>,
     current_row: u32,
     total_cells: usize,
@@ -456,6 +483,15 @@ impl GridTextSink {
         Self {
             sheets: Vec::new(),
             name: String::new(),
+            scenario_host_attr: None,
+            scenario_name_attr: None,
+            scenario_meta: None,
+            raw_table_idx: 0,
+            scenario_table_indices: Vec::new(),
+            scenarios: Vec::new(),
+            cur_multi_ops: Vec::new(),
+            cur_multi_op_overflow: false,
+            table_multi_ops: Vec::new(),
             cells: Vec::new(),
             current_row: 0,
             total_cells: 0,
@@ -482,7 +518,7 @@ impl GridTextSink {
                     "ODS 열 인덱스가 허용 범위를 초과했습니다.",
                 ));
             }
-            if let Some(text) = &cell.text {
+            if cell.text.is_some() || cell.multi_op_formula.is_some() {
                 for offset in 0..cell.col_repeat {
                     let r = cell.explicit_row.unwrap_or(target_row);
                     let c = cell
@@ -492,6 +528,31 @@ impl GridTextSink {
                     if r > OdfCodec::MAX_ROWS || c > OdfCodec::MAX_COLS {
                         return Err(ods_budget_error("ODS 셀 좌표가 허용 범위를 초과했습니다."));
                     }
+                    if let Some(raw_mo) = cell.multi_op_formula.as_deref() {
+                        if cell.text.is_none() {
+                            self.total_cells += 1;
+                            if self.total_cells > OdfCodec::MAX_CELLS {
+                                return Err(ods_budget_error(
+                                    "ODS 셀 개수가 허용 예산(200,000)을 초과했습니다.",
+                                ));
+                            }
+                        }
+                        if self.cur_multi_ops.len()
+                            >= crate::sheet_styling::sheet_whatif::MAX_SHEET_DATA_TABLE_CELLS
+                                as usize
+                        {
+                            self.cur_multi_op_overflow = true;
+                        } else if let Some(parsed) =
+                            crate::sheet_styling::ods_whatif::parse_multiple_operations(
+                                raw_mo, r, c,
+                            )
+                        {
+                            self.cur_multi_ops.push((r, c, parsed));
+                        }
+                    }
+                    let Some(text) = &cell.text else {
+                        continue;
+                    };
                     self.total_cells += 1;
                     if self.total_cells > OdfCodec::MAX_CELLS {
                         return Err(ods_budget_error(
@@ -536,8 +597,32 @@ impl GridTextSink {
 impl OdsSink for GridTextSink {
     fn table(&mut self, attrs: &Attrs<'_>) {
         self.name = table_name(attrs).unwrap_or_else(|| format!("Sheet{}", self.sheets.len() + 1));
+        self.scenario_host_attr = attrs
+            .iter_raw()
+            .find(|(n, _)| *n == "eo:scenario-host")
+            .map(|(_, v)| XmlSanitizer::unescape(v));
+        self.scenario_name_attr = attrs
+            .iter_raw()
+            .find(|(n, _)| *n == "eo:scenario-name")
+            .map(|(_, v)| XmlSanitizer::unescape(v));
+        self.scenario_meta = None;
+        self.cur_multi_ops = Vec::new();
+        self.cur_multi_op_overflow = false;
         self.cells = Vec::new();
         self.current_row = 0;
+    }
+
+    fn scenario(&mut self, attrs: &Attrs<'_>) {
+        if self.scenario_meta.is_none() {
+            let prev = self.sheets.len().checked_sub(1);
+            self.scenario_meta = Some(crate::sheet_styling::ods_whatif::parse_scenario_meta(
+                &self.name,
+                self.scenario_host_attr.as_deref(),
+                self.scenario_name_attr.as_deref(),
+                prev,
+                attrs,
+            ));
+        }
     }
 
     fn row(&mut self, repeat: u32, cells: &[OdsCell<'_>]) -> Result<(), EasyOfficeError> {
@@ -553,7 +638,7 @@ impl OdsSink for GridTextSink {
                     "ODS 열 반복 횟수가 허용 범위를 초과했습니다.",
                 ));
             }
-            if cell.text.is_some() {
+            if cell.text.is_some() || cell.multi_op_formula.is_some() {
                 last_populated = Some(index);
             }
         }
@@ -582,13 +667,22 @@ impl OdsSink for GridTextSink {
     }
 
     fn table_end(&mut self) {
+        let cur_idx = self.raw_table_idx;
+        self.raw_table_idx += 1;
         let name = std::mem::take(&mut self.name);
         let mut cells = std::mem::take(&mut self.cells);
+        let multi_ops = std::mem::take(&mut self.cur_multi_ops);
+        let multi_op_overflow = std::mem::take(&mut self.cur_multi_op_overflow);
         let spills = crate::normalize_spills(
             &std::mem::take(&mut self.spills),
             OdfCodec::MAX_ROWS + 1,
             OdfCodec::MAX_COLS + 1,
         );
+        if let Some(meta) = self.scenario_meta.take() {
+            self.scenario_table_indices.push(cur_idx);
+            self.scenarios.push((meta, cells));
+            return;
+        }
         if !spills.is_empty() {
             cells.retain(|(row, col, _)| {
                 let before = spills.partition_point(|r| r.row <= *row);
@@ -596,6 +690,7 @@ impl OdsSink for GridTextSink {
             });
         }
         self.table_spills.push(spills);
+        self.table_multi_ops.push((multi_ops, multi_op_overflow));
         self.sheets.push((name, cells));
     }
 }
@@ -636,8 +731,21 @@ pub(crate) fn read_ods_sheets_with_named(
     walk_ods(content_xml, true, date1904, &mut sinks, &mut budget)?;
     let (mut text, (style, validation)) = sinks;
     let table_spills = std::mem::take(&mut text.table_spills);
+    let table_multi_ops = std::mem::take(&mut text.table_multi_ops);
+    let scenarios = std::mem::take(&mut text.scenarios);
+    let scenario_indices = std::mem::take(&mut text.scenario_table_indices);
     let mut tables = with_rules(content_xml, style.into_tables(), validation);
-    for ((_, styling), spills) in tables.iter_mut().zip(table_spills) {
+    if !scenario_indices.is_empty() {
+        let mut idx = 0usize;
+        tables.retain(|_| {
+            let keep = scenario_indices.binary_search(&idx).is_err();
+            idx += 1;
+            keep
+        });
+    }
+    for (((_, styling), spills), (multi_ops, multi_op_overflow)) in
+        tables.iter_mut().zip(table_spills).zip(table_multi_ops)
+    {
         if !spills.is_empty() && !styling.cell_types.is_empty() {
             styling.cell_types.retain(|&packed, _| {
                 let (row, col) = crate::cell_type::unpack_cell_pos(packed);
@@ -646,7 +754,16 @@ pub(crate) fn read_ods_sheets_with_named(
             });
         }
         styling.spills = spills;
+        if multi_op_overflow {
+            styling.what_if.rejected = styling.what_if.rejected.saturating_add(1);
+        } else {
+            crate::sheet_styling::ods_whatif::build_ods_data_tables(
+                &multi_ops,
+                &mut styling.what_if,
+            );
+        }
     }
+    crate::sheet_styling::ods_whatif::attach_ods_scenarios(scenarios, &mut tables);
     Ok((text.into_sheets(), tables))
 }
 

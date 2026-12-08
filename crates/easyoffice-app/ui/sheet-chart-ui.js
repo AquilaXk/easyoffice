@@ -143,11 +143,80 @@
       kit.setChecked("sheet-chart-switch", Boolean(existing?.switchRowCol));
       kit.setVal("sheet-chart-alt", existing?.alt || "");
       host.__EASYOFFICE_SHEET_CHART_FORMAT__?.fillDialog(kit, existing);
+      renderComboRows(existing?.comboSeries);
       setStatus("");
 
       if (!kit.openDialog("sheet-chart-dialog")) return false;
       $("btn-sheet-chart-ok")?.focus?.();
       return true;
+    }
+
+    const COMBO_KIND_OPTIONS = [["column", "세로 막대형"], ["line", "꺾은선형"], ["area", "영역형"]];
+
+    function readComboRows() {
+      const list = $("sheet-chart-combo-list");
+      if (!list || $("sheet-chart-combo-wrap")?.hidden) return null;
+      const selects = list.querySelectorAll("select[data-combo-kind]");
+      if (selects.length === 0) return null;
+      const specs = [];
+      selects.forEach((sel, i) => {
+        const sec = $("sheet-chart-combo-sec-" + i);
+        specs.push({ kind: sel.value || (i === 0 ? "column" : "line"), secondaryAxis: Boolean(sec?.checked) });
+      });
+      return specs;
+    }
+
+    function renderComboRows(savedSpecs) {
+      const wrap = $("sheet-chart-combo-wrap");
+      const list = $("sheet-chart-combo-list");
+      if (!wrap || !list) return;
+      const isCombo = (kit.val("sheet-chart-type") || "column") === "combo";
+      wrap.hidden = !isCombo;
+      if (!isCombo) {
+        list.replaceChildren();
+        return;
+      }
+      const prev = savedSpecs || readComboRows() || [];
+      const sheet = getActiveSheetName();
+      const dataRange = kit.val("sheet-chart-range").trim();
+      const switchRowCol = kit.checked("sheet-chart-switch");
+      const derived = svgApi.deriveChartSeries({ chartType: "combo", dataRange, switchRowCol }, sheet, sheetDataStore);
+      const names = derived.length > 0 ? derived.map((s, i) => s.name || "계열 " + (i + 1)) : ["계열 1", "계열 2"];
+      list.replaceChildren();
+      names.forEach((name, i) => {
+        const spec = prev[i] || { kind: i === 0 ? "column" : "line", secondaryAxis: false };
+        const row = document.createElement("div");
+        row.className = "dialog-row";
+        const label = document.createElement("label");
+        label.className = "dialog-label";
+        label.htmlFor = "sheet-chart-combo-kind-" + i;
+        label.textContent = name;
+        const select = document.createElement("select");
+        select.id = "sheet-chart-combo-kind-" + i;
+        select.className = "sb-combo dialog-select";
+        select.setAttribute("data-combo-kind", String(i));
+        for (const [val, text] of COMBO_KIND_OPTIONS) {
+          const opt = document.createElement("option");
+          opt.value = val;
+          opt.textContent = text;
+          if (val === spec.kind) opt.selected = true;
+          select.appendChild(opt);
+        }
+        select.value = spec.kind;
+        const cbLabel = document.createElement("label");
+        cbLabel.className = "dialog-checkbox";
+        const cb = document.createElement("input");
+        cb.id = "sheet-chart-combo-sec-" + i;
+        cb.type = "checkbox";
+        cb.setAttribute("data-combo-sec", String(i));
+        cb.checked = Boolean(spec.secondaryAxis);
+        cbLabel.appendChild(cb);
+        cbLabel.appendChild(document.createTextNode(" 보조 축"));
+        row.appendChild(label);
+        row.appendChild(select);
+        row.appendChild(cbLabel);
+        list.appendChild(row);
+      });
     }
 
     async function handleSubmit() {
@@ -175,6 +244,8 @@
         setStatus(fmtRead.error);
         return;
       }
+      const comboSeries = chartType === "combo" ? readComboRows() : null;
+      const mergedFormat = comboSeries ? { ...(fmtRead.format || {}), comboSeries } : (fmtRead.format || {});
 
       const current = layoutApi.chartsOf(sheet);
       try {
@@ -197,7 +268,7 @@
           };
           if (alt) updated.alt = alt;
           else delete updated.alt;
-          fmtApi?.applyFormatToChart(updated, fmtRead.format);
+          fmtApi?.applyFormatToChart(updated, mergedFormat);
           if (series.length > 0) updated.series = series;
           else delete updated.series;
           nextCharts = current.slice();
@@ -214,7 +285,7 @@
             sheetName: sheet,
             sheetDataStore,
             existingCharts: current,
-            spec: { chartType, dataRange, title, legend, switchRowCol, alt, ...(fmtRead.format || {}) },
+            spec: { chartType, dataRange, title, legend, switchRowCol, alt, ...mergedFormat },
             anchorFromRect: (_l, _t, w, h) => anchorFromRect(baseLeft, baseTop, w, h),
           });
           nextCharts = [...current, created];
@@ -531,6 +602,9 @@
         kit.closeDialog("sheet-chart-dialog");
         if (id) void deleteChartById(id).catch(() => {});
       });
+      $("sheet-chart-type")?.addEventListener("change", () => renderComboRows());
+      $("sheet-chart-range")?.addEventListener("change", () => renderComboRows());
+      $("sheet-chart-switch")?.addEventListener("change", () => renderComboRows());
       const dialog = $("sheet-chart-dialog");
       dialog?.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" && (ev.target?.id === "sheet-chart-range" || ev.target?.id === "sheet-chart-heading")) {

@@ -71,6 +71,7 @@
   const BY_NAME_LOWER = new Set(Array.from(BY_NAME.keys(), (name) => name.toLowerCase()));
   const PT_PER_PX = 0.75;
   const MAX_CELLS = 500000;
+  const MAX_MERGE_FILE_BYTES = 10 * 1024 * 1024;
   const DEFAULT_NAME = "스타일 ";
 
   // The style keys of a cell style: what `format.editStyles` writes over a cell (`null` clears the key).
@@ -122,6 +123,7 @@
     let chosen = null;
     // The style being made or changed in the 스타일 dialog: its name, its format as an editor style object and the groups it carries.
     let draft = null;
+    let pendingMergeEntries = [];
 
     const isBuiltinName = (name) => BY_NAME.has(name);
     // The custom styles of the workbook: the entries of the list that are not the gallery's own.
@@ -308,29 +310,101 @@
         if (entry) openEditor(entry);
         else kit.note("sheet-cellstyle-status", chosen ? "수정은 사용 중인 스타일만 할 수 있습니다. 먼저 적용하세요" : "수정할 스타일을 고르세요");
       });
+      $("btn-sheet-cellstyle-merge")?.addEventListener("click", openMergeDialog);
+      $("btn-sheet-cellstyle-merge-pick")?.addEventListener("click", () => $("sheet-cellstyle-merge-file")?.click());
+      $("sheet-cellstyle-merge-file")?.addEventListener("change", (ev) => {
+        const file = ev.target?.files?.[0];
+        if (file) void loadMergeFile(file);
+        if (ev.target) ev.target.value = "";
+      });
+      $("btn-sheet-cellstyle-merge-ok")?.addEventListener("click", () => void confirmMergeDialog());
       $("btn-sheet-cellstyle-delete").addEventListener("click", () => void remove(chosen));
       $("btn-sheet-newcellstyle-ok").addEventListener("click", () => void applyEditor());
-      // 서식…: opens 셀 서식 without permanently mutating the active cell; restores the cell's prior style once closed.
+      // 서식… (PD-476): opens style-dedicated 셀 서식 editing `draft.style` directly without touching active cells or undo.
       $("btn-sheet-newcellstyle-format").addEventListener("click", () => {
-        const dialog = $("sheet-numfmt-dialog");
-        const sheet = getActiveSheetName();
-        const sel = getSelection();
-        const ref = gridUtils.refOf(sel.ar, sel.ac);
-        const origStyle = sheetDataStore?.[sheet]?.[ref]?.style ? { ...sheetDataStore[sheet][ref].style } : null;
-        dialog?.addEventListener("close", () => {
-          if (!draft) return;
-          draft.style = activeCellStyle();
-          if (styleCodec?.patchCell && sheetDataStore?.[sheet]) {
-            styleCodec.patchCell(sheetDataStore[sheet], ref, (st) => {
-              for (const k of Object.keys(st)) delete st[k];
-              if (origStyle) Object.assign(st, origStyle);
-            });
-            refreshWindowFromModel?.();
-          }
-        }, { once: true });
-        document.querySelector('[data-sheet-numfmt="dialog"]')?.click();
+        if (!draft) return;
+        const opener = host.__EASYOFFICE_SHEET_NUMFMT_DIALOG__?.openForStyle;
+        if (typeof opener === "function") {
+          opener(draft.style, (nextStyle) => {
+            if (draft) draft.style = nextStyle;
+          });
+        }
       });
       return true;
+    }
+
+    function openMergeDialog() {
+      pendingMergeEntries = [];
+      const bookEl = $("sheet-cellstyle-merge-book");
+      if (bookEl) bookEl.textContent = "선택된 파일 없음";
+      kit.setChecked("sheet-cellstyle-merge-overwrite", false);
+      kit.note("sheet-cellstyle-merge-status", "");
+      kit.openDialog("sheet-cellstyle-merge-dialog");
+      return true;
+    }
+
+    async function loadMergeFile(file) {
+      pendingMergeEntries = [];
+      if (!file) return false;
+      const ext = String(file.name || "").split(".").pop()?.toLowerCase() ?? "";
+      if (ext !== "xlsx" && ext !== "ods") {
+        kit.note("sheet-cellstyle-merge-status", "XLSX 또는 ODS 파일만 병합할 수 있습니다");
+        return false;
+      }
+      if (typeof file.size === "number" && file.size > MAX_MERGE_FILE_BYTES) {
+        kit.note("sheet-cellstyle-merge-status", "파일 크기가 상한(10 MiB)을 초과했습니다");
+        return false;
+      }
+      const invoke = deps.invokeIpc || host.__EASYOFFICE_INVOKE_BACKEND__;
+      if (typeof invoke !== "function") {
+        kit.note("sheet-cellstyle-merge-status", "통합 문서를 읽지 못했습니다");
+        return false;
+      }
+      kit.note("sheet-cellstyle-merge-status", "읽는 중…");
+      try {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        if (bytes.byteLength === 0 || bytes.byteLength > MAX_MERGE_FILE_BYTES) {
+          kit.note("sheet-cellstyle-merge-status", "파일 크기가 상한(10 MiB)을 초과했습니다");
+          return false;
+        }
+        const encodeB64 = host.__EASYOFFICE_SHEET_UTILS__?.bytesToBase64;
+        if (typeof encodeB64 !== "function") {
+          kit.note("sheet-cellstyle-merge-status", "통합 문서를 읽지 못했습니다");
+          return false;
+        }
+        const reply = await invoke("convert_document_format", JSON.stringify({
+          action: "decode",
+          fileName: file.name,
+          sourceBase64: encodeB64(bytes),
+        }));
+        if (!reply || (reply.status && reply.status !== "OK") || (reply.module && reply.module !== "SHEET")) {
+          kit.note("sheet-cellstyle-merge-status", reply?.error || "통합 문서를 읽지 못했습니다");
+          return false;
+        }
+        const entries = Array.isArray(reply.cellStyles) ? reply.cellStyles : [];
+        pendingMergeEntries = entries;
+        const bookEl = $("sheet-cellstyle-merge-book");
+        if (bookEl) bookEl.textContent = file.name + " (" + entries.length + "개)";
+        kit.note("sheet-cellstyle-merge-status", entries.length > 0 ? "" : "병합할 셀 스타일이 없습니다");
+        return entries.length > 0;
+      } catch {
+        kit.note("sheet-cellstyle-merge-status", "통합 문서를 읽지 못했습니다");
+        return false;
+      }
+    }
+
+    async function confirmMergeDialog() {
+      if (pendingMergeEntries.length === 0) {
+        kit.note("sheet-cellstyle-merge-status", "병합할 통합 문서 파일을 먼저 선택하세요");
+        return false;
+      }
+      const overwrite = kit.checked("sheet-cellstyle-merge-overwrite");
+      const added = await mergeStyles(pendingMergeEntries, { overwrite });
+      pendingMergeEntries = [];
+      kit.closeDialog("sheet-cellstyle-merge-dialog");
+      kit.note("sheet-cellstyle-status", added > 0 ? "셀 스타일 병합: " + added + "개" : "새로 병합된 스타일이 없습니다");
+      return added > 0;
     }
 
     // 삭제: removes the style from the workbook list and clears its name across ALL sheets in one undoable step.
@@ -452,7 +526,7 @@
       return Boolean(done);
     }
 
-    return { open, apply, openEditor, applyEditor, remove, mergeStyles, actions: { "cell-styles": () => Promise.resolve(open()) } };
+    return { open, apply, openEditor, applyEditor, remove, mergeStyles, openMergeDialog, actions: { "cell-styles": () => Promise.resolve(open()) } };
   }
 
   host.__EASYOFFICE_SHEET_CELL_STYLES__ = Object.freeze({ GROUPS, BY_NAME, keysOf, mix });

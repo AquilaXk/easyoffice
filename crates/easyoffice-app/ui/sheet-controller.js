@@ -137,7 +137,7 @@
       return Boolean(ae?.tagName === "TD" && ae.dataset?.cell);
     }
 
-    let refocusAfterRender = false, rulesUi = null, lookOps = null, chartUi = null, syncObjectLayers = null;
+    let refocusAfterRender = false, rulesUi = null, lookOps = null, chartUi = null, structure = null, syncObjectLayers = null;
     // `input` is created right below; the grid only calls these hooks after both exist.
     const grid = host.__EASYOFFICE_CREATE_SHEET_GRID__({
       document,
@@ -297,6 +297,7 @@
         else if (document.activeElement === td) ensureSheetCellFocusEntry(td, getActiveSheetName());
       });
       chartUi?.syncLayer();
+      structure?.refreshTrace?.();
     }
 
     // `keepExtent`: the used extent is the one `noteCellsRestored` keeps, not read again from every cell.
@@ -414,6 +415,8 @@
         if (!liveEval) {
           if (force === "all" || !calcApi?.isManual?.()) calcApi?.clearPending(document);
           chartUi?.syncLayer();
+          structure?.refreshTrace?.();
+          if (!options.skipDataTableRecalc) await structure?.onCellsEvaluated?.(options);
           return;
         }
         if (prevValues) restoreUnallowedFormulaValues(sheetDataStore, prevValues, allowTarget);
@@ -495,6 +498,10 @@
           }
         }
         refreshFocusedSheetCellPendingSnapshot();
+        structure?.refreshTrace?.();
+        if (rpcRes?.timedOut !== true && !options.skipDataTableRecalc) {
+          await structure?.onCellsEvaluated?.(options);
+        }
       };
       return trackSheetAsyncWork(run());
     }
@@ -698,7 +705,7 @@
       call: sheetStoreHelpers.callSheetAction,
       onFilled: () => grid.repaintNumFmt(),
     });
-    const structure = host.__EASYOFFICE_CREATE_SHEET_STRUCTURE__({
+    structure = host.__EASYOFFICE_CREATE_SHEET_STRUCTURE__({
       gridUtils, applyCellEdits, document, sheetDataStore, sheetRowCounts, sheetStoreHelpers, grid,
       getActiveSheetName, getActiveModule, getSheetRowCount,
       getRange: () => input.getRange(),

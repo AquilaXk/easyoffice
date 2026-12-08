@@ -4021,6 +4021,10 @@
             </select>
           </div>
           <div class="dialog-row"><label class="dialog-label" for="sheet-chart-range">데이터 범위</label><input id="sheet-chart-range" type="text" class="dialog-text-input" maxlength="255" autocomplete="off" spellcheck="false" /></div>
+          <div id="sheet-chart-combo-wrap" class="dialog-stack" hidden>
+            <span class="dialog-label">계열별 차트 종류</span>
+            <div id="sheet-chart-combo-list" class="dialog-stack"></div>
+          </div>
           <div class="dialog-row"><label class="dialog-label" for="sheet-chart-heading">차트 제목</label><input id="sheet-chart-heading" type="text" class="dialog-text-input" maxlength="160" autocomplete="off" /></div>
           <div class="dialog-row">
             <label class="dialog-label" for="sheet-chart-legend">범례</label>
@@ -4445,8 +4449,29 @@
         <div class="dialog-footer">
           <button id="btn-sheet-cellstyle-new" type="button" class="dialog-btn">새 셀 스타일…</button>
           <button id="btn-sheet-cellstyle-edit" type="button" class="dialog-btn">수정…</button>
+          <button id="btn-sheet-cellstyle-merge" type="button" class="dialog-btn">스타일 병합…</button>
           <button id="btn-sheet-cellstyle-delete" type="button" class="dialog-btn">삭제</button>
           <button id="btn-sheet-cellstyle-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-cellstyle-merge-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-cellstyle-merge-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-cellstyle-merge-title">스타일 병합</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row">
+            <span class="dialog-label">통합 문서</span>
+            <button id="btn-sheet-cellstyle-merge-pick" type="button" class="dialog-btn">파일 선택…</button>
+            <input id="sheet-cellstyle-merge-file" type="file" accept=".xlsx,.ods" hidden aria-label="병합할 통합 문서 파일" />
+          </div>
+          <div class="dialog-status-row"><span id="sheet-cellstyle-merge-book" class="dialog-status">선택된 파일 없음</span></div>
+          <label class="dialog-checkbox"><input id="sheet-cellstyle-merge-overwrite" type="checkbox" /> 이름이 같은 스타일 덮어쓰기</label>
+          <div class="dialog-status-row"><span id="sheet-cellstyle-merge-status" class="dialog-status" role="status"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-cellstyle-merge-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
           <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
@@ -4533,9 +4558,31 @@
           <button id="btn-sheet-scenario-add" type="button" class="dialog-btn">추가</button>
           <button id="btn-sheet-scenario-delete" type="button" class="dialog-btn">삭제</button>
           <button id="btn-sheet-scenario-edit" type="button" class="dialog-btn">편집</button>
+          <button id="btn-sheet-scenario-merge" type="button" class="dialog-btn">병합…</button>
           <button id="btn-sheet-scenario-summary" type="button" class="dialog-btn">요약</button>
           <button id="btn-sheet-scenario-show" type="button" class="dialog-btn dialog-btn-primary">표시</button>
           <button type="button" class="dialog-btn" data-dialog-close>닫기</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-scenario-merge-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-scenario-merge-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-scenario-merge-title">시나리오 병합</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row">
+            <span class="dialog-label">통합 문서(B):</span>
+            <button id="btn-sheet-scenario-merge-pick" type="button" class="dialog-btn">파일 선택…</button>
+            <button id="btn-sheet-scenario-merge-current" type="button" class="dialog-btn">현재 통합 문서</button>
+            <input id="sheet-scenario-merge-file" type="file" accept=".xlsx,.ods" hidden aria-label="병합할 통합 문서 파일" />
+          </div>
+          <div class="dialog-status-row"><span id="sheet-scenario-merge-book" class="dialog-status">현재 통합 문서</span></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-scenario-merge-sheet">시트(S):</label><select id="sheet-scenario-merge-sheet" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-status-row"><span id="sheet-scenario-merge-status" class="dialog-status" role="status"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-scenario-merge-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
     </dialog>
@@ -4578,6 +4625,11 @@
       <div class="dialog-wrap">
         <div class="dialog-title"><span id="sheet-scenario-summary-title">시나리오 요약</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
         <div class="dialog-body">
+          <div class="dialog-stack" role="group" aria-label="보고서 종류">
+            <span class="dialog-label">보고서 종류</span>
+            <label class="dialog-checkbox"><input id="sheet-scenario-type-summary" type="radio" name="sheet-scenario-report-type" checked /> 시나리오 요약(S)</label>
+            <label class="dialog-checkbox"><input id="sheet-scenario-type-pivot" type="radio" name="sheet-scenario-report-type" /> 시나리오 피벗 테이블 보고서(P)</label>
+          </div>
           <div class="dialog-row"><label class="dialog-label" for="sheet-scenario-results">결과 셀(R):</label><input id="sheet-scenario-results" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
           <p id="sheet-scenario-summary-status" class="dialog-pdf-note" role="status"></p>
         </div>
@@ -4608,13 +4660,31 @@
             <button id="btn-sheet-solver-c-delete" type="button" class="dialog-btn">삭제(D)</button>
           </div>
           <label class="dialog-checkbox"><input id="sheet-solver-neg" type="checkbox" /> 제한되지 않는 변수를 음이 아닌 수로 설정(K)</label>
-          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-method">해법 선택(E):</label><select id="sheet-solver-method" class="sb-combo dialog-select"></select></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-method">해법 선택(E):</label><select id="sheet-solver-method" class="sb-combo dialog-select"></select><button id="btn-sheet-solver-options" type="button" class="dialog-btn">옵션…</button></div>
           <p id="sheet-solver-status" class="dialog-pdf-note" role="status"></p>
         </div>
         <div class="dialog-footer">
           <button id="btn-sheet-solver-ok" type="button" class="dialog-btn dialog-btn-primary">해결(S)</button>
           <button id="btn-sheet-solver-stop" type="button" class="dialog-btn" hidden>중지</button>
           <button type="button" class="dialog-btn" data-dialog-close>닫기(O)</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="sheet-solver-options-dialog" class="tool-dialog sheet-rule-dialog" aria-labelledby="sheet-solver-options-title">
+      <div class="dialog-wrap">
+        <div class="dialog-title"><span id="sheet-solver-options-title">옵션</span><button type="button" class="dialog-close" data-dialog-close aria-label="닫기">&times;</button></div>
+        <div class="dialog-body">
+          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-opt-precision">제한 조건 정밀도(P):</label><input id="sheet-solver-opt-precision" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <label class="dialog-checkbox"><input id="sheet-solver-opt-autoscale" type="checkbox" /> 자동 배율 사용(U)</label>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-opt-iterations">반복(I):</label><input id="sheet-solver-opt-iterations" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-opt-int-tol">정수 최적성(%)(O):</label><input id="sheet-solver-opt-int-tol" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-row"><label class="dialog-label" for="sheet-solver-opt-convergence">수렴(C):</label><input id="sheet-solver-opt-convergence" class="dialog-text-input" type="text" autocomplete="off" spellcheck="false" /></div>
+          <div class="dialog-status-row"><span id="sheet-solver-options-status" class="dialog-status" role="status"></span></div>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-sheet-solver-options-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>
+          <button type="button" class="dialog-btn" data-dialog-close>취소</button>
         </div>
       </div>
     </dialog>
@@ -4626,6 +4696,14 @@
           <p id="sheet-solver-result-text" class="dialog-pdf-note" role="status"></p>
           <label class="dialog-checkbox"><input id="sheet-solver-keep" type="radio" name="sheet-solver-result" checked />해 보존(K)</label>
           <label class="dialog-checkbox"><input id="sheet-solver-restore" type="radio" name="sheet-solver-result" />원래 값 복원(R)</label>
+          <div class="dialog-stack" role="group" aria-label="보고서">
+            <span class="dialog-label">보고서</span>
+            <div class="dialog-row">
+              <label class="dialog-checkbox"><input id="sheet-solver-rep-answer" type="checkbox" /> 응답</label>
+              <label class="dialog-checkbox"><input id="sheet-solver-rep-sensitivity" type="checkbox" /> 민감도</label>
+              <label class="dialog-checkbox"><input id="sheet-solver-rep-limits" type="checkbox" /> 한계</label>
+            </div>
+          </div>
         </div>
         <div class="dialog-footer">
           <button id="btn-sheet-solver-result-ok" type="button" class="dialog-btn dialog-btn-primary">확인</button>

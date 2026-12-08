@@ -22,24 +22,31 @@ struct Shared<'m, 'a> {
     model: &'m mut Model<'a>,
     x: Vec<f64>,
     out: Vec<f64>,
+    max_points: u64,
+    scales: Vec<f64>,
     error: Option<WhatIfError>,
 }
 
 impl Shared<'_, '_> {
-    fn outputs(&mut self, x: &[f64]) -> Option<&[f64]> {
+    fn outputs(&mut self, scaled_x: &[f64]) -> Option<&[f64]> {
         if self.error.is_some() {
             return None;
         }
-        if self.out.is_empty() || self.x != x {
-            if self.model.points >= MAX_GRG_POINTS {
+        let unscaled: Vec<f64> = scaled_x
+            .iter()
+            .zip(&self.scales)
+            .map(|(&v, &s)| v * s)
+            .collect();
+        if self.out.is_empty() || self.x != unscaled {
+            if self.model.points >= self.max_points {
                 self.error = Some(WhatIfError::Limit(
                     "해 찾기: 계산한 점이 한도를 넘었습니다.".to_string(),
                 ));
                 return None;
             }
-            match self.model.at(x) {
+            match self.model.at(&unscaled) {
                 Ok(out) => {
-                    self.x = x.to_vec();
+                    self.x = unscaled;
                     self.out = out;
                 }
                 Err(err) => {
@@ -88,9 +95,28 @@ pub(super) fn solve(
     } else {
         -PENALTY
     };
-    let bounds = vec![(lower, PENALTY); model.vars.len()];
-    let start: Vec<f64> = model.start.iter().map(|v| v.max(lower)).collect();
+    let scales: Vec<f64> = if problem.options.auto_scaling {
+        model.start.iter().map(|v| v.abs().max(1.0)).collect()
+    } else {
+        vec![1.0; model.vars.len()]
+    };
+    let bounds: Vec<(f64, f64)> = scales.iter().map(|&s| (lower / s, PENALTY / s)).collect();
+    let start: Vec<f64> = model
+        .start
+        .iter()
+        .zip(&scales)
+        .map(|(&v, &s)| (v.max(lower)) / s)
+        .collect();
     let rho: Vec<f64> = start.iter().map(|v| 0.5 * v.abs().max(1.0)).collect();
+    let max_points =
+        (u64::from(problem.options.max_iterations).saturating_mul(20)).min(MAX_GRG_POINTS);
+    let conv_tol = problem.options.convergence.clamp(1e-12, CONVERGED);
+    let feas_tol = problem.options.precision.max(FEASIBLE_TOL);
+    let initial_out = if problem.include_report {
+        Some(model.at(&model.start.clone())?)
+    } else {
+        None
+    };
     let rows: Vec<(usize, Relation, Side, bool)> = model
         .rows
         .iter()
@@ -104,6 +130,8 @@ pub(super) fn solve(
         model,
         x: Vec::new(),
         out: Vec::new(),
+        max_points,
+        scales: scales.clone(),
         error: None,
     });
     let objective = |x: &[f64], _: &mut ()| match shared.borrow_mut().outputs(x) {
@@ -124,21 +152,27 @@ pub(super) fn solve(
         .collect();
     let cons_refs: Vec<&dyn Func<()>> = cons.iter().map(|c| c.as_ref()).collect();
     let tols = StopTols {
-        ftol_rel: CONVERGED,
-        xtol_rel: CONVERGED,
+        ftol_rel: conv_tol,
+        xtol_rel: conv_tol,
         ..StopTols::default()
     };
     let mut x = start;
     let mut previous = f64::INFINITY;
     let mut status = SolveStatus::LimitReached;
     loop {
+        let remaining = max_points.saturating_sub(shared.borrow().model.points);
+        if remaining == 0 {
+            status = SolveStatus::LimitReached;
+            break;
+        }
+        let chunk = CHUNK_EVALS.min(remaining as usize);
         let result = minimize(
             objective,
             &x,
             &bounds,
             &cons_refs,
             (),
-            CHUNK_EVALS,
+            chunk,
             RhoBeg::Set(rho.clone()),
             Some(tols.clone()),
         );
@@ -150,7 +184,7 @@ pub(super) fn solve(
         if shared.borrow().error.is_some() {
             break;
         }
-        if finished || (previous - value).abs() <= CONVERGED * (1.0 + value.abs()) {
+        if finished || (previous - value).abs() <= conv_tol * (1.0 + value.abs()) {
             status = SolveStatus::Converged;
             break;
         }
@@ -160,25 +194,58 @@ pub(super) fn solve(
     drop(cons_refs);
     drop(cons);
     let model = shared.into_inner().model;
+    let unscaled_x: Vec<f64> = x.iter().zip(&scales).map(|(&v, &s)| v * s).collect();
     match error {
-        Some(WhatIfError::Cancelled) => return Ok(outcome(model, SolveStatus::Cancelled, x, None)),
+        Some(WhatIfError::Cancelled) => {
+            return Ok(outcome(
+                model,
+                SolveStatus::Cancelled,
+                unscaled_x,
+                None,
+                None,
+            ))
+        }
         Some(WhatIfError::Limit(_)) => status = SolveStatus::LimitReached,
         Some(err) => return Err(err),
         None => {}
     }
-    let out = match model.at(&x) {
+    let out = match model.at(&unscaled_x) {
         Ok(out) => out,
-        Err(WhatIfError::Cancelled) => return Ok(outcome(model, SolveStatus::Cancelled, x, None)),
+        Err(WhatIfError::Cancelled) => {
+            return Ok(outcome(
+                model,
+                SolveStatus::Cancelled,
+                unscaled_x,
+                None,
+                None,
+            ))
+        }
         Err(err) => return Err(err),
     };
-    if status == SolveStatus::Converged && !model.feasible(&out, FEASIBLE_TOL) {
+    if status == SolveStatus::Converged && !model.feasible(&out, feas_tol) {
         status = SolveStatus::Infeasible;
     }
+    let report = if problem.include_report
+        && matches!(status, SolveStatus::Converged | SolveStatus::LimitReached)
+    {
+        let init = initial_out.as_deref().unwrap_or(&out);
+        Some(super::report::build_report(
+            model,
+            problem,
+            init,
+            &unscaled_x,
+            &out,
+            None,
+        ))
+    } else {
+        None
+    };
     Ok(outcome(
         model,
         status,
-        x,
+        unscaled_x,
         Some(out[0]).filter(|v| v.is_finite()),
+        report,
     ))
 }
 
@@ -187,11 +254,13 @@ fn outcome(
     status: SolveStatus,
     values: Vec<f64>,
     objective: Option<f64>,
+    report: Option<super::SolverReport>,
 ) -> SolveOutcome {
     SolveOutcome {
         status,
         values,
         objective,
         points: model.points,
+        report,
     }
 }

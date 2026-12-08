@@ -127,6 +127,7 @@ test("the hidden input accepts exactly the supported extensions", async () => {
   assert.deepEqual(allInputs.map((m) => m[1]), [
     "file-open-input", "doc-image-input", "sheet-image-file-input", "slide-image-file-input",
     "slide-video-file-input", "slide-audio-file-input", "pages-insp-imgfill-file", "conv-source-file",
+    "sheet-cellstyle-merge-file", "sheet-scenario-merge-file",
     "sheet-bg-file", "doc-mailmerge-file-input", "doc-template-file-input", "slide-fmt-fill-pic", "slide-bg-file-input", "slide-trans-sound-file",
   ]);
   const mediaInputs = allInputs.filter((m) => m[1] === "slide-video-file-input" || m[1] === "slide-audio-file-input");
@@ -136,6 +137,8 @@ test("the hidden input accepts exactly the supported extensions", async () => {
   for (const [, , accept] of imageInputs) assert.equal(accept, ".png,.jpg,.jpeg,image/png,image/jpeg");
   const specializedAccepts = new Map([
     ["pages-insp-imgfill-file", "image/png,image/jpeg,image/webp"],
+    ["sheet-cellstyle-merge-file", ".xlsx,.ods"],
+    ["sheet-scenario-merge-file", ".xlsx,.ods"],
     ["doc-mailmerge-file-input", ".csv,.tsv,.json,.xlsx"],
     ["doc-template-file-input", ".dotx,.docx"],
     ["slide-trans-sound-file", ".wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4"], // PD-443: the transition sound picker

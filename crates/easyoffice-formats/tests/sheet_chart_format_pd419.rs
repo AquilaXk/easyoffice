@@ -52,6 +52,7 @@ fn chart_axis_titles_bounds_gridlines_and_data_labels_round_trip_through_xlsx() 
                     show_data_labels: true,
                     show_data_label_cat: true,
                     show_data_label_pct: false,
+                    combo_series: Vec::new(),
                 },
                 ..SheetChart::default()
             },
@@ -71,6 +72,7 @@ fn chart_axis_titles_bounds_gridlines_and_data_labels_round_trip_through_xlsx() 
                     show_data_labels: true,
                     show_data_label_cat: false,
                     show_data_label_pct: false,
+                    combo_series: Vec::new(),
                 },
                 ..SheetChart::default()
             },
@@ -227,6 +229,7 @@ fn pdf_chart_renders_data_labels_and_clamps_bounds_for_all_chart_kinds() {
             show_data_labels: true,
             show_data_label_cat: pct,
             show_data_label_pct: pct,
+            combo_series: Vec::new(),
         },
         ..SheetChart::default()
     };
@@ -579,6 +582,7 @@ fn pdf_chart_extreme_bounds_and_cell_values_emit_no_nan_or_inf() {
                     show_data_labels: true,
                     show_data_label_cat: false,
                     show_data_label_pct: false,
+                    combo_series: Vec::new(),
                 },
                 ..SheetChart::default()
             };

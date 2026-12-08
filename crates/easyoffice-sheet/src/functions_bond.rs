@@ -342,29 +342,6 @@ fn signed_30e_360_days(start: i64, end: i64) -> f64 {
     ((ey - sy) * 360 + (em - sm) * 30 + (ed0.min(30) - sd0.min(30))) as f64
 }
 
-fn quasi_coupon_bounds(
-    anchor: i64,
-    target: i64,
-    step_months: i64,
-    snap_eom: bool,
-) -> Fallible<(i64, i64)> {
-    let mut cur = anchor;
-    let mut prev = target;
-    for _ in 0..=(MAX_COUPON_PERIODS + 1) {
-        let reached = if step_months > 0 {
-            cur >= target
-        } else {
-            cur <= target
-        };
-        if reached {
-            return Ok((cur, prev));
-        }
-        prev = cur;
-        cur = shift_months_eom_checked(cur, step_months, snap_eom)?;
-    }
-    Err(FormulaError::Num)
-}
-
 fn accrued_numerator_days(start: i64, end: i64, basis: i64) -> f64 {
     match basis {
         0 => days_30_360_nasd(start, end, false),
@@ -373,29 +350,14 @@ fn accrued_numerator_days(start: i64, end: i64, basis: i64) -> f64 {
     }
 }
 
-fn quasi_period_length(
-    start: i64,
-    end: i64,
-    frequency: i64,
-    basis: i64,
-    is_leading_tail: bool,
-) -> Fallible<f64> {
+fn quasi_period_length(start: i64, end: i64, frequency: i64, basis: i64) -> f64 {
     let freq_f = frequency as f64;
     match basis {
-        0 if is_leading_tail => Ok(days_30_360_nasd(start, end, true)),
-        0 | 2 => Ok(360.0 / freq_f),
-        3 => Ok(365.0 / freq_f),
-        4 if is_leading_tail => Ok(signed_30e_360_days(start, end)),
-        4 => Ok(360.0 / freq_f),
-        _ => {
-            if is_leading_tail {
-                Ok((end - start) as f64)
-            } else {
-                let step = -(12 / frequency);
-                let (pcd, ncd) = quasi_coupon_bounds(end, start, step, is_sheet_month_end(end))?;
-                Ok((ncd - pcd) as f64)
-            }
-        }
+        0 => days_30_360_nasd(start, end, true),
+        1 => (end - start) as f64,
+        2 => 360.0 / freq_f,
+        3 => 365.0 / freq_f,
+        _ => signed_30e_360_days(start, end),
     }
 }
 
@@ -417,33 +379,58 @@ fn compute_accrued_interest(
     let period_months = 12 / frequency;
     let freq_f = frequency as f64;
     let snap_eom = is_sheet_month_end(first_interest);
-
-    let first_quasi_start = shift_months_eom_checked(first_interest, -period_months, snap_eom)?;
-    let anchor_start = if settlement > first_interest && calc_from_issue {
-        quasi_coupon_bounds(first_interest, settlement, period_months, snap_eom)?.1
+    let accrual_start = if settlement > first_interest && !calc_from_issue {
+        first_interest
     } else {
-        first_quasi_start
+        issue
     };
+    if accrual_start >= settlement {
+        return Ok(0.0);
+    }
 
-    let head_start = issue.max(anchor_start);
-    let head_num = accrued_numerator_days(head_start, settlement, basis);
-    let head_den = quasi_period_length(first_quasi_start, first_interest, frequency, basis, false)?;
-    let mut period_fractions = head_num / head_den;
+    // Find the quasi-coupon index k (relative to first_interest) whose date is the smallest >= settlement.
+    let mut k: i64 = 0;
+    let mut q_hi = first_interest;
+    if settlement > first_interest {
+        for _ in 0..=(MAX_COUPON_PERIODS + 2) {
+            if q_hi >= settlement {
+                break;
+            }
+            k += 1;
+            q_hi = shift_months_eom_checked(first_interest, k * period_months, snap_eom)?;
+        }
+        if q_hi < settlement {
+            return Err(FormulaError::Num);
+        }
+    } else {
+        for _ in 0..=(MAX_COUPON_PERIODS + 2) {
+            let prev = shift_months_eom_checked(first_interest, (k - 1) * period_months, snap_eom)?;
+            if prev < settlement {
+                break;
+            }
+            k -= 1;
+            q_hi = prev;
+        }
+    }
 
-    let full_weight = if calc_from_issue { 1.0 } else { 0.0 };
-    let mut cur_end = anchor_start;
+    let mut period_fractions = 0.0;
+    let mut cur_end = q_hi;
     let mut walked = 0_i64;
-    while cur_end > issue {
+    while cur_end > accrual_start {
         walked += 1;
         if walked > MAX_COUPON_PERIODS + 2 {
             return Err(FormulaError::Num);
         }
-        let cur_start = shift_months_eom_checked(cur_end, -period_months, snap_eom)?;
-        if issue <= cur_start {
-            period_fractions += full_weight;
-        } else {
-            let numer = accrued_numerator_days(issue, cur_end, basis);
-            let denom = quasi_period_length(cur_start, cur_end, frequency, basis, true)?;
+        k -= 1;
+        let cur_start = shift_months_eom_checked(first_interest, k * period_months, snap_eom)?;
+        let lo = accrual_start.max(cur_start);
+        let hi = settlement.min(cur_end);
+        if lo < hi {
+            let numer = accrued_numerator_days(lo, hi, basis);
+            let denom = quasi_period_length(cur_start, cur_end, frequency, basis);
+            if denom <= 0.0 || !denom.is_finite() {
+                return Err(FormulaError::Num);
+            }
             period_fractions += numer / denom;
         }
         cur_end = cur_start;

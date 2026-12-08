@@ -24,8 +24,22 @@ pub(crate) fn warn_unsaved_sheet_objects(
         ),
         ("메모", count(|st| st.notes.len())),
         ("피벗 테이블", count(|st| st.pivots.len())),
-        ("시나리오", count(|st| st.what_if.scenarios.len())),
-        ("데이터 테이블", count(|st| st.what_if.data_tables.len())),
+        (
+            "시나리오",
+            if label == "ODS" {
+                0
+            } else {
+                count(|st| st.what_if.scenarios.len())
+            },
+        ),
+        (
+            "데이터 테이블",
+            if label == "ODS" {
+                0
+            } else {
+                count(|st| st.what_if.data_tables.len())
+            },
+        ),
         (
             "피벗 슬라이서",
             count(|st| st.pivots.iter().map(|p| p.slicers.len()).sum()),

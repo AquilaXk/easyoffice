@@ -9,7 +9,7 @@
 
   const MAX_SCANNED_CELLS = 400000;
   const MAX_LISTED = 1000;
-  const ERROR_RE = /^#(?:DIV\/0!|N\/A|NAME\?|NULL!|NUM!|REF!|VALUE!|SPILL!|CALC!)$/;
+  const ERROR_RE = /^#(?:DIV\/0!|N\/A|NAME\?|NULL!|NUM!|REF!|VALUE!|SPILL!|CALC!|BLOCKED!|CONNECT!)$/;
   // What each error value says, after the help page of the error values.
   const EXPLAIN = {
     "#DIV/0!": "수식이 0이나 빈 셀로 나눕니다.",
@@ -21,6 +21,8 @@
     "#VALUE!": "수식에 데이터 형식이 맞지 않는 셀이 있습니다.",
     "#SPILL!": "수식 결과를 채울 자리가 비어 있지 않습니다.",
     "#CALC!": "수식을 계산하지 못했습니다.",
+    "#BLOCKED!": "보안 설정에 따라 수식 계산이 차단되었습니다.",
+    "#CONNECT!": "외부 데이터 원본에 연결할 수 없습니다.",
   };
   const MESSAGES = {
     none: "오류 검사: 오류가 없음",

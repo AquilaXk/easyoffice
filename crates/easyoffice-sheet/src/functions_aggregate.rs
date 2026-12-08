@@ -338,6 +338,9 @@ impl SheetEngine {
             }
             return Ok(());
         }
+        if matches!(arg.peeled(), Expr::Missing) {
+            return on_val(&V::Number(0.0), false);
+        }
         let val = match self.eval_arg_val(arg, ctx, depth) {
             Ok(v) => v,
             Err(e) => V::Error(e),

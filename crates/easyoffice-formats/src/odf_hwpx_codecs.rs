@@ -376,6 +376,8 @@ impl OdfCodec {
             sheets
         };
         let names: Vec<&str> = active_sheets.iter().map(|(n, _)| n.as_str()).collect();
+        let mut used_table_names: std::collections::HashSet<String> =
+            names.iter().map(|n| n.to_lowercase()).collect();
         let default_font = stylings.first().and_then(|st| st.default_font.as_ref());
         let wb_default_row_height = workbook_default_row_height(stylings, active_sheets.len());
         content.push_str(&rule_table.validations_xml(stylings, &names));
@@ -400,6 +402,14 @@ impl OdfCodec {
                 wb_default_row_height,
                 (&style_table, &rules, &tab_styles, &shape_styles),
             );
+            if let Some(st) = stylings.get(sheet_idx) {
+                crate::sheet_styling::ods_whatif::push_ods_scenario_tables(
+                    &mut content,
+                    sheet_name,
+                    &st.what_if,
+                    &mut used_table_names,
+                );
+            }
         }
 
         content.push_str(&crate::sheet_styling::structured_cells::names_xml(
@@ -557,6 +567,21 @@ impl OdfCodec {
                     grid.entry(row).or_default();
                 }
             }
+            // Data table result cells carry `of:=MULTIPLE.OPERATIONS(...)` even when empty (PD-476).
+            let mut dt_budget = 0u64;
+            for t in &st.what_if.data_tables {
+                let n = t.cells();
+                if dt_budget + n > crate::sheet_styling::sheet_whatif::MAX_SHEET_DATA_TABLE_CELLS {
+                    break;
+                }
+                dt_budget += n;
+                for r in t.first_row..=t.last_row {
+                    let row_map = grid.entry(r).or_default();
+                    for c in t.first_col..=t.last_col {
+                        row_map.entry(c).or_insert(&blank);
+                    }
+                }
+            }
         }
         let tab_style = styling
             .and_then(|st| tab_styles.name(st))
@@ -683,6 +708,25 @@ impl OdfCodec {
                     CellValueKind::Text
                 } else {
                     raw_kind
+                };
+                let dt_formula = (raw_kind != CellValueKind::Formula)
+                    .then(|| {
+                        styling.and_then(|st| {
+                            crate::sheet_styling::ods_whatif::ods_data_table_formula(
+                                &st.what_if.data_tables,
+                                row,
+                                col,
+                            )
+                        })
+                    })
+                    .flatten();
+                let style_attr = if let Some(of_expr) = dt_formula {
+                    format!(
+                        "{style_attr} table:formula=\"of:={}\"",
+                        XmlSanitizer::escape(&of_expr)
+                    )
+                } else {
+                    style_attr
                 };
                 let at = content.len();
                 Self::push_ods_cell(content, (row, col), raw, kind, cached, &style_attr);

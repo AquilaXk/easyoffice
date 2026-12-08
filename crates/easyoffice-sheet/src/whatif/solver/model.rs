@@ -192,6 +192,13 @@ impl<'a> Model<'a> {
         self.cancel.load(Ordering::Relaxed)
     }
 
+    pub(super) fn output_a1(&self, idx: usize) -> String {
+        self.outputs
+            .get(idx)
+            .map(|c| c.at.to_a1())
+            .unwrap_or_default()
+    }
+
     pub(super) fn side(out: &[f64], side: Side) -> f64 {
         match side {
             Side::Const(c) => c,

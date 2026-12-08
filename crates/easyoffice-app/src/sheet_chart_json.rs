@@ -5,9 +5,9 @@ use std::fmt::Write;
 use crate::EasyOfficeIpcRouter;
 use easyoffice_formats::{
     ref_point_count, AnchorEdit, ChartAnchor, ChartAxisBound, ChartFormatOptions, ChartKind,
-    ChartLegendPos, ChartSeriesRef, EasyOfficeError, SheetChart, SheetGrid, StrictJsonValue,
-    MAX_CHARTS_PER_SHEET, MAX_CHART_TEXT_BYTES, MAX_POINTS_PER_SERIES, MAX_SERIES_PER_CHART,
-    MAX_SHEET_IMAGE_DIM_PX,
+    ChartLegendPos, ChartSeriesRef, ComboSeriesKind, ComboSeriesSpec, EasyOfficeError, SheetChart,
+    SheetGrid, StrictJsonValue, MAX_CHARTS_PER_SHEET, MAX_CHART_TEXT_BYTES, MAX_POINTS_PER_SERIES,
+    MAX_SERIES_PER_CHART, MAX_SHEET_IMAGE_DIM_PX,
 };
 use easyoffice_sheet::axis::rewrite_formula_refs;
 use easyoffice_sheet::{Axis, AxisEdit};
@@ -198,6 +198,32 @@ fn parse_format_options(
             return Err(bad("yMin/yMax"));
         }
     }
+    let combo_series = match StrictJsonValue::get_field(obj, "comboSeries") {
+        None | Some(StrictJsonValue::Null) => Vec::new(),
+        Some(v) => {
+            let items = v.as_array().ok_or_else(|| bad("comboSeries"))?;
+            if items.len() > MAX_SERIES_PER_CHART {
+                return Err(over(&format!(
+                    "콤보 차트 계열 설정 수({})가 허용 상한({MAX_SERIES_PER_CHART})을 초과했습니다.",
+                    items.len()
+                )));
+            }
+            let mut specs = Vec::with_capacity(items.len());
+            for item in items {
+                let s_obj = item.as_object().ok_or_else(|| bad("comboSeries"))?;
+                let kind = StrictJsonValue::get_field(s_obj, "kind")
+                    .and_then(StrictJsonValue::as_str)
+                    .and_then(ComboSeriesKind::parse)
+                    .ok_or_else(|| bad("comboSeries.kind"))?;
+                let secondary_axis = opt_bool(s_obj, "secondaryAxis", false)?;
+                specs.push(ComboSeriesSpec {
+                    kind,
+                    secondary_axis,
+                });
+            }
+            specs
+        }
+    };
     Ok(ChartFormatOptions {
         x_axis_title,
         y_axis_title,
@@ -207,6 +233,7 @@ fn parse_format_options(
         show_data_labels: opt_bool(obj, "showDataLabels", false)?,
         show_data_label_cat: opt_bool(obj, "showDataLabelCat", false)?,
         show_data_label_pct: opt_bool(obj, "showDataLabelPct", false)?,
+        combo_series,
     })
 }
 
@@ -341,6 +368,21 @@ pub(crate) fn write_chart_json(out: &mut String, chart: &SheetChart, include_ser
     }
     if f.show_data_label_pct {
         out.push_str(",\"showDataLabelPct\":true");
+    }
+    if !f.combo_series.is_empty() {
+        out.push_str(",\"comboSeries\":[");
+        for (i, sp) in f.combo_series.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "{{\"kind\":\"{}\",\"secondaryAxis\":{}}}",
+                sp.kind.as_str(),
+                sp.secondary_axis
+            );
+        }
+        out.push(']');
     }
     if let Some(pivot_src) = chart.pivot_source.as_deref().filter(|s| !s.is_empty()) {
         out.push_str(",\"pivotSource\":\"");

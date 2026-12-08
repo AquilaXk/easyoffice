@@ -36,6 +36,8 @@ pub(crate) mod ods_sparklines;
 pub(crate) mod ods_styles;
 #[path = "ods_view.rs"]
 pub(crate) mod ods_view;
+#[path = "ods_whatif.rs"]
+pub(crate) mod ods_whatif;
 #[path = "sheet_anchor_edit.rs"]
 pub(crate) mod sheet_anchor_edit;
 #[path = "sheet_calc_options.rs"]

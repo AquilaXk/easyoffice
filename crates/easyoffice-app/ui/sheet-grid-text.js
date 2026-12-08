@@ -138,14 +138,20 @@
     showFormulas = on === true;
   };
   const formulaShown = (td) => showFormulas && Boolean(td.dataset?.formula) && td.dataset.editMode === undefined;
+  const dataTableFormulaShown = (td) => {
+    if (!showFormulas || td.dataset?.formula || td.dataset?.editMode !== undefined || !(td._row >= 2) || !(td._col >= 2)) return "";
+    return host.__EASYOFFICE_SHEET_DATA_TABLE__?.tableFormulaAt?.(null, td._row, td._col) || "";
+  };
 
   function setDisplayValue(td, value) {
     const raw = String(value ?? "");
     const nf = td._nf;
     const textTyped = td._ct === "s" || nf === "@";
-    const asFormula = formulaShown(td);
+    const ownFormula = formulaShown(td);
+    const dtFormula = ownFormula ? "" : dataTableFormulaShown(td);
+    const asFormula = ownFormula || Boolean(dtFormula);
     const formatted = nf && !asFormula ? host.__EASYOFFICE_SHEET_NUMFMT_DISPLAY__?.shown(nf, raw, td._ct) : null;
-    let shown = asFormula ? td.dataset.formula : formatted ? formatted.t : textTyped ? raw : formatGeneral(raw);
+    let shown = ownFormula ? td.dataset.formula : dtFormula ? dtFormula : formatted ? formatted.t : textTyped ? raw : formatGeneral(raw);
     if (formatted && !textTyped && isNumericText(raw)) shown = fitToCell(td, shown);
     if (td.textContent !== shown) td.textContent = shown;
     if (td.dataset?.rot) host.__EASYOFFICE_SHEET_LOOK__?.syncRotSpan?.(td);

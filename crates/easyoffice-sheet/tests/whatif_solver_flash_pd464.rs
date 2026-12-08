@@ -44,6 +44,8 @@ fn problem(
         constraints,
         method,
         assume_non_negative: true,
+        options: easyoffice_sheet::whatif::solver::SolverOptions::default(),
+        include_report: false,
     }
 }
 

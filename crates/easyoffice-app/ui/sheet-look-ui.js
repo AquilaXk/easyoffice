@@ -342,6 +342,109 @@
       showPane(pane);
     }
 
+    // Loads all panes directly from a style object without reading or mutating any sheet cell (PD-476).
+    function openForStyle(styleObj, pane = "numfmt") {
+      ensureControls();
+      const st = styleObj || {};
+      loadedColors = { fill: st.fill || "", fontColor: st.fontColor || "" };
+      wantColors = {};
+      showColor("fill");
+      showColor("fontColor");
+
+      const h = st.textAlign || "";
+      const v = st.verticalAlign || "bottom";
+      const wrap = st.wrap ? "1" : "";
+      const rot = st.textRotation ? String(st.textRotation) : "";
+      loaded = { h, v, wrap, rot };
+      rotTouched = false;
+      setOptions("sheet-align-h-select", H_OPTIONS, h);
+      setOptions("sheet-align-v-select", V_OPTIONS, v);
+      const wrapBox = $("sheet-align-wrap");
+      if (wrapBox) wrapBox.indeterminate = false;
+      setChecked("sheet-align-wrap", wrap === "1");
+      loadedMerge = "";
+      const mBox = $("sheet-align-merge");
+      if (mBox) {
+        mBox.disabled = true;
+        mBox.indeterminate = false;
+        mBox.checked = false;
+      }
+      const rotInput = $("sheet-align-rotation");
+      if (rotInput) {
+        rotInput.value = rot;
+        rotInput.placeholder = "0";
+        updateRotationPreview(rot);
+      }
+
+      const sizePt = cssPxToPtStr(st.fontSize);
+      loadedFont = { family: st.fontFamily || "", size: sizePt };
+      const famPairs = [...FONT_FAMILIES];
+      if (loadedFont.family && !famPairs.some(([vOpt]) => vOpt === loadedFont.family)) {
+        famPairs.push([loadedFont.family, loadedFont.family]);
+      }
+      setOptions("sheet-font-family-select", famPairs, loadedFont.family);
+      const sizePairs = FONT_SIZES.map((s) => [s, s === "" ? "자동" : s]);
+      if (sizePt && !FONT_SIZES.includes(sizePt)) sizePairs.push([sizePt, sizePt]);
+      setOptions("sheet-font-size-select", sizePairs, sizePt);
+      updateFontSample();
+
+      const b = st.border || {};
+      initial = { t: b.t || "", b: b.b || "", l: b.l || "", r: b.r || "", h: "", v: "" };
+      want = {};
+      let edge = null;
+      for (const pos of Object.keys(POSITIONS)) {
+        const e = initial[pos];
+        want[pos] = Boolean(e);
+        if (!edge && e) edge = look.parseEdge(e);
+      }
+      line = edge?.line || ops.pen.line;
+      color = edge?.color || ops.pen.color;
+      setVal("sheet-border-color", "#" + color);
+      borderTouched = false;
+      drawPreview();
+
+      loadedLocks = { locked: st.unlocked ? "" : "1", hidden: st.hideFormula ? "1" : "" };
+      for (const [id, state] of [["sheet-protect-cell-locked", loadedLocks.locked], ["sheet-protect-cell-hidden", loadedLocks.hidden]]) {
+        const box = $(id);
+        if (!box) continue;
+        box.indeterminate = false;
+        box.checked = state === "1";
+        box.disabled = false;
+      }
+      showPane(pane);
+    }
+
+    // Produces an updated style object from the dialog controls without touching sheet cells or undo (PD-476).
+    function collectStyle(baseStyle) {
+      const next = { ...(baseStyle || {}) };
+      const patch = { ...alignValues(), ...fontValues(), ...colorValues() };
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === "" || v === 0 || v === false || v === undefined || v === null) delete next[k];
+        else next[k] = v;
+      }
+      if (borderTouched) {
+        const prevB = next.border || {};
+        const edgeVal = look.edgeText(line, color);
+        const nb = { t: prevB.t || "", r: prevB.r || "", b: prevB.b || "", l: prevB.l || "" };
+        for (const side of ["t", "r", "b", "l"]) {
+          if (want[side] === true) nb[side] = edgeVal;
+          else if (want[side] === false) nb[side] = "";
+        }
+        if (nb.t || nb.r || nb.b || nb.l) next.border = Object.freeze(nb);
+        else delete next.border;
+      }
+      const locks = lockValues();
+      if ("locked" in locks) {
+        if (locks.locked === false) next.unlocked = true;
+        else delete next.unlocked;
+      }
+      if ("hideFormula" in locks) {
+        if (locks.hideFormula) next.hideFormula = true;
+        else delete next.hideFormula;
+      }
+      return next;
+    }
+
     // The lock values the 보호 pane changed: `{ locked, hideFormula }`, each only when its box moved.
     function lockValues() {
       const out = {};
@@ -513,7 +616,7 @@
       }
     }
 
-    return { open, apply, dirty, validate, showPane, refreshFontSample: updateFontSample };
+    return { open, openForStyle, collectStyle, apply, dirty, validate, showPane, refreshFontSample: updateFontSample };
   }
 
   // The cell format commands of the sheet window: the number format dialog with the two panes, the
@@ -524,6 +627,7 @@
     const ops = host.__EASYOFFICE_CREATE_SHEET_LOOK_OPS__({ ...deps, openDialog: (pane) => numfmtUi?.openNumfmtDialog(pane) });
     const ui = createSheetLookUi({ document: deps.document, kit, ops, getRange: deps.getRange, getRanges: deps.getRanges, getActiveSheetName: deps.getActiveSheetName });
     numfmtUi = host.__EASYOFFICE_CREATE_SHEET_NUMFMT_UI__?.({ document: deps.document, format: deps.format, kit, look: ui });
+    host.__EASYOFFICE_SHEET_NUMFMT_DIALOG__ = numfmtUi;
     host.__EASYOFFICE_CREATE_SHEET_COLOR_UI__?.({ document: deps.document, ops });
     return ops;
   }

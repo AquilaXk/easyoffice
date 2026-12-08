@@ -68,6 +68,11 @@
       const prevCell = candidateSheets[targetSheet][targetCellRef];
       const prevRaw = cellTypeApi.editableRaw(prevCell?.value || "", prevCell?.formula || "", prevCell?.t, prevCell?.style?.numFmt).trim();
       let rawFormula = input.value.trim();
+      const targetAt = gridUtils.parseRef(targetCellRef);
+      const dtFormula = !prevCell?.formula && targetAt
+        ? host.__EASYOFFICE_SHEET_DATA_TABLE__?.tableFormulaAt?.(targetSheet, targetAt.row, targetAt.col) || ""
+        : "";
+      if (dtFormula && rawFormula === dtFormula) rawFormula = prevRaw;
       if (options.autoSum && rawFormula === prevRaw && !isFormulaStr(rawFormula) && !rawFormula.startsWith("'")) {
         rawFormula = inferAutoSumFormulaForCell(targetCellRef, candidateSheets[targetSheet], isFormulaStr);
         input.value = rawFormula;
@@ -126,6 +131,7 @@
         out.textContent = "결과 (" + prep.targetCellRef + "): " + prep.evaluated.extraValue;
         updateSheetSelectionAndAggregates(getActiveSheetCellRef() || prep.targetCellRef);
       }
+      void host.__EASYOFFICE_SHEET_DATA_TABLE__?.autoRecalculate?.();
       return true;
     }
 

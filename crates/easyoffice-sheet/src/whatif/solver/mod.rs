@@ -10,16 +10,68 @@
 mod lp;
 mod model;
 mod nlp;
+mod report;
 
 use super::{CellAddr, WhatIfError};
 use crate::WorkbookEngine;
 use std::sync::atomic::AtomicBool;
+
+pub use report::{ConstraintReport, SolverReport, VarReport};
 
 pub const MAX_VARIABLES: usize = 200;
 pub const MAX_CONSTRAINT_ENTRIES: usize = 100;
 pub const MAX_ROWS: usize = 1_000;
 pub const MAX_GRG_POINTS: u64 = 20_000;
 pub const MAX_NODES: u64 = 100_000;
+pub const MAX_ITERATIONS: u32 = 10_000;
+
+/// 해 찾기 옵션(제한 조건 정밀도·수렴·반복·정수 최적성·자동 배율, PD-476).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolverOptions {
+    pub precision: f64,
+    pub convergence: f64,
+    pub max_iterations: u32,
+    pub integer_tolerance: f64,
+    pub auto_scaling: bool,
+}
+
+impl Default for SolverOptions {
+    fn default() -> Self {
+        Self {
+            precision: 1e-6,
+            convergence: 1e-4,
+            max_iterations: 100,
+            integer_tolerance: 0.01,
+            auto_scaling: false,
+        }
+    }
+}
+
+impl SolverOptions {
+    pub fn validate(&self) -> Result<(), WhatIfError> {
+        if !self.precision.is_finite() || !(1e-12..=1.0).contains(&self.precision) {
+            return Err(WhatIfError::Invalid(
+                "해 찾기 옵션: 제한 조건 정밀도가 허용 범위(1e-12..1)를 벗어났습니다.".to_string(),
+            ));
+        }
+        if !self.convergence.is_finite() || !(1e-12..=1.0).contains(&self.convergence) {
+            return Err(WhatIfError::Invalid(
+                "해 찾기 옵션: 수렴 값이 허용 범위(1e-12..1)를 벗어났습니다.".to_string(),
+            ));
+        }
+        if self.max_iterations == 0 || self.max_iterations > MAX_ITERATIONS {
+            return Err(WhatIfError::Invalid(format!(
+                "해 찾기 옵션: 반복 횟수는 1~{MAX_ITERATIONS} 사이여야 합니다."
+            )));
+        }
+        if !self.integer_tolerance.is_finite() || !(0.0..=1.0).contains(&self.integer_tolerance) {
+            return Err(WhatIfError::Invalid(
+                "해 찾기 옵션: 정수 최적성 허용 오차는 0~100% 사이여야 합니다.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
 
 /// 목표 셀 목표: 최대·최소·지정값.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,6 +124,8 @@ pub struct SolverProblem {
     pub method: Method,
     /// `제한되지 않는 변수를 음이 아닌 수로 설정`.
     pub assume_non_negative: bool,
+    pub options: SolverOptions,
+    pub include_report: bool,
 }
 
 /// 결과 상태. 화면은 `해 찾기 결과` 대화상자 문구로 옮긴다.
@@ -101,6 +155,7 @@ pub struct SolveOutcome {
     pub objective: Option<f64>,
     /// 목표·제한 조건 셀을 읽은 점의 수.
     pub points: u64,
+    pub report: Option<SolverReport>,
 }
 
 /// 해 찾기를 실행한다. 통합 문서는 바꾸지 않는다(복사본에서 계산하고, 값 반영은 호출 쪽이 한다).
@@ -109,6 +164,7 @@ pub fn solve(
     problem: &SolverProblem,
     cancel: &AtomicBool,
 ) -> Result<SolveOutcome, WhatIfError> {
+    problem.options.validate()?;
     let mut model = model::Model::build(wb, problem, cancel)?;
     match problem.method {
         Method::SimplexLp => lp::solve(&mut model, problem),

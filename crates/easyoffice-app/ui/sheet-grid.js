@@ -693,8 +693,13 @@
     // 수식 표시 was switched: the cells with a formula show the formula or the value again; a cell being edited keeps its text.
     function repaintFormulas() {
       seedDomMaps();
+      const dtApi = host.__EASYOFFICE_SHEET_DATA_TABLE__;
+      const sheet = getSheetName();
       for (const td of tdByPacked.values()) {
-        if (td.dataset.formula && td.dataset.editMode === undefined) setDisplayValue(td, readTdValue(td));
+        if (td.dataset.editMode !== undefined) continue;
+        if (td.dataset.formula || dtApi?.tableFormulaAt?.(sheet, td._row, td._col)) {
+          setDisplayValue(td, readTdValue(td));
+        }
       }
     }
 

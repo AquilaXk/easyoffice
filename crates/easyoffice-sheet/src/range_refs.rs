@@ -614,8 +614,14 @@ impl SheetEngine {
                 }
             } else if let Some(m) = self.matrix_expr(arg, ctx, depth)? {
                 for idx in 0..m.data.len() {
-                    f(m.value_at(idx))?;
+                    let v = m.value_at(idx);
+                    if let EvaluatedCellValue::Error(e) = v {
+                        return Err(e);
+                    }
+                    f(v)?;
                 }
+            } else if matches!(arg.peeled(), Expr::Missing) {
+                f(EvaluatedCellValue::Number(0.0))?;
             } else {
                 let v = self.eval_arg_val(arg, ctx, depth)?;
                 f(v)?;

@@ -74,6 +74,8 @@ impl SheetEngine {
                         Ok(())
                     }
                 })?;
+            } else if matches!(arg.peeled(), Expr::Missing) {
+                st.push(0.0);
             } else {
                 match self.eval_arg_val(arg, ctx, depth)? {
                     V::Error(e) => return Err(e),

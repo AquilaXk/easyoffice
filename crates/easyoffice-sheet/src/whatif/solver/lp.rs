@@ -16,9 +16,9 @@ const ZERO_COEF: f64 = 1e-12;
 pub(super) const FEASIBLE_TOL: f64 = 1e-6;
 
 /// 읽은 셀들을 `상수 + 계수 · x`로 본 모델. `coef[i][k]`는 변수 `i`가 셀 `k`에 주는 계수다.
-struct Linear {
-    constant: Vec<f64>,
-    coef: Vec<Vec<f64>>,
+pub(super) struct Linear {
+    pub(super) constant: Vec<f64>,
+    pub(super) coef: Vec<Vec<f64>>,
 }
 
 pub(super) fn solve(
@@ -39,6 +39,7 @@ fn finish(model: &Model<'_>, status: SolveStatus, values: Vec<f64>) -> SolveOutc
         values,
         objective: None,
         points: model.points,
+        report: None,
     }
 }
 
@@ -124,12 +125,31 @@ fn run(model: &mut Model<'_>, problem: &SolverProblem) -> Result<SolveOutcome, W
         Err(err) => return Err(WhatIfError::Invalid(format!("해 찾기: {err}"))),
     };
     let mut outcome = finish(model, status, values);
+    let tol = problem.options.precision.max(FEASIBLE_TOL);
     if matches!(status, SolveStatus::Optimal | SolveStatus::LimitReached) {
         let out = model.at(&outcome.values)?;
         outcome.objective = Some(out[0]).filter(|v| v.is_finite());
         outcome.points = model.points;
-        if status == SolveStatus::Optimal && !model.feasible(&out, FEASIBLE_TOL) {
+        if status == SolveStatus::Optimal && !model.feasible(&out, tol) {
             outcome.status = SolveStatus::Infeasible;
+        } else if problem.include_report {
+            let init_out: Vec<f64> = (0..lin.constant.len())
+                .map(|k| {
+                    let mut v = lin.constant[k];
+                    for (i, &xi) in model.start.iter().enumerate() {
+                        v += lin.coef[i][k] * xi;
+                    }
+                    v
+                })
+                .collect();
+            outcome.report = Some(super::report::build_report(
+                model,
+                problem,
+                &init_out,
+                &outcome.values,
+                &out,
+                Some(&lin),
+            ));
         }
     }
     Ok(outcome)

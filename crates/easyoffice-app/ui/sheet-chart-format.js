@@ -7,6 +7,20 @@
 
   const MAX_TITLE_CHARS = 160;
   const MAX_TITLE_BYTES = 512;
+  const MAX_COMBO_SERIES = 32;
+  const COMBO_KINDS = new Set(["column", "line", "area"]);
+
+  function normalizeComboSeries(raw) {
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    const out = [];
+    for (const item of raw.slice(0, MAX_COMBO_SERIES)) {
+      if (!item || typeof item !== "object") continue;
+      const k = String(item.kind || "").trim().toLowerCase();
+      if (!COMBO_KINDS.has(k)) continue;
+      out.push({ kind: k, secondaryAxis: Boolean(item.secondaryAxis) });
+    }
+    return out.length > 0 ? out : null;
+  }
 
   function trimText(raw) {
     const s = String(raw ?? "").trim().slice(0, MAX_TITLE_CHARS);
@@ -55,6 +69,8 @@
     if (src.showDataLabels === true) dst.showDataLabels = true;
     if (src.showDataLabelCat === true) dst.showDataLabelCat = true;
     if (src.showDataLabelPct === true) dst.showDataLabelPct = true;
+    const combo = normalizeComboSeries(src.comboSeries);
+    if (combo) dst.comboSeries = combo;
     return dst;
   }
 
@@ -105,6 +121,7 @@
       "showDataLabels",
       "showDataLabelCat",
       "showDataLabelPct",
+      "comboSeries",
     ]) {
       delete chart[key];
     }

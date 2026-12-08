@@ -46,6 +46,7 @@
     let sampleToken = 0;
     let building = false;
     let ready = false;
+    let styleMode = null;
 
     const fieldRows = () => [...document.querySelectorAll("#sheet-numfmt-dialog [data-numfmt-field]")];
     const kindOfSelect = () => val("sheet-numfmt-kind-select") || "general";
@@ -219,11 +220,15 @@
       $("sheet-numfmt-list-select")?.addEventListener("change", rebuild);
       $("sheet-numfmt-code")?.addEventListener("input", onCodeInput);
       $("btn-sheet-numfmt-apply")?.addEventListener("click", () => void applyDialog());
+      $("sheet-numfmt-dialog")?.addEventListener("close", () => {
+        styleMode = null;
+      });
     }
 
     // `pane` is the tab shown first: `numfmt`, `align` or `border` (PD-207).
     function openNumfmtDialog(pane = "numfmt") {
       ensureControls();
+      styleMode = null;
       anchor = format.anchorCell();
       loadFields(anchor.code);
       note("sheet-numfmt-status", "");
@@ -234,9 +239,43 @@
       if (pane === "numfmt") $("sheet-numfmt-code")?.focus?.();
     }
 
+    // Style-dedicated format dialog (PD-476): edits a draft cell style without mutating any worksheet cell or undo stack.
+    function openForStyle(initialStyle, onCommit, pane = "numfmt") {
+      ensureControls();
+      const base = { ...(initialStyle || {}) };
+      styleMode = { base, onCommit };
+      anchor = { code: base.numFmt || "", raw: SAMPLE_NUMBER };
+      loadFields(anchor.code);
+      note("sheet-numfmt-status", "");
+      void refreshSample();
+      look?.openForStyle?.(base, pane);
+      openDialog("sheet-numfmt-dialog");
+      look?.refreshFontSample?.();
+      if (pane === "numfmt") $("sheet-numfmt-code")?.focus?.();
+      return true;
+    }
+
     async function applyDialog() {
       if (look?.validate && !look.validate()) return;
       const code = N.isDefaultFormat(val("sheet-numfmt-code")) ? "" : val("sheet-numfmt-code");
+      if (styleMode) {
+        const { base, onCommit } = styleMode;
+        if (code) {
+          if (N.codeWithinBounds(code)) await D.preview(code, ["0"]);
+          if (!N.codeWithinBounds(code) || D.isBad(code)) {
+            sampleToken += 1;
+            note("sheet-numfmt-status", "서식 코드가 한도를 넘음");
+            return;
+          }
+        }
+        const nextStyle = look?.collectStyle ? look.collectStyle(base) : { ...base };
+        if (code) nextStyle.numFmt = code;
+        else delete nextStyle.numFmt;
+        styleMode = null;
+        closeDialog("sheet-numfmt-dialog");
+        onCommit?.(nextStyle);
+        return;
+      }
       // Another pane changed and the code did not: only that pane is written.
       const lookOnly = Boolean(look?.dirty()) && code === (N.isDefaultFormat(anchor.code) ? "" : anchor.code);
       if (!lookOnly && code) {
@@ -265,7 +304,7 @@
     }
 
     bindActions();
-    return { openNumfmtDialog, run };
+    return { openNumfmtDialog, openForStyle, run };
   }
 
   host.__EASYOFFICE_CREATE_SHEET_NUMFMT_UI__ = createSheetNumfmtUi;
