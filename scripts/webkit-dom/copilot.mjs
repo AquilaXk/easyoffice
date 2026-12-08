@@ -142,8 +142,8 @@ const seedParagraphs = (page) => page.evaluate((texts) => {
   document.getElementById("doc-editor").innerHTML = texts.map((t) => `<p>${t}</p>`).join("");
 }, PARAGRAPHS);
 
-// The panel draws its icons at the sizes of the chat UI it comes from: lucide icons 16px (size-4), the header buttons 14px (size-3.5),
-// the chevrons of the model and mode buttons 16px at half opacity (`size-4 opacity-50`). A cropped mask once drew them 14px wide and dark.
+// The panel draws its 24x24 stroke icons at fixed sizes (PD-388, PD-475): message/composer icons 16px, header buttons 14px,
+// the chevrons of the model and mode buttons 16px at half opacity. A cropped mask once drew them 14px wide and dark.
 const ICON_BOXES = [
   ["#btn-copilot-more .eo-icon", 14], ["#btn-copilot-close .eo-icon", 14], ["#btn-copilot-plus .eo-icon", 16], ["#btn-copilot-send .eo-icon", 16],
   ["#btn-copilot-model .eo-copilot-caret .eo-icon", 16], ["#btn-copilot-mode .eo-copilot-caret .eo-icon", 16],

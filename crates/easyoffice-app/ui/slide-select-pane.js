@@ -7,7 +7,7 @@
   // switch `p:cNvPr@hidden` in PPTX, `draw:name` and `draw:display="none"` in ODP.
   // Reuse (구현 원칙 3단계): (1) no library; (2) the dialog, the list and the in-place name field are the shell's (the animation pane's
   // `dialog-list`, the sheet tab's `sheet-tab-edit` field and its Enter/Esc handling), the order is the canvas's own array and its
-  // undo step (`mutateWithUndo`), the drag follows the thumbnail list's; (3) only the eye (Lucide `eye`, `eye-off`, ISC) is new.
+  // undo step (`mutateWithUndo`), the drag follows the thumbnail list's; (3) the visibility icons (`eye`, `eye-off`) come from `ui/icons.js`.
   const DIALOG = "slide-select-dialog";
   const KIND_LABELS = Object.freeze({ textbox: "텍스트 상자", shape: "도형", image: "그림", table: "표", chart: "차트" });
   const AUTO_ID = /^el-(\d+)$/;

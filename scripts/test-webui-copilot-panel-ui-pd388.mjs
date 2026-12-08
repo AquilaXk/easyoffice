@@ -125,7 +125,7 @@ const rated = (document, value) => document.querySelector(`#copilot-thread [data
 const reasonMenu = (document) => document.getElementById("copilot-feedback-menu");
 const reasonOption = (document, key) => document.querySelector(`#copilot-feedback-menu .eo-copilot-reason-option[data-tag="${key}"]`);
 
-test("좋아요·싫어요 show both buttons until one is chosen; 싫어요 opens the reason list (LibreChat Feedback)", async () => {
+test("좋아요·싫어요 show both buttons until one is chosen; 싫어요 opens the reason list", async () => {
   const { document, userClick, send } = await open({ run: () => ({ status: "ok", mode: "ask", reply: "답", operations: [], locations: [] }) });
   await send("질문");
   assert.equal(reasonMenu(document).hidden, true);

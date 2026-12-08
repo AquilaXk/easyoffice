@@ -4,7 +4,7 @@
 //
 // Rules (all are about the controls, never the labels):
 //   same-height / same-top   the controls of one row (`.dialog-row`, `.dialog-footer`, `.dialog-btn-group`) share one height and one top
-//   height                   a control is as tall as one of the `--control-height-*` tokens of tokens.css (the Spectrum S size table, PD-378)
+//   height                   a control is as tall as one of the `--control-height-*` tokens of tokens.css (compact control size table, PD-378, PD-475)
 //   font                     a control's text is one of the `--control-font-size*` tokens
 //   unit-gap                 a unit label (`.dialog-unit`) after a control sits next to it (at most 16px away) on its middle line
 //   unit-column              the unit labels of one container (the margin grid of the page setup) are all the same distance from their control, so they share a left edge per column

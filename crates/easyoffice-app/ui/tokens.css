@@ -161,44 +161,44 @@
   --radius-lg: 4px;
   --radius-pill: 999px;
 
-  /* 컨트롤 크기는 Spectrum S(작은) 크기표다(PD-378). 값마다 원본 토큰 이름을 적는다(원본: spectrum-css tokens/dist/json/tokens.json, 상세는 docs/design-system.md 4-3).
+  /* 데스크톱 콤팩트 컨트롤 크기표(PD-378, PD-475). 상세 규격은 docs/design-system.md 4-3.
      대화상자·스타일 바·도구줄 컨트롤의 높이와 글꼴 크기는 이 토큰 하나씩이다(scripts/webkit-dom/dialog-layout.mjs가 잰다). */
-  --control-height-sm: 24px;          /* component-height-75 */
-  --control-font-size: 12px;          /* font-size-75 */
-  --control-padding-x: 9px;           /* component-edge-to-text-75 10px - border-width-100 1px */
-  --control-border-width: 1px;        /* border-width-100 */
-  --control-radius: 2px;              /* 모서리는 앱의 2px (QA 2026-11-28, Spectrum S의 corner-radius-100 8px 대신) */
-  --button-padding-x: 12px;           /* component-pill-edge-to-text-75 13px - 테두리 1px (QA 2026-11-28: 단추 테두리는 앱의 1px) */
-  --button-border-width: 1px;         /* 앱의 1px (Spectrum S는 border-width-200 2px) */
-  --button-radius: 2px;               /* 앱의 2px (Spectrum S는 알약 모양) */
-  --checkbox-size: 12px;              /* checkbox-control-size-small, radio-button-control-size-small */
-  --checkbox-border-width: 2px;       /* border-width-200 */
-  --checkbox-radius: 2px;             /* checkbox-control-corner-radius */
-  --radio-dot-size: 4px;              /* radio-button-selection-indicator */
-  --checkbox-label-gap: 9px;          /* text-to-control-75 */
-  --chevron-size: 10px;               /* chevron-icon-size-75 */
-  --picker-padding-end: 7px;          /* field-end-edge-to-disclosure-icon-75 */
-  --picker-text-gap: 5px;             /* text-to-visual-75 */
-  --stepper-width: 20px;              /* in-field-button-width-stacked-small */
-  --stepper-chevron-size: 6px;        /* chevron-icon-size-50 (the S stepper's ChevronUp50 / ChevronDown50) */
-  --stepper-fill-border-width: 1px;   /* in-field-button-border-width = stepper-button-border-width = border-width-100 */
-  --stepper-fill-bg: var(--ui-surface-muted);        /* infield-button-background-color gray-100 (233) ~ #e8e8e8 */
-  --stepper-fill-bg-hover: var(--ui-hover);          /* gray-200 (225) ~ #e0e0e0, hover and down */
-  --stepper-fill-bg-disabled: var(--ui-surface-muted); /* disabled-background-color = gray-100 */
-  --focus-ring-width: 2px;            /* focus-indicator-thickness */
+  --control-height-sm: 24px;
+  --control-font-size: 12px;
+  --control-padding-x: 9px;           /* 10px - 테두리 1px */
+  --control-border-width: 1px;
+  --control-radius: 2px;
+  --button-padding-x: 12px;           /* 13px - 테두리 1px */
+  --button-border-width: 1px;
+  --button-radius: 2px;
+  --checkbox-size: 12px;
+  --checkbox-border-width: 2px;
+  --checkbox-radius: 2px;
+  --radio-dot-size: 4px;
+  --checkbox-label-gap: 9px;
+  --chevron-size: 10px;
+  --picker-padding-end: 7px;
+  --picker-text-gap: 5px;
+  --stepper-width: 20px;
+  --stepper-chevron-size: 6px;
+  --stepper-fill-border-width: 1px;
+  --stepper-fill-bg: var(--ui-surface-muted);
+  --stepper-fill-bg-hover: var(--ui-hover);
+  --stepper-fill-bg-disabled: var(--ui-surface-muted);
+  --focus-ring-width: 2px;
 
-  /* 대화상자 간격과 목록. 행 간격은 spectrum-Form의 라벨 위 배치 간격, 라벨 옆 간격은 spectrum-FieldLabel sizeS의 side padding */
+  /* 대화상자 간격과 목록 */
   --dialog-padding: var(--space-6);
-  --dialog-gap: var(--space-4);                   /* spacing-100 */
-  --dialog-button-gap: var(--space-6);            /* spacing-200 (spectrum-ButtonGroup sizeS) */
-  --dialog-group-gap: var(--space-4);             /* spacing-100: between group frames */
-  --label-top-to-text: 4px;                       /* component-top-to-text-75 (spectrum-FieldLabel sizeS) */
-  --label-bottom-to-text: 5px;                    /* component-bottom-to-text-75 */
-  --dialog-row-gap: var(--space-6);               /* spacing-200 */
+  --dialog-gap: var(--space-4);
+  --dialog-button-gap: var(--space-6);
+  --dialog-group-gap: var(--space-4);
+  --label-top-to-text: 4px;
+  --label-bottom-to-text: 5px;
+  --dialog-row-gap: var(--space-6);
   --dialog-title-padding: 0 var(--space-6);
   --dialog-title-height: var(--control-height-sm);
-  --dialog-tab-height: var(--control-height-sm);  /* tab-item-compact-height-small */
-  --dialog-tab-padding-x: 12px;                   /* tab-item-start-to-edge-small */
+  --dialog-tab-height: var(--control-height-sm);
+  --dialog-tab-padding-x: 12px;
   --dialog-label-min-width: 40px;
   --dialog-label-width: 70px;
   --dialog-status-height: 18px;
@@ -211,12 +211,10 @@
   --menu-item-padding: var(--space-2) var(--space-8) var(--space-2) calc(var(--space-12) + var(--space-4));
   --menu-footer-gap: 1px;                         /* 메뉴 아래 줄 항목 사이 틈(코파일럿 모델 메뉴) */
   --menu-hint-padding: 1px var(--space-2);        /* 메뉴 항목 힌트 칩 안쪽 여백 */
-  --textarea-min-height: var(--copilot-u-10);     /* 코파일럿 입력 칸의 최소 높이(원본 min-h-10) */
+  --textarea-min-height: var(--copilot-u-10);     /* 코파일럿 입력 칸의 최소 높이 */
 
-  /* 코파일럿 패널(PD-388): 기준 채팅 UI 저장소(assistant-ui `templates/minimal`의 Thread)의 크기표·모서리·그림자·글자·간격을 그대로 옮긴 값이다.
-     패널은 앱의 Spectrum S 크기표(12px 글자, 24px 컨트롤, 2px 모서리)의 예외이고, copilot.css는 아래 `--copilot-*` 토큰만 쓴다.
-     원본은 Tailwind v4(1rem = 16px)이므로 `--copilot-u-N`은 간격 단계 N(= N x 4px), 글자·줄 높이는 text-xs~2xl 표 값이다. 모서리는 원본 템플릿의
-     `--radius: 0.625rem`에서 나온 값(sm 6 / md 8 / lg 10 / xl 14)과 입력 카드의 `--composer-radius: 1rem`이다. 출처 파일·줄은 THIRD_PARTY_NOTICES.md. */
+  /* 코파일럿 패널 토큰(PD-388, PD-475): 4px 기본 격자(`--copilot-u-N`), 12/14/16/24px 타이포그래피,
+     6/8/10/14/16px 반경 및 중립 슬레이트 명암 대비 팔레트. copilot.css는 아래 `--copilot-*` 토큰만 쓴다. */
   --copilot-u-0_5: 2px;
   --copilot-u-1: 4px;
   --copilot-u-1_5: 6px;
@@ -231,67 +229,63 @@
   --copilot-u-7_5: 30px;
   --copilot-u-8: 32px;
   --copilot-u-10: 40px;
-  --copilot-u-11: 44px;                           /* 머리글 높이(원본 h-11) */
-  --copilot-font-header: 13px;                    /* 머리글 제목(원본 text-[13px]) */
-  --copilot-radius-menu: 11.2px;                  /* LibreChat `--theme-menu-radius: 0.7rem` (더보기·+ 메뉴) */
+  --copilot-u-11: 44px;                           /* 머리글 높이 */
+  --copilot-font-header: 13px;                    /* 머리글 제목 */
+  --copilot-radius-menu: 11.2px;                  /* 더보기·+ 팝업 메뉴 반경 */
   --copilot-u-9: 36px;
   --copilot-u-12: 48px;
   --copilot-u-14: 56px;
-  --copilot-u-18: 72px;                           /* 사용자 메시지 왼쪽 단추 자리의 최소 폭(원본 minmax(72px,1fr)) */
-  --copilot-u-32: 128px;                          /* 메뉴 최소 폭(원본 min-w-[8rem]) */
-  --copilot-u-48: 192px;                          /* 입력칸 최대 높이(원본 max-h-48) */
+  --copilot-u-18: 72px;                           /* 사용자 메시지 왼쪽 최소 여백 */
+  --copilot-u-32: 128px;                          /* 메뉴 최소 폭 */
+  --copilot-u-48: 192px;                          /* 입력칸 최대 높이 */
   --copilot-font-xs: 12px;
   --copilot-leading-xs: 16px;
   --copilot-font-sm: 14px;
   --copilot-leading-sm: 20px;
-  --copilot-font-chip: 12.8px;                    /* 원본 Button size sm의 text-[0.8rem] */
+  --copilot-font-chip: 12.8px;                    /* 칩 단추 글자 크기 */
   --copilot-font-base: 16px;
   --copilot-leading-base: 24px;
   --copilot-font-2xl: 24px;
   --copilot-leading-2xl: 32px;
   --copilot-tracking-tight: -0.025em;
-  --copilot-font-code: 13px;                     /* 원본 pre의 text-[13px] */
+  --copilot-font-code: 13px;                      /* 코드 블록 글자 크기 */
   --copilot-leading-relaxed: 1.625;
   --copilot-inline-code-size: 0.85em;
   --copilot-radius-sm: 6px;
-  --copilot-radius-md: 8px;                       /* 제안 줄·오류 상자·칩 단추(Button sm) */
+  --copilot-radius-md: 8px;                       /* 제안 줄·오류 상자·칩 단추 */
   --copilot-radius-lg: 10px;                      /* 아이콘 단추, 메뉴 항목 */
   --copilot-radius-xl: 14px;                      /* 메뉴 상자, 코드 블록 */
-  --copilot-composer-radius: 16px;                /* 입력 카드와 사용자 말풍선(원본 --composer-radius) */
-  --copilot-pill-radius: var(--radius-pill);      /* 원형 전송·중지·+ 단추(원본 rounded-full) */
+  --copilot-composer-radius: 16px;                /* 입력 카드와 사용자 말풍선 */
+  --copilot-pill-radius: var(--radius-pill);      /* 원형 전송·중지·+ 단추 */
   --copilot-menu-width: 188px;
-  --copilot-duration: 150ms;                      /* tailwind 기본 transition과 tw-animate-css animate-in 기본 */
+  --copilot-duration: 150ms;
   --copilot-duration-200: 200ms;
   --copilot-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --copilot-ease-collapsible: cubic-bezier(0.32, 0.72, 0, 1);
-  --copilot-enter-rise-1: 4px;                    /* slide-in-from-bottom-1 */
-  --copilot-enter-rise-2: 8px;                    /* slide-in-from-bottom-2 */
-  --copilot-press-scale: 0.9;                     /* active:scale-90 (아이콘 단추) */
-  --copilot-press-scale-soft: 0.98;               /* active:scale-[0.98] (도구 줄) */
+  --copilot-enter-rise-1: 4px;
+  --copilot-enter-rise-2: 8px;
+  --copilot-press-scale: 0.9;
+  --copilot-press-scale-soft: 0.98;
   --copilot-disabled-opacity: 0.5;
   --copilot-step-blur: 2px;
-  --copilot-pop-scale: 0.95;                      /* zoom-in-95 (메뉴가 열릴 때) */
-  --copilot-spin-duration: 0.6s;                  /* 도구 줄의 진행 아이콘 */
-  --copilot-icon-stroke: 2;                       /* lucide 기본 선 굵기(앱 아이콘은 1.75) */
-  /* 모델·모드 선택은 기준 저장소의 ModelSelector(`packages/ui/.../model-selector.tsx`)와 Popover·Command(`ui/base/popover.tsx`, `command.tsx`) 값이다:
-     단추 ghost sm(h-8 px-2.5 py-1.5 gap-2 rounded-md text-xs, 쉐브론 size-4 opacity-50), 상자 w-72 rounded-xl p-0 text-sm ring-1 ring-foreground/10,
-     목록 max-h-[300px], 그룹 p-1, 항목 rounded-lg py-2 ps-3 pe-9 gap-2, 체크 end-3 top-2.5 size-4, 추론 수준 줄 border-t px-3 py-2 */
-  --copilot-u-72: 288px;                          /* w-72 */
+  --copilot-pop-scale: 0.95;
+  --copilot-spin-duration: 0.6s;
+  --copilot-icon-stroke: 2;                       /* 패널 아이콘 선 굵기(앱 크롬은 1.75) */
+  /* 모델·모드 팝업 메뉴 및 피드백 팝오버 치수·모션 */
+  --copilot-u-72: 288px;
   --copilot-chevron-opacity: 0.5;
-  --copilot-popover-ring: 0 0 0 1px color-mix(in srgb, var(--copilot-foreground) 10%, transparent);  /* ring-1 ring-foreground/10 */
+  --copilot-popover-ring: 0 0 0 1px color-mix(in srgb, var(--copilot-foreground) 10%, transparent);
   --copilot-list-max-height: 300px;
-  --copilot-duration-100: 100ms;                  /* Popover의 duration-100 */
-  /* 싫어요 이유 목록은 LibreChat(MIT) `packages/chat/src/components/messages/Feedback.tsx`와 `packages/client/src/components/Button.tsx`(popover-option)의 값이다 */
-  --copilot-radius-2xl: 16px;                     /* rounded-theme-popover = --theme-popover-radius 1rem */
-  --copilot-radius-control: 12px;                 /* rounded-theme-control = --theme-control-radius 0.75rem */
-  --copilot-reason-icon-size: 19px;               /* Icon size 1.1875rem */
-  --copilot-popover-fade-duration: 190ms;         /* animate-composer-popover: opacity 190ms, scale 260ms, cubic-bezier(0.32, 0.72, 0, 1) */
+  --copilot-duration-100: 100ms;
+  --copilot-radius-2xl: 16px;
+  --copilot-radius-control: 12px;
+  --copilot-reason-icon-size: 19px;
+  --copilot-popover-fade-duration: 190ms;
   --copilot-popover-scale-duration: 260ms;
   --copilot-popover-scale: 0.94;
   --copilot-shimmer-duration: 1.8s;
-  --copilot-shimmer-width: 220%;                  /* 반짝임 띠가 글자 폭에 대해 갖는 너비 */
-  /* 색: 기준 저장소 `templates/minimal/app/globals.css` 69-94의 :root 값을 그대로 쓴다(oklch). 앱 색 토큰에 매핑하면 다크에서 배경과 말풍선의 명도 차가 사라져 원본 값으로 바꿨다(QA 2026-11-28).
-     다크 값은 아래 `:root[data-theme-effective="dark"]` 블록(원본 `.dark`, globals.css 96-121). */
+  --copilot-shimmer-width: 220%;
+  /* 패널 라이트 색 팔레트(중립 슬레이트 OKLCH, 다크 값은 아래 `:root[data-theme-effective="dark"]` 블록) */
   --copilot-background: oklch(1 0 0);
   --copilot-foreground: oklch(0.141 0.005 285.823);
   --copilot-muted: oklch(0.967 0.001 286.375);
@@ -318,8 +312,8 @@
   --copilot-tool-pre-bg: color-mix(in srgb, var(--copilot-muted) 50%, transparent);
   --copilot-rule: color-mix(in srgb, var(--copilot-muted-foreground) 20%, transparent);
   --copilot-quote-rule: color-mix(in srgb, var(--copilot-muted-foreground) 30%, transparent);
-  --copilot-menu-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);  /* shadow-lg */
-  --copilot-focus-shadow: 0 0 0 1px color-mix(in srgb, var(--copilot-ring) 50%, transparent); /* ring-1 ring-ring/50 */
+  --copilot-menu-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --copilot-focus-shadow: 0 0 0 1px color-mix(in srgb, var(--copilot-ring) 50%, transparent);
   --copilot-error-bg: color-mix(in srgb, var(--copilot-destructive) 10%, transparent);
 
   /* 터치 타겟 (모바일) */
@@ -407,7 +401,7 @@
   --shadow-light: 2px 2px 8px rgba(0, 0, 0, 0.32);
   --overlay-bg: rgba(0, 0, 0, 0.45);
 
-  /* 코파일럿 패널: 원본 `.dark` 값(globals.css 96-121)과 dark: 변형(outline 단추 배경 muted/50, ghost 호버 muted/50) */
+  /* 코파일럿 패널 다크 팔레트 */
   --copilot-background: oklch(0.141 0.005 285.823);
   --copilot-foreground: oklch(0.985 0 0);
   --copilot-muted: oklch(0.274 0.006 286.033);

@@ -18,7 +18,7 @@ const px = (body, property) => {
 };
 
 test("one rule gives every dialog combo box its text gap, and no dialog repeats it", () => {
-  // PD-378: the Spectrum S picker's text start (9px), chevron cell (10px) and the 5px between them are tokens, set once in toolbar.css.
+  // PD-378, PD-475: the compact picker's text start (9px), chevron cell (10px) and the 5px between them are tokens, set once in toolbar.css.
   const trigger = ruleWithSelector(toolbarCss, ".custom-select-trigger");
   assert.ok(trigger, "the common rule exists");
   const declared = (property) => trigger.body.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${property}:`))?.slice(property.length + 1).trim();

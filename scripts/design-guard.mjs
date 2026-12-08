@@ -165,7 +165,7 @@ const ARROW_GLYPHS = "←↑→↓↔↕↗↘↙↖⇐⇑⇒⇓⇔▲▼◀▶�
 
 /**
  * Where a `▾` text glyph may stand: the exact line of text and how often it may occur there. Empty since PD-377: every drop-down
- * arrow is the Lucide chevron (`.eo-chevron`, toolbar.css), so a `▾` anywhere is a violation.
+ * arrow is the SVG mask chevron (`.eo-chevron`, toolbar.css), so a `▾` anywhere is a violation.
  */
 export const SANCTIONED_CARETS = [];
 
